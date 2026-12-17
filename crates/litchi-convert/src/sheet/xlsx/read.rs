@@ -162,7 +162,7 @@ fn read_workbook(
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
         keep_readings: target == FileFormat::Xlsb,
-        readings: HashMap::new(),
+        formatted: HashMap::new(),
     };
     let source = package.workbook();
     match source.calculation_mode() {
@@ -618,7 +618,7 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 struct StyleReader {
     resolve_defaults: bool,
     keep_readings: bool,
-    readings: HashMap<litchi_xlsx::workbook::readings::ReadingKey, u32>,
+    formatted: HashMap<litchi_xlsx::workbook::readings::SharedTextKey, u32>,
 }
 
 impl StyleReader {
@@ -632,7 +632,7 @@ impl StyleReader {
         styles: &mut Styles,
         objects: &mut litchi_xlsx::authoring::ObjectParts,
     ) -> u32 {
-        if let Some(index) = source.shared_key.and_then(|key| self.readings.get(&key)) {
+        if let Some(index) = source.shared_key.and_then(|key| self.formatted.get(&key)) {
             return *index;
         }
         let index = u32::try_from(strings.len()).unwrap_or(0);
@@ -649,7 +649,7 @@ impl StyleReader {
         }
         strings.push(value);
         if let Some(key) = source.shared_key {
-            self.readings.insert(key, index);
+            self.formatted.insert(key, index);
         }
         index
     }
@@ -950,18 +950,24 @@ fn read_sheet(
                             ))
                         },
                         Ok(None) if worksheet.has_rich_text(at)? => {
-                            let rich = if let Some(rich) = worksheet.display_runs(at)? {
-                                rich_text(&rich, styles)
+                            let key = readings.shared_key(at);
+                            if let Some(id) = key.and_then(|key| reader.formatted.get(&key)) {
+                                Value::Text(*id)
+                            } else if let Some(rich) = worksheet.display_runs(at)? {
+                                let id = u32::try_from(strings.len()).unwrap_or(0);
+                                strings.push(rich_text(&rich, styles));
+                                if let Some(key) = key {
+                                    reader.formatted.insert(key, id);
+                                }
+                                Value::Text(id)
                             } else {
                                 recorder.degraded(
                                     Category::CharacterFormatting,
                                     location,
                                     Reason::UnreadableSource,
                                 )?;
-                                RichText::plain(text.as_str())
-                            };
-                            strings.push(rich);
-                            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+                                value(source, strings, plain_indices.as_deref_mut(), record_date)
+                            }
                         },
                         Ok(None) => {
                             value(source, strings, plain_indices.as_deref_mut(), record_date)

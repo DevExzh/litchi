@@ -295,6 +295,67 @@ fn excel_runs_follow_the_selected_compatibility_branch() {
 }
 
 #[test]
+fn shared_run_identity_keeps_equal_text_with_distinct_fonts_across_sheets() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let input = replace_xlsx_xml(
+        input,
+        shared,
+        "<t>EXCEL_REVISIONS_014</t>",
+        "<r><rPr><b/></rPr><t>same</t></r>",
+    );
+    let input = replace_xlsx_xml(
+        &input,
+        shared,
+        "<t>Fixture ID: excel-revisions-014</t>",
+        "<r><rPr><i/></rPr><t>same</t></r>",
+    );
+    let input = replace_xlsx_xml(
+        &input,
+        "/xl/worksheets/sheet2.xml",
+        r#"<c r="A1" t="s"><v>7</v></c><c r="B1" t="s"><v>8</v></c>"#,
+        r#"<c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>0</v></c>"#,
+    );
+    let package = litchi_xlsx::Package::from_bytes(&input).unwrap();
+    let keys = |sheet: usize| {
+        let sheet = package.workbook().sheet(sheet).unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        [0, 1].map(|col| {
+            readings
+                .shared_key(litchi_xlsx::Address::at(0, col).unwrap())
+                .unwrap()
+        })
+    };
+    let [a, b] = keys(0);
+    assert_ne!(a, b);
+    assert_eq!(keys(1), [b, a]);
+
+    let output = convert(
+        &input,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let binary = litchi_xlsb::Package::from_bytes(&output.output).unwrap();
+    let book = binary.workbook().unwrap();
+    for sheet in 0..2 {
+        let page = book.worksheet(sheet).unwrap();
+        for column in 0..2 {
+            let cell = page.get_cell(0, column).unwrap();
+            let item = &book.shared_strings()[cell.shared_string_index().unwrap()];
+            assert_eq!(item.text, "same");
+            assert_eq!(item.runs.len(), 1);
+            let font = book
+                .styles()
+                .get_font(usize::from(item.runs[0].font_id))
+                .unwrap();
+            assert_eq!(font.bold, sheet == column as usize);
+            assert_ne!(font.bold, font.italic);
+        }
+    }
+}
+
+#[test]
 fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
     for target in [FileFormat::Xlsx, FileFormat::Xls] {

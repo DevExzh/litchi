@@ -14,10 +14,11 @@ use quick_xml::reader::NsReader;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Identity of one shared reading within an immutable workbook snapshot.
-/// Equal keys allow a caller to reuse the parsed reading across cells.
+/// Identity of one shared string within an immutable workbook snapshot.
+/// Equal keys allow reuse of the text, its formatting and its pronunciation
+/// across cells. Each cell keeps its own visibility setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ReadingKey(usize);
+pub struct SharedTextKey(usize);
 
 /// A cell's pronunciation guide, its base formatting and display settings.
 #[non_exhaustive]
@@ -35,7 +36,7 @@ pub struct CellReading<'a> {
     /// Whether this cell requests visible guides.
     pub visible: bool,
     /// A workbook-local cache key. Inline strings have no key.
-    pub shared_key: Option<ReadingKey>,
+    pub shared_key: Option<SharedTextKey>,
 }
 
 #[derive(Debug)]
@@ -58,6 +59,12 @@ pub struct Readings<'a> {
 }
 
 impl Readings<'_> {
+    /// Identify a shared string, with or without a guide. Inline strings,
+    /// non-text cells and missing coordinates have no shared key.
+    pub fn shared_key(&self, address: Address) -> Option<SharedTextKey> {
+        self.store.entry(address)?.shared_string.map(SharedTextKey)
+    }
+
     /// Look up a string's guide and its cell-specific visibility. A string
     /// with formatting defaults but no readings has an empty guide.
     ///
@@ -68,13 +75,10 @@ impl Readings<'_> {
         let (entry, shared_key) = if let Some(item) = self.inline.get(&address) {
             (item, None)
         } else if !self.shared.is_empty()
-            && let Some(index) = self
-                .store
-                .entry(address)
-                .and_then(|cell| cell.shared_string)
-            && let Some(item) = self.shared.get(&index)
+            && let Some(key) = self.shared_key(address)
+            && let Some(item) = self.shared.get(&key.0)
         {
-            (item, Some(ReadingKey(index)))
+            (item, Some(key))
         } else {
             return Ok(None);
         };
