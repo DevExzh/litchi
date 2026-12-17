@@ -745,10 +745,10 @@ fn alternating_fonts(book: &File, first_len: usize) -> File {
     open_bytes_owner(input, false)
 }
 
-fn near_budget(book: &File) -> File {
+fn near_budget(book: &File, headroom: usize) -> File {
     // Snapshot overhead depends on enabled formats. Measure the cost of
-    // one extra byte in A1, then leave less space than a blank workbook
-    // command needs. The actual replay still uses the default limits.
+    // one extra byte in A1 to leave the requested margin. Replay still
+    // uses the default limits.
     let blank = create(FileFormat::Xlsx).unwrap();
     let charge = |len| {
         let dump = alternating_fonts(book, len).dump().unwrap();
@@ -761,7 +761,7 @@ fn near_budget(book: &File) -> File {
     let limit = litchi_ops::transaction::SemanticLimits::default().max_snapshot_bytes();
     let initial = charge(1024);
     let per_byte = (charge(2048) - initial) / 1024;
-    let len = 1024 + (limit - initial - 4096) / per_byte;
+    let len = 1024 + (limit - initial - headroom) / per_byte;
     alternating_fonts(book, len)
 }
 
@@ -788,7 +788,7 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
         (&with_tabs, "firstSheet"),
         (&with_app, "extended.application"),
     ] {
-        let dump = near_budget(book).dump().unwrap();
+        let dump = near_budget(book, 4096).dump().unwrap();
         assert!(dump.warnings().is_empty());
         assert_eq!(
             dump.items()
@@ -811,7 +811,7 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
 #[test]
 fn iteration_alone_warns_when_the_extra_snapshot_would_exceed_the_budget() {
     let blank = create(FileFormat::Xlsx).unwrap();
-    let iterative = near_budget(&blank)
+    let iterative = near_budget(&blank, 4096)
         .set("/", Props::new().with(Key::wire("calc.iterate"), true))
         .unwrap();
     let dump = iterative.dump().unwrap();
@@ -822,6 +822,52 @@ fn iteration_alone_warns_when_the_extra_snapshot_would_exceed_the_budget() {
     let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
     let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
     assert_eq!(reopened.dump().unwrap().items(), dump.items());
+}
+
+#[test]
+fn standalone_iteration_precedes_formula_and_fill_runs_without_an_estimate() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let book = near_budget(&blank, 512 * 1024);
+    for (range, key, value) in [
+        ("/sheet[1]/A93:A97", "formula", "LEN(A1)"),
+        ("/sheet[1]/A1:A97", "fill", "#FFCC00"),
+    ] {
+        let source = book
+            .set(range, Props::new().with(Key::wire(key), value))
+            .unwrap()
+            .set("/", Props::new().with(Key::wire("calc.iterate"), true))
+            .unwrap();
+        let dump = source.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let items = dump.items();
+        assert_eq!(items[1].path.as_deref(), Some("/"));
+        assert!(
+            items[1]
+                .props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire("calc.iterate"))
+                .is_some()
+        );
+        assert!(items.iter().any(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|props| props.get(Key::wire(key)).is_some())
+        }));
+
+        // The standalone command fits before the cells grow the worksheet.
+        // At the end it would retain both full workbook images.
+        let mut late = items.to_vec();
+        late[1..].rotate_left(1);
+        assert_eq!(
+            blank.batch(&late, BatchMode::Atomic).unwrap_err().code(),
+            Code::LimitExceeded
+        );
+
+        let replay = blank.batch(items, BatchMode::Atomic).unwrap();
+        let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
+        assert_eq!(reopened.dump().unwrap().items(), items);
+    }
 }
 
 #[test]

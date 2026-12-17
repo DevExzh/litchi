@@ -11,7 +11,7 @@ mod budget;
 type Item = BatchItem<'static>;
 
 /// Share the final workbook command whenever one already exists. A
-/// standalone iteration or precision command can precede growing cells.
+/// standalone iteration or precision command always precedes growing cells.
 pub(crate) fn plan_calculation(
     items: &mut Vec<Item>,
     start: usize,
@@ -58,15 +58,17 @@ pub(crate) fn plan_calculation(
                 ),
             ));
         }
-        if !existing && !calculation.is_empty() {
-            let mut command = Item::new("set");
-            command.path = Some("/".into());
-            command.props = Some(calculation);
-            items.insert(start, command);
-            return warning;
-        }
     }
-    trailing.extend(calculation);
+    // Placement is independent of whether the estimate covers these edits.
+    // A new trailing command would retain the entire populated workbook twice.
+    if existing {
+        trailing.extend(calculation);
+    } else if !calculation.is_empty() {
+        let mut command = Item::new("set");
+        command.path = Some("/".into());
+        command.props = Some(calculation);
+        items.insert(start, command);
+    }
     warning
 }
 
