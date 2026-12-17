@@ -47,7 +47,8 @@ impl ContentMut<'_> {
         position: litchi_core::Position,
         text: &str,
     ) -> Result<()> {
-        self.document.replace_paragraph_at(position, text)
+        self.document
+            .replace_semantic_paragraph(position.get(), text)
     }
 
     /// Append a heading to the document body projection.

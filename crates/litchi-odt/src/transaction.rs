@@ -1936,6 +1936,10 @@ impl Edit {
                     )?;
                     OperationResult::Index(*index)
                 },
+                Operation::ReplaceParagraphAt { index, text } => {
+                    crate::package::paragraph_text::replace(&mut document, *index, text)?;
+                    OperationResult::Unit
+                },
                 Operation::ReplaceParagraph { index, text } => {
                     let mut mutable = MutableDocument::from_document(document)?;
                     mutable.replace_semantic_paragraph(*index, text)?;
@@ -2582,13 +2586,14 @@ impl Edit {
                     apply_annotation_operation(&mut document, operation)?
                 },
             };
-            // The paragraph mover publishes several individually audited,
-            // source-provenance XML splices. A reordered producer document can
-            // retain formatting whitespace and therefore need not reduce to
-            // the single maximal splice recognized by this fallback audit.
+            // These verbs already publish checked XML splices. Producer
+            // whitespace and partial tags in a maximal byte diff need not
+            // pass a second compactness check on the entire source part.
             if !matches!(
                 operation,
-                Operation::MovePlainParagraph { .. } | Operation::TransferPlainParagraphs(_)
+                Operation::ReplaceParagraphAt { .. }
+                    | Operation::MovePlainParagraph { .. }
+                    | Operation::TransferPlainParagraphs(_)
             ) {
                 audit_changed_xml_is_compact(&before_operation, document.transaction_package())?;
             }
@@ -3025,6 +3030,10 @@ enum Operation {
         count: usize,
     },
     InsertParagraph {
+        index: usize,
+        text: String,
+    },
+    ReplaceParagraphAt {
         index: usize,
         text: String,
     },
@@ -4174,9 +4183,12 @@ impl DurablePatch {
         let restoring = operations
             .iter()
             .all(|operation| matches!(operation, Operation::RestoreSnapshot))
-            || operations
-                .iter()
-                .any(|operation| matches!(operation, Operation::Document { .. }));
+            || operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    Operation::Document { .. } | Operation::ReplaceParagraphAt { .. }
+                )
+            });
         if restoring {
             let target_blob = forward_blobs
                 .insert(patch.after.as_bytes())
@@ -4760,6 +4772,7 @@ fn semantic_patch_operation(
         Operation::RestoreSnapshot
         | Operation::Annotation(_)
         | Operation::Body { .. }
+        | Operation::ReplaceParagraphAt { .. }
         | Operation::Document { .. } => {
             return Err(CoreError::Refused(litchi_core::edit::Refusal::new(
                 litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -6497,6 +6510,7 @@ fn operation_effects(operations: &[Operation]) -> (Vec<String>, Vec<String>) {
             Operation::Noop => {},
             // A structural document verb may rewrite any part.
             Operation::Document { scope, .. } => writes.push(scope.to_string()),
+            Operation::ReplaceParagraphAt { .. } => writes.push("/package".to_string()),
             Operation::Body { .. } => writes.push("/body".to_string()),
             Operation::Annotation(_) => writes.push("/body/annotations".to_string()),
             Operation::InsertParagraph { index, .. } | Operation::RemoveParagraph { index } => {

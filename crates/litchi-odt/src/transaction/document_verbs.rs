@@ -1088,20 +1088,20 @@ impl Edit {
         })
     }
 
-    /// Replace one paragraph's content with plain text at a checked position.
+    /// Replace one paragraph's text while preserving the surrounding XML.
     ///
-    /// Staged: the operation applies when [`Edit::commit`] runs, in staging
-    /// order, and reports its errors there.
+    /// Positions follow the editable paragraph order, excluding headings
+    /// and the contents of tables and lists. [`Edit::commit`] applies the
+    /// change in staging order and returns a typed refusal for fields or
+    /// multiple text runs that cannot be replaced without losing markup.
     pub fn replace_paragraph_at(
         &mut self,
         position: Position,
         text: impl Into<String>,
     ) -> FamilyResult<&mut Self> {
-        let text: String = text.into();
-        self.document_operation(move |document| {
-            document
-                .replace_paragraph_at(position, &text)
-                .map(|_| OperationResult::Unit)
+        self.push(super::Operation::ReplaceParagraphAt {
+            index: position.get(),
+            text: text.into(),
         })
     }
 

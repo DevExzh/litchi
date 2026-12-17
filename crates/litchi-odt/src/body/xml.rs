@@ -355,7 +355,10 @@ pub(crate) fn check_text(text: &str, field: &str) -> Result<()> {
 /// published markup keeps every character (ODF collapses white space in
 /// character data).
 pub(crate) fn encode_text(out: &mut String, prefixes: &Prefixes, text: &str) {
-    let text_prefix = prefixes.prefix(Ns::Text);
+    encode_text_with_prefix(out, prefixes.prefix(Ns::Text), text);
+}
+
+pub(crate) fn encode_text_with_prefix(out: &mut String, text_prefix: &str, text: &str) {
     let mut chars = text.chars().peekable();
     let mut at_start = true;
     while let Some(character) = chars.next() {
