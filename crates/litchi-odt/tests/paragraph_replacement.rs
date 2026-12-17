@@ -403,3 +403,19 @@ fn batched_replacements_respect_staging_order_and_keep_other_markup() {
     assert!(edit.commit().is_err());
     assert_eq!(content(&source), xml);
 }
+
+#[test]
+fn encoding_check_uses_the_current_serialization() {
+    let xml = CONTENT
+        .replace("Café &amp; 茶", "&#233;")
+        .replace("É", "&#201;")
+        .replace("UTF-8", "US-ASCII");
+    let mut edit = package(&xml).edit();
+    edit.insert_paragraph(Position::new(0), "Inserted")
+        .unwrap()
+        .replace_paragraph_at(Position::new(0), "Café 東京")
+        .unwrap();
+    let changed = content(edit.commit().unwrap().package());
+    assert!(changed.contains(r#"encoding="UTF-8""#));
+    assert!(changed.contains(">Café 東京</text:p>"));
+}

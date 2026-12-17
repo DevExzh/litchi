@@ -1856,7 +1856,7 @@ impl Edit {
             .iter()
             .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
         {
-            crate::package::paragraph_text::check_source(document.transaction_content_xml())?;
+            crate::package::paragraph_text::check_namespaces(document.transaction_content_xml())?;
         }
         if let Some(body) = self.body.take() {
             if let Some(bytes) = crate::body::apply_body_edits(&document, *body)? {
@@ -1909,14 +1909,15 @@ impl Edit {
                     .take_while(|op| is_document_operation(op))
                     .count();
                 let run = &run[..count];
-                if operation_index != 0
-                    && run
-                        .iter()
-                        .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
+                if run
+                    .iter()
+                    .any(|op| matches!(op, Operation::ReplaceParagraphAt { .. }))
                 {
-                    crate::package::paragraph_text::check_source(
-                        document.transaction_content_xml(),
-                    )?;
+                    let xml = document.transaction_content_xml();
+                    if operation_index != 0 {
+                        crate::package::paragraph_text::check_namespaces(xml)?;
+                    }
+                    crate::package::paragraph_text::check_encoding(xml)?;
                 }
                 if run
                     .iter()

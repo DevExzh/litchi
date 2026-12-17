@@ -18,14 +18,12 @@ use quick_xml::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-/// Check bindings at the elements that determine paragraph order. Other
-/// namespace declarations (including those on inline spans) are unrelated.
-pub(crate) fn check_source(source: &str) -> Result<()> {
-    let mut reader = NsReader::from_str(source);
-    let decoder = reader.decoder();
+/// An earlier edit may already have serialized the document as UTF-8.
+/// Check the declaration of the part that will receive the new bytes.
+pub(crate) fn check_encoding(source: &str) -> Result<()> {
+    let mut reader = quick_xml::Reader::from_str(source);
     loop {
-        let (namespace, event) = reader.read_resolved_event().map_err(invalid_xml)?;
-        match event {
+        match reader.read_event().map_err(invalid_xml)? {
             Event::Decl(decl) => {
                 if let Some(encoding) = decl.encoding()
                     && !encoding
@@ -35,6 +33,20 @@ pub(crate) fn check_source(source: &str) -> Result<()> {
                     return Err(unsupported("paragraph edits require UTF-8 content.xml"));
                 }
             },
+            Event::Start(_) | Event::Empty(_) | Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
+
+/// Check bindings at the elements that determine paragraph order. Other
+/// namespace declarations (including those on inline spans) are unrelated.
+pub(crate) fn check_namespaces(source: &str) -> Result<()> {
+    let mut reader = NsReader::from_str(source);
+    let decoder = reader.decoder();
+    loop {
+        let (namespace, event) = reader.read_resolved_event().map_err(invalid_xml)?;
+        match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let (prefix, expected): (&[u8], &[u8]) = match tag.local_name().as_ref() {
                     b"p" | b"numbered-paragraph" | b"list" | b"note-citation" => {
