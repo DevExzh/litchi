@@ -1100,33 +1100,46 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 {
                     let mut added = false;
                     for note in run.referenced_notes()? {
-                        let Some(note) = note else {
+                        let Some(replay) = note else {
                             out.warnings.push(Error::new(Code::UnsupportedElement, format!(
                                 "dump skipped a DOCX note at {} because its reference, content or formatting cannot be replayed exactly",
                                 child.positional_path()
                             )));
                             continue;
                         };
+                        let note = replay.node;
                         let before = out.warnings.len();
-                        let (mut add, mut rest) = out.split(&note, note.kind(), &["id"])?;
+                        let properties = out.props(&note, note.kind(), Command::Set, &["id"])?;
                         if before != out.warnings.len() {
                             out.skip(&note);
                             continue;
                         }
-                        // Batch additions with line feeds are restricted
-                        // to runs and paragraphs. The note setter can
-                        // restore the breaks once the reference exists.
-                        if crate::batch::has_text_controls(&add) {
-                            let key = crate::Key::wire("text");
-                            let Some(content) = add.get(key.clone()) else {
-                                out.skip(&note);
-                                continue;
-                            };
-                            rest.push(key.clone(), content.clone());
-                            add = Props::new().with(key, "");
+                        // Line feeds require a set after creating the note.
+                        let controls = crate::batch::has_text_controls(&properties);
+                        let mut add = Props::new();
+                        let mut rest = Props::new();
+                        for (key, value) in properties {
+                            if key == "text" && !controls {
+                                add.push(key, value);
+                            } else {
+                                rest.push(key, value);
+                            }
+                        }
+                        if controls {
+                            add.push(crate::Key::wire("text"), "");
                         }
                         out.add(path, note.kind(), add);
-                        out.set(&format!("/{}[last()]", note.kind().as_str()), rest);
+                        let target = format!("/{}[last()]", note.kind().as_str());
+                        out.set(&target, rest);
+                        // Adding a note assigns FootnoteText or EndnoteText.
+                        // Leaving that style on an unstyled source changes
+                        // the size inherited by its text.
+                        if replay.unstyled {
+                            out.set(
+                                &format!("{target}/p[1]"),
+                                Props::new().with(crate::Key::wire("styleId"), PropValue::Null),
+                            );
+                        }
                         runs += 1;
                         added = true;
                     }

@@ -390,10 +390,16 @@ fn note_node<'f>(docx: &'f Docx, kind: Kind, index: usize) -> Node<'f> {
     )
 }
 
+/// A note that can be added at its reference during a batch replay.
+pub(crate) struct ReplayNote<'f> {
+    pub(crate) node: crate::node::Node<'f>,
+    pub(crate) unstyled: bool,
+}
+
 impl<'f> Node<'f> {
     /// References in a run with no other content can be rebuilt in order.
     /// Each unsupported occurrence still has an entry for a dump warning.
-    pub(crate) fn referenced_notes(&self) -> Result<Vec<Option<crate::node::Node<'f>>>> {
+    pub(crate) fn referenced_notes(&self) -> Result<Vec<Option<ReplayNote<'f>>>> {
         use litchi_docx::RunContent;
         let Value::Run(run) = &self.value else {
             return Ok(Vec::new());
@@ -418,7 +424,13 @@ impl<'f> Node<'f> {
                 .enumerate()
                 .find(|(_, note)| note.id() == id)
                 .filter(|(_, note)| standalone && note.can_replay(key))
-                .map(|(index, _)| crate::node::Node::Docx(note_node(self.docx, kind, index)));
+                .and_then(|(index, note)| {
+                    let paragraph = note.paragraphs().ok()?.into_iter().next()?;
+                    Some(ReplayNote {
+                        node: crate::node::Node::Docx(note_node(self.docx, kind, index)),
+                        unstyled: paragraph.direct_properties().ok()?.style.is_none(),
+                    })
+                });
             result.push(node);
         }
         Ok(result)

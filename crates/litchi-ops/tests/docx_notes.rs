@@ -343,6 +343,7 @@ fn replay_restores_note_text_format_and_reference_position() {
             .unwrap()
             .into_file();
         let bytes = rebuilt.to_bytes().unwrap();
+        assert!(!part(&bytes, &format!("word/{kind}s.xml")).contains("<w:pStyle"));
         let main = part(&bytes, "word/document.xml");
         let mark = main.find(&format!("{kind}Reference w:id=")).unwrap();
         assert!(main.find("Body").unwrap() < mark && main.find("After").unwrap() > mark);

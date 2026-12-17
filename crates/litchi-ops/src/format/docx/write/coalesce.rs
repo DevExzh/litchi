@@ -91,6 +91,11 @@ impl Docx {
                         | Kind::Equation
                 ) || super::super::parts::is_part_kind(node.element_kind())
                     || super::super::marks::is_mark_kind(node.element_kind())
+                    // Note paragraphs live in a separate part. Their
+                    // formatting must reach the ordinary story setter.
+                    || node.address.steps().first().is_some_and(|step| {
+                        matches!(step.kind, Kind::Footnotes | Kind::Endnotes | Kind::Footnote | Kind::Endnote)
+                    })
             }) {
                 return Ok(None);
             }
