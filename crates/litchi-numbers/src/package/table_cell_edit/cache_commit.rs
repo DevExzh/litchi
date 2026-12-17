@@ -950,6 +950,7 @@ pub(super) fn prepare_range_dependency_payloads<'source>(
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FinalDependencySet<'source> {
     pub(super) engine: &'source [u8],
+    pub(super) source_caches: &'source [ExistingFormulaCache],
     pub(super) owners: &'source [cache::DependencyPayload<'source>],
     pub(super) record_tiles: &'source [cache::DependencyPayload<'source>],
     pub(super) range_tiles: &'source [cache::DependencyPayload<'source>],
@@ -1152,7 +1153,7 @@ pub(super) fn prepare_final_cache(
         let engine = message_payload(source, engine_route, path)?;
         Ok(((owners, records, overlay, engine), caller_usage))
     })?;
-    let (formula_cells, formula_entries, formula_payloads, _formula_caches) =
+    let (formula_cells, formula_entries, formula_payloads, formula_caches) =
         prepare_complete_formula_cells(source, target, identity, budget, path)?;
     let authored = prepare_final_cache_from_sets(
         source,
@@ -1161,6 +1162,7 @@ pub(super) fn prepare_final_cache(
         &overlay,
         FinalDependencySet {
             engine,
+            source_caches: &formula_caches,
             owners: &owners,
             record_tiles: &records,
             range_tiles: &[],
@@ -1296,6 +1298,7 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
     };
     let final_baseline = FinalBaseline {
         selected: &baseline,
+        source_caches: dependencies.source_caches,
         external: external_baseline,
         tables,
     };
@@ -1567,11 +1570,30 @@ fn to_native(value: crate::cell::FiniteF64) -> litchi_iwa_common::formula::Finit
 
 struct FinalBaseline<'source> {
     selected: &'source SemanticBaseline,
+    source_caches: &'source [ExistingFormulaCache],
     external: &'source [ExternalBaselineTable<'source>],
     tables: &'source [cache::TableGeometry],
 }
 
 impl cache::CacheBaseline for FinalBaseline<'_> {
+    fn is_uncached_formula(
+        &self,
+        owner: u32,
+        coordinate: cache::Coordinate,
+    ) -> Result<bool, cache::Error> {
+        if owner != self.selected.owner {
+            return Ok(false);
+        }
+        let index = self
+            .source_caches
+            .binary_search_by_key(&(coordinate.row, coordinate.column), |cache| {
+                (cache.row, cache.column)
+            })
+            .map_err(|_| cache::Error::InvalidSource)?;
+        let host = self.source_caches[index];
+        Ok(host.owner == owner && host.value.is_none() && host.formula_error.is_none())
+    }
+
     fn value(
         &self,
         owner: u32,
@@ -1624,7 +1646,10 @@ impl cache::CacheBaseline for FinalBaseline<'_> {
 
     fn lookup_work(&self, owner: u32) -> Result<usize, cache::Error> {
         if owner == self.selected.owner {
-            return self.selected.lookup_work(owner);
+            return Ok(self
+                .selected
+                .lookup_work(owner)?
+                .max(binary_search_work(self.source_caches.len())));
         }
         let position = self
             .external

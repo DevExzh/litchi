@@ -1100,7 +1100,6 @@ fn commit_existing_scalar_tiles(
                 &mut budget,
                 path,
             )?;
-            let _existing_cache_count = existing.caches.len();
             for formula in &authored.formulas {
                 if changes
                     .get(formula.change_index)
@@ -1463,6 +1462,7 @@ fn commit_existing_scalar_tiles(
                 &final_overlay,
                 cache_commit::FinalDependencySet {
                     engine,
+                    source_caches: &existing.caches,
                     owners: &dependency_owners,
                     record_tiles: &dependency_records,
                     range_tiles: &dependency_ranges,

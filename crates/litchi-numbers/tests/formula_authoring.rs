@@ -1403,6 +1403,67 @@ fn all_typed_caches_commit_through_native_tiles_and_reopen() -> TestResult {
 }
 
 #[test]
+fn editing_a_precedent_cannot_preserve_an_unsupported_formula_result() -> TestResult {
+    let source = Package::open(fixture_path())?;
+    let conditional = || {
+        Expression::function(
+            "IF",
+            [
+                Expression::cell(CellReference::relative(2, 1)),
+                Expression::text("ready")?,
+                Expression::text("wait")?,
+            ],
+        )
+    };
+    let before = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::boolean(true))?
+        .set_formula_cached_a1("C3", conditional()?, CachedValue::text("ready")?)?
+        .commit()?
+        .into_package();
+    let bytes = exact_bytes(&before);
+    let reopened = Package::from_bytes(&bytes)?;
+    let stale = reopened.set_table_cell_a1(0usize, 0usize, "B3", Input::boolean(false));
+    assert!(matches!(
+        stale,
+        Err(CellError::Refused(
+            litchi_numbers::table::cells::Refusal::UnsupportedDependency {
+                kind: DependencyKind::FormulaCache,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(exact_bytes(&reopened), bytes);
+    let unrelated = reopened.set_table_cell_a1(0usize, 0usize, "D3", Input::number(4.0)?)?;
+    let host = At::from_a1("C3")?;
+    assert_eq!(
+        unrelated
+            .package()
+            .table(0usize, 0usize)?
+            .unwrap()
+            .formula_cache(host),
+        reopened.table(0usize, 0usize)?.unwrap().formula_cache(host)
+    );
+
+    let uncached = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::boolean(true))?
+        .set_formula_a1("C3", conditional()?)?
+        .commit()?
+        .into_package();
+    let changed = uncached.set_table_cell_a1(0usize, 0usize, "B3", Input::boolean(false))?;
+    assert!(
+        changed
+            .package()
+            .table(0usize, 0usize)?
+            .unwrap()
+            .formula_cache(host)
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn text_cache_exact_noop_resolves_native_string_key() -> TestResult {
     let expression = || Expression::text("text cache exact");
     let authored = Package::open(fixture_path())?

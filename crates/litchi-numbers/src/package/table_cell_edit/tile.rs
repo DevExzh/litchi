@@ -247,6 +247,8 @@ pub(crate) enum FormulaCacheValue {
     Date(FiniteF64),
     Duration(FiniteF64),
     TextKey(u32),
+    /// Native kind 8 without a text cache. The engine can carry the detail.
+    Error,
 }
 
 /// One formula cell discovered by a complete occupied-slot scan.
@@ -1297,6 +1299,9 @@ fn scan_formula_cell(
         Some(CachedScalar::Boolean(value)) => Some(FormulaCacheValue::Boolean(value)),
         Some(CachedScalar::Date(value)) => Some(FormulaCacheValue::Date(value)),
         Some(CachedScalar::Duration(value)) => Some(FormulaCacheValue::Duration(value)),
+        Some(CachedScalar::Unsupported(8)) if view.formula_text_key().is_none() => {
+            Some(FormulaCacheValue::Error)
+        },
         Some(CachedScalar::Unsupported(_)) | None => {
             view.formula_text_key().map(FormulaCacheValue::TextKey)
         },
