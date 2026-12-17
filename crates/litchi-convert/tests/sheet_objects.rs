@@ -1796,6 +1796,7 @@ fn alternate_footers_and_printer_options_are_not_silently_discarded() {
             black_and_white: true,
             draft_quality: true,
             errors: litchi_xls::PrintErrors::Dashes,
+            printer_driver_data: Some(vec![0x5a; 32]),
             horizontal_resolution_dpi: 300,
             vertical_resolution_dpi: 600,
             copies: 3,
@@ -1825,6 +1826,7 @@ fn alternate_footers_and_printer_options_are_not_silently_discarded() {
                 "Setup.horizontalDpi",
                 "Setup.verticalDpi",
                 "Setup.copies",
+                "PLS.printerDriverData",
             ][..],
         ),
     ] {

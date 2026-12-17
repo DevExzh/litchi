@@ -1404,6 +1404,10 @@ fn read_sheet(
                 print.vertical_resolution_dpi().is_some_and(|dpi| dpi > 0),
                 "Setup.verticalDpi",
             ),
+            (
+                !setup.printer_driver_data().is_empty(),
+                "PLS.printerDriverData",
+            ),
         ] {
             if present {
                 recorder.unmapped(Category::PrintSettings, location, field)?;
