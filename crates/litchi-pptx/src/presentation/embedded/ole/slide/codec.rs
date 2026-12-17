@@ -604,12 +604,7 @@ fn is_space(byte: u8) -> bool {
 }
 
 fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    litchi_drawingml::lexical::escape_attribute(value)
 }
 
 #[cfg(test)]

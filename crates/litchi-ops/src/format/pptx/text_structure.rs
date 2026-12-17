@@ -1,8 +1,7 @@
 //! Paragraph and run `add` and `remove` in shape, table-cell and notes text
 //! bodies.
 //!
-//! `add(parent, paragraph, {text, align, bold, italic, size, color, font,
-//! font.latin})` inserts a paragraph into a shape or placeholder, a table
+//! `add(parent, paragraph, {text, align, bold, italic, size, color, font})` inserts a paragraph into a shape or placeholder, a table
 //! cell (`/slide[N]/table[M]/tr[R]/tc[C]`) or the speaker notes
 //! (`/slide[N]/notes`); `add(paragraph, run, {text, …})` inserts a text run.
 //! Placement follows DOCX paragraph insertion: start, end (the default), a
@@ -198,7 +197,7 @@ impl Pptx {
         located: Located,
         change: Change<'_>,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Position>)> {
         let source = self.editable_owner()?;
         let slide = Position::new(located.slide);
         let body = located.body;
@@ -209,6 +208,7 @@ impl Pptx {
             _ => source.clone(),
         };
         let native_limit = native_snapshot_budget(limits);
+        let mut inserted = None;
         let (target, proof) = match &owner {
             Editable::Source(package) => {
                 let mut edit = package
@@ -216,18 +216,25 @@ impl Pptx {
                     .map_err(super::write::native_error)?;
                 match change {
                     Change::InsertParagraph(position, properties) => {
-                        edit.insert_paragraph(slide, body, Position::new(position), properties)?;
+                        inserted = Some(edit.insert_paragraph_located(
+                            slide,
+                            body,
+                            Position::new(position),
+                            properties,
+                        )?);
                     },
                     Change::RemoveParagraph(paragraph) => {
                         edit.remove_paragraph(slide, body, Position::new(paragraph))?;
                     },
-                    Change::InsertRun(paragraph, position, properties) => edit.insert_run(
-                        slide,
-                        body,
-                        Position::new(paragraph),
-                        Position::new(position),
-                        properties,
-                    )?,
+                    Change::InsertRun(paragraph, position, properties) => {
+                        inserted = Some(edit.insert_run_located(
+                            slide,
+                            body,
+                            Position::new(paragraph),
+                            Position::new(position),
+                            properties,
+                        )?)
+                    },
                     Change::RemoveRun(paragraph, run) => {
                         edit.remove_run(slide, body, Position::new(paragraph), Position::new(run))?
                     },
@@ -241,18 +248,25 @@ impl Pptx {
                     .map_err(super::write::native_error)?;
                 match change {
                     Change::InsertParagraph(position, properties) => {
-                        edit.insert_paragraph(slide, body, Position::new(position), properties)?;
+                        inserted = Some(edit.insert_paragraph_located(
+                            slide,
+                            body,
+                            Position::new(position),
+                            properties,
+                        )?);
                     },
                     Change::RemoveParagraph(paragraph) => {
                         edit.remove_paragraph(slide, body, Position::new(paragraph))?;
                     },
-                    Change::InsertRun(paragraph, position, properties) => edit.insert_run(
-                        slide,
-                        body,
-                        Position::new(paragraph),
-                        Position::new(position),
-                        properties,
-                    )?,
+                    Change::InsertRun(paragraph, position, properties) => {
+                        inserted = Some(edit.insert_run_located(
+                            slide,
+                            body,
+                            Position::new(paragraph),
+                            Position::new(position),
+                            properties,
+                        )?)
+                    },
                     Change::RemoveRun(paragraph, run) => {
                         edit.remove_run(slide, body, Position::new(paragraph), Position::new(run))?
                     },
@@ -265,7 +279,7 @@ impl Pptx {
             Editable::Source(package) => self.adopt_source(package.clone())?,
             Editable::Eager(package) => self.adopt_eager(Arc::clone(package)),
         };
-        Ok(Commit::new(after, source, target, proof, 1))
+        Ok((Commit::new(after, source, target, proof, 1), inserted))
     }
 
     /// `add(parent, paragraph, {…})`.
@@ -281,6 +295,7 @@ impl Pptx {
         let parent_path = crate::node::Project::path(&resolved).to_string();
         drop(resolved);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Paragraph, node.props(), limits)?;
         let values = super::write::text::admit_for(
             &PARAGRAPH_WRITE_TABLE,
             node.props(),
@@ -320,12 +335,18 @@ impl Pptx {
                 ));
             },
         };
-        let commit = self.commit_text_structure(
+        let (commit, inserted) = self.commit_text_structure(
             located,
             Change::InsertParagraph(position, values.properties()),
             limits,
         )?;
-        let path = child_path(&parent_path, "paragraph", position)?;
+        let path = child_path(
+            &parent_path,
+            "paragraph",
+            inserted
+                .ok_or_else(|| error(Code::InternalError, "missing inserted paragraph"))?
+                .get(),
+        )?;
         Ok((commit, path))
     }
 
@@ -346,6 +367,7 @@ impl Pptx {
         drop(resolved);
         let located = text_body(&paragraph)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Run, node.props(), limits)?;
         let values =
             super::write::text::admit_for(&RUN_WRITE_TABLE, node.props(), Operation::Add, limits)?;
         if values
@@ -368,12 +390,12 @@ impl Pptx {
             .filter(|(_, run)| text::listed_run(run) == Some(Kind::Run))
             .map(|(index, _)| index)
             .collect();
-        let (at, ordinal) = match node.placement() {
-            None | Some(Placement::End) => (runs.len(), listed.len()),
-            Some(Placement::Start) => (0, 0),
+        let at = match node.placement() {
+            None | Some(Placement::End) => runs.len(),
+            Some(Placement::Start) => 0,
             Some(Placement::Position(position)) => match listed.get(position.get()) {
-                Some(index) => (*index, position.get()),
-                None => (runs.len(), listed.len()),
+                Some(index) => *index,
+                None => runs.len(),
             },
             Some(Placement::Before(path) | Placement::After(path)) => {
                 let sibling = crate::path::resolve::get(&nav, path)?;
@@ -390,8 +412,7 @@ impl Pptx {
                     ));
                 }
                 let after = matches!(node.placement(), Some(Placement::After(_)));
-                let at = text.run as usize + usize::from(after);
-                (at, listed.iter().filter(|index| **index < at).count())
+                text.run as usize + usize::from(after)
             },
             Some(Placement::Into(..)) => {
                 return Err(error(
@@ -400,12 +421,18 @@ impl Pptx {
                 ));
             },
         };
-        let commit = self.commit_text_structure(
+        let (commit, inserted) = self.commit_text_structure(
             located,
             Change::InsertRun(paragraph.paragraph as usize, at, values.properties()),
             limits,
         )?;
-        let path = child_path(&parent_path, "run", ordinal)?;
+        let path = child_path(
+            &parent_path,
+            "run",
+            inserted
+                .ok_or_else(|| error(Code::InternalError, "missing inserted run"))?
+                .get(),
+        )?;
         Ok((commit, path))
     }
 
@@ -442,6 +469,7 @@ impl Pptx {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let located = text_body(&text)?;
         self.commit_text_structure(located, change, limits)
+            .map(|(commit, _)| commit)
             .map(Some)
     }
 }

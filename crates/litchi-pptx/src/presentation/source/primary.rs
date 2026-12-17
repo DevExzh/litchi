@@ -1580,6 +1580,23 @@ impl Slide {
         self.scene_with_max_patch_bytes(crate::opened::Limits::default().max_patch_bytes())
     }
 
+    /// Check a direct shape path against the immutable append index for this
+    /// exact slide revision. A cache miss requires ordinary path resolution.
+    #[doc(hidden)]
+    pub fn proves_appended_shape(&self, position: Position, id: u32) -> Result<bool> {
+        self.package.check()?;
+        let matches = self.snapshot.context.is_none()
+            && self.snapshot.xml.unmanaged_bytes().is_some_and(|bytes| {
+                self.package
+                    .owner
+                    .text_boxes
+                    .inserted_location(&bytes, id)
+                    .is_some_and(|(_, ordinal)| ordinal == position)
+            });
+        self.package.check()?;
+        Ok(matches)
+    }
+
     /// Count direct auto shapes and all shapes in pre-order on a strictly readable slide.
     ///
     /// The first count is the insertion ordinal among ordinary shapes, excluding
@@ -1712,17 +1729,34 @@ impl Edit {
     /// signed package, and a failed resource admission leave this edit's
     /// previous staged state unchanged.
     pub fn insert_slide(&mut self, position: Position, layout_name: &str) -> Result<Slide> {
+        self.insert_slide_located(position, layout_name)
+            .map(|(slide, _)| slide)
+    }
+
+    /// Insert a slide and locate its stable key in the staged order.
+    #[doc(hidden)]
+    pub fn insert_slide_located(
+        &mut self,
+        position: Position,
+        layout_name: &str,
+    ) -> Result<(Slide, Position)> {
         self.working.check()?;
         let topology_budget =
             topology::topology_patch_budget(self.max_patch_bytes, self.shape_removals)?;
         let candidate = topology::insert(&self.working, position, layout_name, topology_budget)
             .map_err(insertion::map_error)?;
         let slide = candidate.presentation()?.slide(position)?;
+        let location = candidate
+            .order
+            .iter()
+            .position(|key| key == &slide.key)
+            .filter(|_| !self.working.order.contains(&slide.key))
+            .ok_or_else(|| Error::Invalid("slide insertion lost its new slide identity".into()))?;
         self.inserted.try_reserve(1).map_err(allocation)?;
         self.inserted
             .insert(slide.key.clone(), slide.snapshot.clone());
         self.working = candidate;
-        Ok(slide)
+        Ok((slide, Position::new(location)))
     }
 
     /// Add one plain DrawingML text box to an existing effective slide.
@@ -1753,6 +1787,31 @@ impl Edit {
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
         self.add_text_shape(slide, Some(preset), text, bounds)
+    }
+
+    /// Resolve the native ID returned by an append on the working slide.
+    /// Returns the staged scene position and the direct same-kind position.
+    ///
+    /// # Errors
+    /// Rejects an unknown slide, a missing or ambiguous drawing, and invalid XML.
+    pub fn inserted_shape_location(
+        &self,
+        slide: Position,
+        id: u32,
+    ) -> Result<(Position, Position)> {
+        let snapshot = self.working.snapshot_logical(slide.get())?;
+        if snapshot.context.is_none()
+            && let Some(xml) = snapshot.xml.unmanaged_bytes()
+            && let Some(location) = self.working.owner.text_boxes.inserted_location(&xml, id)
+        {
+            return Ok(location);
+        }
+        crate::opened::inserted_location(
+            snapshot.xml.as_bytes(),
+            id,
+            crate::opened::InsertedKind::Shape,
+            crate::open_options::selected(snapshot.semantic_limits.as_ref()).shape(),
+        )
     }
 
     fn add_text_shape(
@@ -2223,6 +2282,22 @@ impl Edit {
         position: Position,
         properties: crate::opened::TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_paragraph_located(slide, body, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_paragraph`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_paragraph`].
+    pub fn insert_paragraph_located(
+        &mut self,
+        slide: impl Into<Position>,
+        body: crate::opened::TextBody,
+        position: Position,
+        properties: crate::opened::TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -2231,6 +2306,10 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
     }
 
     /// Remove a paragraph of a text body of one effective slide, with the
@@ -2252,6 +2331,7 @@ impl Edit {
                 paragraph: paragraph.get(),
             },
         )
+        .map(|_| ())
     }
 
     /// Insert a text run into a paragraph of one effective slide, with the
@@ -2268,6 +2348,23 @@ impl Edit {
         position: Position,
         properties: crate::opened::TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_run_located(slide, body, paragraph, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_run`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_run`].
+    pub fn insert_run_located(
+        &mut self,
+        slide: impl Into<Position>,
+        body: crate::opened::TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: crate::opened::TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -2277,6 +2374,10 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
     }
 
     /// Remove a run child of a paragraph of one effective slide, with the
@@ -2300,6 +2401,7 @@ impl Edit {
                 run: run.get(),
             },
         )
+        .map(|_| ())
     }
 
     fn change_text_body(
@@ -2307,14 +2409,18 @@ impl Edit {
         slide: Position,
         body: crate::opened::TextBody,
         change: &crate::opened::TextChange<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Position>> {
+        let mut inserted = None;
         self.stage_slide_edit(
             slide,
             SlideEditSurface::Local(change.operation()),
             |_package, _snapshot| Ok(None),
-            |edit| edit.change_text_body(body, change),
+            |edit| {
+                inserted = edit.change_text_body(body, change)?;
+                Ok(1)
+            },
         )
-        .map(|_| ())
+        .map(|_| inserted)
     }
 
     /// Apply several bounded batches of rich text edits to one effective
@@ -2758,6 +2864,22 @@ impl Edit {
                     encoded,
                     max_patch_bytes,
                 ));
+            }
+            if let Some(operation) = local_only {
+                // A structural change uses the topology replay path even
+                // for in-memory patches. Check both endpoints before a
+                // local-only composite can escape with an unusable undo.
+                let verify = |result: Result<Commit>| match result {
+                    Ok(_) => Ok(()),
+                    Err(Error::Invalid(_) | Error::Refused(_)) => Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedOperation,
+                        operation,
+                        "the combined slide and formatting changes cannot be replayed together",
+                    )),
+                    Err(error) => Err(error),
+                };
+                verify(source.apply(&patch))?;
+                verify(self.working.apply(&patch.inverse()))?;
             }
             return Ok(commit_of(self.working, patch));
         }

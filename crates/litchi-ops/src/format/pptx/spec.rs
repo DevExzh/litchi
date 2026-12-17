@@ -356,6 +356,66 @@ pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &
 
 pub(crate) use super::super::presentation_values::ALIGN;
 
+static LINE_DASH: Tokens = Tokens::new(
+    "stroke dash",
+    &[
+        "solid",
+        "dot",
+        "dash",
+        "lgDash",
+        "dashDot",
+        "lgDashDot",
+        "lgDashDotDot",
+        "sysDash",
+        "sysDot",
+        "sysDashDot",
+        "sysDashDotDot",
+    ],
+    &[("longdash", 3), ("longdashdot", 5)],
+);
+static LINE_CAP: Tokens = Tokens::new(
+    "stroke cap",
+    &["flat", "round", "square"],
+    &[("rnd", 1), ("sq", 2)],
+);
+static LINE_COMPOUND: Tokens = Tokens::new(
+    "compound stroke",
+    &["sng", "dbl", "thickThin", "thinThick", "tri"],
+    &[],
+);
+static LINE_ALIGN: Tokens = Tokens::new("stroke alignment", &["ctr", "in"], &[]);
+static LINE_END: Tokens = Tokens::new(
+    "arrowhead",
+    &["none", "triangle", "stealth", "diamond", "oval", "arrow"],
+    &[],
+);
+static AUTO_FIT: Tokens = Tokens::new(
+    "text autofit",
+    &["none", "normal", "shape"],
+    &[
+        ("false", 0),
+        ("noautofit", 0),
+        ("normautofit", 1),
+        ("resize", 2),
+        ("shrink", 1),
+        ("spautofit", 2),
+        ("true", 1),
+    ],
+);
+static TEXT_DIRECTION: Tokens = Tokens::new(
+    "text orientation",
+    &[
+        "horizontal",
+        "vertical90",
+        "vertical270",
+        "eaVert",
+        "stacked",
+        "mongolianVert",
+        "wordArtVertRtl",
+    ],
+    &[("horz", 0), ("vert", 1), ("vert270", 2), ("wordartvert", 4)],
+);
+
 /// Reading direction.
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 
@@ -437,10 +497,9 @@ pub(crate) static SLIDE_SIZE: Tokens = Tokens::new(
 
 /// Slide sizes: printed points first (`FormatEmuPaired`).
 const SLIDE_LENGTH: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::PointsFirst);
-/// Table and SmartArt positions: `FormatEmuLossy`.
-const LOSSY_POSITION: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
-/// Table and SmartArt extents: `FormatEmuLossy`.
-const LOSSY_EXTENT: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Lossy);
+/// The display spelling of a table or SmartArt coordinate is rounded.
+/// The length value and transform used for editing retain all native EMUs.
+const FRAME_DISPLAY: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
 /// Paragraph spacing in points (`FormatPptSpacing`).
 const SPACING: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Points);
 /// Paragraph indents and margins in points (`FormatPptIndentPoints`).
@@ -513,7 +572,7 @@ macro_rules! pptx_prop {
 
 props! {
     /// The presentation root (`PowerPointHandler.Query.cs` `Get("/")`).
-    PRESENTATION_PROPS, RootKey {
+    ROOT_PROPS, RootKey {
         SlideWidth = "slideWidth": ValueType::Length(SLIDE_LENGTH),
         SlideHeight = "slideHeight": ValueType::Length(SLIDE_LENGTH),
         SlideSize = "slideSize": ValueType::Token(&SLIDE_SIZE),
@@ -566,8 +625,8 @@ props! {
         IsTitle = "isTitle": ValueType::Bool,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Font = "font": ValueType::Text,
         FontLatin = "font.latin": ValueType::Text,
         FontEa = "font.ea": ValueType::Text,
@@ -600,6 +659,24 @@ props! {
         Line = "line": ValueType::Text,
         LineWidth = "lineWidth": EXTENT,
         Geometry = "geometry": ValueType::Text,
+        Lang = "lang": ValueType::Text,
+        Kern = "kern": ValueType::Int,
+        BodyAnchor = "valign": ValueType::Token(&VALIGN),
+        BodyDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
+        Wrap = "wrap": ValueType::Bool,
+        Columns = "columns": ValueType::Int,
+        Insets = "margin": ValueType::Text,
+        AutoFit = "autoFit": ValueType::Token(&AUTO_FIT),
+        FontScale = "fontScale": ValueType::Text,
+        LineReduction = "lnSpcReduction": ValueType::Text,
+        LineDash = "lineDash": ValueType::Token(&LINE_DASH),
+        LineCap = "lineCap": ValueType::Token(&LINE_CAP),
+        LineJoin = "lineJoin": ValueType::Text,
+        MiterLimit = "miterLimit": ValueType::Int,
+        Compound = "cmpd": ValueType::Token(&LINE_COMPOUND),
+        LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
+        HeadEnd = "headEnd": ValueType::Token(&LINE_END),
+        TailEnd = "tailEnd": ValueType::Token(&LINE_END),
     }
 }
 
@@ -615,8 +692,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -634,8 +711,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -682,8 +759,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -709,11 +786,16 @@ props! {
         LastCol = "lastCol": ValueType::Bool,
         BandedRows = "bandedRows": ValueType::Bool,
         BandedCols = "bandedCols": ValueType::Bool,
-        X = "x": ValueType::Length(LOSSY_POSITION),
-        Y = "y": ValueType::Length(LOSSY_POSITION),
-        Width = "width": ValueType::Length(LOSSY_EXTENT),
-        Height = "height": ValueType::Length(LOSSY_EXTENT),
+        X = "x": ValueType::Length(FRAME_DISPLAY),
+        Y = "y": ValueType::Length(FRAME_DISPLAY),
+        Width = "width": ValueType::Length(FRAME_DISPLAY),
+        Height = "height": ValueType::Length(FRAME_DISPLAY),
         Zorder = "zorder": ValueType::Int,
+        Alt = "alt": ValueType::Text,
+        ColWidths = "colWidths": ValueType::Text,
+        RowHeight = "rowHeight": POSITION,
+        HorizontalBorder = "border.horizontal": ValueType::Text,
+        VerticalBorder = "border.vertical": ValueType::Text,
     }
 }
 
@@ -725,10 +807,10 @@ props! {
     SMARTART_PROPS, SmartArtKey {
         Name = "name": ValueType::Text,
         Id = "id": ValueType::Int; raw,
-        X = "x": ValueType::Length(LOSSY_POSITION),
-        Y = "y": ValueType::Length(LOSSY_POSITION),
-        Width = "width": ValueType::Length(LOSSY_EXTENT),
-        Height = "height": ValueType::Length(LOSSY_EXTENT),
+        X = "x": ValueType::Length(FRAME_DISPLAY),
+        Y = "y": ValueType::Length(FRAME_DISPLAY),
+        Width = "width": ValueType::Length(FRAME_DISPLAY),
+        Height = "height": ValueType::Length(FRAME_DISPLAY),
         Zorder = "zorder": ValueType::Int,
         Layout = "layout": ValueType::Text,
         LayoutId = "layoutId": ValueType::Text,
@@ -786,7 +868,7 @@ props! {
 props! {
     /// A table row (`table-row.json`): its height.
     ROW_PROPS, RowKey {
-        Height = "height": EXTENT,
+        Height = "height": POSITION,
     }
 }
 
@@ -804,6 +886,20 @@ props! {
         Rowspan = "rowspan": ValueType::Int,
         Hmerge = "hmerge": ValueType::Bool,
         Vmerge = "vmerge": ValueType::Bool,
+        Direction = "direction": ValueType::Token(&DIRECTION),
+        Wrap = "wrap": ValueType::Bool,
+        LineSpacing = "lineSpacing": ValueType::Text,
+        SpaceBefore = "spaceBefore": ValueType::Length(SPACING),
+        SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
+        BorderAll = "border.all": ValueType::Text,
+        BorderLeft = "border.left": ValueType::Text,
+        BorderRight = "border.right": ValueType::Text,
+        BorderTop = "border.top": ValueType::Text,
+        BorderBottom = "border.bottom": ValueType::Text,
+        BorderDown = "border.tl2br": ValueType::Text,
+        BorderUp = "border.tr2bl": ValueType::Text,
+        TextDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
+        Baseline = "baseline": ValueType::Text,
     }
 }
 
@@ -914,8 +1010,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -937,7 +1033,7 @@ props! {
 props! {
     /// A table grid column (`PowerPointHandler.Query.cs` `col` branch).
     COLUMN_PROPS, ColumnKey {
-        Width = "width": EXTENT,
+        Width = "width": POSITION,
     }
 }
 
@@ -966,6 +1062,50 @@ props! {
         BodyFontComplexScript = "bodyFont.cs": ValueType::Text,
         Name = "name": ValueType::Text,
     }
+}
+
+/// OfficeCLI root spellings of the presentation theme's colors and typefaces.
+pub(super) const ROOT_THEME: &[(&str, ThemeKey)] = &[
+    ("theme.color.dk1", ThemeKey::Dark1),
+    ("theme.color.lt1", ThemeKey::Light1),
+    ("theme.color.dk2", ThemeKey::Dark2),
+    ("theme.color.lt2", ThemeKey::Light2),
+    ("theme.color.accent1", ThemeKey::Accent1),
+    ("theme.color.accent2", ThemeKey::Accent2),
+    ("theme.color.accent3", ThemeKey::Accent3),
+    ("theme.color.accent4", ThemeKey::Accent4),
+    ("theme.color.accent5", ThemeKey::Accent5),
+    ("theme.color.accent6", ThemeKey::Accent6),
+    ("theme.color.hlink", ThemeKey::Hyperlink),
+    ("theme.color.folHlink", ThemeKey::FollowedHyperlink),
+    ("theme.font.major.latin", ThemeKey::HeadingFont),
+    ("theme.font.minor.latin", ThemeKey::BodyFont),
+    ("theme.font.major.eastAsia", ThemeKey::HeadingFontEastAsian),
+    ("theme.font.minor.eastAsia", ThemeKey::BodyFontEastAsian),
+];
+
+pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
+    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len()];
+    let mut i = 0;
+    while i < ROOT_PROPS.len() {
+        entries[i] = ROOT_PROPS[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < ROOT_THEME.len() {
+        let (name, key) = ROOT_THEME[j];
+        let mut prop = THEME_CAPABILITY_PROPS[key as usize];
+        prop.name = name;
+        entries[i + j] = prop;
+        j += 1;
+    }
+    entries
+};
+
+pub(super) fn root_theme_at(index: usize) -> Option<ThemeKey> {
+    ROOT_THEME
+        .get(index.checked_sub(ROOT_PROPS.len())?)
+        .map(|&(_, key)| key)
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,8 +1165,6 @@ const fn property_gap(
 }
 
 const SHAPE_FILL: &str = "the shape does not project fill opacity";
-const BODY_PROPS: &str =
-    "the text-body reader applies body-property defaults, so local values are unknown";
 
 // ---------------------------------------------------------------------------
 // The table
@@ -1285,7 +1423,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/connector[@id=ID]", "/slide[N]/connector[N]"],
-            FRAME_PROPS,
+            CONNECTOR_PROPS,
         ),
         element(
             SmartArt,
@@ -1603,17 +1741,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "the slide's notes live in another part; read /slide[N]/notes",
         ),
         property_gap("shape", "opacity", "not supported yet", SHAPE_FILL),
-        property_gap("shape", "valign", "not supported yet", BODY_PROPS),
-        property_gap("shape", "margin", "not supported yet", BODY_PROPS),
-        property_gap("shape", "wrap", "not supported yet", BODY_PROPS),
-        property_gap("shape", "autoFit", "not supported yet", BODY_PROPS),
-        property_gap("shape", "textDirection", "not supported yet", BODY_PROPS),
-        property_gap(
-            "table",
-            "colWidths",
-            "not supported yet",
-            "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]",
-        ),
         property_gap(
             "picture",
             "mediaType",
@@ -1646,6 +1773,29 @@ pub(super) enum ClickKey {
     Tooltip,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DrawingKey {
+    Rotation,
+    FlipH,
+    FlipV,
+    Line,
+    LineWidth,
+    LineDash,
+    LineCap,
+    LineJoin,
+    MiterLimit,
+    Compound,
+    LineAlign,
+    HeadEnd,
+    TailEnd,
+    Crop,
+    CropSide(usize),
+    Opacity,
+    Brightness,
+    Contrast,
+    Compression,
+}
+
 /// Rich text assignments for shapes, paragraphs, runs and table cells
 /// (`litchi_pptx::opened::TextProperties`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1657,8 +1807,33 @@ pub(super) enum TextSetter {
     Color,
     Font,
     FontLatin,
+    FontEa,
+    FontCs,
+    Lang,
+    Spacing,
+    Baseline,
+    Kern,
+    Highlight,
+    Cap,
+    BodyAnchor,
+    BodyDirection,
+    Wrap,
+    Columns,
+    Insets,
+    AutoFit,
+    FontScale,
+    LineReduction,
+    Indent,
+    MarginLeft,
+    MarginRight,
+    Direction,
+    LineSpacing,
+    SpaceBefore,
+    SpaceAfter,
+    List,
     Align,
     Fill,
+    Drawing(DrawingKey),
     /// A shape's own fill (`p:spPr`), `none` or a colour.
     ShapeFill,
     /// A shape's preset geometry (`a:prstGeom`).
@@ -1674,6 +1849,7 @@ pub(super) enum TextSetter {
     Valign,
     /// One table cell inset.
     Margin(litchi_pptx::opened::CellMargin),
+    Border(Option<litchi_pptx::table::CellEdge>),
     /// Every table cell inset at once (`padding`).
     Padding,
 }
@@ -1687,16 +1863,98 @@ const fn text_add_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::
 
 /// A write entry for `spec` with a text setter; `get` keeps the spec's
 /// read flag (write-only entries have none).
+pub(super) const fn bounds_constraint(name: &str, min_extent: i64) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    use litchi_drawingml::coordinate::{MAX_EMU, MIN_EMU};
+    let min = if const_eq(name, "x") || const_eq(name, "y") {
+        MIN_EMU
+    } else if const_eq(name, "width") || const_eq(name, "height") {
+        min_extent
+    } else {
+        return Constraint::None;
+    };
+    Constraint::Length {
+        min: Length::from_emu(min),
+        max: Length::from_emu(MAX_EMU),
+    }
+}
+
+pub(super) const fn drawing_constraint(key: DrawingKey) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    match key {
+        DrawingKey::Brightness | DrawingKey::Contrast => Constraint::Number {
+            min: -100.0,
+            max: 100.0,
+        },
+        // Opacity is a fraction, as the picture reader reports it and as
+        // shape creation accepts it.
+        DrawingKey::Opacity => Constraint::Number { min: 0.0, max: 1.0 },
+        DrawingKey::CropSide(_) => Constraint::Number {
+            min: i32::MIN as f64 / 1000.0,
+            max: i32::MAX as f64 / 1000.0,
+        },
+        DrawingKey::MiterLimit => Constraint::Int {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+        DrawingKey::LineWidth => Constraint::Length {
+            min: crate::value::Length::from_emu(0),
+            max: crate::value::Length::from_emu(20_116_800),
+        },
+        DrawingKey::Rotation => Constraint::Number {
+            min: i32::MIN as f64 / 60_000.0,
+            max: i32::MAX as f64 / 60_000.0,
+        },
+        _ => Constraint::None,
+    }
+}
+
+const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    match setter {
+        TextSetter::Font
+        | TextSetter::FontLatin
+        | TextSetter::FontEa
+        | TextSetter::FontCs
+        | TextSetter::Lang => Constraint::NotEmpty,
+        TextSetter::Padding | TextSetter::Margin(_) => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(i32::MAX as i64),
+        },
+        TextSetter::Columns => Constraint::Int { min: 1, max: 16 },
+        TextSetter::Kern => Constraint::Int {
+            min: 0,
+            max: 400_000,
+        },
+        TextSetter::Spacing => Constraint::Number {
+            min: -4000.0,
+            max: 4000.0,
+        },
+        TextSetter::Indent => Constraint::Length {
+            min: Length::from_emu(-51_206_400),
+            max: Length::from_emu(51_206_400),
+        },
+        TextSetter::MarginLeft | TextSetter::MarginRight => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(51_206_400),
+        },
+        TextSetter::SpaceBefore | TextSetter::SpaceAfter => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(20_116_800),
+        },
+        TextSetter::Drawing(key) => drawing_constraint(key),
+        _ => Constraint::None,
+    }
+}
+
 const fn text_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::Entry<TextSetter> {
-    use crate::registry::{Access, Constraint, Entry};
+    use crate::registry::{Access, Entry};
     Entry {
         spec,
         access: Access::Set(setter),
-        constraint: if matches!(setter, TextSetter::Font | TextSetter::FontLatin) {
-            Constraint::NotEmpty
-        } else {
-            Constraint::None
-        },
+        constraint: text_constraint(setter),
         clear: !matches!(setter, TextSetter::Text),
     }
 }
@@ -1751,6 +2009,22 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
             text_add_entry(spec, TextSetter::Underline)
         } else if index == RunKey::Strike as usize {
             text_add_entry(spec, TextSetter::Strike)
+        } else if index == RunKey::FontEa as usize {
+            text_add_entry(spec, TextSetter::FontEa)
+        } else if index == RunKey::FontCs as usize {
+            text_add_entry(spec, TextSetter::FontCs)
+        } else if index == RunKey::Lang as usize {
+            text_add_entry(spec, TextSetter::Lang)
+        } else if index == RunKey::Spacing as usize {
+            text_add_entry(spec, TextSetter::Spacing)
+        } else if index == RunKey::Kern as usize {
+            text_add_entry(spec, TextSetter::Kern)
+        } else if index == RunKey::Highlight as usize {
+            text_add_entry(spec, TextSetter::Highlight)
+        } else if index == RunKey::Cap as usize {
+            text_add_entry(spec, TextSetter::Cap)
+        } else if index == RunKey::Baseline as usize {
+            text_add_entry(spec, TextSetter::Baseline)
         } else if index == RunKey::Link as usize {
             run_click_entry(spec, TextSetter::Click(ClickKey::Link))
         } else if index == RunKey::Tooltip as usize {
@@ -1866,6 +2140,42 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         entries[i] = crate::registry::Entry::read(CELL_PROPS[i]);
         i += 1;
     }
+    entries[CellKey::Direction as usize] = text_entry(
+        CELL_PROPS[CellKey::Direction as usize],
+        TextSetter::Direction,
+    );
+    entries[CellKey::LineSpacing as usize] = text_entry(
+        CELL_PROPS[CellKey::LineSpacing as usize],
+        TextSetter::LineSpacing,
+    );
+    entries[CellKey::SpaceBefore as usize] = text_entry(
+        CELL_PROPS[CellKey::SpaceBefore as usize],
+        TextSetter::SpaceBefore,
+    );
+    entries[CellKey::SpaceAfter as usize] = text_entry(
+        CELL_PROPS[CellKey::SpaceAfter as usize],
+        TextSetter::SpaceAfter,
+    );
+    use litchi_pptx::table::CellEdge;
+    let borders = [
+        None,
+        Some(CellEdge::Left),
+        Some(CellEdge::Right),
+        Some(CellEdge::Top),
+        Some(CellEdge::Bottom),
+    ];
+    let mut edge = 0;
+    while edge < borders.len() {
+        let i = CellKey::BorderAll as usize + edge;
+        entries[i] = text_entry(CELL_PROPS[i], TextSetter::Border(borders[edge]));
+        edge += 1;
+    }
+    entries[CellKey::TextDirection as usize] = text_entry(
+        CELL_PROPS[CellKey::TextDirection as usize],
+        TextSetter::BodyDirection,
+    );
+    entries[CellKey::Baseline as usize] =
+        text_entry(CELL_PROPS[CellKey::Baseline as usize], TextSetter::Baseline);
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -1890,13 +2200,14 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
 }
 /// OfficeCLI's table-cell aliases of writable properties
 /// (`table-cell.json`).
-const CELL_WRITE_ALIASES: [crate::registry::Alias; 17] = {
+const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
     use crate::registry::Alias;
     const BASE: usize = CELL_PROPS.len();
     const fn alias(name: &'static str, entry: usize) -> Alias {
         Alias { name, entry }
     }
     [
+        alias("border", CellKey::BorderAll as usize),
         alias("background", CellKey::Fill as usize),
         alias("shd", CellKey::Fill as usize),
         alias("shading", CellKey::Fill as usize),
@@ -1916,7 +2227,7 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 17] = {
         alias("margin", BASE + 9),
     ]
 };
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 17> =
+pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
@@ -1960,6 +2271,98 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::Underline))
         } else if index == ShapeKey::Strike as usize {
             Some(ShapeSetter::Format(TextSetter::Strike))
+        } else if index == ShapeKey::FontEa as usize {
+            Some(ShapeSetter::Format(TextSetter::FontEa))
+        } else if index == ShapeKey::FontCs as usize {
+            Some(ShapeSetter::Format(TextSetter::FontCs))
+        } else if index == ShapeKey::Lang as usize {
+            Some(ShapeSetter::Format(TextSetter::Lang))
+        } else if index == ShapeKey::Spacing as usize {
+            Some(ShapeSetter::Format(TextSetter::Spacing))
+        } else if index == ShapeKey::Kern as usize {
+            Some(ShapeSetter::Format(TextSetter::Kern))
+        } else if index == ShapeKey::Highlight as usize {
+            Some(ShapeSetter::Format(TextSetter::Highlight))
+        } else if index == ShapeKey::Cap as usize {
+            Some(ShapeSetter::Format(TextSetter::Cap))
+        } else if index == ShapeKey::Indent as usize {
+            Some(ShapeSetter::Format(TextSetter::Indent))
+        } else if index == ShapeKey::MarginLeft as usize {
+            Some(ShapeSetter::Format(TextSetter::MarginLeft))
+        } else if index == ShapeKey::MarginRight as usize {
+            Some(ShapeSetter::Format(TextSetter::MarginRight))
+        } else if index == ShapeKey::Direction as usize {
+            Some(ShapeSetter::Format(TextSetter::Direction))
+        } else if index == ShapeKey::LineSpacing as usize {
+            Some(ShapeSetter::Format(TextSetter::LineSpacing))
+        } else if index == ShapeKey::SpaceBefore as usize {
+            Some(ShapeSetter::Format(TextSetter::SpaceBefore))
+        } else if index == ShapeKey::SpaceAfter as usize {
+            Some(ShapeSetter::Format(TextSetter::SpaceAfter))
+        } else if index == ShapeKey::List as usize {
+            Some(ShapeSetter::Format(TextSetter::List))
+        } else if index == ShapeKey::BodyAnchor as usize {
+            Some(ShapeSetter::Format(TextSetter::BodyAnchor))
+        } else if index == ShapeKey::BodyDirection as usize {
+            Some(ShapeSetter::Format(TextSetter::BodyDirection))
+        } else if index == ShapeKey::Wrap as usize {
+            Some(ShapeSetter::Format(TextSetter::Wrap))
+        } else if index == ShapeKey::Columns as usize {
+            Some(ShapeSetter::Format(TextSetter::Columns))
+        } else if index == ShapeKey::Insets as usize {
+            Some(ShapeSetter::Format(TextSetter::Insets))
+        } else if index == ShapeKey::AutoFit as usize {
+            Some(ShapeSetter::Format(TextSetter::AutoFit))
+        } else if index == ShapeKey::FontScale as usize {
+            Some(ShapeSetter::Format(TextSetter::FontScale))
+        } else if index == ShapeKey::LineReduction as usize {
+            Some(ShapeSetter::Format(TextSetter::LineReduction))
+        } else if index == ShapeKey::Rotation as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::Rotation,
+            )))
+        } else if index == ShapeKey::FlipH as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::FlipH)))
+        } else if index == ShapeKey::FlipV as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::FlipV)))
+        } else if index == ShapeKey::Line as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::Line)))
+        } else if index == ShapeKey::LineWidth as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineWidth,
+            )))
+        } else if index == ShapeKey::LineDash as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineDash,
+            )))
+        } else if index == ShapeKey::LineCap as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineCap,
+            )))
+        } else if index == ShapeKey::LineJoin as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineJoin,
+            )))
+        } else if index == ShapeKey::MiterLimit as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::MiterLimit,
+            )))
+        } else if index == ShapeKey::Compound as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::Compound,
+            )))
+        } else if index == ShapeKey::LineAlign as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineAlign,
+            )))
+        } else if index == ShapeKey::HeadEnd as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::HeadEnd,
+            )))
+        } else if index == ShapeKey::TailEnd as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::TailEnd,
+            )))
         } else if index == ShapeKey::Link as usize {
             Some(ShapeSetter::Click(ClickKey::Link))
         } else if index == ShapeKey::Tooltip as usize {
@@ -1971,17 +2374,15 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             // Text boxes take their formatting at creation too:
             // the native add and the body formatting stage in one edit.
             entries[index].access = Access::SetAndAdd(setter);
-            if matches!(setter, ShapeSetter::Format(_)) {
-                entries[index].clear = true;
-                if index == ShapeKey::Font as usize || index == ShapeKey::FontLatin as usize {
-                    entries[index].constraint = Constraint::NotEmpty;
-                }
+            if let ShapeSetter::Format(text) = setter {
+                entries[index].clear = !matches!(text, TextSetter::Drawing(_));
+                entries[index].constraint = text_constraint(text);
             }
-            if index == ShapeKey::Width as usize || index == ShapeKey::Height as usize {
-                entries[index].constraint = Constraint::Length {
-                    min: crate::value::Length::from_emu(1),
-                    max: crate::value::Length::from_emu(i64::MAX),
-                };
+            if matches!(
+                setter,
+                ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height
+            ) {
+                entries[index].constraint = bounds_constraint(SHAPE_PROPS[index].name, 1);
             }
         }
         index += 1;
@@ -2002,9 +2403,13 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 8] = {
+const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 9] = {
     use crate::registry::Alias;
     [
+        Alias {
+            name: "lineColor",
+            entry: ShapeKey::Line as usize,
+        },
         Alias {
             name: "left",
             entry: ShapeKey::X as usize,
@@ -2040,7 +2445,7 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 8] = {
         },
     ]
 };
-pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 8> =
+pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 9> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
 pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
@@ -2048,6 +2453,8 @@ pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
     &SHAPE_WRITE_TABLE.prop_aliases();
 pub(crate) const PARAGRAPH_PROP_ALIASES: &[crate::registry::PropAlias] =
     &PARAGRAPH_WRITE_TABLE.prop_aliases();
+pub(crate) const CELL_PROP_ALIASES: &[crate::registry::PropAlias] =
+    &CELL_WRITE_TABLE.prop_aliases();
 pub(crate) const RUN_PROP_ALIASES: &[crate::registry::PropAlias] = &RUN_WRITE_TABLE.prop_aliases();
 
 /// The placeholder's capability rows: the shape's, with `add` only for the
@@ -2064,7 +2471,7 @@ const fn placeholder_capability_props() -> [PropSpec; SHAPE_WRITE_COUNT] {
     props
 }
 
-const fn const_eq(left: &str, right: &str) -> bool {
+pub(super) const fn const_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
         return false;
@@ -2366,6 +2773,7 @@ pub(crate) const REPLY_CAPABILITY_PROPS: &[PropSpec] = &REPLY_WRITE_TABLE.readab
 /// Picture insertion assignments (`add` only).
 #[derive(Clone, Copy)]
 pub(super) enum PictureSetter {
+    Drawing(DrawingKey),
     Src,
     Name,
     /// The alternative text (`cNvPr@descr`).
@@ -2377,8 +2785,38 @@ pub(super) enum PictureSetter {
     /// The click action.
     Click(ClickKey),
 }
+pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 7];
+    let mut i = 0;
+    while i < FRAME_PROPS.len() {
+        out[i] = FRAME_PROPS[i];
+        i += 1;
+    }
+    let outline = [
+        ShapeKey::Line,
+        ShapeKey::LineWidth,
+        ShapeKey::LineDash,
+        ShapeKey::LineJoin,
+        ShapeKey::MiterLimit,
+        ShapeKey::HeadEnd,
+        ShapeKey::TailEnd,
+    ];
+    let mut j = 0;
+    while j < outline.len() {
+        out[i + j] = SHAPE_PROPS[outline[j] as usize];
+        j += 1;
+    }
+    out[i].name = "color";
+    out
+};
+
+static BLIP_COMPRESSION: Tokens = Tokens::new(
+    "picture compression",
+    &["email", "screen", "print", "hqprint", "none"],
+    &[],
+);
 pub(super) const PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 5];
+    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 9];
     let mut i = 0;
     while i < LINKED_FRAME_PROPS.len() {
         props[i] = LINKED_FRAME_PROPS[i];
@@ -2388,6 +2826,10 @@ pub(super) const PICTURE_PROPS: &[PropSpec] = &{
     props[i + 2] = PropSpec::new("cropTop", ValueType::Number);
     props[i + 3] = PropSpec::new("cropRight", ValueType::Number);
     props[i + 4] = PropSpec::new("cropBottom", ValueType::Number);
+    props[i + 5] = PropSpec::new("opacity", ValueType::Number);
+    props[i + 6] = PropSpec::new("brightness", ValueType::Number);
+    props[i + 7] = PropSpec::new("contrast", ValueType::Number);
+    props[i + 8] = PropSpec::new("compressionState", ValueType::Token(&BLIP_COMPRESSION));
     props
 };
 const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
@@ -2409,6 +2851,27 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Width)
         } else if index == LinkedFrameKey::Height as usize {
             Some(PictureSetter::Height)
+        } else if index == LinkedFrameKey::Rotation as usize {
+            Some(PictureSetter::Drawing(DrawingKey::Rotation))
+        } else if index == LinkedFrameKey::FlipH as usize {
+            Some(PictureSetter::Drawing(DrawingKey::FlipH))
+        } else if index == LinkedFrameKey::FlipV as usize {
+            Some(PictureSetter::Drawing(DrawingKey::FlipV))
+        } else if index == LINKED_FRAME_PROPS.len() {
+            Some(PictureSetter::Drawing(DrawingKey::Crop))
+        } else if index >= LINKED_FRAME_PROPS.len() + 5 {
+            Some(PictureSetter::Drawing(
+                match index - LINKED_FRAME_PROPS.len() {
+                    5 => DrawingKey::Opacity,
+                    6 => DrawingKey::Brightness,
+                    7 => DrawingKey::Contrast,
+                    _ => DrawingKey::Compression,
+                },
+            ))
+        } else if index > LINKED_FRAME_PROPS.len() {
+            Some(PictureSetter::Drawing(DrawingKey::CropSide(
+                index - LINKED_FRAME_PROPS.len() - 1,
+            )))
         } else {
             None
         };
@@ -2427,13 +2890,9 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
                     } else {
                         Access::SetAndAdd(setter)
                     },
-                    constraint: if matches!(setter, PictureSetter::Width | PictureSetter::Height) {
-                        Constraint::Length {
-                            min: crate::value::Length::from_emu(1),
-                            max: crate::value::Length::from_emu(i64::MAX),
-                        }
-                    } else {
-                        Constraint::None
+                    constraint: match setter {
+                        PictureSetter::Drawing(key) => drawing_constraint(key),
+                        _ => bounds_constraint(spec.name, 1),
                     },
                     clear: matches!(setter, PictureSetter::Alt),
                 },
@@ -2634,16 +3093,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
             Some(access) => Entry {
                 spec,
                 access,
-                constraint: if index == ChartKey::Width as usize
-                    || index == ChartKey::Height as usize
-                {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else {
-                    Constraint::None
-                },
+                constraint: bounds_constraint(spec.name, 1),
                 clear: index == ChartKey::Title as usize || index == ChartKey::CatTitle as usize,
             },
             None => Entry::read(spec),
@@ -2837,17 +3287,10 @@ const fn smartart_write_entries() -> [crate::registry::Entry<SmartArtSetter>; SM
             Some(access) => Entry {
                 spec,
                 access,
-                constraint: if index == SmartArtKey::Width as usize
-                    || index == SmartArtKey::Height as usize
-                {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else if index == SmartArtKey::Layout as usize {
+                constraint: if index == SmartArtKey::Layout as usize {
                     Constraint::NotEmpty
                 } else {
-                    Constraint::None
+                    bounds_constraint(spec.name, 1)
                 },
                 clear: false,
             },
@@ -2974,7 +3417,12 @@ pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.read
 /// table` keys Litchi authors: `rows`, `cols`, `data`, `name` and the frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TableSetter {
+    HorizontalBorder,
+    VerticalBorder,
+    ColWidths,
+    RowHeight,
     Name,
+    Style,
     Rows,
     Cols,
     X,
@@ -3010,10 +3458,20 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
             Some(TableSetter::Rows)
         } else if index == TableKey::Cols as usize {
             Some(TableSetter::Cols)
+        } else if index == TableKey::HorizontalBorder as usize {
+            Some(TableSetter::HorizontalBorder)
+        } else if index == TableKey::VerticalBorder as usize {
+            Some(TableSetter::VerticalBorder)
+        } else if index == TableKey::ColWidths as usize {
+            Some(TableSetter::ColWidths)
+        } else if index == TableKey::RowHeight as usize {
+            Some(TableSetter::RowHeight)
         } else if index == TableKey::X as usize {
             Some(TableSetter::X)
         } else if index == TableKey::Y as usize {
             Some(TableSetter::Y)
+        } else if index == TableKey::Style as usize {
+            Some(TableSetter::Style)
         } else if index == TableKey::Width as usize {
             Some(TableSetter::Width)
         } else if index == TableKey::Height as usize {
@@ -3035,20 +3493,24 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 // `name` is set too, and the style switches
                 // are set only.
                 access: match setter {
-                    TableSetter::Name => Access::SetAndAdd(setter),
-                    TableSetter::Switch(_) => Access::Set(setter),
+                    TableSetter::Name | TableSetter::Style => Access::SetAndAdd(setter),
+                    TableSetter::HorizontalBorder
+                    | TableSetter::VerticalBorder
+                    | TableSetter::Switch(_)
+                    | TableSetter::RowHeight
+                    | TableSetter::ColWidths => Access::Set(setter),
                     _ => Access::Add(setter),
                 },
                 constraint: match setter {
                     TableSetter::Rows | TableSetter::Cols => Constraint::Int { min: 1, max: 5_000 },
-                    TableSetter::Width | TableSetter::Height => Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    },
-                    TableSetter::Name => Constraint::NotEmpty,
-                    _ => Constraint::None,
+                    TableSetter::Name | TableSetter::ColWidths => Constraint::NotEmpty,
+                    TableSetter::RowHeight => bounds_constraint("height", 1),
+                    _ => bounds_constraint(spec.name, 1),
                 },
-                clear: false,
+                clear: matches!(
+                    setter,
+                    TableSetter::HorizontalBorder | TableSetter::VerticalBorder
+                ),
             },
             None => Entry::read(spec),
         };
@@ -3223,14 +3685,7 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
             Some(setter) => Entry {
                 spec,
                 access: Access::Add(setter),
-                constraint: if matches!(setter, MediaSetter::Width | MediaSetter::Height) {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else {
-                    Constraint::None
-                },
+                constraint: bounds_constraint(spec.name, 1),
                 clear: false,
             },
             None => Entry::read(spec),

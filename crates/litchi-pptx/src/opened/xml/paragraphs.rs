@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{Node, child, children, dropped_content, qualified, root};
-use crate::opened::xml::{empty_run, escape_character_data, span_bytes};
+use crate::opened::xml::{empty_run, end_mark_rebinding, escape_character_data, span_bytes};
 use crate::{Error, Result};
 
 /// Admit every append before copying. In particular a long list of empty lines
@@ -53,16 +53,92 @@ impl Output {
     }
 }
 
+/// One paragraph's template. Its first copy is written as read; later
+/// copies leave out comments and processing instructions, which occur once,
+/// and are refused when the copied markup holds an identity, when a later
+/// paragraph would repeat paragraph or end-of-paragraph properties holding
+/// an extension with content, or when a second copy of run properties
+/// holding one would be written. A run made from the end-of-paragraph
+/// properties is a later copy from the start and leaves out their
+/// extension lists with content.
 struct Template {
     before_runs: Vec<u8>,
     run_open: Vec<u8>,
     run_close: Vec<u8>,
     soft_break: Vec<u8>,
     after_runs: Vec<u8>,
+    later: Later,
+    paragraph_written: bool,
+    run_written: bool,
+    run_copied: bool,
+    synthesized: bool,
+}
+
+/// The template parts every copy after the first writes.
+struct Later {
+    before_runs: Vec<u8>,
+    run_open: Vec<u8>,
+    after_runs: Vec<u8>,
+    paragraph_identity: bool,
+    /// The paragraph or end-of-paragraph properties hold an extension with
+    /// content, which a later paragraph would repeat.
+    paragraph_extension: bool,
+    run_identity: bool,
+    /// The run properties hold an extension with content, which is written
+    /// once: its meaning is unknown, so it may hold an identity, an asset
+    /// reference or text.
+    run_extension: bool,
+}
+
+/// `fragment` without its comments and processing instructions.
+fn without_notes(fragment: &[u8]) -> Result<Vec<u8>> {
+    Ok(super::expanded::without(
+        fragment,
+        &super::expanded::markup_notes(fragment)?,
+    ))
+}
+
+fn repeated_identity() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats paragraph or run markup that holds an identity, \
+         which may occur only once",
+    )
+}
+
+fn repeated_extension() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats run properties that hold an extension with content, \
+         which may hold an identity, an asset reference or text that must occur only once",
+    )
+}
+
+fn repeated_paragraph_extension() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats paragraph properties that hold an extension with \
+         content, which may hold an identity, an asset reference or text that must occur \
+         only once",
+    )
+}
+
+fn copied_end_identity() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the new text run would copy end-of-paragraph properties that hold an identity, \
+         which may occur only once",
+    )
 }
 
 impl Template {
-    fn read(xml: &[u8]) -> Result<Self> {
+    /// `context` is the document holding the paragraph `xml` and the
+    /// paragraph's start in it, which give the paragraph's namespace.
+    fn read(xml: &[u8], context: Option<(&[u8], usize)>) -> Result<Self> {
         let p = root(xml)?;
         let kids = children(xml, &p)?;
         for kid in &kids {
@@ -81,31 +157,77 @@ impl Template {
             }
         }
         let props = |name: &[u8]| child(xml, &kids, name).map(|kid| &xml[kid.span.clone()]);
-        let mut before_runs = opening(xml, &p);
-        before_runs.extend_from_slice(props(b"pPr").unwrap_or_default());
-        let mut after_runs = props(b"endParaRPr").unwrap_or_default().to_vec();
+        let paragraph_open = opening(xml, &p);
+        let ppr = props(b"pPr").unwrap_or_default();
+        let end = props(b"endParaRPr").unwrap_or_default();
+        let paragraph_identity = super::expanded::holds_identity(&paragraph_open)?
+            || super::expanded::holds_identity(ppr)?
+            || super::expanded::holds_identity(end)?;
+        // A later paragraph repeats the paragraph and end-of-paragraph
+        // properties without comments and processing instructions.
+        let paragraph_extension = super::expanded::holds_extension_content(&without_notes(ppr)?)?
+            || super::expanded::holds_extension_content(&without_notes(end)?)?;
+        let mut before_runs = paragraph_open.clone();
+        before_runs.extend_from_slice(ppr);
+        let mut later_before = paragraph_open;
+        later_before.extend_from_slice(&without_notes(ppr)?);
+        let mut after_runs = end.to_vec();
         after_runs.extend_from_slice(&closing(p.qname(xml)));
+        let mut later_after = without_notes(end)?;
+        later_after.extend_from_slice(&closing(p.qname(xml)));
         let mut soft_break = vec![b'<'];
         soft_break.extend_from_slice(&qualified(p.prefix(xml), "br"));
         soft_break.extend_from_slice(b"/>");
         // Keep namespace declarations on the run as well as those on the
         // paragraph. The run's property subtree can use either scope.
         let empty;
+        // A run synthesized from the end-of-paragraph properties copies
+        // them while the end mark keeps them, so even its first copy is a
+        // later one: comments and identities stay on the end mark alone.
+        let synthesized = child(xml, &kids, b"r").is_none();
         let (run_xml, run) = if let Some(run) = child(xml, &kids, b"r") {
             (xml, run.clone())
         } else {
-            empty = empty_run(p.qname(xml), props(b"endParaRPr"))?;
+            let end_mark = props(b"endParaRPr");
+            // The paragraph's namespace matters only when the end mark
+            // declares the paragraph's prefix itself.
+            let namespace = match (end_mark, context) {
+                (Some(raw), Some((document, start)))
+                    if end_mark_rebinding(p.qname(xml), raw).is_some() =>
+                {
+                    let outer = super::expanded::scopes_at(document, &[start])?;
+                    let outer = outer.first().cloned().unwrap_or_default();
+                    let scope = super::expanded::inside(&opening(xml, &p), &outer)?;
+                    super::expanded::bound(&scope, p.prefix(xml))
+                },
+                _ => None,
+            };
+            // The end mark keeps its extension content; the run made from
+            // it leaves out each extension list that holds some.
+            let end_mark = end_mark
+                .map(super::expanded::without_extension_content)
+                .transpose()?;
+            empty = empty_run(p.qname(xml), namespace.as_deref(), end_mark.as_deref())?;
             (empty.as_slice(), root(&empty)?)
         };
         let run_kids = children(run_xml, &run)?;
-        let mut run_open = opening(run_xml, &run);
-        if let Some(rpr) = child(run_xml, &run_kids, b"rPr") {
-            run_open.extend_from_slice(&run_xml[rpr.span.clone()]);
-        }
+        let run_tag = opening(run_xml, &run);
+        let rpr =
+            child(run_xml, &run_kids, b"rPr").map_or(&[][..], |rpr| &run_xml[rpr.span.clone()]);
+        let run_identity =
+            super::expanded::holds_identity(&run_tag)? || super::expanded::holds_identity(rpr)?;
+        // Later copies leave out comments and processing instructions.
+        let run_extension = super::expanded::holds_extension_content(&without_notes(rpr)?)?;
         let t = qualified(run.prefix(run_xml), "t");
-        run_open.push(b'<');
-        run_open.extend_from_slice(&t);
-        run_open.push(b'>');
+        let mut text_open = vec![b'<'];
+        text_open.extend_from_slice(&t);
+        text_open.push(b'>');
+        let mut run_open = run_tag.clone();
+        run_open.extend_from_slice(rpr);
+        run_open.extend_from_slice(&text_open);
+        let mut later_run_open = run_tag;
+        later_run_open.extend_from_slice(&without_notes(rpr)?);
+        later_run_open.extend_from_slice(&text_open);
         let mut run_close = closing(&t);
         run_close.extend_from_slice(&closing(run.qname(run_xml)));
         Ok(Self {
@@ -114,21 +236,64 @@ impl Template {
             run_close,
             soft_break,
             after_runs,
+            later: Later {
+                before_runs: later_before,
+                run_open: later_run_open,
+                after_runs: later_after,
+                paragraph_identity,
+                paragraph_extension,
+                run_identity,
+                run_extension,
+            },
+            paragraph_written: false,
+            run_written: synthesized,
+            run_copied: false,
+            synthesized,
         })
     }
 
-    fn write(&self, line: &str, output: &mut Output) -> Result<()> {
-        output.append(&self.before_runs)?;
+    fn write(&mut self, line: &str, output: &mut Output) -> Result<()> {
+        let first_paragraph = !std::mem::replace(&mut self.paragraph_written, true);
+        if !first_paragraph && self.later.paragraph_identity {
+            return Err(repeated_identity());
+        }
+        if !first_paragraph && self.later.paragraph_extension {
+            return Err(repeated_paragraph_extension());
+        }
+        output.append(if first_paragraph {
+            &self.before_runs
+        } else {
+            &self.later.before_runs
+        })?;
         for (i, segment) in line.split('\u{b}').enumerate() {
             if i > 0 {
                 output.append(&self.soft_break)?;
             }
-            output.append(&self.run_open)?;
+            let first_run = !std::mem::replace(&mut self.run_written, true);
+            if self.later.run_extension && std::mem::replace(&mut self.run_copied, true) {
+                return Err(repeated_extension());
+            }
+            if !first_run && self.later.run_identity {
+                return Err(if self.synthesized {
+                    copied_end_identity()
+                } else {
+                    repeated_identity()
+                });
+            }
+            output.append(if first_run {
+                &self.run_open
+            } else {
+                &self.later.run_open
+            })?;
             let escaped = escape_character_data(segment, output.maximum)?;
             output.append(escaped.as_bytes())?;
             output.append(&self.run_close)?;
         }
-        output.append(&self.after_runs)
+        output.append(if first_paragraph {
+            &self.after_runs
+        } else {
+            &self.later.after_runs
+        })
     }
 }
 
@@ -158,7 +323,10 @@ pub(in crate::opened) fn rewrite(
     let mut lines = text.split('\n');
     for (i, paragraph) in paragraphs.iter().enumerate() {
         output.append(span_bytes(xml, *cursor..paragraph.start)?)?;
-        let template = Template::read(span_bytes(xml, paragraph.clone())?)?;
+        let mut template = Template::read(
+            span_bytes(xml, paragraph.clone())?,
+            Some((xml, paragraph.start)),
+        )?;
         if let Some(line) = lines.next() {
             template.write(line, output)?;
         }
@@ -225,7 +393,7 @@ pub(in crate::opened) fn can_repeat_in_source_patch(
             _ => return Ok(false),
         }
     }
-    let template = match Template::read(xml) {
+    let template = match Template::read(xml, None) {
         Ok(template) => template,
         Err(Error::Refused(_) | Error::Invalid(_)) => return Ok(false),
         Err(error) => return Err(error),

@@ -2,6 +2,7 @@ use super::codec::OLE_GRAPHIC_DATA_URI;
 use super::model::{Authored, Frame, Kind};
 use super::package::load_slide;
 use super::{Limits, Mode};
+use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::presentation::embedded::{MAX_XML_DEPTH, invalid, is_presentationml_name, limit};
 use crate::{Error, Result};
@@ -11,7 +12,6 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::part::BlobPart;
 use litchi_opc::{OpcPackage, PackURI};
 use quick_xml::events::Event;
-use quick_xml::reader::NsReader;
 use std::fmt::Write;
 
 const MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
@@ -167,7 +167,7 @@ enum RootPhase {
 }
 
 fn insert_frame(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;

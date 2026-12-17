@@ -213,11 +213,30 @@ enum Change {
 }
 
 /// The new parts after `change`, for a frame of `extents`.
-fn apply(parts: &SmartArtParts, change: Change, extents: (i64, i64)) -> Result<SmartArtParts> {
+fn apply(
+    parts: &SmartArtParts,
+    change: Change,
+    extents: (i64, i64),
+    inserted: &mut Option<Vec<usize>>,
+) -> Result<SmartArtParts> {
     let limits = Limits::default();
     let corrupt =
         |error: litchi_drawingml::Error| leaf_error(drawing_code(&error, Code::CorruptFile), error);
-    let outline = Outline::read(&parts.data, &limits).map_err(corrupt)?;
+    let outline = if matches!(change, Change::Rebuild { .. }) {
+        Outline::for_rebuild(&parts.data,&limits).map_err(corrupt)?.ok_or_else(||
+            error(Code::UnsupportedCapability, "a SmartArt rebuild requires a unique document root and all content points in its outline"))?
+    } else {
+        Outline::for_edit(&parts.data, &limits).map_err(|e| {
+            if matches!(e, litchi_drawingml::Error::PatchConflict) {
+                error(
+                    Code::UnsupportedCapability,
+                    "SmartArt validation and navigation select different points",
+                )
+            } else {
+                corrupt(e)
+            }
+        })?
+    };
     let authored =
         Spec::recognize(&outline, &parts.data, &parts.layout, &limits).map_err(corrupt)?;
     let regenerate = |spec: &Spec, all: bool| -> Result<SmartArtParts> {
@@ -318,6 +337,9 @@ fn apply(parts: &SmartArtParts, change: Change, extents: (i64, i64)) -> Result<S
                 ));
             }
             list.insert(position, SpecNode::new(text));
+            let mut path = path;
+            path.push(position);
+            *inserted = Some(path);
             regenerate(&spec, false)
         },
         Change::Remove { index } => {
@@ -363,7 +385,7 @@ impl Pptx {
         tree: &TreeItem,
         change: Change,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Vec<usize>>)> {
         let Some(slide) = tree.container.slide() else {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -387,7 +409,8 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         let parts = native.smartart(slide as usize, position)?;
-        let next = apply(&parts, change, extents(tree))?;
+        let mut inserted = None;
+        let next = apply(&parts, change, extents(tree), &mut inserted)?;
         if next != parts {
             native.set_smartart(slide as usize, position, next)?;
         }
@@ -398,12 +421,15 @@ impl Pptx {
         } else {
             self.adopt_eager(Arc::clone(&target))
         };
-        Ok(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            1,
+        Ok((
+            Commit::new(
+                after,
+                source,
+                Editable::Eager(target),
+                Proof::Eager(patch),
+                1,
+            ),
+            inserted,
         ))
     }
 
@@ -429,12 +455,12 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::SmartArt, node.props(), limits)?;
         let mut layout = Layout::List;
         let mut outline = None;
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = 0_u32;
-        let mut staged_bytes = 0_usize;
         for (key, value) in node.props().iter() {
             let (index, entry) = SMARTART_WRITE_TABLE
                 .resolve(key.as_str())
@@ -449,14 +475,6 @@ impl Pptx {
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
-                if let Some(Scalar::Text(value)) = scalar {
-                    staged_bytes = staged_bytes.saturating_add(value.len());
-                    bound(
-                        LimitKind::StagedBytes,
-                        staged_bytes,
-                        limits.max_staged_bytes(),
-                    )?;
-                }
                 match setter {
                     SmartArtSetter::X
                     | SmartArtSetter::Y
@@ -510,14 +528,17 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_smartart(slide, &spec, &name, bounds)?;
+        let id = edit.add_smartart(slide, &spec, &name, bounds)?;
+        let (_, ordinal) =
+            edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Diagram)?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("smartart").with(Predicate::Index(Position::new(ordinal))),
+            Step::new("smartart").with(Predicate::Index(ordinal)),
         ]);
+        after.verify_inserted_drawing(&path, Kind::SmartArt, id, spec.nodes().len())?;
         Ok((
             Commit::new(
                 after,
@@ -594,7 +615,7 @@ impl Pptx {
             error(Code::MissingProperty, "a SmartArt node needs its text")
                 .with_property_wire("text")
         })?;
-        let commit = self.change_smartart(
+        let (commit, inserted) = self.change_smartart(
             &tree,
             Change::Insert {
                 parent: parent_index,
@@ -610,14 +631,14 @@ impl Pptx {
         steps.push(
             Step::new("smartart").with(Predicate::Index(Position::new(tree.ordinal as usize))),
         );
-        if let Some(index) = parent_index {
-            for position in spec_path(&outline, index) {
-                steps.push(Step::new("node").with(Predicate::Index(Position::new(position))));
-            }
+        for position in inserted.ok_or_else(|| {
+            error(
+                Code::InternalError,
+                "the inserted SmartArt node has no path",
+            )
+        })? {
+            steps.push(Step::new("node").with(Predicate::Index(Position::new(position))));
         }
-        steps.push(
-            Step::new("node").with(Predicate::Index(Position::new(position.unwrap_or(count)))),
-        );
         Ok((commit, Path::from_steps(steps)))
     }
 
@@ -700,7 +721,8 @@ impl Pptx {
                 Change::Rebuild { layout, outline }
             },
         };
-        self.change_smartart(&tree, change, limits).map(Some)
+        self.change_smartart(&tree, change, limits)
+            .map(|(commit, _)| Some(commit))
     }
 
     /// A `remove` of one SmartArt-node path; `None` for other targets.
@@ -735,7 +757,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// A commit that changes nothing.

@@ -13,9 +13,15 @@ use crate::value::{Base, Scalar};
 use crate::{Code, Props, Result};
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
-use litchi_drawingml::text::{Alignment, Anchor, Strike, Underline};
+use litchi_drawingml::text::{
+    Alignment, Anchor, AutoNumber, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
+    body::Spacing,
+};
 use litchi_pptx::opened::{
     CellFill, CellMargin, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
+};
+use litchi_pptx::opened::{
+    CharacterFormat, DrawingFormat, ListStyle, ParagraphFormat, TextFrameFormat,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -72,14 +78,33 @@ pub(in crate::format::pptx) struct TextValues {
     color: Option<Option<Rgb>>,
     font: Option<Option<String>>,
     latin: Option<Option<String>>,
+    east_asian: Option<Option<String>>,
+    complex_script: Option<Option<String>>,
+    language: Option<Option<String>>,
+    character: CharacterFormat<'static>,
+    paragraph: ParagraphFormat,
+    frame: TextFrameFormat,
+    drawing: DrawingFormat,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
+    borders: Vec<(
+        litchi_pptx::table::CellEdge,
+        Option<litchi_pptx::table::CellBorder>,
+    )>,
     valign: Option<Option<Anchor>>,
     margins: [Option<Option<i64>>; 4],
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
+}
+
+pub(super) const FORMAT_BYTES: usize = 64;
+pub(super) const fn border_charge(count: usize) -> usize {
+    count.saturating_mul(size_of::<(
+        litchi_pptx::table::CellEdge,
+        Option<litchi_pptx::table::CellBorder>,
+    )>())
 }
 
 impl TextValues {
@@ -95,6 +120,7 @@ impl TextValues {
             && self.color.is_none()
             && self.font.is_none()
             && self.latin.is_none()
+            && !self.has_extended_format()
             && self.align.is_none()
             && self.underline.is_none()
             && self.strike.is_none()
@@ -116,6 +142,7 @@ impl TextValues {
             && self.color.is_none()
             && self.font.is_none()
             && self.latin.is_none()
+            && !self.has_extended_format()
             && self.align.is_none()
             && self.underline.is_none()
             && self.strike.is_none()
@@ -126,12 +153,33 @@ impl TextValues {
             && self.geometry.is_none()
     }
 
+    fn character(&self) -> CharacterFormat<'_> {
+        let mut format: CharacterFormat<'_> = self.character;
+        format.east_asian = self.east_asian.as_ref().map(|v| v.as_deref());
+        format.complex_script = self.complex_script.as_ref().map(|v| v.as_deref());
+        format.language = self.language.as_ref().map(|v| v.as_deref());
+        format
+    }
+
+    fn has_extended_format(&self) -> bool {
+        !self.borders.is_empty()
+            || self.drawing != DrawingFormat::default()
+            || self.frame != TextFrameFormat::default()
+            || self.paragraph != ParagraphFormat::default()
+            || self.character() != CharacterFormat::default()
+    }
+
+    pub(super) fn assigns_rgb(&self) -> bool {
+        self.color.flatten().is_some()
+    }
+
     /// Whether a coalesced formatting run can stage these assignments and
     /// tell their change from the reader's model: run and
     /// paragraph character formatting, alignment and run text, but no
     /// fills, cell properties or geometry.
     pub(in crate::format::pptx) fn coalescible(&self) -> bool {
         !self.is_empty()
+            && !self.has_extended_format()
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
@@ -152,7 +200,11 @@ impl TextValues {
         &self,
         run: &litchi_drawingml::text::body::Run,
     ) -> bool {
-        let properties = &run.properties;
+        self.text.as_deref().is_some_and(|text| text != run.text)
+            || self.character_changed(&run.properties)
+    }
+
+    fn character_changed(&self, properties: &litchi_drawingml::text::body::RunProperties) -> bool {
         fn face(font: &Option<litchi_drawingml::text::body::Font>) -> Option<&str> {
             font.as_ref().map(|font| font.typeface.as_str())
         }
@@ -165,8 +217,7 @@ impl TextValues {
                 },
                 _ => None,
             });
-        self.text.as_deref().is_some_and(|text| text != run.text)
-            || self.bold.is_some_and(|value| value != properties.bold)
+        self.bold.is_some_and(|value| value != properties.bold)
             || self.italic.is_some_and(|value| value != properties.italic)
             || self
                 .size
@@ -193,7 +244,7 @@ impl TextValues {
     }
 
     /// Whether the assignments change a paragraph: its alignment, or any of
-    /// its runs. Paragraph text is not coalesced.
+    /// its character targets, including the mark of an empty paragraph.
     pub(in crate::format::pptx) fn paragraph_changed(
         &self,
         paragraph: &litchi_drawingml::text::body::Paragraph,
@@ -205,7 +256,11 @@ impl TextValues {
         };
         self.align
             .is_some_and(|value| value != paragraph.properties.alignment)
-            || (!runs.is_empty() && paragraph.runs.iter().any(|run| runs.run_changed(run)))
+            || (!runs.is_empty()
+                && super::super::text::character_targets(paragraph).any(|target| match target {
+                    Some(properties) => runs.character_changed(properties),
+                    None => runs.character_changed(&Default::default()),
+                }))
     }
 
     /// The assigned text, if any.
@@ -225,11 +280,21 @@ impl TextValues {
             .map_or(0, String::len)
             .saturating_add(text(&self.font))
             .saturating_add(text(&self.latin))
-            .saturating_add(64)
+            .saturating_add(text(&self.east_asian))
+            .saturating_add(text(&self.complex_script))
+            .saturating_add(text(&self.language))
+            .saturating_add(border_charge(self.borders.len()))
+            .saturating_add(FORMAT_BYTES)
     }
 
     pub(in crate::format::pptx) fn properties(&self) -> TextProperties<'_> {
-        let mut properties = TextProperties::default();
+        // `run[N]` and `linebreak[N]` count their own kind of run alone.
+        let mut properties = TextProperties::default()
+            .with_kind_position()
+            .with_character_format(self.character())
+            .with_text_frame(self.frame)
+            .with_drawing_format(self.drawing)
+            .with_paragraph_format(self.paragraph);
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
         }
@@ -263,6 +328,7 @@ impl TextValues {
         if let Some(value) = self.fill {
             properties = properties.with_fill(value);
         }
+        properties = properties.with_cell_borders(&self.borders);
         if let Some(value) = self.valign {
             properties = properties.with_cell_anchor(value);
         }
@@ -281,7 +347,7 @@ impl TextValues {
     }
 
     /// Whether `setter` already has an assignment.
-    pub(in crate::format::pptx) const fn has(&self, setter: TextSetter) -> bool {
+    pub(in crate::format::pptx) fn has(&self, setter: TextSetter) -> bool {
         match setter {
             TextSetter::Text => self.text.is_some(),
             TextSetter::Bold => self.bold.is_some(),
@@ -290,11 +356,40 @@ impl TextValues {
             TextSetter::Color => self.color.is_some(),
             TextSetter::Font => self.font.is_some(),
             TextSetter::FontLatin => self.latin.is_some(),
+            TextSetter::FontEa => self.east_asian.is_some(),
+            TextSetter::FontCs => self.complex_script.is_some(),
+            TextSetter::Lang => self.language.is_some(),
+            TextSetter::Spacing => self.character.spacing.is_some(),
+            TextSetter::Kern => self.character.kerning.is_some(),
+            TextSetter::Cap => self.character.caps.is_some(),
+            TextSetter::Baseline => self.character.baseline.is_some(),
+            TextSetter::Highlight => self.character.highlight.is_some(),
+            TextSetter::Indent => self.paragraph.indent.is_some(),
+            TextSetter::MarginLeft => self.paragraph.margin_left.is_some(),
+            TextSetter::MarginRight => self.paragraph.margin_right.is_some(),
+            TextSetter::Direction => self.paragraph.rtl.is_some(),
+            TextSetter::LineSpacing => self.paragraph.line_spacing.is_some(),
+            TextSetter::SpaceBefore => self.paragraph.space_before.is_some(),
+            TextSetter::SpaceAfter => self.paragraph.space_after.is_some(),
+            TextSetter::List => self.paragraph.list.is_some(),
+            TextSetter::BodyAnchor => self.frame.anchor.is_some(),
+            TextSetter::BodyDirection => self.frame.direction.is_some(),
+            TextSetter::Wrap => self.frame.wrap.is_some(),
+            TextSetter::Columns => self.frame.columns.is_some(),
+            TextSetter::Insets => self.frame.insets.is_some(),
+            TextSetter::AutoFit => self.frame.autofit.is_some(),
+            TextSetter::FontScale => self.frame.font_scale.is_some(),
+            TextSetter::LineReduction => self.frame.line_reduction.is_some(),
+            TextSetter::Drawing(key) => key.assigned(&self.drawing),
             TextSetter::Align => self.align.is_some(),
             TextSetter::Fill => self.fill.is_some(),
             TextSetter::Underline => self.underline.is_some(),
             TextSetter::Strike => self.strike.is_some(),
             TextSetter::Valign => self.valign.is_some(),
+            TextSetter::Border(edge) => self
+                .borders
+                .iter()
+                .any(|(assigned, _)| super::super::borders::edges(edge).contains(assigned)),
             TextSetter::Margin(margin) => self.margins[margin as usize].is_some(),
             TextSetter::Padding => {
                 self.margins[0].is_some()
@@ -414,6 +509,18 @@ impl TextValues {
                     _ => unreachable!("anchor coercion"),
                 });
             },
+            TextSetter::Border(edge) => {
+                if self.has(setter) {
+                    return Err(error(
+                        Code::InvalidValue,
+                        "a cell border was assigned twice",
+                    ));
+                }
+                let border = value.map(super::super::borders::parse).transpose()?;
+                for edge in super::super::borders::edges(edge) {
+                    self.borders.push((*edge, border));
+                }
+            },
             TextSetter::Margin(_) | TextSetter::Padding => {
                 let inset = match value {
                     Some(Scalar::Length(length)) => {
@@ -443,18 +550,231 @@ impl TextValues {
                     _ => self.margins = [Some(inset); 4],
                 }
             },
-            TextSetter::Font | TextSetter::FontLatin => {
+            TextSetter::Font
+            | TextSetter::FontLatin
+            | TextSetter::FontEa
+            | TextSetter::FontCs
+            | TextSetter::Lang => {
                 let face = match value {
                     Some(Scalar::Text(face)) => Some(owned(face)?),
                     None => None,
                     _ => unreachable!("typeface coercion"),
                 };
-                if setter == TextSetter::Font {
-                    self.font = Some(face);
-                } else {
-                    self.latin = Some(face);
+                match setter {
+                    TextSetter::Font => self.font = Some(face),
+                    TextSetter::FontLatin => {
+                        self.latin = Some(face);
+                    },
+                    TextSetter::FontEa => self.east_asian = Some(face),
+                    TextSetter::FontCs => self.complex_script = Some(face),
+                    _ => self.language = Some(face),
+                }
+                for script in [&self.latin, &self.east_asian, &self.complex_script]
+                    .into_iter()
+                    .flatten()
+                {
+                    if self.font.as_ref().is_some_and(|all| all != script) {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "the script typeface conflicts with font",
+                        ));
+                    }
                 }
             },
+            TextSetter::Spacing => {
+                self.character.spacing = Some(match value {
+                    Some(Scalar::Number(n)) => Some(
+                        TextPoint::new(scaled(n, 100.0, -400_000, 400_000)?)
+                            .map_err(|_| invalid_format())?,
+                    ),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Baseline => {
+                self.character.baseline = Some(match value {
+                    Some(Scalar::Text(s)) => Some(baseline(s)?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Kern => {
+                self.character.kerning = Some(match value {
+                    Some(Scalar::Int(n)) => Some(u32::try_from(n).map_err(|_| invalid_format())?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Cap => {
+                self.character.caps = Some(match value {
+                    Some(Scalar::Token(s)) => Some(s.parse().map_err(|_| invalid_format())?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Highlight => {
+                self.character.highlight = Some(match value {
+                    Some(Scalar::Color(color)) => Some(rgb(&color)?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Indent => {
+                self.paragraph.indent = Some(match value {
+                    Some(Scalar::Length(length)) => {
+                        Some(i32::try_from(length.emu()).map_err(|_| invalid_format())?)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::MarginLeft => {
+                self.paragraph.margin_left = Some(match value {
+                    Some(Scalar::Length(length)) => {
+                        Some(i32::try_from(length.emu()).map_err(|_| invalid_format())?)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::MarginRight => {
+                self.paragraph.margin_right = Some(match value {
+                    Some(Scalar::Length(length)) => {
+                        Some(i32::try_from(length.emu()).map_err(|_| invalid_format())?)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::Direction => {
+                self.paragraph.rtl = Some(match value {
+                    Some(Scalar::Token(token)) => Some(token == "rtl"),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::LineSpacing => {
+                self.paragraph.line_spacing = Some(match value {
+                    Some(Scalar::Text(s)) => Some(line_spacing(s)?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::SpaceBefore => {
+                self.paragraph.space_before = Some(match value {
+                    Some(Scalar::Length(length)) => {
+                        Some(scaled(length.points(), 100.0, 0, 158_400)? as u32)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::SpaceAfter => {
+                self.paragraph.space_after = Some(match value {
+                    Some(Scalar::Length(length)) => {
+                        Some(scaled(length.points(), 100.0, 0, 158_400)? as u32)
+                    },
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+            },
+            TextSetter::List => {
+                self.paragraph.list = Some(match value {
+                    Some(Scalar::Text(s)) => Some(list_style(s)?),
+                    None => None,
+                    _ => unreachable!("registry value type"),
+                });
+                // A numbering kind, as getters report it, is already met by
+                // any punctuation of that kind.
+                self.paragraph.keep_numbering_punctuation = matches!(
+                    value,
+                    Some(Scalar::Text(
+                        "numbered"
+                            | "alpha"
+                            | "alphaLc"
+                            | "alphaUc"
+                            | "roman"
+                            | "romanLc"
+                            | "romanUc"
+                    ))
+                );
+            },
+            TextSetter::BodyAnchor => {
+                self.frame.anchor = Some(match value {
+                    Some(Scalar::Token(v)) => Some(match v {
+                        "top" => Anchor::Top,
+                        "center" => Anchor::Center,
+                        "bottom" => Anchor::Bottom,
+                        _ => return Err(invalid_format()),
+                    }),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::BodyDirection => {
+                self.frame.direction = Some(match value {
+                    Some(Scalar::Token(v)) => Some(match v {
+                        "horizontal" => Direction::Horizontal,
+                        "vertical90" => Direction::Vertical,
+                        "vertical270" => Direction::Vertical270,
+                        "stacked" => Direction::WordArtVertical,
+                        s => s.parse().map_err(|_| invalid_format())?,
+                    }),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::Wrap => {
+                self.frame.wrap = Some(match value {
+                    Some(Scalar::Bool(v)) => Some(if v { Wrap::Square } else { Wrap::None }),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::Columns => {
+                self.frame.columns = Some(match value {
+                    Some(Scalar::Int(v)) => Some(
+                        Columns::new(u8::try_from(v).map_err(|_| invalid_format())?)
+                            .map_err(|_| invalid_format())?,
+                    ),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::Insets => {
+                self.frame.insets = Some(match value {
+                    Some(Scalar::Text(v)) => Some(insets(v)?),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::AutoFit => {
+                self.frame.autofit = Some(match value {
+                    Some(Scalar::Token(v)) => Some(match v {
+                        "none" => Autofit::None,
+                        "shape" => Autofit::Shape,
+                        "normal" => Autofit::Normal,
+                        _ => return Err(invalid_format()),
+                    }),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::FontScale => {
+                self.frame.font_scale = Some(match value {
+                    Some(Scalar::Text(v)) => Some(percent(v)?),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::LineReduction => {
+                self.frame.line_reduction = Some(match value {
+                    Some(Scalar::Text(v)) => Some(percent_input(v.trim(), 0, 13_200_000)? as u32),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
             TextSetter::ShapeFill => {
                 self.shape_fill = Some(match value {
                     Some(Scalar::Text(text)) => Some(shape_fill(text)?),
@@ -476,13 +796,125 @@ impl TextValues {
                 });
             },
         }
+        self.character()
+            .validate()
+            .and_then(|()| self.paragraph.validate())
+            .and_then(|()| self.frame.validate())
+            .map_err(|e| crate::Error::new(Code::InvalidValue, e.to_string()))?;
         Ok(())
     }
 }
 
+fn invalid_format() -> crate::Error {
+    error(
+        Code::InvalidValue,
+        "text formatting value is outside its DrawingML domain",
+    )
+}
+
+fn scaled(value: f64, scale: f64, min: i32, max: i32) -> Result<i32> {
+    let value = value * scale;
+    if !(f64::from(min)..=f64::from(max)).contains(&value) {
+        return Err(invalid_format());
+    }
+    Ok(value.round() as i32)
+}
+
+fn percent(s: &str) -> Result<u32> {
+    Ok(percent_input(s.trim(), 0, 100_000)? as u32)
+}
+
+// Unqualified editor values are whole percentages. Only the explicit
+// percent form shares the XML wire units.
+fn percent_input(s: &str, min: i32, max: i32) -> Result<i32> {
+    if s.ends_with('%') {
+        return litchi_drawingml::lexical::percentage_in(s, min, max).map_err(|_| invalid_format());
+    }
+    scaled(
+        litchi_drawingml::lexical::number(s).map_err(|_| invalid_format())?,
+        1000.0,
+        min,
+        max,
+    )
+}
+
+fn insets(s: &str) -> Result<[i32; 4]> {
+    let mut sides = [0; 4];
+    let mut count = 0;
+    for value in s.split(',') {
+        let slot = sides.get_mut(count).ok_or_else(invalid_format)?;
+        let length = crate::value::Length::parse(value.trim()).map_err(|_| invalid_format())?;
+        *slot = i32::try_from(length.emu()).map_err(|_| invalid_format())?;
+        count += 1;
+    }
+    match count {
+        1 => Ok([sides[0]; 4]),
+        4 => Ok(sides),
+        _ => Err(invalid_format()),
+    }
+}
+
+fn baseline(value: &str) -> Result<i32> {
+    match value.trim() {
+        "super" => Ok(30_000),
+        "sub" => Ok(-25_000),
+        "false" | "none" => Ok(0),
+        s => percent_input(s, i32::MIN, i32::MAX),
+    }
+}
+
+fn line_spacing(value: &str) -> Result<Spacing> {
+    let value = value.trim();
+    if let Some(points) = value.strip_suffix("pt") {
+        return Ok(Spacing::Points(scaled(
+            litchi_drawingml::lexical::number(points).map_err(|_| invalid_format())?,
+            100.0,
+            0,
+            158_400,
+        )? as u32));
+    }
+    if value.ends_with('%') {
+        return Ok(Spacing::Percent(percent_input(value, 0, 13_200_000)? as u32));
+    }
+    let amount = value.strip_suffix('x').unwrap_or(value);
+    Ok(Spacing::Percent(scaled(
+        litchi_drawingml::lexical::number(amount).map_err(|_| invalid_format())?,
+        100_000.0,
+        0,
+        13_200_000,
+    )? as u32))
+}
+
+fn list_style(value: &str) -> Result<ListStyle> {
+    Ok(match value {
+        "none" => ListStyle::None,
+        "bullet" => ListStyle::Character('•'),
+        "dash" => ListStyle::Character('–'),
+        "arrow" => ListStyle::Character('►'),
+        "check" => ListStyle::Character('✓'),
+        "star" => ListStyle::Character('★'),
+        "numbered" => ListStyle::Numbered(AutoNumber::ArabicPeriod),
+        "alpha" | "alphaLc" => ListStyle::Numbered(AutoNumber::AlphaLowerPeriod),
+        "alphaUc" => ListStyle::Numbered(AutoNumber::AlphaUpperPeriod),
+        "roman" | "romanLc" => ListStyle::Numbered(AutoNumber::RomanLowerPeriod),
+        "romanUc" => ListStyle::Numbered(AutoNumber::RomanUpperPeriod),
+        other => match other.parse::<AutoNumber>() {
+            Ok(scheme) => ListStyle::Numbered(scheme),
+            Err(_) => {
+                let mut chars = other.chars();
+                let first = chars.next().ok_or_else(invalid_format)?;
+                if chars.next().is_some() {
+                    return Err(invalid_format());
+                }
+                ListStyle::Character(first)
+            },
+        },
+    })
+}
+
 /// A shape fill: `none`, or a colour in the drawing vocabulary that the
 /// native writer can store (opaque RGB).
-fn shape_fill(text: &str) -> Result<ShapeFill> {
+pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(ShapeFill::None);
     }
@@ -719,6 +1151,17 @@ impl Pptx {
         let mut targets: Vec<(bool, usize, TextTarget)> = Vec::new();
         let mut seen = HashSet::new();
         let mut append = |node: crate::format::pptx::Node<'_>| -> Result<()> {
+            // Display can omit individual malformed scalars. A changed
+            // paragraph or run still needs the strict body used to index
+            // these targets in a coalesced edit.
+            if let Item::Paragraph(text) | Item::Run(text) | Item::LineBreak(text) = node.item()
+                && let Some((row, column)) = text.cell.get()
+            {
+                let table = text.shape.handle.table()?;
+                if let Some(cell) = table.cell(row as usize, column as usize)? {
+                    cell.text_body()?;
+                }
+            }
             let (container, target) = match (kind, node.item()) {
                 (TextKind::Paragraph, Item::Paragraph(text)) => (
                     text.shape.container,
@@ -800,7 +1243,23 @@ impl Pptx {
         };
         let nav = Nav::new(self);
         if let Some(path) = target.path() {
-            append(crate::path::resolve::get(&nav, path)?)?;
+            let node = crate::path::resolve::get(&nav, path).map_err(|err| {
+                // Duplicate literal run properties can prevent navigation
+                // itself. Preserve the admission error for an extended key
+                // whose physical owner cannot be established.
+                if kind == TextKind::Run
+                    && values.has_extended_format()
+                    && err.code() == Code::InvalidValue
+                {
+                    error(
+                        Code::UnsupportedProperty,
+                        "character formatting requires an unambiguous DrawingML run",
+                    )
+                } else {
+                    err
+                }
+            })?;
+            append(node)?;
         } else if let Some(query) = target.query() {
             let walk = crate::query::run(nav, query)?;
             if !walk.plan().diagnostics().is_empty() {

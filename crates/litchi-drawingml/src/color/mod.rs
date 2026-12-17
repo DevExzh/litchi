@@ -15,7 +15,8 @@ mod codec;
 mod model;
 mod validation;
 
-pub(crate) use validation::parse_scaled;
+#[doc(hidden)]
+pub use validation::{is_transform_name, parse_scaled};
 
 #[cfg(test)]
 mod tests;

@@ -4,8 +4,6 @@ use crate::node::Value;
 use crate::value::Length;
 use crate::{Code, Error, Result};
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::borrow::Cow;
 
 fn malformed(message: impl std::fmt::Display) -> Error {
@@ -24,6 +22,10 @@ fn attr(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
         .transpose()
 }
 
+use litchi_pptx::shape::appearance::{Appearance, Attribute};
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
+
 #[derive(Default)]
 pub(super) struct Visual {
     pub(super) fill: Option<String>,
@@ -31,6 +33,7 @@ pub(super) struct Visual {
     pub(super) width: Option<i64>,
     pub(super) geometry: Option<String>,
     crop: Option<[Option<f64>; 4]>,
+    attributes: Vec<Attribute>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,7 +50,20 @@ enum Part {
     Other,
 }
 
+pub(super) fn background(scene: &litchi_pptx::shape::owned::Scene) -> Result<Option<String>> {
+    Ok(Visual::read(litchi_pptx::shape::owned::raw::xml(scene))?.fill)
+}
+
 impl Visual {
+    pub(super) fn of_shape(shape: litchi_pptx::shape::Shape<'_>) -> Result<Self> {
+        let xml = shape.self_contained_xml()?;
+        let mut visual = Self::read(&xml)?;
+        // Existing paint, geometry and crop reads above retain their errors.
+        // Additional formatting must not invalidate that projection.
+        visual.attributes = Appearance::attributes(&xml).unwrap_or_default();
+        Ok(visual)
+    }
+
     pub(super) fn read(xml: &[u8]) -> Result<Self> {
         use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
         let mut result = Self::default();
@@ -174,9 +190,72 @@ impl Visual {
             "cropTop" => Value::number(self.crop?[1]?),
             "cropRight" => Value::number(self.crop?[2]?),
             "cropBottom" => Value::number(self.crop?[3]?),
-            _ => None,
+            _ => self.attributes.iter().find_map(|attr| attribute(key, attr)),
         }
     }
+}
+
+fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
+    use litchi_drawingml::text::{Anchor, Autofit, Direction, Wrap};
+    Some(match (key, a) {
+        ("valign", Attribute::Anchor(v)) => Value::Token(match v {
+            Anchor::Top => "top",
+            Anchor::Center => "center",
+            Anchor::Bottom => "bottom",
+            Anchor::Justified | Anchor::Distributed => return None,
+        }),
+        ("textDirection", Attribute::Direction(v)) => Value::Token(match v {
+            Direction::Horizontal => "horizontal",
+            Direction::Vertical => "vertical90",
+            Direction::Vertical270 => "vertical270",
+            Direction::WordArtVertical => "stacked",
+            _ => v.token(),
+        }),
+        ("wrap", Attribute::Wrap(v)) => Value::Bool(*v == Wrap::Square),
+        ("columns", Attribute::Columns(v)) => Value::Int(*v),
+        ("margin", Attribute::Insets(sides)) => {
+            let mut lengths = Vec::with_capacity(4);
+            for side in sides {
+                let length = Length::from_emu(side.as_coordinate().rounded_emu().ok()?);
+                lengths.push(length.to_string());
+            }
+            let value = if lengths.iter().all(|v| v == &lengths[0]) {
+                lengths.swap_remove(0)
+            } else {
+                lengths.join(",")
+            };
+            Value::Text(Cow::Owned(value))
+        },
+        ("autoFit", Attribute::Autofit(v)) => Value::Token(match v {
+            Autofit::None => "none",
+            Autofit::Shape => "shape",
+            Autofit::Normal => "normal",
+        }),
+        ("fontScale", Attribute::FontScale(n))
+        | ("lnSpcReduction", Attribute::LineReduction(n)) => {
+            Value::Text(Cow::Owned(format!("{n}%")))
+        },
+        ("lineCap", Attribute::LineCap(s)) => Value::Text(Cow::Owned(
+            match s.as_str() {
+                "rnd" => "round",
+                "sq" => "square",
+                _ => s,
+            }
+            .to_owned(),
+        )),
+        ("lineJoin", Attribute::Join(s)) => Value::Token(s),
+        ("miterLimit", Attribute::MiterLimit(v)) => Value::Int(*v),
+        ("cmpd", Attribute::Compound(s))
+        | ("lineAlign", Attribute::LineAlignment(s))
+        | ("lineDash", Attribute::Dash(s))
+        | ("headEnd", Attribute::HeadEnd(s))
+        | ("tailEnd", Attribute::TailEnd(s))
+        | ("compressionState", Attribute::Compression(s)) => Value::Text(Cow::Owned(s.clone())),
+        ("opacity", Attribute::Opacity(v))
+        | ("brightness", Attribute::Brightness(v))
+        | ("contrast", Attribute::Contrast(v)) => return Value::number(*v),
+        _ => return None,
+    })
 }
 
 pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {

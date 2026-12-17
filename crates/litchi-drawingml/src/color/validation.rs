@@ -149,7 +149,10 @@ pub(super) fn parse_positive_angle(value: &str) -> Result<u32> {
 /// The standard stores values as thousandths of a percent. Office also reads
 /// a human-readable percent sign form; accepting both keeps the shared owner
 /// useful for real-world files while always writing the canonical integer form.
-pub(crate) fn parse_scaled(value: &str, kind: &'static str) -> Result<i32> {
+///
+/// # Errors
+/// Returns an error for invalid syntax, precision or range.
+pub fn parse_scaled(value: &str, kind: &'static str) -> Result<i32> {
     let value = value.trim();
     if let Some(value) = value.strip_suffix('%') {
         let value = value.trim();
@@ -409,7 +412,8 @@ pub(crate) fn validated_fragment(xml: &[u8], limits: Limits) -> Result<&[u8]> {
     Ok(xml)
 }
 
-fn is_transform_name(name: &[u8]) -> bool {
+/// Whether a local name is a DrawingML color transform. The caller checks the namespace.
+pub fn is_transform_name(name: &[u8]) -> bool {
     matches!(
         name,
         b"alpha"

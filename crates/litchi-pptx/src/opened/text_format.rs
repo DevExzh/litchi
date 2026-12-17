@@ -22,8 +22,31 @@ use litchi_drawingml::text::{Alignment, Anchor, Strike, Underline};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::name::NamespaceResolver;
 
+use super::expanded;
+use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
+
+#[path = "property_guard.rs"]
+pub(crate) mod guard;
+
+#[path = "property_compare.rs"]
+mod property_compare;
+use property_compare::same_property_element;
+
+#[path = "drawing_format.rs"]
+mod drawing_format;
+pub use drawing_format::DrawingFormat;
+#[path = "body_format.rs"]
+mod body_format;
+pub use body_format::TextFrameFormat;
+#[path = "character_format.rs"]
+mod character_format;
+#[path = "paragraph_format.rs"]
+mod paragraph_format;
+pub use character_format::CharacterFormat;
+pub use paragraph_format::{ListStyle, ParagraphFormat};
 
 /// The largest accepted font size, in hundredths of a point (`ST_TextFontSize`).
 pub const MAX_FONT_SIZE: u32 = 400_000;
@@ -188,6 +211,11 @@ pub enum ShapeFill {
 /// remove the local property, and `Some(Some(value))` to set it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
+    strict: bool,
+    // Set during staging on run text in a body whose runs the same batch
+    // splits: the replacement must not discard markup a split would refuse.
+    keep_markup: bool,
+    kind_position: bool,
     text: Option<&'a str>,
     bold: Option<Option<bool>>,
     italic: Option<Option<bool>>,
@@ -195,12 +223,17 @@ pub struct TextProperties<'a> {
     color: Option<Option<Rgb>>,
     font: Option<Option<&'a str>>,
     latin: Option<Option<&'a str>>,
+    character: CharacterFormat<'a>,
+    paragraph: ParagraphFormat,
+    frame: TextFrameFormat,
+    drawing: DrawingFormat,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
     anchor: Option<Option<Anchor>>,
     margins: [Option<Option<i64>>; 4],
+    borders: &'a [(CellEdge, Option<CellBorder>)],
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
 }
@@ -215,6 +248,34 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_text(mut self, text: &'a str) -> Self {
         self.text = Some(text);
+        self
+    }
+    /// Refuse a run's replacement text when the run holds markup other
+    /// than its properties and plain text, such as a comment or a nested
+    /// element, which the replacement would discard. Search with
+    /// formatting replaces the text of the runs it matches this way.
+    #[must_use]
+    pub const fn with_plain_run_markup(mut self) -> Self {
+        self.keep_markup = true;
+        self
+    }
+    /// Admit a run or run-span target whose position the caller chose
+    /// among the paragraph's children of the target's own kind, such as a
+    /// text run among text runs.
+    ///
+    /// This does not convert positions: the target's `run` position is
+    /// still the physical position among every run-like child (`a:r`,
+    /// `a:br`, `a:fld`), as without this flag. The flag only changes how
+    /// run-like children bound to DrawingML through a character reference
+    /// are treated: with it, they count at their physical position like any
+    /// other run-like child; without it, one before the target refuses the
+    /// edit. In a paragraph holding a line break, a field and then the text
+    /// runs `One` and `Two`, `One` is run position 2 with or without the
+    /// flag, whichever of them is bound that way. The flag has no effect on
+    /// other targets.
+    #[must_use]
+    pub const fn with_kind_position(mut self) -> Self {
+        self.kind_position = true;
         self
     }
     /// Set or remove `a:rPr@b` on every addressed run.
@@ -253,6 +314,31 @@ impl<'a> TextProperties<'a> {
         self.latin = Some(value);
         self
     }
+
+    /// Apply local character formatting, including script-specific typefaces.
+    #[must_use]
+    pub const fn with_character_format(mut self, value: CharacterFormat<'a>) -> Self {
+        self.character = value;
+        self
+    }
+    /// Apply transform, outline or picture crop assignments to a drawing.
+    #[must_use]
+    pub const fn with_drawing_format(mut self, format: DrawingFormat) -> Self {
+        self.drawing = format;
+        self
+    }
+    /// Apply local text frame settings. A cell accepts its anchor, orientation and insets.
+    #[must_use]
+    pub const fn with_text_frame(mut self, value: TextFrameFormat) -> Self {
+        self.frame = value;
+        self
+    }
+    /// Apply local paragraph formatting to every addressed paragraph.
+    #[must_use]
+    pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {
+        self.paragraph = value;
+        self
+    }
     /// Set or remove `a:pPr@algn` on every addressed paragraph.
     #[must_use]
     pub const fn with_align(mut self, value: Option<Alignment>) -> Self {
@@ -276,6 +362,16 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_fill(mut self, value: Option<CellFill>) -> Self {
         self.fill = Some(value);
+        self
+    }
+    /// Assign cell borders. A missing value removes the local edge override.
+    /// Each edge may be assigned once per cell edit.
+    #[must_use]
+    pub const fn with_cell_borders(
+        mut self,
+        borders: &'a [(CellEdge, Option<CellBorder>)],
+    ) -> Self {
+        self.borders = borders;
         self
     }
     /// Set or remove a table cell's vertical anchor (`a:tcPr@anchor`);
@@ -314,7 +410,8 @@ impl<'a> TextProperties<'a> {
         self.text
     }
     fn has_run_properties(&self) -> bool {
-        self.bold.is_some()
+        self.character != CharacterFormat::default()
+            || self.bold.is_some()
             || self.italic.is_some()
             || self.size.is_some()
             || self.color.is_some()
@@ -324,14 +421,59 @@ impl<'a> TextProperties<'a> {
             || self.strike.is_some()
     }
     fn has_shape_properties(&self) -> bool {
-        self.shape_fill.is_some() || self.geometry.is_some()
+        self.shape_fill.is_some()
+            || self.geometry.is_some()
+            || self.drawing != DrawingFormat::default()
+    }
+    fn validate_drawing_target(&self, shape: crate::shape::Shape<'_>) -> Result<()> {
+        use crate::shape::Shape;
+        if self.has_body_properties() && !matches!(shape, Shape::Auto(_) | Shape::Table(_)) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "set_text_properties",
+                "the selected drawing kind has no editable text body",
+            ));
+        }
+        if !self.has_shape_properties() {
+            return Ok(());
+        }
+        let supported = match shape {
+            Shape::Auto(_) => !self.drawing.has_picture_properties(),
+            Shape::Picture(_) => self.shape_fill.is_none(),
+            Shape::Connector(_) | Shape::Group(_) => {
+                self.geometry.is_none()
+                    && self.shape_fill.is_none()
+                    && !self.drawing.has_picture_properties()
+                    && (!matches!(shape, Shape::Group(_)) || !self.drawing.has_line())
+            },
+            _ => false,
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "the selected drawing kind does not support these drawing properties",
+            ))
+        }
+    }
+
+    fn has_paragraph_properties(&self) -> bool {
+        self.align.is_some() || self.paragraph != ParagraphFormat::default()
     }
     fn has_body_properties(&self) -> bool {
-        self.text.is_some() || self.has_run_properties() || self.align.is_some()
+        self.text.is_some()
+            || self.has_run_properties()
+            || self.has_paragraph_properties()
+            || self.frame != TextFrameFormat::default()
     }
     /// Whether a cell-only property (fill, anchor, insets) is assigned.
     fn has_cell_properties(&self) -> bool {
-        self.fill.is_some() || self.anchor.is_some() || self.margins.iter().any(Option::is_some)
+        self.fill.is_some()
+            || self.anchor.is_some()
+            || self.margins.iter().any(Option::is_some)
+            || !self.borders.is_empty()
     }
     fn is_empty(&self) -> bool {
         !self.has_body_properties() && !self.has_cell_properties() && !self.has_shape_properties()
@@ -383,6 +525,7 @@ pub(crate) fn stage_text_properties_with_limits(
     let mut text_bytes = 0usize;
     for edit in edits {
         validate(edit)?;
+        validate_replacement(edit)?;
         text_bytes = text_bytes
             .checked_add(edit.properties.text.map_or(0, str::len))
             .ok_or(Error::Limit {
@@ -441,6 +584,7 @@ pub(crate) fn stage_text_property_chunks_with_limits(
         let mut text_bytes = 0usize;
         for edit in *chunk {
             validate(edit)?;
+            validate_replacement(edit)?;
             text_bytes = text_bytes
                 .checked_add(edit.properties.text.map_or(0, str::len))
                 .ok_or(Error::Limit {
@@ -497,6 +641,14 @@ fn stage_admitted_text_edits(
     mut changes: Option<&mut Vec<bool>>,
     shape_limits: crate::shape::Limits,
 ) -> Result<(Option<Vec<u8>>, usize)> {
+    if edits.iter().any(|edit| {
+        let properties = &edit.properties;
+        properties.text.is_some()
+            || properties.has_run_properties()
+            || properties.has_paragraph_properties()
+    }) {
+        expanded::refuse_unwritten_namespace_forms(xml, "set_text_properties")?;
+    }
     if let Some(changes) = changes.as_deref_mut() {
         changes
             .try_reserve_exact(edits.len())
@@ -539,8 +691,85 @@ fn stage_admitted_text_edits(
     // edited paragraphs.
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
-    let mut changed = 0;
+    let strict = strict_part(xml)?;
+    // Each check is made once per shape, and only when an edit needs it.
+    // Formatting or replacing the text of a whole shape or cell selects no
+    // text position: the rewrite reaches, or replaces, every paragraph and
+    // run, however its binding reads. A shape's children are still read by
+    // name, and a cell's row and column are still positions.
+    let mut checked = std::collections::HashSet::new();
+    let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
+        let shape = original.at(shape_position(edit.target).get())?;
+        edit.properties.validate_drawing_target(shape)?;
+        // Local text edits check only their addressed path during lookup.
+        if !may_have_references
+            || matches!(
+                edit.target,
+                TextTarget::Paragraph { .. } | TextTarget::Run { .. } | TextTarget::RunSpan { .. }
+            )
+            || !edit.properties.has_body_properties()
+        {
+            continue;
+        }
+        let position = shape_position(edit.target);
+        // A text position inside a cell is checked with the text positions
+        // of its table; that check includes the cells.
+        let selection = match edit.target {
+            TextTarget::Shape { .. } => None,
+            TextTarget::Cell { .. } => Some(crate::namespace::positions::Selection::Cells),
+            _ => Some(crate::namespace::positions::Selection::Text),
+        };
+        let text = matches!(
+            selection,
+            Some(crate::namespace::positions::Selection::Text)
+        );
+        if checked.contains(&(position, true)) || !checked.insert((position, text)) {
+            continue;
+        }
+        let range = shape.common().span()?.range(xml.len())?;
+        match selection {
+            None => {
+                let scope = crate::table::shape::navigation_scope(xml, range.start)?;
+                let fragment = &xml[range];
+                shape_children(fragment, &root(fragment)?, &scope)?;
+            },
+            Some(selection) => {
+                crate::namespace::positions::check(xml, range, selection, "set_text_properties")?;
+            },
+        }
+    }
+    // Text bodies in which this batch splits runs. Search with formatting
+    // replaces the text of the matching runs, then formats the matches: the
+    // replacement must keep every run's markup the split would refuse.
+    let mut split_bodies = std::collections::HashSet::new();
+    for edit in edits {
+        if matches!(
+            edit.target,
+            TextTarget::RunSpan { .. } | TextTarget::CellRunSpan { .. }
+        ) && let Some(body) = run_body(edit.target)
+        {
+            split_bodies.insert(body);
+        }
+    }
+    let mut changed = 0;
+    for original_edit in edits {
+        let mut adjusted;
+        let keep_markup = !split_bodies.is_empty()
+            && original_edit.properties.text.is_some()
+            && matches!(
+                original_edit.target,
+                TextTarget::Run { .. } | TextTarget::CellRun { .. }
+            )
+            && run_body(original_edit.target).is_some_and(|body| split_bodies.contains(&body));
+        let edit = if strict || (keep_markup && !original_edit.properties.keep_markup) {
+            adjusted = *original_edit;
+            adjusted.properties.strict = strict;
+            adjusted.properties.keep_markup |= keep_markup;
+            &adjusted
+        } else {
+            original_edit
+        };
         if let Some(changes) = changes.as_deref_mut() {
             changes.push(false);
         }
@@ -580,7 +809,7 @@ fn stage_admitted_text_edits(
                     ));
                 }
                 if !tables.contains_key(&slot) {
-                    let cells = TableCells::locate(element)?;
+                    let cells = TableCells::locate(xml, elements[slot].1.clone())?;
                     tables.try_reserve(1).map_err(|source| Error::Allocation {
                         resource: "opened-presentation text property tables",
                         source,
@@ -590,13 +819,20 @@ fn stage_admitted_text_edits(
                 let Some(cells) = tables.get_mut(&slot) else {
                     unreachable!("the table's cells were just located")
                 };
-                let current = cells.cell(element, row, column)?;
+                let selected = cells.cell(element, row, column)?;
+                let current = selected.xml;
+                let inherited = selected.scope.as_ref();
+                check_cell_target(current, !edit.properties.borders.is_empty())?;
                 let rewritten = match edit.target {
-                    TextTarget::CellParagraph { paragraph, .. } => {
-                        rewrite_cell_paragraph(current, paragraph.get(), &edit.properties)
-                    },
+                    TextTarget::CellParagraph { paragraph, .. } => rewrite_cell_paragraph(
+                        current,
+                        inherited,
+                        paragraph.get(),
+                        &edit.properties,
+                    ),
                     TextTarget::CellRun { paragraph, run, .. } => rewrite_cell_run(
                         current,
+                        inherited,
                         paragraph.get(),
                         run.get(),
                         None,
@@ -610,15 +846,19 @@ fn stage_admitted_text_edits(
                         ..
                     } => rewrite_cell_run(
                         current,
+                        inherited,
                         paragraph.get(),
                         run.get(),
                         Some(start..end),
                         &edit.properties,
                     ),
-                    _ => rewrite_cell(current, &edit.properties),
+                    _ => rewrite_scoped_cell(current, &edit.properties, Some(inherited)),
                 }?;
-                if rewritten.as_slice() != current {
-                    cells.rewritten.insert((row, column), rewritten);
+                if rewritten.as_slice() != current
+                    && (edit.properties.text.is_some()
+                        || !same_property_element(current, &rewritten, Some(inherited))?)
+                {
+                    cells.rewritten.insert(selected.span, rewritten);
                     changed += 1;
                     mark(&mut changes);
                 }
@@ -652,7 +892,9 @@ fn stage_admitted_text_edits(
                 match local {
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
-                            let located = ShapeParagraphs::locate(element)?;
+                            let inherited =
+                                crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                            let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
                                 source,
@@ -662,10 +904,29 @@ fn stage_admitted_text_edits(
                         let Some(located) = bodies.get_mut(&slot) else {
                             unreachable!("the shape's paragraphs were just located")
                         };
-                        let current = located.paragraph(element, paragraph)?;
-                        let rewritten = rewrite_paragraph(current, run, span, &edit.properties)?;
-                        if rewritten.as_slice() != current {
-                            located.rewritten.insert(paragraph, rewritten);
+                        let (physical, current) = located.paragraph(element, paragraph)?;
+                        if paragraph >= located.shared_prefix {
+                            return Err(ambiguous_text_target(&edit.properties));
+                        }
+                        // A whole-run edit compared its run already.
+                        let compared = run.is_some() && span.is_none();
+                        let rewritten = rewrite_scoped_paragraph(
+                            current,
+                            run,
+                            span,
+                            &edit.properties,
+                            Some(&located.scope),
+                        )?;
+                        if rewritten.as_slice() != current
+                            && (edit.properties.text.is_some()
+                                || compared
+                                || !same_property_element(
+                                    current,
+                                    &rewritten,
+                                    Some(&located.scope),
+                                )?)
+                        {
+                            located.rewritten.insert(physical, rewritten);
                             changed += 1;
                             mark(&mut changes);
                         }
@@ -678,13 +939,21 @@ fn stage_admitted_text_edits(
                         {
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
-                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties)?
+                        let scope =
+                            crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
             },
         };
         let element = &elements[slot].2;
         if replacement != *element {
+            if edit.properties.text.is_none() {
+                let scope = crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                if same_property_element(element, &replacement, Some(&scope))? {
+                    continue;
+                }
+            }
             elements[slot].2 = replacement;
             changed += 1;
             mark(&mut changes);
@@ -776,8 +1045,119 @@ const fn shape_position(target: TextTarget) -> Position {
     }
 }
 
+/// Replacement text in existing markup discards the target's runs and moves
+/// a run or paragraph template. Character, paragraph, text frame, drawing
+/// and cell border formatting beyond the original properties would then be
+/// applied to content whose original markup cannot be checked, so they are
+/// assigned separately. New runs and paragraphs have no original markup and
+/// take both at once.
+fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
+    let properties = &edit.properties;
+    if properties.text.is_some()
+        && (properties.character != CharacterFormat::default()
+            || properties.paragraph != ParagraphFormat::default()
+            || properties.frame != TextFrameFormat::default()
+            || properties.drawing != DrawingFormat::default()
+            || !properties.borders.is_empty())
+    {
+        return Err(unsupported_property(
+            "replacement text cannot be combined with character, paragraph, text frame, \
+             drawing or cell border formatting; assign the text and the formatting separately",
+        ));
+    }
+    Ok(())
+}
+
+/// The text body a run or run-span target edits: its shape and, in a
+/// table, its cell.
+fn run_body(target: TextTarget) -> Option<(usize, Option<(usize, usize)>)> {
+    match target {
+        TextTarget::Run { shape, .. } | TextTarget::RunSpan { shape, .. } => {
+            Some((shape.get(), None))
+        },
+        TextTarget::CellRun {
+            shape, row, column, ..
+        }
+        | TextTarget::CellRunSpan {
+            shape, row, column, ..
+        } => Some((shape.get(), Some((row.get(), column.get())))),
+        _ => None,
+    }
+}
+
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
+    properties.drawing.validate()?;
+    if properties.keep_markup
+        && !matches!(
+            edit.target,
+            TextTarget::Run { .. }
+                | TextTarget::RunSpan { .. }
+                | TextTarget::CellRun { .. }
+                | TextTarget::CellRunSpan { .. }
+        )
+    {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "the plain run markup check applies to run and run span targets",
+        ));
+    }
+    if matches!(edit.target, TextTarget::Cell { .. }) {
+        let frame = &properties.frame;
+        if frame.wrap.is_some()
+            || frame.columns.is_some()
+            || frame.autofit.is_some()
+            || frame.font_scale.is_some()
+            || frame.line_reduction.is_some()
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "table cells accept only anchor, orientation and insets from the text frame",
+            ));
+        }
+        if frame
+            .insets
+            .flatten()
+            .is_some_and(|insets| insets.into_iter().any(|n| n < 0))
+        {
+            return Err(invalid_property_value("cell insets cannot be negative"));
+        }
+        if (frame.anchor.is_some() && properties.anchor.is_some())
+            || (frame.insets.is_some() && properties.margins.iter().any(Option::is_some))
+        {
+            return Err(invalid_property_value(
+                "cell insets or anchor were assigned twice",
+            ));
+        }
+    }
+    properties.frame.validate()?;
+    if properties.frame != TextFrameFormat::default()
+        && !matches!(
+            edit.target,
+            TextTarget::Shape { .. } | TextTarget::Cell { .. }
+        )
+    {
+        return Err(unsupported_property(
+            "text frame settings require a shape or cell",
+        ));
+    }
+    properties.character.validate()?;
+    properties.paragraph.validate()?;
+    if properties.has_paragraph_properties()
+        && matches!(
+            edit.target,
+            TextTarget::Run { .. }
+                | TextTarget::CellRun { .. }
+                | TextTarget::RunSpan { .. }
+                | TextTarget::CellRunSpan { .. }
+        )
+    {
+        return Err(unsupported_property(
+            "paragraph properties cannot be assigned to an individual run",
+        ));
+    }
     if properties.is_empty() {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
@@ -786,8 +1166,8 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     if let Some(Some(size)) = properties.size
         && !(MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)
     {
-        return Err(Error::Invalid(
-            "font size must be between 1 and 4000 points".into(),
+        return Err(invalid_property_value(
+            "font size must be between 1 and 4000 points",
         ));
     }
     for face in [properties.font, properties.latin]
@@ -796,8 +1176,8 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         .flatten()
     {
         if face.is_empty() || face.len() > MAX_TYPEFACE_BYTES {
-            return Err(Error::Invalid(
-                "a typeface name must have 1 to 1024 bytes".into(),
+            return Err(invalid_property_value(
+                "a typeface name must have 1 to 1024 bytes",
             ));
         }
         check_characters(face)?;
@@ -824,16 +1204,40 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         return Err(Error::Invalid("a run span is empty".into()));
     }
     if properties.has_cell_properties() && !matches!(edit.target, TextTarget::Cell { .. }) {
-        return Err(Error::Invalid("fill applies to table cells only".into()));
+        return Err(unsupported_property(
+            "cell properties require a cell target",
+        ));
+    }
+    let mut seen_edges = [false; 6];
+    for &(edge, border) in properties.borders {
+        if matches!(edge, CellEdge::DownDiagonal | CellEdge::UpDiagonal) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "diagonal cell borders are read-only",
+            ));
+        }
+        if std::mem::replace(&mut seen_edges[edge as usize], true) {
+            return Err(invalid_property_value(
+                "a table cell border was assigned twice",
+            ));
+        }
+        if matches!(border, Some(CellBorder::Stroke { width, .. }) if width > 20_116_800) {
+            return Err(invalid_property_value(
+                "the cell border width exceeds the DrawingML range",
+            ));
+        }
     }
     for margin in properties.margins.into_iter().flatten().flatten() {
-        if !(0..=crate::table::columns::MAX_COLUMN_WIDTH).contains(&margin) {
-            return Err(Error::Invalid("a cell inset is out of range".into()));
+        if !(0..=i64::from(i32::MAX)).contains(&margin) {
+            return Err(invalid_property_value("a cell inset is out of range"));
         }
     }
     if properties.has_shape_properties() && !matches!(edit.target, TextTarget::Shape { .. }) {
-        return Err(Error::Invalid(
-            "shape fill and geometry apply to shape targets only".into(),
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "set_text_properties",
+            "drawing properties require a drawing target",
         ));
     }
     Ok(())
@@ -889,13 +1293,144 @@ impl Node {
     }
 }
 
+/// Strict DrawingML percentages carry the percent sign. Transitional
+/// PowerPoint stores the integer number of thousandths.
+fn percent_lexical(n: i64, strict: bool) -> String {
+    if strict {
+        format!("{}%", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+fn strict_part(xml: &[u8]) -> Result<bool> {
+    use quick_xml::name::{Namespace, ResolveResult};
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    loop {
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|_| invalid("invalid presentation part root"))?;
+        match event {
+            Event::Start(_) | Event::Empty(_) => {
+                return Ok(matches!(
+                    ns,
+                    ResolveResult::Bound(Namespace(
+                        b"http://purl.oclc.org/ooxml/presentationml/main"
+                    ))
+                ));
+            },
+            Event::Eof => return Err(invalid("missing presentation part root")),
+            _ => {},
+        }
+    }
+}
+
+fn unsupported_property(message: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        "set_text_properties",
+        message,
+    )
+}
+
+fn invalid_property_value(message: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::InvalidValue,
+        "set_text_properties",
+        message,
+    )
+}
+
 fn invalid(message: &'static str) -> Error {
     Error::Invalid(message.into())
+}
+
+/// The qualified name of the element that `xml` starts with, read from its
+/// start tag; `None` when `xml` does not begin with a start tag.
+fn start_name(xml: &[u8]) -> Option<&[u8]> {
+    let name = xml.strip_prefix(b"<")?;
+    let end = name
+        .iter()
+        .position(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))?;
+    let name = &name[..end];
+    if name.is_empty() || matches!(name[0], b'?' | b'!') {
+        return None;
+    }
+    Some(name)
+}
+
+/// The prefix of the element that `xml` starts with; see [`start_name`].
+fn start_prefix(xml: &[u8]) -> Option<&[u8]> {
+    let name = start_name(xml)?;
+    let (prefix_len, _) = qname_parts(name);
+    Some(&name[..prefix_len])
 }
 
 fn qname_parts(name: &[u8]) -> (usize, usize) {
     let prefix_len = name.iter().position(|byte| *byte == b':').unwrap_or(0);
     (prefix_len, name.len())
+}
+
+fn element_scope(
+    xml: &[u8],
+    node: &Node,
+    inherited: &NamespaceResolver,
+) -> Result<NamespaceResolver> {
+    let mut scope = inherited.clone();
+    let tag = &xml[node.span.start..node.open_end];
+    let mut reader = Reader::from_reader(tag);
+    if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
+        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+    }
+    Ok(scope)
+}
+
+/// Whether `xml` holds a namespace declaration. These checks run on every
+/// run's short start tags.
+fn declares_namespace(xml: &[u8]) -> bool {
+    // Start tags are short and most hold no `x`: one byte search answers
+    // them without a substring searcher's setup.
+    memchr::memchr_iter(b'x', xml).any(|at| xml[at..].starts_with(b"xmlns"))
+}
+
+// An inherited scope may be borrowed until an element shadows a binding.
+fn child_scope<'a>(
+    xml: &[u8],
+    node: &Node,
+    scope: Option<&'a NamespaceResolver>,
+) -> Result<Option<std::borrow::Cow<'a, NamespaceResolver>>> {
+    use std::borrow::Cow;
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    if !declares_namespace(&xml[node.span.start..node.open_end]) {
+        return Ok(Some(Cow::Borrowed(scope)));
+    }
+    Ok(Some(Cow::Owned(element_scope(xml, node, scope)?)))
+}
+
+fn ambiguous_text_target(properties: &TextProperties<'_>) -> Error {
+    if properties.character != CharacterFormat::default() {
+        return unsupported_property("character formatting requires an unambiguous DrawingML run");
+    }
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the text position includes a foreign sibling",
+    )
+}
+
+/// Keep foreign children in the gaps between the DrawingML nodes we splice.
+fn drawing_children(
+    xml: &[u8],
+    parent: &Node,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<Node>> {
+    guard::resolve(xml, parent, inherited, guard::Namespace::Drawing)
+}
+
+fn shape_children(xml: &[u8], parent: &Node, inherited: &NamespaceResolver) -> Result<Vec<Node>> {
+    guard::resolve(xml, parent, Some(inherited), guard::Namespace::Presentation)
 }
 
 /// Parse the root element of `xml` (which must start at offset 0 after
@@ -910,8 +1445,8 @@ fn root(xml: &[u8]) -> Result<Node> {
 
 /// The direct child elements inside `range` of `xml`.
 fn elements(xml: &[u8], range: Range<usize>) -> Result<Vec<Node>> {
-    let base = range.start;
-    let slice = &xml[range];
+    let slice = &xml[range.clone()];
+    let base = range.start + litchi_core::xml::ReaderOrigin::of(slice).skipped();
     let mut reader = Reader::from_reader(slice);
     reader.config_mut().check_end_names = true;
     let mut nodes = Vec::new();
@@ -1020,6 +1555,52 @@ impl Splices {
 // Start-tag attribute editing
 // ---------------------------------------------------------------------------
 
+fn element_attribute(element: &[u8], key: &[u8]) -> Result<Option<String>> {
+    let mut reader = Reader::from_reader(element);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
+        return Err(invalid("missing properties element"));
+    };
+    Ok(litchi_ooxml_common::xml::unqualified_attribute_value(
+        &tag,
+        key,
+        reader.decoder(),
+    )?)
+}
+
+type AttributeEdit<'a> = (&'a [u8], Option<&'a [u8]>);
+
+fn changed_attributes<'a>(
+    tag: &[u8],
+    changes: &[AttributeEdit<'a>],
+) -> Result<Vec<AttributeEdit<'a>>> {
+    let mut result = Vec::new();
+    if changes.is_empty() {
+        return Ok(result);
+    }
+    let mut reader = Reader::from_reader(tag);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
+        return Err(invalid("missing property element"));
+    };
+    for &(key, value) in changes {
+        let old =
+            litchi_ooxml_common::xml::unqualified_attribute_value(&tag, key, reader.decoder())?;
+        let requested = value
+            .map(litchi_drawingml::lexical::spanned_string)
+            .transpose()?;
+        let same = match (old.as_deref(), requested.as_deref()) {
+            (Some(old), Some(new)) => {
+                litchi_drawingml::lexical::equivalent(tag.local_name().as_ref(), key, old, new)
+            },
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            result.push((key, value));
+        }
+    }
+    Ok(result)
+}
+
 /// Rewrite a start tag, setting (`Some`) or removing (`None`) attributes.
 /// Untouched attributes keep their exact source spelling.
 fn rewrite_start_tag(
@@ -1027,6 +1608,11 @@ fn rewrite_start_tag(
     changes: &[(&[u8], Option<&[u8]>)],
     empty: bool,
 ) -> Result<Vec<u8>> {
+    let changed = changed_attributes(tag, changes)?;
+    let changes = changed.as_slice();
+    if empty == tag.ends_with(b"/>") && changes.is_empty() {
+        return Ok(tag.to_vec());
+    }
     let body_end = if tag.ends_with(b"/>") {
         tag.len() - 2
     } else if tag.ends_with(b">") {
@@ -1107,7 +1693,7 @@ fn rewrite_start_tag(
 }
 
 fn escape_attribute(value: &str) -> Vec<u8> {
-    quick_xml::escape::escape(value).as_bytes().to_vec()
+    litchi_drawingml::lexical::escape_attribute(value).into_bytes()
 }
 
 fn escape_text(value: &str, maximum: usize) -> Result<Vec<u8>> {
@@ -1127,7 +1713,11 @@ fn qualified(prefix: &[u8], local: &str) -> Vec<u8> {
 }
 
 fn srgb_fill(prefix: &[u8], color: Rgb) -> Vec<u8> {
-    let fill = qualified(prefix, "solidFill");
+    rgb_element(prefix, "solidFill", color)
+}
+
+fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
+    let fill = qualified(prefix, name);
     let clr = qualified(prefix, "srgbClr");
     let mut output = Vec::with_capacity(64);
     output.push(b'<');
@@ -1147,6 +1737,67 @@ fn srgb_fill(prefix: &[u8], color: Rgb) -> Vec<u8> {
 }
 
 /// The fill markup of a table cell.
+/// Only a simple local paint is equivalent to a requested flat fill.
+fn same_cell_fill(
+    xml: &[u8],
+    tcpr: Option<&Node>,
+    requested: Option<CellFill>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<bool> {
+    let Some(tcpr) = tcpr else {
+        return Ok(requested.is_none());
+    };
+    // The fill slot is read whatever its binding: a paint bound through a
+    // reference is the one a decoding reader shows. Other children are not
+    // read.
+    let children_of_props = guard::filter_consumed(
+        xml,
+        tcpr,
+        &children(xml, tcpr)?,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&|name: &[u8]| tcpr_rank(name) == 7),
+    )?;
+    let mut paints = children_of_props
+        .iter()
+        .filter(|n| tcpr_rank(n.local(xml)) == 7);
+    let Some(paint) = paints.next() else {
+        return Ok(requested.is_none());
+    };
+    if paints.next().is_some() {
+        return Ok(false);
+    }
+    if paint.local(xml) == b"noFill" {
+        return Ok(requested == Some(CellFill::None));
+    }
+    if paint.local(xml) != b"solidFill" {
+        return Ok(false);
+    }
+    let prop_scope = inherited.map(|s| element_scope(xml, tcpr, s)).transpose()?;
+    let colors = guard::filter_consumed(
+        xml,
+        paint,
+        &children(xml, paint)?,
+        prop_scope.as_ref(),
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&|_: &[u8]| true),
+    )?;
+    let [color] = colors.as_slice() else {
+        return Ok(false);
+    };
+    // An assignment of the reported base color is an identity even
+    // if the source also specifies transparency or color transforms.
+    let value = element_attribute(&xml[color.span.clone()], b"val")?;
+    let Some(value) = value else { return Ok(false) };
+    Ok(match (color.local(xml), requested) {
+        (b"srgbClr", Some(CellFill::Rgb(rgb))) => {
+            crate::table::shape::parse_rgb(value.as_bytes()).ok() == Some(rgb.0)
+        },
+        (b"schemeClr", Some(CellFill::Scheme(scheme))) => value.trim() == scheme.token(),
+        _ => false,
+    })
+}
+
 fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
     match fill {
         CellFill::Rgb(color) => srgb_fill(prefix, color),
@@ -1235,24 +1886,109 @@ fn rewrite_properties(
     child_changes: &[ChildChange],
     rank: fn(&[u8]) -> u8,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_properties(element, attributes, child_changes, rank, None)
+}
+
+fn rewrite_scoped_properties(
+    element: &[u8],
+    attributes: &[(&[u8], Option<&[u8]>)],
+    child_changes: &[ChildChange],
+    rank: fn(&[u8]) -> u8,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(element)?;
-    let kids = children(element, &node)?;
-    let has_new_children = child_changes.iter().any(|change| change.bytes.is_some());
+    let physical = children(element, &node)?;
+    // Attributes alone read no child: an unrelated child stays as it is,
+    // whatever its namespace.
+    // The edit reads the slots it changes; a child in another slot, in any
+    // namespace, stays as it is.
+    let changed_slot = |name: &[u8]| {
+        let kid_rank = rank(name);
+        child_changes.iter().any(|change| change.rank == kid_rank)
+    };
+    let owned_scope = child_scope(element, &node, inherited)?;
+    let scope = owned_scope.as_deref();
+    let kids = guard::filter_scoped(
+        element,
+        &node,
+        &physical,
+        scope,
+        guard::Namespace::Drawing,
+        guard::Consumed::Matching(&changed_slot),
+    )?;
+    // A child whose binding decodes to DrawingML holds its place in the
+    // schema order for a reader that decodes it: an inserted child is
+    // ordered among those too.
+    let kids = if child_changes.is_empty() {
+        kids
+    } else {
+        guard::with_decoded_scoped(
+            element,
+            &physical,
+            kids,
+            scope,
+            guard::Namespace::Drawing,
+            None,
+        )?
+    };
+    let mut pending = Vec::new();
+    for change in child_changes {
+        let mut matching = kids
+            .iter()
+            .filter(|kid| rank(kid.local(element)) == change.rank);
+        let existing = matching.next();
+        if matching.next().is_some() {
+            return Err(unsupported_property(
+                "multiple property elements occupy the same slot",
+            ));
+        }
+        let same = match (existing, change.bytes.as_deref()) {
+            (Some(old), Some(new)) => {
+                same_property_element(&element[old.span.clone()], new, scope)?
+            },
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            guard::change(
+                element,
+                node.local(element),
+                existing,
+                change.bytes.as_deref(),
+                scope,
+            )?;
+            pending.push(change);
+        }
+    }
+    let start = &element[node.span.start..node.open_end];
+    if pending.is_empty() && changed_attributes(start, attributes)?.is_empty() {
+        return Ok(element.to_vec());
+    }
+    let has_new_children = pending.iter().any(|change| change.bytes.is_some());
     let remaining = kids
         .iter()
         .filter(|kid| {
             let kid_rank = rank(kid.local(element));
-            !child_changes.iter().any(|change| change.rank == kid_rank)
+            !pending.iter().any(|change| change.rank == kid_rank)
         })
         .count();
-    let empty = remaining == 0 && !has_new_children;
+    // The gaps between indexed elements can contain comments or processing
+    // instructions. Keep the original content around a removed last child.
+    let mut cursor = node.open_end;
+    let contiguous = kids.iter().all(|kid| {
+        let adjacent = cursor == kid.span.start;
+        cursor = kid.span.end;
+        adjacent
+    });
+    let empty = remaining == 0
+        && !has_new_children
+        && (node.empty || (contiguous && cursor == node.close_start));
     let start_tag = rewrite_start_tag(&element[node.span.start..node.open_end], attributes, empty)?;
     if empty {
         return Ok(start_tag);
     }
     let mut output = Vec::with_capacity(element.len() + 64);
     output.extend_from_slice(&start_tag);
-    let mut pending: Vec<&ChildChange> = child_changes.iter().collect();
     pending.sort_by_key(|change| change.rank);
     let mut cursor = node.open_end;
     let mut pending_index = 0;
@@ -1269,9 +2005,8 @@ fn rewrite_properties(
         }
         output.extend_from_slice(&element[cursor..kid.span.start]);
         cursor = kid.span.end;
-        if let Some(change) = child_changes.iter().find(|change| change.rank == kid_rank) {
-            // The first matching kid takes the replacement; later ones of the
-            // same rank are dropped.
+        if let Some(change) = pending.iter().find(|change| change.rank == kid_rank) {
+            // Admission established a single physical child for the slot.
             if pending_index < pending.len() && pending[pending_index].rank == kid_rank {
                 if let Some(bytes) = &change.bytes {
                     output.extend_from_slice(bytes);
@@ -1306,6 +2041,23 @@ fn bool_value(value: bool) -> &'static [u8] {
 
 /// Rewrite an `a:rPr` (or `a:endParaRPr`) element's bytes.
 fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    rewrite_scoped_rpr(element, prefix, properties, None)
+}
+fn rewrite_scoped_rpr(
+    element: &[u8],
+    prefix: &[u8],
+    properties: &TextProperties<'_>,
+    scope: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
+    // A property block can rebind the prefix of its enclosing run.
+    let prefix = if scope.is_some() {
+        match start_prefix(element) {
+            Some(prefix) => prefix,
+            None => root(element)?.prefix(element),
+        }
+    } else {
+        prefix
+    };
     let size;
     let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
     if let Some(bold) = properties.bold {
@@ -1331,24 +2083,100 @@ fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -
             bytes: color.map(|color| srgb_fill(prefix, color)),
         });
     }
-    let latin = properties.latin.or(properties.font);
-    if let Some(face) = latin {
+    let extra = &properties.character;
+    if let Some(value) = extra.caps {
+        attributes.push((b"cap", value.map(|v| v.token().as_bytes())));
+    }
+    let lang = extra.language.map(|v| v.map(escape_attribute));
+    if let Some(value) = &lang {
+        attributes.push((b"lang", value.as_deref()));
+    }
+    let numbers = [
+        (
+            b"spc".as_slice(),
+            extra.spacing.map(|v| v.map(|n| n.get().to_string())),
+        ),
+        (b"kern", extra.kerning.map(|v| v.map(|n| n.to_string()))),
+        (
+            b"baseline",
+            extra
+                .baseline
+                .map(|v| v.map(|n| percent_lexical(i64::from(n), properties.strict))),
+        ),
+    ];
+    for (name, value) in &numbers {
+        if let Some(value) = value {
+            attributes.push((name, value.as_deref().map(str::as_bytes)));
+        }
+    }
+    if let Some(value) = extra.highlight {
         changes.push(ChildChange {
-            rank: 6,
-            bytes: face.map(|face| typeface(prefix, "latin", face)),
+            rank: 3,
+            bytes: value.map(|v| rgb_element(prefix, "highlight", v)),
         });
     }
-    if let Some(face) = properties.font {
-        changes.push(ChildChange {
-            rank: 7,
-            bytes: face.map(|face| typeface(prefix, "ea", face)),
-        });
-        changes.push(ChildChange {
-            rank: 8,
-            bytes: face.map(|face| typeface(prefix, "cs", face)),
-        });
+    if properties.font.is_some()
+        || properties.latin.is_some()
+        || extra.east_asian.is_some()
+        || extra.complex_script.is_some()
+    {
+        let faces = [
+            ("latin", properties.latin),
+            ("ea", extra.east_asian),
+            ("cs", extra.complex_script),
+        ];
+        // The edit reads the typeface slots it sets; a typeface bound
+        // through a reference is the one in its slot.
+        let changed = |name: &[u8]| {
+            faces
+                .iter()
+                .any(|(face, value)| face.as_bytes() == name && value.or(properties.font).is_some())
+        };
+        let node = root(element)?;
+        let kids = guard::filter_consumed(
+            element,
+            &node,
+            &children(element, &node)?,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Matching(&changed),
+        )?;
+        for (name, face) in faces {
+            if let Some(value) = face.or(properties.font) {
+                let bytes = value
+                    .map(|face| {
+                        if let Some(current) = child(element, &kids, name.as_bytes()) {
+                            let current = &element[current.span.clone()];
+                            if element_attribute(current, b"typeface")?.as_deref() == Some(face) {
+                                return Ok(current.to_vec());
+                            }
+                            let escaped = escape_attribute(face);
+                            rewrite_properties(
+                                current,
+                                // The panose, pitch family and charset
+                                // describe the previous typeface.
+                                &[
+                                    (b"typeface", Some(escaped.as_slice())),
+                                    (b"panose", None),
+                                    (b"pitchFamily", None),
+                                    (b"charset", None),
+                                ],
+                                &[],
+                                |_| 0,
+                            )
+                        } else {
+                            Ok(typeface(prefix, name, face))
+                        }
+                    })
+                    .transpose()?;
+                changes.push(ChildChange {
+                    rank: rpr_rank(name.as_bytes()),
+                    bytes,
+                });
+            }
+        }
     }
-    rewrite_properties(element, &attributes, &changes, rpr_rank)
+    rewrite_scoped_properties(element, &attributes, &changes, rpr_rank, scope)
 }
 
 fn alignment_token(value: Alignment) -> &'static [u8] {
@@ -1370,10 +2198,69 @@ fn alignment_token(value: Alignment) -> &'static [u8] {
 /// Refuse a text replacement of `range` of `owner` (a paragraph) when one of
 /// its children there is not a run or a line break: a field (`a:fld`) or
 /// any other markup would be lost. Paragraph and end-of- paragraph properties
-/// are kept by the rewrites.
-fn check_replaceable(owner: &[u8], kids: &[Node], range: &Range<usize>) -> Result<()> {
-    for kid in kids.iter().filter(|kid| range.contains(&kid.span.start)) {
-        if !matches!(kid.local(owner), b"r" | b"br" | b"pPr" | b"endParaRPr") {
+/// are kept by the rewrites. `physical` are all children of the paragraph and
+/// `visible` those resolved in its document scope: an invisible namesake of a
+/// run would be discarded with its visible neighbours.
+fn check_replaceable(
+    owner: &[u8],
+    physical: &[Node],
+    visible: &[Node],
+    range: &Range<usize>,
+) -> Result<()> {
+    // `visible` is an ordered subsequence of `physical`: one cursor
+    // advances through both.
+    let mut seen = visible.iter().peekable();
+    for kid in physical {
+        let is_visible = seen.peek().is_some_and(|node| node.span == kid.span);
+        if is_visible {
+            seen.next();
+        }
+        if range.contains(&kid.span.start)
+            && (!is_visible || !matches!(kid.local(owner), b"r" | b"br" | b"pPr" | b"endParaRPr"))
+        {
+            return Err(dropped_content());
+        }
+    }
+    Ok(())
+}
+
+/// Whether the edit only replaces text: it reads its templates and the
+/// replaced children by name, as an unformatted replacement always has.
+fn plain_text(properties: &TextProperties<'_>) -> bool {
+    properties.text.is_some()
+        && !properties.has_run_properties()
+        && !properties.has_paragraph_properties()
+        && properties.frame == TextFrameFormat::default()
+}
+
+/// The one child of `parent` named `name`, by name alone. Two namesakes
+/// leave the template ambiguous.
+fn named_template(xml: &[u8], kids: &[Node], name: &[u8]) -> Result<Option<Node>> {
+    let mut found = kids.iter().filter(|kid| kid.local(xml) == name);
+    let first = found.next().cloned();
+    if found.next().is_some() {
+        return Err(unsupported_property(
+            "the property has competing or non-navigable XML owners",
+        ));
+    }
+    Ok(first)
+}
+
+/// Every child of a text body in the replaced paragraph range must be a
+/// visible paragraph. `visible` is an ordered subsequence of `physical`.
+fn check_paragraphs_replaceable(
+    body: &[u8],
+    physical: &[Node],
+    visible: &[Node],
+    range: &Range<usize>,
+) -> Result<()> {
+    let mut seen = visible.iter().peekable();
+    for kid in physical {
+        let is_visible = seen.peek().is_some_and(|node| node.span == kid.span);
+        if is_visible {
+            seen.next();
+        }
+        if range.contains(&kid.span.start) && (!is_visible || kid.local(body) != b"p") {
             return Err(dropped_content());
         }
     }
@@ -1400,6 +2287,15 @@ pub(super) fn rewrite_run(
     properties: &TextProperties<'_>,
     text: Option<&str>,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_run(run, properties, text, None)
+}
+
+fn rewrite_scoped_run(
+    run: &[u8],
+    properties: &TextProperties<'_>,
+    text: Option<&str>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(run)?;
     let prefix = node.prefix(run).to_vec();
     let field = node.local(run) == b"fld";
@@ -1410,13 +2306,39 @@ pub(super) fn rewrite_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = children(run, &node)?;
+    // A run edit reads only its property block and, for new text, its text
+    // element: any other child stays as it is, whatever its namespace.
+    let formatted = properties.has_run_properties();
+    let consumed: &[&[u8]] = match (formatted, text.is_some()) {
+        (true, true) => &[b"rPr", b"t"],
+        (true, false) => &[b"rPr"],
+        (false, _) => &[b"t"],
+    };
+    let scope = child_scope(run, &node, inherited)?;
+    let kids = guard::filter_scoped(
+        run,
+        &node,
+        &children(run, &node)?,
+        scope.as_deref(),
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(consumed),
+    )?;
+    if properties.keep_markup
+        && text.is_some()
+        && let Some(t) = child(run, &kids, b"t")
+    {
+        // Only the text element's content is replaced: it must be the
+        // character data the reader decodes, never a comment, processing
+        // instruction or element the replacement would discard.
+        decoded_text(run, t, marked_text)?;
+    }
     let mut splices = Splices::new();
     let mut body = run.to_vec();
     let mut node = node;
-    if node.empty {
+    let originally_empty = node.empty;
+    if originally_empty {
         // `<a:br/>` → `<a:br></a:br>` so a properties child can be inserted.
-        if !properties.has_run_properties() {
+        if !formatted && text.is_none() {
             return Ok(run.to_vec());
         }
         let qname = node.qname(run).to_vec();
@@ -1436,18 +2358,27 @@ pub(super) fn rewrite_run(
             name_len: node.name_len,
         };
     }
-    if properties.has_run_properties() {
+    if formatted {
         match child(&body, &kids, b"rPr") {
             Some(rpr) if !kids.is_empty() => {
-                let replaced = rewrite_rpr(&body[rpr.span.clone()], &prefix, properties)?;
+                let replaced = rewrite_scoped_rpr(
+                    &body[rpr.span.clone()],
+                    &prefix,
+                    properties,
+                    scope.as_deref(),
+                )?;
                 splices.replace(rpr.span.clone(), replaced);
             },
             _ => {
                 let mut empty = b"<".to_vec();
                 empty.extend_from_slice(&qualified(&prefix, "rPr"));
                 empty.extend_from_slice(b"/>");
-                let created = rewrite_rpr(&empty, &prefix, properties)?;
-                splices.insert(node.open_end, created);
+                let created = rewrite_scoped_rpr(&empty, &prefix, properties, scope.as_deref())?;
+                if created != empty {
+                    splices.insert(node.open_end, created);
+                } else if originally_empty && text.is_none() {
+                    return Ok(run.to_vec());
+                }
             },
         }
     }
@@ -1486,7 +2417,12 @@ pub(super) fn rewrite_run(
 /// Split a text run so that bytes `span` of its text are a run of their
 /// own, with `properties` (and their replacement text) applied to it; the
 /// other parts keep the run's markup with their part of the text.
-fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+fn split_run(
+    run: &[u8],
+    span: Range<usize>,
+    properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(run)?;
     if node.local(run) != b"r" {
         return Err(Error::refused(
@@ -1495,24 +2431,16 @@ fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) ->
             "a run span applies to a text run (a:r)",
         ));
     }
-    let kids = children(run, &node)?;
-    let t = child(run, &kids, b"t").ok_or_else(|| invalid("a text run has no a:t element"))?;
-    let text = if t.empty {
-        String::new()
-    } else {
-        let raw =
-            std::str::from_utf8(&run[t.content()]).map_err(|_| invalid("run text is not UTF-8"))?;
-        if raw.contains("<![CDATA[") {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_text_properties",
-                "a run span cannot split character data sections",
-            ));
-        }
-        quick_xml::escape::unescape(raw)
-            .map_err(|_| invalid("run text holds an unknown entity"))?
-            .into_owned()
-    };
+    let physical = children(run, &node)?;
+    let kids = guard::filter_consumed(
+        run,
+        &node,
+        &physical,
+        inherited,
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(&[b"rPr", b"t"]),
+    )?;
+    let text = splittable_text(run, &physical, &kids)?;
     if span.start >= span.end
         || span.end > text.len()
         || !text.is_char_boundary(span.start)
@@ -1522,17 +2450,154 @@ fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) ->
             "a run span lies outside its run's text or off a character boundary".into(),
         ));
     }
+    // Every part of a split repeats the run's markup: it must hold nothing
+    // that has to occur once. A span covering the whole text writes one run.
+    let once = if span.start > 0 || span.end < text.len() {
+        guard::repeatable(run, &node, inherited, node.prefix(run), false)?
+    } else {
+        Vec::new()
+    };
+    // The first part keeps the comments and processing instructions; the
+    // others are written from a copy without them.
+    let rest = if once.is_empty() {
+        std::borrow::Cow::Borrowed(run)
+    } else {
+        guard::ordered_ranges(&once, run.len())?;
+        let mut stripped = Vec::with_capacity(run.len());
+        let mut cursor = 0;
+        for range in &once {
+            stripped.extend_from_slice(&run[cursor..range.start]);
+            cursor = range.end;
+        }
+        stripped.extend_from_slice(&run[cursor..]);
+        std::borrow::Cow::Owned(stripped)
+    };
     let plain = TextProperties::default();
     let mut output = Vec::with_capacity(run.len() * 3);
+    let mut source = run;
     if span.start > 0 {
-        output.extend_from_slice(&rewrite_run(run, &plain, Some(&text[..span.start]))?);
+        output.extend_from_slice(&rewrite_scoped_run(
+            source,
+            &plain,
+            Some(&text[..span.start]),
+            inherited,
+        )?);
+        source = &rest;
     }
     let middle = properties.text.unwrap_or(&text[span.clone()]);
-    output.extend_from_slice(&rewrite_run(run, properties, Some(middle))?);
+    output.extend_from_slice(&rewrite_scoped_run(
+        source,
+        properties,
+        Some(middle),
+        inherited,
+    )?);
     if span.end < text.len() {
-        output.extend_from_slice(&rewrite_run(run, &plain, Some(&text[span.end..]))?);
+        output.extend_from_slice(&rewrite_scoped_run(
+            &rest,
+            &plain,
+            Some(&text[span.end..]),
+            inherited,
+        )?);
     }
     Ok(output)
+}
+
+/// The decoded text of a run that a span edit may split. Only its
+/// properties and its text may be repeated, and the text must be character
+/// data the reader decodes (plain text, references and character data
+/// sections): a comment, processing instruction or nested element has no
+/// offset in that text. `physical` are the run's children and `kids` the
+/// ones it resolved.
+fn splittable_text(run: &[u8], physical: &[Node], kids: &[Node]) -> Result<String> {
+    if physical.len() != kids.len()
+        || kids
+            .iter()
+            .any(|kid| !matches!(kid.local(run), b"rPr" | b"t"))
+    {
+        return Err(unsplittable());
+    }
+    let t = child(run, kids, b"t").ok_or_else(|| invalid("a text run has no a:t element"))?;
+    decoded_text(run, t, unsplittable)
+}
+
+fn marked_text() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "the replaced run text holds a comment, processing instruction or element that the \
+         replacement would discard",
+    )
+}
+
+fn unsplittable() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "a run span cannot split a run holding markup other than its properties and plain text",
+    )
+}
+
+/// The decoded content of the text element `t` of `run`, refusing with
+/// `refused` content a replacement or split would lose: a comment,
+/// processing instruction or element, and a literal carriage return, which
+/// a reader normalizes away.
+fn decoded_text(run: &[u8], t: &Node, refused: fn() -> Error) -> Result<String> {
+    if t.empty {
+        return Ok(String::new());
+    }
+    let content = &run[t.content()];
+    if !content.contains(&b'<') {
+        let raw = std::str::from_utf8(content).map_err(|_| invalid("run text is not UTF-8"))?;
+        if raw.contains('\r') {
+            return Err(refused());
+        }
+        return Ok(quick_xml::escape::unescape(raw)
+            .map_err(|_| invalid("run text holds an unknown entity"))?
+            .into_owned());
+    }
+    // The content is not a document: a leading U+FEFF is character data,
+    // which a reader would take for a byte-order mark and drop.
+    let mut escaped = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(after) = rest.strip_prefix("\u{feff}".as_bytes()) {
+        escaped.push('\u{feff}');
+        rest = after;
+    }
+    let mut reader = Reader::from_reader(rest);
+    reader.config_mut().trim_text(false);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?
+        {
+            Event::Text(text) => {
+                escaped.push_str(
+                    std::str::from_utf8(&text).map_err(|_| invalid("run text is not UTF-8"))?,
+                );
+            },
+            Event::GeneralRef(reference) => {
+                escaped.push('&');
+                escaped.push_str(
+                    std::str::from_utf8(&reference)
+                        .map_err(|_| invalid("run text is not UTF-8"))?,
+                );
+                escaped.push(';');
+            },
+            Event::CData(data) => {
+                let data =
+                    std::str::from_utf8(&data).map_err(|_| invalid("run text is not UTF-8"))?;
+                escaped.push_str(&quick_xml::escape::escape(data));
+            },
+            Event::Eof => break,
+            _ => return Err(refused()),
+        }
+    }
+    if escaped.contains('\r') {
+        return Err(refused());
+    }
+    Ok(quick_xml::escape::unescape(&escaped)
+        .map_err(|_| invalid("run text holds an unknown entity"))?
+        .into_owned())
 }
 
 /// Build a fresh text run carrying `rpr` (raw, possibly empty).
@@ -1574,18 +2639,43 @@ fn new_break(prefix: &[u8], rpr: &[u8]) -> Vec<u8> {
     output
 }
 
-/// The raw `a:rPr` of the paragraph's first text run, or an empty slice.
-fn first_run_properties<'x>(paragraph: &'x [u8], kids: &[Node]) -> Result<&'x [u8]> {
-    for kid in kids {
-        if kid.local(paragraph) == b"r" {
-            let run_kids = children(paragraph, kid)?;
-            if let Some(rpr) = child(paragraph, &run_kids, b"rPr") {
-                return Ok(&paragraph[rpr.span.clone()]);
-            }
-            return Ok(&[]);
-        }
-    }
-    Ok(&[])
+/// The `a:rPr` of the paragraph's first visible text run, or nothing. The
+/// properties are resolved in the run's scope like every edited property,
+/// and keep the run's namespace declarations when they move to a new run.
+/// `kids` are the paragraph's visible children and `scope` the scope of its
+/// content.
+fn first_run_properties(
+    paragraph: &[u8],
+    kids: &[Node],
+    scope: Option<&NamespaceResolver>,
+    plain: bool,
+) -> Result<Vec<u8>> {
+    let Some(run) = kids.iter().find(|kid| kid.local(paragraph) == b"r") else {
+        return Ok(Vec::new());
+    };
+    let rpr = if plain {
+        // Unformatted text copies the run's own properties as they are.
+        named_template(paragraph, &children(paragraph, run)?, b"rPr")?
+    } else {
+        // The template is the run's property block alone: its text element
+        // is replaced, so a text element in any namespace does not compete.
+        let run_kids = guard::filter_consumed(
+            paragraph,
+            run,
+            &children(paragraph, run)?,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[b"rPr"]),
+        )?;
+        child(paragraph, &run_kids, b"rPr").cloned()
+    };
+    let Some(rpr) = rpr else {
+        return Ok(Vec::new());
+    };
+    inherit_declarations(
+        &paragraph[run.span.start..run.open_end],
+        paragraph[rpr.span.clone()].to_vec(),
+    )
 }
 
 /// Rewrite one paragraph: alignment, run properties on the selected runs,
@@ -1596,50 +2686,155 @@ fn rewrite_paragraph(
     span: Option<Range<usize>>,
     properties: &TextProperties<'_>,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_paragraph(paragraph, run, span, properties, None)
+}
+
+fn rewrite_scoped_paragraph(
+    paragraph: &[u8],
+    run: Option<usize>,
+    span: Option<Range<usize>>,
+    properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let kids = children(paragraph, &node)?;
+    let physical = children(paragraph, &node)?;
+    let plain = plain_text(properties);
+    let owned_scope = child_scope(paragraph, &node, inherited)?;
+    let scope = owned_scope.as_deref();
+    let kids = if run.is_some() {
+        // A run edit reads only the paragraph's runs, never its properties.
+        guard::filter_scoped(
+            paragraph,
+            &node,
+            &physical,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[]),
+        )?
+    } else if plain {
+        // Plain replacement text reads the children by name and keeps the
+        // paragraph properties as they are.
+        physical.clone()
+    } else if properties.text.is_none() && !properties.has_paragraph_properties() {
+        // Run formatting reads the runs and, in an empty paragraph, its
+        // end-of-paragraph mark: never the paragraph properties.
+        guard::filter_scoped(
+            paragraph,
+            &node,
+            &physical,
+            scope,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[b"endParaRPr"]),
+        )?
+    } else {
+        // Paragraph formatting reads every property slot. Replacement text
+        // reads the paragraph properties only to place new runs after them,
+        // and its template inside the first run: a property block or text
+        // element bound through a reference is the one there.
+        guard::filter_scoped(
+            paragraph,
+            &node,
+            &physical,
+            scope,
+            guard::Namespace::Drawing,
+            if properties.has_paragraph_properties() {
+                guard::Consumed::All
+            } else {
+                guard::Consumed::Only(&[b"pPr"])
+            },
+        )?
+    };
+    // Formatting every run of the paragraph includes the runs whose binding
+    // only decodes to DrawingML: a reader that decodes it formats them too.
+    // Replacement text removes them with the other runs, as such a reader
+    // would otherwise still show their text.
+    // A path position is the physical position among every run-like child,
+    // those bound to DrawingML only through a character reference included,
+    // as main's writer counts them.
+    const RUN_LIKE: &[&[u8]] = &[b"r", b"br", b"fld"];
+    let kids = if (run.is_some() && properties.kind_position)
+        || (run.is_none()
+            && !plain
+            && (properties.text.is_some() || properties.has_run_properties()))
+    {
+        guard::with_decoded_scoped(
+            paragraph,
+            &physical,
+            kids,
+            scope,
+            guard::Namespace::Drawing,
+            Some(RUN_LIKE),
+        )?
+    } else {
+        kids
+    };
     let mut splices = Splices::new();
     if let Some(run) = run {
-        let target = kids
+        let mut runs = kids.iter().filter(|kid| is_run(kid.local(paragraph)));
+        let selected = runs.nth(run);
+        let target = selected.ok_or_else(|| Error::IndexOutOfBounds {
+            index: run,
+            len: kids
+                .iter()
+                .filter(|kid| is_run(kid.local(paragraph)))
+                .count(),
+        })?;
+        // An invisible run before the target would shift its ordinal. The
+        // visible children are an ordered subsequence of the physical ones.
+        let mut visible = kids.iter().peekable();
+        let kind = target.local(paragraph);
+        for kid in physical
             .iter()
-            .filter(|kid| is_run(kid.local(paragraph)))
-            .nth(run)
-            .ok_or(Error::IndexOutOfBounds {
-                index: run,
-                len: kids
-                    .iter()
-                    .filter(|kid| is_run(kid.local(paragraph)))
-                    .count(),
-            })?;
+            .take_while(|kid| kid.span.start <= target.span.start)
+        {
+            if visible.peek().is_some_and(|seen| seen.span == kid.span) {
+                visible.next();
+            } else if is_run(kid.local(paragraph))
+                && (!properties.kind_position || kid.local(paragraph) == kind)
+            {
+                return Err(ambiguous_text_target(properties));
+            }
+        }
         let element = &paragraph[target.span.clone()];
+        let whole = span.is_none();
         let replaced = match span {
-            Some(span) => split_run(element, span, properties)?,
-            None => rewrite_run(element, properties, properties.text)?,
+            Some(span) => split_run(element, span, properties, scope)?,
+            None => rewrite_scoped_run(element, properties, properties.text, scope)?,
         };
+        // Formatting that only respells the run leaves the paragraph as it
+        // is. Comparing the run alone keeps a long paragraph's edit linear.
+        if whole && properties.text.is_none() && same_property_element(element, &replaced, scope)? {
+            return Ok(paragraph.to_vec());
+        }
         splices.replace(target.span.clone(), replaced);
         return splices.apply(paragraph);
     }
-    if let Some(align) = properties.align {
-        let token = align.map(alignment_token);
-        let changes = [(b"algn".as_slice(), token)];
-        match child(paragraph, &kids, b"pPr") {
-            Some(ppr) => {
-                let element = &paragraph[ppr.span.clone()];
-                let rewritten = rewrite_properties(element, &changes, &[], |_| 0)?;
-                splices.replace(ppr.span.clone(), rewritten);
-            },
-            None if token.is_some() => {
-                let mut empty = b"<".to_vec();
-                empty.extend_from_slice(&qualified(&prefix, "pPr"));
-                empty.extend_from_slice(b"/>");
-                splices.insert(node.open_end, rewrite_start_tag(&empty, &changes, true)?);
-            },
-            None => {},
+    if properties.has_paragraph_properties() {
+        let ppr = child(paragraph, &kids, b"pPr");
+        let name = qualified(&prefix, "pPr");
+        let empty = [b"<", name.as_slice(), b"/>"].concat();
+        let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
+        let after = paragraph_format::rewrite(
+            before,
+            root(before)?.prefix(before),
+            properties.align,
+            &properties.paragraph,
+            properties.strict,
+            scope,
+        )?;
+        if before != after {
+            if let Some(ppr) = ppr {
+                splices.replace(ppr.span.clone(), after);
+            } else {
+                splices.insert(node.open_end, after);
+            }
         }
     }
     if let Some(text) = properties.text {
-        let template = first_run_properties(paragraph, &kids)?;
+        // The template is the first run replaced, whatever its binding: its
+        // formatting is the one a decoding reader showed for the text.
+        let template = first_run_properties(paragraph, &kids, scope, plain)?;
         let template = if properties.has_run_properties() {
             let base = if template.is_empty() {
                 let mut empty = b"<".to_vec();
@@ -1647,20 +2842,33 @@ fn rewrite_paragraph(
                 empty.extend_from_slice(b"/>");
                 empty
             } else {
-                template.to_vec()
+                template
             };
-            rewrite_rpr(&base, &prefix, properties)?
+            rewrite_scoped_rpr(&base, &prefix, properties, scope)?
         } else {
-            template.to_vec()
+            template
         };
+        let lines: Vec<&str> = text_lines(text).collect();
+        let copies = lines.len() - 1 + lines.iter().filter(|line| !line.is_empty()).count();
+        // The first copy keeps the template's comments and processing
+        // instructions; the others leave them out.
+        let notes = repeatable_template(&template, scope, &prefix, copies)?;
+        let later = expanded::without(&template, &notes);
         let mut runs = Vec::new();
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                runs.extend_from_slice(&new_break(&prefix, &template));
+        let mut first = true;
+        let copy = |first: &mut bool| -> &[u8] {
+            if std::mem::take(first) {
+                &template
+            } else {
+                &later
             }
-            let line = line.strip_suffix('\r').unwrap_or(line);
+        };
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                runs.extend_from_slice(&new_break(&prefix, copy(&mut first)));
+            }
             if !line.is_empty() {
-                runs.extend_from_slice(&new_run(&prefix, &template, line)?);
+                runs.extend_from_slice(&new_run(&prefix, copy(&mut first), line)?);
             }
         }
         let run_nodes: Vec<&Node> = kids
@@ -1670,7 +2878,7 @@ fn rewrite_paragraph(
         match (run_nodes.first(), run_nodes.last()) {
             (Some(first), Some(last)) => {
                 let replaced = first.span.start..last.span.end;
-                check_replaceable(paragraph, &kids, &replaced)?;
+                check_replaceable(paragraph, &physical, &kids, &replaced)?;
                 splices.replace(replaced, runs);
             },
             _ => {
@@ -1692,31 +2900,120 @@ fn rewrite_paragraph(
             },
         }
     } else if properties.has_run_properties() {
-        for kid in kids.iter().filter(|kid| is_run(kid.local(paragraph))) {
-            let replaced = rewrite_run(&paragraph[kid.span.clone()], properties, None)?;
-            splices.replace(kid.span.clone(), replaced);
+        let runs: Vec<_> = kids
+            .iter()
+            .filter(|kid| is_run(kid.local(paragraph)))
+            .collect();
+        // Legacy run assignments have no target in an empty paragraph.
+        // Only the additional character properties can create a mark.
+        if runs.is_empty() && properties.character != CharacterFormat::default() {
+            let mark_properties = TextProperties {
+                strict: properties.strict,
+                character: properties.character,
+                ..TextProperties::default()
+            };
+            let name = qualified(&prefix, "endParaRPr");
+            let empty = [b"<", name.as_slice(), b"/>"].concat();
+            let mark = child(paragraph, &kids, b"endParaRPr");
+            let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
+            let after = rewrite_scoped_rpr(before, &prefix, &mark_properties, scope)?;
+            if before != after {
+                if let Some(mark) = mark {
+                    splices.replace(mark.span.clone(), after);
+                } else {
+                    splices.insert(node.close_start, after);
+                }
+            }
+        } else {
+            for kid in runs {
+                let replaced =
+                    rewrite_scoped_run(&paragraph[kid.span.clone()], properties, None, scope)?;
+                splices.replace(kid.span.clone(), replaced);
+            }
         }
+    }
+    if node.empty && !splices.0.is_empty() {
+        return expand_and_insert(paragraph, &node, &splices, Vec::new());
     }
     splices.apply(paragraph)
 }
 
-/// An empty `<a:p/>` gains content: expand it, then apply pending splices.
+/// Refuse to write the run template `template` `copies` times when its
+/// markup holds an extension, an identity or other content that may occur
+/// only once, as a split refuses to repeat it. Returns the ranges of the
+/// comments and processing instructions only the first copy keeps.
+fn repeatable_template(
+    template: &[u8],
+    scope: Option<&NamespaceResolver>,
+    prefix: &[u8],
+    copies: usize,
+) -> Result<Vec<Range<usize>>> {
+    if copies < 2 || template.is_empty() {
+        return Ok(Vec::new());
+    }
+    let node = root(template)?;
+    guard::repeatable(template, &node, scope, prefix, true).map_err(|_| {
+        Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_text_properties",
+            "text with several lines repeats the formatting of the replaced run, which \
+                 holds an extension, an identity or other content that may occur only once",
+        )
+    })
+}
+
+const DML_NAMESPACE: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const STRICT_DML_NAMESPACE: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+
+/// The lines of replacement text, each without the one carriage return
+/// that may end it. Counting copies and writing runs read the same lines.
+fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+}
+
+/// The paragraph properties and end-of-paragraph mark for every new
+/// paragraph after the first: refused when they hold an identity, which
+/// may occur once, and without the comments and processing instructions
+/// the first copy keeps.
+fn repeated_paragraph_template(ppr: &[u8], end: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut out = Vec::with_capacity(2);
+    for template in [ppr, end] {
+        if expanded::holds_identity(template)? {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_text_properties",
+                "text with several lines repeats paragraph properties that hold an identity, \
+                 which may occur only once",
+            ));
+        }
+        out.push(expanded::without(
+            template,
+            &expanded::markup_notes(template)?,
+        ));
+    }
+    let end = out.pop().unwrap_or_default();
+    let ppr = out.pop().unwrap_or_default();
+    Ok((ppr, end))
+}
+
+/// Expand a self-closing parent before inserting new children.
 fn expand_and_insert(
-    paragraph: &[u8],
+    element: &[u8],
     node: &Node,
     splices: &Splices,
     runs: Vec<u8>,
 ) -> Result<Vec<u8>> {
     // Pending splices of an empty paragraph can only touch its start tag
     // (a pPr insertion at open_end); rebuild them in order.
-    let mut output = paragraph[..paragraph.len() - 2].to_vec();
+    let mut output = element[..element.len() - 2].to_vec();
     output.push(b'>');
     for (_, bytes) in &splices.0 {
         output.extend_from_slice(bytes);
     }
     output.extend_from_slice(&runs);
     output.extend_from_slice(b"</");
-    output.extend_from_slice(node.qname(paragraph));
+    output.extend_from_slice(node.qname(element));
     output.push(b'>');
     Ok(output)
 }
@@ -1728,9 +3025,34 @@ fn rewrite_body(
     run: Option<usize>,
     span: Option<Range<usize>>,
     properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let kids = children(body, &node)?;
+    let physical = children(body, &node)?;
+    let scope = child_scope(body, &node, inherited)?;
+    let mut kids = guard::filter_scoped(
+        body,
+        &node,
+        &physical,
+        scope.as_deref(),
+        guard::Namespace::Drawing,
+        guard::Consumed::All,
+    )?;
+    if paragraph.is_none()
+        && properties.text.is_none()
+        && (properties.has_run_properties() || properties.has_paragraph_properties())
+    {
+        // Every paragraph, including one whose binding only decodes to
+        // DrawingML, as a reader that decodes it sees the body.
+        kids = guard::with_decoded_scoped(
+            body,
+            &physical,
+            kids,
+            scope.as_deref(),
+            guard::Namespace::Drawing,
+            Some(&[b"p"]),
+        )?;
+    }
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let mut splices = Splices::new();
     match paragraph {
@@ -1739,16 +3061,41 @@ fn rewrite_body(
                 index,
                 len: paragraphs.len(),
             })?;
-            let replaced = rewrite_paragraph(&body[target.span.clone()], run, span, properties)?;
+            let replaced = rewrite_scoped_paragraph(
+                &body[target.span.clone()],
+                run,
+                span,
+                properties,
+                scope.as_deref(),
+            )?;
             splices.replace(target.span.clone(), replaced);
         },
         None => {
             for target in paragraphs {
-                let replaced =
-                    rewrite_paragraph(&body[target.span.clone()], None, None, properties)?;
+                let replaced = rewrite_scoped_paragraph(
+                    &body[target.span.clone()],
+                    None,
+                    None,
+                    properties,
+                    scope.as_deref(),
+                )?;
                 splices.replace(target.span.clone(), replaced);
             }
         },
+    }
+    if properties.frame != TextFrameFormat::default() {
+        let node = child(body, &kids, b"bodyPr")
+            .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
+        let before = &body[node.span.clone()];
+        let after = body_format::rewrite(
+            before,
+            &properties.frame,
+            properties.strict,
+            scope.as_deref(),
+        )?;
+        if after != before {
+            splices.replace(node.span.clone(), after);
+        }
     }
     splices.apply(body)
 }
@@ -1766,25 +3113,83 @@ fn sppr_rank(local: &[u8]) -> u8 {
     }
 }
 
-/// The `DrawingML` prefix of a shape: that of its `p:spPr` children, else
-/// that of its text body's children.
-fn drawing_prefix(shape: &[u8], kids: &[Node], sppr_kids: &[Node]) -> Result<Vec<u8>> {
-    if let Some(first) = sppr_kids.first() {
-        return Ok(first.prefix(shape).to_vec());
-    }
-    if let Some(body) = child(shape, kids, b"txBody") {
-        let body_kids = children(shape, body)?;
-        if let Some(first) =
-            child(shape, &body_kids, b"bodyPr").or_else(|| child(shape, &body_kids, b"p"))
-        {
-            return Ok(first.prefix(shape).to_vec());
+/// A new DrawingML sibling must carry namespace declarations which were local
+/// to its template. Bind an explicit prefix if the parent has no template.
+struct DrawingSibling<'a> {
+    prefix: &'a [u8],
+    template_tag: &'a [u8],
+}
+
+impl<'a> DrawingSibling<'a> {
+    fn new(xml: &'a [u8], template: Option<&Node>, strict: bool) -> Self {
+        if let Some(node) = template {
+            Self {
+                prefix: node.prefix(xml),
+                template_tag: &xml[node.span.start..node.open_end],
+            }
+        } else {
+            Self {
+                prefix: b"a",
+                template_tag: if strict {
+                    br#"<a:spPr xmlns:a="http://purl.oclc.org/ooxml/drawingml/main"/>"#
+                } else {
+                    br#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#
+                },
+            }
         }
     }
-    Err(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no DrawingML child naming the drawing prefix",
-    ))
+
+    fn bind(&self, child: Vec<u8>) -> Result<Vec<u8>> {
+        inherit_declarations(self.template_tag, child)
+    }
+}
+
+/// Retain the namespace scope when moving a fragment out of its parent.
+/// Declarations on the fragment itself take precedence.
+fn inherit_declarations(from: &[u8], mut fragment: Vec<u8>) -> Result<Vec<u8>> {
+    if !from.windows(5).any(|w| w == b"xmlns") {
+        return Ok(fragment);
+    }
+    let mut inherited = Reader::from_reader(from);
+    let mut target = Reader::from_reader(fragment.as_slice());
+    let (Event::Start(parent) | Event::Empty(parent)) = inherited
+        .read_event()
+        .map_err(|_| invalid("invalid namespace scope"))?
+    else {
+        return Err(invalid("missing namespace scope"));
+    };
+    let (Event::Start(tag) | Event::Empty(tag)) = target
+        .read_event()
+        .map_err(|_| invalid("invalid XML fragment"))?
+    else {
+        return Err(invalid("missing fragment root"));
+    };
+    let mut additions = Vec::new();
+    for attr in parent.checked_attributes() {
+        let attr = attr.map_err(|_| invalid("invalid namespace declaration"))?;
+        let key = attr.key.as_ref();
+        if (key == b"xmlns" || key.starts_with(b"xmlns:"))
+            && tag
+                .try_get_attribute(key)
+                .map_err(|_| invalid("invalid fragment attributes"))?
+                .is_none()
+        {
+            // The declaration keeps its lexical spelling: navigation
+            // compares bindings lexically, so a decoded character reference
+            // would make the moved fragment's children visible.
+            let raw = attr.value.as_ref();
+            let quote = if raw.contains(&b'"') { b'\'' } else { b'"' };
+            additions.push(b' ');
+            additions.extend_from_slice(key);
+            additions.push(b'=');
+            additions.push(quote);
+            additions.extend_from_slice(raw);
+            additions.push(quote);
+        }
+    }
+    let at = 1 + tag.name().as_ref().len();
+    fragment.splice(at..at, additions);
+    Ok(fragment)
 }
 
 /// Rewrite a shape's `p:spPr` for fill and preset-geometry assignments.
@@ -1793,22 +3198,38 @@ fn rewrite_sppr(
     kids: &[Node],
     properties: &TextProperties<'_>,
     splices: &mut Splices,
+    inherited: &NamespaceResolver,
 ) -> Result<()> {
-    let sppr = child(shape, kids, b"spPr").ok_or(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no shape properties",
-    ))?;
-    let sppr_kids = children(shape, sppr)?;
-    let prefix = drawing_prefix(shape, kids, &sppr_kids)?;
+    let sppr = child(shape, kids, b"spPr")
+        .or_else(|| child(shape, kids, b"grpSpPr"))
+        .ok_or(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "the shape has no shape properties",
+        ))?;
+    let sppr_kids = drawing_children(shape, sppr, Some(inherited))?;
+    let scope = element_scope(shape, sppr, inherited)?;
+    let sibling = DrawingSibling::new(shape, sppr_kids.first(), properties.strict);
+    let prefix = sibling.prefix;
     let mut changes = Vec::new();
+    drawing_format::shape_properties(
+        shape,
+        &sppr_kids,
+        &sibling,
+        &properties.drawing,
+        properties.strict,
+        &mut changes,
+        &scope,
+    )?;
     if let Some(preset) = properties.geometry {
         let current = child(shape, &sppr_kids, b"prstGeom")
-            .and_then(|geometry| preset_token(&shape[geometry.span.start..geometry.open_end]));
+            .map(|geometry| element_attribute(&shape[geometry.span.clone()], b"prst"))
+            .transpose()?
+            .flatten();
         let custom = child(shape, &sppr_kids, b"custGeom").is_some();
-        if custom || current.as_deref() != Some(preset.token().as_bytes()) {
-            let name = qualified(&prefix, "prstGeom");
-            let list = qualified(&prefix, "avLst");
+        if custom || current.as_deref() != Some(preset.token()) {
+            let name = qualified(prefix, "prstGeom");
+            let list = qualified(prefix, "avLst");
             let mut bytes = Vec::with_capacity(48 + preset.token().len());
             bytes.push(b'<');
             bytes.extend_from_slice(&name);
@@ -1821,48 +3242,37 @@ fn rewrite_sppr(
             bytes.push(b'>');
             changes.push(ChildChange {
                 rank: 1,
-                bytes: Some(bytes),
+                bytes: Some(sibling.bind(bytes)?),
             });
         }
     }
     if let Some(fill) = properties.shape_fill {
         changes.push(ChildChange {
             rank: 2,
-            bytes: fill.map(|fill| match fill {
-                ShapeFill::Solid(color) => srgb_fill(&prefix, color),
-                ShapeFill::None => {
-                    let mut bytes = b"<".to_vec();
-                    bytes.extend_from_slice(&qualified(&prefix, "noFill"));
-                    bytes.extend_from_slice(b"/>");
-                    bytes
-                },
-            }),
+            bytes: fill
+                .map(|fill| {
+                    sibling.bind(match fill {
+                        ShapeFill::Solid(color) => srgb_fill(prefix, color),
+                        ShapeFill::None => {
+                            let mut bytes = b"<".to_vec();
+                            bytes.extend_from_slice(&qualified(prefix, "noFill"));
+                            bytes.extend_from_slice(b"/>");
+                            bytes
+                        },
+                    })
+                })
+                .transpose()?,
         });
     }
     if changes.is_empty() {
         return Ok(());
     }
     let element = &shape[sppr.span.clone()];
-    let rewritten = rewrite_properties(element, &[], &changes, sppr_rank)?;
+    let rewritten = rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
     if rewritten != element {
         splices.replace(sppr.span.clone(), rewritten);
     }
     Ok(())
-}
-
-/// The `prst` attribute of an `a:prstGeom` start tag.
-fn preset_token(tag: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = Reader::from_reader(tag);
-    let Ok(Event::Start(start) | Event::Empty(start)) = reader.read_event() else {
-        return None;
-    };
-    for attribute in start.checked_attributes() {
-        let attribute = attribute.ok()?;
-        if attribute.key.as_ref() == b"prst" {
-            return Some(attribute.value.into_owned());
-        }
-    }
-    None
 }
 
 /// Rewrite a `p:sp` element for a shape, paragraph or run target.
@@ -1870,12 +3280,42 @@ fn rewrite_shape(
     shape: &[u8],
     target: TextTarget,
     properties: &TextProperties<'_>,
+    inherited: &NamespaceResolver,
 ) -> Result<Vec<u8>> {
     let node = root(shape)?;
-    let kids = children(shape, &node)?;
+    let kids = shape_children(shape, &node, inherited)?;
+    let scope = element_scope(shape, &node, inherited)?;
     let mut splices = Splices::new();
-    if properties.has_shape_properties() {
-        rewrite_sppr(shape, &kids, properties, &mut splices)?;
+    if properties.drawing.crop.iter().any(Option::is_some) {
+        drawing_format::crop(
+            shape,
+            &kids,
+            &properties.drawing.crop,
+            properties.strict,
+            &mut splices,
+            &scope,
+        )?;
+    }
+    let drawing = &properties.drawing;
+    if drawing.opacity.is_some()
+        || drawing.brightness.is_some()
+        || drawing.contrast.is_some()
+        || drawing.compression.is_some()
+    {
+        drawing_format::image(
+            shape,
+            &kids,
+            drawing,
+            properties.strict,
+            &mut splices,
+            &scope,
+        )?;
+    }
+    if properties.geometry.is_some()
+        || properties.shape_fill.is_some()
+        || drawing.has_shape_properties()
+    {
+        rewrite_sppr(shape, &kids, properties, &mut splices, &scope)?;
     }
     if !properties.has_body_properties() {
         return splices.apply(shape);
@@ -1906,15 +3346,9 @@ fn rewrite_shape(
     let element = &shape[body.span.clone()];
     let replaced = match (target, properties.text) {
         (TextTarget::Shape { .. }, Some(text)) => {
-            let body_node = root(element)?;
-            let body_kids = children(element, &body_node)?;
-            let prefix = child(element, &body_kids, b"bodyPr")
-                .or_else(|| child(element, &body_kids, b"p"))
-                .map(|node| node.prefix(element).to_vec())
-                .ok_or_else(|| invalid("the shape text body has no drawing children"))?;
-            rewrite_body_text(element, &prefix, text, properties)?
+            rewrite_body_text(element, text, properties, Some(&scope))?
         },
-        _ => rewrite_body(element, paragraph, run, span, properties)?,
+        _ => rewrite_body(element, paragraph, run, span, properties, Some(&scope))?,
     };
     splices.replace(body.span.clone(), replaced);
     splices.apply(shape)
@@ -1924,25 +3358,20 @@ fn rewrite_shape(
 // Table cells
 // ---------------------------------------------------------------------------
 
-fn descend(xml: &[u8], node: &Node, local: &[u8]) -> Result<Node> {
-    let kids = children(xml, node)?;
-    child(xml, &kids, local)
-        .cloned()
-        .ok_or_else(|| invalid("the table frame lacks its graphic table"))
-}
-
-/// Rewrite a `p:graphicFrame` holding an `a:tbl` for one cell.
 /// A shape's `a:p` elements, located once, and the paragraphs a batch has
 /// rewritten so far.
 struct ShapeParagraphs {
+    scope: NamespaceResolver,
+    /// Number of leading paragraph positions that agree with navigation.
+    shared_prefix: usize,
     /// The paragraph spans in the shape element.
     spans: Vec<Range<usize>>,
-    /// The rewritten paragraphs, by position.
-    rewritten: std::collections::HashMap<usize, Vec<u8>>,
+    /// Use the admitted ranges until the final splice.
+    rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
 }
 
 impl ShapeParagraphs {
-    fn locate(shape: &[u8]) -> Result<Self> {
+    fn locate(shape: &[u8], inherited: &NamespaceResolver) -> Result<Self> {
         let node = root(shape)?;
         let kids = children(shape, &node)?;
         let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
@@ -1950,34 +3379,60 @@ impl ShapeParagraphs {
             "set_text_properties",
             "the shape has no text body",
         ))?;
-        let spans = children(shape, body)?
+        let shape_scope = element_scope(shape, &node, inherited)?;
+        let scope = element_scope(shape, body, &shape_scope)?;
+        // A binding that only decodes to the expected namespace still names
+        // it: a decoding reader counts those paragraphs in the same order.
+        let mut agrees =
+            (guard::member(shape, body, &shape_scope, guard::Namespace::Presentation)?
+                || guard::decoded_member(
+                    shape,
+                    body,
+                    &shape_scope,
+                    guard::Namespace::Presentation,
+                )?)
+                && kids.iter().filter(|n| n.local(shape) == b"txBody").count() == 1;
+        let mut spans = Vec::new();
+        let mut shared_prefix = 0;
+        for kid in children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
-            .map(|paragraph| paragraph.span)
-            .collect();
+        {
+            agrees = agrees
+                && (guard::member(shape, &kid, &scope, guard::Namespace::Drawing)?
+                    || guard::decoded_member(shape, &kid, &scope, guard::Namespace::Drawing)?);
+            if agrees {
+                shared_prefix += 1;
+            }
+            spans.push(kid.span);
+        }
         Ok(Self {
+            scope,
+            shared_prefix,
             spans,
             rewritten: std::collections::HashMap::new(),
         })
     }
 
     /// The current bytes of the paragraph at `index`.
-    fn paragraph<'a>(&'a self, shape: &'a [u8], index: usize) -> Result<&'a [u8]> {
+    fn paragraph<'a>(&'a self, shape: &'a [u8], index: usize) -> Result<(Range<usize>, &'a [u8])> {
         let span = self.spans.get(index).ok_or(Error::IndexOutOfBounds {
             index,
             len: self.spans.len(),
         })?;
-        Ok(self
-            .rewritten
-            .get(&index)
-            .map_or(&shape[span.clone()], Vec::as_slice))
+        Ok((
+            span.clone(),
+            self.rewritten
+                .get(span)
+                .map_or(&shape[span.clone()], Vec::as_slice),
+        ))
     }
 
     /// The shape with every rewritten paragraph spliced in.
     fn splice(&self, shape: &[u8]) -> Result<Vec<u8>> {
         let mut splices = Splices::new();
-        for (&index, bytes) in &self.rewritten {
-            splices.replace(self.spans[index].clone(), bytes.clone());
+        for (span, bytes) in &self.rewritten {
+            splices.replace(span.clone(), bytes.clone());
         }
         splices.apply(shape)
     }
@@ -1987,97 +3442,81 @@ impl ShapeParagraphs {
 /// rewritten so far.
 struct TableCells {
     /// The cell spans in the frame, by row and position in the row.
-    spans: Vec<Vec<Range<usize>>>,
-    /// The rewritten cells, by row and position.
-    rewritten: std::collections::HashMap<(usize, usize), Vec<u8>>,
+    index: crate::table::columns::CellIndex,
+    /// Physical spans stay stable until the whole frame is spliced.
+    rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
+}
+
+struct SelectedCell<'a> {
+    span: Range<usize>,
+    xml: &'a [u8],
+    scope: std::borrow::Cow<'a, NamespaceResolver>,
 }
 
 impl TableCells {
-    fn locate(frame: &[u8]) -> Result<Self> {
-        let node = root(frame)?;
-        let graphic = descend(frame, &node, b"graphic")?;
-        let data = descend(frame, &graphic, b"graphicData")?;
-        let table = descend(frame, &data, b"tbl")?;
-        let mut spans = Vec::new();
-        for tr in children(frame, &table)?
-            .into_iter()
-            .filter(|kid| kid.local(frame) == b"tr")
-        {
-            spans.push(
-                children(frame, &tr)?
-                    .into_iter()
-                    .filter(|kid| kid.local(frame) == b"tc")
-                    .map(|tc| tc.span)
-                    .collect(),
-            );
-        }
+    fn locate(xml: &[u8], frame: Range<usize>) -> Result<Self> {
+        crate::namespace::positions::check(
+            xml,
+            frame.clone(),
+            crate::namespace::positions::Selection::Cells,
+            "edit_cell",
+        )?;
+        let index = crate::table::columns::cell_index(xml, frame)?;
         Ok(Self {
-            spans,
+            index,
             rewritten: std::collections::HashMap::new(),
         })
     }
 
     /// The current bytes of the cell at `row`, `column`.
-    fn cell<'a>(&'a self, frame: &'a [u8], row: usize, column: usize) -> Result<&'a [u8]> {
-        let cells = self.spans.get(row).ok_or(Error::IndexOutOfBounds {
+    fn cell<'a>(&'a self, frame: &'a [u8], row: usize, column: usize) -> Result<SelectedCell<'a>> {
+        let selected = self.index.rows.get(row).ok_or(Error::IndexOutOfBounds {
             index: row,
-            len: self.spans.len(),
+            len: self.index.rows.len(),
         })?;
-        let span = cells.get(column).ok_or(Error::IndexOutOfBounds {
+        let span = selected.cells.get(column).ok_or(Error::IndexOutOfBounds {
             index: column,
-            len: cells.len(),
+            len: selected.cells.len(),
         })?;
-        Ok(self
-            .rewritten
-            .get(&(row, column))
-            .map_or(&frame[span.clone()], Vec::as_slice))
+        Ok(SelectedCell {
+            span: span.clone(),
+            xml: self
+                .rewritten
+                .get(span)
+                .map_or(&frame[span.clone()], Vec::as_slice),
+            scope: self.index.row_scope(frame, selected)?,
+        })
     }
 
     /// The frame with every rewritten cell spliced in.
     fn splice(&self, frame: &[u8]) -> Result<Vec<u8>> {
         let mut splices = Splices::new();
-        for (&(row, column), bytes) in &self.rewritten {
-            splices.replace(self.spans[row][column].clone(), bytes.clone());
+        for (span, bytes) in &self.rewritten {
+            splices.replace(span.clone(), bytes.clone());
         }
         splices.apply(frame)
     }
 }
 
 fn rewrite_cell_frame(
-    frame: &[u8],
+    xml: &[u8],
+    span: Range<usize>,
     row: usize,
     column: usize,
-    rewrite: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    rewrite: impl FnOnce(&[u8], &NamespaceResolver) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
-    let node = root(frame)?;
-    let graphic = descend(frame, &node, b"graphic")?;
-    let data = descend(frame, &graphic, b"graphicData")?;
-    let table = descend(frame, &data, b"tbl")?;
-    let rows: Vec<Node> = children(frame, &table)?
-        .into_iter()
-        .filter(|kid| kid.local(frame) == b"tr")
-        .collect();
-    let tr = rows.get(row).ok_or(Error::IndexOutOfBounds {
-        index: row,
-        len: rows.len(),
-    })?;
-    let cells: Vec<Node> = children(frame, tr)?
-        .into_iter()
-        .filter(|kid| kid.local(frame) == b"tc")
-        .collect();
-    let tc = cells.get(column).ok_or(Error::IndexOutOfBounds {
-        index: column,
-        len: cells.len(),
-    })?;
-    let replaced = rewrite(&frame[tc.span.clone()])?;
-    let mut splices = Splices::new();
-    splices.replace(tc.span.clone(), replaced);
-    splices.apply(frame)
+    let frame = &xml[span.clone()];
+    let mut cells = TableCells::locate(xml, span)?;
+    let cell = cells.cell(frame, row, column)?;
+    let replacement = rewrite(cell.xml, cell.scope.as_ref())?;
+    cells.rewritten.insert(cell.span, replacement);
+    cells.splice(frame)
 }
 
 /// Rewrite one run of a cell's text body, as a shape's run is rewritten.
 fn rewrite_cell_run(
     cell: &[u8],
+    inherited: &NamespaceResolver,
     paragraph: usize,
     run: usize,
     span: Option<Range<usize>>,
@@ -2087,7 +3526,7 @@ fn rewrite_cell_run(
     if node.empty {
         return Err(invalid("an empty a:tc has no runs"));
     }
-    let kids = children(cell, &node)?;
+    let kids = drawing_children(cell, &node, Some(inherited))?;
     let body = child(cell, &kids, b"txBody").ok_or(Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedTarget,
         "set_text_properties",
@@ -2099,6 +3538,7 @@ fn rewrite_cell_run(
         Some(run),
         span,
         properties,
+        Some(&element_scope(cell, &node, inherited)?),
     )?;
     let mut splices = Splices::new();
     splices.replace(body.span.clone(), rewritten);
@@ -2109,6 +3549,7 @@ fn rewrite_cell_run(
 /// rewritten.
 fn rewrite_cell_paragraph(
     cell: &[u8],
+    inherited: &NamespaceResolver,
     paragraph: usize,
     properties: &TextProperties<'_>,
 ) -> Result<Vec<u8>> {
@@ -2116,7 +3557,7 @@ fn rewrite_cell_paragraph(
     if node.empty {
         return Err(invalid("an empty a:tc has no paragraphs"));
     }
-    let kids = children(cell, &node)?;
+    let kids = drawing_children(cell, &node, Some(inherited))?;
     let body = child(cell, &kids, b"txBody").ok_or(Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedTarget,
         "set_text_properties",
@@ -2128,22 +3569,66 @@ fn rewrite_cell_paragraph(
         None,
         None,
         properties,
+        Some(&element_scope(cell, &node, inherited)?),
     )?;
     let mut splices = Splices::new();
     splices.replace(body.span.clone(), rewritten);
     splices.apply(cell)
 }
 
-fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
-    let node = root(cell)?;
-    if node.empty {
-        return Err(invalid("an empty a:tc cannot hold text properties"));
+fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
+    let mut reader = Reader::from_reader(cell);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader
+        .read_event()
+        .map_err(|_| invalid("invalid table cell"))?
+    else {
+        return Err(invalid("missing table cell"));
+    };
+    let merge = crate::table::Merge::for_cell(&tag, borders)?;
+    if merge.h_merge || merge.v_merge || (borders && (merge.grid_span != 1 || merge.row_span != 1))
+    {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "covered cell content and borders of merged cells cannot be edited individually",
+        ));
     }
-    let prefix = node.prefix(cell).to_vec();
-    let kids = children(cell, &node)?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    rewrite_scoped_cell(cell, properties, None)
+}
+
+fn rewrite_scoped_cell(
+    cell: &[u8],
+    properties: &TextProperties<'_>,
+    scope: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
+    let mut properties = *properties;
+    let frame = std::mem::take(&mut properties.frame);
+    properties.anchor = properties.anchor.or(frame.anchor);
+    if let Some(insets) = frame.insets {
+        properties.margins = [0, 2, 1, 3].map(|axis| Some(insets.map(|v| i64::from(v[axis]))));
+    }
+    let properties = &properties;
+    let node = root(cell)?;
+    // The cell's text body and properties are each its one child of that
+    // name; one bound to DrawingML only through a reference is the one a
+    // decoding reader edits, with no namesake competing.
+    let kids = guard::filter_consumed(
+        cell,
+        &node,
+        &children(cell, &node)?,
+        scope,
+        guard::Namespace::Drawing,
+        guard::Consumed::Only(&[b"txBody", b"tcPr"]),
+    )?;
+    let prefix = child(cell, &kids, b"tcPr").unwrap_or(&node).prefix(cell);
     let mut splices = Splices::new();
     let body = child(cell, &kids, b"txBody");
-    let formatting = properties.has_run_properties() || properties.align.is_some();
+    let formatting = properties.has_body_properties();
     if properties.text.is_some() || formatting {
         let body = body.ok_or(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -2151,18 +3636,77 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
             "the table cell has no text body",
         ))?;
         let element = &cell[body.span.clone()];
+        let parent_scope = child_scope(cell, &node, scope)?;
         let rewritten = match properties.text {
-            Some(text) => rewrite_body_text(element, &prefix, text, properties)?,
-            None => rewrite_body(element, None, None, None, properties)?,
+            Some(text) => rewrite_body_text(element, text, properties, parent_scope.as_deref())?,
+            None => rewrite_body(
+                element,
+                None,
+                None,
+                None,
+                properties,
+                parent_scope.as_deref(),
+            )?,
         };
         splices.replace(body.span.clone(), rewritten);
     }
-    if properties.has_cell_properties() {
+    if properties.has_cell_properties() || frame.direction.is_some() {
         let mut changes = Vec::new();
-        if let Some(fill) = properties.fill {
+        let tcpr = child(cell, &kids, b"tcPr");
+        let cell_scope = scope
+            .map(|scope| element_scope(cell, &node, scope))
+            .transpose()?;
+        let property_scope = tcpr
+            .zip(cell_scope.as_ref())
+            .map(|(tcpr, scope)| element_scope(cell, tcpr, scope))
+            .transpose()?;
+        if !properties.borders.is_empty() {
+            let edges = match tcpr {
+                Some(n) => drawing_children(cell, n, cell_scope.as_ref())?,
+                None => Vec::new(),
+            };
+            for &(edge, border) in properties.borders {
+                let bytes = if let Some(border) = border {
+                    let existing =
+                        child(cell, &edges, edge.local().as_bytes()).map(|n| &cell[n.span.clone()]);
+                    if let Some(line) = existing
+                        && crate::table::border::read_line(line, property_scope.as_ref())?
+                            == Some(border)
+                    {
+                        continue;
+                    }
+                    let blank = [b"<", qualified(prefix, edge.local()).as_slice(), b"/>"].concat();
+                    let current = existing.unwrap_or(&blank);
+                    let mut line = DrawingFormat::default();
+                    match border {
+                        CellBorder::NoFill => line.line_fill = Some(ShapeFill::None),
+                        CellBorder::Stroke { width, dash, color } => {
+                            line.line_width = Some(width);
+                            line.line_fill = Some(ShapeFill::Solid(color));
+                            line.dash = Some(dash);
+                        },
+                    }
+                    Some(drawing_format::rewrite_line(
+                        current,
+                        &line,
+                        properties.strict,
+                        property_scope.as_ref(),
+                    )?)
+                } else {
+                    None
+                };
+                changes.push(ChildChange {
+                    rank: tcpr_rank(edge.local().as_bytes()),
+                    bytes,
+                });
+            }
+        }
+        if let Some(fill) = properties.fill
+            && !same_cell_fill(cell, tcpr, fill, cell_scope.as_ref())?
+        {
             changes.push(ChildChange {
                 rank: 7,
-                bytes: fill.map(|fill| cell_fill(&prefix, fill)),
+                bytes: fill.map(|fill| cell_fill(prefix, fill)),
             });
         }
         let margins: Vec<Option<String>> = properties
@@ -2172,12 +3716,22 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
             .collect();
         let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
         for (index, margin) in CellMargin::ALL.into_iter().enumerate() {
-            if properties.margins[index].is_some() {
+            if let Some(requested) = properties.margins[index] {
+                if let (Some(tcpr), Some(emu)) = (tcpr, requested)
+                    && let Some(old) =
+                        element_attribute(&cell[tcpr.span.clone()], margin.attribute())?
+                    && litchi_drawingml::coordinate::Coordinate::parse_emu(&old).ok() == Some(emu)
+                {
+                    continue;
+                }
                 attributes.push((
                     margin.attribute(),
                     margins[index].as_deref().map(str::as_bytes),
                 ));
             }
+        }
+        if let Some(direction) = frame.direction {
+            attributes.push((b"vert", direction.map(|v| v.token().as_bytes())));
         }
         if let Some(anchor) = properties.anchor {
             attributes.push((b"anchor", anchor.map(|anchor| anchor.token().as_bytes())));
@@ -2186,15 +3740,23 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
             || attributes.iter().any(|(_, value)| value.is_some());
         match child(cell, &kids, b"tcPr") {
             Some(tcpr) => {
-                let rewritten =
-                    rewrite_properties(&cell[tcpr.span.clone()], &attributes, &changes, tcpr_rank)?;
+                let rewritten = rewrite_scoped_properties(
+                    &cell[tcpr.span.clone()],
+                    &attributes,
+                    &changes,
+                    tcpr_rank,
+                    cell_scope.as_ref(),
+                )?;
                 splices.replace(tcpr.span.clone(), rewritten);
             },
             None if creates => {
                 let mut empty = b"<".to_vec();
-                empty.extend_from_slice(&qualified(&prefix, "tcPr"));
+                empty.extend_from_slice(&qualified(prefix, "tcPr"));
                 empty.extend_from_slice(b"/>");
                 let created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
+                if node.empty {
+                    return expand_and_insert(cell, &node, &splices, created);
+                }
                 // tcPr follows txBody and precedes extLst.
                 let at =
                     child(cell, &kids, b"extLst").map_or(node.close_start, |ext| ext.span.start);
@@ -2211,58 +3773,187 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
 /// `a:endParaRPr`.
 fn rewrite_body_text(
     body: &[u8],
-    prefix: &[u8],
     text: &str,
     properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let kids = children(body, &node)?;
+    let physical = children(body, &node)?;
+    let plain = plain_text(properties);
+    let lexical = if plain {
+        // Unformatted text replaces the paragraphs; the frame properties
+        // and the other children stay as they are.
+        guard::filter_consumed(
+            body,
+            &node,
+            &physical,
+            inherited,
+            guard::Namespace::Drawing,
+            guard::Consumed::Only(&[]),
+        )?
+    } else {
+        // Every property slot of the body is read; a paragraph bound
+        // through a reference is added below with the other paragraphs.
+        guard::filter_consumed(
+            body,
+            &node,
+            &physical,
+            inherited,
+            guard::Namespace::Drawing,
+            guard::Consumed::Matching(&|name: &[u8]| name != b"p"),
+        )?
+    };
+    let scope = child_scope(body, &node, inherited)?;
+    // The new text replaces every paragraph, including one whose binding
+    // only decodes to DrawingML: a reader that decodes it would otherwise
+    // still show its text.
+    let kids = guard::with_decoded_scoped(
+        body,
+        &physical,
+        lexical.clone(),
+        scope.as_deref(),
+        guard::Namespace::Drawing,
+        Some(&[b"p"]),
+    )?;
+    if !plain && inherited.is_some() && physical.len() != kids.len() {
+        return Err(dropped_content());
+    }
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
+    // The children each replaced paragraph holds, as the edit reads them:
+    // its runs, including those bound through a reference, and its
+    // property blocks.
+    let paragraph_children = |paragraph: &[u8], local: &Node| -> Result<Vec<Node>> {
+        let inner = children(paragraph, local)?;
+        if plain {
+            return Ok(inner);
+        }
+        let visible = guard::filter_consumed(
+            paragraph,
+            local,
+            &inner,
+            scope.as_deref(),
+            guard::Namespace::Drawing,
+            guard::Consumed::Matching(&|name: &[u8]| matches!(name, b"pPr" | b"endParaRPr")),
+        )?;
+        let inner_scope = child_scope(paragraph, local, scope.as_deref())?;
+        guard::with_decoded_scoped(
+            paragraph,
+            &inner,
+            visible,
+            inner_scope.as_deref(),
+            guard::Namespace::Drawing,
+            None,
+        )
+    };
     if let (Some(first), Some(last)) = (paragraphs.first(), paragraphs.last()) {
         let replaced = first.span.start..last.span.end;
-        for kid in kids.iter().filter(|kid| replaced.contains(&kid.span.start)) {
-            if kid.local(body) != b"p" {
-                return Err(dropped_content());
-            }
+        // Only visible paragraphs may be discarded.
+        check_paragraphs_replaceable(body, &physical, &kids, &replaced)?;
+        for kid in paragraphs.iter() {
             let paragraph = &body[kid.span.clone()];
             let local = root(paragraph)?;
             let inner = children(paragraph, &local)?;
             let all = 0..paragraph.len();
-            check_replaceable(paragraph, &inner, &all)?;
+            if plain {
+                // Unformatted text discards runs and properties by name.
+                check_replaceable(paragraph, &inner, &inner, &all)?;
+            } else {
+                // Every discarded child resolves in its document scope: a
+                // run or property bound through a reference is discarded
+                // with the paragraph, other foreign content refuses it.
+                let visible = paragraph_children(paragraph, &local)?;
+                check_replaceable(paragraph, &inner, &visible, &all)?;
+            }
         }
     }
-    let (ppr, rpr, end) = match paragraphs.first() {
+    // New paragraphs take the prefix of a paragraph lexical navigation sees:
+    // one bound only through a reference would hide them from such readers.
+    let template = lexical
+        .iter()
+        .find(|kid| kid.local(body) == b"p")
+        .or_else(|| child(body, &kids, b"bodyPr"));
+    let sibling = DrawingSibling::new(body, template, properties.strict);
+    let prefix = sibling.prefix;
+    let p = qualified(prefix, "p");
+    // The scope of the body's content, and of a new paragraph's: the
+    // templates move into that paragraph and keep their expanded names.
+    let body_scope = match scope.as_deref() {
+        Some(scope) => scope.clone(),
+        None => expanded::inside(
+            &body[node.span.start..node.open_end],
+            &NamespaceResolver::default(),
+        )?,
+    };
+    let shell = sibling.bind([b"<", p.as_slice(), b"></", p.as_slice(), b">"].concat())?;
+    let open_end = expanded::start_tag_end(&shell)?;
+    let new_scope = expanded::inside(&shell[..open_end], &body_scope)?;
+    let (ppr, rpr, end, source) = match paragraphs.first() {
         Some(first) => {
             let paragraph = &body[first.span.clone()];
             let local = root(paragraph)?;
-            let first_kids = children(paragraph, &local)?;
-            let ppr = child(paragraph, &first_kids, b"pPr")
-                .map_or(&[][..], |ppr| &paragraph[ppr.span.clone()])
-                .to_vec();
-            let rpr = first_run_properties(paragraph, &first_kids)?.to_vec();
-            let end = child(paragraph, &first_kids, b"endParaRPr")
-                .map_or(&[][..], |end| &paragraph[end.span.clone()])
-                .to_vec();
-            (ppr, rpr, end)
+            let inner_scope = child_scope(paragraph, &local, scope.as_deref())?;
+            let first_kids = if plain {
+                let inner = children(paragraph, &local)?;
+                named_template(paragraph, &inner, b"pPr")?;
+                named_template(paragraph, &inner, b"endParaRPr")?;
+                inner
+            } else {
+                paragraph_children(paragraph, &local)?
+            };
+            let ppr = match child(paragraph, &first_kids, b"pPr") {
+                Some(ppr) => paragraph[ppr.span.clone()].to_vec(),
+                None => Vec::new(),
+            };
+            let rpr = first_run_properties(paragraph, &first_kids, inner_scope.as_deref(), plain)?;
+            let end = match child(paragraph, &first_kids, b"endParaRPr") {
+                Some(end) => paragraph[end.span.clone()].to_vec(),
+                None => Vec::new(),
+            };
+            let source =
+                expanded::inside(&paragraph[local.span.start..local.open_end], &body_scope)?;
+            (ppr, rpr, end, source)
         },
-        None => (Vec::new(), Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Vec::new(), body_scope.clone()),
     };
-    let p = qualified(prefix, "p");
+    // The templates move out of their paragraph into a new one, which may
+    // bind their prefixes differently: each declares what it needs.
+    const OPERATION: &str = "set_text_properties";
+    let moved_ppr = expanded::relocate(&ppr, &source, &new_scope, OPERATION)?;
+    let moved_rpr = expanded::relocate(&rpr, &source, &new_scope, OPERATION)?;
+    let moved_end = expanded::relocate(&end, &source, &new_scope, OPERATION)?;
+    let lines: Vec<&str> = text_lines(text).collect();
+    let copies = lines.iter().filter(|line| !line.is_empty()).count();
+    let run_notes = repeatable_template(&moved_rpr, scope.as_deref(), prefix, copies)?;
+    let later_rpr = expanded::without(&moved_rpr, &run_notes);
+    let (later_ppr, later_end) = if lines.len() > 1 {
+        repeated_paragraph_template(&moved_ppr, &moved_end)?
+    } else {
+        (moved_ppr.clone(), moved_end.clone())
+    };
+    let drawing = |name: &expanded::Name| {
+        name.in_space(DML_NAMESPACE.as_bytes()) || name.in_space(STRICT_DML_NAMESPACE.as_bytes())
+    };
+    let sources: [(&[u8], &NamespaceResolver); 3] =
+        [(&ppr, &source), (&rpr, &source), (&end, &source)];
     let mut generated = Vec::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let mut paragraph = b"<".to_vec();
-        paragraph.extend_from_slice(&p);
-        paragraph.push(b'>');
-        paragraph.extend_from_slice(&ppr);
+    let mut first_run = true;
+    for (index, line) in lines.iter().enumerate() {
+        let (ppr, end) = if index == 0 {
+            (&moved_ppr, &moved_end)
+        } else {
+            (&later_ppr, &later_end)
+        };
+        let mut paragraph = shell[..open_end].to_vec();
+        paragraph.extend_from_slice(ppr);
         if !line.is_empty() {
-            paragraph.extend_from_slice(&new_run(prefix, &rpr, line)?);
+            let rpr = if first_run { &moved_rpr } else { &later_rpr };
+            first_run = false;
+            paragraph.extend_from_slice(&new_run(prefix, rpr, line)?);
         }
-        paragraph.extend_from_slice(&end);
-        paragraph.extend_from_slice(b"</");
-        paragraph.extend_from_slice(&p);
-        paragraph.push(b'>');
-        let paragraph = if properties.has_run_properties() || properties.align.is_some() {
+        paragraph.extend_from_slice(end);
+        paragraph.extend_from_slice(&shell[open_end..]);
+        let paragraph = if properties.has_run_properties() || properties.has_paragraph_properties()
+        {
             let formatting = TextProperties {
                 text: None,
                 fill: None,
@@ -2270,12 +3961,23 @@ fn rewrite_body_text(
                 margins: [None; 4],
                 ..*properties
             };
-            rewrite_paragraph(&paragraph, None, None, &formatting)?
+            rewrite_scoped_paragraph(&paragraph, None, None, &formatting, scope.as_deref())?
         } else {
             paragraph
         };
         generated.extend_from_slice(&paragraph);
     }
+    // The written paragraphs are read again: their names other than
+    // DrawingML's are those of the templates they hold, in the same
+    // namespaces.
+    let written = if first_run {
+        &sources[..1]
+    } else {
+        &sources[..2]
+    };
+    let mut kept: Vec<(&[u8], &NamespaceResolver)> = written.to_vec();
+    kept.push(sources[2]);
+    expanded::keeps_sources(&generated, &body_scope, &kept, &drawing, OPERATION)?;
     let mut splices = Splices::new();
     match (paragraphs.first(), paragraphs.last()) {
         (Some(first), Some(last)) => splices.replace(first.span.start..last.span.end, generated),
@@ -2285,6 +3987,20 @@ fn rewrite_body_text(
             }
             splices.insert(node.close_start, generated);
         },
+    }
+    if properties.frame != TextFrameFormat::default() {
+        let node = child(body, &kids, b"bodyPr")
+            .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
+        let before = &body[node.span.clone()];
+        let after = body_format::rewrite(
+            before,
+            &properties.frame,
+            properties.strict,
+            scope.as_deref(),
+        )?;
+        if after != before {
+            splices.replace(node.span.clone(), after);
+        }
     }
     splices.apply(body)
 }
@@ -2296,3 +4012,186 @@ pub(crate) use structure::{Change as TextChange, stage_text_structure_with_limit
 
 #[path = "xml/paragraphs.rs"]
 pub(super) mod paragraphs;
+
+/// Change the direct table-style reference after its table properties exist.
+pub(super) fn table_style(
+    frame: &[u8],
+    style: Option<&str>,
+    scope: &NamespaceResolver,
+) -> Result<Vec<u8>> {
+    let props = root(frame)?;
+    let kids = drawing_children(frame, &props, Some(scope))?;
+    if child(frame, &kids, b"tableStyle").is_some() {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_table_properties",
+            "the table defines an inline style",
+        ));
+    }
+    let element = &frame[props.span.clone()];
+    let prefix = props.prefix(frame);
+    let name = qualified(prefix, "tableStyleId");
+    // The GUID grammar excludes markup characters.
+    let value = style.map(|id| {
+        [
+            b"<",
+            name.as_slice(),
+            b">",
+            id.as_bytes(),
+            b"</",
+            name.as_slice(),
+            b">",
+        ]
+        .concat()
+    });
+    let changed = rewrite_scoped_properties(
+        element,
+        &[],
+        &[ChildChange {
+            rank: 2,
+            bytes: value,
+        }],
+        |name| match name {
+            b"noFill" | b"solidFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill" => 0,
+            b"effectLst" | b"effectDag" => 1,
+            b"tableStyleId" => 2,
+            _ => 3,
+        },
+        Some(scope),
+    )?;
+    let mut splices = Splices::new();
+    splices.replace(props.span, changed);
+    splices.apply(frame)
+}
+
+#[cfg(test)]
+mod property_rewrite_tests {
+    use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+
+    #[test]
+    fn empty_cell_can_acquire_cell_properties() {
+        let props = TextProperties::default()
+            .with_cell_anchor(Some(litchi_drawingml::text::Anchor::Bottom));
+        let empty = br#"<d:tc xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#;
+        let expanded = br#"<d:tc xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main"><d:tcPr anchor="b"/></d:tc>"#;
+        assert_eq!(super::rewrite_cell(empty, &props).unwrap(), expanded);
+        assert_eq!(
+            super::rewrite_cell(empty, &TextProperties::default().with_cell_anchor(None)).unwrap(),
+            empty
+        );
+        let error =
+            super::rewrite_cell(empty, &TextProperties::default().with_text("value")).unwrap_err();
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedTarget
+        );
+    }
+
+    #[test]
+    fn cell_admission_decodes_merge_flags_and_normalizes_spans() {
+        for cell in [
+            br#"<a:tc hMerge="&#49;"/>"#.as_slice(),
+            br#"<a:tc vMerge=" tr&#117;e "/>"#,
+        ] {
+            let error = super::check_cell_target(cell, true).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+        }
+        assert!(
+            super::check_cell_target(br#"<a:tc gridSpan=" +0&#49; " rowSpan="01"/>"#, true).is_ok()
+        );
+    }
+
+    #[test]
+    fn reapplying_a_decoded_rgb_border_preserves_lexical_bytes() {
+        use crate::table::{CellBorder, CellEdge};
+        let cell = br#"<x:tc><x:tcPr><x:lnL w="038100"><x:solidFill><x:srgbClr val="ff0000"/></x:solidFill><x:prstDash val="solid"/></x:lnL></x:tcPr></x:tc>"#;
+        let edges = [(
+            CellEdge::Left,
+            Some(CellBorder::Stroke {
+                width: 38100,
+                dash: litchi_drawingml::line::PresetDash::Solid,
+                color: super::Rgb([255, 0, 0]),
+            }),
+        )];
+        assert_eq!(
+            super::rewrite_cell(cell, &TextProperties::default().with_cell_borders(&edges))
+                .unwrap(),
+            cell
+        );
+    }
+
+    #[test]
+    fn empty_fields_take_the_replacement_text_even_without_new_formatting() {
+        let field = br#"<d:fld id="{00000000-0000-0000-0000-000000000001}"/>"#;
+        let expected =
+            br#"<d:fld id="{00000000-0000-0000-0000-000000000001}"><d:t>updated</d:t></d:fld>"#;
+        for props in [
+            TextProperties::default(),
+            TextProperties::default().with_bold(None),
+        ] {
+            assert_eq!(
+                super::rewrite_run(field, &props, Some("updated")).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn reapplying_a_typeface_preserves_its_metadata_and_spelling() {
+        let rpr = br#"<d:rPr><d:latin charset='0' typeface="Arial"/></d:rPr>"#;
+        let props = TextProperties::default().with_latin(Some("Arial"));
+        assert_eq!(super::rewrite_rpr(rpr, b"d", &props).unwrap(), rpr);
+    }
+
+    #[test]
+    fn a_new_typeface_drops_the_previous_font_metadata() {
+        let rpr = br#"<a:rPr lang="ja-JP"><a:latin typeface="MS Gothic" panose="020B0609070205080204" pitchFamily="49" charset="-128"/><a:ea typeface="MS Gothic" panose="020B0609070205080204" pitchFamily="49" charset="-128"/></a:rPr>"#;
+        let properties = TextProperties::default()
+            .with_latin(Some("Arial"))
+            .with_character_format(CharacterFormat {
+                east_asian: Some(Some("Noto Sans CJK JP")),
+                ..CharacterFormat::default()
+            });
+        let rewritten = super::rewrite_rpr(rpr, b"a", &properties).unwrap();
+        let text = std::str::from_utf8(&rewritten).unwrap();
+        assert!(text.contains(r#"<a:latin typeface="Arial"/>"#), "{text}");
+        assert!(
+            text.contains(r#"<a:ea typeface="Noto Sans CJK JP"/>"#),
+            "{text}"
+        );
+        for stale in ["panose", "pitchFamily", "charset"] {
+            assert!(!text.contains(stale), "{text}");
+        }
+    }
+
+    #[test]
+    fn character_bullets_and_numbering_replace_a_symbol_font() {
+        let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
+        let format = ParagraphFormat {
+            list: Some(Some(ListStyle::Character('\u{2022}'))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten =
+            super::paragraph_format::rewrite(ppr, b"a", None, &format, false, None).unwrap();
+        let text = std::str::from_utf8(&rewritten).unwrap();
+        assert_eq!(
+            text,
+            "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
+        );
+        let numbered = ParagraphFormat {
+            list: Some(Some(ListStyle::Numbered(
+                litchi_drawingml::text::AutoNumber::ArabicPeriod,
+            ))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten =
+            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false, None).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&rewritten).unwrap(),
+            r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#
+        );
+    }
+}

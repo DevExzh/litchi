@@ -121,7 +121,17 @@ fn generated_source_edits_replay_both_ways_or_refuse_serialization() {
                 stage(&mut edit, first).unwrap();
             }
             stage(&mut edit, operation).unwrap();
-            let (after, patch) = edit.commit().unwrap().into_parts();
+            let (after, patch) = match edit.commit() {
+                Ok(commit) => commit.into_parts(),
+                Err(error) if prefix == Some("insert") && operation != "plain" => {
+                    let refusal = error.refusal().unwrap();
+                    assert_eq!(refusal.kind(), RefusalKind::UnsupportedOperation);
+                    assert_eq!(refusal.operation(), operation);
+                    refused += 1;
+                    continue;
+                },
+                Err(error) => panic!("{prefix:?} {operation}: {error}"),
+            };
             let output = after.to_bytes().unwrap();
             if let Ok(encoded) = patch.to_bytes() {
                 let forward = Patch::from_bytes(&encoded).unwrap();
@@ -296,6 +306,18 @@ fn paragraph_deck() -> Package {
 }
 
 fn rewrite_slides(input: &[u8], rewrite: impl Fn(&str) -> String) -> Package {
+    rewrite_parts(
+        input,
+        |name| name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
+        rewrite,
+    )
+}
+
+fn rewrite_parts(
+    input: &[u8],
+    select: impl Fn(&str) -> bool,
+    rewrite: impl Fn(&str) -> String,
+) -> Package {
     use soapberry_zip::office::{
         ArchiveLimits, ArchiveReader, StreamingArchiveLimits, StreamingArchiveWriter,
     };
@@ -303,7 +325,7 @@ fn rewrite_slides(input: &[u8], rewrite: impl Fn(&str) -> String) -> Package {
     let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
     for name in archive.file_names() {
         let mut bytes = archive.read(name).unwrap();
-        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
+        if select(name) {
             bytes = rewrite(std::str::from_utf8(&bytes).unwrap()).into_bytes();
         }
         writer.write_stored(name, &bytes).unwrap();
@@ -332,6 +354,9 @@ fn edit_step(edit: &mut Edit, operation: &str) -> litchi_pptx::Result<()> {
         "second" => {
             edit.set_shape_text(0, 1usize, "fresh")?;
         },
+        "first multiline" => {
+            edit.set_shape_text(0, 0usize, "Alpha\nBeta")?;
+        },
         "multiline" => {
             edit.set_shape_text(0, 1usize, "Alpha\nBeta")?;
         },
@@ -346,6 +371,12 @@ fn edit_step(edit: &mut Edit, operation: &str) -> litchi_pptx::Result<()> {
         },
         "bounds chunks" => {
             edit.set_shape_property_chunks(0, &[&bounds])?;
+        },
+        "remove first" => {
+            edit.remove_shape(0, 0usize)?;
+        },
+        "remove second" => {
+            edit.remove_shape(0, 1usize)?;
         },
         "remove" => {
             edit.remove_shape(0, 2usize)?;
@@ -492,6 +523,15 @@ fn formatting_and_appending_a_multiline_box_work_in_either_order() {
         let (after, patch) = edit.commit().unwrap().into_parts();
         assert_refused(&patch, "set_shape_text");
         assert!(
+            source
+                .apply(&patch)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == after.to_bytes().unwrap()
+        );
+        assert!(
             after
                 .apply(&patch.inverse())
                 .unwrap()
@@ -574,4 +614,272 @@ fn single_and_batch_text_refusals_name_the_called_operation() {
         let (_, patch) = edit.commit().unwrap().into_parts();
         assert_refused(&patch, operation);
     }
+}
+
+#[test]
+fn formatting_empty_paragraphs_preserves_durable_sequences() {
+    let decks: &[(&[u8], &[&str])] = &[
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/shape-glow-effect.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/curvedConnectors.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/elbowConnectors.pptx"),
+            &["ba", "bh", "ab", "hb"],
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx"),
+            &["rb"],
+        ),
+        (
+            include_bytes!(
+                "../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/slide-sections.pptx"
+            ),
+            &["rb"],
+        ),
+    ];
+    for &(bytes, sequences) in decks {
+        let open = || Package::from_read_at(Arc::new(OwnedSource::new(bytes.to_vec()))).unwrap();
+        let source = open();
+        for &sequence in sequences {
+            let mut edit = source.edit().unwrap();
+            for op in sequence.chars() {
+                match op {
+                    'a' => stage(&mut edit, "append").unwrap(),
+                    'h' => stage(&mut edit, "hide").unwrap(),
+                    'r' => {
+                        edit.remove_shape(0, 0usize).unwrap();
+                    },
+                    'b' => {
+                        let assignment = TextAssignment::new(
+                            TextTarget::Shape {
+                                shape: Position::new(0),
+                            },
+                            TextProperties::default().with_bold(Some(true)),
+                        );
+                        assert_eq!(
+                            edit.set_text_properties(0, &[assignment]).unwrap(),
+                            0,
+                            "{sequence}"
+                        );
+                    },
+                    _ => unreachable!(),
+                }
+            }
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            let forward = Patch::from_bytes(&patch.to_bytes().unwrap()).unwrap();
+            let inverse = Patch::from_bytes(&patch.inverse().to_bytes().unwrap()).unwrap();
+            assert!(
+                open()
+                    .apply(&forward)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap()
+                    == after.to_bytes().unwrap()
+            );
+            assert!(
+                after
+                    .apply(&inverse)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn local_transition_and_structural_change_must_be_replayable_before_commit() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/smartart-dir.pptx");
+    let source = Package::from_read_at(Arc::new(OwnedSource::new(bytes.to_vec()))).unwrap();
+    for remove_first in [true, false] {
+        let mut edit = source.edit().unwrap();
+        if remove_first {
+            edit.remove_shape(0, 0usize).unwrap();
+        }
+        stage(&mut edit, "set_slide_transition").unwrap();
+        if !remove_first {
+            edit.remove_shape(0, 0usize).unwrap();
+        }
+        let Err(error) = edit.commit() else {
+            panic!("the topology proof excludes the local transition");
+        };
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            RefusalKind::UnsupportedOperation
+        );
+        assert!(source.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn unused_relationship_bindings_cannot_block_durable_removal() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    for uri in [
+        "urn:&missing;",
+        "urn:&#0;",
+        "urn:&#42",
+        "urn:&#x110000;",
+        "urn:&#117;nused",
+        "urn:&amp;missing;",
+        "urn:unused",
+        "",
+    ] {
+        let source = rewrite_parts(
+            input,
+            |name| name == "ppt/slides/_rels/slide1.xml.rels",
+            |xml| {
+                xml.replacen(
+                    "<Relationships ",
+                    &format!(r#"<Relationships xmlns:unused="{uri}" "#),
+                    1,
+                )
+            },
+        );
+        check_sequence(&source, &["remove first"]);
+        check_sequence(&source, &["first", "remove second"]);
+    }
+}
+
+#[test]
+fn native_text_box_uses_the_first_tree_extension_boundary_and_replays() {
+    use litchi_pptx::{Package as Eager, opened};
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    for marker in [
+        "</p:grpSpPr>",
+        "</p:sp>",
+        "</p:graphicFrame>",
+        "</p:spTree>",
+    ] {
+        for extension in [
+            "<p:extLst/>",
+            r#"<p:extLst><p:ext uri="urn:v"><v:a xmlns:v="urn:v"/></p:ext></p:extLst>"#,
+            "<p:extLst/><p:extLst/>",
+        ] {
+            let source = rewrite_parts(
+                input,
+                |name| name == "ppt/slides/slide1.xml",
+                |xml| {
+                    let replacement = if marker == "</p:spTree>" {
+                        format!("{extension}{marker}")
+                    } else {
+                        format!("{marker}{extension}")
+                    };
+                    xml.replacen(marker, &replacement, 1)
+                },
+            );
+            let open = |bytes| Eager::from_reader(std::io::Cursor::new(bytes)).unwrap();
+            let original = open(source.to_bytes().unwrap());
+            let mut edit = original.opened_presentation().unwrap().edit();
+            assert_eq!(
+                edit.add_text_box(0usize, "Garden", (1, 2, 90000, 190000))
+                    .unwrap(),
+                11
+            );
+            let (out, patch) = edit.commit().unwrap().into_parts();
+            let decode = |p: &opened::Patch| {
+                opened::Patch::from_bytes(&p.to_bytes().unwrap(), opened::Limits::default())
+                    .unwrap()
+            };
+            let replayed = original
+                .apply(&decode(&patch))
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap();
+            assert!(replayed == out.to_bytes().unwrap());
+            let reverted = open(replayed)
+                .apply(&decode(&patch.inverse()))
+                .unwrap()
+                .into_package();
+            // Reopening may change ZIP framing. The inverse must restore
+            // every original package member with its exact XML or binary bytes.
+            use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
+            let before = original.to_bytes().unwrap();
+            let restored = reverted.to_bytes().unwrap();
+            let left = ArchiveReader::new(&before, ArchiveLimits::default()).unwrap();
+            let right = ArchiveReader::new(&restored, ArchiveLimits::default()).unwrap();
+            assert_eq!(left.file_names().count(), right.file_names().count());
+            for name in left.file_names() {
+                assert!(
+                    left.read(name).unwrap() == right.read(name).unwrap(),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn multiline_shape_text_with_an_extension_paragraph_replays() {
+    use soapberry_zip::office::{ArchiveLimits, ArchiveReader};
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    let slide = "ppt/slides/slide1.xml";
+    let payload = r#"<p:extLst><p:ext uri="urn:x"><v:vendor xmlns:v="urn:vendor"><p:txBody><a:bodyPr/><a:p><a:r><a:t>RETAIN</a:t></a:r></a:p></p:txBody></v:vendor></p:ext></p:extLst>"#;
+    let source = rewrite_parts(
+        input,
+        |name| name == slide,
+        |xml| xml.replacen("</p:txBody>", &format!("</p:txBody>{payload}"), 1),
+    );
+    let out = check_sequence(&source, &["first multiline"]);
+    let file = ArchiveReader::new(&out, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(file.read(slide).unwrap()).unwrap();
+    assert!(xml.contains("<a:t>Alpha</a:t>") && xml.contains("<a:t>Beta</a:t>"));
+}
+
+#[test]
+fn unused_manifest_namespace_does_not_block_a_durable_slide_insertion() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    let source = rewrite_parts(
+        input,
+        |part| part == "[Content_Types].xml",
+        |xml| xml.replacen("<Types ", r#"<Types xmlns:unused="urn:&missing;" "#, 1),
+    );
+    check_sequence(&source, &["insert"]);
+}
+
+#[test]
+fn a_break_inside_run_properties_keeps_the_original_text_patch_transport() {
+    use litchi_pptx::{Package as Eager, opened};
+    let input = include_bytes!("../../../test-data/ooxml/pptx/shapes.pptx");
+    let source = rewrite_parts(
+        input,
+        |name| name == "ppt/slides/slide1.xml",
+        |xml| {
+            xml.replacen(
+                "</a:r>",
+                concat!(
+                    r#"</a:r><a:r><a:rPr><a:extLst><a:ext uri="urn:demo">"#,
+                    r#"<v:item xmlns:v="urn:vendor"><a:br/></v:item>"#,
+                    "</a:ext></a:extLst></a:rPr><a:t>Second</a:t></a:r>"
+                ),
+                1,
+            )
+        },
+    );
+    let original = Eager::from_reader(std::io::Cursor::new(source.to_bytes().unwrap())).unwrap();
+    let mut edit = original.opened_presentation().unwrap().edit();
+    edit.set_shape_text(0usize, 0usize, "First").unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let decode = |p: &opened::Patch| {
+        opened::Patch::from_bytes(&p.to_bytes().unwrap(), opened::Limits::default()).unwrap()
+    };
+    let applied = original.apply(&decode(&patch)).unwrap().into_package();
+    assert!(applied.to_bytes().unwrap() == after.to_bytes().unwrap());
+    assert!(
+        applied
+            .apply(&decode(&patch.inverse()))
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == original.to_bytes().unwrap()
+    );
 }

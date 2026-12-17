@@ -773,6 +773,14 @@ impl<'a> Scanner<'a> {
             ));
         }
         *text_usage = self.retained_text;
+        // A dense tree reserves records for the markup after its first
+        // shapes; markup that holds fewer shapes leaves that space unused,
+        // and a retained scene is charged for its capacity, so the records
+        // keep only a small margin over their length.
+        let len = self.records.len();
+        if self.records.capacity() - len > len / 32 + 16 {
+            self.records.shrink_to_fit();
+        }
         Ok((self.records, self.strings, self.tolerance))
     }
 
@@ -1475,12 +1483,42 @@ impl<'a> Scanner<'a> {
                 maximum: self.limits.shapes,
             });
         }
-        self.records
-            .try_reserve(1)
-            .map_err(|source| Error::Allocation {
-                resource: "shape records",
-                source,
-            })?;
+        // A tree that has reached this many shapes is dense. Its remaining
+        // records are reserved at once, which spares the copies of a
+        // doubling record array that leave the allocator holding every
+        // smaller array, while a sparse tree reserves nothing. The start
+        // tags spelled like this shape's, counted in a window no longer
+        // than the markup read so far and scaled to the rest, estimate it,
+        // so the count costs less than the parse behind it; when other
+        // kinds of shape make up most of the tree, the density of the
+        // shapes so far estimates it instead. A shape takes well over
+        // `MIN_SHAPE_BYTES` of markup, which bounds either estimate.
+        const DENSE_SHAPES: usize = 64;
+        const MIN_SHAPE_BYTES: usize = 128;
+        let reserved = if self.records.len() == DENSE_SHAPES {
+            let rest = self.xml.get(start..).unwrap_or_default();
+            let observed = rest.len().saturating_mul(DENSE_SHAPES) / start.max(1);
+            let window = &rest[..rest.len().min(start.max(1))];
+            let spelled = spelled_start_tags(window, element.name().as_ref())
+                .saturating_mul(rest.len())
+                / window.len().max(1);
+            let estimate = if spelled.saturating_mul(2) >= observed {
+                spelled
+            } else {
+                observed.saturating_add(DENSE_SHAPES)
+            };
+            let rest = (rest.len() / MIN_SHAPE_BYTES)
+                .min(estimate)
+                .min(self.limits.shapes - self.records.len())
+                .max(1);
+            self.records.try_reserve_exact(rest)
+        } else {
+            self.records.try_reserve(1)
+        };
+        reserved.map_err(|source| Error::Allocation {
+            resource: "shape records",
+            source,
+        })?;
         self.active
             .try_reserve(1)
             .map_err(|source| Error::Allocation {
@@ -1939,11 +1977,13 @@ impl<'a> Scanner<'a> {
 
     fn retain(&mut self, value: &str) -> Result<TextSpan> {
         let start = self.strings.len();
-        let end = start.checked_add(value.len()).ok_or(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
-            observed: usize::MAX,
-            maximum: self.limits.retained_text_bytes,
-        })?;
+        let Some(end) = start.checked_add(value.len()) else {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
+                observed: usize::MAX,
+                maximum: self.limits.retained_text_bytes,
+            });
+        };
         if end > self.limits.retained_text_bytes || end > u32::MAX as usize {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::RetainedBytes),
@@ -1967,14 +2007,13 @@ impl<'a> Scanner<'a> {
     }
 
     fn append_text(&mut self, value: &str) -> Result<()> {
-        let next = self
-            .retained_text
-            .checked_add(value.len())
-            .ok_or(Error::Limit {
+        let Some(next) = self.retained_text.checked_add(value.len()) else {
+            return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextBytes),
                 observed: usize::MAX,
                 maximum: self.limits.retained_text_bytes,
-            })?;
+            });
+        };
         if next > self.limits.retained_text_bytes {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextBytes),
@@ -1998,11 +2037,14 @@ impl<'a> Scanner<'a> {
     }
 
     fn count_node(&mut self) -> Result<()> {
-        self.nodes = self.nodes.checked_add(1).ok_or(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
-            observed: usize::MAX,
-            maximum: self.limits.nodes,
-        })?;
+        let Some(nodes) = self.nodes.checked_add(1) else {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
+                observed: usize::MAX,
+                maximum: self.limits.nodes,
+            });
+        };
+        self.nodes = nodes;
         if self.nodes > self.limits.nodes {
             Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlNodes),
@@ -2015,11 +2057,13 @@ impl<'a> Scanner<'a> {
     }
 
     fn enter_depth(&self) -> Result<usize> {
-        let depth = self.depth.checked_add(1).ok_or(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
-            observed: usize::MAX,
-            maximum: self.limits.depth,
-        })?;
+        let Some(depth) = self.depth.checked_add(1) else {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
+                observed: usize::MAX,
+                maximum: self.limits.depth,
+            });
+        };
         if depth > self.limits.depth {
             Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlDepth),
@@ -2212,6 +2256,21 @@ fn read_extension_owner(
 
 fn is_xml_whitespace(byte: &u8) -> bool {
     matches!(*byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// Counts the start tags in `markup` spelled with `name`: `<` and the name
+/// followed by whitespace, `>` or `/`.
+fn spelled_start_tags(markup: &[u8], name: &[u8]) -> usize {
+    let mut tag = Vec::with_capacity(name.len() + 1);
+    tag.push(b'<');
+    tag.extend_from_slice(name);
+    memchr::memmem::find_iter(markup, &tag)
+        .filter(|&at| {
+            markup
+                .get(at + tag.len())
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))
+        })
+        .count()
 }
 
 /// Whether a start tag declares or undeclares a namespace prefix.

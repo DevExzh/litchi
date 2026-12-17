@@ -396,16 +396,33 @@ fn insert_pictures(
     conformance: Conformance,
     limits: Limits,
 ) -> Result<Vec<u8>> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut sp_tree_depth = None;
     let mut position = None;
+    let mut extension = None;
     loop {
         let start = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("slide XML offset overflow"))?;
         let (namespace, event) = reader.read_resolved_event().map_err(xml_error)?;
+        if sp_tree_depth == Some(depth)
+            && position.is_none()
+            && matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == conformance.pml().as_bytes())
+            && let Event::Start(tag) | Event::Empty(tag) = &event
+        {
+            if extension.is_some() {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "add_media",
+                    "the shape tree contains content after its extension list",
+                ));
+            }
+            if tag.local_name().as_ref() == b"extLst" {
+                extension = Some(start);
+            }
+        }
         match event {
             Event::Start(element) => {
                 let core = matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == conformance.pml().as_bytes());
@@ -456,6 +473,7 @@ fn insert_pictures(
         return Err(invalid("invalid slide XML"));
     }
     let position = position.ok_or_else(|| invalid("slide is missing a shape tree"))?;
+    let position = extension.unwrap_or(position);
     let size = xml.len().checked_add(fragment.len()).ok_or_else(|| {
         limit(
             crate::error::CodecLimitKind::XmlBytes,

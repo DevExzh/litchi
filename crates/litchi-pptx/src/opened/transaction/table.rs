@@ -10,7 +10,7 @@
 
 use litchi_core::Position;
 
-use super::picture::{attribute_value, first_start_tag};
+use super::picture::unqualified_attribute;
 use super::{Edit, invalid};
 use crate::Result;
 use crate::table::Properties;
@@ -64,6 +64,36 @@ impl Edit {
         )
     }
 
+    /// Resize all table grid columns in one edit, updating the frame width.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the widths do not match the grid, any width or
+    /// their sum is out of range, or the table cannot be edited.
+    pub fn set_table_column_widths<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        widths: &[i64],
+    ) -> Result<bool> {
+        self.change_table_columns(slide.into(), shape.into(), Change::Widths(widths))
+    }
+
+    /// Set one uniform height for every table row and update the frame height.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a nonpositive height, a total above the DrawingML
+    /// extent limit, or a table that cannot be edited.
+    pub fn set_table_row_heights<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        height: i64,
+    ) -> Result<bool> {
+        self.change_table_columns(slide.into(), shape.into(), Change::UniformRowHeight(height))
+    }
+
     /// Insert a column before a zero-based position (the column count
     /// appends) of a table frame, with a width in EMU (`None`: the average
     /// of the existing columns) and seed text for its new cells.
@@ -81,12 +111,29 @@ impl Edit {
         width: Option<i64>,
         text: &str,
     ) -> Result<()> {
+        self.insert_table_column_located(slide, shape, position, width, text)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_table_column`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_table_column`].
+    pub fn insert_table_column_located<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        position: Position,
+        width: Option<i64>,
+        text: &str,
+    ) -> Result<Position> {
         if !text.chars().all(|ch| {
             matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
         }) {
             return Err(invalid("table cell text contains a character XML cannot carry"));
         }
-        self.change_table_columns(
+        self.splice_grid(
             slide.into(),
             shape.into(),
             Change::Insert {
@@ -95,7 +142,11 @@ impl Edit {
                 text,
             },
         )
-        .map(|_| ())
+        .and_then(|outcome| {
+            outcome
+                .1
+                .ok_or_else(|| invalid("table insertion did not publish its selected slot"))
+        })
     }
 
     /// Remove the column at a zero-based position of a table frame, with
@@ -154,6 +205,23 @@ impl Edit {
         height: Option<i64>,
         texts: &[&str],
     ) -> Result<()> {
+        self.insert_table_row_located(slide, shape, position, height, texts)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_table_row`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_table_row`].
+    pub fn insert_table_row_located<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        position: Position,
+        height: Option<i64>,
+        texts: &[&str],
+    ) -> Result<Position> {
         if !texts.iter().all(|text| {
             text.chars().all(|ch| {
                 matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
@@ -161,7 +229,7 @@ impl Edit {
         }) {
             return Err(invalid("table cell text contains a character XML cannot carry"));
         }
-        self.change_table_columns(
+        self.splice_grid(
             slide.into(),
             shape.into(),
             Change::InsertRow {
@@ -170,7 +238,11 @@ impl Edit {
                 texts,
             },
         )
-        .map(|_| ())
+        .and_then(|outcome| {
+            outcome
+                .1
+                .ok_or_else(|| invalid("table insertion did not publish its selected slot"))
+        })
     }
 
     /// Set the height, in EMU, of the row at a zero-based position of a
@@ -245,7 +317,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing slide or shape, a shape that is not a
-    /// table, a change of the table style (not written), or
+    /// table, an invalid table style GUID, or
     /// markup-compatibility content.
     pub fn set_table_properties<'s, 'k>(
         &mut self,
@@ -272,20 +344,47 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = target_shape.common().span()?.range(xml.len())?;
-        let current = frame_table(xml, span.clone())?.properties()?;
-        let base = current.clone().unwrap_or_default();
+        crate::opened::property_guard::table(xml, span.clone(), false)?;
+        crate::table::shape::check_table_target(xml, span.clone())?;
+        let layout = frame_table(xml, span.clone())?.layout()?;
+        // The change callback works on effective flags. Compare only the
+        // flags it changes so that invalid siblings keep their exact bytes.
+        let [first_row, first_col, last_row, last_col, band_row, band_col] =
+            layout.switches.map(Option::unwrap_or_default);
+        let base = Properties {
+            first_row,
+            first_col,
+            last_row,
+            last_col,
+            band_row,
+            band_col,
+            style_id: layout.style_id,
+        };
         let mut target = base.clone();
         change(&mut target);
-        if target.style_id != base.style_id {
-            return Err(invalid("table style writes are not supported"));
+        if let (Some(old), Some(requested)) = (&base.style_id, &mut target.style_id)
+            && old != requested
+            && old.eq_ignore_ascii_case(requested)
+            && crate::table::style::Id::parse(old).is_ok()
+        {
+            requested.clone_from(old);
+        }
+        let style_changed = target.style_id != base.style_id;
+        if style_changed
+            && let Some(id) = &target.style_id
+            && crate::table::style::Id::parse(id).is_err()
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_table_properties",
+                "a table style reference must be a braced GUID",
+            ));
         }
         if target == base {
             return Ok(false);
         }
         let frame = &xml[span.clone()];
-        let grid = first_start_tag(frame, b"tblGrid")?;
-        let properties = first_start_tag(frame, b"tblPr")?
-            .filter(|tag| grid.as_ref().is_none_or(|grid| tag.start < grid.start));
+        let (table, properties) = frame_table(xml, span.clone())?.style_tags()?;
         let (tag, replacement) = match properties {
             Some(tag) => {
                 let mut rewritten = frame[tag.clone()].to_vec();
@@ -297,8 +396,6 @@ impl Edit {
                 (tag, rewritten)
             },
             None => {
-                let table = first_start_tag(frame, b"tbl")?
-                    .ok_or_else(|| invalid("the table frame has no a:tbl"))?;
                 let open = &frame[table.clone()];
                 if open.ends_with(b"/>") {
                     return Err(invalid("the table frame's a:tbl is empty"));
@@ -332,10 +429,31 @@ impl Edit {
         next.extend_from_slice(&xml[..start]);
         next.extend_from_slice(&replacement);
         next.extend_from_slice(&xml[end..]);
+        if style_changed {
+            let end = span.end - tag.len() + replacement.len();
+            let props = frame_table(&next, span.start..end)?
+                .properties_span()?
+                .ok_or_else(|| invalid("the selected table has no properties"))?;
+            let range = span.start + props.start..span.start + props.end;
+            let replacement = super::super::text_format::table_style(
+                &next[range.clone()],
+                target.style_id.as_deref(),
+                &crate::table::shape::navigation_scope(&next, range.start)?,
+            )?;
+            next.splice(range, replacement);
+        }
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let after = staged.shape(key)?;
-        let read = frame_table(&next, after.common().span()?.range(next.len())?)?.properties()?;
-        if staged.len() != scene.len() || read.as_ref() != Some(&target) {
+        let read = frame_table(&next, after.common().span()?.range(next.len())?)?.layout()?;
+        if staged.len() != scene.len()
+            || read.style_id != target.style_id
+            || SWITCHES
+                .iter()
+                .zip(read.switches)
+                .any(|((_, switch), flag)| {
+                    switch(&base) != switch(&target) && flag != Some(switch(&target))
+                })
+        {
             return Err(invalid("the table property edit did not round-trip"));
         }
         self.working
@@ -351,6 +469,16 @@ impl Edit {
         key: crate::shape::Key<'_>,
         change: Change<'_>,
     ) -> Result<bool> {
+        self.splice_grid(slide, key, change)
+            .map(|(changed, _)| changed)
+    }
+
+    fn splice_grid(
+        &mut self,
+        slide: crate::slide::Selector<'_>,
+        key: crate::shape::Key<'_>,
+        change: Change<'_>,
+    ) -> Result<(bool, Option<Position>)> {
         let selected = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
@@ -369,42 +497,112 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = shape.common().span()?.range(xml.len())?;
-        let table = frame_table(xml, span.clone())?;
-        let before = table.grid_columns()?.len();
-        let cells: Vec<usize> = table.rows()?.iter().map(|row| row.cell_count()).collect();
-        let Some(next) = crate::table::columns::change(xml, span, change)? else {
-            return Ok(false);
+        let grid = crate::table::columns::edit_grid(xml, span.clone(), change, false)?;
+        let before_widths = &grid.widths;
+        let before = before_widths.len();
+        let cells = &grid.cells;
+        if matches!(change, Change::Widths(_) | Change::Width { .. })
+            && shape.transform()?.and_then(|t| t.extent()).is_none()
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "resize_table_columns",
+                "the table frame has no extent to synchronize",
+            ));
+        }
+        if matches!(change, Change::Widths(_) | Change::Width { .. })
+            && (before == 0 || cells.iter().any(|count| *count != before))
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "resize_table_columns",
+                "the grid must have one column per table cell in each row",
+            ));
+        }
+        let Some(splice) = grid.apply(xml, change)? else {
+            return Ok((false, None));
         };
+        let next = splice.xml;
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let column_delta = |count: usize| match change {
             Change::Insert { .. } => count.checked_add(1),
             Change::Remove { .. } => count.checked_sub(1),
             Change::Width { .. }
+            | Change::Widths(_)
+            | Change::UniformRowHeight(_)
             | Change::InsertRow { .. }
             | Change::RemoveRow { .. }
             | Change::RowHeight { .. } => Some(count),
         };
-        let mut expected_cells: Vec<Option<usize>> = cells.into_iter().map(column_delta).collect();
+        let mut expected_cells: Vec<Option<usize>> =
+            cells.iter().copied().map(column_delta).collect();
         match change {
             Change::InsertRow { position, .. } => expected_cells.insert(position, Some(before)),
             Change::RemoveRow { row } => {
                 expected_cells.remove(row);
             },
             Change::Width { .. }
+            | Change::Widths(_)
+            | Change::UniformRowHeight(_)
             | Change::Insert { .. }
             | Change::Remove { .. }
             | Change::RowHeight { .. } => {},
         }
-        let after = staged.shape(key)?;
-        let after = frame_table(&next, after.common().span()?.range(next.len())?)?;
-        let staged_cells: Vec<Option<usize>> = after
-            .rows()?
-            .iter()
-            .map(|row| Some(row.cell_count()))
-            .collect();
+        let shape = staged.shape(key)?;
+
+        let grid = crate::table::columns::edit_grid(
+            &next,
+            shape.common().span()?.range(next.len())?,
+            change,
+            true,
+        )?;
+        let inserted = splice
+            .inserted
+            .map(|offset| grid.inserted_position(change, offset))
+            .transpose()?;
+        if matches!(change, Change::Insert { .. } | Change::InsertRow { .. }) && inserted.is_none()
+        {
+            return Err(invalid("the table insertion produced no grid element"));
+        }
+        let widths = grid.widths;
+        let staged_cells: Vec<_> = grid.cells.into_iter().map(Some).collect();
+        let dimensions_match = match change {
+            Change::Widths(_) | Change::Width { .. } => {
+                let matches = match change {
+                    Change::Width { column, width } => widths.iter().enumerate().all(|(i, w)| {
+                        if i == column {
+                            *w == width
+                        } else {
+                            before_widths.get(i) == Some(w)
+                        }
+                    }),
+                    Change::Widths(all) => widths == all,
+                    _ => false,
+                };
+                let total: i128 = widths.iter().copied().map(i128::from).sum();
+                matches
+                    && shape
+                        .transform()?
+                        .and_then(|t| t.extent())
+                        .is_some_and(|size| i128::from(size.width().as_emu()) == total)
+            },
+            Change::UniformRowHeight(expected) => {
+                let mut equal = shape
+                    .transform()?
+                    .and_then(|t| t.extent())
+                    .is_some_and(|size| {
+                        i128::from(size.height().as_emu())
+                            == i128::from(expected) * grid.heights.len() as i128
+                    });
+                equal &= grid.heights.iter().all(|height| *height == expected);
+                equal
+            },
+            _ => true,
+        };
         if staged.len() != scene.len()
-            || Some(after.grid_columns()?.len()) != column_delta(before)
+            || Some(widths.len()) != column_delta(before)
             || staged_cells != expected_cells
+            || !dimensions_match
         {
             return Err(invalid("the table column edit did not round-trip"));
         }
@@ -412,7 +610,7 @@ impl Edit {
             .get_part_mut(&selected.part_name)?
             .set_blob(next);
         self.note_scene_read(&selected.part_name);
-        Ok(true)
+        Ok((true, inserted))
     }
 }
 
@@ -428,7 +626,7 @@ fn frame_table(xml: &[u8], span: std::ops::Range<usize>) -> Result<crate::table:
 /// `tag` (a raw start tag) with the on/off attribute `name` written `"1"`
 /// (`on`) or removed.
 fn set_switch(tag: &[u8], name: &[u8], on: bool) -> Result<Vec<u8>> {
-    let found = attribute_value(tag, name).filter(|(_, key, _)| key.as_slice() == name);
+    let found = unqualified_attribute(tag, name);
     Ok(match (found, on) {
         (Some((value, _, _)), true) => {
             let mut out = tag[..value.start].to_vec();
@@ -520,4 +718,61 @@ mod tests {
                 .unwrap()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn table_switch_edits_skip_prefixed_attribute_namesakes() {
+    let before = br#"<a:tblPr xmlns:v="urn:vendor" v:bandRow="keep" bandRow="1"/>"#;
+    assert_eq!(
+        set_switch(before, b"bandRow", false).unwrap(),
+        br#"<a:tblPr xmlns:v="urn:vendor" v:bandRow="keep"/>"#
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn frame_names_and_style_guids_preserve_foreign_and_equivalent_source() -> Result<()> {
+    let source = crate::Package::new()?;
+    let mut edit = source.edit()?;
+    let slide = edit.insert_slide(Position::new(0), "Blank")?;
+    edit.add_table(slide.name(), &[vec!["one".to_owned()]], (0, 0, 2, 2))?;
+    let part = slide.part_name();
+    let source = String::from_utf8(edit.working.get_part(part)?.blob().to_vec()).unwrap();
+    let foreign = r#"<v:cNvPr xmlns:v="urn:vendor" id="77" name="vendor"/>"#;
+    let xml = source.replacen(
+        "<p:nvGraphicFramePr>",
+        &format!("<p:nvGraphicFramePr>{foreign}"),
+        1,
+    );
+    edit.working.get_part_mut(part)?.set_blob(xml.into_bytes());
+    let before = edit.working.get_part(part)?.blob_arc();
+    assert!(matches!(
+        edit.set_shape_name(0usize, 0usize, "Updated grid"),
+        Err(crate::Error::Refused(_))
+    ));
+    assert!(matches!(
+        edit.set_shape_description(0usize, 0usize, Some("Description")),
+        Err(crate::Error::Refused(_))
+    ));
+    assert_eq!(edit.working.get_part(part)?.blob(), before.as_slice());
+    let foreign = r#"<v:other xmlns:v="urn:vendor" id="77" name="vendor"/>"#;
+    let xml = source.replacen(
+        "<p:nvGraphicFramePr>",
+        &format!("<p:nvGraphicFramePr>{foreign}"),
+        1,
+    );
+    edit.working.get_part_mut(part)?.set_blob(xml.into_bytes());
+    assert!(edit.set_shape_name(0usize, 0usize, "Updated grid")?);
+    assert!(edit.set_shape_description(0usize, 0usize, Some("Description"))?);
+    assert!(
+        std::str::from_utf8(edit.working.get_part(part)?.blob())
+            .unwrap()
+            .contains(foreign)
+    );
+    let id = "{5c22544a-7ee6-4342-b048-85bdc9fd1c3a}";
+    assert!(edit.set_table_properties(0usize, 0usize, |p| p.style_id = Some(id.to_owned()))?);
+    assert!(!edit.set_table_properties(0usize, 0usize, |p| p.style_id =
+        Some(id.to_ascii_uppercase()))?);
+    Ok(())
 }

@@ -24,6 +24,7 @@
 //! # }
 //! ```
 
+pub mod appearance;
 pub mod classification;
 pub mod designer;
 pub mod diagram;
@@ -52,6 +53,17 @@ pub use reader::{Key, Limits, LookupError, Scene};
 #[inline]
 pub fn read(xml: &[u8], limits: Limits) -> crate::Result<Scene<'_>> {
     Scene::read(xml, limits)
+}
+
+pub(crate) fn transform_coordinate(
+    name: &[u8],
+    value: &str,
+) -> Result<i64, litchi_drawingml::coordinate::ParseError> {
+    use litchi_drawingml::coordinate::{Coordinate, Extent};
+    match name {
+        b"cx" | b"cy" => Extent::parse(value).map(Extent::as_emu),
+        _ => Coordinate::parse_emu(value),
+    }
 }
 
 #[cfg(test)]
