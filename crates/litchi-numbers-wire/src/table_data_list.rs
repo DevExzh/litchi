@@ -222,6 +222,12 @@ pub trait ListDecoder<'source> {
     /// failures.
     type Error;
 
+    /// Whether this physical segment can occur in another list. Unique
+    /// segments live only as long as the root which references them.
+    fn cache_segment(&self, _identifier: u64) -> bool {
+        true
+    }
+
     /// Probe the list type without staging semantic values.
     fn probe(
         &mut self,
@@ -382,23 +388,14 @@ where
         selected = Some((values, keys, segment_refs));
     }
 
-    let Some((mut values, mut keys, mut segment_refs)) = selected else {
+    let Some((mut values, mut keys, segment_refs)) = selected else {
         return Err(decoder.map_issue(CoordinatorIssue::MissingRoot {
             object_id,
             expected_type,
         }));
     };
 
-    if let Some(shared) = selection.as_deref_mut()
-        && structural_error.is_none()
-        && semantic_error.is_none()
-        && shared
-            .select_group(expected_type, &mut segment_refs)
-            .map_err(|issue| decoder.map_issue(issue))?
-    {
-        segment_refs.clear();
-    }
-    for segment_id in segment_refs.drain(..) {
+    for &segment_id in &segment_refs {
         let cache_key = (expected_type, segment_id);
         if let Some(shared) = selection.as_deref_mut()
             && shared
@@ -559,7 +556,10 @@ where
             && let (Some(shared), Some(entries)) = (selection.as_deref_mut(), validated)
         {
             shared
-                .remember(cache_key, entries)
+                .append(
+                    decoder.cache_segment(segment_id).then_some(cache_key),
+                    entries,
+                )
                 .map_err(|issue| decoder.map_issue(issue))?;
         }
         if segment_count == 0 {
@@ -582,6 +582,16 @@ where
         if pair[0].0 == pair[1].0 {
             return Err(decoder.map_issue(CoordinatorIssue::DuplicateEntryKey { key: pair[0].0 }));
         }
+    }
+    if let Some(shared) = selection {
+        shared
+            .validate(
+                expected_type,
+                &segment_refs,
+                &mut values,
+                policy.max_entries,
+            )
+            .map_err(|issue| decoder.map_issue(issue))?;
     }
     Ok(values)
 }
