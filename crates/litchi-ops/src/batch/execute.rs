@@ -488,6 +488,10 @@ impl File {
                     continue;
                 }
                 edit.flush_pending()?;
+                #[cfg(feature = "docx")]
+                {
+                    edit.wire_item = Some(index);
+                }
                 match apply_item(edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {

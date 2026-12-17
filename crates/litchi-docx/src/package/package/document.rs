@@ -307,6 +307,12 @@ impl Package {
         Ok(())
     }
 
+    /// Whether this candidate retains story checks for the end of a group.
+    #[must_use]
+    pub const fn has_staged_stories(&self) -> bool {
+        self.pending_stories.is_some()
+    }
+
     /// Finish a group of staged document edits. Returns the checked package
     /// when the group had pending story checks, or `None` when the current
     /// package already needs no further validation.

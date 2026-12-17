@@ -3239,6 +3239,7 @@ fn story_group_checks_only_the_final_payload_and_replays_both_endpoints() {
                 .batch(&commands[..count], BatchMode::Atomic)
                 .unwrap_err();
             assert_eq!(error.code(), Code::LimitExceeded);
+            assert_eq!(error.item(), Some(0));
             assert_eq!(file.to_bytes().unwrap(), original);
         }
         let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
@@ -3288,13 +3289,12 @@ fn story_group_closure_and_best_effort_have_distinct_validation_boundaries() {
         {"command":"set","path":path,"props":{"font":"Arial"}}
     ])
     .to_string();
-    let partial = file.batch(items(&commands), BatchMode::BestEffort).unwrap();
-    assert!(
-        matches!(&partial.value()[0], ItemResult::Failed(e) if e.code() == Code::LimitExceeded)
-    );
-    assert!(matches!(&partial.value()[1], ItemResult::Applied(_)));
-    assert_eq!(
-        layout_value(partial.file(), run, "font.latin").as_deref(),
-        Some("Arial")
-    );
+    // A resource limit is fatal even in best-effort mode. Each item
+    // publishes independently, so the correction cannot rescue the first.
+    let error = file
+        .batch(items(&commands), BatchMode::BestEffort)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(layout_value(&file, run, "font.latin"), None);
 }
