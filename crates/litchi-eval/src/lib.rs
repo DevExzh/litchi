@@ -37,7 +37,9 @@ struct CellRef {
 }
 
 struct EvalState {
-    cache: HashMap<CellRef, CellValue>,
+    // None records a scalar operation that the evaluator cannot perform.
+    // A spreadsheet error and an empty cell are both ordinary Some values.
+    cache: HashMap<CellRef, Option<CellValue>>,
 }
 
 /// Where one cell stands in one evaluation pass.
@@ -50,7 +52,8 @@ struct EvalState {
 /// InProgress --value computed, no cycle through it----> Done(value)
 /// InProgress --value computed, inside a cycle---------> InProgress (waits for the cycle)
 /// InProgress --the cycle's first cell is computed-----> Done(circular error), whole cycle
-/// InProgress --evaluation fails, or the pass waits----> NotStarted
+/// InProgress --unsupported scalar, no cycle or wait---> Done(None)
+/// InProgress --other failure, or the pass waits-------> NotStarted
 ///              on a transport response
 /// ```
 ///
@@ -73,7 +76,7 @@ enum CellStatus {
     InProgress {
         index: usize,
     },
-    Done(CellValue),
+    Done(Option<CellValue>),
 }
 
 /// A cell that is [`CellStatus::InProgress`].
@@ -94,6 +97,9 @@ struct Traversal {
     /// Positions in `open` of the cells whose formula is running, outermost
     /// first.
     chain: Vec<usize>,
+    /// A result selected using a circular placeholder can depend on the
+    /// entry point of the traversal.
+    saw_cycle: bool,
 }
 
 impl Traversal {
@@ -220,7 +226,9 @@ impl EvalSession {
 
     /// The running formula read the in-progress cell at `index`.
     fn reach(&self, index: usize) {
-        lock(&self.traversal).reach(index);
+        let mut traversal = lock(&self.traversal);
+        traversal.saw_cycle = true;
+        traversal.reach(index);
     }
 
     /// The formula of the cell at `index` produced a value.
@@ -237,12 +245,13 @@ impl EvalSession {
         }
     }
 
-    /// `InProgress -> NotStarted`: the formula of the cell at `index` failed,
-    /// which also abandons the cells waiting on a cycle through it.
-    fn abandon(&self, index: usize) {
+    /// Discard the failed cell and any open cycle through it. Return whether
+    /// the pass has used a circular placeholder.
+    fn abandon(&self, index: usize) -> bool {
         let mut traversal = lock(&self.traversal);
         traversal.chain.pop();
         traversal.close(index);
+        traversal.saw_cycle
     }
 }
 
@@ -581,6 +590,11 @@ where
     #[cfg(feature = "web_functions")]
     #[must_use]
     pub fn with_fetch(mut self, fetch: &'a dyn Fetch) -> Self {
+        self.clear_results();
+        self.responses
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.fetch = Some(fetch);
         self
     }
@@ -614,7 +628,7 @@ where
 
         let circular = || CellValue::Error("Circular reference detected".to_string());
         let index = match self.status(session, key) {
-            CellStatus::Done(value) => return Ok(value),
+            CellStatus::Done(value) => return value.ok_or(UNSUPPORTED_FORMULA),
             CellStatus::InProgress { index } => {
                 self.check_depth(session)?;
                 session.reach(index);
@@ -645,7 +659,22 @@ where
         let value = match result {
             Ok(value) => value,
             Err(error) => {
-                session.abandon(index);
+                let saw_cycle = session.abandon(index);
+                // A dependent formula must propagate this refusal. Repeating
+                // the same unresolved dependency chain for every caller can
+                // otherwise exhaust the workbook read budget. Depth, read
+                // errors and computations using placeholders stay retryable.
+                if self.require_scalar
+                    && error == UNSUPPORTED_FORMULA
+                    && !saw_cycle
+                    && !session.is_suspended()
+                {
+                    self.eval_state
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .cache
+                        .insert(key, None);
+                }
                 return Err(error);
             },
         };
@@ -662,7 +691,7 @@ where
                         .write()
                         .unwrap_or_else(PoisonError::into_inner);
                     for cell in cells {
-                        state.cache.insert(cell, value.clone());
+                        state.cache.insert(cell, Some(value.clone()));
                     }
                 }
                 Ok(value)
@@ -700,11 +729,13 @@ where
     }
 
     pub fn define_name(&mut self, name: &str, reference: &str) {
+        self.clear_results();
         self.names
             .insert(name.trim().to_uppercase(), reference.trim().to_string());
     }
 
     pub fn define_name_local(&mut self, sheet_name: &str, name: &str, reference: &str) {
+        self.clear_results();
         self.local_names.insert(
             (sheet_name.to_string(), name.trim().to_uppercase()),
             reference.trim().to_string(),
@@ -712,6 +743,7 @@ where
     }
 
     pub fn define_table(&mut self, config: TableConfig<'_>) {
+        self.clear_results();
         let mut header_map = HashMap::new();
         for (i, h) in config.headers.iter().enumerate() {
             let col = config.start_col + i as u32;
@@ -1281,6 +1313,46 @@ mod evaluator_tests {
     }
 
     #[tokio::test]
+    async fn scalar_refusals_are_shared_until_the_named_inputs_change() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), formula("Price*2")),
+                ((1, 2), formula("IFERROR(A1,0)")),
+                ((2, 1), CellValue::Int(7)),
+                ((2, 2), CellValue::Int(9)),
+            ]),
+        };
+        let strict = FormulaEvaluator::new(&book)
+            .with_scalar_results()
+            .with_max_depth(1);
+        // The second read has room for the caller but no further recursion.
+        for column in [1, 2] {
+            assert_eq!(
+                strict.evaluate_cell("Sheet1", 1, column).await,
+                Err(UNSUPPORTED_FORMULA)
+            );
+        }
+        let mut strict = strict.with_max_depth(4);
+        strict.define_name("Price", "Sheet1!A2");
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(14.0))
+        );
+        strict.define_name_local("Sheet1", "Price", "Sheet1!B2");
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(18.0))
+        );
+    }
+
+    #[tokio::test]
     async fn changing_the_array_filter_discards_previously_computed_dependents() {
         let formula = |text: &str, is_array| CellValue::Formula {
             formula: text.to_owned(),
@@ -1430,6 +1502,29 @@ mod transport_tests {
     }
 
     #[tokio::test]
+    async fn pending_fetch_does_not_cache_an_unsupported_fallback() {
+        let book = Book {
+            names: vec!["Sheet1".to_owned()],
+            cells: HashMap::from([(
+                (1, 1),
+                formula(r#"IFERROR(WEBSERVICE("https://b/"),Missing)"#),
+            )]),
+        };
+        let transport = Chained::default();
+        let offline = FormulaEvaluator::new(&book).with_scalar_results();
+        assert_eq!(
+            offline.evaluate_cell("Sheet1", 1, 1).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+        let online = offline.with_fetch(&transport);
+        assert_eq!(
+            online.evaluate_cell("Sheet1", 1, 1).await,
+            Ok(CellValue::String("done".into()))
+        );
+        assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
     async fn webservice_fetches_through_the_transport_and_reevaluates() {
         let book = Book {
             names: vec!["Sheet1".to_owned()],
@@ -1531,6 +1626,25 @@ mod cycle_tests {
             }
         }
         expected.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_branch_selected_by_a_cycle_remains_retryable() {
+        let book = book(&[((1, 1), formula("IFERROR(A1,Missing)"))]);
+        let strict = FormulaEvaluator::new(&book).with_scalar_results();
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 1).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+        let key = CellRef {
+            sheet_idx: 0,
+            row: 1,
+            col: 1,
+        };
+        assert!(matches!(
+            strict.status(&EvalSession::default(), key),
+            CellStatus::NotStarted
+        ));
     }
 
     #[tokio::test]
