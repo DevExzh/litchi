@@ -1,10 +1,17 @@
 //! Only the text of a simple sheet-local Print_Titles formula is replaceable.
 
 use super::{Edits, Result, SheetLayout, ambiguous, guard, splice};
-use crate::raw::{Catalog, namespace::is_spreadsheetml_name};
+use crate::raw::{
+    Catalog,
+    namespace::{SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE},
+};
 use litchi_core::xml::{ReaderOrigin, escape_xml};
 use litchi_sheet::{Column, Row};
-use quick_xml::{NsReader, events::Event};
+use quick_xml::{
+    NsReader,
+    events::Event,
+    name::{Namespace, ResolveResult},
+};
 use std::collections::BTreeSet;
 
 pub(super) const NAME: &str = "_xlnm.Print_Titles";
@@ -108,6 +115,7 @@ pub(super) fn edited(
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
+    let mut namespace = SPREADSHEETML_NAMESPACE;
     let mut edits = Edits::new();
     let mut index = 0;
     let mut container = None;
@@ -126,8 +134,20 @@ pub(super) fn edited(
                     return Err(ambiguous());
                 }
                 let local = tag.local_name();
+                // The catalog recognises both OOXML dialects. Require the
+                // workbook's own dialect for its name table and entries.
+                if depth == 0
+                    && matches!(
+                        ns,
+                        ResolveResult::Bound(Namespace(STRICT_SPREADSHEETML_NAMESPACE))
+                    )
+                {
+                    namespace = STRICT_SPREADSHEETML_NAMESPACE;
+                }
+                let direct =
+                    matches!(ns, ResolveResult::Bound(Namespace(value)) if value == namespace);
                 if local.as_ref() == b"definedNames" {
-                    if depth != 1 || !is_spreadsheetml_name(&ns, tag.name(), b"definedNames") {
+                    if depth != 1 || !direct {
                         return Err(ambiguous());
                     }
                     let qname = std::str::from_utf8(tag.name().as_ref())
@@ -145,10 +165,13 @@ pub(super) fn edited(
                 } else if local.as_ref() == b"definedName" || container.is_some() {
                     if depth != 2
                         || container.is_none()
-                        || !is_spreadsheetml_name(&ns, tag.name(), b"definedName")
+                        || local.as_ref() != b"definedName"
+                        || !direct
                     {
                         return Err(ambiguous());
                     }
+                    guard::attribute(xml, at, &tag, b"name")?;
+                    guard::attribute(xml, at, &tag, b"localSheetId")?;
                     let item = catalog.defined_names.get(index).ok_or_else(ambiguous)?;
                     index += 1;
                     if item.name.eq_ignore_ascii_case(NAME) {

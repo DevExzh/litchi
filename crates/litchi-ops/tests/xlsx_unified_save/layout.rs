@@ -251,3 +251,61 @@ fn prefixed_view_and_local_print_titles_preserve_producer_bytes() {
     }
     assert!(text(&saved, BOOK).contains("<definedName name='Untouched'>1+2</definedName>"));
 }
+
+#[test]
+fn print_titles_refuse_ambiguous_names_and_non_scalar_formulas() {
+    let bytes = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let name =
+        r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">Sheet1!$1:$2</definedName>"#;
+    for definition in [
+        name.repeat(2),
+        name.replace("Sheet1!", "Other!"),
+        name.replace("$1:$2", "$A$1:$B$2"),
+        name.replace("</definedName>", "<!--keep--></definedName>"),
+        name.replace(
+            "localSheetId",
+            r#"xmlns:t="urn:other" t:name="other" localSheetId"#,
+        ),
+        name.replace(
+            "localSheetId",
+            r#"xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main" localSheetId"#,
+        ),
+    ] {
+        let bad = modify(&bytes, |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            book.insert_str(
+                book.find("</sheets>").unwrap() + 9,
+                &format!("<definedNames>{definition}</definedNames>"),
+            );
+        });
+        let file = open_bytes_owner(bad.clone(), false);
+        assert!(file.set(TAB, layout()).is_err(), "{definition}");
+        assert_eq!(file.to_bytes().unwrap(), bad);
+    }
+}
+
+#[test]
+fn a_second_sheets_titles_replay_without_changing_the_first() {
+    use litchi_ops::{ElementKind, NewNode};
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::new(ElementKind::Sheet).prop(Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file;
+    let original = file.to_bytes().unwrap();
+    let edited = file.set("/sheet[2]", layout()).unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    assert_eq!(member(&original, GRID), member(&bytes, GRID));
+    let book = text(&bytes, BOOK);
+    assert!(book.contains("localSheetId=\"1\""), "{book}");
+    assert!(book.contains("&apos;Other&apos;!$A:$C"), "{book}");
+    let dump = edited.dump().unwrap();
+    let replay = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+}
