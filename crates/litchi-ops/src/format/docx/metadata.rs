@@ -81,7 +81,7 @@ impl Docx {
     pub(super) fn set_metadata(&self, props: &Props<'_>, snapshot_budget: usize) -> Result<Commit> {
         let file = self.commit_metadata(props)?;
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
-        let (patch, diagnostics) = WorkEdit::from(editor)?.commit_patch()?;
+        let (patch, diagnostics) = WorkEdit::from(editor)?.commit_patch(self)?;
         Ok(Commit::from_parts(file, patch, diagnostics))
     }
 }

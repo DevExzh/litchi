@@ -3175,3 +3175,126 @@ fn block_attributes_check_added_and_replaced_header_and_footer_stories() {
         );
     }
 }
+
+fn story_group_file(kind: &str, bom: bool, shared: bool) -> File {
+    let xml = XML.replace("<w:sectPr/>", &format!(
+        r#"<w:sectPr><w:{kind}Reference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="rId1"/></w:sectPr>"#
+    ));
+    let stem = if kind == "header" { "hdr" } else { "ftr" };
+    let marker = if bom { "\u{feff}" } else { "" };
+    let story = format!(
+        r#"{marker}<w:{stem} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:{stem}>"#
+    );
+    let relation = format!(
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{kind}1.xml"/>"#
+    );
+    let other = if shared {
+        relation.replace("rId1", "rId2")
+    } else {
+        String::new()
+    };
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relation}{other}</Relationships>"#
+    );
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes_with_xml(&xml))).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        writer
+            .raw_copy_file(input.by_index(index).unwrap())
+            .unwrap();
+    }
+    for (name, data) in [
+        ("word/_rels/document.xml.rels".to_owned(), rels),
+        (format!("word/{kind}1.xml"), story),
+    ] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn story_group_checks_only_the_final_payload_and_replays_both_endpoints() {
+    for (kind, bom, shared) in [
+        ("header", false, false),
+        ("footer", false, false),
+        ("header", true, false),
+        ("header", false, true),
+    ] {
+        let file = story_group_file(kind, bom, shared);
+        let original = file.to_bytes().unwrap();
+        let path = format!("/{kind}[1]");
+        let run = format!("{path}/p[1]/r[1]");
+        let commands = serde_json::json!([
+            {"command":"set","path":path,"props":{"font":"z".repeat(1_048_577)}},
+            {"command":"set","path":"/body/p[1]","props":{"align":"center"}},
+            {"command":"set","path":path,"props":{"font":"Arial"}}
+        ])
+        .to_string();
+        let commands = items(&commands);
+        for count in [1, 2] {
+            let error = file
+                .batch(&commands[..count], BatchMode::Atomic)
+                .unwrap_err();
+            assert_eq!(error.code(), Code::LimitExceeded);
+            assert_eq!(file.to_bytes().unwrap(), original);
+        }
+        let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            layout_value(&saved, &run, "font.latin").as_deref(),
+            Some("Arial")
+        );
+        let undone = commit.patch().inverse().apply(&saved).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), original);
+        assert_eq!(
+            commit.patch().apply(&undone).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn story_group_closure_and_best_effort_have_distinct_validation_boundaries() {
+    use litchi_ops::Key;
+    let file = story_group_file("footer", false, false);
+    let font = "x".repeat(1_048_577);
+    let path = "/footer[1]";
+    let commit = file
+        .edit(|edit| {
+            edit.set(path, props! {Key::wire("font") => font.as_str()})?;
+            edit.set(path, props! {Key::wire("font") => "Arial"})
+        })
+        .unwrap();
+    let run = "/footer[1]/p[1]/r[1]";
+    assert_eq!(
+        layout_value(commit.file(), run, "font.latin").as_deref(),
+        Some("Arial")
+    );
+    assert_eq!(
+        commit
+            .file()
+            .set(path, props! {Key::wire("font") => font.as_str()})
+            .unwrap_err()
+            .code(),
+        Code::LimitExceeded
+    );
+    let commands = serde_json::json!([
+        {"command":"set","path":path,"props":{"font":font}},
+        {"command":"set","path":path,"props":{"font":"Arial"}}
+    ])
+    .to_string();
+    let partial = file.batch(items(&commands), BatchMode::BestEffort).unwrap();
+    assert!(
+        matches!(&partial.value()[0], ItemResult::Failed(e) if e.code() == Code::LimitExceeded)
+    );
+    assert!(matches!(&partial.value()[1], ItemResult::Applied(_)));
+    assert_eq!(
+        layout_value(partial.file(), run, "font.latin").as_deref(),
+        Some("Arial")
+    );
+}

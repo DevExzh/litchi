@@ -1469,13 +1469,19 @@ impl WorkEdit {
     /// Commit and keep only the main-document patch and diagnostics.
     pub(super) fn commit_patch(
         self,
+        source: &Docx,
     ) -> Result<(
         litchi_docx::document::Patch,
         litchi_docx::document::Diagnostics,
     )> {
         Ok(match self {
             Self::Eager(edit) => {
-                let commit = edit.commit().map_err(Error::from)?;
+                let commit = if source.0.grouped {
+                    edit.stage()
+                } else {
+                    edit.commit()
+                }
+                .map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
                 (commit.into_parts().1, diagnostics)
             },
@@ -1490,7 +1496,12 @@ impl WorkEdit {
     pub(super) fn commit(self, source: &Docx) -> Result<Commit> {
         let (file, patch, diagnostics) = match self {
             Self::Eager(edit) => {
-                let commit = edit.commit().map_err(Error::from)?;
+                let commit = if source.0.grouped {
+                    edit.stage()
+                } else {
+                    edit.commit()
+                }
+                .map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
                 let (package, patch) = commit.into_parts();
                 (source.adopt_eager_package(package), patch, diagnostics)

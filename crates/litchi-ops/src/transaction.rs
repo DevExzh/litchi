@@ -293,8 +293,8 @@ impl Patch {
             check_source
         };
         check(&self.inner.source)?;
-        // Ordered retained endpoints are already validated by their leaf
-        // commits. Check every source guard, including a source promoted to
+        // Replay returns a validated transaction endpoint. Check every
+        // intermediate source guard, including a source promoted to
         // an eager unsigned owner; the last endpoint alone is insufficient.
         if self.inverse {
             for step in self.inner.steps.iter().rev() {
@@ -705,6 +705,15 @@ impl File {
         options: EditOptions,
         f: impl FnOnce(&mut Edit) -> Result<T>,
     ) -> Result<Commit<T>> {
+        self.edit_group(options, true, f)
+    }
+
+    pub(crate) fn edit_group<T>(
+        &self,
+        options: EditOptions,
+        _atomic: bool,
+        f: impl FnOnce(&mut Edit) -> Result<T>,
+    ) -> Result<Commit<T>> {
         let limits = options.semantic_limits_value();
         let result = (|| {
             admit(self)?;
@@ -726,6 +735,10 @@ impl File {
                 matched: None,
                 reported: Vec::new(),
             };
+            #[cfg(feature = "docx")]
+            if _atomic && let File::Docx(file) = &mut edit.current {
+                *file = file.begin_group();
+            }
             let value = f(&mut edit);
             if let Some(error) = edit.failure {
                 return Err(error);
@@ -738,6 +751,13 @@ impl File {
             let changed = changed(&edit.steps)?;
             if changed && self.is_signed() {
                 return Err(crate::Error::signed(self.format().ok_or_else(pending)?));
+            }
+            #[cfg(feature = "docx")]
+            if _atomic
+                && changed
+                && let File::Docx(file) = &mut edit.current
+            {
+                *file = file.finish_group()?;
             }
             // Canonical no-op collapse: public replay uses these endpoints,
             // never the last step owner. Keep steps only as guarded history.
