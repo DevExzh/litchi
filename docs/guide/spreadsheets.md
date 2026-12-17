@@ -95,17 +95,19 @@ A new XLSX workbook has no theme. A batch dump checks for a theme part
 without opening it and warns when it skips the palette. Read the workbook
 properties directly to inspect its colours.
 
-The dump omits default iteration and precision values. It restores
-`calc.mode` and other workbook settings together after creating all tabs,
-so `firstSheet` can refer to any tab. For formatted text, it can move
-standalone iteration and precision settings before cell edits or combine
-repeated font assignments into one range command to reduce snapshot size.
+The dump omits default iteration and precision values. When these are the
+only workbook settings to restore, their command goes immediately after
+the dump header, while the workbook is still empty. Otherwise they share
+the final workbook command with settings such as `calc.mode` or `firstSheet`
+after all tabs exist. The dump can also combine repeated font assignments
+into one range command to reduce snapshot size.
 
 Check `dump.warnings()` before replay. If adding settings would exceed
 the default 10,000-item limit or the estimated snapshot budget, the dump
 can omit some or all iteration and precision settings with a warning.
-It keeps `calc.mode`. Replay enforces the actual limits, so a large
-workbook can still exceed the budget even without these settings.
+It keeps `calc.mode`. The snapshot estimate covers some formatted text
+edits. For other edits, including formulas and fills, replay can reach
+the actual snapshot limit without an advance warning.
 
 ## XLSX cell selection
 
