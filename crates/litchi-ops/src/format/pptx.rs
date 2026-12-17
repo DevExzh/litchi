@@ -49,13 +49,16 @@ use crate::error::{Error, Result};
 use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
+mod borders;
 mod chart;
 mod children;
 mod columns;
 mod comments;
 pub(crate) mod create;
+mod drawing;
 mod elements;
 mod equations;
+mod frame;
 mod links;
 mod masters;
 mod media;
@@ -86,11 +89,11 @@ pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
 pub(crate) use spec::{
-    AXIS_CAPABILITY_PROPS, CELL_CAPABILITY_PROPS, CHART_CAPABILITY_PROPS, COMMENT_CAPABILITY_PROPS,
-    GROUP_CAPABILITY_PROPS, NOTES_CAPABILITY_PROPS, PARAGRAPH_CAPABILITY_PROPS,
-    PARAGRAPH_PROP_ALIASES, PICTURE_CAPABILITY_PROPS, PLACEHOLDER_CAPABILITY_PROPS,
-    RUN_CAPABILITY_PROPS, RUN_PROP_ALIASES, SERIES_CAPABILITY_PROPS, SHAPE_CAPABILITY_PROPS,
-    SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
+    AXIS_CAPABILITY_PROPS, CELL_CAPABILITY_PROPS, CELL_PROP_ALIASES, CHART_CAPABILITY_PROPS,
+    COMMENT_CAPABILITY_PROPS, GROUP_CAPABILITY_PROPS, NOTES_CAPABILITY_PROPS,
+    PARAGRAPH_CAPABILITY_PROPS, PARAGRAPH_PROP_ALIASES, PICTURE_CAPABILITY_PROPS,
+    PLACEHOLDER_CAPABILITY_PROPS, RUN_CAPABILITY_PROPS, RUN_PROP_ALIASES, SERIES_CAPABILITY_PROPS,
+    SHAPE_CAPABILITY_PROPS, SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
 };
 pub(crate) use spec::{
     COLUMN_CAPABILITY_PROPS, HYPERLINK_CAPABILITY_PROPS, LAYOUT_CAPABILITY_PROPS,
@@ -130,6 +133,11 @@ pub(crate) const SETTABLE: &[&str] = &[
     // Their click action.
     "picture",
     "group",
+    "connector",
+    "ole",
+    "media",
+    "video",
+    "audio",
     // Text and rich formatting through the native text edits,
     // speaker-notes text, and legacy comments.
     "tc",
@@ -221,8 +229,22 @@ pub(crate) const REMOVABLE: &[&str] = &[
 pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::spec::PropSpec]> {
     Some(match element {
         "presentation" => &PRESENTATION_CAPABILITY_PROPS,
-        "shape" => SHAPE_CAPABILITY_PROPS,
-        "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
+        "shape" => {
+            const {
+                &frame::properties::<{ SHAPE_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Shape,
+                    SHAPE_CAPABILITY_PROPS,
+                )
+            }
+        },
+        "placeholder" => {
+            const {
+                &frame::properties::<{ PLACEHOLDER_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Placeholder,
+                    PLACEHOLDER_CAPABILITY_PROPS,
+                )
+            }
+        },
         "slide" => SLIDE_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
@@ -233,21 +255,72 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
         "modernComment" => spec::MODERN_COMMENT_CAPABILITY_PROPS,
         "reply" => spec::REPLY_CAPABILITY_PROPS,
         "picture" => PICTURE_CAPABILITY_PROPS,
-        "group" => GROUP_CAPABILITY_PROPS,
-        "chart" => CHART_CAPABILITY_PROPS,
+        "group" => {
+            const {
+                &frame::properties::<{ GROUP_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Group,
+                    GROUP_CAPABILITY_PROPS,
+                )
+            }
+        },
+        "chart" => {
+            const {
+                &frame::properties::<{ CHART_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Chart,
+                    CHART_CAPABILITY_PROPS,
+                )
+            }
+        },
         "series" => SERIES_CAPABILITY_PROPS,
         "axis" => AXIS_CAPABILITY_PROPS,
-        "smartart" => SMARTART_CAPABILITY_PROPS,
+        "smartart" => {
+            const {
+                &frame::properties::<{ SMARTART_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::SmartArt,
+                    SMARTART_CAPABILITY_PROPS,
+                )
+            }
+        },
         "node" => NODE_CAPABILITY_PROPS,
         "theme" => THEME_CAPABILITY_PROPS,
         "slideMaster" => MASTER_CAPABILITY_PROPS,
         "slideLayout" => LAYOUT_CAPABILITY_PROPS,
         "col" => COLUMN_CAPABILITY_PROPS,
         "tr" => ROW_CAPABILITY_PROPS,
-        "table" => TABLE_CAPABILITY_PROPS,
+        "table" => {
+            const {
+                &frame::properties::<{ TABLE_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Table,
+                    TABLE_CAPABILITY_PROPS,
+                )
+            }
+        },
         "hyperlink" => HYPERLINK_CAPABILITY_PROPS,
-        "video" | "audio" | "media" => MEDIA_CAPABILITY_PROPS,
+        "video" | "audio" | "media" => {
+            const {
+                &frame::properties::<{ MEDIA_CAPABILITY_PROPS.len() }>(
+                    spec::Kind::Media,
+                    MEDIA_CAPABILITY_PROPS,
+                )
+            }
+        },
         "equation" => spec::EQUATION_CAPABILITY_PROPS,
+        "connector" => {
+            const {
+                &frame::properties::<{ spec::CONNECTOR_PROPS.len() }>(
+                    spec::Kind::Connector,
+                    spec::CONNECTOR_PROPS,
+                )
+            }
+        },
+        "ole" => {
+            const {
+                &frame::properties::<{ spec::FRAME_PROPS.len() }>(
+                    spec::Kind::Ole,
+                    spec::FRAME_PROPS,
+                )
+            }
+        },
         _ => return None,
     })
 }
@@ -272,6 +345,7 @@ struct PptxState {
     /// the first successful [`Pptx::metadata`] call for the source owner; a
     /// failed read leaves it unset so a later call can retry.
     metadata: OnceLock<Option<Metadata>>,
+    theme: OnceLock<Option<Arc<litchi_drawingml::theme::Theme>>>,
     /// Whether the opened source stays available for an editor
     /// ([`OpenOptions::retain_source`]).
     retain_source: bool,
@@ -553,6 +627,7 @@ impl Pptx {
             masters: OnceLock::new(),
             related: owner::Related::default(),
             scenes: Arc::clone(&self.0.scenes),
+            theme: OnceLock::new(),
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: None,
@@ -607,6 +682,7 @@ impl Pptx {
             masters: OnceLock::new(),
             related: owner::Related::default(),
             scenes: Arc::default(),
+            theme: OnceLock::new(),
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: None,
@@ -656,6 +732,7 @@ impl Pptx {
             masters: OnceLock::new(),
             related: owner::Related::default(),
             scenes: Arc::clone(&self.0.scenes),
+            theme: OnceLock::new(),
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: Some(revision),

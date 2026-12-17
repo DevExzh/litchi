@@ -1,6 +1,6 @@
 //! Structural additions delegate authoring and preservation to the native owner.
 use super::node::Item;
-use super::spec::{SLIDE_WRITE_TABLE, SlideProperty};
+use super::spec::{Kind, SLIDE_WRITE_TABLE, SlideProperty};
 use super::write::{
     Commit, Proof, native_snapshot_budget, opened_edit_options, source_edit_options,
 };
@@ -52,10 +52,111 @@ impl Pptx {
         self.check_source()?;
         let result = self
             .add_inner(parent, node, limits)
+            .and_then(|(commit, path)| {
+                // Drawings already proved the exact native ID and kind while
+                // assembling the private result. Verify the remaining paths
+                // before exposing the revision to the caller or batch.
+                if !path.last().is_some_and(|step| {
+                    matches!(
+                        step.name(),
+                        "shape"
+                            | "picture"
+                            | "table"
+                            | "chart"
+                            | "smartart"
+                            | "audio"
+                            | "video"
+                            | "media"
+                    )
+                }) {
+                    crate::path::resolve::get(&Nav::new(&commit.after), &PathArg::from(&path))?;
+                }
+                Ok((commit, path))
+            })
             .map_err(|e| e.with_format(FileFormat::Pptx));
         self.check_source()?;
         result
     }
+    /// Resolve the public path against the private output. Only a verified
+    /// identity may escape in an add result. The text-box fast path proves
+    /// the same lookup from the exact revision's direct-shape index.
+    pub(super) fn verify_inserted_drawing(
+        &self,
+        path: &Path<'_>,
+        kind: Kind,
+        id: u32,
+        children: usize,
+    ) -> Result<()> {
+        let missing = || {
+            error(
+                Code::UnsupportedCapability,
+                "the inserted drawing or its content is not addressable at the returned path",
+            )
+        };
+        if kind == Kind::Shape
+            && let Some(revision) = &self.0.revision
+            && let [slide, shape] = path.steps()
+            && slide.name() == "slide"
+            && shape.name() == "shape"
+            && let [Predicate::Index(s)] = slide.predicates()
+            && let [Predicate::Index(n)] = shape.predicates()
+            && revision
+                .presentation()?
+                .slide(s.get())?
+                .proves_appended_shape(*n, id)?
+        {
+            return Ok(());
+        }
+        let nav = Nav::new(self);
+        let resolved = crate::path::resolve::get(&nav, &PathArg::from(path))?;
+        let Item::Tree(tree) = resolved.item() else {
+            return Err(missing());
+        };
+        if tree.kind != kind
+            || tree.handle.view().id() != Some(id)
+            || tree.handle.parent().is_some()
+        {
+            return Err(missing());
+        }
+        let child = match kind {
+            Kind::Chart => {
+                if tree
+                    .chart(self)?
+                    .is_none_or(|chart| chart.series.len() != children)
+                {
+                    return Err(missing());
+                }
+                "series"
+            },
+            Kind::SmartArt => {
+                if tree
+                    .diagram(self)?
+                    .is_none_or(|diagram| diagram.children(None).count() != children)
+                {
+                    return Err(missing());
+                }
+                "node"
+            },
+            _ => return Ok(()),
+        };
+        if let Some(last) = children.checked_sub(1) {
+            let mut nested = path.clone();
+            nested
+                .push(Step::new(child).with(Predicate::Index(Position::new(last))))
+                .map_err(|_| missing())?;
+            let selected = crate::path::resolve::get(&nav, &PathArg::from(&nested))?;
+            let owner = match selected.item() {
+                Item::Series(item) => &item.chart,
+                Item::DiagramNode(item) => &item.smartart,
+                _ => return Err(missing()),
+            };
+            if owner.handle.view().id() != Some(id) {
+                return Err(missing());
+            }
+        }
+        Ok(())
+    }
+
     fn add_inner(
         &self,
         parent: PathArg<'_>,
@@ -290,17 +391,17 @@ impl Pptx {
         // notes writes promote it.
         let shorthand = title.is_some() || body.is_some();
         let native_limit = native_snapshot_budget(limits);
-        let (target, proof, after) = match &source {
+        let (target, proof, after, inserted) = match &source {
             Editable::Source(_) | Editable::Eager(_) if shorthand => {
                 let package = self.eager_base(&source)?;
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(index, name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 if let Some(title) = &title {
                     let _ = edit.put_placeholder_text(
-                        index,
+                        inserted,
                         litchi_pptx::PlaceholderKind::Title,
                         None,
                         title,
@@ -309,7 +410,7 @@ impl Pptx {
                 if let Some(body) = &body {
                     // OfficeCLI's content slot: `type="body" idx="1"`.
                     let _ = edit.put_placeholder_text(
-                        index,
+                        inserted,
                         litchi_pptx::PlaceholderKind::Body,
                         Some(1),
                         body,
@@ -318,32 +419,46 @@ impl Pptx {
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    inserted,
+                )
             },
             Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(Position::new(index), name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
-                (Editable::Source(target), Proof::Source(patch), after)
+                (
+                    Editable::Source(target),
+                    Proof::Source(patch),
+                    after,
+                    inserted,
+                )
             },
             Editable::Eager(package) => {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(Position::new(index), name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    inserted,
+                )
             },
         };
-        let path =
-            Path::from_steps([Step::new("slide").with(Predicate::Index(Position::new(index)))]);
+        let path = Path::from_steps([Step::new("slide").with(Predicate::Index(inserted))]);
         Ok((Commit::new(after, source, target, proof, 1), path))
     }
 }

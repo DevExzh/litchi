@@ -877,3 +877,9 @@ mod tests {
         assert!(stage_slide_properties(xml.as_bytes(), Some("x"), None, 4096).is_err());
     }
 }
+
+#[test]
+fn header_footer_reads_retain_the_literal_boolean_domain() {
+    let xml = br#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:hf dt=" &#x30; " hdr=" t&#114;ue " ftr="false" sldNum=" 1 "/></p:sldMaster>"#;
+    assert!(crate::authoring::HeaderFooter::from_master_xml(xml).is_err());
+}

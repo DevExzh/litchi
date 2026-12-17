@@ -22,6 +22,7 @@ use super::model::{Common, Record};
 use super::{Limits, Shape};
 use crate::leniency::ToleranceReport;
 use litchi_core::Position;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::{borrow::Cow, fmt, iter::FusedIterator, sync::Arc};
 
 /// Semantic name or zero-based pre-order position within a scene.
@@ -59,6 +60,191 @@ impl fmt::Debug for Selector<'_> {
             Self::Position(position) => f.debug_tuple("Position").field(position).finish(),
         }
     }
+}
+
+/// Whether `value`, a namespace binding as spelled, holds a character
+/// reference and decodes to a DrawingML namespace. A value that does not
+/// decode answers `true`.
+fn decodes_to_drawing(value: &[u8]) -> bool {
+    if memchr::memchr(b'&', value).is_none() {
+        return false;
+    }
+    let Ok(decoded) = litchi_opc::xml_namespace::decoded_uri(
+        value,
+        quick_xml::Reader::from_reader(value).decoder(),
+    ) else {
+        return true;
+    };
+    let decoded = decoded.as_bytes();
+    decoded == b"http://schemas.openxmlformats.org/drawingml/2006/main"
+        || decoded == b"http://purl.oclc.org/ooxml/drawingml/main"
+}
+
+/// Whether an element named one of `names` in the text structure of a
+/// text body of the self-contained shape `xml` is bound to DrawingML only
+/// through a binding spelled with a character reference. The text
+/// structure is the body's paragraphs, their property blocks and runs, and
+/// the runs' property blocks, each bound to DrawingML as spelled or
+/// through such a reference; markup inside an extension or another
+/// element is not part of it. Markup that does not parse answers `true`.
+/// Whether `xml` may hold a namespace declaration whose value is spelled
+/// with a reference: a value after `xmlns` that holds `&`. Text that merely
+/// resembles a declaration also counts, which only costs the full check.
+fn declares_through_references(xml: &[u8]) -> bool {
+    memchr::memmem::find_iter(xml, b"xmlns").any(|at| {
+        let rest = &xml[at + b"xmlns".len()..];
+        let Some(equals) = memchr::memchr(b'=', rest) else {
+            return false;
+        };
+        let value = rest[equals + 1..].trim_ascii_start();
+        let Some((&quote, value)) = value.split_first() else {
+            return false;
+        };
+        if quote != b'"' && quote != b'\'' {
+            return true;
+        }
+        memchr::memchr(quote, value)
+            .map_or(value, |end| &value[..end])
+            .contains(&b'&')
+    })
+}
+
+fn decoded_text_elements(xml: &[u8], names: &[&[u8]]) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    const DRAWING: [&[u8]; 2] = [
+        b"http://schemas.openxmlformats.org/drawingml/2006/main",
+        b"http://purl.oclc.org/ooxml/drawingml/main",
+    ];
+    /// Whether `local` is a text-structure element under `path`, the
+    /// structural elements between the body and it.
+    fn structural(path: &[Vec<u8>], local: &[u8]) -> bool {
+        match path {
+            [] => local == b"p",
+            [p] if p == b"p" => matches!(local, b"pPr" | b"r" | b"br" | b"fld" | b"endParaRPr"),
+            [p, run] if p == b"p" && matches!(run.as_slice(), b"r" | b"br" | b"fld") => {
+                local == b"rPr"
+            },
+            _ => false,
+        }
+    }
+    if memchr::memchr(b'&', xml).is_none() {
+        return false;
+    }
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    // Inside a text body: for each open element below the body, its local
+    // name when it is part of the text structure.
+    let mut body: Option<Vec<Option<Vec<u8>>>> = None;
+    loop {
+        let Ok((namespace, event)) = reader.read_resolved_event() else {
+            return true;
+        };
+        let (element, opens) = match &event {
+            Event::Start(element) => (element, true),
+            Event::Empty(element) => (element, false),
+            Event::End(_) => {
+                if let Some(stack) = &mut body {
+                    if stack.pop().is_none() {
+                        body = None;
+                    }
+                }
+                continue;
+            },
+            Event::Eof => return false,
+            _ => continue,
+        };
+        let local = element.local_name().as_ref().to_vec();
+        let Some(stack) = &mut body else {
+            if opens && local == b"txBody" {
+                body = Some(Vec::new());
+            }
+            continue;
+        };
+        let path: Option<Vec<Vec<u8>>> = stack.iter().cloned().collect();
+        let (drawing, decoded) = match &namespace {
+            ResolveResult::Bound(Namespace(value)) => {
+                (DRAWING.contains(value), decodes_to_drawing(value))
+            },
+            _ => (false, false),
+        };
+        let part =
+            path.as_deref().is_some_and(|path| structural(path, &local)) && (drawing || decoded);
+        if part && decoded && names.contains(&local.as_slice()) {
+            return true;
+        }
+        if opens {
+            stack.push(part.then_some(local));
+        }
+    }
+}
+
+/// `xml` with every namespace declaration that holds a character
+/// reference and decodes to DrawingML or PresentationML spelled plainly.
+fn plain_markup_declarations(xml: &[u8]) -> crate::Result<Vec<u8>> {
+    use quick_xml::events::Event;
+    const MARKUP: [&str; 4] = [
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "http://purl.oclc.org/ooxml/drawingml/main",
+        "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "http://purl.oclc.org/ooxml/presentationml/main",
+    ];
+    if memchr::memchr(b'&', xml).is_none() {
+        return Ok(xml.to_vec());
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let decoder = reader.decoder();
+    let mut out = Vec::with_capacity(xml.len());
+    let mut cursor = 0;
+    loop {
+        let start = usize::try_from(reader.buffer_position())
+            .map_err(|_| crate::Error::Invalid("shape XML is too long".into()))?;
+        let event = reader
+            .read_event()
+            .map_err(|error| crate::Error::Xml(error.to_string()))?;
+        let end = usize::try_from(reader.buffer_position())
+            .map_err(|_| crate::Error::Invalid("shape XML is too long".into()))?;
+        let (tag, empty) = match &event {
+            Event::Start(tag) => (tag, false),
+            Event::Empty(tag) => (tag, true),
+            Event::Eof => break,
+            _ => continue,
+        };
+        let raw = &xml[start..end];
+        if memchr::memchr(b'&', raw).is_none() {
+            continue;
+        }
+        let mut rebuilt = b"<".to_vec();
+        rebuilt.extend_from_slice(tag.name().as_ref());
+        let mut changed = false;
+        for attribute in tag.checked_attributes() {
+            let attribute = attribute.map_err(|error| crate::Error::Xml(error.to_string()))?;
+            let key = attribute.key.as_ref();
+            let mut value = attribute.value.as_ref().to_vec();
+            if (key == b"xmlns" || key.starts_with(b"xmlns:")) && value.contains(&b'&') {
+                let decoded = litchi_opc::xml_namespace::decoded_uri(&value, decoder)
+                    .map_err(|error| crate::Error::Xml(error.to_string()))?;
+                if MARKUP.contains(&decoded.as_ref()) {
+                    value = decoded.as_bytes().to_vec();
+                    changed = true;
+                }
+            }
+            let quote = if value.contains(&b'"') { b'\'' } else { b'"' };
+            rebuilt.push(b' ');
+            rebuilt.extend_from_slice(key);
+            rebuilt.push(b'=');
+            rebuilt.push(quote);
+            rebuilt.extend_from_slice(&value);
+            rebuilt.push(quote);
+        }
+        if changed {
+            rebuilt.extend_from_slice(if empty { b"/>" } else { b">" });
+            out.extend_from_slice(&xml[cursor..start]);
+            out.extend_from_slice(&rebuilt);
+            cursor = end;
+        }
+    }
+    out.extend_from_slice(&xml[cursor..]);
+    Ok(out)
 }
 
 /// Content-free scene selection error.
@@ -193,6 +379,17 @@ impl Scene {
             )
             .saturating_add(self.data.strings.capacity())
             .saturating_add(self.data.tolerance.heap_bytes())
+    }
+    /// Release the unused capacity of the scene's records and retained text
+    /// when no other handle shares the scene, so its retained weight
+    /// follows what it holds. Returns whether the scene was trimmed.
+    pub(crate) fn trim_capacity(&mut self) -> bool {
+        let Some(data) = Arc::get_mut(&mut self.data) else {
+            return false;
+        };
+        data.records.shrink_to_fit();
+        data.strings.shrink_to_fit();
+        true
     }
     pub(crate) fn is_unshared(&self) -> bool {
         Arc::strong_count(&self.data) == 1
@@ -338,6 +535,50 @@ impl Handle {
             record: &self.scene.data.records[self.index],
             index: self.index,
         })
+    }
+
+    /// Whether an element inside a text body of this shape whose local name
+    /// is one of `names`, such as `p`, `r` or `pPr`, is bound to DrawingML
+    /// only through a namespace declaration spelled with a character
+    /// reference, such as `&#x69;`. A reader that decodes the reference
+    /// sees those elements and lexical navigation does not, so a text value
+    /// read through navigation does not cover them. Markup that cannot be
+    /// read answers `true`.
+    #[must_use]
+    pub fn binds_text_through_references(&self, names: &[&[u8]]) -> bool {
+        let common = self.view().common();
+        // Only a declaration spelled with a reference can bind that way, and
+        // most owners hold none: they need no standalone copy of the shape.
+        if !declares_through_references(common.xml) {
+            return false;
+        }
+        match common.self_contained_xml() {
+            Ok(xml) => decoded_text_elements(&xml, names),
+            Err(_) => true,
+        }
+    }
+
+    /// The text body of this shape as a reader that decodes character
+    /// references in namespace declarations reads it: a declaration that
+    /// decodes to DrawingML or PresentationML binds its prefix as that
+    /// namespace spelled plainly. `None` without a text body.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shape's markup cannot be read.
+    pub fn decoded_text_body(&self) -> crate::Result<Option<litchi_drawingml::text::body::Body>> {
+        let xml = self.view().common().self_contained_xml()?;
+        let respelled = plain_markup_declarations(&xml)?;
+        let mut tree =
+            br#"<p:spTree xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#
+                .to_vec();
+        tree.extend_from_slice(&respelled);
+        tree.extend_from_slice(b"</p:spTree>");
+        let scene = Scene::read(tree, self.scene.data.limits)?;
+        match scene.views().next() {
+            Some(shape) => shape.text_body(),
+            None => Ok(None),
+        }
     }
 
     /// Borrow the table projection from this graphic-frame shape.

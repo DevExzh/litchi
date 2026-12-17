@@ -2599,6 +2599,83 @@ fn excel_binary_links_are_writable_by_set_and_batch() {
 }
 
 #[test]
+fn presentation_text_and_frame_properties_are_writable_by_set_and_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shapes.pptx");
+    std::fs::copy(fixture("ooxml/pptx/shapes.pptx"), &path).unwrap();
+    let shape = "/slide[1]/shape[1]";
+    expect(
+        0,
+        [
+            "set",
+            arg(&path),
+            shape,
+            "--prop",
+            "rotation=15",
+            "--prop",
+            "autoFit=normal",
+            "--prop",
+            "fontScale=80%",
+            "--prop",
+            "margin=1pt,2pt,3pt,4pt",
+        ],
+    );
+    let before = std::fs::read(&path).unwrap();
+    let unsupported = r#"[
+        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]","props":{"lineSpacing":"1.25x"}}
+    ]"#;
+    let run = expect(
+        4,
+        ["batch", arg(&path), "--commands", unsupported, "--json"],
+    );
+    assert!(
+        run.stderr.contains("unsupported_property"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let commands = r#"[
+        {"op":"set","path":"/slide[1]/shape[1]","props":{"lineSpacing":"1.25x","spaceBefore":"6pt"}},
+        {"op":"set","path":"/slide[1]/shape[1]/paragraph[1]/run[1]","props":{"highlight":"FFFF00","baseline":"30%"}}
+    ]"#;
+    expect(0, ["batch", arg(&path), "--commands", commands]);
+
+    // A batch with an out-of-domain value fails before anything is written.
+    let before = std::fs::read(&path).unwrap();
+    let rejected = r#"[
+        {"op":"set","path":"/slide[1]/shape[1]","props":{"flipH":"true"}},
+        {"op":"set","path":"/slide[1]/shape[1]","props":{"fontScale":"150%"}}
+    ]"#;
+    let run = expect(4, ["batch", arg(&path), "--commands", rejected, "--json"]);
+    assert!(run.stderr.contains("invalid_value"), "{}", run.stderr);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let deck = litchi_ops::open(&path).unwrap();
+    let format = |path: &str| {
+        deck.get(path)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .map(|p| (p.key().to_owned(), p.to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let frame = format(shape);
+    assert_eq!(frame["rotation"], "15");
+    assert_eq!(frame["autoFit"], "normal");
+    assert_eq!(frame["fontScale"], "80%");
+    assert_eq!(frame["margin"], "1pt,2pt,3pt,4pt");
+    assert!(!frame.contains_key("flipH"));
+    let paragraph = format("/slide[1]/shape[1]/paragraph[1]");
+    assert_eq!(paragraph["lineSpacing"], "1.25x");
+    assert_eq!(paragraph["spaceBefore"], "6pt");
+    let run = format("/slide[1]/shape[1]/paragraph[1]/run[1]");
+    assert_eq!(run["highlight"], "#FFFF00");
+    assert_eq!(run["baseline"], "30%");
+}
+
+#[test]
 fn blank_ppt_slide_refusal_explains_the_drawing_conflict() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("conflict.ppt");

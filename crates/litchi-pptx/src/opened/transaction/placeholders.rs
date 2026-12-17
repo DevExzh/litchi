@@ -64,6 +64,18 @@ impl Edit {
         kind: PlaceholderKind,
         text: &str,
     ) -> Result<Position> {
+        self.add_placeholder_located(slide, kind, text)
+            .map(|(position, _)| position)
+    }
+
+    /// Add a placeholder and retain both its physical position and drawing ID.
+    #[doc(hidden)]
+    pub fn add_placeholder_located<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        kind: PlaceholderKind,
+        text: &str,
+    ) -> Result<(Position, u32)> {
         let selected = self.resolve_slide(slide.into())?;
         let before = self.working.clone();
         let result = self.append_placeholder(&selected, kind, None, text);
@@ -111,7 +123,9 @@ impl Edit {
             Some(position) => self
                 .set_placeholder_body(&selected, Position::new(position), text)
                 .map(|()| Position::new(position)),
-            None => self.append_placeholder(&selected, kind, index, text),
+            None => self
+                .append_placeholder(&selected, kind, index, text)
+                .map(|(position, _)| position),
         };
         if result.is_err() {
             self.working = before;
@@ -187,7 +201,7 @@ impl Edit {
         kind: PlaceholderKind,
         index: Option<u32>,
         text: &str,
-    ) -> Result<Position> {
+    ) -> Result<(Position, u32)> {
         let owner = self.working.get_part(&slide.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
@@ -204,7 +218,6 @@ impl Edit {
             ));
         }
         let shape_id = super::next_shape_id(&scene, "placeholder")?;
-        let position = scene.len();
         let conformance = crate::media_parts::document_conformance_with_limits(
             owner.blob(),
             self.semantic_limits()
@@ -254,12 +267,11 @@ impl Edit {
             ));
         }
         fragment.push_str("<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>");
-        self.append_checked_shape(slide, shape_id, fragment.as_bytes())?;
-        let position = Position::new(position);
+        let position = self.append_checked_shape(slide, shape_id, fragment.as_bytes())?;
         if !text.is_empty() {
             self.set_placeholder_body(slide, position, text)?;
         }
-        Ok(position)
+        Ok((position, shape_id))
     }
 
     /// Replace the text of the shape at `position` through the text writer.

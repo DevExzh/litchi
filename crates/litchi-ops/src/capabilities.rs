@@ -3817,7 +3817,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 14] = [
+static PPTX_WRITE_GAPS: [GapSpec; 17] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3924,8 +3924,38 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
             context: "native-shape-text-preservation",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPTX structural and rich-text editing",
-        reason: "text replacement requires an existing slide shape text body and native edit admission; master/layout shapes, text-body creation and rich-text formatting remain pending",
+        follow_up: "PPTX master and layout text-frame editing",
+        reason: "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Ole,
+            context: "markup-compatibility",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "PPTX OLE frame editing across Choice and Fallback",
+        reason: "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Table,
+            context: "merged-table-dividers",
+        },
+        code: Code::UnsupportedType,
+        follow_up: "PPTX merged cell formatting",
+        reason: "A table-wide interior border requires unmerged cells on both sides of each divider.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Tc,
+            context: "merged-cell-formatting",
+        },
+        code: Code::UnsupportedType,
+        follow_up: "PPTX merged cell formatting",
+        reason: "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit.",
     },
     GapSpec {
         subject: Subject::Operation {

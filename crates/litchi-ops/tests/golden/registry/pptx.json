@@ -181,6 +181,114 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "theme.color.dk1": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt1": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk2": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt2": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent1": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent2": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent3": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent4": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent5": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent6": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.hlink": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.folHlink": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "propertyGaps": {
@@ -413,8 +521,11 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "phType": {
@@ -462,8 +573,9 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "isTitle": {
@@ -478,6 +590,10 @@
             "left"
           ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -488,6 +604,10 @@
             "top"
           ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -500,7 +620,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -514,7 +634,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -542,14 +662,22 @@
         },
         "font.ea": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
@@ -585,8 +713,9 @@
             "small",
             "none"
           ],
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -642,14 +771,20 @@
         "highlight": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spacing": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -4000.0,
+            "max": 4000.0
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
@@ -662,14 +797,14 @@
         },
         "flipH": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -680,8 +815,12 @@
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "align": {
@@ -709,43 +848,69 @@
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": -51206400,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -754,8 +919,9 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
@@ -772,8 +938,9 @@
         },
         "list": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fill": {
@@ -788,15 +955,22 @@
         },
         "line": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "lineColor"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "lineWidth": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "geometry": {
@@ -808,6 +982,232 @@
           "constraint": {
             "notEmpty": true
           },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 400000
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "valign": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "valueAliases": {
+            "b": "bottom",
+            "ctr": "center",
+            "middle": "center",
+            "t": "top"
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "horizontal",
+            "vertical90",
+            "vertical270",
+            "eaVert",
+            "stacked",
+            "mongolianVert",
+            "wordArtVertRtl"
+          ],
+          "valueAliases": {
+            "horz": "horizontal",
+            "vert": "vertical90",
+            "vert270": "vertical270",
+            "wordartvert": "stacked"
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "wrap": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "columns": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 16
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "margin": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoFit": {
+          "type": "enum",
+          "values": [
+            "none",
+            "normal",
+            "shape"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "noautofit": "none",
+            "normautofit": "normal",
+            "resize": "shape",
+            "shrink": "normal",
+            "spautofit": "shape",
+            "true": "normal"
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fontScale": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lnSpcReduction": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineCap": {
+          "type": "enum",
+          "values": [
+            "flat",
+            "round",
+            "square"
+          ],
+          "valueAliases": {
+            "rnd": "round",
+            "sq": "square"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineJoin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "miterLimit": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cmpd": {
+          "type": "enum",
+          "values": [
+            "sng",
+            "dbl",
+            "thickThin",
+            "thinThick",
+            "tri"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineAlign": {
+          "type": "enum",
+          "values": [
+            "ctr",
+            "in"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -825,31 +1225,6 @@
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "the shape does not project fill opacity"
-        },
-        "valign": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the text-body reader applies body-property defaults, so local values are unknown"
-        },
-        "margin": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the text-body reader applies body-property defaults, so local values are unknown"
-        },
-        "wrap": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the text-body reader applies body-property defaults, so local values are unknown"
-        },
-        "autoFit": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the text-body reader applies body-property defaults, so local values are unknown"
-        },
-        "textDirection": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the text-body reader applies body-property defaults, so local values are unknown"
         }
       },
       "predicates": {
@@ -897,8 +1272,11 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "phType": {
@@ -946,8 +1324,9 @@
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "isTitle": {
@@ -962,6 +1341,10 @@
             "left"
           ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
           "set": true,
           "get": true
@@ -972,6 +1355,10 @@
             "top"
           ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
           "set": true,
           "get": true
@@ -984,7 +1371,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": false,
           "set": true,
@@ -998,7 +1385,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": false,
           "set": true,
@@ -1026,14 +1413,22 @@
         },
         "font.ea": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
@@ -1069,8 +1464,9 @@
             "small",
             "none"
           ],
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -1126,14 +1522,20 @@
         "highlight": {
           "type": "color",
           "colorContext": "drawing",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "spacing": {
           "type": "number",
+          "constraint": {
+            "min": -4000.0,
+            "max": 4000.0
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
@@ -1147,13 +1549,13 @@
         "flipH": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -1164,8 +1566,12 @@
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "align": {
@@ -1193,43 +1599,69 @@
         },
         "lineSpacing": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -51206400,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -1238,8 +1670,9 @@
             "ltr",
             "rtl"
           ],
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "link": {
@@ -1256,8 +1689,9 @@
         },
         "list": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "fill": {
@@ -1272,15 +1706,22 @@
         },
         "line": {
           "type": "string",
+          "aliases": [
+            "lineColor"
+          ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineWidth": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "geometry": {
@@ -1292,6 +1733,232 @@
           "constraint": {
             "notEmpty": true
           },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 400000
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "valign": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "valueAliases": {
+            "b": "bottom",
+            "ctr": "center",
+            "middle": "center",
+            "t": "top"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "horizontal",
+            "vertical90",
+            "vertical270",
+            "eaVert",
+            "stacked",
+            "mongolianVert",
+            "wordArtVertRtl"
+          ],
+          "valueAliases": {
+            "horz": "horizontal",
+            "vert": "vertical90",
+            "vert270": "vertical270",
+            "wordartvert": "stacked"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "wrap": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 16
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFit": {
+          "type": "enum",
+          "values": [
+            "none",
+            "normal",
+            "shape"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "noautofit": "none",
+            "normautofit": "normal",
+            "resize": "shape",
+            "shrink": "normal",
+            "spautofit": "shape",
+            "true": "normal"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "fontScale": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lnSpcReduction": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineCap": {
+          "type": "enum",
+          "values": [
+            "flat",
+            "round",
+            "square"
+          ],
+          "valueAliases": {
+            "rnd": "round",
+            "sq": "square"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineJoin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "miterLimit": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "cmpd": {
+          "type": "enum",
+          "values": [
+            "sng",
+            "dbl",
+            "thickThin",
+            "thinThick",
+            "tri"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineAlign": {
+          "type": "enum",
+          "values": [
+            "ctr",
+            "in"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
           "add": false,
           "set": true,
           "get": true
@@ -1355,6 +2022,10 @@
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -1362,6 +2033,10 @@
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -1371,7 +2046,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -1382,7 +2057,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -1390,20 +2065,24 @@
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -1428,32 +2107,91 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "cropLeft": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -2147483.648,
+            "max": 2147483.647
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "cropTop": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -2147483.648,
+            "max": 2147483.647
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "cropRight": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -2147483.648,
+            "max": 2147483.647
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "cropBottom": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -2147483.648,
+            "max": 2147483.647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "brightness": {
+          "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 100.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contrast": {
+          "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 100.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "compressionState": {
+          "type": "enum",
+          "values": [
+            "email",
+            "screen",
+            "print",
+            "hqprint",
+            "none"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "src": {
@@ -1544,8 +2282,8 @@
         },
         "style": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstRow": {
@@ -1587,15 +2325,23 @@
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -1603,7 +2349,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": false,
@@ -1614,7 +2360,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": false,
@@ -1626,18 +2372,52 @@
           "set": false,
           "get": true
         },
+        "alt": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colWidths": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowHeight": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.horizontal": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.vertical": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "data": {
           "type": "string",
           "add": true,
           "set": false,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "colWidths": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]"
         }
       },
       "predicates": {
@@ -1848,6 +2628,11 @@
       "properties": {
         "fill": {
           "type": "color",
+          "aliases": [
+            "background",
+            "shd",
+            "shading"
+          ],
           "colorContext": "drawing",
           "clearable": true,
           "add": false,
@@ -1875,6 +2660,10 @@
         "padding.left": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 2147483647
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -1883,6 +2672,10 @@
         "padding.right": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 2147483647
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -1891,6 +2684,10 @@
         "padding.top": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 2147483647
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -1898,7 +2695,14 @@
         },
         "padding.bottom": {
           "type": "length",
+          "aliases": [
+            "margin.bottom"
+          ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 2147483647
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -1928,6 +2732,133 @@
           "set": false,
           "get": true
         },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "wrap": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "spaceBefore": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "spaceAfter": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "aliases": [
+            "border"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.tl2br": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.tr2bl": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "horizontal",
+            "vertical90",
+            "vertical270",
+            "eaVert",
+            "stacked",
+            "mongolianVert",
+            "wordArtVertRtl"
+          ],
+          "valueAliases": {
+            "horz": "horizontal",
+            "vert": "vertical90",
+            "vert270": "vertical270",
+            "wordartvert": "stacked"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "baseline": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": false,
@@ -1936,6 +2867,9 @@
         },
         "bold": {
           "type": "bool",
+          "aliases": [
+            "font.bold"
+          ],
           "clearable": true,
           "add": false,
           "set": true,
@@ -1943,6 +2877,9 @@
         },
         "italic": {
           "type": "bool",
+          "aliases": [
+            "font.italic"
+          ],
           "clearable": true,
           "add": false,
           "set": true,
@@ -1950,6 +2887,10 @@
         },
         "size": {
           "type": "font-size",
+          "aliases": [
+            "font.size",
+            "fontsize"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": false,
@@ -1958,6 +2899,9 @@
         },
         "color": {
           "type": "color",
+          "aliases": [
+            "font.color"
+          ],
           "colorContext": "drawing",
           "clearable": true,
           "add": false,
@@ -1966,6 +2910,10 @@
         },
         "font": {
           "type": "string",
+          "aliases": [
+            "font.name",
+            "font.latin"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -1976,6 +2924,10 @@
         },
         "align": {
           "type": "enum",
+          "aliases": [
+            "alignment",
+            "halign"
+          ],
           "values": [
             "left",
             "center",
@@ -1999,6 +2951,9 @@
         },
         "underline": {
           "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
           "values": [
             "single",
             "double",
@@ -2032,6 +2987,10 @@
         },
         "strike": {
           "type": "enum",
+          "aliases": [
+            "strikethrough",
+            "font.strike"
+          ],
           "values": [
             "single",
             "double",
@@ -2049,7 +3008,14 @@
         },
         "padding": {
           "type": "length",
+          "aliases": [
+            "margin"
+          ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 2147483647
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -2102,19 +3068,27 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -2122,6 +3096,10 @@
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
           "set": true,
           "get": true
@@ -2131,7 +3109,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -2142,7 +3120,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": true,
@@ -3239,60 +4217,84 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
@@ -3338,7 +4340,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -3351,66 +4353,174 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "color": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineJoin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "miterLimit": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -3452,22 +4562,33 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -3475,7 +4596,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": false,
@@ -3486,7 +4607,7 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
           "set": false,
@@ -3550,7 +4671,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -3563,42 +4684,62 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -3897,14 +5038,22 @@
         },
         "font.ea": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
@@ -3981,14 +5130,20 @@
         },
         "spacing": {
           "type": "number",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": -4000.0,
+            "max": 4000.0
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "baseline": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
@@ -4002,8 +5157,9 @@
         "highlight": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "cap": {
@@ -4013,20 +5169,30 @@
             "small",
             "none"
           ],
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "kern": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "min": 0,
+            "max": 400000
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lang": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
@@ -4230,7 +5396,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -4243,28 +5409,40 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -4272,10 +5450,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
@@ -4283,10 +5461,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -4363,7 +5541,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -4376,28 +5554,40 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -4405,10 +5595,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
@@ -4416,10 +5606,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -4496,7 +5686,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -4509,28 +5699,40 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "x": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -27273042329600,
+            "maxEmu": 27273042316900
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
@@ -4538,10 +5740,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
@@ -4549,10 +5751,10 @@
           "unit": "emu",
           "constraint": {
             "minEmu": 1,
-            "maxEmu": 9223372036854775807
+            "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -5940,8 +7142,35 @@
       "element": "shape",
       "context": "native-shape-text-preservation",
       "code": "unsupported_capability",
-      "followUp": "PPTX structural and rich-text editing",
-      "reason": "text replacement requires an existing slide shape text body and native edit admission; master/layout shapes, text-body creation and rich-text formatting remain pending"
+      "followUp": "PPTX master and layout text-frame editing",
+      "reason": "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "ole",
+      "context": "markup-compatibility",
+      "code": "unsupported_capability",
+      "followUp": "PPTX OLE frame editing across Choice and Fallback",
+      "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "table",
+      "context": "merged-table-dividers",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "tc",
+      "context": "merged-cell-formatting",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit."
     },
     {
       "subject": "operation",

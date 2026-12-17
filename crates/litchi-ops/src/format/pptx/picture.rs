@@ -59,10 +59,13 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .with_property_wire("src"));
         }
         // Base64 expands by 4/3; refuse before decoding.
-        bound(LimitKind::StagedBytes, payload.len() / 4 * 3, maximum)?;
+        let payload = payload.trim();
+        let padding = payload.len() - payload.trim_end_matches('=').len();
+        let decoded = (payload.len() / 4 * 3).saturating_sub(padding.min(2));
+        bound(LimitKind::StagedBytes, decoded, maximum)?;
         use base64::Engine as _;
         return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
+            .decode(payload)
             .map_err(|_| {
                 error(Code::InvalidValue, "the data URI payload is not base64")
                     .with_property_wire("src")
@@ -95,9 +98,11 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let request = super::write::request::Request::for_add(Kind::Picture, node.props(), limits)?;
         let mut src = None;
         let mut name = None;
         let mut alt = None;
+        let mut drawing = litchi_pptx::opened::DrawingFormat::default();
         let mut geometry = [None; 4];
         let mut assigned = 0_u32;
         let mut click = super::links::ClickInput::default();
@@ -117,6 +122,7 @@ impl Pptx {
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Click(key), scalar) => click.stage(key, scalar, limits)?,
+                    (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => {
                         src = Some(value.to_owned());
                     },
@@ -134,7 +140,8 @@ impl Pptx {
                             PictureSetter::Y => 1,
                             PictureSetter::Width => 2,
                             PictureSetter::Height => 3,
-                            PictureSetter::Src
+                            PictureSetter::Drawing(_)
+                            | PictureSetter::Src
                             | PictureSetter::Name
                             | PictureSetter::Alt
                             | PictureSetter::Click(_) => {
@@ -151,7 +158,8 @@ impl Pptx {
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
         })?;
-        let data = read_source(&src, limits.max_staged_bytes())?;
+        let balance = request.limits(super::write::request::Owner::Payload, limits);
+        let data = read_source(&src, balance.max_staged_bytes())?;
         let (content_type, extension) = classify(&data).ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,
@@ -190,22 +198,24 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_picture(slide, &name, &resource, bounds)?;
+        let id = edit.add_picture(slide, &name, &resource, bounds)?;
+        let (position, ordinal) =
+            edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Picture)?;
+        set_drawing(&mut edit, slide, position.get(), drawing)?;
         if let Some(alt) = alt.as_deref() {
-            // The new picture is the last shape of the slide in pre-order.
-            edit.set_shape_description(slide, scene.len(), Some(alt))?;
+            edit.set_shape_description(slide, position.get(), Some(alt))?;
         }
         if let Some(link) = &link {
-            // The new picture is the last shape of the slide in pre-order.
-            let _ = edit.set_shape_hyperlink(slide, scene.len(), Some(link))?;
+            let _ = edit.set_shape_hyperlink(slide, position.get(), Some(link))?;
         }
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("picture").with(Predicate::Index(Position::new(ordinal))),
+            Step::new("picture").with(Predicate::Index(ordinal)),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Picture, id, 0)?;
         Ok((
             Commit::new(
                 after,
@@ -229,6 +239,7 @@ impl Pptx {
         target: &crate::target::TargetArg<'_>,
         props: &crate::Props<'_>,
         limits: &SemanticLimits,
+        payload_limit: usize,
     ) -> Result<Option<Commit>> {
         let Some(path) = target.path() else {
             return Ok(None);
@@ -256,6 +267,7 @@ impl Pptx {
         let tree = tree.clone();
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let mut drawing = litchi_pptx::opened::DrawingFormat::default();
         let mut geometry = [None; 4];
         let mut alt: Option<Option<String>> = None;
         let mut src = None;
@@ -275,6 +287,7 @@ impl Pptx {
             assigned |= bit;
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
@@ -295,7 +308,11 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if geometry.iter().all(Option::is_none) && alt.is_none() && src.is_none() {
+        if geometry.iter().all(Option::is_none)
+            && drawing == Default::default()
+            && alt.is_none()
+            && src.is_none()
+        {
             return Err(error(
                 Code::InvalidArgument,
                 "no picture property was assigned",
@@ -319,7 +336,7 @@ impl Pptx {
         };
         let resource = match &src {
             Some(src) => {
-                let data = read_source(src, limits.max_staged_bytes())?;
+                let data = read_source(src, payload_limit)?;
                 let (content_type, extension) = classify(&data).ok_or_else(|| {
                     error(
                         Code::UnsupportedCapability,
@@ -342,7 +359,7 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let mut operations = 0;
+        let mut operations = set_drawing(&mut edit, slide, shape, drawing)?;
         if let Some(bounds) = bounds {
             operations += edit.set_shape_properties(
                 slide,
@@ -373,4 +390,25 @@ impl Pptx {
             operations,
         )))
     }
+}
+
+fn set_drawing(
+    edit: &mut litchi_pptx::opened::Edit,
+    slide: usize,
+    shape: usize,
+    drawing: litchi_pptx::opened::DrawingFormat,
+) -> Result<usize> {
+    use litchi_pptx::opened::{TextAssignment, TextProperties, TextTarget};
+    if drawing == Default::default() {
+        return Ok(0);
+    }
+    Ok(edit.set_text_properties(
+        slide,
+        &[TextAssignment::new(
+            TextTarget::Shape {
+                shape: Position::new(shape),
+            },
+            TextProperties::default().with_drawing_format(drawing),
+        )],
+    )?)
 }

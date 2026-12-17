@@ -50,7 +50,12 @@ struct Values {
 fn admit(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Values> {
     let mut values = Values::default();
     let mut assigned = 0_u32;
-    let mut staged = 0_usize;
+    let mut staged = if matches!(operation, Operation::Add) {
+        size_of::<[i64; 2]>()
+    } else {
+        0
+    };
+    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
     for (key, value) in props.iter() {
         let (index, entry) = COMMENT_WRITE_TABLE
             .resolve(key.as_str())
@@ -67,6 +72,8 @@ fn admit(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
         entry.prepare(operation, value, |setter, scalar| {
             match (setter, scalar) {
                 (CommentSetter::Direction, Some(Scalar::Token(token))) => {
+                    staged = staged.saturating_add(size_of::<bool>());
+                    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
                     values.rtl = token == "rtl";
                 },
                 (CommentSetter::X | CommentSetter::Y, Some(Scalar::Length(length))) => {
@@ -379,6 +386,8 @@ fn admit_modern<const N: usize>(
         entry.prepare(operation, value, |setter, scalar| {
             match (setter, scalar) {
                 (ModernSetter::Resolved, Some(Scalar::Bool(resolved))) => {
+                    staged = staged.saturating_add(size_of::<bool>());
+                    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
                     values.resolved = Some(resolved);
                 },
                 (setter, Some(Scalar::Text(text))) => {

@@ -362,7 +362,17 @@ fn base(ty: &str) -> &str {
 /// maps to its Rust type; integers and numbers widen to `f64`; scalars and
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
-fn key_type(property: &Property, enum_name: Option<&String>) -> KeyType {
+fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    // Binary PowerPoint published integer image adjustments. Fractional
+    // PPTX inputs are available through the format-qualified picture keys.
+    if matches!(name, "brightness" | "contrast") && property.types.contains("int") {
+        return KeyType::Plain("i64");
+    }
+    // Keep the published text key when a numeric picture opacity joins
+    // formats that still accept free text. The format-scoped key is numeric.
+    if name == "opacity" && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     let types: BTreeSet<&str> = property.types.iter().map(|t| base(t)).collect();
     let mut types: Vec<&str> = types.into_iter().collect();
     let or_text = types.len() > 1 && types.contains(&"string") && !types.contains(&"scalar");
@@ -392,6 +402,15 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Keep existing text keys for spreadsheet and binary PowerPoint
+    // drawings. The narrower PPTX types are exported under keys::pptx.
+    if matches!(
+        (element, name),
+        ("shape" | "placeholder", "valign") | ("tc", "spaceBefore" | "spaceAfter")
+    ) && property.types.contains("string")
+    {
+        return KeyType::Plain("Text");
+    }
     let terminal = name.rsplit('.').next().unwrap_or(name);
     if (matches!(terminal, "x" | "y" | "width" | "height")
         && matches!(
@@ -410,7 +429,7 @@ fn scoped_key_type(
     {
         return KeyType::Plain("Length");
     }
-    key_type(property, enum_name)
+    key_type(name, property, enum_name)
 }
 
 fn scoped_rust_type(element: &str, key_type: KeyType) -> String {
@@ -582,7 +601,7 @@ fn render_keys(registry: &Registry) -> String {
         let flat_type = if matches!(name.as_str(), "minorGridlines" | "gridlines") {
             KeyType::Plain("Text")
         } else {
-            key_type(property, property_enum.get(name))
+            key_type(name, property, property_enum.get(name))
         };
         if matches!(
             flat_type,
@@ -642,6 +661,12 @@ fn render_keys(registry: &Registry) -> String {
                 scoped_key_type(element, name, property, property_enum.get(name)),
             );
             let last = name.rsplit('.').next().unwrap();
+            // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
+            let ident = if element == "tc" && name.starts_with("border.") {
+                format!("BORDER_{}", screaming(last))
+            } else {
+                screaming(last)
+            };
             let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
             let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
             let mut item = String::new();
@@ -656,10 +681,10 @@ fn render_keys(registry: &Registry) -> String {
             writeln!(
                 item,
                 "pub const {}: PropKey<{ty}> = PropKey::new(\"{name}\");",
-                screaming(last)
+                ident
             )
             .unwrap();
-            namespace.push_item(screaming(last), item);
+            namespace.push_item(ident, item);
         }
     }
     let mut out = String::from(HEADER);
@@ -783,7 +808,7 @@ fn dynamic_keys_are_explicitly_accounted_for() {
     ];
     for (name, property) in &registry.properties {
         let dynamic = matches!(
-            key_type(property, property_enum.get(name)),
+            key_type(name, property, property_enum.get(name)),
             KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
         );
         if dynamic {
@@ -836,4 +861,39 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn cell_padding_keys_keep_their_published_meanings() {
+    use litchi_ops::keys::tc;
+    for (key, wire) in [
+        (tc::TOP, "padding.top"),
+        (tc::BOTTOM, "padding.bottom"),
+        (tc::LEFT, "padding.left"),
+        (tc::RIGHT, "padding.right"),
+    ] {
+        assert_eq!(key.name(), wire);
+    }
+}
+
+#[test]
+fn presentation_keys_keep_their_existing_types() {
+    use litchi_ops::{PropKey, keys, value::Length, vocab::Text};
+    let _: [PropKey<i64>; 4] = [
+        keys::BRIGHTNESS,
+        keys::CONTRAST,
+        keys::picture::BRIGHTNESS,
+        keys::picture::CONTRAST,
+    ];
+    let _: [PropKey<Text>; 3] = [
+        keys::placeholder::VALIGN,
+        keys::tc::SPACE_AFTER,
+        keys::tc::SPACE_BEFORE,
+    ];
+    let _: [PropKey<f64>; 2] = [
+        keys::pptx::picture::BRIGHTNESS,
+        keys::pptx::picture::CONTRAST,
+    ];
+    let _: [PropKey<Length>; 2] = [keys::pptx::tc::SPACE_AFTER, keys::pptx::tc::SPACE_BEFORE];
+    assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
 }

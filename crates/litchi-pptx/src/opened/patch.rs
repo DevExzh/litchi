@@ -389,6 +389,31 @@ pub(crate) enum SinglePartChange {
 }
 
 impl Patch {
+    /// Construct a serializable empty patch for this presentation.
+    ///
+    /// # Errors
+    /// Requires the same resource and snapshot admission as patch replay.
+    pub fn identity(package: &crate::Package, limits: Limits) -> Result<Self> {
+        let patch = Self::empty_for(package, limits)?;
+        package.opened_presentation_with_limits(limits)?;
+        Ok(patch)
+    }
+
+    /// Compute the retained size of a local unchanged revision proof.
+    /// This exposes no replayable patch and needs no native edit snapshot.
+    ///
+    /// # Errors
+    /// The package must identify its main part and the proof must fit
+    /// the supplied retention limit.
+    pub fn identity_retained_bytes(package: &crate::Package, limits: Limits) -> Result<usize> {
+        Self::empty_for(package, limits)?.encoded_len()
+    }
+
+    fn empty_for(package: &crate::Package, limits: Limits) -> Result<Self> {
+        let name = package.opc()?.main_document_part()?.partname().clone();
+        Self::new(name, Vec::new(), None, limits, Metadata::default())
+    }
+
     pub(crate) fn capture(
         source: &OpcPackage,
         target: &OpcPackage,

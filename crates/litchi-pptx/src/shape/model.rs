@@ -631,6 +631,24 @@ impl<'a> Common<'a> {
     /// [`Error::Drawing`] when the shared strict text-body reader rejects a
     /// value or resource bound.
     pub fn text_body(self) -> Result<Option<Body>> {
+        self.read_body(text_reader::read)
+    }
+
+    /// Local character and paragraph formatting for display. Unusable optional
+    /// scalar values are omitted. Editing still requires [`Self::text_body`].
+    ///
+    /// # Errors
+    /// Returns an error for malformed or ambiguous markup or exceeded limits.
+    pub fn display_paragraphs(
+        self,
+    ) -> Result<Option<Vec<litchi_drawingml::text::body::Paragraph>>> {
+        self.read_body(text_reader::paragraphs_for_display)
+    }
+
+    fn read_body<T>(
+        self,
+        read: impl FnOnce(&[u8], NamespaceResolver, text_reader::Limits) -> litchi_drawingml::Result<T>,
+    ) -> Result<Option<T>> {
         if self.record.text_body_invalid {
             return Err(Error::Invalid(
                 "shape contains duplicate direct text bodies".into(),
@@ -646,7 +664,7 @@ impl<'a> Common<'a> {
             .get(range)
             .ok_or_else(|| Error::Invalid("shape text body span became invalid".into()))?;
         let limits = text_body_limits_for(self.limits, self.xml.len());
-        Ok(Some(text_reader::read(xml, scope, limits)?))
+        Ok(Some(read(xml, scope, limits)?))
     }
 
     /// The paragraphs and text runs of [`Self::text_body`]; `None` without a

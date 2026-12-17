@@ -6,7 +6,7 @@ use super::write::text::TextValues;
 use super::write::{
     Commit, Proof, native_snapshot_budget, opened_edit_options, source_edit_options, validate_text,
 };
-use super::{Editable, Nav, Pptx, steps};
+use super::{Editable, Nav, Pptx};
 use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::transaction::{Error as TxError, LimitKind, SemanticLimits};
@@ -39,12 +39,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        const GEOMETRY_BYTES: usize = 4 * size_of::<i64>();
-        bound(
-            LimitKind::StagedBytes,
-            GEOMETRY_BYTES,
-            limits.max_staged_bytes(),
-        )?;
+        super::write::request::Request::for_add(Kind::Shape, node.props(), limits)?;
         let mut text = None;
         let mut geometry = [None; 4];
         // Run and paragraph formatting of the new body (`size`, `bold`, ...).
@@ -70,11 +65,6 @@ impl Pptx {
                             None => "",
                             _ => unreachable!("text coercion"),
                         };
-                        bound(
-                            LimitKind::StagedBytes,
-                            value.len().saturating_add(GEOMETRY_BYTES),
-                            limits.max_staged_bytes(),
-                        )?;
                         validate_text(value)?;
                         let mut owned = String::new();
                         owned
@@ -86,7 +76,11 @@ impl Pptx {
                     ShapeSetter::Format(setter) => {
                         if format.has(setter) {
                             return Err(error(
-                                Code::InvalidArgument,
+                                if matches!(setter, super::spec::TextSetter::Drawing(_)) {
+                                    Code::InvalidValue
+                                } else {
+                                    Code::InvalidArgument
+                                },
                                 "a text property was assigned more than once",
                             )
                             .with_property_wire(key.as_str().to_owned()));
@@ -136,74 +130,78 @@ impl Pptx {
             required(3, "height")?,
         );
         let slide = slide.position as usize;
-        let (ordinal, scene_len) = if let Some(revision) = &self.0.revision {
+        // Validate the original shape graph, including the cached admission
+        // path. Only the native result identifies the drawing we may edit.
+        if let Some(revision) = &self.0.revision {
             revision
                 .presentation()?
                 .slide(slide)?
-                .strict_shape_counts()?
+                .strict_shape_counts()?;
         } else {
-            let scene = self
-                .slide_scene(slide)?
+            self.slide_scene(slide)?
                 .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
-            let ordinal = scene
-                .roots()
-                .filter(|shape| steps::tree_kind(shape) == Some(Kind::Shape))
-                .count();
-            (ordinal, scene.len())
-        };
-        let scene_index = Position::new(scene_len);
+        }
         let preset = format.take_geometry();
-        let properties = format.properties();
-        let body = [litchi_pptx::opened::TextAssignment::new(
-            litchi_pptx::opened::TextTarget::Shape { shape: scene_index },
-            properties,
-        )];
-        let body: &[litchi_pptx::opened::TextAssignment<'_>] =
-            if format.is_empty() { &[] } else { &body };
+        let assignment = |shape| {
+            [litchi_pptx::opened::TextAssignment::new(
+                litchi_pptx::opened::TextTarget::Shape { shape },
+                format.properties(),
+            )]
+        };
         let link = click.for_add(self.slides_in_catalog()?)?;
-        let (target, proof, after) = match &source {
+        let (target, proof, after, ordinal, id) = match &source {
             // A click action needs the eager editor's hyperlink verbs.
             Editable::Source(package) if link.is_none() => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
-                // The source editor returns the native non-visual shape ID.
-                // The unified path is ordinal, so the detached scene above
-                // supplies the stable direct-shape position independently.
-                if let Some(preset) = preset {
+                let id = if let Some(preset) = preset {
                     edit.add_auto_shape(
                         Position::new(slide),
                         preset,
                         text.as_deref().unwrap_or(""),
                         bounds,
-                    )?;
+                    )?
                 } else {
-                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?;
-                }
-                if !body.is_empty() {
-                    let _ = edit.set_text_properties(Position::new(slide), body)?;
+                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?
+                };
+                let (scene_index, ordinal) =
+                    edit.inserted_shape_location(Position::new(slide), id)?;
+                if !format.is_empty() {
+                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
-                (Editable::Source(target), Proof::Source(patch), after)
+                (
+                    Editable::Source(target),
+                    Proof::Source(patch),
+                    after,
+                    ordinal,
+                    id,
+                )
             },
             Editable::Eager(_) | Editable::Source(_) => {
                 let package = super::smartart::eager(&source, self.0.ooxml_limits)?;
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
-                if let Some(preset) = preset {
+                let id = if let Some(preset) = preset {
                     edit.add_auto_shape(
                         Position::new(slide),
                         preset,
                         text.as_deref().unwrap_or(""),
                         bounds,
-                    )?;
+                    )?
                 } else {
-                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?;
-                }
-                if !body.is_empty() {
-                    let _ = edit.set_text_properties(Position::new(slide), body)?;
+                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?
+                };
+                let (scene_index, ordinal) = edit.inserted_shape_location(
+                    Position::new(slide),
+                    id,
+                    litchi_pptx::opened::InsertedKind::Shape,
+                )?;
+                if !format.is_empty() {
+                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))?;
                 }
                 if let Some(link) = &link {
                     let _ = edit.set_shape_hyperlink(slide, scene_index.get(), Some(link))?;
@@ -211,20 +209,27 @@ impl Pptx {
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    ordinal,
+                    id,
+                )
             },
         };
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("shape").with(Predicate::Index(Position::new(ordinal))),
+            Step::new("shape").with(Predicate::Index(ordinal)),
         ]);
+        after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
         Ok((
             Commit::new(
                 after,
                 source,
                 target,
                 proof,
-                1 + usize::from(!body.is_empty()) + usize::from(link.is_some()),
+                1 + usize::from(!format.is_empty()) + usize::from(link.is_some()),
             ),
             path,
         ))

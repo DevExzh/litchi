@@ -10,6 +10,7 @@
 use std::io::Write;
 use std::sync::Arc;
 
+use crate::namespace::NsReader;
 use litchi_core::{Position, Reservation, Resource, SourceVersion};
 #[cfg(test)]
 use litchi_opc::PreparedTopology;
@@ -21,7 +22,6 @@ use litchi_opc::{
 };
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::source::SourceBackedPresentationEditor;
 use crate::opened::{validate_removal_presentation_owner, validate_removal_slide_surface};
@@ -756,7 +756,7 @@ fn is_macro_relationship(value: &str) -> bool {
 }
 
 fn reject_mce(xml: &[u8], package: &SourceBackedPackage) -> Result<()> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().trim_text(false);
     loop {
         package.check_execution()?;

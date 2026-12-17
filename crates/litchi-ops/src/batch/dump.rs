@@ -1727,8 +1727,54 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                         continue;
                     };
                     placeholders[slot].1 = true;
-                    let mut props =
-                        out.props(&shape, ElementKind::Placeholder, Command::Set, &["text"])?;
+                    // A placeholder is restored with one text replacement.
+                    // Keep only properties supported alongside that text.
+                    let mut props = out.props(
+                        &shape,
+                        ElementKind::Placeholder,
+                        Command::Set,
+                        &[
+                            "text",
+                            "name",
+                            "alt",
+                            "font.ea",
+                            "font.cs",
+                            "cap",
+                            "highlight",
+                            "spacing",
+                            "flipH",
+                            "flipV",
+                            "rotation",
+                            "lineSpacing",
+                            "spaceBefore",
+                            "spaceAfter",
+                            "indent",
+                            "marginLeft",
+                            "marginRight",
+                            "direction",
+                            "list",
+                            "line",
+                            "lineWidth",
+                            "lang",
+                            "kern",
+                            "valign",
+                            "textDirection",
+                            "wrap",
+                            "columns",
+                            "margin",
+                            "autoFit",
+                            "fontScale",
+                            "lnSpcReduction",
+                            "lineDash",
+                            "lineCap",
+                            "lineJoin",
+                            "miterLimit",
+                            "cmpd",
+                            "lineAlign",
+                            "headEnd",
+                            "tailEnd",
+                        ],
+                    )?;
                     // A placeholder inherits its transform from the layout;
                     // the PPTX writer sets geometry only on a complete local
                     // transform.

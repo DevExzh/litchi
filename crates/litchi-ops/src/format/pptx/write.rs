@@ -3,10 +3,15 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
+mod paint;
+mod reapply;
+pub(super) mod request;
+use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
 pub(super) mod text;
 mod transition;
+
 use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
 use super::{Editable, Nav, Pptx};
@@ -27,6 +32,8 @@ fn needs_body_edit(old: &str, new: &str) -> bool {
 }
 
 pub(crate) enum Proof {
+    /// Both endpoints share the same eager owner. Retain only the charge.
+    Identity(usize),
     Source(litchi_pptx::source::Patch),
     Eager(litchi_pptx::opened::Patch),
     /// A document-metadata patch.
@@ -42,6 +49,7 @@ pub(crate) enum Proof {
 impl Proof {
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
+            Self::Identity(bytes) => *bytes,
             Self::Source(patch) => patch.retained_bytes(),
             Self::Eager(patch) => patch.retained_bytes(),
             Self::Metadata(patch) => patch.retained_bytes(),
@@ -53,6 +61,7 @@ impl Proof {
 
     pub(crate) fn is_noop(&self) -> bool {
         match self {
+            Self::Identity(_) => true,
             Self::Source(patch) => patch.is_noop(),
             Self::Eager(patch) => patch.is_noop(),
             Self::Metadata(patch) => patch.is_noop(),
@@ -85,6 +94,13 @@ impl Commit {
         proof: Proof,
         operations: usize,
     ) -> Self {
+        // A source-backed edit can use an eager native writer. Its empty
+        // patch still compares against the original source owner.
+        let target = if proof.is_noop() {
+            source.clone()
+        } else {
+            target
+        };
         let snapshot_bytes = proof.retained_bytes();
         Self {
             after,
@@ -168,6 +184,10 @@ pub(super) struct ShapeValues {
     pub(super) click: bool,
 }
 
+const fn shape_charge(geometry: bool) -> usize {
+    2 * size_of::<usize>() + if geometry { 4 * size_of::<i64>() } else { 0 }
+}
+
 impl ShapeValues {
     pub(super) fn has_geometry(&self) -> bool {
         self.geometry.iter().any(Option::is_some)
@@ -177,12 +197,7 @@ impl ShapeValues {
         self.text
             .as_ref()
             .map_or(0, String::len)
-            .saturating_add(if self.has_geometry() {
-                4 * size_of::<i64>()
-            } else {
-                0
-            })
-            .saturating_add(2 * size_of::<usize>())
+            .saturating_add(shape_charge(self.has_geometry()))
             .saturating_add(if self.format.is_empty() {
                 0
             } else {
@@ -202,17 +217,17 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
         format: text::TextValues::default(),
         click: false,
     };
-    // The PPTX table currently has fewer than 64 canonical entries.  A bit
+    // A bit
     // set keeps duplicate aliases allocation-free on the successful path
     // while still using the table's canonical lookup index.
-    let mut seen_properties = 0_u64;
+    let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = SHAPE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Pptx)
                 .with_property_wire(key.as_str().to_owned())
         })?;
-        let Some(bit) = 1_u64.checked_shl(index as u32) else {
+        let Some(bit) = 1_u128.checked_shl(index as u32) else {
             return Err(error(
                 Code::InternalError,
                 "shape property registry has too many entries",
@@ -316,11 +331,8 @@ impl Pptx {
                         // retaining the canonical empty patch.
                         let operations = commit.operations;
                         drop(commit);
-                        let mut commit = canonical_signed_noop(
-                            self,
-                            operations,
-                            native_snapshot_budget(limits),
-                        )?;
+                        let mut commit =
+                            canonical_noop(self, operations, native_snapshot_budget(limits))?;
                         commit.snapshot_bytes = commit.snapshot_bytes.max(staged_snapshot_bytes);
                         let snapshot_bytes = commit.snapshot_bytes();
                         if snapshot_bytes > limits.max_snapshot_bytes() {
@@ -348,6 +360,24 @@ impl Pptx {
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
+        let mut request = Request::admit(kind, &props, limits)?;
+        self.apply_request(target, props, limits, &mut request)
+    }
+
+    /// Run assignments already admitted against the complete request.
+    /// Chained owners must neither filter fields again nor reset a budget.
+    pub(super) fn set_admitted(
+        &self,
+        target: TargetArg<'_>,
+        props: Props<'_>,
+        total: &SemanticLimits,
+        request: &Request,
+    ) -> Result<Commit> {
+        let limits = &request.limits(Owner::Body, total);
+        if let Some(commit) = self.try_set_root_theme(&target, &props, total, request)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }
@@ -371,7 +401,12 @@ impl Pptx {
         if let Some(commit) = self.try_set_modern_comment(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_theme(&target, &props, limits)? {
+        if let Some(commit) =
+            self.try_set_theme(&target, &props, &request.limits(Owner::Theme, total))?
+        {
+            return Ok(commit);
+        }
+        if let Some(commit) = self.try_set_frame(&target, &props, total, request)? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_master(&target, &props, limits)? {
@@ -384,16 +419,28 @@ impl Pptx {
             return Ok(commit);
         }
         // Table-level sets.
-        if let Some(commit) = self.try_set_table(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_table(
+            &target,
+            &props,
+            limits,
+            request.limits(Owner::Payload, total).max_staged_bytes(),
+        )? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_hyperlink(&target, &props, limits)? {
+        if let Some(commit) =
+            self.try_set_hyperlink(&target, &props, &request.limits(Owner::Hyperlink, total))?
+        {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_click(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_click(&target, &props, total)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_picture(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_picture(
+            &target,
+            &props,
+            limits,
+            request.limits(Owner::Payload, total).max_staged_bytes(),
+        )? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_chart(&target, &props, limits)? {
@@ -419,14 +466,7 @@ impl Pptx {
         let text = values.text.as_deref();
         let geometry = values.geometry;
         let has_geometry = values.has_geometry();
-        let per_target = text
-            .map_or(0, str::len)
-            .saturating_add(if has_geometry {
-                4 * size_of::<i64>()
-            } else {
-                0
-            })
-            .saturating_add(2 * size_of::<usize>());
+        let per_target = values.charge();
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         let mut requires_opened_text = false;
@@ -443,7 +483,7 @@ impl Pptx {
                     "text writes for this shape kind are not integrated",
                 ));
             }
-            if has_geometry && tree.kind != Kind::Shape {
+            if has_geometry && !matches!(tree.handle.view(), litchi_pptx::shape::Shape::Auto(_)) {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "shape geometry requires a direct p:sp shape",
@@ -652,8 +692,14 @@ impl Pptx {
     }
 }
 
-fn canonical_signed_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
-    let source = base.original_owner_for_noop()?;
+fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
+    // A source-backed transaction can already have a slide overlay.
+    // Its identity proof must carry the current revision as both endpoints.
+    let source = if base.signature() == crate::format::signature::Signature::Signed {
+        base.original_owner_for_noop()?
+    } else {
+        base.editable_owner()?
+    };
     match &source {
         Editable::Source(package) => {
             let (target, patch) = package
@@ -674,22 +720,18 @@ fn canonical_signed_noop(base: &Pptx, operations: usize, max_patch_bytes: usize)
             })
         },
         Editable::Eager(package) => {
-            let (target, patch) = package
-                .edit_with_options(opened_edit_options(max_patch_bytes))
-                .map_err(native_error)?
-                .commit()
-                .map_err(native_error)?
-                .into_parts();
-            let snapshot_bytes = patch.retained_bytes();
-            Ok(Commit {
-                after: base.clone(),
+            let bytes = litchi_pptx::opened::Patch::identity_retained_bytes(
+                package,
+                litchi_pptx::opened::Limits::default().with_max_patch_bytes(max_patch_bytes),
+            )
+            .map_err(native_error)?;
+            Ok(Commit::new(
+                base.clone(),
+                source.clone(),
                 source,
-                target: Editable::Eager(Arc::new(target)),
-                proof: Proof::Eager(patch),
+                Proof::Identity(bytes),
                 operations,
-                snapshot_bytes,
-                retained_cache: OnceLock::from(snapshot_bytes),
-            })
+            ))
         },
     }
 }

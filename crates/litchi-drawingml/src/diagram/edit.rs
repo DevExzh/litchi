@@ -23,9 +23,9 @@ use std::collections::{HashMap, HashSet};
 
 use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 pub use super::Limits;
 use super::{DGM_NAMESPACE, DGM_NAMESPACE_STRICT};
@@ -88,6 +88,44 @@ impl Outline {
     pub fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
         limits.validate()?;
         Ok(Parsed::read(xml, limits)?.outline)
+    }
+
+    /// Resolve point and connection identities for an edit. A structural
+    /// rebuild must also check completeness with [`Self::for_rebuild`].
+    ///
+    /// # Errors
+    /// Rejects invalid diagram XML, unresolved declarations and exceeded limits.
+    pub fn for_edit(xml: &[u8], limits: &Limits) -> Result<Self> {
+        limits.validate()?;
+        Ok(Parsed::for_edit(xml, limits)?.outline)
+    }
+
+    /// Read an outline for a layout change. An incomplete tree can still
+    /// be displayed, but regenerating it would drop disconnected nodes.
+    /// Returns `None` if the outline cannot represent every content point
+    /// exactly once under a unique document root.
+    ///
+    /// # Errors
+    /// Returns the same parse and limit errors as [`Self::read`].
+    pub fn for_rebuild(xml: &[u8], limits: &Limits) -> Result<Option<Self>> {
+        limits.validate()?;
+        // Rebuilding the whole diagram has no positional target. Only
+        // this operation can recover otherwise disconnected content.
+        let parsed = Parsed::parse(xml, limits, true)?;
+        let mut ids = HashSet::new();
+        let mut roots = 0;
+        let mut content = 0;
+        for point in &parsed.points {
+            if point.id.is_empty() || !ids.insert(point.id.as_str()) {
+                return Ok(None);
+            }
+            match point.kind.as_str() {
+                "doc" => roots += 1,
+                "pres" | "parTrans" | "sibTrans" => {},
+                _ => content += 1,
+            }
+        }
+        Ok((roots == 1 && content == parsed.outline.entries.len()).then_some(parsed.outline))
     }
 
     /// The indexes of the children of `parent` (`None`: the top level).
@@ -213,7 +251,7 @@ fn is_dml(ns: Ns) -> bool {
 }
 
 /// Unqualified, unescaped attributes of `element`.
-fn attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
+fn attributes(element: &BytesStart<'_>, editing: bool) -> Result<Vec<(String, String)>> {
     let mut values = Vec::new();
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(xml_error)?;
@@ -226,6 +264,11 @@ fn attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
         let value = quick_xml::escape::unescape(value)
             .map_err(xml_error)?
             .into_owned();
+        let value = if editing {
+            super::attribute_identity(raw, value)
+        } else {
+            value
+        };
         values.push((name, value));
     }
     Ok(values)
@@ -607,6 +650,41 @@ enum RootPhase {
 
 impl Parsed {
     fn read(xml: &[u8], limits: &Limits) -> Result<Self> {
+        Self::parse(xml, limits, false)
+    }
+
+    /// The lexical outline is the only source of node positions. Additional
+    /// identity checks can veto an edit but cannot supply a different point.
+    fn for_edit(xml: &[u8], limits: &Limits) -> Result<Self> {
+        let source = Self::read(xml, limits)?;
+        let check = Self::parse(xml, limits, true)?;
+        let mut unique = HashSet::new();
+        if source.points.len() != check.points.len()
+            || source.points.iter().zip(&check.points).any(|(a, b)| {
+                a.span != b.span
+                    || super::model_id(&a.id) != b.id
+                    || b.id.is_empty()
+                    || !unique.insert(b.id.as_str())
+            })
+            || source.outline.entries.len() != check.outline.entries.len()
+            || source
+                .outline
+                .entries
+                .iter()
+                .zip(&check.outline.entries)
+                .any(|(a, b)| a.parent != b.parent || super::model_id(&a.id) != b.id)
+        {
+            return Err(Error::PatchConflict);
+        }
+        Ok(source)
+    }
+
+    fn parse(xml: &[u8], limits: &Limits, editing: bool) -> Result<Self> {
+        let mut reader = if editing {
+            NsReader::strict(xml)
+        } else {
+            NsReader::from_reader(xml)
+        };
         let max_input = limits.input_bytes_value().min(MAX_PART_BYTES);
         if xml.len() > max_input {
             return Err(Error::limit(
@@ -615,7 +693,6 @@ impl Parsed {
                 max_input,
             ));
         }
-        let mut reader = NsReader::from_reader(xml);
         reader.config_mut().trim_text(false);
         let mut buffer = Vec::new();
         let mut depth = 0_usize;
@@ -680,7 +757,7 @@ impl Parsed {
                     }
                     let parent = stack.last().map(Vec::as_slice);
                     if dgm && local == b"pt" && parent == Some(b"ptLst".as_slice()) {
-                        let values = attributes(element)?;
+                        let values = attributes(element, editing)?;
                         let record = PointRecord {
                             id: attribute(&values, "modelId").unwrap_or_default().to_owned(),
                             kind: attribute(&values, "type").unwrap_or("node").to_owned(),
@@ -702,7 +779,7 @@ impl Parsed {
                             current = Some(record);
                         }
                     } else if dgm && local == b"prSet" && parent == Some(b"pt".as_slice()) {
-                        let values = attributes(element)?;
+                        let values = attributes(element, editing)?;
                         if let Some(point) = current.as_mut() {
                             point.pres_assoc = attribute(&values, "presAssocID").map(str::to_owned);
                             if point.kind == "doc" {
@@ -745,7 +822,7 @@ impl Parsed {
                                 max_connections,
                             ));
                         }
-                        let values = attributes(element)?;
+                        let values = attributes(element, editing)?;
                         connections.push(ConnectionRecord {
                             kind: attribute(&values, "type").unwrap_or("parOf").to_owned(),
                             source: attribute(&values, "srcId").unwrap_or_default().to_owned(),
@@ -1245,7 +1322,7 @@ fn rename_element(raw: &str, from: &str, to: &str) -> String {
 pub fn set_text(xml: &[u8], id: &str, text: &str, limits: &Limits) -> Result<Vec<u8>> {
     limits.validate()?;
     check_text(text, limits)?;
-    let parsed = Parsed::read(xml, limits)?;
+    let parsed = Parsed::for_edit(xml, limits)?;
     let index = parsed
         .outline
         .position(id)
@@ -1527,7 +1604,7 @@ fn read_drawing(xml: &[u8], limits: &Limits) -> Result<(Vec<DrawnShape>, bool)> 
                             max_shapes,
                         ));
                     }
-                    let values = attributes(element)?;
+                    let values = attributes(element, false)?;
                     models.push(attribute(&values, "modelId").map(str::to_owned));
                 } else {
                     models.push(models.last().cloned().flatten());
@@ -1654,7 +1731,7 @@ pub fn drawing_text(
 ) -> Result<Option<Vec<u8>>> {
     limits.validate()?;
     check_text(text, limits)?;
-    let parsed = Parsed::read(data, limits)?;
+    let parsed = Parsed::for_edit(data, limits)?;
     let Some(index) = parsed.outline.position(id) else {
         return Ok(None);
     };

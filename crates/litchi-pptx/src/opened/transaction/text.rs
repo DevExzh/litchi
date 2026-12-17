@@ -42,6 +42,22 @@ impl Edit {
         position: Position,
         properties: TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_paragraph_located(slide, body, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_paragraph`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_paragraph`].
+    pub fn insert_paragraph_located<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        body: TextBody,
+        position: Position,
+        properties: TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -50,6 +66,10 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
     }
 
     /// Remove the paragraph at `paragraph` of a text body, with its runs.
@@ -72,6 +92,7 @@ impl Edit {
                 paragraph: paragraph.get(),
             },
         )
+        .map(|_| ())
     }
 
     /// Insert a text run (`a:r`) into paragraph `paragraph` of a text body,
@@ -91,6 +112,23 @@ impl Edit {
         position: Position,
         properties: TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_run_located(slide, body, paragraph, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_run`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_run`].
+    pub fn insert_run_located<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        body: TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -100,6 +138,10 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
     }
 
     /// Remove run child `run` (`a:r`, `a:br` or `a:fld`) of paragraph
@@ -124,6 +166,7 @@ impl Edit {
                 run: run.get(),
             },
         )
+        .map(|_| ())
     }
 
     fn change_text_body(
@@ -131,7 +174,7 @@ impl Edit {
         slide: crate::slide::Selector<'_>,
         body: TextBody,
         change: &TextChange<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Position>> {
         let selected_slide = self.resolve_slide(slide)?;
         let (max_text_bytes, presentation_name) = {
             let source = self.source_ref()?;
@@ -142,7 +185,7 @@ impl Edit {
         };
         let shape_limits = self.semantic_limits().shape();
         let max_output_bytes = shape_limits.output_bytes();
-        let (part_name, candidate) = match body {
+        let (part_name, (candidate, inserted)) = match body {
             TextBody::Notes { .. } => {
                 let source = crate::notes::load_snapshot_with_limits(
                     &self.working,
@@ -194,7 +237,7 @@ impl Edit {
         if !matches!(body, TextBody::Notes { .. }) {
             self.note_scene_read(&part_name);
         }
-        Ok(())
+        Ok(inserted)
     }
 }
 

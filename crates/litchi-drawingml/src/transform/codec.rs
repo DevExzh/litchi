@@ -790,3 +790,15 @@ mod envelope_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn physical_units_are_invalid_on_transform_extents() {
+    let mut reader = Reader::from_str(r#"<a:ext cx="1in" cy="-0.00001pt"/>"#);
+    let Event::Empty(tag) = reader.read_event().unwrap() else {
+        unreachable!()
+    };
+    for name in [b"cx", b"cy"] {
+        assert!(required_extent(&tag, name, reader.decoder(), "extent").is_err());
+    }
+}

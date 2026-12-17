@@ -33,6 +33,21 @@ pub mod definition;
 pub mod edit;
 pub mod model;
 
+// ST_ModelId is an integer or a braced GUID. Preserve other producer
+// identifiers as opaque strings, without treating them as numeric aliases.
+fn model_id(value: &str) -> String {
+    let value = value.trim();
+    Id::try_from(value).map_or_else(|_| value.to_owned(), |id| id.to_string())
+}
+
+fn attribute_identity(name: &[u8], value: String) -> String {
+    match name {
+        b"modelId" | b"srcId" | b"destId" | b"cxnId" | b"parTransId" | b"sibTransId"
+        | b"presAssocID" => model_id(&value),
+        _ => value,
+    }
+}
+
 /// Caller-selected bounds for diagram raw readers, editors and generators.
 ///
 /// The defaults retain the historical hard ceilings of the diagram codecs.

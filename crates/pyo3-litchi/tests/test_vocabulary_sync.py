@@ -77,6 +77,14 @@ class EnumSyncTests(unittest.TestCase):
 
 
 class GeneratedVocabularyTests(unittest.TestCase):
+    def test_run_highlight_keeps_the_published_literal_type(self) -> None:
+        from litchi_py import vocabulary
+        published = typing.get_type_hints(vocabulary.RunProps)["highlight"]
+        self.assertIs(typing.get_origin(published), typing.Literal)
+        self.assertIn("darkMagenta", typing.get_args(published))
+        pptx = typing.get_type_hints(vocabulary.PptxRunProps)["highlight"]
+        self.assertIn(L.RGBColor, typing.get_args(pptx))
+
     def test_generated_files_match_the_registry(self) -> None:
         module = generator()
         stub = module.NATIVE_STUB.read_text(encoding="utf-8")

@@ -16,13 +16,16 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 
+use super::{CellBorder, CellEdge};
 use crate::{Error, Result};
+#[cfg(test)]
+use litchi_drawingml::line::PresetDash;
 
 const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 256;
 const MAX_NODES: usize = 1_000_000;
-const MAX_ROWS: usize = 100_000;
-const MAX_CELLS: usize = 1_000_000;
+pub(super) const MAX_ROWS: usize = 100_000;
+pub(super) const MAX_CELLS: usize = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
@@ -49,6 +52,30 @@ impl Span {
 struct NamespaceContext<'a> {
     owner: &'a [u8],
     offset: usize,
+}
+
+pub(crate) fn navigation_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
+    NamespaceContext { owner, offset }.resolver()
+}
+
+pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
+    // This entry point seeds native edit splices. Public cell getters
+    // retain the lexical bindings stored on the owner.
+    let bindings = InScopeNamespaces::at_offset(owner, offset, &MceLimits::default())?;
+    let decoder = quick_xml::Reader::from_reader(owner).decoder();
+    let mut scope = NamespaceResolver::default();
+    for (prefix, raw) in bindings.iter() {
+        let prefix = if prefix.is_empty() {
+            PrefixDeclaration::Default
+        } else {
+            PrefixDeclaration::Named(prefix)
+        };
+        let uri = litchi_opc::xml_namespace::decoded_uri(raw, decoder)?;
+        scope
+            .add(prefix, Namespace(uri.as_bytes()))
+            .map_err(|_| invalid("invalid table editing namespace"))?;
+    }
+    Ok(scope)
 }
 
 impl NamespaceContext<'_> {
@@ -146,6 +173,38 @@ impl<'a> Table<'a> {
         )
     }
 
+    /// Opening tags of this table and its direct properties, relative to the borrowed frame.
+    pub(crate) fn style_tags(
+        self,
+    ) -> Result<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)> {
+        let table = self.xml()?;
+        let opening = |span: Span| -> Result<std::ops::Range<usize>> {
+            let xml = span.get(self.xml)?;
+            let mut reader = quick_xml::Reader::from_reader(xml);
+            reader.read_event()?;
+            let len = ReaderOrigin::of(xml)
+                .offset(reader.buffer_position())
+                .ok_or_else(|| invalid("table tag offset overflow"))?;
+            Ok(span.start..span.start + len)
+        };
+        let properties = scan_with_context(table, b"tblPr", self.context)?
+            .first()
+            .map(|tag| {
+                opening(Span {
+                    start: self.span.start + tag.start,
+                    end: self.span.start + tag.end,
+                })
+            })
+            .transpose()?;
+        Ok((opening(self.span)?, properties))
+    }
+
+    pub(crate) fn properties_span(self) -> Result<Option<std::ops::Range<usize>>> {
+        Ok(scan_with_context(self.xml()?, b"tblPr", self.context)?
+            .first()
+            .map(|s| self.span.start + s.start..self.span.start + s.end))
+    }
+
     /// Borrow the exact table element.
     ///
     /// # Errors
@@ -181,6 +240,53 @@ impl<'a> Table<'a> {
     /// Returns an error if the operation fails.
     pub fn column_count(self) -> Result<usize> {
         Ok(self.rows()?.first().map_or(0, |row| row.cell_count()))
+    }
+
+    /// The uniform local horizontal and vertical interior borders. Each
+    /// divider must have the same stroke on both adjoining cells. A missing,
+    /// mixed or inherited divider has no aggregate descriptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed rows or cells.
+    pub fn inner_borders(self) -> Result<[Option<CellBorder>; 2]> {
+        Ok(self.layout()?.inner_borders)
+    }
+
+    /// Read the grid, row heights, style switches and interior dividers together.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed table XML or an exceeded limit.
+    /// An unusable grid dimension omits only its aggregate descriptor.
+    pub fn layout(self) -> Result<super::Layout> {
+        self.read_layout(false)
+    }
+
+    /// Read the layout under the same switch validation as [`Self::properties`].
+    /// Staging can separately inspect [`Self::layout`] to preserve other switches.
+    ///
+    /// # Errors
+    /// Reports malformed table switches, structure and limits.
+    pub fn display_layout(self) -> Result<super::Layout> {
+        self.read_layout(true)
+    }
+
+    fn read_layout(self, display: bool) -> Result<super::Layout> {
+        let owner = self.context.unwrap_or(NamespaceContext {
+            owner: self.xml,
+            offset: self.span.start,
+        });
+        let scope = owner.resolver()?;
+        let xml = self.xml()?;
+        let mut reader = NsReader::from_reader(xml);
+        *reader.resolver_mut() = scope.clone();
+        let bound = matches!(reader.read_resolved_event()?.0, ResolveResult::Bound(_));
+        super::layout::read(
+            xml,
+            (bound || self.context.is_some()).then_some(scope),
+            display,
+        )
     }
 
     /// Every cell's local properties and text body, by row and position in
@@ -236,7 +342,10 @@ impl<'a> Table<'a> {
                     context: Some(row_context.child(span.start)?),
                     span,
                 };
-                cells.push((cell.properties()?, cell.text_body_in(Some(&scope))?));
+                cells.push((
+                    cell.properties_in(Some(&scope))?,
+                    cell.text_body_in(Some(&scope))?,
+                ));
             }
             out.push(cells);
         }
@@ -1383,6 +1492,101 @@ impl<'a> Cell<'a> {
         Ok(Some(body))
     }
 
+    /// Read the cell text for display. An invalid optional scalar omits only
+    /// that formatting value. Use [`Self::text_body`] for strict editing.
+    ///
+    /// # Errors
+    /// Rejects duplicate bodies, malformed XML and exceeded resource limits.
+    pub fn display_text_body(
+        self,
+    ) -> Result<Option<litchi_drawingml::text::body::reader::DisplayBody>> {
+        self.read_body(None, litchi_drawingml::text::body::reader::for_display)
+    }
+
+    fn read_body<T>(
+        self,
+        shared: Option<&NamespaceResolver>,
+        read: impl FnOnce(
+            &[u8],
+            NamespaceResolver,
+            litchi_drawingml::text::body::reader::Limits,
+        ) -> litchi_drawingml::Result<T>,
+    ) -> Result<Option<T>> {
+        let xml = self.xml()?;
+        let mut reader = self.scoped_reader(shared)?;
+        let origin = ReaderOrigin::of(xml);
+        let mut body = None;
+        // Read the cell's own tag first, including any declarations on it.
+        if !matches!(reader.read_event()?, Event::Start(_)) {
+            return Ok(None);
+        }
+        let scope = reader.resolver().clone();
+        loop {
+            let start = origin
+                .offset(reader.buffer_position())
+                .ok_or_else(|| invalid("table cell offset overflow"))?;
+            let (ns, event) = reader.read_resolved_event()?;
+            match event {
+                Event::Start(tag) => {
+                    let is_body = is_drawingml(&ns, tag.name(), b"txBody", &None, false);
+                    reader.read_to_end(tag.name())?;
+                    if is_body {
+                        let end = origin
+                            .offset(reader.buffer_position())
+                            .ok_or_else(|| invalid("table cell offset overflow"))?;
+                        if body.replace(start..end).is_some() {
+                            return Err(invalid("table cell holds two text bodies"));
+                        }
+                    }
+                },
+                Event::Empty(tag) if is_drawingml(&ns, tag.name(), b"txBody", &None, false) => {
+                    return Ok(None);
+                },
+                Event::End(_) | Event::Eof => break,
+                _ => {},
+            }
+        }
+        body.map(|span| {
+            read(
+                &xml[span],
+                scope,
+                litchi_drawingml::text::body::reader::Limits::DEFAULT,
+            )
+            .map_err(Error::from)
+        })
+        .transpose()
+    }
+
+    fn scoped_reader(self, shared: Option<&NamespaceResolver>) -> Result<NsReader<&'a [u8]>> {
+        let xml = self.xml()?;
+        let mut reader = NsReader::from_reader(xml);
+        if let Some(scope) = shared {
+            *reader.resolver_mut() = scope.clone();
+        } else if let Some(context) = self.context {
+            *reader.resolver_mut() = context.resolver()?;
+        } else {
+            // Bare public fragments inherit the cell prefix and the customary
+            // DrawingML prefix. Explicit declarations on the cell take precedence.
+            let mut root = quick_xml::Reader::from_reader(xml);
+            if let Event::Start(tag) | Event::Empty(tag) = root.read_event()? {
+                let root_name = tag.name();
+                let prefix = root_name.prefix().map(|p| p.into_inner());
+                let declaration =
+                    prefix.map_or(PrefixDeclaration::Default, PrefixDeclaration::Named);
+                let scope = reader.resolver_mut();
+                scope
+                    .add(declaration, Namespace(DRAWINGML_MAIN))
+                    .map_err(|_| invalid("invalid cell prefix"))?;
+                if prefix != Some(b"a".as_slice()) {
+                    scope
+                        .add(PrefixDeclaration::Named(b"a"), Namespace(DRAWINGML_MAIN))
+                        .map_err(|_| invalid("invalid cell prefix"))?;
+                }
+            }
+        }
+        Ok(reader)
+    }
+
     /// The cell's local properties (`a:tcPr`): its fill (a solid RGB or theme
     /// colour, or no fill; other fills read as `None`), vertical anchor and
     /// insets.
@@ -1392,6 +1596,90 @@ impl<'a> Cell<'a> {
     /// Returns an error if the cell XML is malformed, an inset is not an
     /// integer, or an RGB value is not six hexadecimal digits.
     pub fn properties(self) -> Result<CellProperties> {
+        self.properties_in(None)
+    }
+
+    fn properties_in(self, scope: Option<&NamespaceResolver>) -> Result<CellProperties> {
+        let mut properties = self.source_properties()?;
+        let xml = self.xml()?;
+        if memchr::memmem::find(xml, b"ln").is_some()
+            || memchr::memmem::find(xml, b"vert").is_some()
+        {
+            // The source reader above owns the public value and its errors.
+            // Extra fields can be absent on otherwise readable cells.
+            let _ = self.additional_properties(scope, &mut properties);
+        }
+        Ok(properties)
+    }
+
+    // The extension fields are independent of the original local-name
+    // projection. They never replace a producer's fill, anchor or insets.
+    fn additional_properties(
+        self,
+        scope: Option<&NamespaceResolver>,
+        properties: &mut CellProperties,
+    ) -> Result<()> {
+        let mut reader = self.scoped_reader(scope)?;
+        reader.config_mut().check_end_names = true;
+        use super::border::{Stroke, StrokeNode};
+        let mut line: Option<(CellEdge, Stroke)> = None;
+        // Local names below the cell root.
+        let mut path: Vec<Vec<u8>> = Vec::new();
+        loop {
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(|_| invalid("malformed table cell XML"))?;
+            let (start, empty) = match &event {
+                Event::Start(start) => (start, false),
+                Event::Empty(start) => (start, true),
+                Event::End(_) => {
+                    path.pop();
+                    continue;
+                },
+                Event::Eof => return Ok(()),
+                _ => continue,
+            };
+            if !is_drawingml(&ns, start.name(), start.local_name().as_ref(), &None, false)
+                || (path.len() == 1 && start.local_name().as_ref() != b"tcPr")
+            {
+                if !empty {
+                    reader.read_to_end(start.name())?;
+                }
+                continue;
+            }
+            let local = start.local_name().as_ref().to_vec();
+            if path.len() == 1 && local == b"tcPr" {
+                properties.direction = unqualified_attribute_value(start, b"vert", start.decoder())
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.parse().ok());
+            }
+            if path.get(1).is_some_and(|v| v == b"tcPr") {
+                if path.len() == 2 {
+                    line = CellEdge::from_local(&local)
+                        .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
+                } else if let Some((edge, stroke)) = &mut line {
+                    let parent = match path.len() {
+                        3 => StrokeNode::Line,
+                        4 if path[3] == b"solidFill" => StrokeNode::Fill,
+                        5 if path[3] == b"solidFill" && path[4] == b"srgbClr" => StrokeNode::Rgb,
+                        _ => StrokeNode::Other,
+                    };
+                    if stroke.child(parent, start).is_ok() {
+                        properties.borders[*edge as usize] = stroke.value();
+                    } else {
+                        properties.borders[*edge as usize] = None;
+                        line = None;
+                    }
+                }
+            }
+            if !empty {
+                path.push(local);
+            }
+        }
+    }
+
+    fn source_properties(self) -> Result<CellProperties> {
         let xml = self.xml()?;
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
@@ -1527,13 +1815,23 @@ impl<'a> Cell<'a> {
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
+    /// Local borders in [`CellEdge::ALL`] order.
+    pub borders: [Option<CellBorder>; 6],
+    /// Direct text orientation of the cell.
+    pub direction: Option<litchi_drawingml::text::Direction>,
     /// The vertical text anchor (`anchor`).
     pub anchor: Option<litchi_drawingml::text::Anchor>,
     /// The insets in EMU, in `marL`, `marR`, `marT`, `marB` order.
     pub margins: [Option<i64>; 4],
 }
 
-fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
+pub(super) fn grid_coordinate(value: &str) -> Result<i64> {
+    litchi_drawingml::coordinate::Coordinate::parse_emu(value)
+        .ok()
+        .ok_or_else(|| invalid("invalid DrawingML grid coordinate"))
+}
+
+pub(crate) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
     if value.len() != 6 {
         return Err(invalid("table cell colour is not six hexadecimal digits"));
     }
@@ -1547,11 +1845,11 @@ fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
     Ok(rgb)
 }
 
-fn invalid(message: impl Into<String>) -> Error {
+pub(super) fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
-fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) -> Error {
+pub(super) fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) -> Error {
     Error::Limit {
         kind: crate::error::LimitKind::Codec(kind),
         observed,
@@ -1559,7 +1857,7 @@ fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) ->
     }
 }
 
-fn is_drawingml(
+pub(crate) fn is_drawingml(
     namespace: &ResolveResult<'_>,
     name: QName<'_>,
     local: &[u8],
@@ -1580,6 +1878,62 @@ fn is_drawingml(
         ResolveResult::Unbound if allow_fragment_fallback => fragment_prefix == &Some(None),
         ResolveResult::Unknown(_) | ResolveResult::Unbound => false,
     }
+}
+
+/// The public table, row and cell selectors enumerate descendants, in
+/// closing-tag order. A nested row or cell in an extension can therefore
+/// occupy the position of an unrelated direct child. Require every visible
+/// structural element to be a direct child of its expected owner.
+pub(crate) fn check_table_target(owner: &[u8], frame: std::ops::Range<usize>) -> Result<()> {
+    use super::GridNode::{self, Cell, Properties, Row, Table as TableNode};
+    let mut reader = crate::namespace::NsReader::strict(&owner[frame.clone()]);
+    *reader.resolver_mut() = inherited_scope(owner, frame.start)?;
+    let mut stack = Vec::new();
+    let mut table_seen = false;
+    loop {
+        let (ns, event) = reader.read_resolved_event()?;
+        match event {
+            Event::Start(ref tag) | Event::Empty(ref tag) => {
+                let drawing = matches!(ns, ResolveResult::Bound(Namespace(value))
+                    if value == DRAWINGML_NAMESPACE || value == STRICT_DRAWINGML_NAMESPACE);
+                let local = tag.local_name();
+                let kind = GridNode::child(
+                    stack.last().copied(),
+                    local.as_ref(),
+                    drawing,
+                    stack.is_empty(),
+                );
+                let ambiguous = drawing
+                    && match local.as_ref() {
+                        b"tbl" => table_seen || kind != TableNode,
+                        b"tblPr" => kind != Properties && stack.contains(&TableNode),
+                        b"tr" => kind != Row && stack.contains(&TableNode),
+                        b"tc" => kind != Cell && stack.contains(&Row),
+                        _ => false,
+                    };
+                if ambiguous {
+                    return Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedContent,
+                        "edit_table",
+                        "table navigation and the editable direct children select different elements",
+                    ));
+                }
+                table_seen |= kind == TableNode;
+                if matches!(event, Event::Start(_)) {
+                    if stack.len() >= MAX_DEPTH {
+                        return Err(invalid("the table is nested too deeply"));
+                    }
+                    stack.push(kind);
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(())
 }
 
 fn scan_with_context(
@@ -1728,6 +2082,22 @@ fn scan_with_scope(
         return Err(invalid("table XML is unterminated"));
     }
     Ok(spans)
+}
+
+pub(super) fn append_style_text(style: &mut String, event: Event<'_>) -> Result<()> {
+    match event {
+        Event::Text(text) => style.push_str(
+            &text
+                .xml_content(XmlVersion::Explicit1_0)
+                .map_err(|e| Error::Xml(e.to_string()))?,
+        ),
+        Event::CData(text) => {
+            style.push_str(&text.decode().map_err(|e| Error::Xml(e.to_string()))?)
+        },
+        Event::GeneralRef(reference) => style.push_str(&decode_xml_reference(&reference)?),
+        _ => {},
+    }
+    Ok(())
 }
 
 fn parse_properties(
@@ -1920,6 +2290,59 @@ fn on_off(
     }
 }
 
+const SWITCH_NAMES: [&[u8]; 6] = [
+    b"firstRow",
+    b"firstCol",
+    b"lastRow",
+    b"lastCol",
+    b"bandRow",
+    b"bandCol",
+];
+
+// The edit model tracks unusable switches separately so an independent
+// assignment can leave their source bytes intact. Public switch reads
+// retain the document reader's lexical and error rules.
+pub(super) fn switches(element: &quick_xml::events::BytesStart<'_>) -> Result<[Option<bool>; 6]> {
+    let mut result = [None; 6];
+    for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
+        *slot = match super::decoded_attribute(element, key, |v| {
+            litchi_drawingml::text::parse_on_off(v).ok()
+        })? {
+            Some(value) => value,
+            None => Some(false),
+        };
+    }
+    Ok(result)
+}
+
+pub(super) fn display_switches(
+    element: &quick_xml::events::BytesStart<'_>,
+) -> Result<[Option<bool>; 6]> {
+    let mut result = [None; 6];
+    for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
+        let value = unqualified_attribute_value(element, key, element.decoder())?;
+        *slot = Some(match value.as_deref() {
+            Some("true" | "1" | "on") => true,
+            None | Some("false" | "0" | "off") => false,
+            Some(value) => return Err(invalid(format!("invalid table property value '{value}'"))),
+        });
+    }
+    Ok(result)
+}
+
+pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Properties> {
+    let [first_row, first_col, last_row, last_col, band_row, band_col] = values;
+    Some(Properties {
+        first_row: first_row?,
+        first_col: first_col?,
+        last_row: last_row?,
+        last_col: last_col?,
+        band_row: band_row?,
+        band_col: band_col?,
+        style_id: None,
+    })
+}
+
 fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<String> {
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
@@ -2101,6 +2524,40 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn divider_summary_ignores_extension_cells_and_reads_the_direct_grid() {
+        let stroke = |name: &str| {
+            format!(
+                r#"<d:{name} w="12700"><d:solidFill><d:srgbClr val="00FF00"/></d:solidFill></d:{name}>"#
+            )
+        };
+        let xml = format!(
+            r#"<d:tbl xmlns:d="{DML}"><d:tblPr><d:extLst><d:ext uri="example"><v:cells xmlns:v="urn:example"><d:tc/></v:cells></d:ext></d:extLst></d:tblPr><d:tblGrid><d:gridCol w="100"/><d:gridCol w="100"/></d:tblGrid><d:tr h="50"><d:tc><d:tcPr>{}</d:tcPr></d:tc><d:tc><d:tcPr>{}</d:tcPr></d:tc></d:tr></d:tbl>"#,
+            stroke("lnR"),
+            stroke("lnL")
+        );
+        // The physical inset is valid XML but cannot be projected onto a 32-bit
+        // EMU grid. Reading the dividers does not require a cell's text insets.
+        for xml in [
+            xml.clone(),
+            xml.replace("<d:tc/>", "")
+                .replace("<d:tcPr>", r#"<d:tcPr marL="10000in">"#),
+        ] {
+            let table = Table::from_xml(xml.as_bytes()).unwrap();
+            assert_eq!(
+                table.inner_borders().unwrap(),
+                [
+                    None,
+                    Some(CellBorder::Stroke {
+                        width: 12_700,
+                        dash: PresetDash::Solid,
+                        color: crate::opened::Rgb([0, 255, 0])
+                    })
+                ]
+            );
+        }
+    }
+
     const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
     #[test]
@@ -2185,7 +2642,7 @@ mod tests {
         }
         // A table declaring namespaces below its root: read cell by cell.
         let owner = format!(
-            r#"<a:tbl xmlns:a="{DML}"><a:tr><a:tc><a:txBody xmlns:b="{DML}" xmlns:a="urn:other"><b:p><b:r><b:t>z</b:t></b:r><a:r/><b:r/></b:p></a:txBody></a:tc></a:tr></a:tbl>"#
+            r#"<a:tbl xmlns:a="{DML}"><a:tr><a:tc><b:txBody xmlns:b="{DML}" xmlns:a="urn:other"><b:p><b:r><b:t>z</b:t></b:r><a:r/><b:r/></b:p></b:txBody></a:tc></a:tr></a:tbl>"#
         );
         let (scanned, read) = indexes(&owner);
         assert_eq!(scanned, None);
@@ -2268,8 +2725,8 @@ mod tests {
                 CellTextIndex::from_cells(table).unwrap()
             );
         }
-        // A fragment without its owner's scope.
-        let owner = frame(&format!("<a:tr>{cell}</a:tr>"));
+        // A fragment cut away from its namespace declarations.
+        let owner = format!("<a:tbl><a:tr>{cell}</a:tr></a:tbl>");
         let table = Table::from_graphic_frame(owner.as_bytes()).unwrap();
         assert_eq!(table.scan_cell_text_index().unwrap(), None);
         assert_eq!(
@@ -2284,4 +2741,103 @@ mod tests {
         let table = Table::from_xml(xml).unwrap();
         assert_eq!(table.row_count().unwrap(), 1);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn embedded_table_layout_inherits_multiple_drawing_prefixes() {
+    let xml = br#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphic><q:graphicData><a:tbl><q:tblGrid><q:gridCol w="24"/></q:tblGrid><q:tr h="12"><q:tc/></q:tr></a:tbl></q:graphicData></a:graphic></p:graphicFrame>"#;
+    let table = Table::from_graphic_frame(xml).unwrap();
+    let layout = table.layout().unwrap();
+    assert_eq!(layout.widths, table.grid_columns().unwrap());
+    assert_eq!(
+        (layout.rows, layout.first_row_cells, layout.uniform_height),
+        (1, 1, Some(12))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn layout_retains_signed_coordinates_outside_the_public_integer_projection() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol w="-1"/></a:tblGrid><a:tr h="-1pt"><a:tc/></a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    assert!(table.grid_columns().is_err());
+    assert!(table.rows().unwrap()[0].height().is_err());
+    let layout = table.layout().unwrap();
+    assert_eq!(layout.widths, [-1]);
+    assert_eq!(layout.uniform_height, Some(-12700));
+}
+
+#[cfg(test)]
+#[test]
+fn table_style_comparison_uses_decoded_character_data() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr><a:tableStyleId>&#123;<![CDATA[123]]>&#125;</a:tableStyleId></a:tblPr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    assert!(matches!(table.properties(), Err(Error::Invalid(_))));
+    let style = table.layout().unwrap().properties.unwrap().style_id;
+    assert_eq!(style.as_deref(), Some("{123}"));
+}
+
+#[cfg(test)]
+#[test]
+fn ragged_rows_have_no_uniform_interior_dividers() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tr/><a:tr><a:tc><a:tcPr><a:lnT w="100"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnT></a:tcPr></a:tc></a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    assert_eq!(table.inner_borders().unwrap(), [None, None]);
+}
+
+#[cfg(test)]
+#[test]
+fn cell_base_colors_survive_alpha_and_luminance_transforms() {
+    use crate::opened::{CellFill, Rgb};
+    let xml=br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <a:tr>
+          <a:tc><a:tcPr><a:solidFill><a:srgbClr val="A50021"><a:alpha val="50000"/></a:srgbClr></a:solidFill></a:tcPr></a:tc>
+          <a:tc><a:tcPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="35000"/><a:lumOff val="65000"/></a:schemeClr></a:solidFill></a:tcPr></a:tc>
+        </a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    let rgb = table.cell(0, 0).unwrap().unwrap();
+    let scheme = table.cell(0, 1).unwrap().unwrap();
+    assert_eq!(rgb.fill().unwrap(), Some([165, 0, 33]));
+    assert_eq!(
+        rgb.properties().unwrap().fill,
+        Some(CellFill::Rgb(Rgb([165, 0, 33])))
+    );
+    assert_eq!(scheme.fill().unwrap(), None);
+    assert_eq!(
+        scheme.properties().unwrap().fill,
+        Some(CellFill::Scheme(litchi_drawingml::color::Scheme::Accent1))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn cell_reads_keep_legacy_local_name_projection_separate_from_edit_selection() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor"><a:tr><a:tc><v:txBody/><a:txBody><a:bodyPr/><a:p><a:r><a:t>actual</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><v:srgbClr val="FF0000"/><a:srgbClr val="123456"/></a:solidFill></a:tcPr><v:tcPr marL="123"/></a:tc></a:tr></a:tbl>"#;
+    let cell = Table::from_xml(xml).unwrap().cell(0, 0).unwrap().unwrap();
+    assert_eq!(cell.fill().unwrap(), Some([255, 0, 0]));
+    assert_eq!(cell.properties().unwrap().margins[0], Some(123));
+    assert!(cell.text_body().unwrap().is_none());
+    assert!(cell.display_text_body().unwrap().is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn public_cell_text_and_table_switches_keep_their_lexical_projection() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor"><a:tblPr firstRow=" &#49; "/><a:tr><a:tc><v:txBody><a:p><a:r><a:t>foreign</a:t></a:r></a:p></v:txBody><a:txBody><a:p><a:r><a:t>shown</a:t></a:r></a:p></a:txBody><a:extLst><a:ext uri="ext"><a:t>hidden</a:t></a:ext></a:extLst></a:tc></a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    // Public properties keep their existing switch grammar. The edit
+    // layout can still recognize the padded value and preserve its bytes.
+    assert!(table.properties().is_err());
+    assert!(table.display_layout().is_err());
+    assert_eq!(table.layout().unwrap().switches[0], Some(true));
+    let unpadded = std::str::from_utf8(xml)
+        .unwrap()
+        .replace(" &#49; ", "&#49;");
+    let valid = Table::from_xml(unpadded.as_bytes()).unwrap();
+    assert!(valid.properties().unwrap().unwrap().first_row);
+    assert_eq!(
+        table.cell(0, 0).unwrap().unwrap().text().unwrap(),
+        "foreign shownhidden"
+    );
 }

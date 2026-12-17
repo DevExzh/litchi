@@ -620,7 +620,12 @@ fn released_ids(
     let edges = super::topology_admission::parse_edges(package, slide, relationships, false)?;
     let ids: HashSet<&str> = edges.iter().map(|edge| edge.0.as_str()).collect();
     let named_before = named_identifiers(before, &ids)?;
-    let named_after = named_identifiers(after, &ids)?;
+    let mut named_after = named_identifiers(after, &ids)?;
+    // A remaining picture can spell its link with character references.
+    // Protect an otherwise released ID without selecting any new edges.
+    if !named_before.is_empty() && memchr::memchr(b'&', after).is_some() {
+        retain_referenced_ids(after, &named_before, &mut named_after)?;
+    }
     let mut released: Vec<String> = named_before
         .difference(&named_after)
         .map(|id| (*id).to_owned())
@@ -745,6 +750,37 @@ fn effective_part_bytes(package: &Package, part: &PackURI) -> Result<Option<Vec<
             .part(part)
             .and_then(|view| view.data().map(|data| data.as_bytes().to_vec())),
     )
+}
+
+fn retain_referenced_ids<'a>(
+    xml: &[u8],
+    candidates: &HashSet<&'a str>,
+    retained: &mut HashSet<&'a str>,
+) -> Result<()> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event()? {
+            Event::Start(element) | Event::Empty(element) => {
+                for attr in element.unchecked_attributes() {
+                    let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+                    if attr.key.as_namespace_binding().is_none()
+                        && attr.value.contains(&b'&')
+                        && let Ok(value) = attr.decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            element.decoder(),
+                        )
+                        && let Some(id) = candidates.get(value.as_ref())
+                    {
+                        retained.insert(*id);
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
 }
 
 /// The identifiers in `ids` that an attribute of `xml` holds.

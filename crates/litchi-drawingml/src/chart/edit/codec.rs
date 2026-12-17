@@ -1492,13 +1492,17 @@ fn replace_attribute_if_changed(
         return insert_at(
             xml,
             insertion,
-            format!(r#" {name}="{}""#, escape_xml(value)).as_bytes(),
+            format!(r#" {name}="{}""#, crate::lexical::escape_attribute(value)).as_bytes(),
         );
     };
     if decode_attribute(&attribute.value) == value.as_bytes() {
         return Ok(xml.to_vec());
     }
-    replace_range(xml, attribute.value_range, escape_xml(value).as_bytes())
+    replace_range(
+        xml,
+        attribute.value_range,
+        crate::lexical::escape_attribute(value).as_bytes(),
+    )
 }
 
 fn replace_text(xml: &[u8], document: &Document, node: usize, value: &str) -> Result<Vec<u8>> {

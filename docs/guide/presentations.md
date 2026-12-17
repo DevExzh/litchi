@@ -82,11 +82,55 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+On a PowerPoint 97 or later binary slide with a timing record,
+`advanceTime` sets the automatic delay in milliseconds and `advanceClick`
+controls manual advance. You can set both in one edit. Text shapes and
+paragraphs accept `bold`, `italic`, `underline`, `color` and whole-point
+`size`. Top-level drawing frames with a native anchor accept `x`, `y`,
+`width` and `height`.
+
 PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
 ## PPTX specifics
+
+Set `rotation` in clockwise degrees and `flipH` or `flipV` with a boolean.
+A picture's `crop` takes percentages in left, top, right, bottom order.
+A single value crops all four sides. Two values give the vertical and
+horizontal crop. Opposing edges must leave some of the image visible.
+
+On a shape, use `spaceBefore=6pt` for paragraph spacing and
+`lineSpacing=1.25x` for a multiple of the line height. A negative
+`indent` sets a hanging indent. Shape character settings apply to the
+shape's text. Use a run path for script-specific fonts such as
+`font.latin` and `font.ea`. Use `font` for a single paragraph's typeface.
+
+Set text, click actions and extended formatting in separate requests on
+existing objects. Replacing a paragraph rebuilds its runs, and replacing
+a click action can discard custom content nested inside the action.
+Set a picture's `name` when adding it.
+
+For a text frame, `margin` takes
+one length or four comma-separated lengths in left, top, right, bottom order.
+`autoFit=normal` can be combined with `fontScale=80%`.
+
+Edit theme colors and typefaces on `/theme` or use root properties such as
+`theme.color.accent1` and `theme.font.major.latin`. Set a table's `style`
+to a built-in name such as `medium2` or `medium2-accent1`.
+
+On a table, `colWidths=1in,2in` sets one width per grid column and
+`rowHeight=0.6in` gives every row the same height. Changing a dimension
+updates the frame extent. Reapplying the exact reported value leaves the
+file unchanged, even if the frame and grid already differ. A row can
+expand to fit its cell contents. Use `alt` for the table's alternative
+text. A table cell accepts
+`textDirection=vertical270` and `baseline=30%` for its text. A cell border
+such as `border.left=2pt dash FF0000` specifies width, dash and RGB color.
+`border.all` sets the four outside edges of the cell. On a table,
+`border.horizontal` and `border.vertical` edit both sides of its interior
+dividers. The diagonal cell borders are read-only. The value `none` suppresses a border,
+and a null assignment restores its inherited style.
 
 A PPTX slide's effects are listed in build order at `/slide[N]/animation[K]`.
 A shape's effects are also available at `/slide[N]/shape[M]/animation[K]`.

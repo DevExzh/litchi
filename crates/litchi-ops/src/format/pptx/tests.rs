@@ -516,6 +516,46 @@ fn node_text(node: &crate::node::Node<'_>) -> Option<String> {
 }
 
 #[test]
+fn shape_formatting_compares_against_the_body_its_plan_parsed() {
+    let handle = open_bytes(std::fs::read(fixture("sample.pptx")).unwrap());
+    let target = "/slide[1]/shape[1]".into_target().unwrap();
+    let limits = crate::transaction::SemanticLimits::default();
+    let props =
+        crate::Props::from_props(crate::props! { crate::Key::wire("color") => "456789" }).unwrap();
+    super::node::body_reads::take();
+    let plan = handle
+        .shape_plan(&target, &props, &limits)
+        .unwrap()
+        .expect("direct shape plan");
+    drop(plan);
+    assert_eq!(
+        super::node::body_reads::take(),
+        0,
+        "the reported value is compared against the body the plan parsed"
+    );
+}
+
+#[test]
+fn cell_fill_is_compared_without_reading_the_cell_text() {
+    let handle = open_bytes(std::fs::read(fixture("shapes.pptx")).unwrap());
+    let target = "/slide[1]/table[1]/tr[1]/tc[1]".into_target().unwrap();
+    let limits = crate::transaction::SemanticLimits::default();
+    let props =
+        crate::Props::from_props(crate::props! { crate::Key::wire("fill") => "A0A0A0" }).unwrap();
+    super::node::body_reads::take();
+    let plan = handle
+        .shape_plan(&target, &props, &limits)
+        .unwrap()
+        .expect("cell plan");
+    drop(plan);
+    assert_eq!(
+        super::node::body_reads::take(),
+        0,
+        "a fill is compared against the cell's properties alone"
+    );
+}
+
+#[test]
 fn source_promotion_reuses_admitted_catalog_and_preserves_exact_noop() {
     let bytes = std::fs::read(fixture("sample.pptx")).unwrap();
     let handle = open_bytes(bytes.clone());

@@ -67,6 +67,9 @@ pub(crate) struct Plan {
 enum ChangeReport {
     /// The change, judged against the target read while planning.
     Known(bool),
+    /// A reported value. Keep its scope until the overlap check, then
+    /// count the assignment without submitting a native rewrite.
+    Reapplied(Scope),
     /// The leaf reports the change when the run publishes the plan.
     AtCommit,
 }
@@ -76,13 +79,13 @@ impl ChangeReport {
     const fn at_staging(self) -> bool {
         match self {
             Self::Known(changed) => changed,
-            Self::AtCommit => false,
+            Self::AtCommit | Self::Reapplied(_) => false,
         }
     }
 
     const fn is_at_commit(self) -> bool {
         match self {
-            Self::Known(_) => false,
+            Self::Known(_) | Self::Reapplied(_) => false,
             Self::AtCommit => true,
         }
     }
@@ -195,6 +198,9 @@ impl Plan {
     }
 
     fn scope(&self) -> Scope {
+        if let ChangeReport::Reapplied(scope) = self.change {
+            return scope;
+        }
         self.format
             .as_ref()
             .map_or(Scope::Shape, |format| format.scope)
@@ -224,6 +230,7 @@ enum BatchKind {
 
 #[derive(Clone)]
 struct CachedScene {
+    preset_colors: std::sync::OnceLock<bool>,
     // Notes have their own scene. Planning them must not read unrelated
     // slide shapes (which can legitimately lie outside the edit profile).
     scene: Option<Scene>,
@@ -237,6 +244,16 @@ struct CachedScene {
     /// The notes page's body placeholder: its notes-scene position and
     /// body; `Some(None)` when the slide has none.
     notes: Option<NotesBody>,
+}
+
+impl CachedScene {
+    fn has_preset_color(&self) -> bool {
+        *self.preset_colors.get_or_init(|| {
+            self.scene.as_ref().is_some_and(|scene| {
+                super::paint::has_preset(litchi_pptx::shape::owned::raw::xml(scene))
+            })
+        })
+    }
 }
 
 /// A notes page's body placeholder: its notes-scene position and the
@@ -322,7 +339,7 @@ impl Pptx {
     ) -> Result<Option<Plan>> {
         self.check_source_for_write()?;
         let mut scene = None;
-        let result = shape_plan(self, target, props, limits, &mut scene);
+        let result = shape_plan(self, target, props, limits, &mut scene, &|_| false);
         self.check_source_for_write().and(result)
     }
 }
@@ -368,7 +385,15 @@ impl Run {
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
         self.base.check_source_for_write()?;
-        let result = shape_plan(&self.base, target, props, limits, &mut self.scene);
+        let (seen, allow_repeated) = (&self.seen, self.allow_repeated);
+        let result = shape_plan(
+            &self.base,
+            target,
+            props,
+            limits,
+            &mut self.scene,
+            &|plan| overlaps(seen, allow_repeated, plan),
+        );
         self.base.check_source_for_write().and(result)
     }
 
@@ -396,13 +421,7 @@ impl Run {
     /// aggregate setters instead of reparsing the same slide per command.
     /// Whether `plan` touches text an earlier plan of the run touches.
     fn overlaps(&self, plan: &Plan) -> bool {
-        if self.allow_repeated && plan.text.is_some() && plan.format.is_none() && !plan.notes {
-            return false;
-        }
-        let scope = plan.scope();
-        self.seen
-            .get(&plan.key())
-            .is_some_and(|touched| touched.overlaps(scope))
+        overlaps(&self.seen, self.allow_repeated, plan)
     }
 
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
@@ -433,7 +452,9 @@ impl Run {
         let charge = plan.charge();
         let key = plan.key();
         let scope = plan.scope();
-        self.seen.entry(key).or_default().insert(scope)?;
+        if !matches!(plan.change, ChangeReport::Reapplied(_)) {
+            self.seen.entry(key).or_default().insert(scope)?;
+        }
         self.staged_bytes = self.staged_bytes.saturating_add(charge);
         self.target_count = self.target_count.saturating_add(1);
         self.items.push(Item { plan, index });
@@ -454,15 +475,33 @@ impl Run {
             base,
             source,
             mut edit,
-            items,
+            mut items,
             allow_repeated,
             max_snapshot_bytes,
+            scene,
+            seen,
             ..
         } = self;
-        let logical_noop = allow_repeated && logical_noop(&items);
+        // Planning is over: release the detached scene and the scope index
+        // before staging reads and rewrites the slide.
+        drop(scene);
+        drop(seen);
         let authored_operations = items.len();
+        items.retain(|item| !matches!(item.plan.change, ChangeReport::Reapplied(_)));
+        let logical_noop = allow_repeated && logical_noop(&items);
         base.check_source_for_write()?;
         let result = (|| {
+            if items.is_empty() {
+                // No native writes remain. Opening the source as an editable
+                // snapshot could reject unrelated producer content.
+                let commit = super::canonical_noop(&base, authored_operations, max_snapshot_bytes)?;
+                bound(
+                    LimitKind::SnapshotBytes,
+                    commit.snapshot_bytes(),
+                    max_snapshot_bytes,
+                )?;
+                return Ok((base.clone(), commit, Vec::new()));
+            }
             let mut changes = Vec::new();
             let operations = stage_all(&mut edit, &items, &mut changes)?;
             let (mut after, mut commit) = commit_native(&base, source, edit, operations)?;
@@ -514,13 +553,21 @@ impl Run {
     }
 }
 
-fn proof_is_noop(proof: &Proof) -> bool {
-    match proof {
-        Proof::Source(patch) => patch.is_noop(),
-        Proof::Eager(patch) => patch.is_noop(),
-        Proof::Metadata(patch) => patch.is_noop(),
-        Proof::Combined(proofs) => proofs.iter().all(proof_is_noop),
+fn overlaps(
+    seen: &HashMap<(usize, usize, bool), Touched>,
+    allow_repeated: bool,
+    plan: &Plan,
+) -> bool {
+    if allow_repeated && plan.text.is_some() && plan.format.is_none() && !plan.notes {
+        return false;
     }
+    let scope = plan.scope();
+    seen.get(&plan.key())
+        .is_some_and(|touched| touched.overlaps(scope))
+}
+
+fn proof_is_noop(proof: &Proof) -> bool {
+    proof.is_noop()
 }
 
 /// Compare each text plan's final assignment with the immutable base. Geometry
@@ -564,22 +611,307 @@ fn logical_noop(items: &[Item]) -> bool {
             .all(|(key, value)| originals.get(&key) == Some(&value))
 }
 
+/// A no-op still has to overlap an earlier edit to the same target.
+/// Once that edit publishes, admission compares against its new value.
+fn unchanged_plan(
+    node: &super::super::Node<'_>,
+    staged_bytes: usize,
+    limits: &SemanticLimits,
+) -> Result<Option<Plan>> {
+    use super::super::node::Item;
+    let (owner, scope) = match node.item() {
+        Item::Tree(tree) => (tree, Scope::Shape),
+        Item::Cell(cell) => (
+            &cell.table,
+            Scope::Cell(cell.row as usize, cell.column as usize),
+        ),
+        Item::Paragraph(text) | Item::Run(text) => {
+            let p = text.paragraph as usize;
+            let r = text.run as usize;
+            let scope = match (text.cell.get(), matches!(node.item(), Item::Run(_))) {
+                (None, false) => Scope::Paragraph(p),
+                (None, true) => Scope::Run(p, r),
+                (Some((row, col)), false) => Scope::CellParagraph(row as usize, col as usize, p),
+                (Some((row, col)), true) => Scope::CellRun(row as usize, col as usize, p, r),
+            };
+            (&text.shape, scope)
+        },
+        _ => return Ok(None),
+    };
+    let Some(slide) = owner.container.slide() else {
+        return Ok(None);
+    };
+    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    bound(
+        LimitKind::StagedBytes,
+        staged_bytes,
+        limits.max_staged_bytes(),
+    )?;
+    Ok(Some(Plan {
+        target: Target {
+            slot: true,
+            slide: slide as usize,
+            position: owner.handle.position().get(),
+            bounds: None,
+        },
+        text: None,
+        format: None,
+        change: ChangeReport::Reapplied(scope),
+        staged_bytes,
+        original_text: None,
+        notes: false,
+    }))
+}
+
 /// The path and payload admission shared by the one-shot and run planners.
+/// `pending` reports whether a plan overlaps an unpublished edit of the
+/// run; such a plan is planned again after a barrier publishes that edit.
 fn shape_plan(
     file: &Pptx,
     target: &TargetArg<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    pending: &dyn Fn(&Plan) -> bool,
 ) -> Result<Option<Plan>> {
     let Some(path) = target.path() else {
         return Ok(None);
     };
-    let Some((slide, kind, ordinal, text)) = direct_path(path.path()) else {
+    let direct = direct_path(path.path());
+    if direct.is_none() && story_path(path.path()).is_none() {
+        return Ok(None);
+    }
+    let Some(kind) = super::request::target_kind(target) else {
+        return Ok(None);
+    };
+    // Nonvisual properties use the native frame editor, including when mixed with text.
+    if props.iter().any(|(key, _)| {
+        ["name", "alt"]
+            .iter()
+            .any(|s| key.as_str().eq_ignore_ascii_case(s))
+    }) {
+        return Ok(None);
+    }
+    let request = super::Request::admit(kind, props, limits)?;
+    let mut parsed = None;
+    if !super::reapply::candidate(target, props) {
+        return ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+    }
+    // A possible no-op must be resolved against the published owner. When
+    // the ordinary plan overlaps a pending edit, the barrier publishes that
+    // edit first and the replanned assignment is compared then.
+    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+    if let Ok(Some(plan)) = &ordinary
+        && pending(plan)
+    {
+        return ordinary;
+    }
+    {
+        // Reuse the same direct-shape cache that native admission uses.
+        let node = if let Some((slide, kind, ordinal, None)) = direct {
+            if scene_cache
+                .as_ref()
+                .is_none_or(|(index, cached)| *index != slide || cached.scene.is_none())
+            {
+                let Some(scene) = coalescible_scene(file, slide)? else {
+                    return Ok(None);
+                };
+                *scene_cache = Some((slide, scene));
+            }
+            let Some((_, scene)) = scene_cache.as_ref() else {
+                return Ok(None);
+            };
+            let Some(handle) = direct_handle(scene, kind, ordinal)? else {
+                return Ok(None);
+            };
+            let element = match kind {
+                DirectKind::Shape => Kind::Shape,
+                DirectKind::Placeholder => Kind::Placeholder,
+            };
+            let tree =
+                super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32);
+            // The ordinary plan parsed this shape's text body: the published
+            // value is compared against it rather than a second parse.
+            let tree = match parsed {
+                Some(body) => tree.with_body(body),
+                None => tree,
+            };
+            Some(super::super::Node::new(
+                file,
+                super::super::node::Item::Tree(tree),
+            ))
+        } else if let (Some((slide, kind, ordinal, Some(step))), Some(body)) = (direct, parsed) {
+            // The ordinary plan parsed this shape's text body: address the
+            // paragraph or run in it rather than parse the body again.
+            let Some((_, scene)) = scene_cache.as_ref() else {
+                return Ok(None);
+            };
+            let Some(handle) = direct_handle(scene, kind, ordinal)? else {
+                return Ok(None);
+            };
+            let element = match kind {
+                DirectKind::Shape => Kind::Shape,
+                DirectKind::Placeholder => Kind::Placeholder,
+            };
+            let shape =
+                super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32)
+                    .with_body(Arc::clone(&body));
+            text_node(file, shape, body, step)
+        } else if let Some(cell) = cached_cell(file, path, scene_cache) {
+            // The ordinary plan indexed this table's cells: address the
+            // cell in the cached scene rather than navigate to it again.
+            Some(cell)
+        } else {
+            // A text or story step reads the slide scene the ordinary plan
+            // cached.
+            let target = direct
+                .map(|(slide, ..)| slide)
+                .or_else(|| story_path(path.path()).map(|story| story.slide));
+            let nav = match (target, scene_cache.as_ref()) {
+                (Some(target), Some((slide, cached))) if *slide == target => {
+                    match (cached.scene.as_ref(), u32::try_from(*slide)) {
+                        (Some(scene), Ok(position)) => {
+                            super::super::Nav::with_slide_scene(file, position, scene)
+                        },
+                        _ => super::super::Nav::new(file),
+                    }
+                },
+                _ => super::super::Nav::new(file),
+            };
+            crate::path::resolve::get(&nav, path).ok()
+        };
+        if let Some(node) = node {
+            let matches = props
+                .iter()
+                .filter(|(key, value)| super::reapply::matches_report(&node, key.as_str(), value))
+                .count();
+            if matches > 0 {
+                // A mixed request needs the ordinary writer to retain just
+                // the changed fields against the newly published target.
+                if matches != props.len() {
+                    return Ok(None);
+                }
+                return unchanged_plan(&node, request.bytes(), limits);
+            }
+        }
+    }
+    ordinary
+}
+
+/// The paragraph or run node `step` addresses in `body`, the text body of
+/// `shape`; `None` when it has no such paragraph or run.
+fn text_node<'f>(
+    file: &'f Pptx,
+    shape: super::super::node::TreeItem,
+    body: Arc<litchi_drawingml::text::body::Body>,
+    step: TextStep,
+) -> Option<super::super::Node<'f>> {
+    use super::super::node::{CellRef, Item, TextItem};
+    let to_u32 = |value: usize| u32::try_from(value).ok();
+    let item = match step {
+        TextStep::Paragraph(paragraph) => {
+            body.paragraphs.get(paragraph)?;
+            let paragraph = to_u32(paragraph)?;
+            Item::Paragraph(TextItem {
+                shape,
+                body,
+                paragraph,
+                run: 0,
+                ordinal: paragraph,
+                cell: CellRef::NONE,
+            })
+        },
+        TextStep::Run(paragraph, ordinal) => {
+            let (run, _) = body
+                .paragraphs
+                .get(paragraph)?
+                .runs
+                .iter()
+                .enumerate()
+                .filter(|(_, run)| super::super::text::listed_run(run) == Some(Kind::Run))
+                .nth(ordinal)?;
+            let (paragraph, run, ordinal) = (to_u32(paragraph)?, to_u32(run)?, to_u32(ordinal)?);
+            Item::Run(TextItem {
+                shape,
+                body,
+                paragraph,
+                run,
+                ordinal,
+                cell: CellRef::NONE,
+            })
+        },
+    };
+    Some(super::super::Node::new(file, item))
+}
+
+/// The cell a whole-cell story path names, built from the scene and the
+/// cell index the ordinary plan cached; `None` when either is missing.
+fn cached_cell<'f>(
+    file: &'f Pptx,
+    path: &crate::path::PathArg<'_>,
+    scene_cache: &Option<(usize, CachedScene)>,
+) -> Option<super::super::Node<'f>> {
+    use super::super::node::{Item, TableItem, TreeItem};
+    let story = story_path(path.path())?;
+    let (table, row, column) = story.cell?;
+    if story.paragraph.is_some() {
+        return None;
+    }
+    let (slide, cached) = scene_cache.as_ref()?;
+    if *slide != story.slide {
+        return None;
+    }
+    let frame = *cached.tables.get(table)?;
+    if !cached.cells.get(&frame)?.index.has_cell(row, column) {
+        return None;
+    }
+    let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
+    let table = TreeItem::new(
+        u32::try_from(*slide).ok()?,
+        Kind::Table,
+        handle,
+        u32::try_from(table).ok()?,
+    );
+    Some(super::super::Node::new(
+        file,
+        Item::Cell(TableItem {
+            table,
+            row: u32::try_from(row).ok()?,
+            column: u32::try_from(column).ok()?,
+        }),
+    ))
+}
+
+/// The native plan of an assignment that is not a reported value.
+/// `parsed` receives the text body a direct shape, paragraph or run plan
+/// parsed.
+fn ordinary_plan(
+    file: &Pptx,
+    path: &crate::path::PathArg<'_>,
+    direct: Option<(usize, DirectKind, usize, Option<TextStep>)>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
+) -> Result<Option<Plan>> {
+    if super::paint::has_rich_color(props) {
+        return Ok(None);
+    }
+    let Some((slide, kind, ordinal, text)) = direct else {
         return story_plan(file, path, props, limits, scene_cache);
     };
     if let Some(text) = text {
-        return text_plan(file, slide, kind, ordinal, text, props, limits, scene_cache);
+        return text_plan(
+            file,
+            slide,
+            kind,
+            ordinal,
+            text,
+            props,
+            limits,
+            scene_cache,
+            parsed,
+        );
     }
     let values = admit_shape_props(props, limits)?;
     if values.click {
@@ -598,6 +930,7 @@ fn shape_plan(
             values.format,
             limits,
             scene_cache,
+            parsed,
         );
     }
     if values.text.is_none() && !values.has_geometry() {
@@ -637,7 +970,7 @@ fn shape_plan(
     {
         return Ok(None);
     }
-    if values.has_geometry() && kind == DirectKind::Placeholder {
+    if values.has_geometry() && !matches!(handle.view(), litchi_pptx::shape::Shape::Auto(_)) {
         return Err(error(
             Code::UnsupportedCapability,
             "shape geometry requires a direct p:sp shape",
@@ -741,6 +1074,7 @@ fn text_plan(
     props: &Props<'_>,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
 ) -> Result<Option<Plan>> {
     let table = match step {
         TextStep::Paragraph(_) => {
@@ -779,6 +1113,7 @@ fn text_plan(
         values,
         limits,
         scene_cache,
+        parsed,
     )
 }
 
@@ -793,9 +1128,14 @@ fn format_plan(
     values: TextValues,
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
+    parsed: &mut Option<Arc<litchi_drawingml::text::body::Body>>,
 ) -> Result<Option<Plan>> {
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    let staged_bytes = values.charge();
+    let staged_bytes = values.charge().saturating_add(if scope == Scope::Shape {
+        super::shape_charge(false)
+    } else {
+        0
+    });
     bound(
         LimitKind::StagedBytes,
         staged_bytes,
@@ -816,12 +1156,16 @@ fn format_plan(
             "PPTX shape scene cache was lost during admission",
         ));
     };
+    if values.assigns_rgb() && cached.has_preset_color() {
+        return Ok(None);
+    }
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
     let Ok(Some(body)) = handle.view().text_body() else {
         return Ok(None);
     };
+    let body = &*parsed.insert(Arc::new(body));
     let shape = handle.position();
     let (target, scope, changed, original_text) = match scope {
         Scope::Shape => (
@@ -1022,6 +1366,7 @@ fn story_plan(
     }) {
         let cached = if notes {
             CachedScene {
+                preset_colors: Default::default(),
                 scene: None,
                 shapes: Box::default(),
                 placeholders: Box::default(),
@@ -1043,6 +1388,9 @@ fn story_plan(
             "PPTX shape scene cache was lost during admission",
         ));
     };
+    if !notes && values.assigns_rgb() && cached.has_preset_color() {
+        return Ok(None);
+    }
     let (shape, target, scope, original_text) = match story.cell {
         None => {
             let notes_was_cached = cached.notes.is_some();
@@ -1316,6 +1664,7 @@ fn coalescible_scene(file: &Pptx, slide: usize) -> Result<Option<CachedScene>> {
         }
     }
     Ok(Some(CachedScene {
+        preset_colors: Default::default(),
         scene: Some(scene),
         shapes: shapes.into_boxed_slice(),
         placeholders: placeholders.into_boxed_slice(),
