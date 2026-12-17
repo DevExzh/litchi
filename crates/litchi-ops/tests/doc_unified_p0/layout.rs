@@ -1126,7 +1126,7 @@ fn invalid_inherited_font_index_is_not_silently_assigned_to_the_blank_font() {
 }
 
 #[test]
-fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties() {
+fn dump_carries_inherited_formatting_including_strike() {
     let mut writer = Builder::new();
     let parent = writer
         .add_style(
@@ -1159,7 +1159,8 @@ fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties(
     let source = built(writer);
     let dump = source.dump().unwrap();
     assert!(
-        dump.warnings()
+        !dump
+            .warnings()
             .iter()
             .any(|error| error.property_wire() == Some("strike"))
     );
@@ -1172,7 +1173,7 @@ fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties(
         ("/body/p[1]", &["align", "spaceAfter", "keepLines"][..]),
         (
             "/body/p[1]/r[1]",
-            &["bold", "italic", "size", "underline", "color"][..],
+            &["bold", "italic", "size", "underline", "color", "strike"][..],
         ),
     ] {
         for key in keys {

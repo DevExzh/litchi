@@ -627,19 +627,19 @@
         "strike": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "smallcaps": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "superscript": {
@@ -682,13 +682,13 @@
             "lightGray"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
@@ -700,7 +700,31 @@
         "dstrike": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "emboss": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "imprint": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

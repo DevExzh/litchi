@@ -444,7 +444,7 @@ pub const ELEMENT_COUNT: PropKey<i64> = PropKey::new("elementCount");
 /// `embedded` (bool, read only): frame in odi.
 pub const EMBEDDED: PropKey<bool> = PropKey::new("embedded");
 
-/// `emboss` (bool): paragraph, run in docx.
+/// `emboss` (bool): paragraph, run in doc, docx.
 pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
 /// `empty` (bool, read only): cell in ods, xls, xlsb, xlsx.
@@ -633,7 +633,7 @@ pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 /// `id` (int | string): bookmark, comment, endnote, footnote, revision, section, style in doc, docx, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
-/// `imprint` (bool): paragraph, run in docx.
+/// `imprint` (bool): paragraph, run in doc, docx.
 pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
 /// `inCellDropdown` (bool): dataValidation in ods, xls, xlsb, xlsx.
@@ -1245,7 +1245,7 @@ pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
 /// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
-/// `shadow` (bool | string): paragraph, picture, run, shape in docx, ods, xls, xlsb, xlsx.
+/// `shadow` (bool | string): paragraph, picture, run, shape in doc, docx, ods, xls, xlsb, xlsx.
 pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
 /// `shapeCount` (int, read only): page in odg.
@@ -6505,7 +6505,7 @@ pub mod run {
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `font` (string), scoped to the `run` element.
@@ -6521,7 +6521,7 @@ pub mod run {
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
     /// `italic` (bool), scoped to the `run` element.
@@ -6545,7 +6545,7 @@ pub mod run {
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
     /// `outline` (bool), scoped to the `run` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
 
     /// `position` (length), scoped to the `run` element.
@@ -6557,7 +6557,7 @@ pub mod run {
     pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
     /// `shadow` (bool), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `size` (font-size), scoped to the `run` element.
