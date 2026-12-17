@@ -1487,7 +1487,9 @@ impl<'a> Scanner<'a> {
         // records are reserved at once, which spares the copies of a
         // doubling record array that leave the allocator holding every
         // smaller array, while a sparse tree reserves nothing. The start
-        // tags spelled like this shape's estimate the rest; when other
+        // tags spelled like this shape's, counted in a window no longer
+        // than the markup read so far and scaled to the rest, estimate it,
+        // so the count costs less than the parse behind it; when other
         // kinds of shape make up most of the tree, the density of the
         // shapes so far estimates it instead. A shape takes well over
         // `MIN_SHAPE_BYTES` of markup, which bounds either estimate.
@@ -1496,7 +1498,10 @@ impl<'a> Scanner<'a> {
         let reserved = if self.records.len() == DENSE_SHAPES {
             let rest = self.xml.get(start..).unwrap_or_default();
             let observed = rest.len().saturating_mul(DENSE_SHAPES) / start.max(1);
-            let spelled = spelled_start_tags(rest, element.name().as_ref());
+            let window = &rest[..rest.len().min(start.max(1))];
+            let spelled = spelled_start_tags(window, element.name().as_ref())
+                .saturating_mul(rest.len())
+                / window.len().max(1);
             let estimate = if spelled.saturating_mul(2) >= observed {
                 spelled
             } else {
