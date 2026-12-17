@@ -2,7 +2,10 @@
 //! Inspect only model and root envelopes, before resolving any segments.
 //! Focused reads, editing and Numbers do not use this policy.
 
-use litchi_iwa_common::{Error, Result, wire::RawWireFields};
+use litchi_iwa_common::{
+    Error, Result, WireLimits, decode_varint_from_bytes,
+    wire::{RawWireFields, RawWireLimits, visit_wire_fields},
+};
 use std::collections::HashMap;
 
 use super::{Message, SidecarKind, table_data_list};
@@ -17,27 +20,126 @@ fn allocation(amount: usize) -> Error {
 }
 
 // The full decoder remains authoritative for malformed or missing edges.
-fn scalar(bytes: &[u8], field: u32) -> Result<Option<u64>> {
-    let mut fields = RawWireFields::new(bytes, Default::default());
-    while let Some(f) = fields.next()? {
-        if f.number() == field && f.wire_type() == 0 {
-            return litchi_iwa_common::decode_varint_from_bytes(f.payload())
-                .map(|(n, _)| Some(n))
-                .map_err(|_| Error::InvalidFormat("invalid table reference".into()));
+fn identifier(bytes: &[u8]) -> Result<Option<u64>> {
+    if let Some(payload) = bytes.strip_prefix(&[8]) {
+        return varint(payload).map(Some);
+    }
+    let mut fields = RawWireFields::new(bytes, RawWireLimits::default());
+    while let Some(field) = fields.next()? {
+        if field.number() == 1 && field.wire_type() == 0 {
+            return varint(field.payload()).map(Some);
         }
     }
     Ok(None)
 }
 
-fn segments(bytes: &[u8], mut visit: impl FnMut(u64) -> Result<()>) -> Result<()> {
-    let mut fields = RawWireFields::new(bytes, Default::default());
+fn varint(bytes: &[u8]) -> Result<u64> {
+    decode_varint_from_bytes(bytes)
+        .map(|(value, _)| value)
+        .map_err(|_| Error::InvalidFormat("invalid table reference".into()))
+}
+
+const ROLES: [SidecarKind; 5] = [
+    SidecarKind::Strings,
+    SidecarKind::Formulas,
+    SidecarKind::FormulaErrors,
+    SidecarKind::RichTextPayloads,
+    SidecarKind::Comments,
+];
+
+fn list_ids(model: &[u8]) -> Result<[Option<u64>; 5]> {
+    let mut ids = [None; 5];
+    // Only the singular base data store matters. Models can carry
+    // extension groups and large unrelated fields after it.
+    let mut fields = RawWireFields::new(model, RawWireLimits::default());
     while let Some(field) = fields.next()? {
-        if field.number() == 4
-            && field.wire_type() == 2
-            && let Some(id) = scalar(field.payload(), 1)?
-        {
-            visit(id)?;
+        if field.number() != 4 || field.wire_type() != 2 {
+            continue;
         }
+        let store = field.payload();
+        visit_wire_fields(store, WireLimits::DEFAULT, |edge| {
+            let i = match edge.number() {
+                4 => 0,
+                6 => 1,
+                12 => 2,
+                17 => 3,
+                19 => 4,
+                _ => return Ok(()),
+            };
+            if edge.wire_type() == 2 {
+                if ids[i].is_some() {
+                    return Err(Error::InvalidFormat(
+                        "duplicate table list reference".into(),
+                    ));
+                }
+                ids[i] = identifier(edge.payload(store)?)?;
+            }
+            Ok(())
+        })?;
+        break;
+    }
+    Ok(ids)
+}
+
+// Only the type and segment references participate in admission. Protobuf
+// permits arbitrary ordering, so skip inline values by their encoded lengths
+// even when the producer placed a segment after them.
+fn segments(mut bytes: &[u8], mut visit: impl FnMut(u64)) -> Result<()> {
+    use litchi_iwa_common::LimitKind;
+    if bytes.len() > WireLimits::MAX_INPUT_BYTES {
+        return Err(Error::LimitExceeded {
+            kind: LimitKind::InputBytes,
+            observed: bytes.len(),
+            limit: WireLimits::MAX_INPUT_BYTES,
+        });
+    }
+    let mut remaining = WireLimits::MAX_FIELDS;
+    // No offsets are stored for repeated messages. Jump over field 3
+    // by length alone. Never construct field views for its entries.
+    while let Some((&tag, rest)) = bytes.split_first() {
+        if remaining == 0 {
+            return Err(Error::LimitExceeded {
+                kind: LimitKind::Fields,
+                observed: WireLimits::MAX_FIELDS + 1,
+                limit: WireLimits::MAX_FIELDS,
+            });
+        }
+        match tag {
+            0x08 | 0x10 => {
+                let (_, width) = decode_varint_from_bytes(rest)
+                    .map_err(|_| Error::InvalidFormat("invalid table list scalar".into()))?;
+                bytes = &rest[width..];
+            },
+            0x1a | 0x22 => {
+                let (size, width) = decode_varint_from_bytes(rest)
+                    .map_err(|_| Error::InvalidFormat("invalid table list length".into()))?;
+                let (payload, tail) = usize::try_from(size)
+                    .ok()
+                    .and_then(|n| rest[width..].split_at_checked(n))
+                    .ok_or_else(|| Error::InvalidFormat("truncated table list field".into()))?;
+                if tag == 0x22
+                    && let Some(id) = identifier(payload)?
+                {
+                    visit(id);
+                }
+                bytes = tail;
+            },
+            // Unknown fields and extended encodings use the general scanner.
+            _ => {
+                let limits = RawWireLimits::default().with_fields(remaining)?;
+                let mut fields = RawWireFields::new(bytes, limits);
+                while let Some(field) = fields.next()? {
+                    if field.number() == 4
+                        && field.wire_type() == 2
+                        && let Some(id) = identifier(field.payload())?
+                    {
+                        visit(id);
+                    }
+                }
+                return Ok(());
+            },
+        }
+        remaining -= 1;
     }
     Ok(())
 }
@@ -57,6 +159,11 @@ where
     let mut owners = HashMap::<u64, usize>::new();
     let mut eligible = Vec::new();
     let mut wide = Vec::new();
+    let models = models.into_iter();
+    let size = models.size_hint().0;
+    eligible
+        .try_reserve_exact(size)
+        .map_err(|_| map_error(allocation(size)))?;
     for model in models {
         let owner = eligible.len();
         eligible
@@ -64,87 +171,74 @@ where
             .map_err(|_| map_error(allocation(1)))?;
         eligible.push(true);
         let mut count = 0;
-        let mut fields = RawWireFields::new(model, Default::default());
-        while let Some(field) = fields.next().map_err(&map_error)? {
-            if field.number() != 4 || field.wire_type() != 2 {
+        for (kind, id) in ROLES.into_iter().zip(list_ids(model).map_err(&map_error)?) {
+            let Some(id) = id else { continue };
+            if let Some(first) = roots.get(&(id, kind)) {
+                if let Some(first) = first
+                    && *first != owner
+                {
+                    eligible[*first] = false;
+                    eligible[owner] = false;
+                }
                 continue;
             }
-            // TST.TableModelArchive.base_data_store. Only inspect lists
-            // that the cell reader would follow.
-            let mut store = RawWireFields::new(field.payload(), Default::default());
-            while let Some(edge) = store.next().map_err(&map_error)? {
-                let kind = match edge.number() {
-                    4 => SidecarKind::Strings,
-                    6 => SidecarKind::Formulas,
-                    12 => SidecarKind::FormulaErrors,
-                    17 => SidecarKind::RichTextPayloads,
-                    19 => SidecarKind::Comments,
-                    _ => continue,
-                };
-                if edge.wire_type() != 2 {
+            let mut segmented = false;
+            for message in resolve(id)? {
+                if !matches!(
+                    message.kind,
+                    table_data_list::TABLE_DATA_LIST_MESSAGE_KIND
+                        | table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND
+                ) || identifier(message.data).map_err(&map_error)?
+                    != Some(kind.list_type() as u64)
+                {
                     continue;
                 }
-                let Some(id) = scalar(edge.payload(), 1).map_err(&map_error)? else {
-                    continue;
-                };
-                if let Some(first) = roots.get(&(id, kind)) {
-                    if let Some(first) = first
-                        && *first != owner
-                    {
-                        eligible[*first] = false;
-                        eligible[owner] = false;
+                // Only narrow lists need entries in the ownership map.
+                let mut ids = [0; MAX_SEGMENTS];
+                let start = count;
+                segments(message.data, |id| {
+                    if count < MAX_SEGMENTS {
+                        ids[count] = id;
                     }
+                    count += 1;
+                })
+                .map_err(&map_error)?;
+                if count == start {
                     continue;
                 }
-                let mut segmented = false;
-                for message in resolve(id)? {
-                    if !matches!(
-                        message.kind,
-                        table_data_list::TABLE_DATA_LIST_MESSAGE_KIND
-                            | table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND
-                    ) || scalar(message.data, 1).map_err(&map_error)?
-                        != Some(kind.list_type() as u64)
-                    {
-                        continue;
-                    }
-                    let mut overflow = false;
-                    segments(message.data, |segment| {
-                        segmented = true;
-                        count += 1;
-                        if count > MAX_SEGMENTS {
+                segmented = true;
+                if count > MAX_SEGMENTS {
+                    eligible[owner] = false;
+                    wide.try_reserve(1).map_err(|_| map_error(allocation(1)))?;
+                    wide.push(message.data);
+                } else {
+                    owners
+                        .try_reserve(count - start)
+                        .map_err(|_| map_error(allocation(count - start)))?;
+                    for &segment in &ids[start..count] {
+                        let first = *owners.entry(segment).or_insert(owner);
+                        if first != owner {
+                            eligible[first] = false;
                             eligible[owner] = false;
-                            overflow = true;
-                        } else {
-                            owners.try_reserve(1).map_err(|_| allocation(1))?;
-                            let first = *owners.entry(segment).or_insert(owner);
-                            if first != owner {
-                                eligible[first] = false;
-                                eligible[owner] = false;
-                            }
                         }
-                        Ok(())
-                    })
-                    .map_err(&map_error)?;
-                    if overflow {
-                        wide.try_reserve(1).map_err(|_| map_error(allocation(1)))?;
-                        wide.push(message.data);
                     }
                 }
-                roots.try_reserve(1).map_err(|_| map_error(allocation(1)))?;
-                roots.insert((id, kind), segmented.then_some(owner));
             }
+            roots.try_reserve(1).map_err(|_| map_error(allocation(1)))?;
+            roots.insert((id, kind), segmented.then_some(owner));
         }
     }
-    // A narrow table may reference the tail of a wide one. Revisit each
-    // such envelope once instead of retaining unbounded segment ID sets.
-    for bytes in wide {
-        segments(bytes, |id| {
-            if let Some(&first) = owners.get(&id) {
-                eligible[first] = false;
-            }
-            Ok(())
-        })
-        .map_err(&map_error)?;
+    // A narrow table may reference the tail of a wide one. Only revisit
+    // wide envelopes if any segmented candidate remains.
+    if !wide.is_empty() && owners.values().any(|&owner| eligible[owner]) {
+        for bytes in wide {
+            segments(bytes, |id| {
+                if let Some(&first) = owners.get(&id) {
+                    eligible[first] = false;
+                }
+            })
+            .map_err(&map_error)?;
+        }
     }
     Ok(eligible)
 }
