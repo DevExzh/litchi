@@ -52,9 +52,24 @@ impl Transition {
 pub enum BodyItem<'a> {
     /// A body placeholder, text box or shape's text.
     Text(&'a str),
-    /// A table, chart, image, movie or audio control. Table positions are
-    /// zero-based in the order that table drawables occur in this iterator.
+    /// An embedded table at its position among the slide's direct tables.
+    Table {
+        /// Zero-based position, also used by [`crate::Package::slide_body_table`].
+        position: usize,
+        /// The stored cell display. Empty tables yield an empty string.
+        /// This is absent when the slide projection omits a table's lists.
+        text: Option<&'a str>,
+    },
+    /// A chart, image, movie or audio control.
     Drawable(drawable::Kind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawing {
+    Object(drawable::Kind),
+    Table,
+    EmptyTable,
+    OmittedTable,
 }
 
 /// An immutable semantic slide snapshot.
@@ -64,7 +79,7 @@ pub struct Slide {
     is_skipped: bool,
     // Each entry follows this many rich text storages. Text-only slides
     // need no additional allocation for their reading order.
-    drawables: Box<[(usize, drawable::Kind)]>,
+    drawables: Box<[(usize, Drawing)]>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Box<[String]>,
@@ -164,21 +179,44 @@ impl Slide {
     }
 
     /// Body placeholder followed by text and embedded objects in source
-    /// order. Table cells are read on demand with
-    /// [`Package::slide_table_cells`](crate::Package::slide_table_cells).
+    /// order. Each table occupies one position even if its text is empty.
     pub fn body_items(&self) -> impl Iterator<Item = BodyItem<'_>> {
         let mut next_text = 0;
+        let mut next_table = 0;
         let mut drawings = self.drawables.iter().copied().peekable();
-        self.text_content
+        // Detached builders append ordinary text. Native slide decoding
+        // appends the nonempty table strings to that same collection in
+        // drawable order. Expose them only at their original positions.
+        let tables = self
+            .drawables
+            .iter()
+            .filter(|(_, item)| *item == Drawing::Table)
+            .count();
+        let (prefix, display) = self.text_content.split_at(self.text_content.len() - tables);
+        let mut display = display.iter();
+        prefix
             .iter()
             .map(|text| BodyItem::Text(text))
             .chain(std::iter::from_fn(move || {
-                if let Some((_, kind)) = drawings.next_if(|(before, _)| *before == next_text) {
-                    return Some(BodyItem::Drawable(kind));
+                loop {
+                    if let Some((_, drawing)) = drawings.next_if(|(before, _)| *before == next_text)
+                    {
+                        let text = match drawing {
+                            Drawing::Object(kind) => return Some(BodyItem::Drawable(kind)),
+                            Drawing::Table => display.next().map(String::as_str),
+                            Drawing::EmptyTable => Some(""),
+                            Drawing::OmittedTable => None,
+                        };
+                        let position = next_table;
+                        next_table += 1;
+                        return Some(BodyItem::Table { position, text });
+                    }
+                    let storage = self.text_storages.get(next_text)?;
+                    next_text += 1;
+                    if !storage.is_empty() {
+                        return Some(BodyItem::Text(storage.text()));
+                    }
                 }
-                let storage = self.text_storages.get(next_text)?;
-                next_text += 1;
-                Some(BodyItem::Text(storage.text()))
             }))
     }
 
@@ -187,7 +225,17 @@ impl Slide {
     pub fn has_tables(&self) -> bool {
         self.drawables
             .iter()
-            .any(|(_, kind)| *kind == drawable::Kind::Table)
+            .any(|(_, item)| !matches!(item, Drawing::Object(_)))
+    }
+
+    pub(crate) fn body_text(&self) -> impl Iterator<Item = &str> {
+        self.body_items().filter_map(|item| match item {
+            BodyItem::Text(text) => Some(text),
+            BodyItem::Table {
+                text: Some(text), ..
+            } if !text.is_empty() => Some(text),
+            _ => None,
+        })
     }
 
     /// Borrow movie and audio drawables in their original source order.
@@ -240,13 +288,7 @@ impl Slide {
         if let Some(title) = &self.title {
             all.push(title.to_string());
         }
-        all.extend(self.text_content.iter().cloned());
-        all.extend(
-            self.text_storages
-                .iter()
-                .filter(|storage| !storage.is_empty())
-                .map(|storage| storage.text().to_owned()),
-        );
+        all.extend(self.body_text().map(str::to_owned));
         if let Some(notes) = &self.notes {
             all.push(notes.to_string());
         }
@@ -308,13 +350,8 @@ impl Slide {
         if let Some(title) = self.title.as_deref() {
             append_value(output, &mut first, title);
         }
-        for content in &self.text_content {
-            append_value(output, &mut first, content);
-        }
-        for storage in &self.text_storages {
-            if !storage.is_empty() {
-                append_value(output, &mut first, storage.text());
-            }
+        for text in self.body_text() {
+            append_value(output, &mut first, text);
         }
         if let Some(notes) = self.notes.as_deref() {
             append_value(output, &mut first, notes);
@@ -348,7 +385,7 @@ fn append_value(output: &mut String, first: &mut bool, value: &str) {
 pub struct Builder {
     index: usize,
     is_skipped: bool,
-    drawables: Vec<(usize, drawable::Kind)>,
+    drawables: Vec<(usize, Drawing)>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Vec<String>,
@@ -380,7 +417,20 @@ impl Builder {
     }
 
     pub(crate) fn record_drawable(&mut self, kind: drawable::Kind) {
-        self.drawables.push((self.text_storages.len(), kind));
+        self.drawables
+            .push((self.text_storages.len(), Drawing::Object(kind)));
+    }
+
+    pub(crate) fn record_table(&mut self, text: Option<&str>) {
+        let drawing = match text {
+            Some("") => Drawing::EmptyTable,
+            Some(value) => {
+                self.text_content.push(value.to_owned());
+                Drawing::Table
+            },
+            None => Drawing::OmittedTable,
+        };
+        self.drawables.push((self.text_storages.len(), drawing));
     }
 
     /// Set or clear the developer-facing navigator name.
@@ -554,6 +604,40 @@ mod tests {
             ["title", "first", "second", "rich", "notes"]
         );
         Ok(())
+    }
+
+    #[test]
+    fn stored_table_text_follows_its_own_position() {
+        let mut builder = Builder::new(0);
+        builder.push_text_storage(Storage::from_text("Before".to_owned()));
+        builder.record_table(Some(""));
+        builder.record_table(None);
+        builder.record_table(Some("Row"));
+        builder.push_text_storage(Storage::from_text("After".to_owned()));
+        let slide = builder.build();
+        assert_eq!(slide.text_content(), ["Row"]);
+        assert_eq!(
+            slide.body_items().collect::<Vec<_>>(),
+            [
+                BodyItem::Text("Before"),
+                BodyItem::Table {
+                    position: 0,
+                    text: Some("")
+                },
+                BodyItem::Table {
+                    position: 1,
+                    text: None
+                },
+                BodyItem::Table {
+                    position: 2,
+                    text: Some("Row")
+                },
+                BodyItem::Text("After"),
+            ]
+        );
+        assert_eq!(slide.all_text(), ["Before", "Row", "After"]);
+        assert_eq!(slide.plain_text(), "Before\nRow\nAfter");
+        assert_eq!(slide.checked_text_len(), Some(slide.plain_text().len()));
     }
 
     #[test]
