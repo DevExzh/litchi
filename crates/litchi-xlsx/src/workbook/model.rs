@@ -2713,6 +2713,18 @@ fn read_runs_inner<const ANNOTATED: bool>(
                         properties = Some(Vec::new());
                     },
                     (2, b"t", RunPlace::Run) => place = RunPlace::Text,
+                    // Markup-compatibility processing can expand an empty
+                    // font property into separate start and end tags.
+                    (3, _, RunPlace::RunProperties) if reader.get_ref().starts_with(b"</") => {
+                        if !matches!(reader.read_event(), Ok(Event::End(end)) if end.name() == element.name())
+                        {
+                            return Ok(RunsRead::Complete(None));
+                        }
+                        if let Some(properties) = properties.as_mut() {
+                            properties.push((local(&element)?, attributes(&element)?));
+                        }
+                        depth -= 1;
+                    },
                     // A plain `t` beside runs, `rPh`, `phoneticPr` or
                     // children with content are not kept by a run rewrite.
                     _ if consume_invalid => valid = false,

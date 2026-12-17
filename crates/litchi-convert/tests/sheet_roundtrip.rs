@@ -96,6 +96,7 @@ fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
     for (properties, loss) in [
         ("<b/>", None),
+        ("<b></b>", None),
         (
             r#"<vertAlign val="superscript"/><outline/><shadow val="0"/><charset val="128"/>"#,
             None,
@@ -144,6 +145,15 @@ fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
         }
         assert_eq!(text.runs.len(), 1);
         assert_eq!(text.runs[0].character_index, 2);
+        if properties.starts_with("<b") {
+            assert!(
+                workbook
+                    .styles()
+                    .get_font(usize::from(text.runs[0].font_id))
+                    .unwrap()
+                    .bold
+            );
+        }
         let details = workbook
             .style_details()
             .font(usize::from(text.runs[0].font_id))
@@ -205,6 +215,178 @@ fn xlsb_pronunciation_guides_preserve_mappings_and_report_missing_ranges() {
                 if finding.category == Category::CharacterFormatting
         ));
     }
+}
+
+#[test]
+fn xlsx_unsupported_run_content_is_reported_before_plain_text_fallback() {
+    let fixture = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let source = replace_xlsx_xml(
+        fixture,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        "<r><rPr><b>unexpected</b></rPr><t>keep this text</t></r>",
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        assert!(matches!(
+            convert(&source, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting && finding.reason == Reason::UnreadableSource
+        ));
+        let result = convert(&source, target, &Options::new()).unwrap();
+        let reopened = convert(&result.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let package =
+            litchi_opc::OpcPackage::from_bytes(&reopened.output, Default::default()).unwrap();
+        let uri = litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap();
+        let strings = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(strings.contains("<t>keep this text</t>"));
+    }
+}
+
+#[test]
+fn xlsx_readings_round_trip_through_binary_shared_strings() {
+    let source = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    let xml = convert(source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let binary = convert(
+        &xml.output,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let original = litchi_xlsb::Package::from_bytes(source).unwrap();
+    let copy = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    let before = original.workbook().unwrap();
+    let after = copy.workbook().unwrap();
+    let sheet = before.worksheet(0).unwrap();
+    let target = after.worksheet(0).unwrap();
+    let mut count = 0;
+    for row in 0..18 {
+        for col in 0..4 {
+            let Some(i) = sheet
+                .get_cell(row, col)
+                .and_then(|c| c.shared_string_index())
+            else {
+                continue;
+            };
+            let source = &before.shared_strings()[i];
+            let Some(guide) = source.phonetic.as_ref().filter(|p| !p.runs.is_empty()) else {
+                continue;
+            };
+            let converted = target.get_cell(row, col).unwrap();
+            let item = &after.shared_strings()[converted.shared_string_index().unwrap()];
+            assert_eq!(item.text, source.text);
+            let reading = item.phonetic.as_ref().unwrap();
+            let mut expected = guide.clone();
+            expected.font_id = reading.font_id;
+            assert_eq!(reading, &expected);
+            let index = usize::from(reading.font_id);
+            let font = after.styles().get_font(index).unwrap();
+            assert_eq!((&*font.name, font.size), ("Calibri", 6.0));
+            assert_eq!(after.style_details().font(index).unwrap().charset, 128);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 16);
+    for dest in [
+        FileFormat::Xls,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
+    ] {
+        let report = convert(&xml.output, dest, &Options::new()).unwrap().report;
+        assert_eq!(
+            report
+                .findings()
+                .iter()
+                .filter(|f| f.category == Category::CharacterFormatting)
+                .count(),
+            16
+        );
+    }
+}
+
+#[test]
+fn inline_and_shared_guides_keep_base_formatting_and_cell_visibility() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let item = concat!(
+        r#"<r><t>🎼</t></r><r><rPr><b/></rPr><t>音</t></r>"#,
+        r#"<rPh sb="2" eb="3"><t>お&#x3068;</t></rPh>"#,
+        r#"<phoneticPr fontId="0" type="Hiragana" alignment="center"/>"#
+    );
+    let shared = replace_xlsx_xml(
+        input,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        item,
+    );
+    let source = replace_xlsx_xml(
+        &shared,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c r="B1" t="inlineStr" ph="1"><is>{item}</is></c>"#),
+    );
+    let xml = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let cells = xml.workbook().sheet(0usize).unwrap().unwrap();
+    let readings = cells.readings().unwrap();
+    for column in 0..=1 {
+        let entry = readings
+            .get(litchi_xlsx::Address::at(0, column).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.guide.text, "おと");
+        assert_eq!(entry.guide.runs, [(2, 3, 0, 2)]);
+        assert_eq!(entry.rich_text.unwrap().text(), "🎼音");
+        assert!(entry.font.is_some());
+        assert_eq!(entry.visible, column == 1);
+    }
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let result = convert(&source, FileFormat::Xlsb, &strict).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    let a = sheet.get_cell(0, 0).unwrap();
+    let b = sheet.get_cell(0, 1).unwrap();
+    assert!(!a.show_phonetic() && b.show_phonetic());
+    assert_eq!(a.shared_string_index(), b.shared_string_index());
+    let text = &workbook.shared_strings()[a.shared_string_index().unwrap()];
+    assert_eq!(text.text, "🎼音");
+    assert_eq!(text.runs[0].character_index, 2);
+    assert!(
+        workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap()
+            .bold
+    );
+    let guide = text.phonetic.as_ref().unwrap();
+    assert_eq!(guide.text, "おと");
+    assert_eq!(guide.runs[0].base_character_index, 2);
+    assert_eq!(guide.runs[0].base_character_count, 1);
+    assert_eq!(
+        guide.phonetic_type,
+        litchi_xlsb::package::PhoneticType::Hiragana
+    );
+    assert_eq!(
+        guide.alignment,
+        litchi_xlsb::package::PhoneticAlignment::Center
+    );
+
+    let broken = replace_xlsx_xml(&source, "/xl/sharedStrings.xml", r#"sb="2""#, r#"sb="1""#);
+    assert!(matches!(convert(&broken, FileFormat::Xlsb, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::CharacterFormatting && finding.reason == Reason::UnreadableSource));
+    let kept = convert(&broken, FileFormat::Xlsb, &Options::new()).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&kept.output).unwrap();
+    let book = package.workbook().unwrap();
+    let sheet = book.worksheet(0).unwrap();
+    let shared = |col| {
+        &book.shared_strings()[sheet
+            .get_cell(0, col)
+            .unwrap()
+            .shared_string_index()
+            .unwrap()]
+    };
+    assert_eq!(shared(0).text, "🎼音");
+    assert_eq!(shared(0).runs, text.runs);
+    assert!(shared(0).phonetic.is_none());
+    assert_eq!(shared(1).phonetic.as_ref(), Some(guide));
 }
 
 #[test]

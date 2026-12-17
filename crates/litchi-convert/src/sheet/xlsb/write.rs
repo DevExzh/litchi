@@ -9,12 +9,12 @@ use litchi_xlsb::builder::{
     Builder, CellData, CellTextFormat, CellTextFormats, ColumnSpan, Worksheet,
 };
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
-use litchi_xlsb::package::SharedStringRun;
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::package::styles::{
     Border as XlsbBorder, BorderSide as XlsbBorderSide, BorderStyle as XlsbBorderStyle,
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
+use litchi_xlsb::package::{PhoneticString, SharedStringRun};
 use litchi_xlsb::styles::{self, CellFormat};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -343,7 +343,7 @@ fn text_runs(
     }
     let mut chars = string.text.chars();
     let mut offset = 0;
-    let mut approximate = string.phonetic.is_some();
+    let mut approximate = false;
     let mut runs = Vec::with_capacity(string.runs.len());
     for run in &string.runs {
         if !runs.is_empty() && run.start <= offset {
@@ -363,6 +363,99 @@ fn text_runs(
         });
     }
     Ok((runs.into(), approximate))
+}
+
+fn pronunciation(
+    base: &str,
+    guide: &crate::sheet::model::Phonetic,
+    kind: litchi_xlsx::PhoneticType,
+    alignment: litchi_xlsx::PhoneticAlignment,
+) -> std::result::Result<PhoneticString, Reason> {
+    use litchi_xlsb::package::{PhoneticAlignment, PhoneticRun, PhoneticType};
+
+    let length = guide.text.encode_utf16().count();
+    if length > 0x7fff || guide.runs.len() > 0x7fff || base.encode_utf16().count() > 0x7fff {
+        return Err(Reason::NotYetSupported);
+    }
+    let mut offset = 0;
+    let mut runs = Vec::with_capacity(guide.runs.len());
+    for &(first, last, start, end) in &guide.runs {
+        if start != offset || end <= start || first >= last {
+            return Err(Reason::UnreadableSource);
+        }
+        runs.push(PhoneticRun {
+            phonetic_character_index: u16::try_from(start).map_err(|_| Reason::UnreadableSource)?,
+            base_character_index: u16::try_from(first).map_err(|_| Reason::UnreadableSource)?,
+            base_character_count: u16::try_from(last - first)
+                .map_err(|_| Reason::UnreadableSource)?,
+        });
+        offset = end;
+    }
+    if offset as usize != length {
+        return Err(Reason::UnreadableSource);
+    }
+    let result = PhoneticString {
+        text: guide.text.clone(),
+        runs,
+        font_id: 0,
+        phonetic_type: match kind {
+            litchi_xlsx::PhoneticType::HalfWidthKatakana => PhoneticType::HalfWidthKatakana,
+            litchi_xlsx::PhoneticType::FullWidthKatakana => PhoneticType::FullWidthKatakana,
+            litchi_xlsx::PhoneticType::Hiragana => PhoneticType::Hiragana,
+            litchi_xlsx::PhoneticType::NoConversion => PhoneticType::NoConversion,
+        },
+        alignment: match alignment {
+            litchi_xlsx::PhoneticAlignment::Left => PhoneticAlignment::Left,
+            litchi_xlsx::PhoneticAlignment::Center => PhoneticAlignment::Center,
+            litchi_xlsx::PhoneticAlignment::Distributed => PhoneticAlignment::Distributed,
+            litchi_xlsx::PhoneticAlignment::NoControl => PhoneticAlignment::NoControl,
+        },
+    };
+    result
+        .validate_ranges(base)
+        .map_err(|_| Reason::UnreadableSource)?;
+    Ok(result)
+}
+
+/// The two layers are independent. A malformed reading should not flatten
+/// the base formatting, or an invalid font change discard the guide.
+fn text_format(
+    workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, (u16, bool)>,
+    index: u32,
+) -> (CellTextFormat, Option<Reason>) {
+    let string = &workbook.strings[index as usize];
+    let mut format = CellTextFormat::default();
+    let mut loss = None;
+    if !string.runs.is_empty() {
+        match text_runs(workbook, builder, fonts, string) {
+            Ok((runs, approximate)) => {
+                format.runs = runs;
+                if approximate {
+                    loss = Some(Reason::Approximated);
+                }
+            },
+            Err(reason) => loss = Some(reason),
+        }
+    }
+    if let Some(guide) = &string.phonetic {
+        let (kind, alignment) = objects.phonetic_format(index);
+        let reading = pronunciation(&string.text, guide, kind, alignment).and_then(|mut result| {
+            let (id, approximate) = run_font(workbook, builder, fonts, guide.font)?;
+            result.font_id = id;
+            if approximate && loss.is_none() {
+                loss = Some(Reason::Approximated);
+            }
+            Ok(result)
+        });
+        match reading {
+            Ok(item) => format.phonetic = Some(Arc::new(item)),
+            Err(reason) => loss = Some(reason),
+        }
+    }
+    (format, loss)
 }
 
 fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
@@ -619,7 +712,7 @@ fn write_workbook(
                 && workbook
                     .strings
                     .get(index as usize)
-                    .is_some_and(|text| !text.runs.is_empty())
+                    .is_some_and(|text| !text.runs.is_empty() || text.phonetic.is_some())
             {
                 rich_count += count;
                 if rich_count <= MAX_FORMATTED_CELLS as u64 {
@@ -697,37 +790,21 @@ fn write_workbook(
                 row,
                 column,
             };
-            let encoded = encoded_runs.entry(index).or_insert_with(|| {
-                text_runs(
-                    workbook,
-                    &mut builder,
-                    &mut run_fonts,
-                    &workbook.strings[index as usize],
-                )
+            let (format, loss) = encoded_runs.entry(index).or_insert_with(|| {
+                text_format(workbook, objects, &mut builder, &mut run_fonts, index)
             });
-            let (runs, approximate) = match encoded.as_ref() {
-                Ok(result) => result,
-                Err(reason) => {
-                    recorder.degraded(Category::CharacterFormatting, location, reason.clone())?;
-                    continue;
-                },
-            };
-            if *approximate {
-                recorder.degraded(
-                    Category::CharacterFormatting,
-                    location,
-                    Reason::Approximated,
-                )?;
+            if let Some(reason) = loss {
+                recorder.degraded(Category::CharacterFormatting, location, reason.clone())?;
+            }
+            if format.runs.is_empty() && format.phonetic.is_none() {
+                continue;
             }
             for col in column..=last {
                 if stream || matches!(target.get_cell(row, col), Some(CellValue::String(_))) {
-                    string_runs.insert(
-                        (sheet_index, row, col),
-                        CellTextFormat {
-                            runs: Arc::clone(runs),
-                            ..Default::default()
-                        },
-                    );
+                    let mut value = format.clone();
+                    value.show_phonetic =
+                        value.phonetic.is_some() && objects.shows_phonetic(sheet_index, row, col);
+                    string_runs.insert((sheet_index, row, col), value);
                     recorder.converted(Category::CharacterFormatting, 1);
                 } else {
                     recorder.degraded(

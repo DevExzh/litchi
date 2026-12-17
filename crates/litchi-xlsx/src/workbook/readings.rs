@@ -407,7 +407,7 @@ mod tests {
     fn inline_reading_and_base_runs_do_not_consume_extension_text() {
         let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x="urn:unrelated">
             <sheetData><row r="3"><c r="A3"/><c t="inlineStr" ph="true"><is>
-            <r><rPr><b/></rPr><t>東</t></r><r><t>京</t></r>
+            <r><rPr><b></b></rPr><t>東</t></r><r><t>京</t></r>
             <rPh sb="0" eb="1"><t><![CDATA[ト]]>&#x30A6;</t></rPh>
             <rPh sb="1" eb="2"><t>キョウ</t></rPh>
             <x:rPh sb="0" eb="2"><x:t>wrong</x:t></x:rPh>

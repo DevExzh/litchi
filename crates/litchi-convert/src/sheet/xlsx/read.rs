@@ -161,6 +161,8 @@ fn read_workbook(
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
+        keep_readings: target == FileFormat::Xlsb,
+        readings: HashMap::new(),
     };
     let source = package.workbook();
     match source.calculation_mode() {
@@ -615,9 +617,43 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 #[derive(Default)]
 struct StyleReader {
     resolve_defaults: bool,
+    keep_readings: bool,
+    readings: HashMap<litchi_xlsx::workbook::readings::ReadingKey, u32>,
 }
 
 impl StyleReader {
+    /// Intern a guide independently of the plain-string index. Its font
+    /// refers to the source font table, not to the table of cell XFs.
+    fn reading(
+        &mut self,
+        source: &litchi_xlsx::workbook::readings::CellReading<'_>,
+        text: &str,
+        strings: &mut Vec<RichText>,
+        styles: &mut Styles,
+        objects: &mut litchi_xlsx::authoring::ObjectParts,
+    ) -> u32 {
+        if let Some(index) = source.shared_key.and_then(|key| self.readings.get(&key)) {
+            return *index;
+        }
+        let index = u32::try_from(strings.len()).unwrap_or(0);
+        let mut value = source
+            .rich_text
+            .map_or_else(|| RichText::plain(text), |r| rich_text(r, styles));
+        if self.keep_readings {
+            let mut guide = source.guide.clone();
+            guide.font = source
+                .font
+                .map_or(0, |f| intern(&mut styles.fonts, cell_font(f)));
+            value.phonetic = Some(guide);
+            objects.set_phonetic_format(index, source.kind, source.alignment);
+        }
+        strings.push(value);
+        if let Some(key) = source.shared_key {
+            self.readings.insert(key, index);
+        }
+        index
+    }
+
     /// Fills `styles` and returns the model XF of each source XF index.
     fn read(&mut self, workbook: &litchi_xlsx::Workbook, styles: &mut Styles) -> HashMap<u32, u32> {
         let mut map = HashMap::new();
@@ -872,22 +908,74 @@ fn read_sheet(
     let style_handles = xf_index;
     read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
     if let Some(extent) = worksheet.stored_extent()? {
+        let readings = worksheet.readings()?;
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
             let column = at.column().get();
             let xf = reader.style_index(worksheet, style_handles, at, sheet);
             let (cell_value, mut formula) = match cell {
                 XCell::Empty => (Value::Blank, None),
-                XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
-                    let rich = worksheet
-                        .rich_text(at)?
-                        .map(|rich| rich_text(&rich, styles))
-                        .unwrap_or_else(|| RichText::plain(text.as_str()));
-                    strings.push(rich);
-                    (
-                        Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0)),
-                        None,
-                    )
+                XCell::Value(source @ XValue::Text(text)) => {
+                    let location = Location::Cell {
+                        sheet: index,
+                        row,
+                        column,
+                    };
+                    let converted = match readings.get(at) {
+                        Ok(Some(reading)) => {
+                            if reader.keep_readings {
+                                if reading.visible {
+                                    objects.show_phonetic(index, row, column);
+                                }
+                                if reading.font.is_none() {
+                                    recorder.degraded(
+                                        Category::CharacterFormatting,
+                                        location,
+                                        Reason::UnreadableSource,
+                                    )?;
+                                }
+                            } else if !reading.guide.text.is_empty() {
+                                recorder.dropped(
+                                    Category::CharacterFormatting,
+                                    location,
+                                    Reason::NotYetSupported,
+                                )?;
+                            }
+                            Value::Text(reader.reading(
+                                &reading,
+                                text.as_str(),
+                                strings,
+                                styles,
+                                objects,
+                            ))
+                        },
+                        Ok(None) if worksheet.has_rich_text(at)? => {
+                            let rich = if let Some(rich) = worksheet.rich_text(at)? {
+                                rich_text(&rich, styles)
+                            } else {
+                                recorder.degraded(
+                                    Category::CharacterFormatting,
+                                    location,
+                                    Reason::UnreadableSource,
+                                )?;
+                                RichText::plain(text.as_str())
+                            };
+                            strings.push(rich);
+                            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+                        },
+                        Ok(None) => {
+                            value(source, strings, plain_indices.as_deref_mut(), record_date)
+                        },
+                        Err(_) => {
+                            recorder.degraded(
+                                Category::CharacterFormatting,
+                                location,
+                                Reason::UnreadableSource,
+                            )?;
+                            value(source, strings, plain_indices.as_deref_mut(), record_date)
+                        },
+                    };
+                    (converted, None)
                 },
                 XCell::Value(source) => (
                     value(source, strings, plain_indices.as_deref_mut(), record_date),
