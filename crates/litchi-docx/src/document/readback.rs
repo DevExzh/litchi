@@ -4,6 +4,8 @@
 //! A small change can alter how another block is read when
 //! it inserts or removes the compatibility namespace URI.
 
+use std::collections::BTreeSet;
+
 use litchi_ooxml_common::mce;
 
 use crate::error::Result;
@@ -119,26 +121,84 @@ impl super::Snapshot {
     }
 }
 
-/// A transaction can replace or remove a part several times. Remember
-/// identities only, then resolve the surviving stories through the same
-/// relationships as the reader. OPC part names compare ignoring ASCII case.
+/// A transaction may replace or remove a part several times. Keep only
+/// identities until the final graph is available. OPC names compare
+/// ignoring ASCII case.
 #[derive(Default)]
 pub(crate) struct AffectedParts {
-    names: std::collections::BTreeSet<String>,
-    relationships: std::collections::BTreeSet<String>,
+    stories: BTreeSet<String>,
+    candidates: BTreeSet<String>,
+    introduced: BTreeSet<String>,
+}
+
+fn story_relationship(kind: &str) -> bool {
+    use litchi_opc::constants::relationship_type::{FOOTER, HEADER};
+    matches!(
+        kind,
+        HEADER
+            | FOOTER
+            | "http://purl.oclc.org/ooxml/officeDocument/relationships/header"
+            | "http://purl.oclc.org/ooxml/officeDocument/relationships/footer"
+    )
+}
+
+/// Probe only the root. A pre-existing relationship can point at a
+/// different kind of part. Its presence cannot turn styles or numbering
+/// into a story. The actual story reader checks the final payload.
+fn story_root(xml: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    let start = xml
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(xml)
+        .trim_ascii_start();
+    if !start.starts_with(b"<") {
+        return false;
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                return matches!(tag.local_name().as_ref(), b"hdr" | b"ftr");
+            },
+            Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::DocType(_)) => {},
+            Ok(Event::Text(text)) if text.as_ref().trim_ascii().is_empty() => {},
+            Ok(Event::CData(data)) if data.as_ref().trim_ascii().is_empty() => {},
+            _ => return false,
+        }
+    }
 }
 
 impl AffectedParts {
     pub(crate) fn record(&mut self, change: &super::GraphChange, forward: bool) {
         if forward {
             self.inserted(&change.parts, &change.relationships);
+        } else {
+            for part in &*change.parts {
+                let name = part.name.to_ascii_lowercase();
+                self.stories.remove(&name);
+                self.candidates.remove(&name);
+            }
+            for rel in &*change.relationships {
+                self.introduced.remove(&rel.id);
+            }
         }
-        self.names.extend(
-            change
-                .replaced
-                .iter()
-                .map(|part| part.name.to_ascii_lowercase()),
-        );
+        for part in &*change.replaced {
+            match part.story_splices {
+                Some(check) => {
+                    // An explicitly edited story is already identified by
+                    // its name and root, even with a noncanonical MIME type.
+                    if check.needed && story_root(&part.before) {
+                        self.stories.insert(part.name.to_ascii_lowercase());
+                    }
+                },
+                None => {
+                    // A raw replacement can change the root itself.
+                    if story_root(&part.before) || story_root(&part.after) {
+                        self.candidates.insert(part.name.to_ascii_lowercase());
+                    }
+                },
+            }
+        }
     }
 
     pub(crate) fn inserted(
@@ -146,34 +206,68 @@ impl AffectedParts {
         parts: &[super::TransferPart],
         relationships: &[super::TransferRelationship],
     ) {
-        self.names
-            .extend(parts.iter().map(|part| part.name.to_ascii_lowercase()));
-        self.relationships
-            .extend(relationships.iter().map(|rel| rel.id.clone()));
+        for rel in relationships {
+            if !rel.external && story_relationship(&rel.relationship_type) {
+                self.introduced.insert(rel.id.clone());
+            }
+        }
+        // A newly added part can also satisfy a pre-existing relationship.
+        for part in parts {
+            if story_root(&part.blob) {
+                self.candidates.insert(part.name.to_ascii_lowercase());
+            }
+        }
+    }
+
+    fn resolve_candidates(&mut self, rels: &litchi_opc::Relationships) {
+        if self.candidates.is_empty() {
+            return;
+        }
+        // Directory normalization leaves the last ordinary segment intact.
+        // Let OPC resolve ambiguous endings and full paths for possible hits.
+        let filenames: BTreeSet<_> = self
+            .candidates
+            .iter()
+            .filter_map(|name| name.rsplit('/').next())
+            .collect();
+        for rel in rels.iter() {
+            if rel.is_external() || !story_relationship(rel.reltype()) {
+                continue;
+            }
+            let last = rel.target_path().rsplit('/').next().unwrap_or_default();
+            if !matches!(last, "" | "." | "..")
+                && !filenames.contains(last.to_ascii_lowercase().as_str())
+            {
+                continue;
+            }
+            // An invalid pre-existing target cannot address a changed part.
+            // Leave its diagnosis to package validation, just as on open.
+            if let Ok(target) = rel.target_partname() {
+                let name = target.as_str().to_ascii_lowercase();
+                if self.candidates.contains(&name) {
+                    self.stories.insert(name);
+                }
+            }
+        }
     }
 
     pub(crate) fn validate(mut self, opc: &litchi_opc::OpcPackage) -> Result<()> {
-        if self.names.is_empty() && self.relationships.is_empty() {
-            return Ok(());
-        }
-        let main = opc.main_document_part()?;
-        let entries = crate::header_footer::catalog::entries_of(main.rels())?;
-        for entry in &entries {
-            if self.relationships.contains(entry.relationship_id()) {
-                self.names.insert(entry.name().to_ascii_lowercase());
+        if !self.introduced.is_empty() || !self.candidates.is_empty() {
+            let rels = opc.main_document_part()?.rels();
+            // A new story must resolve, even if the new payload has a bad root.
+            for id in &self.introduced {
+                if let Some(rel) = rels.get(id) {
+                    let name = rel.target_partname()?.as_str().to_ascii_lowercase();
+                    self.candidates.remove(&name);
+                    self.stories.insert(name);
+                }
             }
+            self.resolve_candidates(rels);
         }
-        for entry in entries {
-            if self.names.remove(&entry.name().to_ascii_lowercase()) {
-                let name =
-                    litchi_opc::PackURI::new(entry.name().to_owned()).map_err(crate::Error::Uri)?;
-                let part = opc.get_part(&name)?;
-                crate::header_footer::Story::from_shared_bytes(
-                    part.blob_arc(),
-                    Default::default(),
-                )?
-                .blocks()?;
-            }
+        for name in self.stories {
+            let uri = litchi_opc::PackURI::new(name).map_err(crate::Error::Uri)?;
+            let part = opc.get_part(&uri)?;
+            crate::header_footer::Story::from_part(part, Default::default())?.blocks()?;
         }
         Ok(())
     }
@@ -225,6 +319,104 @@ mod tests {
             ])
             .unwrap();
             assert_eq!(edit.commit().is_err(), risky);
+        }
+    }
+
+    #[test]
+    fn story_readback_skips_ordinary_splices_but_checks_unknown_and_risky_edits() {
+        use crate::document::{NewStory, StoryTarget};
+        use crate::header_footer::{Kind, Role};
+        use litchi_core::Position;
+
+        for role in [Role::Header, Role::Footer] {
+            let mut edit = crate::Package::new().unwrap().edit().unwrap();
+            let name = edit
+                .add_header_footer(role, Kind::Primary, &NewStory::new("Before"))
+                .unwrap();
+            let file = edit.commit().unwrap().into_package();
+            // As in the body test, a pre-existing unaddressable block
+            // detects an unnecessary index of the entire story.
+            let mut graph = file.edit_opc();
+            let uri = litchi_opc::PackURI::new(name.clone()).unwrap();
+            let part = graph.package_mut().get_part_mut(&uri).unwrap();
+            let xml = std::str::from_utf8(part.blob()).unwrap().replace(
+                "</w:p>",
+                &format!(
+                    r#"</w:p><w:tbl><w:tblPr><w:tblCaption w:val="{}"/></w:tblPr></w:tbl>"#,
+                    "x".repeat(crate::document::MAX_BLOCK_ATTRIBUTE_BYTES + 1)
+                ),
+            );
+            part.set_blob(xml.clone().into_bytes());
+            let file = graph.commit().unwrap().into_package();
+
+            let mut edit = file.edit().unwrap();
+            edit.edit_story(StoryTarget::Part(&name), |story| {
+                story
+                    .replace_paragraph_text(Position::new(0), "Title")
+                    .map(|_| ())
+            })
+            .unwrap();
+            let result = edit.commit().unwrap().into_package();
+            assert!(
+                String::from_utf8_lossy(&result.part_xml(&name).unwrap().unwrap())
+                    .contains("Title")
+            );
+
+            for value in [URI.to_owned(), "z".repeat(LARGE_VALUE + 1)] {
+                let mut edit = file.edit().unwrap();
+                edit.edit_story(StoryTarget::Part(&name), |story| {
+                    story
+                        .replace_paragraph_text(Position::new(0), value)
+                        .map(|_| ())
+                })
+                .unwrap();
+                assert!(matches!(
+                    edit.commit(),
+                    Err(crate::document::Error::Document(
+                        crate::Error::BlockReadLimit { .. }
+                    ))
+                ));
+            }
+            let mut edit = file.edit().unwrap();
+            edit.replace_part(&name, xml.replace("Before", "Title").into_bytes())
+                .unwrap();
+            assert!(matches!(
+                edit.commit(),
+                Err(crate::document::Error::Document(
+                    crate::Error::BlockReadLimit { .. }
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn only_new_standard_story_relationships_require_a_story_root() {
+        use litchi_opc::constants::relationship_type::{FOOTER, HEADER};
+        for (kind, standard) in [
+            (HEADER, true),
+            (FOOTER, true),
+            (
+                "http://purl.oclc.org/ooxml/officeDocument/relationships/header",
+                true,
+            ),
+            (
+                "http://purl.oclc.org/ooxml/officeDocument/relationships/footer",
+                true,
+            ),
+            ("https://example.org/graphics/header", false),
+            ("https://example.org/graphics/footer", false),
+        ] {
+            let mut edit = crate::Package::new().unwrap().edit().unwrap();
+            edit.add_related_part(
+                kind,
+                "",
+                "part",
+                ".xml",
+                "application/xml",
+                b"<graphics/>".to_vec(),
+            )
+            .unwrap();
+            assert_eq!(edit.commit().is_err(), standard, "{kind}");
         }
     }
 

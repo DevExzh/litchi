@@ -25,11 +25,13 @@ are in test_threads.py.
 from __future__ import annotations
 
 import functools
+import io
 import json
 import os
 import pickle
 import tempfile
 import unittest
+import zipfile
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Type, TypeVar, cast
 
 from _support import L, fixture
@@ -329,6 +331,39 @@ class CreateTests(WriteAssertions):
 
 
 class DocxVerbTests(WriteAssertions):
+    def test_unrelated_story_relationships_leave_style_and_numbering_edits_alone(self) -> None:
+        blank = docx_with("Hello").to_bytes()
+        office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        cases: Tuple[Tuple[str, str, PropertyKey], ...] = (
+            ("styles", "/styles/Normal", "font.ascii"),
+            ("numbering", "/numbering/abstractNum[1]/level[1]", "font"),
+        )
+        for role in ("header", "footer"):
+            for name, path, key in cases:
+                for prefix, target in (
+                    ("https://example.org/graphics", f"./{name}.xml"),
+                    (office, "../../word/orphan.xml"),
+                ):
+                    relation = (
+                        f'<Relationship Id="rIdUnused" Type="{prefix}/{role}" Target="{target}"/>'
+                    )
+                    data = io.BytesIO()
+                    with zipfile.ZipFile(io.BytesIO(blank)) as src, zipfile.ZipFile(data, "w") as dst:
+                        for member in src.namelist():
+                            part = src.read(member)
+                            if member == "word/_rels/document.xml.rels":
+                                part = part.replace(b"</Relationships>", relation.encode() + b"</Relationships>")
+                            dst.writestr(member, part)
+                    source = L.open_bytes(data.getvalue())
+                    report = source.validate()
+                    self.assertEqual(report["valid"], prefix != office)
+                    commit = source.batch([{"command": "set", "path": path, "props": {key: "Alfa"}}])
+                    saved = L.open_bytes(commit.file.to_bytes())
+                    self.assertEqual(saved.get(path, 0)["format"][key], "Alfa")
+                    self.assertEqual(saved.text(), source.text())
+                    self.assertEqual(saved.validate(), report)
+                    self.assertEqual(the_patch(commit).inverse().apply(commit.file).to_bytes(), data.getvalue())
+
     def test_set_typed_values_on_runs_and_paragraphs(self) -> None:
         file = docx_with("Hello")
         before = file.to_bytes()
