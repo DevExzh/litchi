@@ -25,6 +25,9 @@ use crate::formula_envelope;
 use crate::formula_render::{self, FormulaEventRenderBudget, ReferenceResolver};
 use crate::table_data_list::{self, Message, RootOrSegment};
 
+mod projection;
+pub use projection::eligible_tables;
+
 /// Native type number for `TSD.CommentStorageArchive` messages.
 pub const COMMENT_STORAGE_MESSAGE_KIND: u32 = 3_056;
 
