@@ -341,7 +341,7 @@ impl Parser {
     }
 }
 
-fn parse_attributes(
+pub(crate) fn parse_attributes(
     element: &BytesStart<'_>,
     decoder: Decoder,
     resolver: &NamespaceResolver,

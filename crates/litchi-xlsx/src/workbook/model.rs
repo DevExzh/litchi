@@ -483,6 +483,7 @@ pub(crate) struct Inner {
     /// Ascending indexes of the shared-string items that carry rich-text
     /// runs, scanned on first use.
     pub(super) rich_shared_strings: OnceLock<Box<[usize]>>,
+    pub(super) readings: OnceCell<super::readings::Shared>,
     pub(crate) shared_string_lineage: Arc<SharedStringLineage>,
     pub(super) styles_uri: Option<PackURI>,
     pub(super) styles: OnceLock<raw::styles::Catalog>,
@@ -801,6 +802,7 @@ impl Workbook {
                 string_references: OnceCell::new(),
                 shared_strings_tolerance: OnceLock::new(),
                 rich_shared_strings: OnceLock::new(),
+                readings: OnceCell::new(),
                 shared_string_lineage,
                 styles_uri,
                 styles: OnceLock::new(),
@@ -2226,6 +2228,10 @@ impl Inner {
     /// Readable formatting of shared cell format `key`, read through the
     /// lineage's format-table cache.
     pub(crate) fn format(&self, key: u32) -> Result<Format> {
+        Format::new(self.format_table()?, key)
+    }
+
+    pub(super) fn format_table(&self) -> Result<Arc<FormatTable>> {
         let uri = self
             .styles_uri
             .as_ref()
@@ -2237,7 +2243,7 @@ impl Inner {
             .get_or_build(FormatKey::allocation(&payload), || {
                 FormatTable::parse_with_limits(&payload, limits)
             })?;
-        Format::new(table, key)
+        Ok(table)
     }
 
     fn require_style(&self, key: u32) -> Result<()> {
@@ -2637,6 +2643,23 @@ enum RunPlace {
 }
 
 fn read_runs(reader: &mut quick_xml::Reader<&[u8]>, consume_invalid: bool) -> Result<RunsRead> {
+    read_runs_inner::<false>(reader, consume_invalid)
+}
+
+/// Read-only projection of the base runs before the first annotation.
+/// A run edit must still refuse to discard that annotation.
+pub(super) fn annotated_runs(item: &[u8]) -> Result<Option<crate::RichText>> {
+    let mut reader = quick_xml::Reader::from_reader(item);
+    reader
+        .read_event()
+        .map_err(|e| invalid(format!("invalid annotated item: {e}")))?;
+    read_runs_inner::<true>(&mut reader, false).map(RunsRead::into_value)
+}
+
+fn read_runs_inner<const ANNOTATED: bool>(
+    reader: &mut quick_xml::Reader<&[u8]>,
+    consume_invalid: bool,
+) -> Result<RunsRead> {
     use quick_xml::events::Event;
     let attributes = |element: &quick_xml::events::BytesStart<'_>| -> Result<Box<str>> {
         let raw = std::str::from_utf8(element.attributes_raw())
@@ -2661,6 +2684,15 @@ fn read_runs(reader: &mut quick_xml::Reader<&[u8]>, consume_invalid: bool) -> Re
             Err(_error) if consume_invalid && !valid => return Ok(RunsRead::Aborted),
             Err(error) => return Err(invalid(format!("malformed string item: {error}"))),
         };
+        if ANNOTATED
+            && depth == 0
+            && matches!(&event, Event::Start(e) | Event::Empty(e)
+            if matches!(e.local_name().as_ref(), b"rPh" | b"phoneticPr"))
+        {
+            return Ok(RunsRead::Complete(
+                (!runs.is_empty()).then(|| crate::RichText::from_runs(runs)),
+            ));
+        }
         match event {
             Event::Start(element) => {
                 depth += 1;

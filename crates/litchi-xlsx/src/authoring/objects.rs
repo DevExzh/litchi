@@ -121,6 +121,23 @@ impl ObjectParts {
         }
     }
 
+    /// Return the effective type and alignment for an authored string.
+    #[must_use]
+    pub fn phonetic_format(&self, index: u32) -> (crate::PhoneticType, crate::PhoneticAlignment) {
+        self.phonetic_formats.get(&index).copied().unwrap_or((
+            crate::PhoneticType::FullWidthKatakana,
+            crate::PhoneticAlignment::Left,
+        ))
+    }
+
+    /// Whether the specified zero-based cell requests visible guides.
+    #[must_use]
+    pub fn shows_phonetic(&self, sheet: usize, row: u32, column: u32) -> bool {
+        self.sheets
+            .get(&sheet)
+            .is_some_and(|s| s.visible_guides.contains(&(row, column)))
+    }
+
     /// Display the pronunciation guide for this zero-based cell. Other
     /// cells sharing the same string retain their own visibility.
     pub fn show_phonetic(&mut self, sheet: usize, row: u32, column: u32) {

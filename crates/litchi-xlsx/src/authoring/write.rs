@@ -1758,6 +1758,23 @@ mod tests {
         for cell in ["C1", "D1"] {
             assert!(cells.contains(&format!(r#"<c r="{cell}" t="s"><v>0</v>"#)));
         }
+        let reopened = crate::Package::from_bytes(&output).unwrap();
+        let sheet = reopened.workbook().sheet("Readings").unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        let at = |column| {
+            readings
+                .get(crate::Address::at(0, column).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(at(0).guide.text, "かぜ");
+        assert_eq!(at(0).guide.runs, [(0, 1, 0, 2)]);
+        assert_eq!(at(0).shared_key, at(2).shared_key);
+        assert_ne!(at(0).shared_key, at(1).shared_key);
+        assert!(at(0).visible && !at(2).visible);
+        assert_eq!(at(2).alignment, crate::PhoneticAlignment::Center);
+        assert_eq!(at(1).alignment, crate::PhoneticAlignment::Left);
+        assert_eq!(at(3).kind, crate::PhoneticType::Hiragana);
     }
 
     #[test]
