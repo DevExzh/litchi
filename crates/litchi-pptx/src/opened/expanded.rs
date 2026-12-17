@@ -223,9 +223,53 @@ fn outer_prefixes(fragment: &[u8]) -> Result<BTreeSet<Option<Vec<u8>>>> {
     }
 }
 
+/// The prefixes spelled as `prefix:local` in the attribute values and
+/// character data of `fragment`, such as the `m` of `xsi:type="m:string"`.
+fn value_prefixes(fragment: &[u8]) -> Result<BTreeSet<Vec<u8>>> {
+    fn name_start(byte: u8) -> bool {
+        byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80
+    }
+    fn name_byte(byte: u8) -> bool {
+        name_start(byte) || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+    }
+    fn scan(value: &[u8], out: &mut BTreeSet<Vec<u8>>) {
+        for (colon, _) in value.iter().enumerate().filter(|(_, byte)| **byte == b':') {
+            if !value.get(colon + 1).copied().is_some_and(name_start) {
+                continue;
+            }
+            let start = value[..colon]
+                .iter()
+                .rposition(|&byte| !name_byte(byte))
+                .map_or(0, |at| at + 1);
+            if start < colon && name_start(value[start]) && value[start..colon] != *b"xml" {
+                out.insert(value[start..colon].to_vec());
+            }
+        }
+    }
+    let mut reader = Reader::from_reader(fragment);
+    reader.config_mut().check_end_names = true;
+    let mut out = BTreeSet::new();
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attribute in tag.checked_attributes() {
+                    let attribute = attribute.map_err(|_| malformed())?;
+                    if !is_declaration(attribute.key.as_ref()) {
+                        scan(attribute.value.as_ref(), &mut out);
+                    }
+                }
+            },
+            Event::Text(text) => scan(text.as_ref(), &mut out),
+            Event::Eof => return Ok(out),
+            _ => {},
+        }
+    }
+}
+
 /// `fragment`, taken where `from` is in scope, for writing where `to` is:
 /// its root declares, as spelled in the source, every prefix it uses whose
-/// binding differs at the new place. The result is checked with
+/// binding differs at the new place, in a name or as the prefix of a
+/// qualified value. The result is checked with
 /// [`same_names`]; a prefix the source leaves unbound but the new place
 /// binds cannot be undeclared, and refuses the edit.
 pub(crate) fn relocate(
@@ -238,7 +282,20 @@ pub(crate) fn relocate(
         return Ok(Vec::new());
     }
     let mut additions = Vec::new();
-    for prefix in outer_prefixes(fragment)? {
+    let named = outer_prefixes(fragment)?;
+    // A prefix spelled in a value (such as `xsi:type="m:string"`) has the
+    // meaning of its binding at the source too. It may also be no prefix at
+    // all, so a binding the source lacks is not declared, never refused.
+    let valued: Vec<Option<Vec<u8>>> = value_prefixes(fragment)?
+        .into_iter()
+        .map(Some)
+        .filter(|prefix| !named.contains(prefix))
+        .collect();
+    let candidates = named
+        .iter()
+        .map(|prefix| (prefix, true))
+        .chain(valued.iter().map(|prefix| (prefix, false)));
+    for (prefix, by_name) in candidates {
         // A prefix is resolved through a name that carries it.
         let qualified = prefix
             .as_deref()
@@ -259,6 +316,7 @@ pub(crate) fn relocate(
             ResolveResult::Bound(Namespace(raw)) => raw,
             // An unbound default namespace is declared empty.
             ResolveResult::Unbound if prefix.is_none() => b"",
+            _ if !by_name => continue,
             _ => return Err(changed(operation)),
         };
         let quote = if raw.contains(&b'"') { b'\'' } else { b'"' };
@@ -525,6 +583,26 @@ mod tests {
         let from = NamespaceResolver::default();
         let to = scope(&[r#"<p xmlns:v="urn:v">"#]);
         assert!(relocate(br#"<v:t/>"#, &from, &to, "test").is_err());
+    }
+
+    #[test]
+    fn a_prefix_spelled_in_a_qualified_value_keeps_its_source_binding() {
+        const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
+        let from = scope(&[&format!(
+            r#"<p xmlns:x="{XSI}" xmlns:m="http://www.w3.org/2001/XMLSchema">"#
+        )]);
+        let to = scope(&[&format!(r#"<p xmlns:x="{XSI}" xmlns:m="urn:target">"#)]);
+        let fragment =
+            br#"<a:ext uri="urn:formatting"><v:k xmlns:v="urn:v" x:type="m:string"/></a:ext>"#;
+        let moved = relocate(fragment, &from, &to, "test").unwrap();
+        assert_eq!(
+            moved,
+            br#"<a:ext xmlns:m="http://www.w3.org/2001/XMLSchema" uri="urn:formatting"><v:k xmlns:v="urn:v" x:type="m:string"/></a:ext>"#
+        );
+        // A value prefix the source does not bind is left alone, and a URL
+        // or a prefix equal at both places adds nothing.
+        let plain = br#"<a:ext uri="https://example.org/x"><v:k xmlns:v="urn:v" v:q="z:local x:type"/></a:ext>"#;
+        assert_eq!(relocate(plain, &from, &to, "test").unwrap(), plain);
     }
 
     #[test]
