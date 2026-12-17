@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{Node, child, children, dropped_content, qualified, root};
-use crate::opened::xml::{empty_run, escape_character_data, span_bytes};
+use crate::opened::xml::{empty_run, end_mark_rebinding, escape_character_data, span_bytes};
 use crate::{Error, Result};
 
 /// Admit every append before copying. In particular a long list of empty lines
@@ -105,7 +105,9 @@ fn copied_end_identity() -> Error {
 }
 
 impl Template {
-    fn read(xml: &[u8]) -> Result<Self> {
+    /// `context` is the document holding the paragraph `xml` and the
+    /// paragraph's start in it, which give the paragraph's namespace.
+    fn read(xml: &[u8], context: Option<(&[u8], usize)>) -> Result<Self> {
         let p = root(xml)?;
         let kids = children(xml, &p)?;
         for kid in &kids {
@@ -151,7 +153,21 @@ impl Template {
         let (run_xml, run) = if let Some(run) = child(xml, &kids, b"r") {
             (xml, run.clone())
         } else {
-            empty = empty_run(p.qname(xml), props(b"endParaRPr"))?;
+            let end_mark = props(b"endParaRPr");
+            // The paragraph's namespace matters only when the end mark
+            // declares the paragraph's prefix itself.
+            let namespace = match (end_mark, context) {
+                (Some(raw), Some((document, start)))
+                    if end_mark_rebinding(p.qname(xml), raw).is_some() =>
+                {
+                    let outer = super::expanded::scopes_at(document, &[start])?;
+                    let outer = outer.first().cloned().unwrap_or_default();
+                    let scope = super::expanded::inside(&opening(xml, &p), &outer)?;
+                    super::expanded::bound(&scope, p.prefix(xml))
+                },
+                _ => None,
+            };
+            empty = empty_run(p.qname(xml), namespace.as_deref(), end_mark)?;
             (empty.as_slice(), root(&empty)?)
         };
         let run_kids = children(run_xml, &run)?;
@@ -256,7 +272,10 @@ pub(in crate::opened) fn rewrite(
     let mut lines = text.split('\n');
     for (i, paragraph) in paragraphs.iter().enumerate() {
         output.append(span_bytes(xml, *cursor..paragraph.start)?)?;
-        let mut template = Template::read(span_bytes(xml, paragraph.clone())?)?;
+        let mut template = Template::read(
+            span_bytes(xml, paragraph.clone())?,
+            Some((xml, paragraph.start)),
+        )?;
         if let Some(line) = lines.next() {
             template.write(line, output)?;
         }
@@ -323,7 +342,7 @@ pub(in crate::opened) fn can_repeat_in_source_patch(
             _ => return Ok(false),
         }
     }
-    let template = match Template::read(xml) {
+    let template = match Template::read(xml, None) {
         Ok(template) => template,
         Err(Error::Refused(_) | Error::Invalid(_)) => return Ok(false),
         Err(error) => return Err(error),

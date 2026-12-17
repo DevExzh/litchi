@@ -1379,9 +1379,9 @@ pub(crate) fn insert_run_into_empty_text(
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
-    // The open paragraph's name and depth, then the open `endParaRPr`'s
-    // start, name and depth.
-    let mut paragraph: Option<(Vec<u8>, usize)> = None;
+    // The open paragraph's name, depth and namespace, then the open
+    // `endParaRPr`'s start, name and depth.
+    let mut paragraph: Option<(Vec<u8>, usize, &'static [u8])> = None;
     let mut properties: Option<(usize, Vec<u8>, usize)> = None;
     let mut depth = 0usize;
     let mut nodes = 0usize;
@@ -1391,6 +1391,14 @@ pub(crate) fn insert_run_into_empty_text(
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let drawing = is_drawing(&namespace);
+        let element_namespace = if matches!(
+            &namespace,
+            ResolveResult::Bound(Namespace(value)) if *value == STRICT_DRAWINGML_NAMESPACE
+        ) {
+            STRICT_DRAWINGML_NAMESPACE
+        } else {
+            DRAWINGML_NAMESPACE
+        };
         drop(namespace);
         let end = position(&reader, origin)?;
         let inside = owner.contains(&start);
@@ -1405,15 +1413,19 @@ pub(crate) fn insert_run_into_empty_text(
                         if empty {
                             let mut replacement = text_span_bytes(xml, start..end - 2)?.to_vec();
                             replacement.push(b'>');
-                            replacement.extend_from_slice(&empty_run(&name, None)?);
+                            replacement.extend_from_slice(&empty_run(
+                                &name,
+                                Some(element_namespace),
+                                None,
+                            )?);
                             replacement.extend_from_slice(b"</");
                             replacement.extend_from_slice(&name);
                             replacement.push(b'>');
                             return splice(xml, &owner, start..end, &replacement).map(Some);
                         }
-                        paragraph = Some((name, depth + 1));
+                        paragraph = Some((name, depth + 1, element_namespace));
                     },
-                    Some((paragraph_name, paragraph_depth))
+                    Some((paragraph_name, paragraph_depth, paragraph_namespace))
                         if depth == *paragraph_depth
                             && properties.is_none()
                             && drawing
@@ -1421,7 +1433,8 @@ pub(crate) fn insert_run_into_empty_text(
                     {
                         if empty {
                             let raw = text_span_bytes(xml, start..end)?;
-                            let run = empty_run(paragraph_name, Some(raw))?;
+                            let run =
+                                empty_run(paragraph_name, Some(*paragraph_namespace), Some(raw))?;
                             return splice(xml, &owner, start..start, &run).map(Some);
                         }
                         properties = Some((start, name, depth + 1));
@@ -1442,19 +1455,21 @@ pub(crate) fn insert_run_into_empty_text(
                 }
             },
             Event::End(_) => {
-                if let (Some((paragraph_name, _)), Some((properties_start, _, properties_depth))) =
-                    (&paragraph, &properties)
+                if let (
+                    Some((paragraph_name, _, paragraph_namespace)),
+                    Some((properties_start, _, properties_depth)),
+                ) = (&paragraph, &properties)
                     && depth == *properties_depth
                 {
                     let raw = text_span_bytes(xml, *properties_start..end)?;
-                    let run = empty_run(paragraph_name, Some(raw))?;
+                    let run = empty_run(paragraph_name, Some(*paragraph_namespace), Some(raw))?;
                     return splice(xml, &owner, *properties_start..*properties_start, &run)
                         .map(Some);
                 }
-                if let Some((paragraph_name, paragraph_depth)) = &paragraph
+                if let Some((paragraph_name, paragraph_depth, paragraph_namespace)) = &paragraph
                     && depth == *paragraph_depth
                 {
-                    let run = empty_run(paragraph_name, None)?;
+                    let run = empty_run(paragraph_name, Some(*paragraph_namespace), None)?;
                     return splice(xml, &owner, start..start, &run).map(Some);
                 }
                 depth = depth
@@ -1470,10 +1485,34 @@ pub(crate) fn insert_run_into_empty_text(
     }
 }
 
+/// The value with which the start tag of `properties`, a raw
+/// `a:endParaRPr`, declares the prefix of the paragraph name `paragraph`
+/// (the default namespace for an unprefixed paragraph), if it does.
+pub(super) fn end_mark_rebinding(paragraph: &[u8], properties: &[u8]) -> Option<Vec<u8>> {
+    let mut declaration = b"xmlns".to_vec();
+    if let Some(separator) = paragraph.iter().rposition(|byte| *byte == b':') {
+        declaration.push(b':');
+        declaration.extend_from_slice(&paragraph[..separator]);
+    }
+    let mut reader = Reader::from_reader(properties);
+    match reader.read_event() {
+        Ok(Event::Start(own) | Event::Empty(own)) => own
+            .checked_attributes()
+            .filter_map(std::result::Result::ok)
+            .find(|attribute| attribute.key.as_ref() == declaration)
+            .map(|attribute| attribute.value.into_owned()),
+        _ => None,
+    }
+}
+
 /// `<a:r>[<a:rPr …/>]<a:t></a:t></a:r>` with the prefix of the paragraph
 /// name `paragraph`; `properties` is a raw `a:endParaRPr` element to copy as
-/// the run properties.
-pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<Vec<u8>> {
+/// the run properties, and `namespace` the paragraph's namespace when known.
+pub(super) fn empty_run(
+    paragraph: &[u8],
+    namespace: Option<&[u8]>,
+    properties: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let prefix = match paragraph.iter().rposition(|byte| *byte == b':') {
         Some(separator) => &paragraph[..=separator],
         None => &[][..],
@@ -1498,32 +1537,17 @@ pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<V
             })
             .ok_or_else(|| invalid("opened-presentation paragraph properties are malformed"))?;
         // The renamed element takes the paragraph's prefix, so a declaration
-        // of that prefix on the copied tag binds it: one to DrawingML keeps
-        // it a run property block, any other would move it to another
-        // namespace.
-        let mut declaration = b"xmlns".to_vec();
-        if let Some(name) = prefix.strip_suffix(b":") {
-            declaration.push(b':');
-            declaration.extend_from_slice(name);
-        }
-        let mut reader = Reader::from_reader(raw);
-        if let Ok(Event::Start(own) | Event::Empty(own)) = reader.read_event()
-            && own.checked_attributes().any(|attribute| {
-                attribute.is_ok_and(|a| {
-                    a.key.as_ref() == declaration
-                        && !matches!(
-                            a.value.as_ref(),
-                            b"http://schemas.openxmlformats.org/drawingml/2006/main"
-                                | b"http://purl.oclc.org/ooxml/drawingml/main"
-                        )
-                })
-            })
+        // of that prefix on the copied tag binds it: only the paragraph's own
+        // namespace keeps the copy in the run's namespace; any other, even
+        // the other DrawingML namespace, would move it.
+        if let Some(bound) = end_mark_rebinding(paragraph, raw)
+            && namespace != Some(bound.as_slice())
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "set_text_properties",
-                "the new text run would copy end-of-paragraph properties that redeclare the \
-                 paragraph's namespace prefix",
+                "the new text run would copy end-of-paragraph properties that bind the \
+                 paragraph's namespace prefix to another namespace",
             ));
         }
         let mut new_name = prefix.to_vec();

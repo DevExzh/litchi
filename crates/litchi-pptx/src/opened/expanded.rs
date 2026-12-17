@@ -437,6 +437,22 @@ pub(crate) fn binds_as_spelled(scope: &NamespaceResolver, prefix: &[u8], namespa
     matches!(scope.resolve_prefix(wanted, true), ResolveResult::Bound(Namespace(raw)) if raw == namespace)
 }
 
+/// The namespace `scope` binds `prefix` to, as spelled; an empty prefix
+/// names the default namespace.
+pub(crate) fn bound(scope: &NamespaceResolver, prefix: &[u8]) -> Option<Vec<u8>> {
+    let resolved = if prefix.is_empty() {
+        scope.resolve_element(quick_xml::name::QName(b"x")).0
+    } else {
+        let qualified = [prefix, b":x".as_slice()].concat();
+        let wanted = quick_xml::name::QName(&qualified).prefix();
+        scope.resolve_prefix(wanted, true)
+    };
+    match resolved {
+        ResolveResult::Bound(Namespace(raw)) => Some(raw.to_vec()),
+        _ => None,
+    }
+}
+
 /// Whether `prefix` is bound to any namespace in `scope`.
 pub(crate) fn binds(scope: &NamespaceResolver, prefix: &[u8]) -> bool {
     let qualified = [prefix, b":x".as_slice()].concat();

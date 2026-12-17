@@ -2449,6 +2449,7 @@ fn whole_shape_replacement_keeps_the_inherited_namespaces_of_its_templates() -> 
 #[test]
 fn a_run_made_from_end_properties_that_rebind_the_paragraph_prefix_is_refused() -> Result<()> {
     const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
     let shape_text = |xml: &str, text| {
         super::xml::stage_shape_texts_with_limits(
             xml.as_bytes(),
@@ -2469,9 +2470,28 @@ fn a_run_made_from_end_properties_that_rebind_the_paragraph_prefix_is_refused() 
     let redundant = with_paragraphs(&format!(
         r#"<a:p><a:endParaRPr xmlns:a="{DML}" lang="fr-FR" sz="2400"/></a:p>"#
     ))?;
+    // The other DrawingML namespace would move the copy out of the run's
+    // namespace too, whether the prefix is named or the default.
+    let strict = with_paragraphs(&format!(
+        r#"<a:p><w:endParaRPr xmlns:w="{DML}" xmlns:a="{STRICT}" lang="fr-FR"/></a:p>"#
+    ))?;
+    let strict_default = with_paragraphs(&format!(
+        r#"<p xmlns="{DML}"><endParaRPr xmlns="{STRICT}" lang="fr-FR"><a:latin typeface="Arial"/></endParaRPr></p>"#
+    ))?;
+    let same_default = with_paragraphs(&format!(
+        r#"<p xmlns="{DML}"><endParaRPr xmlns="{DML}" lang="fr-FR"/></p>"#
+    ))?;
     for text in ["Changed", "First\nSecond"] {
-        let result = shape_text(&rebinding, text);
-        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        for refused in [&rebinding, &strict, &strict_default] {
+            let result = shape_text(refused, text);
+            assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        }
+        let (after, _) = shape_text(&same_default, text)?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert!(
+            after.contains(&format!(r#"<rPr xmlns="{DML}" lang="fr-FR"/><t>"#)),
+            "{after}"
+        );
         let (after, _) = shape_text(&ordinary, text)?;
         let after = String::from_utf8(after.unwrap()).unwrap();
         assert!(after.contains(r#"<a:rPr xmlns:g="#), "{after}");
