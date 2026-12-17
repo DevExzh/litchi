@@ -2464,13 +2464,120 @@ fn a_run_made_from_end_properties_that_rebind_the_paragraph_prefix_is_refused() 
     let ordinary = with_paragraphs(&format!(
         r#"<a:p><g:endParaRPr xmlns:g="{DML}" lang="ja-JP" sz="2600"><!--Marker--></g:endParaRPr></a:p>"#
     ))?;
+    // A declaration of the same DrawingML namespace keeps the run property
+    // block where it is.
+    let redundant = with_paragraphs(&format!(
+        r#"<a:p><a:endParaRPr xmlns:a="{DML}" lang="fr-FR" sz="2400"/></a:p>"#
+    ))?;
     for text in ["Changed", "First\nSecond"] {
         let result = shape_text(&rebinding, text);
         assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
         let (after, _) = shape_text(&ordinary, text)?;
         let after = String::from_utf8(after.unwrap()).unwrap();
         assert!(after.contains(r#"<a:rPr xmlns:g="#), "{after}");
+        let (after, _) = shape_text(&redundant, text)?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert!(
+            after.contains(&format!(
+                r#"<a:rPr xmlns:a="{DML}" lang="fr-FR" sz="2400"/><a:t>"#
+            )),
+            "{after}"
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn lines_repeat_formatting_extensions_without_identities() -> Result<()> {
+    let ext = |payload: &str| {
+        format!(r#"<a:extLst><a:ext uri="urn:formatting">{payload}</a:ext></a:extLst>"#)
+    };
+    let font = r#"<v:font xmlns:v="urn:formatting" weight="400"/>"#;
+    let paragraph = TextTarget::Paragraph {
+        shape: at(0),
+        paragraph: at(0),
+    };
+    for rpr in [
+        format!(r#"<a:rPr lang="hu-HU" sz="2700">{}</a:rPr>"#, ext(font)),
+        format!(
+            r#"<a:rPr lang="hu-HU" sz="2700"><a:ln>{}</a:ln></a:rPr>"#,
+            ext(font)
+        ),
+    ] {
+        let xml = with_paragraphs(&format!("<a:p><a:r>{rpr}<a:t>X</a:t></a:r></a:p>"))?;
+        for target in [paragraph, TextTarget::Shape { shape: at(0) }] {
+            for properties in [
+                TextProperties::default().with_text("Alpha\nOmega"),
+                TextProperties::default()
+                    .with_text("Alpha\nOmega")
+                    .with_bold(Some(true)),
+            ] {
+                let after = stage(&xml, &[TextAssignment::new(target, properties)])?;
+                // One font property for each formatted segment.
+                let fonts = after.matches("<v:font ").count();
+                assert!(fonts >= 2, "{after}");
+                assert_eq!(fonts, after.matches(r#"sz="2700""#).count(), "{after}");
+                assert!(
+                    after.contains(">Alpha<") && after.contains(">Omega<"),
+                    "{after}"
+                );
+            }
+        }
+    }
+    // Identities, relationship references, other prefixed attributes,
+    // comments, processing instructions and hyperlink extensions stay once.
+    for rpr in [
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f" xml:id="Once"/>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f" id="7"/>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f" r:embed="rId2"/>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f" v:w="1"/>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f"><!--Note--></v:font>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU">{}</a:rPr>"#,
+            ext(r#"<v:font xmlns:v="urn:f"><?pi x?></v:font>"#)
+        ),
+        format!(
+            r#"<a:rPr lang="hu-HU"><a:hlinkClick action="ppaction://noaction">{}</a:hlinkClick></a:rPr>"#,
+            ext(font)
+        ),
+    ] {
+        let xml = with_paragraphs(&format!("<a:p><a:r>{rpr}<a:t>X</a:t></a:r></a:p>"))?;
+        let lines = TextProperties::default().with_text("Alpha\nOmega");
+        assert_eq!(
+            refusal(stage(&xml, &[TextAssignment::new(paragraph, lines)])),
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "{rpr}"
+        );
+    }
+    // A split of a run with extension content is still refused.
+    let xml = with_paragraphs(&format!(
+        r#"<a:p><a:r><a:rPr lang="hu-HU">{}</a:rPr><a:t>alpha</a:t></a:r></a:p>"#,
+        ext(font)
+    ))?;
+    let span = TextTarget::RunSpan {
+        shape: at(0),
+        paragraph: at(0),
+        run: at(0),
+        start: 0,
+        end: 2,
+    };
+    let bold = TextProperties::default().with_bold(Some(true));
+    assert!(stage(&xml, &[TextAssignment::new(span, bold)]).is_err());
     Ok(())
 }
 

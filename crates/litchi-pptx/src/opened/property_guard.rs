@@ -469,7 +469,15 @@ fn repeatable_at(
             // kept once.
             extensible(local)
                 && declarations_only(xml, kid)?
-                && (kid.empty || empty_extensions(xml, kid, scope.as_deref(), prefix, once)?)
+                && (kid.empty
+                    || empty_extensions(
+                        xml,
+                        kid,
+                        scope.as_deref(),
+                        prefix,
+                        bookmarks && !matches!(local, b"hlinkClick" | b"hlinkMouseOver"),
+                        once,
+                    )?)
         } else {
             repeatable_child(local, name)
         };
@@ -486,12 +494,14 @@ fn repeatable_at(
 /// Whether every child of the extension list `list` is a DrawingML `ext`
 /// whose only attribute, besides namespace declarations, is an unprefixed
 /// `uri`, and which holds nothing but whitespace, comments and processing
-/// instructions; so is the content between them.
+/// instructions; so is the content between them. With `content`, an `ext`
+/// may also hold a [`formatting_payload`].
 fn empty_extensions(
     xml: &[u8],
     list: &Node,
     inherited: Option<&NamespaceResolver>,
     prefix: &[u8],
+    content: bool,
     once: &mut Vec<Range<usize>>,
 ) -> Result<bool> {
     let scope = child_scope(xml, list, inherited)?;
@@ -519,10 +529,11 @@ fn empty_extensions(
         if uri != 1 || markup_gap(xml, cursor..ext.span.start, &mut kept).is_err() {
             return Ok(false);
         }
-        if !ext.empty
-            && (!children(xml, &ext)?.is_empty()
-                || markup_gap(xml, ext.open_end..ext.close_start, &mut kept).is_err())
-        {
+        let repeatable = ext.empty
+            || (content && formatting_payload(&xml[ext.open_end..ext.close_start]))
+            || (children(xml, &ext)?.is_empty()
+                && markup_gap(xml, ext.open_end..ext.close_start, &mut kept).is_ok());
+        if !repeatable {
             return Ok(false);
         }
         cursor = ext.span.end;
@@ -532,6 +543,51 @@ fn empty_extensions(
     }
     once.extend(kept);
     Ok(true)
+}
+
+/// Whether `content`, an extension's content, is formatting a copy may
+/// repeat: elements, with whitespace between them, whose attributes are all
+/// unprefixed namespace declarations or unprefixed attributes other than
+/// `id`, and which hold no comment or processing instruction. An identity,
+/// a relationship reference or any other prefixed attribute may occur only
+/// once or carry meaning a copy would change.
+fn formatting_payload(content: &[u8]) -> bool {
+    let mut reader = Reader::from_reader(content);
+    let mut depth = 0usize;
+    let mut elements = 0usize;
+    loop {
+        let tag = match reader.read_event() {
+            Ok(Event::Start(tag)) => {
+                depth += 1;
+                tag
+            },
+            Ok(Event::Empty(tag)) => tag,
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+                continue;
+            },
+            Ok(Event::Text(text)) => {
+                if depth == 0 && !text.iter().all(u8::is_ascii_whitespace) {
+                    return false;
+                }
+                continue;
+            },
+            Ok(Event::CData(_) | Event::GeneralRef(_)) if depth > 0 => continue,
+            Ok(Event::Eof) => return elements > 0 && depth == 0,
+            _ => return false,
+        };
+        elements += 1;
+        for attribute in tag.checked_attributes() {
+            let Ok(attribute) = attribute else {
+                return false;
+            };
+            let key = attribute.key.as_ref();
+            let declaration = key == b"xmlns" || key.starts_with(b"xmlns:");
+            if !declaration && (key.contains(&b':') || key == b"id") {
+                return false;
+            }
+        }
+    }
 }
 
 /// Check that `xml[gap]`, the content between two children, is only

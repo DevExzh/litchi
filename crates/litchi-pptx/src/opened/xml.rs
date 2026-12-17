@@ -1498,7 +1498,8 @@ pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<V
             })
             .ok_or_else(|| invalid("opened-presentation paragraph properties are malformed"))?;
         // The renamed element takes the paragraph's prefix, so a declaration
-        // of that prefix on the copied tag would move it to another
+        // of that prefix on the copied tag binds it: one to DrawingML keeps
+        // it a run property block, any other would move it to another
         // namespace.
         let mut declaration = b"xmlns".to_vec();
         if let Some(name) = prefix.strip_suffix(b":") {
@@ -1507,9 +1508,16 @@ pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<V
         }
         let mut reader = Reader::from_reader(raw);
         if let Ok(Event::Start(own) | Event::Empty(own)) = reader.read_event()
-            && own
-                .checked_attributes()
-                .any(|attribute| attribute.is_ok_and(|a| a.key.as_ref() == declaration))
+            && own.checked_attributes().any(|attribute| {
+                attribute.is_ok_and(|a| {
+                    a.key.as_ref() == declaration
+                        && !matches!(
+                            a.value.as_ref(),
+                            b"http://schemas.openxmlformats.org/drawingml/2006/main"
+                                | b"http://purl.oclc.org/ooxml/drawingml/main"
+                        )
+                })
+            })
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
