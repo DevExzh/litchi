@@ -32,8 +32,8 @@ properties each of the three formats can edit.
 A Pages document reads through `document()`, a Keynote presentation through
 `presentation()` and a Numbers workbook through `workbook()`.
 
-- A Pages document's paragraphs are the lines of its sections' body text,
-  the same paragraphs `/body/p[N]` addresses. Each is one unstyled run.
+- A Pages document's paragraphs come from its sections' body text.
+  `/body/p[N]` addresses the same paragraphs. Each is one unstyled run.
   `elements()` lists the paragraphs, then the body tables. Use `File::text()`
   or Markdown to read the tables in place.
 - A Keynote slide reports its title, name, text, speaker notes
@@ -78,6 +78,19 @@ pass each format's source and semantic limits.
 
 The `litchi::pages`, `litchi::keynote` and `litchi::numbers` modules are the
 format crates, for format-specific reading and writing.
+
+## Paragraph boundaries
+
+Pages body text and Keynote text objects follow the paragraph starts in
+iWork text storage. Each carriage return, line feed, vertical tab, form
+feed or paragraph separator (U+2029) ends one paragraph. The line
+separator (U+2028) stays inside the paragraph. For example, `A\r\nB`
+has an empty second paragraph, even if an app's scripting interface
+reports just two paragraphs.
+
+Editing one paragraph preserves the surrounding separators. Supply a
+single paragraph as its replacement. To enter multiple paragraphs in one
+edit, set the enclosing text instead.
 
 ## Table text and formulas
 

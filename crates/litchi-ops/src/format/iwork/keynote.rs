@@ -11,8 +11,8 @@
 //! `width`, `height`, `rotation` and `zorder` and the run properties `bold`,
 //! `italic`, `size`, `color` and `font.latin`.
 //!
-//! A text's paragraphs are the lines of its storage text: Keynote separates
-//! paragraphs with a newline. Character runs are split at paragraph
+//! Paragraphs follow the saved text storage's boundaries.
+//! Character runs are split at paragraph
 //! boundaries and join the tree the first time a read reaches a paragraph's
 //! children (reading them decodes each drawable's character-style table).
 
@@ -622,7 +622,7 @@ fn paragraphs(
     [slide, container, drawable]: [usize; 3],
 ) -> Vec<u32> {
     value
-        .split('\n')
+        .split(litchi_keynote::slide::text::is_break)
         .enumerate()
         .map(|(line, paragraph)| {
             tree.push(parent, Kind::Paragraph)
@@ -690,7 +690,7 @@ fn runs(tree: &mut TreeBuilder<Kind>, deferred: &Deferred, runs: &[TextRun]) {
                 break;
             }
         }
-        // The newline after the paragraph.
+        // Each paragraph separator occupies one scalar in the run spans.
         start = end + 1;
     }
 }

@@ -506,6 +506,8 @@ pub mod order {
 
 /// Exact-source transactions for one slide's title or body text.
 pub mod text {
+    pub use litchi_iwa_text::paragraph::is_break;
+
     pub use crate::package::slide_text::{
         Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
     };

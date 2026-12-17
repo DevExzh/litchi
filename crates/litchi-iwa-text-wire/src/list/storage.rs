@@ -35,31 +35,20 @@ fn single<'a>(found: &[&'a [u8]], reason: &'static str) -> NativeResult<Option<&
     }
 }
 
-/// Paragraph starts as the host computes them: index zero, then after each
-/// `\n` (a `\r\n` pair counts once), `\r`, U+2028 and U+2029.
+/// Positions match the paragraph-style boundaries in the concatenated text.
 fn paragraph_starts(fragments: &[&str]) -> NativeResult<Vec<u32>> {
     let mut starts = vec![0u32];
     let mut index = 0u32;
-    let mut previous_was_carriage_return = false;
     for fragment in fragments {
         for character in fragment.chars() {
             index = index
                 .checked_add(u32::try_from(character.len_utf16()).unwrap_or(2))
                 .ok_or(NativeError::Invalid("storage text UTF-16 length overflow"))?;
-            match character {
-                '\n' => {
-                    if previous_was_carriage_return {
-                        starts.pop();
-                    }
-                    starts.push(index);
-                },
-                '\r' | '\u{2028}' | '\u{2029}' => starts.push(index),
-                _ => {},
+            if litchi_iwa_text::paragraph::is_break(character) {
+                starts.push(index);
             }
-            previous_was_carriage_return = character == '\r';
         }
     }
-    starts.dedup();
     Ok(starts)
 }
 
@@ -510,4 +499,34 @@ pub(super) fn with_numbering(
         },
     };
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use litchi_iwa_common::WireLimits;
+    use litchi_iwa_text::TextPosition;
+    use litchi_iwa_text::paragraph::list::ParagraphListLevel;
+
+    #[test]
+    fn native_paragraph_starts_count_independent_utf16_breaks() {
+        let fragments = ["A😀\r", "\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r"];
+        assert_eq!(
+            super::paragraph_starts(&fragments).unwrap(),
+            [0, 4, 5, 9, 11, 13, 15]
+        );
+    }
+
+    #[test]
+    fn inline_line_separator_cannot_acquire_a_list_level() {
+        // Storage text A, line separator, B and a single level at zero.
+        let storage = b"\x1a\x05A\xe2\x80\xa8B\x32\x08\x0a\x06\x08\x00\x10\x00\x18\x00";
+        let position = TextPosition::from_utf16_index(2).unwrap();
+        let result = crate::list::with_level(
+            storage,
+            position,
+            ParagraphListLevel::ONE,
+            WireLimits::default(),
+        );
+        assert!(matches!(result, Err(crate::list::Error::Refused(_))));
+    }
 }

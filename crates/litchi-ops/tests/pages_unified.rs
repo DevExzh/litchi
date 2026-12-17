@@ -238,6 +238,57 @@ fn anchored_objects_survive_paragraph_writes_and_go_with_their_paragraph() {
 }
 
 #[test]
+fn native_paragraph_boundaries_agree_across_pages_views_and_edits() {
+    let package = litchi_pages::Package::open(fixture("pages/basic.pages")).unwrap();
+    let source = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+    let commit = package.set_section_text(0_usize, source).unwrap();
+    let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
+    assert_eq!(prop(&file, "/", "paragraphCount").as_deref(), Some("7"));
+    assert_eq!(file.document().unwrap().paragraph_count().unwrap(), 7);
+    assert_eq!(
+        paragraphs(&file),
+        ["A😀", "", "B\u{2028}C", "D", "E", "F", ""]
+    );
+    for value in ["\r", "\n", "\u{2029}", "\u{b}", "\u{c}"] {
+        assert!(
+            file.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => value }
+            )
+            .is_err()
+        );
+    }
+    let updated = file
+        .edit(|tx| {
+            tx.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => "inserted" },
+            )?;
+            tx.set(
+                "/body/p[5]",
+                props! { litchi_ops::Key::wire("text") => "changed" },
+            )
+        })
+        .unwrap();
+    let updated = updated.into_file();
+    let reopened = reopen(&updated);
+    assert_eq!(text(&reopened, "/body/p[5]").as_deref(), Some("changed"));
+    assert_eq!(text(&reopened, "/body/p[3]").as_deref(), Some("B\u{2028}C"));
+    let package = litchi_pages::Package::from_bytes(&updated.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        package.section_text(0_usize).unwrap(),
+        "A😀\rinserted\nB\u{2028}C\u{2029}D\u{b}changed\u{c}F\r"
+    );
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = reopened.to_markdown().unwrap();
+        assert!(markdown.contains("D\n\nchanged\n\nF"));
+        assert!(!markdown.contains(['\r', '\u{2029}', '\u{b}', '\u{c}']));
+    }
+}
+
+#[test]
 fn page_layout_keeps_stored_body_content_out_of_reads_and_edits() {
     let package =
         litchi_pages::Package::open(fixture("pages/body-table-cells-native.pages")).unwrap();

@@ -3,8 +3,7 @@
 //! from `litchi_pages::Package` and written through its focused
 //! transactions.
 //!
-//! A paragraph is one line of its section's body text: Pages separates
-//! paragraphs with a newline in the section's text storage. The paragraph
+//! Each paragraph lies between native breaks in section text. The paragraph
 //! writes (`set` of `text`, `add`, `remove`, `move`, `swap`) run the leaf's
 //! paragraph transaction (`litchi_pages::section::paragraphs`), which turns
 //! them into exact-source section-text splices: one splice for a whole run
@@ -27,6 +26,7 @@ use std::collections::BTreeMap;
 use litchi_core::{FileFormat, Position};
 use litchi_pages::footnote::Kind as NoteKind;
 use litchi_pages::header_footer::{HeaderFooterSelector, Kind as HeaderKind, Template};
+use litchi_pages::section::paragraphs::is_break;
 use litchi_pages::section::text_style::CharacterProperties;
 use litchi_pages::{BodyChartSelector, BodyTableSelector, Package};
 
@@ -640,7 +640,7 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
     for (index, section) in sections.iter().enumerate() {
         let value = section_text(package, index);
         let mut lines = 0_usize;
-        for (line, paragraph) in value.split('\n').enumerate() {
+        for (line, paragraph) in value.split(is_break).enumerate() {
             let (shown, objects) = visible(paragraph);
             tree.push(body, Kind::Paragraph)
                 .prop("text", text(Some(&shown)))
@@ -904,14 +904,13 @@ impl Pending {
     }
 }
 
-/// The text of a paragraph `text` value: newlines are refused (they would
-/// split the paragraph).
+/// Read a single paragraph and reject separators that would split it.
 fn paragraph_text(value: &PropValue<'_>) -> Result<String> {
     let value = super::write::text(value, "text")?.unwrap_or_default();
-    if value.contains('\n') {
+    if value.contains(is_break) {
         return Err(refusal(
             Code::InvalidValue,
-            "a paragraph's text cannot contain a newline, which separates Pages paragraphs",
+            "a paragraph's text cannot contain a Pages paragraph break",
         )
         .with_property_wire("text".to_owned())
         .with_suggestion("add each paragraph separately, or set the section's `text`"));
@@ -1309,7 +1308,7 @@ fn style_paragraph(
                 "the section is no longer in the document",
             )
         })?;
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.split(is_break).collect();
     let paragraph = lines.get(line).ok_or_else(|| {
         refusal(
             Code::PathNotFound,
@@ -1776,7 +1775,7 @@ fn paragraph_end(package: &Package, section: usize, line: usize) -> Result<usize
         offset += section_text(package, index).encode_utf16().count() + 1;
     }
     let value = section_text(package, section);
-    for (index, paragraph) in value.split('\n').enumerate() {
+    for (index, paragraph) in value.split(is_break).enumerate() {
         offset += paragraph.encode_utf16().count();
         if index == line {
             return Ok(offset);
@@ -2203,7 +2202,7 @@ pub(crate) struct Planned {
 ///
 /// # Errors
 ///
-/// A refused paragraph text (it holds a newline).
+/// A paragraph value that contains a paragraph separator.
 pub(crate) fn plan(
     file: &Iwork,
     target: &TargetArg<'_>,
@@ -2257,7 +2256,7 @@ pub(crate) fn plan(
 /// for any other spelling (it resolves through the tree); `Some(None)`
 /// when the document has fewer than N paragraphs.
 ///
-/// The tree lists each section's lines (its text split at `\n`) in section
+/// The tree lists each section's native paragraphs in section
 /// order under the body, ahead of the tables, so the N-th paragraph child
 /// of the body is the N-th line overall; the test
 /// `direct_paragraphs_match_the_tree` compares the two.
@@ -2303,9 +2302,9 @@ fn paragraph_starts(package: &Package) -> Box<[usize]> {
     starts.into_boxed_slice()
 }
 
-/// The paragraphs of a section text: its `\n`-separated lines.
+/// Include empty paragraphs before, between and after native breaks.
 fn line_count(text: &str) -> usize {
-    text.bytes().filter(|&byte| byte == b'\n').count() + 1
+    text.split(is_break).count()
 }
 
 /// Consecutive paragraph text sets of one transaction, published as one

@@ -235,7 +235,10 @@ fn pages_paragraphs<'a>(
         let mut paragraphs = Vec::new();
         for index in 0..package.sections().len() {
             let text = section_text(package, index);
-            paragraphs.extend(text.split('\n').map(|line| visible(line).0));
+            paragraphs.extend(
+                text.split(litchi_pages::section::paragraphs::is_break)
+                    .map(|line| visible(line).0),
+            );
         }
         paragraphs.into_boxed_slice()
     }))

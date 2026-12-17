@@ -88,6 +88,56 @@ fn paragraph_operations_round_trip_on_a_plain_section() -> TestResult {
 }
 
 #[test]
+fn native_paragraph_separators_survive_sets_and_structural_edits() -> TestResult {
+    let text = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+    let package = Package::open(fixture("basic.pages"))?
+        .set_section_text(0_usize, text)?
+        .into_package();
+    let before = package.to_bytes()?;
+    assert_eq!(
+        package.section_paragraphs(0_usize)?,
+        ["A😀", "", "B\u{2028}C", "D", "E", "F", ""]
+    );
+    let mut edit = package.edit_section_paragraphs(0_usize)?;
+    edit.set(at(2), "B\u{2028}C")?;
+    assert_eq!(edit.commit()?.package().to_bytes()?, before);
+
+    let mut edit = package.edit_section_paragraphs(0_usize)?;
+    for separator in ["\r", "\n", "\u{2029}", "\u{b}", "\u{c}"] {
+        assert!(edit.set(at(1), separator).is_err());
+        assert!(edit.insert(at(1), separator).is_err());
+    }
+    edit.set(at(2), "one\u{2028}two")?.set(at(4), "four")?;
+    let commit = edit.commit()?;
+    assert_eq!(
+        commit.package().section_text(0_usize)?,
+        "A😀\r\none\u{2028}two\u{2029}D\u{b}four\u{c}F\r"
+    );
+    let inverse = commit
+        .package()
+        .apply_section_paragraphs(&commit.patch().inverse())?;
+    assert_eq!(inverse.package().to_bytes()?, before);
+
+    let mut edit = package.edit_section_paragraphs(0_usize)?;
+    edit.insert(at(1), "new")?
+        .set(at(2), "middle")?
+        .set(at(3), "next")?
+        .remove(at(1))?
+        .swap(at(0), at(3))?;
+    let commit = edit.commit()?;
+    let reopened = Package::from_bytes(&commit.package().to_bytes()?)?;
+    assert_eq!(
+        reopened.section_text(0_usize)?,
+        "D\rmiddle\nnext\u{2029}A😀\u{b}E\u{c}F\r"
+    );
+    let inverse = commit
+        .package()
+        .apply_section_paragraphs(&commit.patch().inverse())?;
+    assert_eq!(inverse.package().to_bytes()?, before);
+    Ok(())
+}
+
+#[test]
 fn an_exact_no_op_publishes_the_source() -> TestResult {
     let package = Package::open(fixture("basic.pages"))?;
     let mut edit = package.edit_section_paragraphs(0_usize)?;

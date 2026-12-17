@@ -207,7 +207,8 @@ fn paragraphs(
 ) -> Result<()> {
     use crate::format::iwork::pages;
 
-    for paragraph in text.split(['\n', '\u{4}']) {
+    for paragraph in text.split(|c| c == '\u{4}' || litchi_pages::section::paragraphs::is_break(c))
+    {
         let shown = if paragraph.contains(pages::is_anchor) {
             if let Some(notes) = notes.as_deref_mut()
                 && paragraph.contains('\u{e}')
@@ -224,6 +225,18 @@ fn paragraphs(
         }
     }
     Ok(())
+}
+
+/// Keep the existing Markdown layout for LF and project each other
+/// paragraph mark to the same separator. U+2028 remains a manual break.
+#[cfg(feature = "keynote")]
+fn slide_lines(text: &str) -> Cow<'_, str> {
+    let special = |c| c != '\n' && litchi_keynote::slide::text::is_break(c);
+    if text.contains(special) {
+        Cow::Owned(text.replace(special, "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// Title and on-slide text are distinct from the presenter notes.
@@ -250,7 +263,9 @@ fn keynote(
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            let title = escape::heading(escape::trim_block_breaks(title), options.line_break_style);
+            let title = slide_lines(title);
+            let title =
+                escape::heading(escape::trim_block_breaks(&title), options.line_break_style);
             book.push(format_args!(" {title}"))?;
         }
         book.push("\n\n")?;
@@ -258,7 +273,10 @@ fn keynote(
         for item in slide.body_items() {
             match item {
                 BodyItem::Text(text) if !text.trim().is_empty() => {
-                    book.push(format_args!("{}\n\n", iwork_text(text, options)))?;
+                    book.push(format_args!(
+                        "{}\n\n",
+                        iwork_text(&slide_lines(text), options)
+                    ))?;
                 },
                 BodyItem::Drawable(Kind::Table) => {
                     let selected = package
