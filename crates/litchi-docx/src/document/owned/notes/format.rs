@@ -26,31 +26,49 @@ pub struct NoteFormat {
 }
 
 impl NoteFormat {
+    /// Check the supported direct note size and font family bounds.
+    ///
+    /// # Errors
+    /// Returns a typed refusal for sizes outside 1–1638 points or a blank
+    /// font, a font containing controls or one longer than 31 UTF-16 units.
+    pub fn validate(&self) -> Result<()> {
+        if self.size.is_some_and(|size| !(2..=3276).contains(&size.0))
+            || self.font.as_ref().is_some_and(|font| {
+                font.trim().is_empty()
+                    || font.chars().any(char::is_control)
+                    || font.encode_utf16().count() > 31
+            })
+        {
+            return Err(invalid_value());
+        }
+        Ok(())
+    }
+
     fn apply(&self, run: &mut Run, text: &str) {
         // A Latin-only run with the requested value need not materialize
         // absent script overrides. Never assume that for RTL or non-ASCII text.
         let scripts =
             !text.is_ascii() || run.right_to_left == Some(true) || run.complex_script == Some(true);
         if let Some(bold) = self.bold
-            && (run.bold != Some(bold) || scripts)
+            && (run.bold != Some(bold) || scripts || run.bold_complex_script.is_some())
         {
             run.bold = Some(bold);
             run.bold_complex_script = Some(bold);
         }
         if let Some(italic) = self.italic
-            && (run.italic != Some(italic) || scripts)
+            && (run.italic != Some(italic) || scripts || run.italic_complex_script.is_some())
         {
             run.italic = Some(italic);
             run.italic_complex_script = Some(italic);
         }
         if let Some(size) = self.size
-            && (run.size != Some(size) || scripts)
+            && (run.size != Some(size) || scripts || run.size_complex_script.is_some())
         {
             run.size = Some(size);
             run.size_complex_script = Some(size);
         }
-        if let Some(color) = &self.color {
-            run.color = Some(color.clone());
+        if let Some(color) = self.color {
+            run.color = Some(color);
         }
         if let Some(style) = self.underline {
             run.underline
@@ -70,6 +88,13 @@ impl NoteFormat {
                 || slots.h_ansi.as_ref().is_some_and(|name| name != font)
                 || slots.ascii_theme.is_some()
                 || slots.h_ansi_theme.is_some()
+                || slots.complex_script_theme.is_some()
+                || slots.east_asia_theme.is_some()
+                || slots
+                    .complex_script
+                    .as_ref()
+                    .is_some_and(|name| name != font)
+                || slots.east_asia.as_ref().is_some_and(|name| name != font)
             {
                 slots.ascii = Some(font.clone());
                 slots.h_ansi = Some(font.clone());
@@ -97,17 +122,7 @@ impl Edit<Package> {
         id: u32,
         format: &NoteFormat,
     ) -> Result<&mut Self> {
-        if format
-            .size
-            .is_some_and(|size| !(2..=3276).contains(&size.0))
-            || format.font.as_ref().is_some_and(|font| {
-                font.trim().is_empty()
-                    || font.chars().any(char::is_control)
-                    || font.encode_utf16().count() > 31
-            })
-        {
-            return Err(invalid_value());
-        }
+        format.validate()?;
         let (name, xml) = self.note_target(kind)?;
         let target = Target::resolve(&xml, kind, id, self.is_strict()?)?;
         let mut output = Vec::new();

@@ -409,10 +409,10 @@ impl Docx {
             PartValue::Level(definition, index) => self.set_level(eager, definition, index, props),
             PartValue::Story(index) => self.set_story(eager, index as usize, props),
             PartValue::Note(kind, index) => {
-                let id = super::notes(self, kind)?
+                let note = super::notes(self, kind)?
                     .get(index as usize)
-                    .map(litchi_docx::footnote::Note::id)
                     .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
+                let id = note.id();
                 let mut text = None;
                 let mut run = direct::Run::default();
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
@@ -435,7 +435,13 @@ impl Docx {
                         Ok(())
                     })?;
                 }
-                if let Some(text) = text {
+                // An equal assignment need not replace even a rich note.
+                // CDATA is absent from the text projection, so an apparent
+                // match cannot establish equality in that case.
+                if let Some(text) = text
+                    && (note.run_text().map_err(Error::from)? != text
+                        || note.xml_bytes().windows(9).any(|s| s == b"<![CDATA["))
+                {
                     eager.set_note_text(kind, id, &text).map_err(Error::from)?;
                 }
                 if run != direct::Run::default() {

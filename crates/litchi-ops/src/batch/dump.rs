@@ -1093,10 +1093,11 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         any = true;
         match child.kind() {
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
+                let text = text(&child)?;
                 #[cfg(feature = "docx")]
                 if let Node::Docx(run) = &child
                     && kind == ElementKind::Run
-                    && text(&child)?.is_empty()
+                    && text.is_empty()
                     && let Some(note) = run.referenced_note()?
                 {
                     let (add, rest) = out.split(&note, note.kind(), &["id"])?;
@@ -1108,7 +1109,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
-                let text = text(&child)?;
                 rebuilt.push_str(&text);
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.

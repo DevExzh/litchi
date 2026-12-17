@@ -175,13 +175,31 @@ pub(crate) fn replayable_property(
     key: &str,
     value: &crate::PropValue<'_>,
 ) -> bool {
-    use crate::vocab::ElementKind::{Hyperlink, Paragraph, Run, Table};
+    use crate::vocab::ElementKind::{Endnote, Footnote, Hyperlink, Paragraph, Run, Table};
     let attribute = || {
         value
             .as_text()
             .is_some_and(|s| direct::validate_attribute_size(s).is_ok())
     };
     match (element, key) {
+        (Footnote | Endnote, "font" | "size") => {
+            let Some(text) = value.as_text() else {
+                return false;
+            };
+            let mut note = litchi_docx::document::NoteFormat::default();
+            if key == "font" {
+                note.font = Some(text.to_owned());
+            } else {
+                let Ok(length) = Length::parse(text) else {
+                    return false;
+                };
+                let Ok(size) = half_points(length) else {
+                    return false;
+                };
+                note.size = Some(size);
+            }
+            note.validate().is_ok()
+        },
         (
             Run | Paragraph | Hyperlink,
             "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
