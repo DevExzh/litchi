@@ -199,9 +199,9 @@ pub(crate) const FIELD_LAYOUT: &[(u32, usize)] = &[
     (0x0002_0000, 4),
     (0x0004_0000, 4),
     (0x0008_0000, 4),
-    (0x0010_0000, 4),
+    (IMPORT_WARNING_FLAG, 4),
 ];
-const RESERVED_KNOWN_FIELD_FLAG: u32 = 0x0010_0000;
+const IMPORT_WARNING_FLAG: u32 = 0x0010_0000;
 const FIELD_COUNT: usize = FIELD_LAYOUT.len();
 
 /// Conservative allocation count for one owned [`BncCell::parse`].
@@ -886,6 +886,15 @@ impl BncCell {
         self.u32_field(COMMENT_FLAG)
     }
 
+    /// Returns the raw v5 word present on formulas with an import or
+    /// transpose warning. It is separate from both the formula identifier
+    /// and the calculation error. Its encoding as a data-list key is
+    /// unconfirmed, so callers must preserve it verbatim.
+    #[must_use]
+    pub fn import_warning_word(&self) -> Option<u32> {
+        self.u32_field(IMPORT_WARNING_FLAG)
+    }
+
     /// Returns the raw rich-text key carried by the cell, regardless of its
     /// native cell type. Presence is reported even when the key is zero.
     #[must_use]
@@ -1121,7 +1130,7 @@ impl BncCell {
     ///
     /// The operation is deliberately fail-closed.  An automatic Date/Time
     /// tuple, a different format family, a secondary/control reference, a
-    /// reserved known field, an ambiguous value/cache shape, or a malformed
+    /// warning word, an ambiguous value/cache shape, or a malformed
     /// reference is rejected before any mutation.  The format identifier is
     /// also required to be non-zero.
     pub fn set_date_time_format_identifier_preserving_value(
@@ -1179,9 +1188,9 @@ impl BncCell {
             }
         }
 
-        if self.fields.contains_key(&RESERVED_KNOWN_FIELD_FLAG) {
+        if self.fields.contains_key(&IMPORT_WARNING_FLAG) {
             return Err(Error::InvalidFormat(
-                "Date/Time metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Date/Time metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
 
@@ -1325,9 +1334,9 @@ impl BncCell {
             ));
         }
         validate_duration_field_storage(&self.fields)?;
-        if self.fields.contains_key(&RESERVED_KNOWN_FIELD_FLAG) {
+        if self.fields.contains_key(&IMPORT_WARNING_FLAG) {
             return Err(Error::InvalidFormat(
-                "Duration metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Duration metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
         if self.fields.keys().any(|field| {
@@ -2364,14 +2373,11 @@ impl<'a> BncCellView<'a> {
         self.tail
     }
 
-    /// Reports whether the cell carries the reserved known BNC v5 field.
-    ///
-    /// The parser retains this fixed-width field for byte preservation, but
-    /// its semantics are intentionally unmodeled.  Focused physical owners
-    /// should reject it unless they have a producer-specific proof.
+    /// Reports the presence of the v5 import-warning slot.
+    /// See [`Self::import_warning_word`] for its unmodified value.
     #[must_use]
     pub const fn has_reserved_known_field(&self) -> bool {
-        self.flags & RESERVED_KNOWN_FIELD_FLAG != 0
+        self.flags & IMPORT_WARNING_FLAG != 0
     }
 
     /// Return whether applying one scalar replacement would leave the public
@@ -2650,6 +2656,15 @@ impl<'a> BncCellView<'a> {
         self.u32_field(COMMENT_FLAG)
     }
 
+    /// Returns the raw v5 word present on formulas with an import or
+    /// transpose warning. It is separate from both the formula identifier
+    /// and the calculation error. Its encoding as a data-list key is
+    /// unconfirmed, so callers must preserve it verbatim.
+    #[must_use]
+    pub fn import_warning_word(&self) -> Option<u32> {
+        self.u32_field(IMPORT_WARNING_FLAG)
+    }
+
     /// Returns the raw rich-text key carried by the cell, regardless of its
     /// native cell type. Presence is reported even when the key is zero.
     #[must_use]
@@ -2668,9 +2683,9 @@ impl<'a> BncCellView<'a> {
             self.u32_field(CELL_FORMAT_IDENTIFIER_FLAG),
             identifier,
         )?;
-        if self.flags & RESERVED_KNOWN_FIELD_FLAG != 0 {
+        if self.flags & IMPORT_WARNING_FLAG != 0 {
             return Err(Error::InvalidFormat(
-                "Duration metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Duration metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
         if self.flags
@@ -3967,6 +3982,29 @@ mod tests {
     }
 
     #[test]
+    fn transposed_formula_retains_its_independent_warning_word() {
+        // Numbers v5 SUM with cached Decimal128 5 and a transpose warning.
+        let mut data = vec![
+            5, 2, 0, 0, 0, 0, 0, 0, 0x01, 0x32, 0x10, 0x00, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0x40, 0x30, 6, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0,
+        ];
+        let view = BncCellView::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(view.stored_value(), StoredValue::Formula(6));
+        assert_eq!(view.import_warning_word(), Some(1));
+        assert_eq!(view.formula_error_identifier(), None);
+        let owned = BncCell::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(owned.import_warning_word(), Some(1));
+        assert_eq!(owned.encode(&TEST_LIMITS).unwrap(), data);
+        data.truncate(40);
+        assert!(BncCellView::parse(&data, &TEST_LIMITS).is_err());
+        assert!(BncCell::parse(&data, &TEST_LIMITS).is_err());
+        data[10] = 0;
+        let other = BncCellView::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(other.stored_value(), StoredValue::Formula(6));
+        assert_eq!(other.import_warning_word(), None);
+    }
+
+    #[test]
     fn borrowed_view_distinguishes_currency_secondary_and_reserved_metadata() {
         let mut cell = BncCell::minimal();
         cell.set_number(42.25).unwrap();
@@ -3977,7 +4015,7 @@ mod tests {
         cell.prefix[EXPLICIT_FORMAT_FLAGS_START..EXPLICIT_FORMAT_FLAGS_END]
             .copy_from_slice(&EXPLICIT_CURRENCY_WITH_NUMBER_FORMAT.to_le_bytes());
         cell.fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 29u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 29u32.to_le_bytes().to_vec());
 
         let bytes = cell.encode(&TEST_LIMITS).unwrap();
         let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
@@ -3993,6 +4031,8 @@ mod tests {
         assert_eq!(view.format_identifier(), Some(23));
         assert_eq!(view.secondary_format_identifier(), Some(19));
         assert!(view.has_reserved_known_field());
+        assert_eq!(cell.import_warning_word(), Some(29));
+        assert_eq!(view.import_warning_word(), cell.import_warning_word());
         assert!(!view.has_only_decimal_format_metadata());
     }
 
@@ -4898,7 +4938,7 @@ mod tests {
         reserved.set_duration(7.0).unwrap();
         reserved
             .fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 239u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 239u32.to_le_bytes().to_vec());
         let before = reserved.encode(&TEST_LIMITS).unwrap();
         assert!(
             reserved
@@ -5918,7 +5958,7 @@ mod tests {
         reserved.set_date(7.0).unwrap();
         reserved
             .fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 41u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 41u32.to_le_bytes().to_vec());
         let before = reserved.encode(&TEST_LIMITS).unwrap();
         assert!(
             reserved
