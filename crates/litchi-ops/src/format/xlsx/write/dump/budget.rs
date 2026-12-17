@@ -276,29 +276,19 @@ fn trailing(
     if let Some(name) = app {
         charge = charge.saturating_add(APP_CREATION + 2 * encoded_len(name));
     }
-    let mut growth = mode.map_or(0, |m| r#" calcMode="""#.len() + m.len());
-    if settings.get(Key::wire("workbook.date1904")).is_some() {
-        growth += r#"<workbookPr date1904="1"/>"#.len();
+    // One workbook patch has room for all attributes in its replacement
+    // buffer. When only app properties were present, adding calculation
+    // settings instead introduces a workbook patch and its staged capacity.
+    let has_workbook_patch = mode.is_some()
+        || settings.get(Key::wire("workbook.date1904")).is_some()
+        || settings.get(Key::wire("firstSheet")).is_some();
+    let patch = workbook_patch(xml, added != 0) + if app.is_some() { xml } else { 0 };
+    if has_workbook_patch {
+        charge = charge.saturating_add(patch);
     }
-    if settings.get(Key::wire("firstSheet")).is_some() {
-        growth += r#"<bookViews><workbookView firstSheet="1"/></bookViews>"#.len();
-    }
-    if growth != 0 {
-        charge = charge.saturating_add(workbook_patch(xml, added != 0));
-    }
-    // At admission, the staged calculation edit can still retain the
-    // previous workbook's spare capacity before the final commit.
-    let transient = match (app.is_some(), growth != 0) {
-        (false, false) => 0,
-        (true, true) => {
-            charge = charge.saturating_add(xml);
-            2 * growth
-        },
-        _ => xml,
-    };
     Projection {
         baseline: charge,
-        fixed: workbook_patch(xml + growth, added != 0) + transient,
+        fixed: if has_workbook_patch { 0 } else { patch },
         copies: 0,
         renamed: false,
     }

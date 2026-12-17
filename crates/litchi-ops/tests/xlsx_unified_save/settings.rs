@@ -809,6 +809,45 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
 }
 
 #[test]
+fn calculation_mode_and_iteration_share_one_workbook_patch_after_a_formula() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let formula = blank
+        .set(
+            "/sheet[1]/A1",
+            Props::new().with(Key::wire("formula"), "1+2"),
+        )
+        .unwrap();
+    for app in [false, true] {
+        let mut mode = Props::new().with(Key::wire("calc.mode"), "manual");
+        if app {
+            mode.push(Key::wire("extended.application"), "Spreadsheet");
+        }
+        let original = formula.set("/", mode.clone()).unwrap().dump().unwrap();
+        let expected = blank.batch(original.items(), BatchMode::Atomic).unwrap();
+        let combined = formula
+            .set(
+                "/",
+                mode.with(Key::wire("calc.iterate"), true)
+                    .with(Key::wire("calc.iterateCount"), 7)
+                    .with(Key::wire("calc.iterateDelta"), "0.5")
+                    .with(Key::wire("calc.fullPrecision"), false),
+            )
+            .unwrap()
+            .dump()
+            .unwrap();
+        assert!(combined.warnings().is_empty());
+        assert_eq!(combined.items().len(), original.items().len());
+        let replay = blank.batch(combined.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            replay.diagnostics().snapshot_bytes(),
+            expected.diagnostics().snapshot_bytes()
+        );
+        let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
+        assert_eq!(reopened.dump().unwrap().items(), combined.items());
+    }
+}
+
+#[test]
 fn iteration_alone_warns_when_the_extra_snapshot_would_exceed_the_budget() {
     let blank = create(FileFormat::Xlsx).unwrap();
     let iterative = near_budget(&blank, 4096)

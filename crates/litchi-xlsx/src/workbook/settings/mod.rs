@@ -72,7 +72,11 @@ impl Update {
         Ok(changes)
     }
 
-    fn splice(self, xml: &[u8], layout: &guard::Layout) -> Result<Vec<u8>> {
+    fn edits(
+        self,
+        layout: &guard::Layout,
+        calculation: Calculation,
+    ) -> Result<Vec<(Range<usize>, String)>> {
         let mut edits = Vec::new();
         let prefix = &layout.prefix;
         let mut assign = |range: &Option<Range<usize>>,
@@ -110,15 +114,50 @@ impl Update {
         if let Some(first) = self.first_sheet {
             assign(&layout.first, "bookViews", "firstSheet", &first.to_string())?;
         }
+        // Add missing calculation attributes together. In particular a
+        // missing calcPr needs only one element even when mode is also set.
+        let mut added = String::new();
+        for (i, value) in calculation
+            .replacements(layout.calculation.values)
+            .into_iter()
+            .enumerate()
+        {
+            let Some(value) = value else { continue };
+            let range = &layout.calculation.ranges[i];
+            if range.is_empty() {
+                added.push_str(&format!(" {}=\"{value}\"", calculation::KEYS[i]));
+            } else {
+                edits.push((range.clone(), value));
+            }
+        }
         if let Some(mode) = self.calculation_mode {
             let lexical = match mode {
                 Mode::Automatic => "auto",
                 Mode::Manual => "manual",
                 Mode::AutomaticExceptTables => "autoNoTable",
             };
-            assign(&layout.mode, "calcPr", "calcMode", lexical)?;
+            if let Some(range) = &layout.mode
+                && !range.is_empty()
+            {
+                edits.push((range.clone(), lexical.to_owned()));
+            } else {
+                added.push_str(&format!(" calcMode=\"{lexical}\""));
+            }
         }
-        splice(xml, edits)
+        if !added.is_empty() {
+            if let Some(range) = layout
+                .mode
+                .iter()
+                .chain(&layout.calculation.ranges)
+                .find(|range| range.is_empty() && range.start > 0)
+            {
+                edits.push((range.clone(), added));
+            } else {
+                let at = layout.insert_at(b"calcPr")?;
+                edits.push((at..at, format!("<{prefix}calcPr{added}/>")));
+            }
+        }
+        Ok(edits)
     }
 }
 
@@ -160,7 +199,7 @@ impl Package {
         let layout = guard::workbook(main.blob(), self.workbook_ref().len())?;
         let changes = update.changes(self)?;
         if changes != Update::default() {
-            let xml = changes.splice(main.blob(), &layout)?;
+            let xml = splice(main.blob(), changes.edits(&layout, Calculation::default())?)?;
             staged.replace_blob(main.partname(), xml)?;
         }
         let commit = Commit::new(staged.commit()?);
@@ -445,7 +484,10 @@ mod tests {
             first_sheet: Some(1),
             calculation_mode: Some(Mode::Manual),
         };
-        assert_eq!(update.splice(xml, &layout).unwrap(), expected.as_bytes());
+        assert_eq!(
+            splice(xml, update.edits(&layout, Calculation::default()).unwrap()).unwrap(),
+            expected.as_bytes()
+        );
     }
 
     #[test]

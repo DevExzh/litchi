@@ -176,19 +176,17 @@ impl Xlsx {
         let mut target = source.clone();
         let mut changed = false;
         let mut bytes = 0;
-        if update != Update::default() {
+        if update != Update::default() || calculation != Calculation::default() {
+            // All of these attributes belong to the same workbook part.
+            // Retain one reversible patch, including when mode is present.
             let options = xlsx::EditOptions::default().with_max_retained_bytes(maximum);
-            let commit = source.set_workbook_settings(update, options)?;
+            let commit = if calculation == Calculation::default() {
+                source.set_workbook_settings(update, options)?
+            } else {
+                source.set_workbook_settings_with_calculation(update, calculation, options)?
+            };
             changed = commit.diagnostics().changed();
             bytes = commit.patch().retained_bytes();
-            target = commit.into_package();
-        }
-        if calculation != Calculation::default() {
-            let options =
-                xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
-            let commit = target.set_calculation_settings(calculation, options)?;
-            changed |= commit.diagnostics().changed();
-            bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
         }
         if colors.iter().any(Option::is_some) {

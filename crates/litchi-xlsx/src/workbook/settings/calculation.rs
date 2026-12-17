@@ -1,6 +1,6 @@
 //! Explicit calculation attributes. Absence is distinct from a schema default.
 
-use super::{Commit, Error, OP, guard, unsupported};
+use super::{Commit, Error, OP, Update, guard, unsupported};
 use crate::workbook::SourceBackedWorkbook;
 use crate::{EditOptions, Package, Result, part_edit::Staged};
 use litchi_core::edit::RefusalKind;
@@ -78,7 +78,7 @@ impl Calculation {
         Ok(())
     }
 
-    fn replacements(self, old: Self) -> [Option<String>; KEYS.len()] {
+    pub(super) fn replacements(self, old: Self) -> [Option<String>; KEYS.len()] {
         let flag = |b: bool| u8::from(b).to_string();
         [
             self.iterate
@@ -143,43 +143,35 @@ impl Package {
         update: Calculation,
         options: EditOptions,
     ) -> Result<Commit> {
+        self.set_workbook_settings_with_calculation(Update::default(), update, options)
+    }
+
+    /// Assign workbook settings and iteration or precision attributes in
+    /// one edit of the workbook part. The same ownership and markup checks
+    /// apply to every assignment, including unchanged values.
+    ///
+    /// # Errors
+    /// Refuses invalid values, ambiguous or shared owners and signed changes.
+    pub fn set_workbook_settings_with_calculation(
+        &self,
+        workbook: Update,
+        update: Calculation,
+        options: EditOptions,
+    ) -> Result<Commit> {
         update.validate()?;
         let mut staged = Staged::new_with_options(self, OP, options)?;
         let main = guard::owner(self.opc())?;
         let xml = main.blob();
         let layout = guard::calculation(xml, self.workbook_ref().len())?;
-        let mut edits = Vec::new();
-        let mut added = String::new();
-        for (i, value) in update
-            .replacements(layout.calculation.values)
-            .into_iter()
-            .enumerate()
-        {
-            let Some(value) = value else { continue };
-            let range = &layout.calculation.ranges[i];
-            if range.is_empty() {
-                added.push_str(&format!(" {}=\"{value}\"", KEYS[i]));
-            } else {
-                edits.push((range.clone(), value));
-            }
-        }
-        if !added.is_empty() {
-            if let Some(range) = layout
-                .calculation
-                .ranges
-                .iter()
-                .find(|range| range.is_empty() && range.start > 0)
-            {
-                edits.push((range.clone(), added));
-            } else {
-                let at = layout.insert_at(b"calcPr")?;
-                edits.push((at..at, format!("<{}calcPr{added}/>", layout.prefix)));
-            }
-        }
+        let changes = workbook.changes(self)?;
+        let edits = changes.edits(&layout, update)?;
         if !edits.is_empty() {
             staged.replace_blob(main.partname(), super::splice(xml, edits)?)?;
         }
         let commit = Commit::new(staged.commit()?);
+        if workbook.changes(commit.package())? != Update::default() {
+            return Err(unsupported("workbook settings did not survive publication"));
+        }
         if update
             .replacements(commit.package().calculation_settings()?)
             .iter()
