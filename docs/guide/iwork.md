@@ -143,7 +143,12 @@ fn main() -> litchi::Result<()> {
 ```
 
 With the `markdown` feature, Pages tables appear between the surrounding
-text and Numbers uses one section per worksheet. Keynote includes on-slide
+text. Pages footnotes and endnotes keep their references in the body, with
+definitions at the end of the document. The labels are `[^fn-1]` for the
+first footnote and `[^en-1]` for the first endnote. A custom mark appears
+at the start of its definition.
+
+Numbers uses one section per worksheet. Keynote includes on-slide
 text boxes and tables in source order. Pages and Keynote tables keep
 their outer rows and columns, including a completely blank grid.
 Speaker notes remain available

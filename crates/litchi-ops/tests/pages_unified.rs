@@ -1503,6 +1503,11 @@ fn unknown_note_placement_refuses_note_reads_only() {
         let plan = Plan::compile(&query, FileFormat::Pages).unwrap();
         refused(file.query(&plan).err().unwrap());
     }
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        refused(file.to_markdown().unwrap_err());
+    }
     assert!(file.get("/body/p[1]").is_ok());
     assert_eq!(file.query("p").unwrap().count(), 1);
     assert_eq!(file.query("p:contains(endnote)").unwrap().count(), 0);

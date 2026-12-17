@@ -8,6 +8,8 @@ use litchi_markdown::{MarkdownOptions, escape};
 #[cfg(all(feature = "pages", not(feature = "keynote")))]
 use litchi_pages::table::{merge::Region, read::TableRead};
 
+#[cfg(feature = "pages")]
+use super::inline::NoteKey;
 use super::workbook::Book;
 use crate::Result;
 use crate::format::iwork::{Iwork, LeafError, Owner};
@@ -87,12 +89,17 @@ fn pages(
     use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
 
     let mut anchors = Anchors::new(package)?;
+    let mut notes = None;
     for section in package.sections() {
         anchors.visit(&section_body(section), |item, tables| {
             match item {
-                BodyItem::Text(text) | BodyItem::ShapeText(text) => {
-                    paragraphs(text, book, options)?
+                BodyItem::Text(text) => {
+                    if notes.is_none() && text.contains('\u{e}') {
+                        notes = Some(PageNotes::read(package)?);
+                    }
+                    paragraphs(text, book, options, notes.as_mut())?
                 },
+                BodyItem::ShapeText(text) => paragraphs(text, book, options, None)?,
                 BodyItem::Object(Object::Table(index)) => {
                     let selected = tables.table(index).ok_or_else(|| {
                         crate::Error::new(crate::Code::CorruptFile, "missing Pages body table")
@@ -111,15 +118,100 @@ fn pages(
             Ok(())
         })?;
     }
-    anchors.finish()
+    anchors.finish()?;
+    if let Some(notes) = notes {
+        notes.definitions(book, options)?;
+    }
+    Ok(())
+}
+
+/// Pages checks each note's position against a body marker in increasing
+/// UTF-16 order. Only body text consumes those markers, never text boxes.
+#[cfg(feature = "pages")]
+struct PageNotes {
+    entries: Vec<litchi_pages::footnote::body::Footnote>,
+    key: fn(u32) -> NoteKey,
+    references: usize,
 }
 
 #[cfg(feature = "pages")]
-fn paragraphs(text: &str, book: &mut Book<'_>, options: &MarkdownOptions) -> Result<()> {
+impl PageNotes {
+    fn read(package: &litchi_pages::Package) -> Result<Self> {
+        use litchi_pages::footnote::Kind;
+        let kind = package.body_note_kind().map_err(LeafError::PagesSettings)?;
+        Ok(Self {
+            entries: package.body_footnotes().map_err(LeafError::Pages)?,
+            key: match kind {
+                Kind::DocumentEndnotes | Kind::SectionEndnotes => NoteKey::Endnote,
+                _ => NoteKey::Footnote,
+            },
+            references: 0,
+        })
+    }
+
+    fn paragraph(
+        &mut self,
+        text: &str,
+        book: &mut Book<'_>,
+        options: &MarkdownOptions,
+    ) -> Result<()> {
+        let visible = text.replace('\u{fffc}', "");
+        let escaped = iwork_text(&visible, options);
+        let mut reference = String::new();
+        for (index, run) in escaped.split('\u{e}').enumerate() {
+            if index != 0 {
+                if self.references >= self.entries.len() {
+                    return Err(crate::Error::new(
+                        crate::Code::CorruptFile,
+                        "missing Pages body note",
+                    ));
+                }
+                self.references += 1;
+                reference.clear();
+                (self.key)(self.references as u32).write_reference(&mut reference);
+                book.push(&reference)?;
+            }
+            book.push(run)?;
+        }
+        book.push("\n\n")
+    }
+
+    fn definitions(self, book: &mut Book<'_>, options: &MarkdownOptions) -> Result<()> {
+        if self.references != self.entries.len() {
+            return Err(crate::Error::new(
+                crate::Code::CorruptFile,
+                "missing Pages note anchor",
+            ));
+        }
+        for (index, entry) in self.entries.into_iter().enumerate() {
+            let text = match entry.custom_mark.as_deref() {
+                Some(mark) if !mark.is_empty() => Cow::Owned(format!("{mark} {}", entry.text)),
+                _ => Cow::Borrowed(entry.text.as_ref()),
+            };
+            let body = escape::paragraph(&text, options.line_break_style);
+            book.push((self.key)(index as u32 + 1).definition(&body))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "pages")]
+fn paragraphs(
+    text: &str,
+    book: &mut Book<'_>,
+    options: &MarkdownOptions,
+    mut notes: Option<&mut PageNotes>,
+) -> Result<()> {
     use crate::format::iwork::pages;
 
     for paragraph in text.split(['\n', '\u{4}']) {
         let shown = if paragraph.contains(pages::is_anchor) {
+            if let Some(notes) = notes.as_deref_mut()
+                && paragraph.contains('\u{e}')
+            {
+                notes.paragraph(paragraph, book, options)?;
+                continue;
+            }
             Cow::Owned(pages::visible(paragraph).0)
         } else {
             Cow::Borrowed(paragraph)

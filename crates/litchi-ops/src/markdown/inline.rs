@@ -356,24 +356,28 @@ impl NoteKey {
         output.push_str(&self.label());
         output.push(']');
     }
+
+    /// Stream continuation lines into the caller's output budget.
+    pub(super) fn definition(self, body: &str) -> impl std::fmt::Display + '_ {
+        std::fmt::from_fn(move |out| {
+            write!(out, "[^{}]: ", self.label())?;
+            for (index, line) in body.split('\n').enumerate() {
+                if index != 0 {
+                    out.write_str("\n    ")?;
+                }
+                out.write_str(line)?;
+            }
+            out.write_str("\n")
+        })
+    }
 }
 
 /// Append the note definition `[^label]: body` to `output`, with the body's
 /// continuation lines indented by four spaces so that they stay inside it.
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(super) fn append_note_definition(output: &mut String, key: NoteKey, body: &str) {
-    key.write_reference(output);
-    output.push_str(": ");
-    let mut first = true;
-    for line in body.split('\n') {
-        if first {
-            first = false;
-        } else {
-            output.push('\n');
-            output.push_str("    ");
-        }
-        output.push_str(line);
-    }
-    output.push('\n');
+    use std::fmt::Write;
+    write!(output, "{}", key.definition(body)).expect("writing to a string");
 }
 
 /// One piece of a projected paragraph, with the index of the run it comes

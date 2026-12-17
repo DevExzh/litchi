@@ -116,6 +116,75 @@ mod pages {
     use super::*;
 
     #[test]
+    fn adjacent_footnotes_follow_their_text_and_escape_their_definitions() {
+        use litchi_ops::markdown::{LineBreakStyle, MarkdownOptions};
+        use litchi_ops::{Key, NewNode};
+
+        let source = read("pages/basic.pages")
+            .set(
+                "/body/p[2]",
+                litchi_ops::props! { litchi_ops::keys::TEXT => "Plan 🎯" },
+            )
+            .unwrap();
+        let first = source
+            .add(
+                "/body/p[2]",
+                NewNode::wire("footnote")
+                    .prop(Key::wire("text"), "Table *A*")
+                    .prop(Key::wire("mark"), "†"),
+            )
+            .unwrap()
+            .file;
+        let file = first
+            .add(
+                "/body/p[2]",
+                NewNode::wire("footnote").prop(Key::wire("text"), "See [2]\u{2028}Continued"),
+            )
+            .unwrap()
+            .file;
+        let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        let markdown = reopened.to_markdown().unwrap();
+        assert_eq!(
+            markdown,
+            reopened.document().unwrap().to_markdown().unwrap()
+        );
+        assert!(markdown.contains("Plan 🎯[^fn-1][^fn-2]\n\n"), "{markdown}");
+        assert!(
+            markdown.ends_with("[^fn-1]: † Table \\*A\\*\n[^fn-2]: See \\[2\\]\n    Continued\n"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains('\u{e}'));
+        let options = MarkdownOptions::default().with_line_break_style(LineBreakStyle::Hard);
+        let hard = reopened.to_markdown_with_options(&options).unwrap();
+        assert!(
+            hard.ends_with("[^fn-2]: See \\[2\\]\\\n    Continued\n"),
+            "{hard}"
+        );
+    }
+
+    #[test]
+    fn both_endnote_placements_use_endnote_labels() {
+        use litchi_ops::{Key, NewNode};
+
+        let source = read("pages/basic.pages");
+        for scope in ["section", "document"] {
+            let file = source
+                .add(
+                    "/body/p[2]",
+                    NewNode::wire("endnote")
+                        .prop(Key::wire("scope"), scope)
+                        .prop(Key::wire("text"), "Details"),
+                )
+                .unwrap()
+                .file;
+            let markdown = file.to_markdown().unwrap();
+            assert!(markdown.contains("verification[^en-1]\n\n"), "{markdown}");
+            assert!(markdown.ends_with("[^en-1]: Details\n"), "{markdown}");
+            assert_eq!(markdown.matches("Details").count(), 1);
+        }
+    }
+
+    #[test]
     fn blank_tables_and_the_margins_of_a_single_cell_keep_their_dimensions() {
         let source = read("pages/body-table-catalog-native.pages");
         let empty = source.to_markdown().unwrap();
