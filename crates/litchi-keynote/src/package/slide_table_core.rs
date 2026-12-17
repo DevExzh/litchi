@@ -1394,11 +1394,16 @@ pub(crate) fn rooted_table_name_catalog(
             routes.push((record.slide_identifier, table_info_identifier));
         }
     }
-    rooted_tables(package, budget, &routes, false)
+    rooted_tables(package, budget, &routes, None)
 }
 
 // A TileStorage envelope may carry optional settings without any tiles.
-fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<bool> {
+fn empty_tiles(
+    model: &[u8],
+    package: &Package,
+    budget: &mut Budget,
+    visitor: &mut dyn storage_codec::StorageVisitor,
+) -> Result<bool> {
     use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
     let mut nested = model;
     for number in [MODEL_STORAGE_FIELD, 3] {
@@ -1431,8 +1436,8 @@ fn empty_tiles(model: &[u8], package: &Package, budget: &mut Budget) -> Result<b
     }
     // The only references decoded in this envelope are the tile routes.
     let options = budget.storage_codec_options(package)?;
-    let (_, report) =
-        storage_codec::decode_tile_storage_with_report(nested, options).map_err(storage_failure)?;
+    let (_, report) = storage_codec::decode_tile_storage_with_visitor(nested, options, visitor)
+        .map_err(storage_failure)?;
     budget.storage_codec_report(report)?;
     Ok(report.references() == 0)
 }
@@ -1443,8 +1448,9 @@ pub(super) fn rooted_tables(
     package: &Package,
     budget: &mut Budget,
     routes: &[(u64, u64)],
-    read_cells: bool,
+    mut tile_plan: Option<&mut dyn storage_codec::StorageVisitor>,
 ) -> Result<Vec<RootedTableName>> {
+    let read_cells = tile_plan.is_some();
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
     let mut seen_models = HashSet::new();
@@ -1487,7 +1493,11 @@ pub(super) fn rooted_tables(
         }
         let (model_message_index, model_payload) =
             unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
-        let empty = read_cells && empty_tiles(model_payload, package, budget)?;
+        let empty = if let Some(plan) = tile_plan.as_deref_mut() {
+            empty_tiles(model_payload, package, budget, plan)?
+        } else {
+            false
+        };
         if read_cells && !seen_models.insert(model_identifier) {
             return Err(Error::InvalidSource);
         }

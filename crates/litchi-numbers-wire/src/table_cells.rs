@@ -273,6 +273,64 @@ pub trait CellValueSink<Budget: TableCellReadBudget> {
 #[derive(Default)]
 pub struct TileCache<'source> {
     tiles: std::collections::HashMap<u64, PhysicalTile<'source>>,
+    remaining: std::collections::HashMap<u64, usize>,
+}
+
+impl TileCache<'_> {
+    /// Count the validated tile routes of a batch. A physical tile needs
+    /// storage only between the first and last occurrences in that batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an allocation or counter error if the plan cannot be built.
+    pub fn for_references(
+        routes: impl IntoIterator<Item = TileReference>,
+    ) -> Result<Self, TableCellIssue> {
+        let mut cache = Self::default();
+        for tile in routes {
+            cache.register(tile.object_id)?;
+        }
+        Ok(cache)
+    }
+
+    fn register(&mut self, id: u64) -> Result<(), TableCellIssue> {
+        self.remaining
+            .try_reserve(1)
+            .map_err(|_| TableCellIssue::Allocation {
+                target: AllocationTarget::TileRows,
+                amount: self.remaining.len().saturating_add(1),
+            })?;
+        let count = self.remaining.entry(id).or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or(TableCellIssue::CounterOverflow)?;
+        Ok(())
+    }
+
+    fn needed_again(&mut self, id: u64) -> bool {
+        let Some(count) = self.remaining.get_mut(&id) else {
+            return false;
+        };
+        *count = count.saturating_sub(1);
+        *count != 0
+    }
+}
+
+// The presentation catalog already visits every tile storage envelope.
+// Count its references in that pass, before materializing the first table.
+impl storage::StorageVisitor for TileCache<'_> {
+    fn visit_tile_reference(
+        &mut self,
+        record: storage::TileReferenceRecord<'_>,
+    ) -> Result<(), storage::DecodeError> {
+        self.register(record.reference().identifier())
+            .map_err(|issue| match issue {
+                TableCellIssue::Allocation { amount, .. } => {
+                    storage::DecodeError::allocation(amount)
+                },
+                _ => storage::DecodeError::invalid_visitor_result(),
+            })
+    }
 }
 
 struct PhysicalTile<'source> {
@@ -507,9 +565,11 @@ where
             }));
         }
 
-        if let Some(physical) = cache
-            .as_ref()
-            .and_then(|cache| cache.tiles.get(&tile_reference.object_id))
+        let retain = cache
+            .as_deref_mut()
+            .is_some_and(|c| c.needed_again(tile_reference.object_id));
+        if let Some(cache) = cache.as_deref_mut()
+            && let Some(physical) = cache.tiles.get(&tile_reference.object_id)
             && std::ptr::eq(physical.payload, payload)
             && physical.limits == *limits
         {
@@ -520,6 +580,9 @@ where
                 budget,
                 sink,
             )?;
+            if !retain {
+                cache.tiles.remove(&tile_reference.object_id);
+            }
             continue;
         }
         let options = budget.storage_options(payload)?;
@@ -533,7 +596,7 @@ where
             budget,
             sink,
         );
-        if cache.is_some() {
+        if retain {
             visitor
                 .budget
                 .charge_tile_cache(size_of::<PhysicalTile<'_>>())?;

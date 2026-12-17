@@ -1906,8 +1906,9 @@ fn render_tables<'a>(
     routes: &[(u64, u64)],
     budget: &mut ReadBudget<'a>,
 ) -> Result<HashMap<u64, String>, Error> {
-    let rooted =
-        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
+    let mut cache = wire_cells::TileCache::default();
+    let rooted = core::rooted_tables(package, &mut budget.budget, routes, Some(&mut cache))
+        .map_err(map_core_error)?;
     let mut roles = HashMap::new();
     let routes: Vec<_> = rooted
         .iter()
@@ -1917,7 +1918,6 @@ fn render_tables<'a>(
     let mut tables = HashMap::new();
     let mut remaining = package.semantic_limits().max_text_bytes();
     let mut cells = 0usize;
-    let mut cache = (routes.len() > 1).then(wire_cells::TileCache::default);
     for (id, model) in routes {
         let Some((model, slot)) = model else {
             tables.insert(id, String::new());
@@ -1941,7 +1941,7 @@ fn render_tables<'a>(
         )
         .map_err(map_core_error)?;
         budget.materialized_cells = 0;
-        let read = package.read_table(&selected, budget, &mut names, cache.as_mut())?;
+        let read = package.read_table(&selected, budget, &mut names, Some(&mut cache))?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
         let text = read.table().display_text(remaining).ok_or_else(|| {
