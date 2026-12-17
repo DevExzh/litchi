@@ -348,27 +348,9 @@ impl Rtf {
         Ok(self.0.package.tolerance_report().clone())
     }
 
-    /// Report settings that need an existing source group to replay.
-    pub(crate) fn report_dump_omissions(&self, warnings: &mut Vec<crate::Error>) {
+    /// Report field locks that require an existing source group to replay.
+    pub(crate) fn report_locked_fields(&self, warnings: &mut Vec<crate::Error>) {
         use crate::{Code, Error};
-        for (index, section) in self.document().sections().iter().enumerate() {
-            let setup = &section.properties;
-            if index != 0
-                || setup.columns.separator
-                || setup.direction.is_some()
-                || setup.page_number_restart.is_some()
-                || setup.page_number_start != 1
-                || setup.page_number_format != litchi_rtf::PageNumberFormat::Decimal
-            {
-                warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!(
-                        "dump skipped RTF section settings at /section[{}]",
-                        index + 1
-                    ),
-                ));
-            }
-        }
         for (ordinal, index) in parts::fields(self, false).enumerate() {
             if self
                 .document()

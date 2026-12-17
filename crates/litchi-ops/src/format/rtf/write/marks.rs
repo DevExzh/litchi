@@ -11,8 +11,7 @@ use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_rtf::edit::{EditOptions, SectionValue, SemanticLimits as NativeLimits};
 use litchi_rtf::{
-    PageNumberFormat, PageOrientation, SectionBreakType, TabAlignment, TabLeader, TabStop,
-    TextDirection, VerticalAlignment,
+    PageOrientation, SectionBreakType, TabAlignment, TabLeader, TabStop, VerticalAlignment,
 };
 
 use super::super::node::Item;
@@ -233,30 +232,6 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
                     .map_err(|_error| invalid(key, "RTF section columns run from 1 to 64"))?,
             ),
             "columnSpace" => SectionValue::ColumnSpacing(twips(specs, key, value)?),
-            "columns.separator" => SectionValue::ColumnSeparator(boolean(specs, key, value)?),
-            "pageStart" => {
-                let start = integer(specs, key, value)?;
-                SectionValue::PageStart(
-                    u16::try_from(start).map_err(|_| invalid(key, "invalid RTF page start"))?,
-                )
-            },
-            "pageNumFmt" => SectionValue::PageNumberFormat(match value.as_text() {
-                Some("decimal") => PageNumberFormat::Decimal,
-                Some("upperRoman") => PageNumberFormat::UpperRoman,
-                Some("lowerRoman") => PageNumberFormat::LowerRoman,
-                Some("upperLetter") => PageNumberFormat::UpperLetter,
-                Some("lowerLetter") => PageNumberFormat::LowerLetter,
-                _ => {
-                    return Err(invalid(
-                        key,
-                        "use decimal, upperRoman, lowerRoman, upperLetter or lowerLetter",
-                    ));
-                },
-            }),
-            "direction" => SectionValue::Direction(match token(specs, key, value)? {
-                "rtl" => TextDirection::RightToLeft,
-                _ => TextDirection::LeftToRight,
-            }),
             "titlePage" => SectionValue::TitlePage(boolean(specs, key, value)?),
             "vAlign" => SectionValue::VerticalAlignment(match token(specs, key, value)? {
                 "center" => VerticalAlignment::Center,

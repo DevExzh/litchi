@@ -297,16 +297,13 @@ fn section_sets_rewrite_page_setup_controls() {
         )
         .unwrap();
     assert_one_splice(&file, &margin, r"\marglsxn1440", r"\marglsxn2160");
-    let numbered = file
+    let error = file
         .set(
             "/section[1]",
             props! { litchi_ops::Key::wire("pageStart") => 3 },
         )
-        .unwrap();
-    assert_eq!(
-        prop(&reopen(&numbered), "/section[1]", "pageStart").as_deref(),
-        Some("3")
-    );
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
 }
 
 #[test]
@@ -325,44 +322,90 @@ fn read_only_parts_refuse_writes() {
 }
 
 #[test]
-fn section_numbering_columns_and_direction_are_local() {
-    let file = parts();
-    let path = "/section[2]";
-    let after = reopen(
-        &file
-            .set(
-                path,
-                props! {
-                    litchi_ops::Key::wire("columns.separator") => false,
-                    litchi_ops::Key::wire("pageNumFmt") => "upperRoman",
-                    litchi_ops::Key::wire("pageStart") => 9,
-                    litchi_ops::Key::wire("direction") => "rtl"
-                },
-            )
-            .unwrap(),
-    );
-    for (key, expected) in [
-        ("columns.separator", "false"),
-        ("pageNumFmt", "upperRoman"),
-        ("pageStart", "9"),
-        ("direction", "rtl"),
+fn numbering_direction_and_column_separators_are_read_only() {
+    for body in [
+        r"{\shp{\*\shpinst{\sp{\sn wzName}{\sv A\sect B}}}}",
+        r"{\object\objemb{\*\objdata 00{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}00}{\result Test}}",
     ] {
-        assert_eq!(prop(&after, path, key).as_deref(), Some(expected));
-        assert_eq!(
-            prop(&after, "/section[1]", key),
-            prop(&file, "/section[1]", key)
+        let input = format!(
+            r"{{\rtf1\ansi\sectd\cols2\pard Begin {body} End\par\sect\sectd\cols4\pard Control\par}}"
         );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for (key, value) in [
+            ("columns.separator", "true"),
+            ("pageStart", "7"),
+            ("pageNumFmt", "lowerRoman"),
+            ("direction", "rtl"),
+        ] {
+            let error = file
+                .set(
+                    "/section[1]",
+                    props! { litchi_ops::Key::wire(key) => value },
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{key}");
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
     }
-    for (key, value) in [
-        ("pageStart", "0"),
-        ("pageStart", "32768"),
-        ("pageNumFmt", "bogus"),
-        ("direction", "down"),
-        ("columns.separator", "maybe"),
+}
+
+#[test]
+fn bookmark_rename_requires_a_matching_source_spelling() {
+    let dropdown = r"{\field\fldpriv{\*\fldinst FORMTEXT }{\fldrslt Value}}";
+    for (neighbor, name) in [
+        (r"{\object\objemb{\*\objdata 00{\field{\*\fldinst PAGE}{\fldrslt {\*\bkmkstart Other}Held{\*\bkmkend Other}}}00}{\result Test}}".to_owned(), "Other"),
+        (format!("{dropdown} xx {dropdown}"), "Bookmark Copy 1"),
+        (r"{\field\fldpriv{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname }}}}{\fldrslt Value}}".to_owned(), "0"),
     ] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard Begin {{\*\bkmkstart T\u97?rget}}Main{{\*\bkmkend T\u97?rget}} Middle {neighbor} End\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
         let error = file
-            .set(path, props! { litchi_ops::Key::wire(key) => value })
+            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => name })
             .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue, "{key}: {error}");
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(),input.as_bytes());
+    }
+}
+
+#[test]
+fn bookmark_rename_preserves_numbering_notes_and_form_fields_verbatim() {
+    for (fragment, name) in [
+        (
+            r"{\*\pnseclvl1\pndec{\pntxta {\*\bkmkstart Other}Held{\*\bkmkend Other}}}",
+            "Fresh",
+        ),
+        (
+            r"{\super\chftn}{\footnote\pard\plain {\super\chftn}{\*\bkmkstart Other}Held{\*\bkmkend Other}\par}",
+            "Fresh",
+        ),
+        (
+            r"{\field\fldpriv{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname }}}}{\fldrslt Value}}",
+            "Bookmark",
+        ),
+        (
+            r"{\field\fldpriv{\*\fldinst FORMDROPDOWN }{\fldrslt Value}} y {\field\fldpriv{\*\fldinst FORMDROPDOWN }{\fldrslt Value}}",
+            "Bookmark_Copy_01",
+        ),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard Begin {{\*\bkmkstart Target}}L {fragment} R{{\*\bkmkend Target}} End\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let after = file
+            .set(
+                "/bookmark[1]",
+                props! { litchi_ops::Key::wire("name") => name },
+            )
+            .unwrap();
+        assert_eq!(
+            after.to_bytes().unwrap(),
+            input.replace("Target", name).as_bytes()
+        );
+        assert_eq!(
+            prop(&reopen(&after), "/bookmark[1]", "name").as_deref(),
+            Some(name)
+        );
     }
 }

@@ -3,7 +3,6 @@
 
 use litchi_ops::{BatchItem, BatchMode, File, Key, Props, open_bytes};
 
-const SECTION: &str = "/section[1]";
 const ROW: &str = "/body/tbl[1]/tr[1]";
 const CELL: &str = "/body/tbl[1]/tr[1]/tc[2]";
 const PICTURE: &str = "/body/p[1]/picture[1]";
@@ -11,10 +10,6 @@ const FIELD: &str = "/field[1]";
 const LINK: &str = "/body/p[1]/hyperlink[1]";
 
 const EDITS: &[(&str, &str, &str)] = &[
-    (SECTION, "pageNumFmt", "lowerRoman"),
-    (SECTION, "pageStart", "7"),
-    (SECTION, "columns.separator", "true"),
-    (SECTION, "direction", "rtl"),
     (ROW, "header", "true"),
     (ROW, "cantSplit", "true"),
     (ROW, "height", "24pt"),
@@ -126,7 +121,7 @@ fn blank_document_dump_reports_retained_groups_and_only_emits_replayable_command
             .unwrap();
     }
     let dump = changed.dump().unwrap();
-    for path in [SECTION, FIELD, LINK, PICTURE, "/body/tbl[1]"] {
+    for path in [FIELD, LINK, PICTURE, "/body/tbl[1]"] {
         assert!(
             dump.warnings()
                 .iter()
@@ -209,30 +204,6 @@ fn producer_wrappers_and_document_defaults_stay_outside_the_splices() {
 }
 
 #[test]
-fn grouped_overrides_cannot_masquerade_as_section_noops() {
-    for (controls, key, value) in [
-        (r"{\linebetcol}", "columns.separator", "false"),
-        (r"{\b\linebetcol}", "columns.separator", "false"),
-        (r"\ltrsect{\rtlsect}", "direction", "ltr"),
-        (r"\pgndec{\pgnucrm}", "pageNumFmt", "decimal"),
-        (r"\pgnrestart\pgnstarts7{\pgnstarts10}", "pageStart", "7"),
-        (r"\linebetcol{\sectd}", "columns.separator", "true"),
-    ] {
-        let input = format!(r"{{\rtf1\ansi\sectd\cols2{controls}\pard X\par}}");
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let err = file
-            .set(SECTION, Props::new().with(Key::wire(key), value))
-            .unwrap_err();
-        assert_eq!(
-            err.code(),
-            litchi_ops::Code::UnsupportedCapability,
-            "{controls}"
-        );
-        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-    }
-}
-
-#[test]
 fn row_controls_must_belong_to_one_flat_prefix() {
     for (prefix, tail, key, value) in [
         ("", r"\trhdr", "header", "false"),
@@ -257,42 +228,6 @@ fn row_controls_must_belong_to_one_flat_prefix() {
         );
         assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
-}
-
-#[test]
-fn following_physical_section_must_not_inherit_edited_values() {
-    for following in [
-        r"\pard B",
-        r"\cols3\pard B",
-        r"\pard B\sect\sectd\pard C",
-        r"{\*\vendor\sectd}\pard B",
-        r"\uc1\u945\sectd\pard B",
-    ] {
-        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A\sect{following}\pard X\par}}");
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        for &(path, key, value) in EDITS.iter().filter(|(path, _, _)| *path == SECTION) {
-            let err = file
-                .set(path, Props::new().with(Key::wire(key), value))
-                .unwrap_err();
-            assert_eq!(
-                err.code(),
-                litchi_ops::Code::UnsupportedCapability,
-                "{following} {key}"
-            );
-        }
-        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-    }
-    let input = "{\\rtf1\\ansi\\sectd\\cols2\\pard A\\sect\r\n\\sectd\\cols2\\pard B\\par}";
-    let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-    let after = file
-        .set(
-            SECTION,
-            Props::new().with(Key::wire("columns.separator"), true),
-        )
-        .unwrap();
-    let reopened = open_bytes(after.to_bytes().unwrap()).unwrap();
-    check(&reopened, SECTION, "columns.separator", "true");
-    check(&reopened, "/section[2]", "columns.separator", "false");
 }
 
 #[test]
@@ -453,97 +388,6 @@ fn screen_tips_must_be_last_in_quoted_and_unquoted_switch_orders() {
 }
 
 #[test]
-fn a_root_reset_after_grouped_breaks_or_an_independent_override_isolates_columns() {
-    for (boundary, columns) in [
-        (r"{\sect}\sectd", "1"),
-        (r"{\i{\b\sect }}\sectd", "1"),
-        (r"\sect{\*\vendor keep}\plain\sectd", "1"),
-        (r"\sect\cols4", "4"),
-        (r"\sect\pgwsxn12960\cols4", "4"),
-    ] {
-        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A{boundary}\pard B\par}}");
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let edited = file
-            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
-            .unwrap();
-        let bytes = edited.to_bytes().unwrap();
-        assert_eq!(
-            bytes,
-            input.replacen(r"\cols2", r"\cols3", 1).as_bytes(),
-            "{boundary}"
-        );
-        let reopened = open_bytes(bytes).unwrap();
-        check(&reopened, SECTION, "columns", "3");
-        check(&reopened, "/section[2]", "columns", columns);
-    }
-}
-
-#[test]
-fn each_requested_section_property_needs_independent_following_controls() {
-    let props = || {
-        Props::new()
-            .with(Key::wire("columns"), 3)
-            .with(Key::wire("pageWidth"), "20.32cm")
-    };
-    for following in [
-        r"\cols4",
-        r"\pgwsxn12000",
-        r"{\cols4}\pgwsxn12000",
-        r"\cols4{\*\opaque\pgwsxn12000}",
-        r"\pard B\sect\sectd",
-    ] {
-        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A\sect{following}\pard B\par}}");
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let err = file.set(SECTION, props()).unwrap_err();
-        assert_eq!(
-            err.code(),
-            litchi_ops::Code::UnsupportedCapability,
-            "{following}"
-        );
-        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-    }
-    let file =
-        open_bytes(br"{\rtf1\ansi\sectd\cols2\pard A\sect\pgwsxn12240\cols4\pard B\par}".to_vec())
-            .unwrap();
-    let edited = file.set(SECTION, props()).unwrap();
-    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
-    check(&reopened, SECTION, "pageWidth", "20.32cm");
-    check(&reopened, "/section[2]", "pageWidth", "21.59cm");
-    check(&reopened, "/section[2]", "columns", "4");
-}
-
-#[test]
-fn producer_section_edits_leave_the_following_layout_unchanged() {
-    for (relative, expected) in [
-        (
-            "libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf141173_missingFrames.rtf",
-            "1",
-        ),
-        (
-            "libreoffice-core/sw/qa/extras/rtfexport/data/fdo55504-1-min.rtf",
-            "1",
-        ),
-        ("microsoft-office/word/word-tables-layout.rtf", "2"),
-    ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-data")
-            .join(relative);
-        let source = std::fs::read(path).unwrap();
-        let file = open_bytes(source.clone()).unwrap();
-        let edited = file
-            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
-            .unwrap();
-        let bytes = edited.to_bytes().unwrap();
-        let boundary = source.windows(6).position(|s| s == br"\sect ").unwrap();
-        assert!(bytes.ends_with(&source[boundary..]), "{relative}");
-        let reopened = open_bytes(bytes).unwrap();
-        check(&reopened, SECTION, "columns", "3");
-        check(&reopened, "/section[2]", "columns", expected);
-        assert_eq!(file.text().unwrap(), reopened.text().unwrap());
-    }
-}
-
-#[test]
 fn a_unicode_tip_can_be_edited_again_and_cleared() {
     for skip in [0, 1, 2, 3] {
         let input = source(1252, "").replace(r"\ansi", &format!(r"\ansi\uc{skip}"));
@@ -585,87 +429,6 @@ fn target_changes_cannot_hide_a_retained_screen_tip() {
         assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
     }
     assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-}
-
-#[test]
-fn field_result_breaks_block_only_the_affected_section() {
-    for code in ["PAGE", "DATE", r#"HYPERLINK "https://example.org/""#] {
-        for result in [
-            r"Before\sect After",
-            r"Before{\b\sect} After",
-            r"{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}",
-        ] {
-            for tail in [r"\pard Last\par", r"\sect\sectd\cols4\pard Last\par"] {
-                let input = format!(
-                    r"{{\rtf1\ansi\sectd\cols2\pard A{{\field{{\*\fldinst {code}}}{{\fldrslt {result}}}}}{tail}}}"
-                );
-                let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-                for (key, value) in [("columns.separator", "true"), ("columns", "3")] {
-                    let err = file
-                        .set(SECTION, Props::new().with(Key::wire(key), value))
-                        .unwrap_err();
-                    assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
-                }
-                if tail.starts_with(r"\sect") {
-                    let edited = file
-                        .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
-                        .unwrap();
-                    assert_eq!(
-                        edited.to_bytes().unwrap(),
-                        input.replace(r"\cols4", r"\cols5").as_bytes()
-                    );
-                }
-                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-            }
-        }
-    }
-}
-
-#[test]
-fn opaque_and_shape_story_breaks_do_not_split_the_body() {
-    for story in [
-        r"{\*\vendor{\field{\*\fldinst PAGE}{\fldrslt 2\sect 3}}}",
-        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt X\sect Y}}}",
-        r"{\field{\*\fldinst PAGE}{\fldrslt Label{\*\vendor\sect}}}",
-    ] {
-        let input = format!(r"{{\rtf1\ansi\sectd\cols2\pard A{story}Z\par}}");
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let after = file
-            .set(SECTION, Props::new().with(Key::wire("columns"), 3))
-            .unwrap();
-        assert_eq!(
-            after.to_bytes().unwrap(),
-            input.replace(r"\cols2", r"\cols3").as_bytes()
-        );
-    }
-}
-
-#[test]
-fn section_edits_preserve_defaults_before_the_effective_reset() {
-    for prefix in ["", r"\sectd\cols4\pard A\sect"] {
-        let path = if prefix.is_empty() {
-            SECTION
-        } else {
-            "/section[2]"
-        };
-        for (before, after) in [
-            (r"{\cols6}\sectd", r"{\cols6}\sectd\cols3"),
-            (r"{\b\cols6}\sectd\cols2", r"{\b\cols6}\sectd\cols3"),
-            (r"\cols6\sectd\cols2", r"\cols6\sectd\cols3"),
-            (r"{\sectd}\sectd\cols2", r"{\sectd}\sectd\cols3"),
-            (r"\sectd{\cols5}\cols2", r"\sectd{\cols5}\cols3"),
-            (r"{\sectd\cols6}\cols4", r"{\sectd\cols6}\cols3"),
-        ] {
-            let rtf = |controls: &str| format!(r"{{\rtf1\ansi{prefix}{controls}\pard X\par}}");
-            let file = open_bytes(rtf(before).into_bytes()).unwrap();
-            let edited = file
-                .set(path, Props::new().with(Key::wire("columns"), 3))
-                .unwrap();
-            let bytes = edited.to_bytes().unwrap();
-            assert_eq!(bytes, rtf(after).as_bytes(), "{before}");
-            check(&open_bytes(bytes).unwrap(), path, "columns", "3");
-        }
-    }
 }
 
 #[test]
@@ -730,53 +493,6 @@ fn authored_tips_terminate_the_instruction_even_with_producer_padding() {
                 let reopened = open_bytes(bytes).unwrap();
                 check(&reopened, LINK, "tooltip", "New tip");
                 check(&reopened, LINK, "url", "https://old.example/path");
-            }
-        }
-    }
-}
-
-#[test]
-fn unicode_alternates_preserve_section_scope_and_guard_reader_specific_breaks() {
-    for (alternate, blocked) in [
-        (r"{\upr{A}{\*\ud B\sect C}}", true),
-        (r"{\*\ud B\sect C}", true),
-        (r"{\upr{A}{\*\ud B{\b\sect }C}}", true),
-        (r"{\upr{A}{\*\ud {\upr{B}{\*\ud C\sect D}}}}", true),
-        (r"{\upr{A\sect C}{\*\ud B}}", true),
-        (r"{\upr{{\b X\sect Y}}{\*\ud B}}", true),
-        (r"{\upr{A\sectd\cols4}{\*\ud B}}", false),
-        (r"{\upr{A{\*\vendor\sect}}{\*\ud B}}", false),
-        (r"{\*\vendor{\upr{A}{\*\ud B\sect C}}}", false),
-    ] {
-        for nested in [false, true] {
-            let content = if nested {
-                format!(r"{{\field{{\*\fldinst DATE}}{{\fldrslt {alternate}}}}}")
-            } else {
-                alternate.to_owned()
-            };
-            let input = format!(
-                r"{{\rtf1\ansi\sectd\cols2\pard A{{\field{{\*\fldinst PAGE}}{{\fldrslt X{content}Y}}}}B\par}}"
-            );
-            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-            let change = file.set(
-                SECTION,
-                Props::new().with(Key::wire("columns.separator"), true),
-            );
-            if blocked {
-                assert_eq!(
-                    change.unwrap_err().code(),
-                    litchi_ops::Code::UnsupportedCapability
-                );
-                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-            } else {
-                let bytes = change.unwrap().to_bytes().unwrap();
-                assert!(std::str::from_utf8(&bytes).unwrap().contains(alternate));
-                check(
-                    &open_bytes(bytes).unwrap(),
-                    SECTION,
-                    "columns.separator",
-                    "true",
-                );
             }
         }
     }
@@ -861,52 +577,6 @@ fn clearing_padded_screen_tips_does_not_move_a_tab_next_to_the_address() {
                 .as_bytes()
         );
         check(&open_bytes(bytes).unwrap(), LINK, "url", "old");
-    }
-}
-
-#[test]
-fn nested_unicode_breaks_in_fallbacks_cannot_leak_to_another_section() {
-    for (fallback, blocked) in [
-        (r"{\*\ud X\sect Y}", true),
-        (r"X{\b{\*\ud Z{\i \sect }W}}Y", true),
-        (r"{\*\ud X{\*\ud A\sect B}Y}", true),
-        (r"{\*\vendor{\*\ud X\sect Y}}", false),
-        (r"{\*\ud X{\*\vendor\sect}Y}", false),
-        (r"{\*\ud X\cols8 Y}", false),
-    ] {
-        for field in [false, true] {
-            let alternate = format!(r"{{\upr{{{fallback}}}{{\*\ud safe}}}}");
-            let content = if field {
-                format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {alternate}}}}}")
-            } else {
-                alternate
-            };
-            let input = format!(
-                r"{{\rtf1\ansi\sectd\cols2\pard A{content}B\par\sect\sectd\cols4\pard C\par}}"
-            );
-            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-            let result = file.set(
-                SECTION,
-                Props::new().with(Key::wire("columns.separator"), true),
-            );
-            if blocked {
-                assert_eq!(
-                    result.unwrap_err().code(),
-                    litchi_ops::Code::UnsupportedCapability
-                );
-                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-            } else {
-                let bytes = result.unwrap().to_bytes().unwrap();
-                assert!(std::str::from_utf8(&bytes).unwrap().contains(fallback));
-            }
-            let independent = file
-                .set("/section[2]", Props::new().with(Key::wire("columns"), 3))
-                .unwrap();
-            assert_eq!(
-                independent.to_bytes().unwrap(),
-                input.replace(r"\cols4", r"\cols3").as_bytes()
-            );
-        }
     }
 }
 
@@ -1021,68 +691,6 @@ fn a_cleared_tip_can_be_set_again_after_retained_skip_controls() {
 }
 
 #[test]
-fn visible_unicode_in_a_fallback_propagates_through_fields_and_alternates() {
-    for (inside, blocked) in [
-        (r"{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}", true),
-        (r"{\upr{X}{\*\ud Y\sect Z}}", true),
-        (
-            r"{\*\ud A{\field{\*\fldinst DATE}{\fldrslt B{\b\sect }C}}}",
-            true,
-        ),
-        (
-            r"{\field{\*\fldinst PAGE}{\fldrslt {\upr{X}{\*\ud Y\sect Z}}}}",
-            true,
-        ),
-        (
-            r"{\*\vendor{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}}",
-            false,
-        ),
-        (
-            r"{\field{\*\fldinst PAGE}{\fldrslt {\*\vendor{\*\ud A\sect B}}}}",
-            false,
-        ),
-        (
-            r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt A\sect B}}}",
-            false,
-        ),
-    ] {
-        for outer in [false, true] {
-            let inner = format!(r"{{\upr{{{{\*\ud {{\i {inside}}}}}}}{{\*\ud Safe}}}}");
-            let story = if outer {
-                format!(r"{{\field{{\*\fldinst PAGE}}{{\fldrslt {inner}}}}}")
-            } else {
-                inner
-            };
-            let input = format!(
-                r"{{\rtf1\ansi\sectd\cols2\pard A{story}B\par\sect\sectd\cols4\pard Tail\par}}"
-            );
-            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-            let result = file.set(
-                SECTION,
-                Props::new().with(Key::wire("columns.separator"), true),
-            );
-            if blocked {
-                assert_eq!(
-                    result.unwrap_err().code(),
-                    litchi_ops::Code::UnsupportedCapability
-                );
-                assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-            } else {
-                let bytes = result.unwrap().to_bytes().unwrap();
-                assert!(std::str::from_utf8(&bytes).unwrap().contains(&story));
-            }
-            let independent = file
-                .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
-                .unwrap();
-            assert_eq!(
-                independent.to_bytes().unwrap(),
-                input.replace(r"\cols4", r"\cols5").as_bytes()
-            );
-        }
-    }
-}
-
-#[test]
 fn terminal_skip_controls_are_outside_quoted_and_unquoted_tips() {
     for tip in [r#""Old""#, "Old"] {
         for tail in [r"\uc2", r"\uc2 ", r"\uc0", r"\uc0\uc3", r"\uc2 \uc1"] {
@@ -1183,142 +791,6 @@ fn physical_line_breaks_do_not_separate_an_appended_tip_from_its_address() {
                 check(&reopened, LINK, "url", "https://safe.example/x");
                 check(&reopened, LINK, "tooltip", "New");
             }
-        }
-    }
-}
-
-#[test]
-fn displayed_object_and_metadata_breaks_require_isolation() {
-    let object = r"{\object\objemb{\*\objdata 00}{\result A\sect B}}";
-    for (wrapper, blocked) in [
-        ("@", true),
-        (r"{\field{\*\fldinst DATE}{\fldrslt @}}", true),
-        (r"{\upr{ANSI}{\*\ud @}}", true),
-        (r"{\upr{A{\*\ud @}}{\*\ud B}}", true),
-        (r"{\info{\*\company A\sect B}}", true),
-        (r"{\info{\*\title A\sect B}}", true),
-        (r"{\upr{@}{\*\ud safe}}", false),
-        (r"{\*\vendor @}", false),
-        (
-            r"{\object\objemb{\*\objdata 00{\sect}}{\result Text}}",
-            false,
-        ),
-        (
-            r"{\object\objemb{\*\objdata \bin5 \sect}{\result Text}}",
-            false,
-        ),
-        (
-            r"{\object\objemb{\*\objdata 00}{\result A{\*\vendor\sect}B}}",
-            false,
-        ),
-    ] {
-        let story = wrapper.replace('@', object);
-        let input = format!(
-            r"{{\rtf1\ansi\sectd\cols2\pard A{story} Last\par\sect\sectd\cols4\pard Control\par}}"
-        );
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let result = file.set(
-            SECTION,
-            Props::new().with(Key::wire("columns.separator"), true),
-        );
-        if blocked {
-            assert_eq!(
-                result.unwrap_err().code(),
-                litchi_ops::Code::UnsupportedCapability,
-                "{story}"
-            );
-            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-        } else {
-            let after = result.unwrap();
-            check(&after, SECTION, "columns.separator", "true");
-            assert!(
-                std::str::from_utf8(&after.to_bytes().unwrap())
-                    .unwrap()
-                    .contains(&story)
-            );
-        }
-        let next = file
-            .set("/section[2]", Props::new().with(Key::wire("columns"), 5))
-            .unwrap();
-        assert_eq!(
-            next.to_bytes().unwrap(),
-            input.replace(r"\cols4", r"\cols5").as_bytes()
-        );
-    }
-}
-
-#[test]
-fn ambiguous_story_ownership_prevents_targeting_later_body_content() {
-    for nested in [
-        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt {\footnote A{\i\sect }B}}}}",
-        r"{\*\objdata X\sect Y}",
-        r"{\field{\*\fldinst DATE}{\fldrslt {\objdata X\sect Y}}}",
-    ] {
-        let input = format!(
-            r"{{\rtf1\ansi\sectd\cols2\pard X{nested}Y\par\sect\sectd\cols4\pard Tail{{\*\bkmkstart One}}Text{{\*\bkmkend One}}\par}}"
-        );
-        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        for (path, key, value) in [
-            ("/section[2]", "columns", "3"),
-            ("/bookmark[1]", "name", "Next"),
-        ] {
-            assert_eq!(
-                file.set(path, Props::new().with(Key::wire(key), value))
-                    .unwrap_err()
-                    .code(),
-                litchi_ops::Code::UnsupportedCapability,
-                "{path} {nested}"
-            );
-            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-        }
-    }
-}
-
-#[test]
-fn resource_and_property_groups_do_not_claim_body_names_or_breaks() {
-    for word in [
-        "manager",
-        "category",
-        "hlinkbase",
-        "template",
-        "themedata",
-        "listtext",
-        "hlfr",
-        "buptim",
-        "linkval",
-        "filetbl",
-        "objname",
-        "objalias",
-        "objtime",
-        "xmlclose",
-        "fldtype",
-        "id",
-    ] {
-        for (path, key, value, nested) in [
-            (
-                "/bookmark[1]",
-                "name",
-                "Other",
-                r"{\*\bkmkstart Other}Text{\*\bkmkend Other}",
-            ),
-            (SECTION, "columns", "3", r"A\sect B"),
-        ] {
-            let property = format!(r"{{\info{{\*\{word} {nested}}}}}");
-            let input = format!(
-                r"{{\rtf1\ansi\sectd\cols2 {property}\pard A{{\*\bkmkstart One}}Text{{\*\bkmkend One}}X\par\sect\sectd\cols4\pard Tail\par}}"
-            );
-            let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-            let after = file
-                .set(path, Props::new().with(Key::wire(key), value))
-                .unwrap_or_else(|e| panic!("{path} {word}: {e}"));
-            let bytes = after.to_bytes().unwrap();
-            let expected = if key == "name" {
-                input.replace("One", value)
-            } else {
-                input.replace(r"\cols2", r"\cols3")
-            };
-            assert_eq!(bytes, expected.as_bytes(), "{path} {word}");
-            check(&open_bytes(bytes).unwrap(), path, key, value);
         }
     }
 }

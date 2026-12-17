@@ -775,18 +775,11 @@ pub(crate) const SECTION_PROPS: &[PropSpec] = &[
     prop("marginGutter", ValueType::Length(EXTENT), READ_SET),
     prop("columns", ValueType::Int, READ_SET),
     prop("columnSpace", ValueType::Length(EXTENT), READ_SET),
-    prop("columns.separator", ValueType::Bool, READ_SET),
+    prop("columns.separator", ValueType::Bool, Access::READ),
     prop("titlePage", ValueType::Bool, READ_SET),
-    prop("pageNumFmt", ValueType::Text, READ_SET),
-    bounded(
-        "pageStart",
-        ValueType::Int,
-        Constraint::Int {
-            min: 1,
-            max: 32_767,
-        },
-    ),
-    prop("direction", ValueType::Token(&DIRECTION), READ_SET),
+    prop("pageNumFmt", ValueType::Text, Access::READ),
+    prop("pageStart", ValueType::Int, Access::READ),
+    prop("direction", ValueType::Token(&DIRECTION), Access::READ),
     prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
 ];
 

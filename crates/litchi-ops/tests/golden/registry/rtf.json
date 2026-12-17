@@ -1327,7 +1327,7 @@
         "columns.separator": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "titlePage": {
@@ -1339,17 +1339,13 @@
         "pageNumFmt": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "pageStart": {
           "type": "int",
-          "constraint": {
-            "min": 1,
-            "max": 32767
-          },
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "direction": {
@@ -1359,7 +1355,7 @@
             "rtl"
           ],
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "vAlign": {

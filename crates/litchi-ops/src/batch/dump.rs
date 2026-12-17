@@ -180,9 +180,8 @@ impl File {
             #[cfg(feature = "rtf")]
             (Plan::Document, File::Rtf(rtf)) => {
                 document(&mut out, &root, format)?;
-                // Sections and fields have paths but are absent from the
-                // structural view. A blank RTF lacks their source groups.
-                rtf.report_dump_omissions(&mut out.warnings);
+                // A blank RTF cannot recreate the source field groups.
+                rtf.report_locked_fields(&mut out.warnings);
             },
             (Plan::Document, _) => document(&mut out, &root, format)?,
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
