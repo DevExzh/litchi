@@ -261,10 +261,11 @@ pub(super) fn rewrite_visibility_payload(
         .fields()
         .filter(|field| field.number() == Z_ORDER_FIELD)
         .count();
-    if kind == super::Kind::SlideNumber
-        && after == State::Visible
-        && (remaining_owned_fields == 0 || remaining_z_order_fields == 0)
-    {
+    // A slide with every object hidden omits both lists. Create the pair
+    // together, or insert after the last occurrence in each existing list.
+    let insert_number = kind == super::Kind::SlideNumber && after == State::Visible;
+    let lists_empty = remaining_owned_fields == 0 && remaining_z_order_fields == 0;
+    if insert_number && (remaining_owned_fields == 0) != (remaining_z_order_fields == 0) {
         return Err(Error::Refused(
             crate::slide::placeholder::Refusal::UnsupportedSource,
         ));
@@ -275,7 +276,7 @@ pub(super) fn rewrite_visibility_payload(
         if after == State::Visible || !selected_list {
             output.extend_from_slice(field.raw());
         }
-        if kind == super::Kind::SlideNumber && after == State::Visible {
+        if insert_number && !lists_empty {
             if field.number() == OWNED_DRAWABLES_FIELD {
                 remaining_owned_fields = remaining_owned_fields.saturating_sub(1);
                 if remaining_owned_fields == 0 {
@@ -289,7 +290,7 @@ pub(super) fn rewrite_visibility_payload(
             }
         }
     }
-    if after == State::Visible && kind != super::Kind::SlideNumber {
+    if after == State::Visible && (!insert_number || lists_empty) {
         append_reference_record(&mut output, OWNED_DRAWABLES_FIELD, role.payload());
         append_reference_record(&mut output, Z_ORDER_FIELD, role.payload());
     }
@@ -363,10 +364,9 @@ pub(super) fn visibility_payload_delta_matches(
         .fields()
         .filter(|field| field.number() == Z_ORDER_FIELD)
         .count();
-    if kind == super::Kind::SlideNumber
-        && after == State::Visible
-        && (remaining_owned_fields == 0 || remaining_z_order_fields == 0)
-    {
+    let insert_number = kind == super::Kind::SlideNumber && after == State::Visible;
+    let lists_empty = remaining_owned_fields == 0 && remaining_z_order_fields == 0;
+    if insert_number && (remaining_owned_fields == 0) != (remaining_z_order_fields == 0) {
         return Ok(false);
     }
     for field in source_view.fields() {
@@ -383,7 +383,7 @@ pub(super) fn visibility_payload_delta_matches(
                 return Ok(false);
             }
         }
-        if kind == super::Kind::SlideNumber && after == State::Visible {
+        if insert_number && !lists_empty {
             let append_number = if field.number() == OWNED_DRAWABLES_FIELD {
                 remaining_owned_fields = remaining_owned_fields.saturating_sub(1);
                 (remaining_owned_fields == 0).then_some(OWNED_DRAWABLES_FIELD)
@@ -409,7 +409,7 @@ pub(super) fn visibility_payload_delta_matches(
             }
         }
     }
-    if after == State::Visible && kind != super::Kind::SlideNumber {
+    if after == State::Visible && (!insert_number || lists_empty) {
         for number in [OWNED_DRAWABLES_FIELD, Z_ORDER_FIELD] {
             let Some(candidate) = target_fields.next() else {
                 return Ok(false);
