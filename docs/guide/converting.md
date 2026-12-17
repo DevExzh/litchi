@@ -234,6 +234,17 @@ worksheets in an XLS file specify different calculation modes, the
 converter uses the first worksheet's mode and reports each conflicting
 sheet. ODS export reports the loss of a non-default calculation mode.
 
+Excel conversions preserve supported character formatting in shared and
+inline strings. An unformatted prefix stays separate from later font changes.
+XLSB export reports approximations such as a double underline rendered as
+a single underline.
+
+XLSX and XLSB can exchange pronunciation guides. Each guide ties a reading
+to a range of the base text, and each cell controls whether to show it.
+Reading text stays separate from the cell value. If an XLSB reading has
+no mapping to the base text, XLSX export reports a `CharacterFormatting`
+loss. XLS and ODS exports also report omitted readings. Use
+`ConversionOnLoss::Fail` to refuse those conversions.
 
 Conversion reports distinguish a retained value from a value that had to be
 normalized for the target format. For XLSX → XLS, a note with an empty author
