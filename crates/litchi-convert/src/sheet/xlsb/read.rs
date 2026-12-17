@@ -2,15 +2,17 @@
 
 use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait as _, Worksheet as _};
 use litchi_core::{FileFormat, RGBColor};
+use litchi_xlsb::package::SharedString;
 use litchi_xlsb::{Package, page_setup::PageSetup as XlsbPageSetup, sheet::FeatureSet};
+use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{ErrorValue, text};
 use crate::sheet::model::{
     Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
-    FormulaKind, HAlign, Line, LineStyle, NameScope, Pattern, Range, RichText, RowInfo, Run, Sheet,
-    SheetKind, Underline, VAlign, Value, Visibility, Workbook, Xf,
+    FormulaKind, HAlign, Line, LineStyle, NameScope, Pattern, Range, RichText, RowInfo, Run,
+    Script, Sheet, SheetKind, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
 
 fn argb(color: Option<u32>) -> Color {
@@ -46,6 +48,52 @@ fn font(font: &litchi_xlsb::styles::Font) -> Font {
         color: argb(font.color),
         ..Font::default()
     }
+}
+
+fn font_details(source: &litchi_xlsb::Workbook, font: &mut Font, index: usize) {
+    if let Some(details) = source.style_details().font(index) {
+        font.family = details.family;
+        font.charset = details.charset;
+        font.outline = details.effects & 0x10 != 0;
+        font.shadow = details.effects & 0x20 != 0;
+        font.script = match details.script {
+            1 => Script::Superscript,
+            2 => Script::Subscript,
+            _ => Script::Baseline,
+        };
+    }
+}
+
+/// A shared item can be referenced across worksheets. Store its runs once,
+/// but report malformed formatting at every cell that uses it.
+fn formatted_text(
+    source: &litchi_xlsb::Workbook,
+    rich: &SharedString,
+    workbook: &mut Workbook,
+) -> (u32, Option<Reason>) {
+    let mut text = RichText::plain(rich.text.clone());
+    let mut loss = None;
+    let fonts = &mut workbook.styles.fonts;
+    if rich
+        .runs
+        .iter()
+        .any(|r| usize::from(r.font_id) >= fonts.len())
+        || rich.text_runs().is_err()
+    {
+        loss = Some(Reason::UnreadableSource);
+    } else {
+        for run in &rich.runs {
+            let i = usize::from(run.font_id);
+            font_details(source, &mut fonts[i], i);
+            text.runs.push(Run {
+                start: u32::from(run.character_index),
+                font: u32::from(run.font_id),
+            });
+        }
+    }
+    let index = u32::try_from(workbook.strings.len()).unwrap_or(0);
+    workbook.strings.push(text);
+    (index, loss)
 }
 
 fn line(side: Option<&litchi_xlsb::package::styles::BorderSide>) -> Line {
@@ -189,7 +237,7 @@ pub(crate) fn read(
         workbook.styles.cell_xfs.push(Xf::default());
     }
     let xf_count = u32::try_from(workbook.styles.cell_xfs.len()).unwrap_or(1);
-    let font_count = u32::try_from(workbook.styles.fonts.len()).unwrap_or(1);
+    let mut shared_rich = HashMap::new();
     for tab in source.sheets() {
         let index = tab.position().get();
         #[cfg(feature = "ods")]
@@ -347,10 +395,6 @@ pub(crate) fn read(
             };
             let row = cell.row() - 1;
             let column = cell.column() - 1;
-            let push_text = |rich: RichText, strings: &mut Vec<RichText>| {
-                strings.push(rich);
-                Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
-            };
             let plain = |value: &CellValue, strings: &mut Vec<RichText>| match value {
                 CellValue::Empty | CellValue::Formula { .. } => Value::Blank,
                 CellValue::Bool(flag) => Value::Bool(*flag),
@@ -404,29 +448,33 @@ pub(crate) fn read(
                     };
                     (value, parsed.map(Box::new))
                 },
-                CellValue::String(text) => match cell.rich_string() {
-                    Some(rich) if !rich.runs.is_empty() => (
-                        push_text(
-                            RichText {
-                                text: rich.text.clone(),
-                                runs: rich
-                                    .runs
-                                    .iter()
-                                    .map(|run| Run {
-                                        start: u32::from(run.character_index),
-                                        font: u32::from(run.font_id).min(font_count - 1),
-                                    })
-                                    .collect(),
-                                phonetic: None,
-                            },
-                            &mut workbook.strings,
-                        ),
-                        None,
-                    ),
-                    _ => (
-                        push_text(RichText::plain(text.clone()), &mut workbook.strings),
-                        None,
-                    ),
+                CellValue::String(_) => {
+                    let key = cell.shared_string_index();
+                    let rich = cell
+                        .rich_string()
+                        .or_else(|| key.and_then(|i| source.shared_strings().get(i)));
+                    let value = if let Some(rich) = rich.filter(|item| !item.runs.is_empty()) {
+                        let mut project = || formatted_text(source, rich, &mut workbook);
+                        let (id, loss) = match key {
+                            Some(i) => shared_rich.entry(i).or_insert_with(project).clone(),
+                            None => project(),
+                        };
+                        if let Some(reason) = loss {
+                            recorder.degraded(
+                                Category::CharacterFormatting,
+                                Location::Cell {
+                                    sheet: index,
+                                    row,
+                                    column,
+                                },
+                                reason,
+                            )?;
+                        }
+                        Value::Text(id)
+                    } else {
+                        plain(cell.value(), &mut workbook.strings)
+                    };
+                    (value, None)
                 },
                 other => {
                     let value = plain(other, &mut workbook.strings);

@@ -5,8 +5,9 @@
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
 use litchi_xlsb::Package;
-use litchi_xlsb::builder::{Builder, CellData, ColumnSpan, Worksheet};
+use litchi_xlsb::builder::{Builder, CellData, CellTextRuns, ColumnSpan, Worksheet};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
+use litchi_xlsb::package::SharedStringRun;
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::package::styles::{
     Border as XlsbBorder, BorderSide as XlsbBorderSide, BorderStyle as XlsbBorderStyle,
@@ -14,13 +15,14 @@ use litchi_xlsb::package::styles::{
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
 use litchi_xlsb::styles::{self, CellFormat};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
-    Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, SheetStorage, Underline, Value,
-    Visibility, Workbook, Xf,
+    Color, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, RichText, SheetStorage,
+    Underline, Value, Visibility, Workbook, Xf,
 };
 
 /// Formula text the XLSB compiler accepts: whole rows and columns become
@@ -104,6 +106,25 @@ fn border_line(workbook: &Workbook, line: &Line) -> Option<BorderLine> {
     })
 }
 
+fn xlsb_font(workbook: &Workbook, font: &Font) -> XlsbFont {
+    XlsbFont {
+        name: font.name.clone(),
+        size: f64::from(font.height) / 20.0,
+        color: argb(workbook, &font.color),
+        bold: font.bold,
+        italic: font.italic,
+        underline: font.underline != Underline::None,
+        strike: font.strike,
+    }
+}
+
+fn approximate_font(font: &Font) -> bool {
+    font.outline
+        || font.shadow
+        || font.script != crate::sheet::model::Script::Baseline
+        || !matches!(font.underline, Underline::None | Underline::Single)
+}
+
 /// The cell format of an XF, and whether it lost anything.
 fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     let styles = &workbook.styles;
@@ -122,10 +143,7 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         .get(xf.border as usize)
         .copied()
         .unwrap_or_default();
-    let mut lossy = font.outline
-        || font.shadow
-        || font.script != crate::sheet::model::Script::Baseline
-        || !matches!(font.underline, Underline::None | Underline::Single)
+    let mut lossy = approximate_font(&font)
         || !matches!(fill.pattern, Pattern::None | Pattern::Solid)
         || fill.gradient
         || border.diagonal.style != LineStyle::None
@@ -191,21 +209,11 @@ fn register_styles(
             recorder.degraded(Category::CellStyles, location, Reason::UnreadableSource)?;
             continue;
         };
-        let font = workbook
-            .styles
-            .fonts
-            .get(xf.font as usize)
-            .cloned()
-            .unwrap_or_default();
-        let font_id = builder.styles_mut().intern_font(XlsbFont {
-            name: font.name,
-            size: f64::from(font.height) / 20.0,
-            color: argb(workbook, &font.color),
-            bold: font.bold,
-            italic: font.italic,
-            underline: !matches!(font.underline, Underline::None),
-            strike: font.strike,
-        }) as u32;
+        let font = workbook.styles.fonts.get(xf.font as usize).map_or_else(
+            || xlsb_font(workbook, &Font::default()),
+            |font| xlsb_font(workbook, font),
+        );
+        let font_id = builder.styles_mut().intern_font(font) as u32;
         let fill_model = workbook
             .styles
             .fills
@@ -272,6 +280,61 @@ fn register_styles(
         indexes[xf_index as usize] = builder.styles_mut().add_cell_xf(cell) as u32;
     }
     Ok(indexes)
+}
+
+/// Register each source font once. Validate UTF-16 boundaries before handing
+/// runs to the builder so a malformed style cannot discard the cell text.
+fn text_runs(
+    workbook: &Workbook,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, u16>,
+    string: &RichText,
+) -> std::result::Result<(Arc<[SharedStringRun]>, bool), Reason> {
+    if string.runs.len() > 0x7fff || string.text.encode_utf16().count() > 0x7fff {
+        return Err(Reason::NotYetSupported);
+    }
+    let mut chars = string.text.chars();
+    let mut offset = 0;
+    let mut approximate = string.phonetic.is_some();
+    let mut runs = Vec::with_capacity(string.runs.len());
+    for run in &string.runs {
+        if !runs.is_empty() && run.start <= offset {
+            return Err(Reason::UnreadableSource);
+        }
+        while offset < run.start {
+            offset += chars.next().ok_or(Reason::UnreadableSource)?.len_utf16() as u32;
+        }
+        if offset != run.start || chars.as_str().is_empty() {
+            return Err(Reason::UnreadableSource);
+        }
+        let font = workbook
+            .styles
+            .fonts
+            .get(run.font as usize)
+            .ok_or(Reason::UnreadableSource)?;
+        approximate |= approximate_font(font)
+            || font.charset != 0
+            || !matches!(font.family, 0 | 2)
+            || (!matches!(font.color, Color::Auto | Color::Indexed(64))
+                && argb(workbook, &font.color).is_none());
+        let font_id = match fonts.entry(run.font) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                if !(1..=31).contains(&font.name.encode_utf16().count())
+                    || !(20..=8191).contains(&font.height)
+                {
+                    return Err(Reason::NotYetSupported);
+                }
+                let id = builder.styles_mut().intern_font(xlsb_font(workbook, font));
+                *entry.insert(u16::try_from(id).map_err(|_| Reason::NotYetSupported)?)
+            },
+        };
+        runs.push(SharedStringRun {
+            character_index: u16::try_from(offset).map_err(|_| Reason::UnreadableSource)?,
+            font_id,
+        });
+    }
+    Ok((runs.into(), approximate))
 }
 
 fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
@@ -450,6 +513,9 @@ fn write_workbook(
         );
     }
     let mut styled = Vec::new();
+    let mut string_runs = CellTextRuns::new();
+    let mut run_fonts = HashMap::new();
+    let mut encoded_runs = HashMap::new();
     let mut streams = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
@@ -461,6 +527,8 @@ fn write_workbook(
         }
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
+        let mut rich_cells = Vec::new();
+        let mut rich_count = 0u64;
         let mut style_count = 0u64;
         let mut cell_count = 0u64;
         let mut arrays = Vec::new();
@@ -525,11 +593,20 @@ fn write_workbook(
                     .get(index as usize)
                     .is_some_and(|text| !text.runs.is_empty())
             {
-                recorder.degraded(
-                    Category::CharacterFormatting,
-                    location,
-                    Reason::NotYetSupported,
-                )?;
+                rich_count += count;
+                if rich_count <= MAX_FORMATTED_CELLS as u64 {
+                    rich_cells.push((cell.row, cell.column, last, index));
+                } else {
+                    recorder.degraded(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::ExceedsTargetLimit {
+                            limit: crate::report::TargetLimit::CellFormats,
+                            value: rich_count,
+                            maximum: MAX_FORMATTED_CELLS as u64,
+                        },
+                    )?;
+                }
             }
             if stream {
                 let (_, max_col) = bounds.get_or_insert((0, 0u32));
@@ -582,6 +659,53 @@ fn write_workbook(
                 recorder.converted(Category::Formulas, 1);
             } else {
                 recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+            }
+        }
+        // Installed array groups can replace a string cell with a formula
+        // cache. Only scalar string cells participate in the shared table.
+        for (row, column, last, index) in rich_cells {
+            let location = Location::Cell {
+                sheet: sheet_index,
+                row,
+                column,
+            };
+            let encoded = encoded_runs.entry(index).or_insert_with(|| {
+                text_runs(
+                    workbook,
+                    &mut builder,
+                    &mut run_fonts,
+                    &workbook.strings[index as usize],
+                )
+            });
+            let (runs, approximate) = match encoded.as_ref() {
+                Ok(result) => result,
+                Err(reason) => {
+                    recorder.degraded(Category::CharacterFormatting, location, reason.clone())?;
+                    continue;
+                },
+            };
+            if *approximate {
+                recorder.degraded(
+                    Category::CharacterFormatting,
+                    location,
+                    Reason::Approximated,
+                )?;
+            }
+            for col in column..=last {
+                if stream || matches!(target.get_cell(row, col), Some(CellValue::String(_))) {
+                    string_runs.insert((sheet_index, row, col), Arc::clone(runs));
+                    recorder.converted(Category::CharacterFormatting, 1);
+                } else {
+                    recorder.degraded(
+                        Category::CharacterFormatting,
+                        Location::Cell {
+                            sheet: sheet_index,
+                            row,
+                            column: col,
+                        },
+                        Reason::NotYetSupported,
+                    )?;
+                }
             }
         }
         recorder.converted(Category::Cells, cell_count);
@@ -796,47 +920,54 @@ fn write_workbook(
             Reason::NotYetSupported,
         )?;
     }
+    drop(encoded_runs);
+    drop(run_fonts);
     builder
         .set_first_tab(workbook.first_visible_sheet)
         .set_active_tab(workbook.active_sheet);
     let mut package = builder
-        .build_with_cells(|index| {
-            let (row, column, formulas) = streams[index].take()?;
-            let mut formulas = formulas.into_iter().peekable();
-            let cells =
-                crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
-                    .filter(|(cell, _)| {
-                        cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
-                    })
-                    .flat_map(|(cell, last)| (cell.column..=last).map(move |column| (cell, column)))
-                    .map(move |(cell, col)| {
-                        let plain = cell_value(workbook, &cell.value);
-                        let data = if let Some((_, parsed)) =
-                            formulas.next_if(|(at, _)| *at == (cell.row, col))
-                        {
-                            CellData {
-                                value: CellValue::Formula {
-                                    formula: String::new(),
-                                    cached_value: Some(Box::new(plain)),
-                                    is_array: false,
-                                    array_range: None,
-                                },
-                                style: 0,
-                                formula_binary: Some(parsed),
-                                formula_flags: if cell.value == Value::Blank { 2 } else { 0 },
-                            }
-                        } else {
-                            CellData {
-                                value: plain,
-                                style: 0,
-                                formula_binary: None,
-                                formula_flags: 0,
-                            }
-                        };
-                        (cell.row, col, data)
-                    });
-            Some((row, column, cells))
-        })
+        .build_with_cells_and_runs(
+            |index| {
+                let (row, column, formulas) = streams[index].take()?;
+                let mut formulas = formulas.into_iter().peekable();
+                let cells =
+                    crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
+                        .filter(|(cell, _)| {
+                            cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
+                        })
+                        .flat_map(|(cell, last)| {
+                            (cell.column..=last).map(move |column| (cell, column))
+                        })
+                        .map(move |(cell, col)| {
+                            let plain = cell_value(workbook, &cell.value);
+                            let data = if let Some((_, parsed)) =
+                                formulas.next_if(|(at, _)| *at == (cell.row, col))
+                            {
+                                CellData {
+                                    value: CellValue::Formula {
+                                        formula: String::new(),
+                                        cached_value: Some(Box::new(plain)),
+                                        is_array: false,
+                                        array_range: None,
+                                    },
+                                    style: 0,
+                                    formula_binary: Some(parsed),
+                                    formula_flags: if cell.value == Value::Blank { 2 } else { 0 },
+                                }
+                            } else {
+                                CellData {
+                                    value: plain,
+                                    style: 0,
+                                    formula_binary: None,
+                                    formula_flags: 0,
+                                }
+                            };
+                            (cell.row, col, data)
+                        });
+                Some((row, column, cells))
+            },
+            string_runs,
+        )
         .map_err(write_error)?;
     // Cell formats. The package edit applies one cell at a time; past a
     // ceiling the formats are reported instead of applied.

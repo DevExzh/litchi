@@ -26,6 +26,126 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
+    for target in [FileFormat::Xlsx, FileFormat::Xls] {
+        let converted = convert(input, target, &Options::new()).unwrap();
+        let bytes = if target == FileFormat::Xls {
+            convert(&converted.output, FileFormat::Xlsx, &Options::new())
+                .unwrap()
+                .output
+        } else {
+            converted.output
+        };
+        let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        let sheet = package.workbook().sheet("Sheet1").unwrap().unwrap();
+        let rich = sheet.rich_text("A2").unwrap().unwrap();
+        assert_eq!(rich.text(), "RICH_TEXT_015 bold italic");
+        let runs = rich.runs();
+        assert_eq!(
+            runs.iter().map(|run| run.text()).collect::<Vec<_>>(),
+            ["RICH_TEXT_015 ", "bold", " ", "italic"]
+        );
+        for (run, expected) in runs[1..]
+            .iter()
+            .zip([(true, false), (false, false), (false, true)])
+        {
+            let font = run.font().unwrap();
+            assert_eq!((font.bold, font.italic), expected);
+            assert_eq!(font.name.as_deref(), Some("Aptos Narrow"));
+            assert_eq!(font.size, Some(12.0));
+        }
+    }
+}
+
+#[test]
+fn xlsb_export_preserves_native_font_changes_and_plain_prefixes() {
+    for input in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx").as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xls").as_slice(),
+    ] {
+        let converted = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(1, 0).unwrap();
+        let rich = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(rich.text, "RICH_TEXT_015 bold italic");
+        assert_eq!(
+            rich.runs
+                .iter()
+                .map(|run| run.character_index)
+                .collect::<Vec<_>>(),
+            [14, 18, 19]
+        );
+        for (run, expected) in rich
+            .runs
+            .iter()
+            .zip([(true, false), (false, false), (false, true)])
+        {
+            let font = book.styles().get_font(usize::from(run.font_id)).unwrap();
+            assert_eq!((font.bold, font.italic), expected);
+            assert_eq!((&*font.name, font.size), ("Aptos Narrow", 12.0));
+        }
+        assert_eq!(converted.report.converted(Category::CharacterFormatting), 1);
+    }
+}
+
+#[test]
+fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    for (properties, loss) in [
+        ("<b/>", None),
+        (
+            r#"<vertAlign val="superscript"/>"#,
+            Some(Reason::Approximated),
+        ),
+        (
+            r#"<rFont val="An exceptionally long typeface name"/>"#,
+            Some(Reason::NotYetSupported),
+        ),
+    ] {
+        let source = replace_xlsx_xml(
+            input,
+            "/xl/sharedStrings.xml",
+            "<t>EXCEL_REVISIONS_014</t>",
+            &format!("<r><t>🎼</t></r><r><rPr>{properties}</rPr><t>音</t></r>"),
+        );
+        let result = convert(&source, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let workbook = package.workbook().unwrap();
+        let sheet = workbook.worksheet(0).unwrap();
+        let value = sheet.get_cell(0, 0).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "🎼音");
+        let strict = convert(
+            &source,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        );
+        if let Some(loss) = loss {
+            assert!(
+                result.report.findings().iter().any(|item| {
+                    item.category == Category::CharacterFormatting && item.reason == loss
+                }),
+                "{properties} {:?}",
+                result.report.findings()
+            );
+            assert!(matches!(strict, Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting && finding.reason == loss));
+            if loss == Reason::NotYetSupported {
+                assert!(text.runs.is_empty());
+                continue;
+            }
+        } else {
+            strict.unwrap();
+        }
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+    }
+}
+
+#[test]
 fn legacy_excel_exports_report_cached_formulas_names_and_removed_chart_tabs() {
     use litchi_convert::Location;
     let files: [(&[u8], u32, u32, u32); 3] = [
