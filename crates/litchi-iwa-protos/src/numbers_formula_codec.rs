@@ -6385,6 +6385,156 @@ fn decode_local(
     Ok((coordinate, row_is_sticky, column_is_sticky))
 }
 
+/// A literal stored in an individually delimited formula branch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BranchLiteral<'a> {
+    Text(&'a str),
+    Boolean(bool),
+    Number(f64),
+}
+
+/// A table-local `IF(reference, yes, no)` with two same-kind literal arms.
+/// Strings borrow the original AST, including any empty string.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiteralIf<'a> {
+    pub condition: CellCoordinate,
+    pub if_true: BranchLiteral<'a>,
+    pub if_false: BranchLiteral<'a>,
+}
+
+/// Quick exclusion test for the exact final IF node accepted by
+/// [`inspect_literal_if`]. A match says nothing about the rest of the AST.
+#[must_use]
+pub fn may_end_in_literal_if(source: &[u8]) -> bool {
+    // Array field 1, six bytes, kind 16, function 62, three arguments.
+    source.ends_with(&[0x0a, 6, 8, 16, 16, 62, 24, 3])
+}
+
+/// Recognize a simple conditional without evaluating either branch.
+///
+/// This narrow probe accepts an ordinary local reference followed by two
+/// individually delimited literal thunks and the three-argument IF node.
+/// A nonmatch does not validate the formula. Callers must still check the
+/// entire formula and its dependencies before changing a stored result.
+/// The report accounts for the probe even on a nonmatch.
+pub fn inspect_literal_if(
+    source: &[u8],
+    context: FormulaContext,
+    mut options: DecodeOptions,
+) -> Result<(Option<LiteralIf<'_>>, DecodeReport), DecodeError> {
+    validate_context(context)?;
+    options.allow_opaque_unknown_fields = false;
+    let mut budget = Budget::new(source, options)?;
+    let parsed = match parse_literal_if(source, context, &mut budget) {
+        Ok(value) => Some(value),
+        Err(error) if error.invalid_reason().is_some() => None,
+        Err(error) => return Err(error),
+    };
+    // Recognition here does not broaden the scalar evaluator's grammar.
+    budget.unsupported_evaluator();
+    Ok((parsed, budget.report()))
+}
+
+fn parse_literal_if<'a>(
+    mut source: &'a [u8],
+    context: FormulaContext,
+    budget: &mut Budget,
+) -> Result<LiteralIf<'a>, DecodeError> {
+    fn field<'a>(
+        input: &mut &'a [u8],
+        tag: u32,
+        depth: u32,
+        budget: &mut Budget,
+    ) -> Result<Field<'a>, DecodeError> {
+        next_field(input, budget, depth)?
+            .filter(|f| f.number == tag)
+            .ok_or_else(malformed)
+    }
+
+    fn node<'a>(array: &mut &'a [u8], budget: &mut Budget) -> Result<(u32, &'a [u8]), DecodeError> {
+        let mut data = field(array, 1, 2, budget)?.bytes()?;
+        budget.node()?;
+        budget.message(data, 3)?;
+        let kind = field(&mut data, 1, 3, budget)?.varint_u32()?;
+        Ok((kind, data))
+    }
+
+    fn branch<'a>(
+        array: &mut &'a [u8],
+        budget: &mut Budget,
+    ) -> Result<BranchLiteral<'a>, DecodeError> {
+        if !matches!(node(array, budget)?, (34, [])) {
+            return Err(malformed());
+        }
+        let (kind, mut data) = node(array, budget)?;
+        let literal = match kind {
+            17 => {
+                let value = f64::from_bits(field(&mut data, 4, 3, budget)?.fixed64()?);
+                let low = field(&mut data, 42, 3, budget)?.varint()?;
+                let high = field(&mut data, 43, 3, budget)?.varint()?;
+                if !value.is_finite() || !matches_formula_decimal(value, low, high) {
+                    return Err(malformed());
+                }
+                BranchLiteral::Number(value)
+            },
+            18 => BranchLiteral::Boolean(field(&mut data, 5, 3, budget)?.boolean()?),
+            19 => {
+                let text = field(&mut data, 6, 3, budget)?.bytes()?;
+                budget.text(text.len())?;
+                BranchLiteral::Text(str::from_utf8(text).map_err(|_| malformed())?)
+            },
+            _ => return Err(malformed()),
+        };
+        if !data.is_empty() || !matches!(node(array, budget)?, (35, [])) {
+            return Err(malformed());
+        }
+        Ok(literal)
+    }
+
+    budget.message(source, 1)?;
+    let mut array = field(&mut source, 1, 1, budget)?.bytes()?;
+    if !source.is_empty() {
+        return Err(malformed());
+    }
+    budget.message(array, 2)?;
+    let (36, mut cell) = node(&mut array, budget)? else {
+        return Err(malformed());
+    };
+    let column = field(&mut cell, 26, 3, budget)?.bytes()?;
+    let row = field(&mut cell, 27, 3, budget)?.bytes()?;
+    if !cell.is_empty() {
+        return Err(malformed());
+    }
+    let (dx, abs_x) = decode_axis(column, true, budget, 4)?;
+    let (dy, abs_y) = decode_axis(row, false, budget, 4)?;
+    let column = resolve(context.host_column, dx, abs_x)?;
+    let row = resolve(context.host_row, dy, abs_y)?;
+    if row >= context.rows || column >= context.columns {
+        return Err(malformed());
+    }
+    budget.precedent()?;
+    let if_true = branch(&mut array, budget)?;
+    let if_false = branch(&mut array, budget)?;
+    if core::mem::discriminant(&if_true) != core::mem::discriminant(&if_false) {
+        return Err(malformed());
+    }
+    let (16, mut function) = node(&mut array, budget)? else {
+        return Err(malformed());
+    };
+    if field(&mut function, 2, 3, budget)?.varint_u32()? != 62
+        || field(&mut function, 3, 3, budget)?.varint_u32()? != 3
+        || !function.is_empty()
+        || !array.is_empty()
+    {
+        return Err(malformed());
+    }
+    Ok(LiteralIf {
+        condition: CellCoordinate { row, column },
+        if_true,
+        if_false,
+    })
+}
+
 fn decode_axis(
     source: &[u8],
     column: bool,
@@ -6931,6 +7081,130 @@ mod tests {
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(source.len(), 2_000_000, 100_000_000, 16, 100_000, 1_000_000)
+    }
+
+    #[test]
+    fn literal_if_checks_the_complete_envelope_and_bounds() {
+        let reference = node(36, |out| {
+            bytes(out, 26, &[8, 2, 16, 1]);
+            bytes(out, 27, &[8, 5, 16, 0]);
+        });
+        let nodes = vec![
+            reference,
+            node(34, |_| {}),
+            node(19, |out| bytes(out, 6, "✓😀".as_bytes())),
+            node(35, |_| {}),
+            node(34, |_| {}),
+            node(19, |out| bytes(out, 6, b"")),
+            node(35, |_| {}),
+            node(16, |out| {
+                varint(out, 2, 62);
+                varint(out, 3, 3);
+            }),
+        ];
+        let body = formula(&nodes);
+        assert!(may_end_in_literal_if(&body));
+        assert!(!may_end_in_literal_if(&body[..body.len() - 1]));
+        let (found, usage) = inspect_literal_if(&body, context(), options(&body)).unwrap();
+        let found = found.unwrap();
+        assert_eq!(found.condition, CellCoordinate { row: 1, column: 1 });
+        assert_eq!(
+            (found.if_true, found.if_false),
+            (BranchLiteral::Text("✓😀"), BranchLiteral::Text(""))
+        );
+        assert_eq!(usage.node_count(), 8);
+        assert_eq!(usage.precedent_count(), 1);
+        assert_eq!(usage.text_bytes(), 7);
+        assert_eq!(usage.allocations(), 0);
+        let probe = |data: &[u8]| {
+            inspect_literal_if(data, context(), options(data))
+                .unwrap()
+                .0
+                .is_some()
+        };
+        let number = |value: f64, delta: u64| {
+            node(17, |out| {
+                out.push(0x21);
+                out.extend_from_slice(&value.to_le_bytes());
+                let (low, high) = formula_decimal128_parts(value).unwrap();
+                varint(out, 42, low + delta);
+                varint(out, 43, high);
+            })
+        };
+        let mut typed = nodes.clone();
+        typed[2] = number(7.0, 0);
+        typed[5] = number(9.0, 0);
+        let numeric = formula(&typed);
+        let result = inspect_literal_if(&numeric, context(), options(&numeric))
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(
+            (result.if_true, result.if_false),
+            (BranchLiteral::Number(7.0), BranchLiteral::Number(9.0))
+        );
+        typed[2] = number(7.0, 1);
+        assert!(!probe(&formula(&typed)));
+        typed[2] = node(18, |out| varint(out, 5, 1));
+        typed[5] = node(18, |out| varint(out, 5, 0));
+        let binary = formula(&typed);
+        let result = inspect_literal_if(&binary, context(), options(&binary))
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(
+            (result.if_true, result.if_false),
+            (BranchLiteral::Boolean(true), BranchLiteral::Boolean(false))
+        );
+        typed[5] = node(18, |out| varint(out, 5, 2));
+        assert!(!probe(&formula(&typed)));
+        for end in 0..body.len() {
+            assert!(!probe(&body[..end]));
+        }
+        let mut extended = body.clone();
+        varint(&mut extended, 2, 5);
+        assert!(!probe(&extended));
+        for index in 0..nodes.len() {
+            let mut extra = nodes.clone();
+            varint(&mut extra[index], 25, 1);
+            assert!(!probe(&formula(&extra)));
+        }
+        for (at, other) in [
+            (
+                0,
+                node(36, |out| {
+                    bytes(out, 26, &[8, 2]);
+                    bytes(out, 27, &[8, 15]);
+                }),
+            ),
+            (1, node(35, |_| {})),
+            (2, node(19, |out| bytes(out, 6, &[255]))),
+            (5, node(18, |out| varint(out, 5, 1))),
+            (
+                7,
+                node(16, |out| {
+                    varint(out, 2, 62);
+                    varint(out, 3, 2);
+                }),
+            ),
+            (
+                7,
+                node(16, |out| {
+                    varint(out, 2, 168);
+                    varint(out, 3, 3);
+                }),
+            ),
+        ] {
+            let mut changed = nodes.clone();
+            changed[at] = other;
+            assert!(!probe(&formula(&changed)));
+        }
+        let mut short = options(&body);
+        short.max_nodes = 7;
+        assert!(inspect_literal_if(&body, context(), short).is_err());
+        let mut short = options(&body);
+        short.max_text_bytes = 6;
+        assert!(inspect_literal_if(&body, context(), short).is_err());
     }
 
     #[derive(Default)]
