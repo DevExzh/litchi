@@ -1,11 +1,108 @@
-//! XLSX dump planning for large runs of formatted text.
+//! XLSX calculation replay and formatted text runs.
 
 use super::{admit_properties_with_limits, check_range_area, per_target_charge};
 use crate::transaction::SemanticLimits;
-use crate::{BatchItem, Key, PropValue, Props};
+use crate::{BatchItem, BatchMode, Code, Error, Key, PropValue, Props};
+use litchi_core::FileFormat;
 use litchi_sheet::Cell;
+use std::ops::Range;
 
 type Item = BatchItem<'static>;
+
+/// Add calculation settings to the existing trailing workbook command.
+/// Only a standalone calculation command can run before the sheet catalog
+/// is built. Leave the original settings in `trailing` on fallback.
+pub(crate) fn plan_calculation(
+    items: &mut Vec<Item>,
+    start: usize,
+    trailing: &mut Props<'static>,
+    calculation: Props<'static>,
+) -> Option<Error> {
+    let limits = SemanticLimits::default();
+    let mode = calculation.get(Key::wire("calc.mode"));
+    let has_optional = calculation.len() > usize::from(mode.is_some());
+    let early = trailing.is_empty();
+    let redundant = items.len() >= limits.max_operations()
+        && items.get(start).is_some_and(|item| {
+            item.path.as_deref() == Some("/sheet[1]")
+                && item.props.as_ref().is_some_and(|props| {
+                    props.len() == 1
+                        && matches!(props.get(Key::wire("name")), Some(PropValue::Text(name)) if name == "Sheet1")
+                })
+        });
+    if items.len() >= limits.max_operations() && !redundant {
+        if !early {
+            trailing.extend(calculation);
+            return None;
+        }
+        if let Some(mode) = mode {
+            trailing.push(Key::wire("calc.mode"), mode.clone());
+        }
+        return has_optional.then(|| {
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped calculation settings at the batch item limit",
+            )
+        });
+    }
+    let rename = redundant.then(|| items.remove(start));
+    if !early && !has_optional {
+        // The existing mode shares the same command and charge as before.
+        trailing.extend(calculation);
+        return None;
+    }
+
+    // The workbook payload grows during replay and some cells share a
+    // native edit. Check the entire proposed order against the real atomic
+    // replay budget, including the charge for the final property patch.
+    let index = if early { start } else { items.len() };
+    let mut command = Item::new("set");
+    command.path = Some("/".into());
+    let mut props = std::mem::take(trailing);
+    props.extend(calculation);
+    command.props = Some(props);
+    items.insert(index, command);
+    let blank = crate::create(FileFormat::Xlsx).ok()?;
+    let replay = |items: &[Item]| blank.batch(items.iter(), BatchMode::Atomic);
+    if !replay(items).is_err_and(|error| error.code() == Code::LimitExceeded) {
+        return None;
+    }
+
+    // Keep the original cell commands (and XML attribute order) whenever
+    // they fit. Try a range only when it could avoid dropping settings.
+    if items.len() < limits.max_operations()
+        && let Some(run) = group_text(items, &limits)
+    {
+        if replay(items).is_ok() {
+            return None;
+        }
+        let font = items.remove(run.start).props.expect("range font");
+        for item in &mut items[run] {
+            let mut props = font.clone();
+            props.extend(item.props.take().expect("grouped text value"));
+            item.props = Some(props);
+        }
+    }
+
+    // Restore the original dump including calc.mode. Only the optional
+    // iteration and precision keys may be dropped to recover capacity.
+    *trailing = items
+        .remove(index)
+        .props
+        .expect("workbook assignments")
+        .into_iter()
+        .filter(|(key, _)| !key.as_str().starts_with("calc.") || key.as_str() == "calc.mode")
+        .collect();
+    if let Some(rename) = rename {
+        items.insert(start, rename);
+    }
+    has_optional.then(|| {
+        Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped iteration and precision settings at the replay snapshot limit",
+        )
+    })
+}
 
 struct TextCell<'a> {
     sheet: &'a str,
@@ -52,7 +149,7 @@ impl<'a> TextCell<'a> {
 
 /// Formatting forces a separate snapshot per cell. Spend one spare command
 /// on the costliest uniform range so the adjacent values can replay together.
-pub(crate) fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) {
+fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) -> Option<Range<usize>> {
     let mut best = None;
     let mut start = 0;
     while start < items.len() {
@@ -100,7 +197,9 @@ pub(crate) fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) {
             item.props = Some(Props::new().with(key, value));
         }
         items.insert(run.start, range);
+        return Some(run);
     }
+    None
 }
 
 #[cfg(test)]
@@ -134,10 +233,10 @@ mod tests {
             text("/sheet[2]/A7"),
         ];
         let original = items.clone();
-        group_text(&mut items, &limits);
+        assert_eq!(group_text(&mut items, &limits), None);
         assert_eq!(items, original);
         items.extend([text("/sheet[2]/B7"), text("/sheet[2]/C7")]);
-        group_text(&mut items, &limits);
+        assert_eq!(group_text(&mut items, &limits), Some(5..8));
         assert_eq!(&items[..5], &original[..5]);
         assert_eq!(items[5].path.as_deref(), Some("/sheet[2]/A7:C7"));
         for item in &items[6..] {

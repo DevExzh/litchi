@@ -1385,43 +1385,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 "dump skipped the XLSX palette because a new workbook has no theme",
             ));
         }
-        if !calculation.is_empty() {
-            // Reserve the trailing command before deciding whether the
-            // calculation settings can have a command of their own.
-            let limits = crate::transaction::SemanticLimits::default();
-            let limit = limits.max_operations();
-            let available = limit - usize::from(!settings.is_empty());
-            if out.items.len() >= available
-                && out.items.get(workbook_start).is_some_and(|item| {
-                    item.path.as_deref() == Some("/sheet[1]")
-                        && item.props.as_ref().is_some_and(|props| {
-                            props.len() == 1
-                                && matches!(
-                                    props.get(crate::Key::wire("name")),
-                                    Some(PropValue::Text(name)) if name == "Sheet1"
-                                )
-                        })
-                })
-            {
-                // The first sheet already has this name on a blank workbook.
-                out.items.remove(workbook_start);
-            }
-            if out.items.len() + 1 < available {
-                crate::format::xlsx::write::dump::group_text(&mut out.items, &limits);
-            }
-            if out.items.len() < available {
-                // A settings edit retains both workbook snapshots. Replay
-                // calculation on the blank workbook before cells grow it.
-                out.set("/", calculation);
-                out.items[workbook_start..].rotate_right(1);
-            } else if !settings.is_empty() {
-                settings.extend(calculation);
-            } else {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    "dump skipped calculation settings at the batch item limit",
-                ));
-            }
+        if !calculation.is_empty()
+            && let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
+                &mut out.items,
+                workbook_start,
+                &mut settings,
+                calculation,
+            )
+        {
+            out.warnings.push(warning);
         }
         out.set("/", settings);
     }

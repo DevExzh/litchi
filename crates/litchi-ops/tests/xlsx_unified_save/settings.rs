@@ -107,15 +107,11 @@ fn settings_dump_follows_the_sheet_catalog_and_replays() {
         .unwrap();
     let dump = file.dump().unwrap();
     assert!(dump.warnings().is_empty());
-    let calculation = &dump.items()[1];
-    assert_eq!(calculation.path.as_deref(), Some("/"));
-    let early = calculation.props.as_ref().unwrap();
-    assert_eq!(early.len(), 2);
-    assert!(early.get(Key::wire("calc.mode")).is_some());
-    assert!(early.get(Key::wire("calc.iterateCount")).is_some());
     let late = dump.items().last().unwrap().props.as_ref().unwrap();
-    assert_eq!(late.len(), 7);
+    assert_eq!(late.len(), 9);
     assert!(late.get(Key::wire("firstSheet")).is_some());
+    assert!(late.get(Key::wire("calc.mode")).is_some());
+    assert!(late.get(Key::wire("calc.iterateCount")).is_some());
     let replay = create(FileFormat::Xlsx)
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
@@ -708,12 +704,115 @@ fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
     }
 }
 
+/// Alternating fonts keep these cells in separate native edits. The first
+/// value controls how much text every later snapshot must retain.
+fn near_budget(book: &File, first_len: usize) -> File {
+    use std::fmt::Write as _;
+
+    let input = modify(&book.to_bytes().unwrap(), |parts| {
+        let styles = parts.get_mut("xl/styles.xml").unwrap();
+        let mut xfs = String::new();
+        for font in [1, 2] {
+            write!(xfs, r#"<xf numFmtId="0" fontId="{font}" fillId="0" borderId="0" xfId="0" applyFont="1"/>"#).unwrap();
+        }
+        *styles = styles
+            .replace(
+                r#"<fonts count="1"><font/></fonts>"#,
+                r#"<fonts count="3"><font/><font><b/></font><font><i/></font></fonts>"#,
+            )
+            .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="3">"#)
+            .replace("</cellXfs>", &format!("{xfs}</cellXfs>"));
+        let first = "Z".repeat(first_len);
+        let rest = "A".repeat(14_000);
+        let mut rows = String::from("<sheetData>");
+        for i in 1..=97 {
+            let style = 1 + i % 2;
+            let text = if i == 1 { &first } else { &rest };
+            write!(
+                rows,
+                r#"<row r="{i}"><c r="A{i}" s="{style}" t="inlineStr">"#
+            )
+            .unwrap();
+            write!(rows, "<is><t>{text}</t></is></c></row>").unwrap();
+        }
+        rows.push_str("</sheetData>");
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        *sheet = sheet
+            .replace("<sheetData/>", &rows)
+            .replace(r#"ref="A1""#, r#"ref="A1:A97""#);
+    });
+    open_bytes_owner(input, false)
+}
+
+#[test]
+fn mode_and_workbook_settings_share_the_last_snapshot() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let mode = || Props::new().with(Key::wire("calc.mode"), "manual");
+    let with_tabs = blank
+        .add(
+            "/",
+            NewNode::new(ElementKind::Sheet).prop(Key::wire("name"), "T"),
+        )
+        .unwrap()
+        .file
+        .set("/", mode().with(Key::wire("firstSheet"), 1))
+        .unwrap();
+    let with_app = blank
+        .set(
+            "/",
+            mode().with(Key::wire("extended.application"), "Microsoft Excel"),
+        )
+        .unwrap();
+    for (book, size, key) in [
+        (&with_tabs, 4943, "firstSheet"),
+        (&with_app, 11983, "extended.application"),
+    ] {
+        let dump = near_budget(book, size).dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.path.as_deref() == Some("/"))
+                .count(),
+            1
+        );
+        let last = dump.items().last().unwrap().props.as_ref().unwrap();
+        assert!(last.get(Key::wire(key)).is_some());
+        assert!(last.get(Key::wire("calc.mode")).is_some());
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let limit = litchi_ops::transaction::SemanticLimits::default().max_snapshot_bytes();
+        assert!(limit - replay.diagnostics().snapshot_bytes() < 64 * 1024);
+        let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
+        assert_eq!(reopened.dump().unwrap().items(), dump.items());
+    }
+}
+
+#[test]
+fn iteration_alone_warns_when_the_extra_snapshot_would_exceed_the_budget() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let iterative = blank
+        .set("/", Props::new().with(Key::wire("calc.iterate"), true))
+        .unwrap();
+    let dump = near_budget(&iterative, 19100).dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].to_string().contains("snapshot"));
+    assert_eq!(dump.items().len(), 99);
+    assert!(dump.items().iter().all(|i| i.path.as_deref() != Some("/")));
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
+    assert_eq!(reopened.dump().unwrap().items(), dump.items());
+}
+
 #[test]
 fn calculation_replays_before_large_cells_under_the_default_snapshot_budget() {
     use std::fmt::Write as _;
 
     let blank = create(FileFormat::Xlsx).unwrap();
-    for (contiguous, size) in [(false, 14_000), (true, 14_106)] {
+    for (contiguous, size, grouped) in [
+        (false, 14_000, false),
+        (true, 14_000, false),
+        (true, 14_106, true),
+    ] {
         let input = modify(&blank.to_bytes().unwrap(), |parts| {
             // Spaced cells need individual formatting edits. A dense run of
             // slightly longer strings also needs the shared range assignment.
@@ -752,8 +851,8 @@ fn calculation_replays_before_large_cells_under_the_default_snapshot_budget() {
         });
         let dump = open_bytes_owner(input, false).dump().unwrap();
         assert!(dump.warnings().is_empty());
-        assert_eq!(dump.items().len(), 100 + usize::from(contiguous));
-        if contiguous {
+        assert_eq!(dump.items().len(), 100 + usize::from(grouped));
+        if grouped {
             assert_eq!(dump.items()[3].path.as_deref(), Some("/sheet[1]/A1:A97"));
         }
         let early = dump.items()[1].props.as_ref().unwrap();
