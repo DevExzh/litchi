@@ -1531,7 +1531,12 @@ fn discover_slots(
         // is the only permitted owner set for each physical storage.
     }
     reject_unattributed_storage_owners(source, &records, budget)?;
-    reject_metadata_storage_owners(source, &records, budget)?;
+    // Empty display slots publish no storage contents. Their template
+    // references and storage envelopes have already been checked. Only
+    // edits and nonempty reads need the package metadata ownership proof.
+    if !matches!(usage, SlotUse::Projection(_)) || records.iter().any(|r| !r.text.is_empty()) {
+        reject_metadata_storage_owners(source, &records, budget)?;
+    }
     Ok(records)
 }
 
@@ -1560,6 +1565,11 @@ fn decode_slot_text(
                 observed: text.retained_bytes.saturating_add(validation.utf8_len()) as u64,
                 maximum: text.maximum_bytes as u64,
             })?;
+    }
+    // Empty display slots have already passed the storage validator.
+    // Preserve their position without a second wire walk or text buffer.
+    if validation.utf8_len() == 0 && matches!(usage, SlotUse::Projection(_)) {
+        return Ok(Arc::default());
     }
     budget.charge_text_allocation(validation)?;
     let residual = residual_storage_limits(limits, budget)?;

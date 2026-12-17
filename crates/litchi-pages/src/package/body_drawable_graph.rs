@@ -149,6 +149,11 @@ impl Budget {
             });
         }
         let view = WireView::parse(payload, self.limits).map_err(map_wire_error)?;
+        self.charge_fields(payload, view.len())?;
+        Ok(view)
+    }
+
+    fn charge_fields(&mut self, payload: &[u8], fields: usize) -> GraphResult<()> {
         Self::add(
             &mut self.input,
             payload.len(),
@@ -157,12 +162,34 @@ impl Budget {
         )?;
         Self::add(
             &mut self.fields,
-            view.len(),
+            fields,
             self.max_fields,
             GraphLimit::WireFields,
         )?;
-        self.work(payload.len().saturating_add(view.len()))?;
-        Ok(view)
+        self.work(payload.len().saturating_add(fields))?;
+        Ok(())
+    }
+
+    // Admission needs just the model edge. Validate its framing and
+    // count the envelope without allocating a WireView for every table.
+    pub(super) fn table_model(&mut self, payload: &[u8]) -> GraphResult<NonZeroU64> {
+        let mut reference = None;
+        let mut fields = 0;
+        litchi_iwa_common::wire::visit_wire_fields(payload, self.limits, |field| {
+            fields += 1;
+            if field.number() == 2 {
+                field.validate_canonical_framing(payload)?;
+                if field.wire_type() != 2 || reference.replace(field.payload(payload)?).is_some() {
+                    return Err(litchi_iwa_common::Error::InvalidFormat(
+                        "invalid Pages table model edge".into(),
+                    ));
+                }
+            }
+            Ok(())
+        })
+        .map_err(map_wire_error)?;
+        self.charge_fields(payload, fields)?;
+        parse_reference(reference.ok_or(GraphError::InvalidSource)?, self)
     }
 
     /// The wire limits a codec call may use for one payload.

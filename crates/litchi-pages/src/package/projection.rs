@@ -179,10 +179,9 @@ impl Package {
         let mut budget = graph::Budget::new(self).map_err(graph_error)?;
         let index = graph::ObjectIndex::new(self, &mut budget).map_err(graph_error)?;
         let body = graph::resolve_body(&index, &mut budget).map_err(graph_error)?;
-        let mut attachments = Vec::new();
+        let mut others = Vec::new();
         let mut models = Vec::new();
         let mut model_ids = HashSet::new();
-        let mut seen = HashSet::new();
         for anchor in &body.anchors {
             let object = index.get(anchor.drawable).map_err(graph_error)?.object;
             let at = anchor.character_index as usize;
@@ -194,12 +193,7 @@ impl Package {
             {
                 // Resolve only the model edge here. Full table admission and
                 // tile counting are reserved for the selected positions.
-                let view = budget.parse(&info.data, 0).map_err(graph_error)?;
-                let edge = graph::unique_field(&view, 2, 2)
-                    .map_err(graph_error)?
-                    .ok_or_else(invalid)?;
-                let id =
-                    graph::parse_reference(edge.payload(), &mut budget).map_err(graph_error)?;
+                let id = budget.table_model(&info.data).map_err(graph_error)?;
                 if !model_ids.insert(id) {
                     return Err(invalid());
                 }
@@ -216,6 +210,46 @@ impl Package {
                 models.push((at, message.data.as_slice()));
                 continue;
             }
+            others
+                .try_reserve(1)
+                .map_err(|_| PackageError::Allocation { amount: 1 })?;
+            others.push((at, object));
+        }
+        drop(model_ids);
+        let selected = table_sidecars::eligible_tables(
+            models.iter().map(|(_, data)| *data),
+            |id| {
+                let object = index
+                    .get(NonZeroU64::new(id).ok_or_else(invalid)?)
+                    .map_err(graph_error)?
+                    .object;
+                let selection = index
+                    .selected(
+                        object,
+                        &[
+                            table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
+                            table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
+                        ],
+                    )
+                    .map_err(graph_error)?;
+                Ok(selection
+                    .candidates()
+                    .iter()
+                    .map(|m| table_data_list::Message::new(m.type_, &m.data)))
+            },
+            |e| PackageError::from(table_cells::map_common_wire_error(e)),
+        )?;
+        let tables: HashSet<_> = models
+            .into_iter()
+            .zip(selected)
+            .filter_map(|((at, _), include)| include.then_some(at))
+            .collect();
+        if tables.is_empty() && others.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut attachments = Vec::new();
+        let mut seen = HashSet::new();
+        for (at, object) in others {
             graph::validate_message_table(object).map_err(graph_error)?;
             let Some((message_index, shape)) = index
                 .selected(object, &[graph::SHAPE_INFO_MESSAGE_TYPE])
@@ -265,35 +299,6 @@ impl Package {
             retained.charge(text.len(), 0)?;
             attachments.push((at, from_text(text)));
         }
-        drop(model_ids);
-        let selected = table_sidecars::eligible_tables(
-            models.iter().map(|(_, data)| *data),
-            |id| {
-                let object = index
-                    .get(NonZeroU64::new(id).ok_or_else(invalid)?)
-                    .map_err(graph_error)?
-                    .object;
-                let selection = index
-                    .selected(
-                        object,
-                        &[
-                            table_data_list::TABLE_DATA_LIST_MESSAGE_KIND,
-                            table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND,
-                        ],
-                    )
-                    .map_err(graph_error)?;
-                Ok(selection
-                    .candidates()
-                    .iter()
-                    .map(|m| table_data_list::Message::new(m.type_, &m.data)))
-            },
-            |e| PackageError::from(table_cells::map_common_wire_error(e)),
-        )?;
-        let tables: HashSet<_> = models
-            .into_iter()
-            .zip(selected)
-            .filter_map(|((at, _), include)| include.then_some(at))
-            .collect();
         // The classification pass is complete. Do not keep its graph
         // and identity index alive while projecting the table cells.
         drop(body);

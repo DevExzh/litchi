@@ -1568,3 +1568,15 @@ fn many_sections_reuse_one_template_with_unrelated_messages() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn empty_native_slots_keep_their_positions_without_adding_text() -> TestResult {
+    let input = include_bytes!("../../../test-data/iwork/pages/basic.pages");
+    let package = Package::from_bytes(input)?;
+    let regions = package.header_footer_regions()?;
+    assert_eq!(regions.len(), 18);
+    assert!(regions.iter().all(|region| region.is_empty()));
+    assert_eq!(package.text()?, package.sections()[0].body_text().unwrap());
+    assert_eq!(exact_bytes(&package)?, input);
+    Ok(())
+}
