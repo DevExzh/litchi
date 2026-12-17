@@ -706,7 +706,7 @@ fn unreadable_optional_theme_is_absent_from_root_and_dump_but_not_writable() {
 
 /// Alternating fonts keep these cells in separate native edits. The first
 /// value controls how much text every later snapshot must retain.
-fn near_budget(book: &File, first_len: usize) -> File {
+fn alternating_fonts(book: &File, first_len: usize) -> File {
     use std::fmt::Write as _;
 
     let input = modify(&book.to_bytes().unwrap(), |parts| {
@@ -723,7 +723,7 @@ fn near_budget(book: &File, first_len: usize) -> File {
             .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="3">"#)
             .replace("</cellXfs>", &format!("{xfs}</cellXfs>"));
         let first = "Z".repeat(first_len);
-        let rest = "A".repeat(14_000);
+        let rest = "A".repeat(13_850);
         let mut rows = String::from("<sheetData>");
         for i in 1..=97 {
             let style = 1 + i % 2;
@@ -742,6 +742,26 @@ fn near_budget(book: &File, first_len: usize) -> File {
             .replace(r#"ref="A1""#, r#"ref="A1:A97""#);
     });
     open_bytes_owner(input, false)
+}
+
+fn near_budget(book: &File) -> File {
+    // Snapshot overhead depends on enabled formats. Measure the cost of
+    // one extra byte in A1, then leave less space than a blank workbook
+    // command needs. The actual replay still uses the default limits.
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let charge = |len| {
+        let dump = alternating_fonts(book, len).dump().unwrap();
+        blank
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes()
+    };
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_snapshot_bytes();
+    let initial = charge(1024);
+    let per_byte = (charge(2048) - initial) / 1024;
+    let len = 1024 + (limit - initial - 4096) / per_byte;
+    alternating_fonts(book, len)
 }
 
 #[test]
@@ -763,11 +783,11 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
             mode().with(Key::wire("extended.application"), "Microsoft Excel"),
         )
         .unwrap();
-    for (book, size, key) in [
-        (&with_tabs, 4943, "firstSheet"),
-        (&with_app, 11983, "extended.application"),
+    for (book, key) in [
+        (&with_tabs, "firstSheet"),
+        (&with_app, "extended.application"),
     ] {
-        let dump = near_budget(book, size).dump().unwrap();
+        let dump = near_budget(book).dump().unwrap();
         assert!(dump.warnings().is_empty());
         assert_eq!(
             dump.items()
@@ -781,7 +801,7 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
         assert!(last.get(Key::wire("calc.mode")).is_some());
         let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
         let limit = litchi_ops::transaction::SemanticLimits::default().max_snapshot_bytes();
-        assert!(limit - replay.diagnostics().snapshot_bytes() < 64 * 1024);
+        assert!(limit - replay.diagnostics().snapshot_bytes() < 8192);
         let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), true);
         assert_eq!(reopened.dump().unwrap().items(), dump.items());
     }
@@ -790,10 +810,10 @@ fn mode_and_workbook_settings_share_the_last_snapshot() {
 #[test]
 fn iteration_alone_warns_when_the_extra_snapshot_would_exceed_the_budget() {
     let blank = create(FileFormat::Xlsx).unwrap();
-    let iterative = blank
+    let iterative = near_budget(&blank)
         .set("/", Props::new().with(Key::wire("calc.iterate"), true))
         .unwrap();
-    let dump = near_budget(&iterative, 19100).dump().unwrap();
+    let dump = iterative.dump().unwrap();
     assert_eq!(dump.warnings().len(), 1);
     assert!(dump.warnings()[0].to_string().contains("snapshot"));
     assert_eq!(dump.items().len(), 99);
