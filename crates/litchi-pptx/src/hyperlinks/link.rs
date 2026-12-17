@@ -203,6 +203,22 @@ pub(crate) struct ShapeLinks {
     /// The paragraphs of the text body as a reader that decodes every
     /// binding counts them, recorded by an edit scan.
     view: Vec<ViewParagraph>,
+    /// Where each click element (`hlinkClick` bound to DrawingML or
+    /// PresentationML, as spelled or through a character reference) sits,
+    /// recorded by an edit scan.
+    clicks: Vec<ClickSite>,
+}
+
+/// Where a click element sits in a shape fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClickSite {
+    /// In the shape's non-visual properties.
+    NonVisual,
+    /// In the text body, after this many listed paragraphs had begun and
+    /// this many run-like children of the last of them.
+    Body { paragraphs: usize, runs: usize },
+    /// Elsewhere.
+    Other,
 }
 
 /// A paragraph a reader that decodes every binding sees: a listed one or
@@ -350,15 +366,17 @@ impl ShapeLinks {
     /// block or click than this scan, so a written link could repeat or miss
     /// one.
     ///
-    /// A removal from a shape that names no click anywhere changes nothing
-    /// any reader sees, and is not refused.
+    /// A removal changes nothing any reader sees, and is not refused, when
+    /// no click element sits where either reading could address the
+    /// target: text, comments and elements of other namespaces that spell
+    /// `hlinkClick` are not clicks.
     pub(crate) fn scan_for_edit(
         fragment: &[u8],
         target: Option<(usize, usize)>,
         removal: bool,
     ) -> Result<Self> {
         let links = Self::scan_with(fragment, true)?;
-        if !removal || mentions_click(fragment) {
+        if !removal || links.click_competes(target) {
             links.refuse_shadowed(target, false)?;
         }
         Ok(links)
@@ -387,10 +405,29 @@ impl ShapeLinks {
             })
             .map(|(index, _)| index)
             .ok_or_else(|| invalid("the run position is past the last text run"))?;
-        if !removal || mentions_click(fragment) {
+        if !removal || links.click_competes(Some((paragraph, run))) {
             links.refuse_shadowed(Some((paragraph, run)), true)?;
         }
         Ok((links, run))
+    }
+
+    /// Whether a click element sits where a reader, decoding every binding
+    /// or not, could find it at `target` (paragraph, run-like child), or
+    /// anywhere a shape-wide edit (`None`) reaches. A reader that decodes
+    /// every binding sees the listed paragraphs and runs and possibly more
+    /// before them, so what it addresses at `target` lies no later than
+    /// the listed target run.
+    fn click_competes(&self, target: Option<(usize, usize)>) -> bool {
+        let Some((paragraph, run)) = target else {
+            return !self.clicks.is_empty();
+        };
+        self.clicks.iter().any(|site| match *site {
+            ClickSite::NonVisual => false,
+            ClickSite::Other => true,
+            ClickSite::Body { paragraphs, runs } => {
+                paragraphs <= paragraph || (paragraphs == paragraph + 1 && runs <= run + 1)
+            },
+        })
     }
 
     /// Refuse the edit when a decoded element could shift or shadow
@@ -539,6 +576,28 @@ impl ShapeLinks {
                     {
                         out.decoded
                             .push(Decoded::ParagraphText(out.paragraphs.len()));
+                    }
+                    if edit && local == b"hlinkClick" && (dml || pml || decoded) {
+                        let non_visual = stack.get(1).is_some_and(|(name, ..)| {
+                            matches!(
+                                name.as_slice(),
+                                b"nvSpPr"
+                                    | b"nvPicPr"
+                                    | b"nvGrpSpPr"
+                                    | b"nvCxnSpPr"
+                                    | b"nvGraphicFramePr"
+                            )
+                        });
+                        out.clicks.push(if non_visual {
+                            ClickSite::NonVisual
+                        } else if in_body {
+                            ClickSite::Body {
+                                paragraphs: out.paragraphs.len(),
+                                runs: out.paragraphs.last().map_or(0, Vec::len),
+                            }
+                        } else {
+                            ClickSite::Other
+                        });
                     }
                     if decoded && PLACING.contains(&local.as_slice()) {
                         let depth = stack.len();
@@ -787,6 +846,48 @@ mod tests {
         );
         assert!(runs[2].properties.is_none());
         assert_eq!(links.drawing_prefix.as_deref(), Some(&b"a"[..]));
+    }
+
+    #[test]
+    fn a_removal_is_refused_only_for_a_click_either_reading_could_address() {
+        const ENCODED: &str = "http://schemas.openxmlformats.org/drawingml/2&#48;06/main";
+        let shape = |rest: &str, hidden: &str| {
+            SHAPE
+                .replace(r#"<a:hlinkClick r:id="rId4" tooltip="Go"/>"#, "")
+                .replace(
+                    r#"<a:p><a:r><a:rPr lang="en-US"><a:latin typeface="X"/><a:rtl val="0"/></a:rPr><a:t>a</a:t></a:r><a:br/><a:r><a:t>b</a:t></a:r></a:p>"#,
+                    &format!(
+                        r#"<a:p><g:r xmlns:g="{ENCODED}"><a:rPr lang="en-US">{hidden}</a:rPr><a:t>Hidden</a:t></g:r><a:r><a:rPr lang="en-US"></a:rPr><a:t>One</a:t></a:r>{rest}</a:p>"#
+                    ),
+                )
+        };
+        let refused = |xml: &str| {
+            let run = ShapeLinks::scan_for_edit(xml.as_bytes(), Some((0, 0)), true);
+            let text = ShapeLinks::scan_for_text_run_edit(xml.as_bytes(), 0, 0, true);
+            assert_eq!(run.is_err(), text.is_err(), "{xml}");
+            matches!(run, Err(Error::Refused(_)))
+        };
+        let click = r#"<a:hlinkClick action="ppaction://noaction" tooltip="old"></a:hlinkClick>"#;
+        // Text, a comment, a vendor element and a click on a later run
+        // place no click either reading addresses at the first run.
+        for rest in [
+            r#"<a:r><a:rPr lang="en-US"></a:rPr><a:t>hlinkClick</a:t></a:r>"#.to_owned(),
+            r#"<!--hlinkClick--><a:r><a:rPr lang="en-US"></a:rPr><a:t>Two</a:t></a:r>"#.to_owned(),
+            r#"<a:r><a:rPr lang="en-US"><a:extLst><a:ext uri="urn:ext"><v:hlinkClick xmlns:v="urn:vendor"/></a:ext></a:extLst></a:rPr><a:t>Other</a:t></a:r>"#.to_owned(),
+            format!(r#"<a:r><a:rPr lang="en-US">{click}</a:rPr><a:t>Other</a:t></a:r>"#),
+        ] {
+            assert!(!refused(&shape(&rest, "")), "{rest}");
+        }
+        // A click on the run a decoding reader addresses is one the removal
+        // would miss.
+        assert!(refused(&shape("", click)));
+        assert!(refused(&shape("", &click.replace("a:", "g:"))));
+        // A shape-wide removal reaches every click.
+        let later = shape(
+            &format!(r#"<a:r><a:rPr lang="en-US">{click}</a:rPr><a:t>Other</a:t></a:r>"#),
+            "",
+        );
+        assert!(ShapeLinks::scan_for_edit(later.as_bytes(), None, true).is_err());
     }
 
     #[test]
