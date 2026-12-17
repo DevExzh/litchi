@@ -123,6 +123,22 @@ class DumpTests(unittest.TestCase):
             self.assertNotIn(key, formatting)
             self.assertTrue(formatting["bold"])
 
+    def test_strict_docx_dump_keeps_values_shortened_by_the_replay_projection(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        doc = blank.batch([{"command": "add", "parent": "/body", "type": "paragraph",
+                            "props": {"text": "Retained"}}]).file
+        path = "/body/p[1]/r[1]"
+        # The serializer escapes > to four bytes. The template's compatibility
+        # projection presents one byte to the block reader.
+        value = ">" * 262_145
+        for key in ("font.ascii", "font.ea", "lang.latin", "lang.cs"):
+            source = doc.set(path, {key: value})
+            commands = source.dump(strict=True)
+            replay = blank.batch(commands).file
+            saved = L.open_bytes(replay.to_bytes())
+            self.assertEqual(saved.get(path)["format"][key], value)
+            self.assertEqual(saved.dump(strict=True), commands)
+
     def test_strict_and_refused(self) -> None:
         with self.assertRaises(L.UnsupportedError) as raised:
             L.create(FileFormat.Odg).dump()

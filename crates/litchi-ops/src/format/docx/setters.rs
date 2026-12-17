@@ -143,7 +143,13 @@ pub(crate) fn replayable_property(
             "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
             | "lang.latin" | "lang.ea" | "lang.cs",
         ) => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
-        (Hyperlink, "tooltip") | (Table, "caption" | "description") => attribute(),
+        (Hyperlink, "tooltip") => attribute(),
+        // Table alternative text also has an independent physical write limit.
+        (Table, "caption" | "description") => {
+            value.as_text().is_some_and(|text| {
+                direct::TablePropertyUpdate::validate_alternative_text_size(text).is_ok()
+            }) && attribute()
+        },
         (Table, "style") => value.as_text().is_some_and(|s| {
             !s.is_empty() && s.len() <= litchi_docx::document::NewTable::MAX_STYLE_BYTES
         }),

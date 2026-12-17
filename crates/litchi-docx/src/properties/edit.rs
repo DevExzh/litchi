@@ -1619,27 +1619,18 @@ fn validate_block_attribute(value: &str, destination: Option<&[u8]>) -> crate::R
     if value.len() <= MAX_BLOCK_ATTRIBUTE_BYTES / 6 {
         return Ok(());
     }
-    // The compatibility projection may re-escape the whole attribute.
-    // It spells a tab as &#x9; and leaves > literal. Measure both complete
-    // representations so mixtures that fit in both are still admitted.
-    let mut written = 0_usize;
-    let mut projected = 0_usize;
+    // A compatibility reader re-escapes the decoded value. It spells a
+    // tab as &#x9; and leaves > literal. Only the representation consumed
+    // by this destination counts toward its reader limit.
+    let projected = destination.is_some_and(litchi_ooxml_common::mce::mentions_namespace);
+    let mut actual = 0_usize;
     for c in value.chars() {
-        let bytes = attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len);
-        written = written.saturating_add(bytes);
-        projected = projected.saturating_add(match c {
-            '\t' => b"&#x9;".len(),
-            '>' => 1,
-            _ => bytes,
+        actual = actual.saturating_add(match c {
+            '\t' if projected => b"&#x9;".len(),
+            '>' if projected => 1,
+            _ => attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len),
         });
     }
-    let actual = if projected > written
-        && destination.is_some_and(litchi_ooxml_common::mce::mentions_namespace)
-    {
-        projected
-    } else {
-        written
-    };
     if actual > MAX_BLOCK_ATTRIBUTE_BYTES {
         return Err(Error::BlockReadLimit {
             resource: "attribute bytes",

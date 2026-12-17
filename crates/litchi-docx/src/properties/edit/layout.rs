@@ -208,6 +208,14 @@ fn width_plan(width: Width, strict: bool) -> Plan {
 }
 
 impl TablePropertyUpdate {
+    /// Check the physical size of a caption or description before writing it.
+    ///
+    /// # Errors
+    /// Returns a block limit error when the escaped attribute is too large.
+    pub fn validate_alternative_text_size(value: &str) -> crate::Result<()> {
+        super::validate_block_attribute(value, None)
+    }
+
     fn has_table_properties(&self) -> bool {
         self.width.is_some()
             || self.indent.is_some()
@@ -434,7 +442,7 @@ impl TablePropertyUpdate {
                     if slot != requested {
                         // Check the physical attribute here. The transaction
                         // checks the projection of the finished document.
-                        super::validate_block_attribute(text, None)?;
+                        Self::validate_alternative_text_size(text)?;
                         changes.push(Change {
                             local,
                             plan: Some(single_value(Kind::Exact, text.clone())),
