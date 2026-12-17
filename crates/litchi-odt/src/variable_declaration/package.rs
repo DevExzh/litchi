@@ -162,6 +162,7 @@ pub(crate) fn parser_memory_plan_with_xml_limits(
         if xml.len() > MAX_XML_BYTES {
             return Err(codec::invalid("variable declaration XML exceeds 64 MiB"));
         }
+        let offsets = crate::core::private::XmlOffsets::new(xml);
         let mut reader = ResolvedReader::from_xml(xml, codec::xml_limits_with_policy(xml_limits)?)?;
         reader.config_mut().check_end_names = true;
         let mut depth = 0usize;
@@ -169,7 +170,7 @@ pub(crate) fn parser_memory_plan_with_xml_limits(
             if let Some(budget) = budget {
                 budget.event(depth)?;
             }
-            let start = reader.buffer_position() as usize;
+            let start = offsets.position(reader.buffer_position())?;
             let (resolved, event) = reader.read_resolved_event().map_err(|error| {
                 crate::core::map_resolved_reader_error(error, "invalid variable declaration XML")
             })?;
@@ -184,7 +185,7 @@ pub(crate) fn parser_memory_plan_with_xml_limits(
                 },
             };
             drop(resolved);
-            let end = reader.buffer_position() as usize;
+            let end = offsets.position(reader.buffer_position())?;
             plan.events = plan
                 .events
                 .checked_add(1)

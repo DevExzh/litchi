@@ -140,11 +140,7 @@ impl MetaContentBuilder {
         } else {
             self.add_node()?;
             let text = try_copy_string(value, "ODT note-body text projection")?;
-            try_push(
-                self.current_nodes_mut(),
-                MetaFieldNode::Text(text),
-                "ODT note-body node projection",
-            )?;
+            self.push_node(MetaFieldNode::Text(text))?;
         }
         Ok(())
     }
@@ -202,11 +198,7 @@ impl MetaContentBuilder {
         let element = self.stack.pop().ok_or_else(|| {
             Error::InvalidFormat("text:meta-field content stack underflow".to_string())
         })?;
-        try_push(
-            self.current_nodes_mut(),
-            MetaFieldNode::Element(element),
-            "ODT note-body node projection",
-        )?;
+        self.push_node(MetaFieldNode::Element(element))?;
         Ok(())
     }
 
@@ -226,6 +218,23 @@ impl MetaContentBuilder {
             ));
         }
         NoteBodyContent::new(self.roots)
+    }
+
+    fn push_node(&mut self, node: MetaFieldNode) -> Result<()> {
+        let nodes = self.current_nodes_mut();
+        // Most note paragraphs have just one text run, and list items
+        // just one paragraph. These vectors live until all notes validate.
+        if nodes.is_empty() {
+            nodes.try_reserve_exact(1)
+        } else {
+            nodes.try_reserve(1)
+        }
+        .map_err(|source| Error::Allocation {
+            resource: "ODT note-body node projection",
+            source,
+        })?;
+        nodes.push(node);
+        Ok(())
     }
 
     fn current_nodes_mut(&mut self) -> &mut Vec<MetaFieldNode> {
@@ -478,7 +487,8 @@ pub(in crate::elements::field) fn parse_note_body_contents(
 #[derive(Default)]
 pub(crate) struct NoteBodies {
     depth: usize,
-    stack: Vec<(Option<String>, String)>,
+    // Only the immediate parent decides whether a note body starts.
+    note_parents: Vec<bool>,
     active: Vec<ActiveNoteBody>,
     completed: Vec<(usize, NoteBodyContent)>,
     next_order: usize,
@@ -493,29 +503,24 @@ impl NoteBodies {
     ) -> Result<()> {
         match event {
             Event::Start(source) => {
-                let namespace_uri = resolved_namespace(namespace)?;
-                let local = utf8(source.local_name().as_ref(), "note-body element name")?;
-                let is_note_body = namespace_uri.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
+                let namespace_uri = namespace_str(namespace)?;
+                let local_name = source.local_name();
+                let local = utf8_str(local_name.as_ref(), "note-body element name")?;
+                let is_note_body = namespace_uri == Some(TEXT_DATABASE_NAMESPACE)
                     && local == "note-body"
-                    && self
-                        .stack
-                        .last()
-                        .is_some_and(|(parent_namespace, parent_local)| {
-                            parent_namespace.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
-                                && parent_local == "note"
-                        });
+                    && self.note_parents.last() == Some(&true);
                 if is_note_body {
                     validate_note_body_attributes(source)?;
                 }
                 if !self.active.is_empty() {
                     let attributes = parse_meta_node_attributes(reader, source)?;
-                    let namespace_uri = namespace_uri.as_deref().ok_or_else(|| {
+                    let namespace_uri = namespace_uri.ok_or_else(|| {
                         Error::InvalidFormat("unqualified note-body child element".to_string())
                     })?;
                     for body in &mut self.active {
                         body.builder.start_element(
                             try_copy_string(namespace_uri, "ODT note-body element namespace")?,
-                            try_copy_string(&local, "ODT note-body element name")?,
+                            try_copy_string(local, "ODT note-body element name")?,
                             try_clone_meta_attributes(&attributes)?,
                         )?;
                     }
@@ -546,35 +551,30 @@ impl NoteBodies {
                     self.next_order += 1;
                 }
                 try_push(
-                    &mut self.stack,
-                    (namespace_uri, local),
+                    &mut self.note_parents,
+                    namespace_uri == Some(TEXT_DATABASE_NAMESPACE) && local == "note",
                     "ODT note-body XML stack",
                 )?;
             },
             Event::Empty(source) => {
-                let namespace_uri = resolved_namespace(namespace)?;
-                let local = utf8(source.local_name().as_ref(), "note-body element name")?;
-                let is_note_body = namespace_uri.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
+                let namespace_uri = namespace_str(namespace)?;
+                let local_name = source.local_name();
+                let local = utf8_str(local_name.as_ref(), "note-body element name")?;
+                let is_note_body = namespace_uri == Some(TEXT_DATABASE_NAMESPACE)
                     && local == "note-body"
-                    && self
-                        .stack
-                        .last()
-                        .is_some_and(|(parent_namespace, parent_local)| {
-                            parent_namespace.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
-                                && parent_local == "note"
-                        });
+                    && self.note_parents.last() == Some(&true);
                 if is_note_body {
                     validate_note_body_attributes(source)?;
                 }
                 if !self.active.is_empty() {
                     let attributes = parse_meta_node_attributes(reader, source)?;
-                    let namespace_uri = namespace_uri.as_deref().ok_or_else(|| {
+                    let namespace_uri = namespace_uri.ok_or_else(|| {
                         Error::InvalidFormat("unqualified note-body child element".to_string())
                     })?;
                     for body in &mut self.active {
                         body.builder.empty_element(
                             try_copy_string(namespace_uri, "ODT note-body element namespace")?,
-                            try_copy_string(&local, "ODT note-body element name")?,
+                            try_copy_string(local, "ODT note-body element name")?,
                             try_clone_meta_attributes(&attributes)?,
                         )?;
                     }
@@ -632,7 +632,7 @@ impl NoteBodies {
                         "ODT completed note-body projection",
                     )?;
                 }
-                self.stack.pop().ok_or_else(|| {
+                self.note_parents.pop().ok_or_else(|| {
                     Error::InvalidFormat("note-body XML stack underflow".to_string())
                 })?;
                 self.depth = self.depth.checked_sub(1).ok_or_else(|| {
@@ -654,7 +654,7 @@ impl NoteBodies {
         Ok(())
     }
     pub(crate) fn finish(mut self) -> Result<Vec<NoteBodyContent>> {
-        if self.depth != 0 || !self.stack.is_empty() || !self.active.is_empty() {
+        if self.depth != 0 || !self.note_parents.is_empty() || !self.active.is_empty() {
             return Err(Error::InvalidFormat("incomplete note-body XML".to_string()));
         }
         self.completed.sort_by_key(|(order, _)| *order);
@@ -1507,9 +1507,15 @@ fn parse_database_bool(value: &str) -> Result<bool> {
 }
 
 fn resolved_namespace(namespace: &quick_xml::name::ResolveResult<'_>) -> Result<Option<String>> {
+    namespace_str(namespace)?
+        .map(|value| try_copy_string(value, "ODT field wire string"))
+        .transpose()
+}
+
+fn namespace_str<'a>(namespace: &quick_xml::name::ResolveResult<'a>) -> Result<Option<&'a str>> {
     match namespace {
         quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(value)) => {
-            Ok(Some(utf8(value, "namespace URI")?))
+            Ok(Some(utf8_str(value, "namespace URI")?))
         },
         quick_xml::name::ResolveResult::Unbound => Ok(None),
         quick_xml::name::ResolveResult::Unknown(prefix) => Err(Error::InvalidFormat(format!(
@@ -1520,9 +1526,12 @@ fn resolved_namespace(namespace: &quick_xml::name::ResolveResult<'_>) -> Result<
 }
 
 fn utf8(value: &[u8], description: &str) -> Result<String> {
-    let value = std::str::from_utf8(value)
-        .map_err(|_error| Error::InvalidFormat(format!("invalid UTF-8 {description}")))?;
-    try_copy_string(value, "ODT field wire string")
+    try_copy_string(utf8_str(value, description)?, "ODT field wire string")
+}
+
+fn utf8_str<'a>(value: &'a [u8], description: &str) -> Result<&'a str> {
+    std::str::from_utf8(value)
+        .map_err(|_error| Error::InvalidFormat(format!("invalid UTF-8 {description}")))
 }
 
 fn resolve_database_reference(name: &str) -> Result<String> {
@@ -1549,4 +1558,26 @@ fn resolve_database_reference(name: &str) -> Result<String> {
         })
         .map(|value| value.to_string())
         .ok_or_else(|| Error::InvalidFormat("invalid XML character reference".to_string()))
+}
+
+#[cfg(test)]
+mod note_body_tests {
+    use super::*;
+
+    #[test]
+    fn note_body_requires_an_immediate_text_note_parent() {
+        let xml = format!(
+            r#"<root xmlns:t="{TEXT_DATABASE_NAMESPACE}" xmlns:f="urn:foreign">
+            <f:note><t:note-body/></f:note>
+            <t:note><t:section><t:note-body/></t:section>
+                <t:note-body><t:p>First</t:p></t:note-body>
+            </t:note>
+            <t:note><t:note-body/></t:note>
+            </root>"#
+        );
+        let bodies = parse_note_body_contents(&xml).unwrap();
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0].display_text(), "First");
+        assert!(bodies[1].display_text().is_empty());
+    }
 }

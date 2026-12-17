@@ -140,6 +140,9 @@ pub struct Element {
     namespace_context: NamespaceContext,
     text_content: String,
     encode_text_as_references: bool,
+    // This display-only cell contains ordered paragraph text. Leading and
+    // trailing breaks are content, not indentation from the XML.
+    pub(crate) flattened_cell: bool,
     pub(crate) children: Vec<Element>,
 }
 
@@ -156,6 +159,7 @@ impl Element {
             namespace_context: NamespaceContext::default(),
             text_content: String::new(),
             encode_text_as_references: false,
+            flattened_cell: false,
             children: Vec::new(),
         })
     }
@@ -252,6 +256,7 @@ impl Element {
             namespace_context,
             text_content: try_owned_string(&self.text_content, "ODT element text")?,
             encode_text_as_references: self.encode_text_as_references,
+            flattened_cell: self.flattened_cell,
             children,
         })
     }
@@ -408,6 +413,7 @@ impl Element {
             namespace_context: NamespaceContext::default(),
             text_content: String::new(),
             encode_text_as_references: false,
+            flattened_cell: false,
             children: Vec::new(),
         }
     }
@@ -423,6 +429,7 @@ impl Element {
             namespace_context,
             text_content: String::new(),
             encode_text_as_references: false,
+            flattened_cell: false,
             children: Vec::new(),
         }
     }

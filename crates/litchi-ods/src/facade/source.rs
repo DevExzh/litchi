@@ -296,10 +296,9 @@ impl SourceBackedSpreadsheet {
             let crate::open_parse::OpenOutputs {
                 location: _location,
                 definitions,
-                mut sheets,
+                sheets,
                 tolerance: content_tolerance,
             } = outputs;
-            crate::worksheet::codec::apply_table_metadata(&content_xml, &mut sheets, xml_limits)?;
             Ok((
                 content_xml,
                 styles_xml,
@@ -424,14 +423,9 @@ impl SourceBackedSpreadsheet {
             let crate::open_parse::OpenOutputs {
                 location: _location,
                 definitions,
-                mut sheets,
+                sheets,
                 tolerance: content_tolerance,
             } = outputs;
-            crate::worksheet::codec::apply_table_metadata(
-                &content_xml,
-                &mut sheets,
-                self.xml_limits,
-            )?;
             Ok((definitions, sheets, settings, content_tolerance))
         })();
         let (definitions, sheets, settings, content_tolerance) =

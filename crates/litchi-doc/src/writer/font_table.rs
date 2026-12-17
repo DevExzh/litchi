@@ -3,6 +3,59 @@
 //! The font table lists all fonts used in the document.
 //! Based on Microsoft's "[MS-DOC]" specification and Apache POI's FontTable.
 
+/// Order of a complete run font assignment. The legacy default modifier
+/// is distinct from the four independently inherited script fonts.
+pub(crate) const RUN_FONT_OPCODES: [u16; 5] = [
+    crate::sprm_operations::SPRM_C_FTC_DEFAULT,
+    crate::sprm_operations::SPRM_C_RG_FTC0,
+    crate::sprm_operations::SPRM_C_RG_FTC1,
+    crate::sprm_operations::SPRM_C_RG_FTC2,
+    crate::sprm_operations::SPRM_C_FTC_BI,
+];
+
+/// Direct font indexes for a DOC run in legacy default, ASCII, East Asian,
+/// other and complex-script order. A missing entry means no such modifier
+/// was stored. Returns `None` when the run combines different assignments
+/// or its resolved fonts cannot be reconstructed from its direct records.
+#[must_use]
+pub fn direct_font_slots(document: &crate::Document, run: &crate::Run) -> Option<[Option<u16>; 5]> {
+    let mut common = None;
+    let mut cursor = run.cp_range()?.start();
+    for (range, group) in document.character_groups(run) {
+        if range.start() != cursor {
+            return None;
+        }
+        cursor = range.end();
+        let mut slots = [None; 5];
+        for modifier in crate::sprm::Grpprl::parse(group).ok()?.iter() {
+            if let Some(index) = RUN_FONT_OPCODES
+                .iter()
+                .position(|&op| op == modifier.opcode)
+                && slots[index].replace(modifier.operand_word()?).is_some()
+            {
+                return None;
+            }
+        }
+        if common
+            .replace(slots)
+            .is_some_and(|previous| previous != slots)
+        {
+            return None;
+        }
+    }
+    let slots = common.unwrap_or_default();
+    let [legacy, ascii, east, other, complex] = slots;
+    let props = run.properties();
+    // The ordinary reader exposes the effective ASCII face for both
+    // sprmCFtcDefault and sprmCRgFtc0. Replay needs the distinction.
+    (ascii.or(legacy) == props.font_index
+        && east == props.font_index_fe
+        && other == props.font_index_other
+        && complex == props.font_index_bidi
+        && (common.is_none() || cursor == run.cp_range()?.end()))
+    .then_some(slots)
+}
+
 /// Generate a minimal font table (STTBFFFN) matching Apache POI
 ///
 /// Layout:
@@ -156,4 +209,143 @@ fn build_ffn(name: &str) -> Vec<u8> {
     let mut ffn = header;
     ffn.extend_from_slice(&name_bytes);
     ffn
+}
+
+// [MS-DOC] 2.9.80 and 2.9.82 constrain FFID and FFN on output.
+// The unused bit at 0x08 is ignored, whereas 0x80 must be clear.
+fn valid_replay_font(font: &crate::parts::fonts::Font) -> bool {
+    let ffid = font.ffid();
+    ffid & 0x03 != 3
+        && (ffid >> 4) <= 5
+        && (0..=1000).contains(&font.weight())
+        && matches!(
+            font.charset(),
+            0..=2 | 77 | 128..=130 | 134 | 136 | 161..=163 | 177 | 178 | 186 | 204 | 222 | 238 | 255
+        )
+}
+
+/// Encode the font table needed when replaying named fonts on a blank DOC.
+///
+/// The standard entry stays at index zero. Records that ordinary name
+/// registration can reconstruct are omitted. An empty result means the
+/// replay needs no extra font data. Returns `None` for ambiguous names,
+/// unrepresentable records or a table exceeding Word's font limit.
+#[must_use]
+pub fn replay_font_table<'a>(
+    fonts: impl IntoIterator<Item = &'a crate::parts::fonts::Font>,
+) -> Option<Vec<u8>> {
+    replay_font_table_with_default(None, fonts)
+}
+
+/// Encode replay records for a blank DOC, placing the inherited text font
+/// at index zero. The blank stylesheet references that index for text
+/// without a more specific font. With no inherited font, the ordinary
+/// blank document default applies.
+///
+/// Returns `None` if a referenced record cannot be written, or the same
+/// font name would have to refer to different records.
+#[must_use]
+pub fn replay_font_table_with_default<'a>(
+    inherited: Option<&'a crate::parts::fonts::Font>,
+    fonts: impl IntoIterator<Item = &'a crate::parts::fonts::Font>,
+) -> Option<Vec<u8>> {
+    use crate::parts::fonts::MAX_FONTS;
+    let mut selected = std::collections::BTreeMap::new();
+    for font in inherited.into_iter().chain(fonts) {
+        if !valid_replay_font(font) {
+            return None;
+        }
+        if let Some(other) = selected.insert(font.name(), font)
+            && other != font
+        {
+            return None;
+        }
+    }
+    const STANDARD: &str = "Times New Roman";
+    let default_name = inherited.map_or(STANDARD, crate::parts::fonts::Font::name);
+    let mut table = generate_minimal_font_table();
+    let mut count = 1_usize;
+    let mut custom = false;
+    // Stable name order makes the metadata independent of the source
+    // document's font indexes and the order of the replay commands.
+    let first = selected.remove(default_name);
+    for font in first.into_iter().chain(selected.into_values()) {
+        let mut record = FontDefinition {
+            name: font.name(),
+            alternate: font.alternate_name(),
+            charset: font.charset(),
+            family: font.family(),
+            pitch: font.pitch(),
+            panose: font.panose(),
+        }
+        .encode()?;
+        record[1] = font.ffid();
+        record[2..4].copy_from_slice(&font.weight().to_le_bytes());
+        record[16..40].copy_from_slice(&font.signature());
+        if font.name() == default_name {
+            if record == table[4..] {
+                continue;
+            }
+            table.truncate(4);
+        } else {
+            if record == build_ffn(font.name()) {
+                continue;
+            }
+            count += 1;
+            if count > MAX_FONTS {
+                return None;
+            }
+        }
+        table.extend(record);
+        custom = true;
+    }
+    if !custom {
+        return Some(Vec::new());
+    }
+    table[..2].copy_from_slice(&u16::try_from(count).ok()?.to_le_bytes());
+    Some(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parts::fonts::FontTable;
+
+    #[test]
+    fn replay_accepts_word_font_attributes_at_their_boundaries() {
+        for ffid in [0, 0x08, 0x51, 0x56, 0x5e] {
+            for weight in [0_i16, 1000] {
+                for charset in [
+                    0, 1, 2, 77, 128, 129, 130, 134, 136, 161, 162, 163, 177, 178, 186, 204, 222,
+                    238, 255,
+                ] {
+                    let mut data = generate_minimal_font_table();
+                    data[5] = ffid;
+                    data[6..8].copy_from_slice(&weight.to_le_bytes());
+                    data[8] = charset;
+                    let parsed = FontTable::parse(&data).unwrap();
+                    assert_eq!(replay_font_table(parsed.iter()), Some(data));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replay_keeps_record_flags_weight_and_signature_and_rejects_ambiguity() {
+        let mut bytes = generate_minimal_font_table();
+        let mut record = build_ffn("Custom");
+        record[1] = 0x21;
+        record[2..4].copy_from_slice(&700_i16.to_le_bytes());
+        record[4] = 2;
+        record[16..40].fill(0x45);
+        bytes.extend_from_slice(&record);
+        bytes[0] = 2;
+        let table = FontTable::parse(&bytes).unwrap();
+        assert_eq!(replay_font_table(table.iter()), Some(bytes.clone()));
+        record[4] = 0;
+        bytes.extend_from_slice(&record);
+        bytes[0] = 3;
+        let ambiguous = FontTable::parse(&bytes).unwrap();
+        assert!(replay_font_table(ambiguous.iter()).is_none());
+    }
 }

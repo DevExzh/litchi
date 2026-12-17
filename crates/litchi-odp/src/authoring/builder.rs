@@ -31,8 +31,8 @@ use self::validation::{
     push_drawing_attributes, validate_drawing_shape_parent,
     validate_required_three_dimensional_attributes, validate_three_dimensional_child_order,
 };
-pub(crate) use self::xml::generate_text_paragraphs;
 use self::xml::push_optional_attribute;
+pub(crate) use self::xml::{generate_text_paragraphs, literal_space};
 
 /// Builder for creating new ODP presentations.
 ///
@@ -946,13 +946,13 @@ impl Builder {
         // Add optional metadata fields
         if let Some(ref title) = self.metadata.title {
             meta.push_str("<dc:title>");
-            meta.push_str(&escape_xml(title));
+            meta.push_str(&xml::metadata_text(title));
             meta.push_str("</dc:title>");
         }
 
         if let Some(ref author) = self.metadata.author {
             meta.push_str("<dc:creator>");
-            meta.push_str(&escape_xml(author));
+            meta.push_str(&xml::metadata_text(author));
             meta.push_str("</dc:creator>");
         }
 
@@ -1224,6 +1224,20 @@ mod tests {
             too_deep = parent;
         }
         assert!(Builder::generate_shape_xml(&too_deep, 0).is_err());
+    }
+
+    #[test]
+    fn isolated_spaces_in_properties_and_between_tabs_publish_and_reopen() {
+        let mut builder = Builder::new();
+        builder.set_metadata(Metadata {
+            title: Some(" ".into()),
+            author: Some("\t".into()),
+            ..Metadata::default()
+        });
+        builder.add_slide("Before\t \tAfter").unwrap();
+        let bytes = builder.build().unwrap().to_bytes().unwrap();
+        let opened = crate::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(opened.slides().unwrap()[0].all_text(), "Before\t \tAfter");
     }
 
     #[test]

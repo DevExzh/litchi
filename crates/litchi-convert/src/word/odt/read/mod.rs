@@ -20,6 +20,7 @@ use crate::word::{
     verified::Rendering,
 };
 use coverage::{Element, Xml};
+use layout::{ListPosition, Marker};
 use litchi_core::{FileFormat, Metadata};
 use litchi_odf_common::namespace::*;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -140,7 +141,7 @@ pub(in crate::word) fn read_model(
         let package =
             litchi_odt::Package::from_bytes_with_options(bytes, options).map_err(read_error)?;
         let source = package.document().map_err(read_error)?;
-        let part = |name| source.member_data(name).map_err(read_error);
+        let part = |name| source.member_bytes(name).map_err(read_error);
         for (member, category) in [
             (
                 "META-INF/documentsignatures.xml",
@@ -182,6 +183,7 @@ pub(in crate::word) fn read_model(
             Some(&source),
             rec,
             rendering,
+            target,
         )
     } else {
         let source = litchi_odt::flat::Document::from_bytes_with_options(bytes, options)
@@ -194,20 +196,28 @@ pub(in crate::word) fn read_model(
             None,
             rec,
             rendering,
+            target,
         )
     }
 }
 
 struct Reader<'a, 'r, 'o> {
+    target: FileFormat,
     doc: Document,
     rendering: Rendering,
     resources: CompositionResources,
     rec: &'r mut Recorder<'o>,
     package: Option<&'a litchi_odt::Document>,
     styles: styles::Catalog<'a>,
+    value_styles: litchi_odt::elements::text::ValueStyles,
     list_defs: HashMap<&'a str, usize>,
-    list_ids: HashMap<&'a str, usize>,
-    last_list: HashMap<usize, usize>,
+    outline: Option<Element<'a>>,
+    list_styles: litchi_odt::elements::text::ListStyles<'a>,
+    lists: layout::ListStory<'a>,
+    sequences: Vec<layout::Sequence>,
+    last_instance: [HashMap<usize, usize>; 2],
+    note_restarts: Vec<usize>,
+    consecutive: HashMap<usize, ()>,
     bookmark_ids: HashMap<&'a str, u32>,
     next_bookmark: u32,
     ends: HashMap<&'a str, ()>,
@@ -235,8 +245,9 @@ fn lower<'a>(
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
     rendering: Rendering,
+    target: FileFormat,
 ) -> Result<(Composition, crate::word::equivalence::SourceDefaults)> {
-    let mut reader = Reader::new(metadata, package, rec);
+    let mut reader = Reader::new(metadata, package, rec, target);
     reader.rendering = rendering;
     reader
         .budget
@@ -253,8 +264,13 @@ fn lower<'a>(
     let body = child(content.root_element(), OFFICENS, "body")
         .and_then(|b| child(b, OFFICENS, "text"))
         .ok_or_else(|| invalid("missing office:text"))?;
+    let xml = content.root_element().document().input_text();
+    let style_xml = styles.map(|part| part.root_element().document().input_text());
+    reader.value_styles = litchi_odt::elements::text::ValueStyles::for_display(xml, style_xml);
+    reader.list_styles = litchi_odt::elements::text::ListStyles::from_xml(xml, style_xml);
     reader.doc.body = reader.blocks(body, None)?;
     reader.sections()?;
+    reader.materialize_note_starts()?;
     if !reader.bookmark_ids.is_empty() {
         reader.loss(Category::Bookmarks)?;
     }
@@ -277,8 +293,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
         metadata: Metadata,
         package: Option<&'a litchi_odt::Document>,
         rec: &'r mut Recorder<'o>,
+        target: FileFormat,
     ) -> Self {
         Self {
+            target,
             rendering: Default::default(),
             resources: Default::default(),
             doc: Document {
@@ -288,9 +306,15 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             rec,
             package,
             styles: styles::Catalog::default(),
+            value_styles: Default::default(),
             list_defs: HashMap::new(),
-            list_ids: HashMap::new(),
-            last_list: HashMap::new(),
+            outline: None,
+            list_styles: Default::default(),
+            lists: Default::default(),
+            sequences: Vec::new(),
+            last_instance: Default::default(),
+            note_restarts: Vec::new(),
+            consecutive: HashMap::new(),
             bookmark_ids: HashMap::new(),
             next_bookmark: 0,
             ends: HashMap::new(),
@@ -407,12 +431,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                     self.rec,
                                 )?;
                             },
-                            (
-                                TEXTNS,
-                                "outline-style"
-                                | "notes-configuration"
-                                | "linenumbering-configuration",
-                            ) => self.loss(Category::Numbering)?,
+                            (TEXTNS, "outline-style") => self.outline = Some(definition),
+                            (TEXTNS, "notes-configuration" | "linenumbering-configuration") => {
+                                self.loss(Category::Numbering)?
+                            },
                             _ => self.loss(Category::Styles)?,
                         }
                     }
@@ -454,6 +476,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn frame_breaks_match_the_reopened_word_story() {
+        let options = crate::Options::new();
+        let mut rec = Recorder::new(&options);
+        let source = include_bytes!("../../../../../../test-data/odf/odt/frame-content.fodt");
+        let (doc, _) = read(source, FileFormat::Docx, &mut rec).unwrap();
+        let package = write(&doc).unwrap().package;
+        let (reopened, _) = litchi_docx::compose::read(&package).unwrap();
+        let content = |document: &Document| {
+            crate::word::compose_story_content_as(document, Story::Main, crate::word::Form::Written)
+        };
+        assert_eq!(content(&doc), content(&reopened));
+        assert!(content(&doc).contains("Host\rBefore after\rNested caption"));
+    }
+
+    #[test]
     fn node_ceiling_reports_the_first_excess_semantic_unit() {
         assert!(parse_bounded("<p><span/></p>", 3).is_ok());
         let error = parse_bounded("<p><span>X</span></p>", 3).err().unwrap();
@@ -480,7 +517,7 @@ mod tests {
             let dom = parse(&xml).unwrap();
             let options = crate::Options::new();
             let mut rec = Recorder::new(&options);
-            let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+            let mut reader = Reader::new(Metadata::default(), None, &mut rec, FileFormat::Docx);
             let table = reader.table(dom.root_element()).unwrap();
             assert_eq!(table.rows[0].cells.len(), 2);
             let mut codes = Vec::new();
@@ -510,7 +547,7 @@ mod tests {
         let dom = parse(&xml).unwrap();
         let options = crate::Options::new();
         let mut rec = Recorder::new(&options);
-        let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+        let mut reader = Reader::new(Metadata::default(), None, &mut rec, FileFormat::Docx);
         let blocks = reader.blocks(dom.root_element(), None).unwrap();
         let Block::Table(table) = &blocks[0] else {
             panic!()

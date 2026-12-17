@@ -25,8 +25,9 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 
 /// A document as OfficeCLI v2 batch items.
 ///
-/// The first item is `{"command":"meta","dumpVersion":2}`: soft line
-/// breaks in run text are `\u{b}` (OfficeCLI's `\v`), and a `\n` in a
+/// The first item declares `"command":"meta"` and `"dumpVersion":2`.
+/// A DOC dump can also include `docFonts` in this item to restore custom
+/// font records on a blank DOC. Soft line breaks in run text are `\u{b}` (OfficeCLI's `\v`), and a `\n` in a
 /// shape's `text` separates paragraphs. Serialized, a dump is the JSON
 /// array [`File::batch`] and `litchi batch` read.
 ///
@@ -180,11 +181,98 @@ impl File {
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
+        #[cfg(feature = "doc")]
+        if let File::Doc(doc) = match self {
+            File::Signed(signed) => signed.file(),
+            file => file,
+        } {
+            doc_fonts(&mut out, doc)?;
+        }
         Ok(Dump {
             items: out.items,
             warnings: out.warnings,
         })
     }
+}
+
+#[cfg(feature = "doc")]
+fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if !out.doc_inherited_slots.contains(&true) && out.doc_font_indices.is_empty() {
+        return Ok(());
+    }
+    let refused = || {
+        Error::new(
+            Code::UnsupportedCapability,
+            "the DOC font assignments do not resolve to unique replayable font records",
+        )
+        .with_format(FileFormat::Doc)
+    };
+    let reader = doc.reader()?;
+    let mut defaults = [0_i16; 4];
+    if let Some(sheet) = reader.stylesheet() {
+        // [MS-DOC] 2.6.1 and 2.9.272. Each absent slot consults its own
+        // stylesheet default. Older STSHI records can omit ftcBi.
+        let header = sheet.header();
+        let complex = sheet
+            .stshi_tail()
+            .first_chunk::<2>()
+            .map_or(header.ascii_font, |bytes| i16::from_le_bytes(*bytes));
+        defaults = [
+            header.ascii_font,
+            header.east_asian_font,
+            header.other_font,
+            complex,
+        ];
+        // Resolved run and paragraph values are emitted separately. A
+        // modified built-in definition also controls future text and can
+        // carry settings that have no writable counterpart.
+        if sheet
+            .resolve_paragraph_style_sprms(0)
+            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
+            || sheet
+                .resolve_character_style_sprms(10)
+                .is_ok_and(|(_, chp)| !chp.is_empty())
+        {
+            out.warnings.push(Error::new(Code::UnsupportedProperty,
+                "DOC replay retains writable formatting but does not recreate modified default styles")
+                .with_property_wire("style"));
+        }
+    }
+    let fonts = reader.font_table()?.ok_or_else(refused)?;
+    // The blank template has a single shared fallback. If the source
+    // needs distinct fallbacks, expose the loss to strict callers.
+    let mut inherited = None;
+    for (needed, index) in out.doc_inherited_slots.into_iter().zip(defaults) {
+        if needed {
+            let index = u16::try_from(index).map_err(|_error| refused())?;
+            let record = fonts.get(index).ok_or_else(refused)?;
+            if *inherited.get_or_insert(record) != record {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "DOC replay cannot retain distinct inherited script fonts",
+                    )
+                    .with_property_wire("font"),
+                );
+            }
+        }
+    }
+    // A DOC can have multiple FFNs with the same primary name but
+    // different charsets. Only the records referenced by emitted runs
+    // belong to the dump. Reject conflicting definitions among those.
+    let selected = out
+        .doc_font_indices
+        .iter()
+        .map(|&index| fonts.get(index).ok_or_else(refused))
+        .collect::<Result<Vec<_>>>()?;
+    let table = litchi_doc::writer::font_table::replay_font_table_with_default(inherited, selected)
+        .ok_or_else(refused)?;
+    doc.check_source()?;
+    if !table.is_empty() {
+        out.items[0].doc_fonts = Some(Cow::Owned(STANDARD.encode(table)));
+    }
+    Ok(())
 }
 
 fn refused(file: &File) -> Error {
@@ -215,6 +303,10 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    #[cfg(feature = "doc")]
+    doc_font_indices: std::collections::BTreeSet<u16>,
+    #[cfg(feature = "doc")]
+    doc_inherited_slots: [bool; 4],
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -244,6 +336,10 @@ impl Out {
             format,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
+            #[cfg(feature = "doc")]
+            doc_font_indices: std::collections::BTreeSet::new(),
+            #[cfg(feature = "doc")]
+            doc_inherited_slots: [false; 4],
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -308,6 +404,17 @@ impl Out {
                 continue;
             }
             if exclude.contains(&key) {
+                continue;
+            }
+            // DOC views expose effective values after style inheritance.
+            // Surface formatting that the batch has no assignment for.
+            if self.format == FileFormat::Doc
+                && command == Command::Set
+                && matches!(element, ElementKind::Paragraph | ElementKind::Run)
+                && !writable.props.get(key).is_some_and(|p| p.set)
+                && !matches!(prop.value(), Value::Bool(false))
+            {
+                dropped.push(key);
                 continue;
             }
             let Some(property) = writable.props.get(key).copied() else {
@@ -518,8 +625,7 @@ struct Doc {
     /// Whether a paragraph takes a `set` right after its `add` (RTF's
     /// created body has no literal source to splice into, so it does not).
     paragraph_sets: bool,
-    /// Without those sets: the properties a freshly added paragraph reads
-    /// back with, to report any paragraph whose formatting differs.
+    /// Layout supplied by the blank DOC paragraph or a fresh RTF paragraph.
     paragraph_defaults: Props<'static>,
 }
 
@@ -547,7 +653,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         paragraph_sets: format != FileFormat::Rtf,
         paragraph_defaults: Props::new(),
     };
-    if !doc.paragraph_sets {
+    if format == FileFormat::Doc {
+        let paragraph = blank.get("/body/p[1]")?;
+        doc.paragraph_defaults = out.props(
+            &paragraph,
+            ElementKind::Paragraph,
+            Command::Set,
+            paragraph_excluded(out),
+        )?;
+    } else if !doc.paragraph_sets {
         if let Ok(added) = blank.add("/body", crate::NewNode::wire("paragraph")) {
             let probe = added.file.get(&added.path)?;
             let excluded = paragraph_excluded(out);
@@ -659,7 +773,24 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
     }
 }
 
+fn doc_layout(key: &str) -> bool {
+    matches!(
+        key,
+        "align"
+            | "indent"
+            | "rightIndent"
+            | "firstLineIndent"
+            | "spaceBefore"
+            | "spaceAfter"
+            | "keepNext"
+            | "keepLines"
+            | "pageBreakBefore"
+    )
+}
+
 fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    let first_item = out.items.len();
+    let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
     let mut tables = 0_usize;
     for child in children(body) {
@@ -668,14 +799,16 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             ElementKind::Paragraph => {
                 paragraphs += 1;
                 let paragraph_path = format!("{path}/p[{paragraphs}]");
-                paragraph(
+                if paragraph(
                     out,
                     &child,
                     path,
                     &paragraph_path,
                     paragraphs <= doc.existing,
                     doc,
-                )?;
+                )? {
+                    single_runs.insert(paragraph_path);
+                }
             },
             ElementKind::Table => {
                 tables += 1;
@@ -686,7 +819,170 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             _ => out.skip(&child),
         }
     }
+    if out.format == FileFormat::Doc
+        && out.items[first_item..].iter().any(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|props| props.iter().any(|(key, _)| doc_layout(key.as_str())))
+        })
+    {
+        // New binary Word paragraphs inherit the preceding paragraph's
+        // formatting. Create them from the blank template before setting
+        // any layout, so absent indents and spacing stay absent on replay.
+        group_doc_settings(out, first_item, paragraphs, &single_runs);
+    }
     Ok(())
+}
+
+/// Preserve wire order within each group. Layout must precede the first
+/// text replacement (which can split its piece), and character overrides
+/// must follow the text they format.
+fn group_doc_settings(
+    out: &mut Out,
+    first: usize,
+    paragraphs: usize,
+    single_runs: &std::collections::BTreeSet<String>,
+) {
+    use litchi_core::selector::limits::MAX_ALTERNATIVES;
+
+    let mut sets = out.items.split_off(first);
+    let mut groups = std::collections::BTreeMap::new();
+    let mut characters = std::collections::BTreeMap::new();
+    for (index, item) in sets.iter().enumerate() {
+        let (Some(props), Some(path)) = (&item.props, item.path.as_deref()) else {
+            continue;
+        };
+        if let Some(paragraph) = path.strip_suffix("/r[1]") {
+            if single_runs.contains(paragraph) {
+                // Font names can contain the separators used by list
+                // display. Compare the individual slots, including gaps.
+                let signature = props
+                    .iter()
+                    .map(|(key, value)| {
+                        let parts = match value {
+                            PropValue::List(names) => names.to_vec(),
+                            _ => vec![value.to_string()],
+                        };
+                        (key.as_str().to_owned(), parts)
+                    })
+                    .collect::<Vec<_>>();
+                let (_, targets) = characters
+                    .entry(signature)
+                    .or_insert_with(|| (props.clone(), Vec::new()));
+                targets.push((index, paragraph.trim_start_matches("/body/").to_owned()));
+            }
+            continue;
+        }
+        // Keep style and layout together when the style influences defaults.
+        if !props
+            .iter()
+            .all(|(key, _)| key == "text" || doc_layout(key.as_str()))
+        {
+            continue;
+        }
+        let layout = props.iter().filter(|(key, _)| doc_layout(key.as_str()));
+        let signature = layout
+            .clone()
+            .map(|(key, value)| (key.as_str().to_owned(), value.to_string()))
+            .collect::<Vec<_>>();
+        if !signature.is_empty() {
+            let (_, targets) = groups.entry(signature).or_insert_with(|| {
+                let values = layout
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<Props<'_>>();
+                (values, Vec::new())
+            });
+            targets.push((index, path.trim_start_matches("/body/").to_owned()));
+        }
+    }
+    // Both kinds of selector retain snapshots of the entire document.
+    // Keep compact selectors only for small batches. Bound the sum of
+    // paragraph counts across all such edits, including selector chunks.
+    // Otherwise use one append run and one consecutive layout run.
+    let character_edits = characters
+        .values()
+        .map(|(_, targets)| targets.len().div_ceil(MAX_ALTERNATIVES))
+        .sum::<usize>();
+    let layout_edits = groups
+        .values()
+        .filter(|(_, targets)| targets.len() > 1)
+        .map(|(_, targets)| {
+            if targets.len() == paragraphs {
+                1
+            } else {
+                targets.len().div_ceil(MAX_ALTERNATIVES)
+            }
+        })
+        .sum::<usize>();
+    let edits = character_edits.saturating_add(layout_edits);
+    let interleave = edits.saturating_mul(paragraphs) > MAX_ALTERNATIVES * MAX_ALTERNATIVES;
+    for item in &mut sets {
+        if item.command != "set"
+            || (interleave
+                && item
+                    .path
+                    .as_deref()
+                    .and_then(|path| path.strip_suffix("/r[1]"))
+                    .is_some_and(|path| path != "/body/p[1]" && single_runs.contains(path)))
+        {
+            out.items
+                .push(std::mem::replace(item, BatchItem::new("set")));
+        }
+    }
+    if interleave {
+        characters.clear();
+        groups.clear();
+    }
+    for (props, targets) in groups
+        .into_values()
+        .filter(|(_, targets)| targets.len() > 1)
+    {
+        if targets.len() == paragraphs {
+            out.set("/body > p", props);
+        } else {
+            doc_selectors(out, &props, &targets);
+        }
+        for (index, _) in targets {
+            let item = &mut sets[index];
+            item.props = item.props.take().map(|props| {
+                props
+                    .into_iter()
+                    .filter(|(key, _)| !doc_layout(key.as_str()))
+                    .collect()
+            });
+        }
+    }
+    // Repeated overrides on a single run can address the whole paragraph.
+    // Leave assignments that require a run path in their original form.
+    characters.retain(|_, (_, targets)| targets.len() > 1);
+    for (_, targets) in characters.values() {
+        for (index, _) in targets {
+            sets[*index].props = None;
+        }
+    }
+    sets.sort_by_key(|item| {
+        item.path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("/r[1]"))
+    });
+    out.items.extend(
+        sets.into_iter()
+            .filter(|item| item.props.as_ref().is_some_and(|props| !props.is_empty())),
+    );
+    for (props, targets) in characters.into_values() {
+        doc_selectors(out, &props, &targets);
+    }
+}
+
+fn doc_selectors(out: &mut Out, props: &Props<'static>, targets: &[(usize, String)]) {
+    for chunk in targets.chunks(litchi_core::selector::limits::MAX_ALTERNATIVES) {
+        let selector = chunk
+            .iter()
+            .map(|(_, step)| step.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.set(&format!("/body/{selector}"), props.clone());
+    }
 }
 
 /// One paragraph: `add` under `parent` (or `set`, when the target already
@@ -699,7 +995,7 @@ fn paragraph(
     path: &str,
     existing: bool,
     doc: &Doc,
-) -> Result<()> {
+) -> Result<bool> {
     let excluded = paragraph_excluded(out);
     if node
         .view()
@@ -720,9 +1016,24 @@ fn paragraph(
     } else {
         Some(text(node)?).filter(|text| !text.is_empty())
     };
+    // Only the blank template's actual values are redundant. In particular,
+    // a zero-length indent is distinct from an absent indent. Keep overrides
+    // if the paragraph will acquire a different style on replay.
+    let settings = |out: &mut Out, props| {
+        let props = out.known_styles(node, props, &doc.styles);
+        if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
+            return props;
+        }
+        props
+            .into_iter()
+            .filter(|(key, value)| {
+                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+            })
+            .collect()
+    };
     if existing {
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
-        props = out.known_styles(node, props, &doc.styles);
+        props = settings(out, props);
         if let Some(text) = text {
             props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
@@ -730,7 +1041,7 @@ fn paragraph(
     } else {
         let (add, rest) = out.split(node, ElementKind::Paragraph, excluded)?;
         let mut add = out.known_styles(node, add, &doc.styles);
-        let rest = out.known_styles(node, rest, &doc.styles);
+        let rest = settings(out, rest);
         if let Some(text) = text {
             add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
@@ -749,9 +1060,10 @@ fn paragraph(
         }
     }
     if doc.runs {
-        inlines(out, node, path, doc)
+        inlines(out, node, path, doc)?;
+        Ok(false)
     } else {
-        first_run(out, node, path)
+        first_run(out, node, path, &doc.styles)
     }
 }
 
@@ -817,8 +1129,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
 /// A format whose paragraphs are added with their text (DOC): the first
 /// run takes the run formatting; a paragraph whose runs differ loses the
 /// formatting of the others, reported.
-fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
-    let mut first: Option<Props<'static>> = None;
+fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String]) -> Result<bool> {
+    let mut first: Option<(Props<'static>, [Option<u16>; 5])> = None;
     for child in children(paragraph) {
         let child = child?;
         if child.kind() != ElementKind::Run {
@@ -826,9 +1138,29 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
             continue;
         }
         let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        let props = out.known_styles(&child, props, styles);
+        #[cfg(feature = "doc")]
+        let (props, index) = if let Some(node) = child.as_doc() {
+            let mut props = props;
+            let (slots, loss) = node.dump_run_fonts(&mut props)?;
+            if loss {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("DOC replay cannot preserve all font modifiers at {path}"),
+                    )
+                    .with_property_wire("font"),
+                );
+            }
+            (props, slots)
+        } else {
+            (props, [None; 5])
+        };
+        #[cfg(not(feature = "doc"))]
+        let index = [None; 5];
         match &first {
-            None => first = Some(props),
-            Some(first) if *first == props => {},
+            None => first = Some((props, index)),
+            Some((first, font)) if *first == props && *font == index => {},
             Some(_) => out.warnings.push(Error::new(
                 Code::UnsupportedProperty,
                 format!(
@@ -840,10 +1172,43 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
         }
     }
     // An empty paragraph is added without a run to format.
-    if let Some(props) = first.filter(|_| !text(paragraph).unwrap_or_default().is_empty()) {
-        out.set(&format!("{path}/r[1]"), props);
+    let Some((props, _font_index)) = first else {
+        return Ok(false);
+    };
+    let content = text(paragraph)?;
+    if content.is_empty() {
+        return Ok(false);
     }
-    Ok(())
+    #[cfg(feature = "doc")]
+    {
+        // Include only records referenced by this assignment. A scalar
+        // carries a single name even on the warned, best-effort path.
+        match props.get(crate::Key::wire("font")) {
+            Some(PropValue::List(_)) => out
+                .doc_font_indices
+                .extend(_font_index.into_iter().flatten()),
+            Some(_) => out.doc_font_indices.extend(_font_index[1]),
+            None => {},
+        }
+        for (needed, slot) in out.doc_inherited_slots.iter_mut().zip(&_font_index[1..]) {
+            *needed |= slot.is_none();
+        }
+    }
+    if props.is_empty() {
+        return Ok(false);
+    }
+    // DOC replay inserts the whole text as one run, including ordinary
+    // tabs. Group the override on that reconstructed run even if the source
+    // split it across several runs. Preserve the loss warning above.
+    let groupable = !content.chars().any(|ch| ch.is_control() && ch != '\t')
+        && props.iter().all(|(key, _)| {
+            matches!(
+                key.as_str(),
+                "bold" | "italic" | "underline" | "size" | "color" | "font"
+            )
+        });
+    out.set(&format!("{path}/r[1]"), props);
+    Ok(groupable)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {

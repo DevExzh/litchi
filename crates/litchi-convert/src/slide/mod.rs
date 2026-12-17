@@ -9,6 +9,8 @@ mod chart_preview;
 mod geometry;
 mod headers;
 pub(crate) mod ir;
+#[cfg(feature = "legacy-odp")]
+pub(crate) mod legacy_odp;
 mod metadata;
 mod model;
 mod objects;
@@ -102,7 +104,7 @@ pub fn ppt_to_pptx(
 
 /// Converts a `PowerPoint` 95 or `PowerPoint` 4.0 presentation into a PPTX
 /// package: the text
-/// of each slide and its notes; formatting, pictures, embedded objects,
+/// of each slide and its notes with basic font formatting. Other styles, pictures, embedded objects,
 /// drawings without text, the masters, backgrounds and transitions are
 /// recorded as findings.
 ///
@@ -115,9 +117,26 @@ pub fn powerpoint95_to_pptx(
     options: &Options,
 ) -> Result<Converted<litchi_pptx::Package>> {
     let mut recorder = Recorder::new(options);
-    let deck = powerpoint95::read(source, &mut recorder)?;
+    let deck = powerpoint95::read(source, FileFormat::Pptx, &mut recorder)?;
     let output = pptx::write(deck.into(), &mut recorder)?;
     Ok(recorder.finish(output))
+}
+
+/// Byte publication needs the authored package and the OPC writer's
+/// checks, but has no use for the editable owner's replay index.
+pub(crate) fn legacy_pptx_bytes(
+    source: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+) -> Result<Converted<Vec<u8>>> {
+    let mut recorder = Recorder::new(options);
+    let deck = powerpoint95::read(source, FileFormat::Pptx, &mut recorder)?;
+    let opc = pptx::assemble(deck.into(), &mut recorder)?;
+    let bytes = write_limited(
+        options,
+        |sink| litchi_opc::PackageWriter::write_to_with_fast_relationships(sink, &opc),
+        |error| Error::write(FileFormat::Pptx, litchi_pptx::Error::from(error)),
+    )?;
+    Ok(recorder.finish(bytes))
 }
 
 /// Converts a PPTX package into a PPT presentation.
@@ -157,7 +176,7 @@ pub(crate) fn convert_bytes(
                     match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
                         input, open,
                     ) {
-                        Ok(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        Ok(presentation) => return legacy_pptx_bytes(&presentation, options),
                         Err(litchi_ppt::Error::InvalidFormat(_)) => {
                             return Err(Error::read(source, error));
                         },

@@ -187,6 +187,12 @@ pub(crate) trait Project<'f> {
         Ok(None)
     }
 
+    /// Preview when the serializer has already read the node's text.
+    /// Adapters whose preview is a prefix of that text can borrow it.
+    fn preview_with_text<'n>(&'n self, _text: Option<&'n str>) -> Result<Option<Preview<'n>>> {
+        self.preview()
+    }
+
     /// The `style` member, set for Word paragraphs only.
     fn style(&self) -> Result<Option<Cow<'_, str>>> {
         Ok(None)
@@ -334,8 +340,9 @@ impl<'n, 'f> View<'n, 'f> {
 }
 
 /// The entries of a node's `format` member, in the order of the kind's
-/// property table. Reading them allocates nothing beyond what the leaf
-/// accessor returns.
+/// property table. Values can borrow document data or own their contents.
+/// Decoding escaped text, converting units and producing owned strings
+/// or lists can allocate, even when the underlying property is borrowed.
 ///
 /// ```
 /// use litchi_ops::node::{Node, Value};
@@ -402,11 +409,20 @@ pub(crate) enum Source<'a> {
     Tree(&'a [Option<Value<'static>>]),
 }
 
+/// Scratch space for one node's successive property lookups.
+#[derive(Default)]
+struct PropertyCache<'a> {
+    #[cfg(feature = "odt")]
+    odt: Option<crate::format::odt::Groups<'a>>,
+    #[cfg(not(feature = "odt"))]
+    _lifetime: PhantomData<&'a ()>,
+}
+
 impl<'a> Source<'a> {
     /// The value of the property at `index`, if the node has it. Values
     /// borrow the node (`'a`), never the iterator, so a `Format` can hand
     /// them out.
-    fn get(&self, index: usize) -> Option<Value<'a>> {
+    fn get(&mut self, index: usize, _cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         match *self {
             Self::Empty(_) => {
                 // Nothing is set; the index only matters to a format's source.
@@ -434,7 +450,7 @@ impl<'a> Source<'a> {
             #[cfg(feature = "ods")]
             Self::Ods(ref props) => props.get(index),
             #[cfg(feature = "odt")]
-            Self::Odt(ref props) => props.get(index),
+            Self::Odt(ref mut props) => props.get(index, _cache.odt.get_or_insert_default()),
             #[cfg(feature = "odp")]
             Self::Odp(ref props) => props.get(index),
             #[cfg(any(odf_objects, iwork_adapter))]
@@ -472,14 +488,44 @@ impl<'a> Format<'a> {
 
     /// The value of the property at `index` in the kind's table, if the
     /// node has it, whatever the iterator has already yielded: the query
-    /// walker's direct read of one key. Never allocates beyond what the
-    /// leaf accessor returns.
-    pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
+    /// walker's direct read of one key. The same value conversions as
+    /// ordinary iteration apply.
+    pub(crate) fn get(&mut self, index: usize) -> Option<Value<'a>> {
+        self.get_cached(index, &mut PropertyCache::default())
+    }
+
+    fn get_cached(&mut self, index: usize, cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         if index < self.props.len() {
-            self.source.get(index)
+            self.source.get(index, cache)
         } else {
             None
         }
+    }
+
+    fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
+        while let Some(spec) = self.props.get(self.next) {
+            let index = self.next;
+            self.next += 1;
+            if spec.raw || self.hidden.contains(&spec.name) {
+                continue;
+            }
+            if let Some(value) = self.source.get(index, cache) {
+                return Some(Prop { spec, value });
+            }
+        }
+        None
+    }
+
+    /// Reuse decoded groups through the last entry of the map.
+    pub(super) fn visit_all<E>(
+        mut self,
+        mut visit: impl FnMut(Prop<'a>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        let mut cache = PropertyCache::default();
+        while let Some(prop) = self.next_visible(&mut cache) {
+            visit(prop)?;
+        }
+        Ok(())
     }
 }
 
@@ -487,17 +533,25 @@ impl<'a> Iterator for Format<'a> {
     type Item = Prop<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some(spec) = self.props.get(self.next) {
-            let index = self.next;
-            self.next += 1;
-            if spec.raw || self.hidden.contains(&spec.name) {
-                continue;
-            }
-            if let Some(value) = self.source.get(index) {
-                return Some(Prop { spec, value });
+        // ODT exposes the common style before either formatting group.
+        // A caller that stops here needs no group cache or property scan.
+        #[cfg(feature = "odt")]
+        if self.next == 0
+            && let Source::Odt(props) = &mut self.source
+            && let Some(style) = props.leading_style()
+        {
+            debug_assert_eq!(self.props[0].name, "text");
+            debug_assert!(self.hidden.contains(&"text"));
+            debug_assert_eq!(self.props[1].name, "style");
+            self.next = 2;
+            if let Some(value) = style {
+                return Some(Prop {
+                    spec: &self.props[1],
+                    value,
+                });
             }
         }
-        None
+        self.next_visible(&mut PropertyCache::default())
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

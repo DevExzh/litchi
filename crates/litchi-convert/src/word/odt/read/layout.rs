@@ -1,4 +1,5 @@
 use super::*;
+use litchi_odt::elements::text::ListContinuation;
 
 fn number_format(value: &str) -> Option<NumberFormat> {
     Some(NumberFormat(match value {
@@ -39,6 +40,47 @@ fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
     })
 }
 
+// A single ODF list can continue with a different style. DOCX binds a
+// concrete instance to one definition, so retain the sequence independently
+// and seed a new instance only on style changes or explicit restarts.
+#[derive(Clone, Copy)]
+pub(super) struct ListPosition {
+    definition: usize,
+    sequence: usize,
+    identity: usize,
+    level: u8,
+}
+
+#[derive(Default)]
+pub(super) struct Sequence {
+    counters: litchi_odt::elements::text::ListCounters,
+    instances: [Option<usize>; 9],
+    restart: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ListHistory<'a> {
+    ids: HashMap<&'a str, usize>,
+    continuation: ListContinuation,
+    note_sequences: HashMap<usize, usize>,
+    // (identity, number of open lists) including suspended body lists.
+    anonymous: Vec<(usize, usize)>,
+}
+
+#[derive(Default)]
+pub(super) struct ListStory<'a> {
+    pub(super) history: ListHistory<'a>,
+    pub(super) first_instance: usize,
+    outline: Option<ListPosition>,
+    pub(super) header: bool,
+}
+
+pub(super) enum Marker {
+    Native(NumberingRef),
+    Text(String),
+    None,
+}
+
 impl<'a> Reader<'a, '_, '_> {
     pub(super) fn list_definition(&mut self, name: &'a str, n: Element<'a>) -> Result<()> {
         n.consume();
@@ -55,13 +97,19 @@ impl<'a> Reader<'a, '_, '_> {
             };
             while levels.len() <= usize::from(level) {
                 self.budget.reserve(&mut levels, 1)?;
-                levels.push(list_level(levels.len() as u8, &mut self.budget)?);
+                let mut default = list_level(levels.len() as u8, &mut self.budget)?;
+                if n.has_tag_name((TEXTNS, "outline-style")) {
+                    default.format = NumberFormat(255);
+                    default.text.clear();
+                }
+                levels.push(default);
             }
             let l = &mut levels[usize::from(level)];
             l.start = c
                 .attribute((TEXTNS, "start-value"))
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(1);
+                .unwrap_or(1)
+                .min(32767);
             if c.has_tag_name((TEXTNS, "list-level-style-bullet")) {
                 c.consume();
                 l.format = NumberFormat(23);
@@ -75,7 +123,9 @@ impl<'a> Reader<'a, '_, '_> {
                     ),
                     &mut self.budget,
                 )?;
-            } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
+            } else if c.has_tag_name((TEXTNS, "list-level-style-number"))
+                || c.has_tag_name((TEXTNS, "outline-level-style"))
+            {
                 c.consume();
                 l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
                 {
@@ -93,10 +143,25 @@ impl<'a> Reader<'a, '_, '_> {
                         &mut self.budget,
                     )?;
                 }
-                let ancestors = c
+                let mut ancestors = c
                     .attribute((TEXTNS, "display-levels"))
                     .and_then(|v| v.parse::<u8>().ok())
                     .unwrap_or(1);
+                if ancestors > 1
+                    && let Some(template) = c.raw.attribute((LOEXTNS, "num-list-format"))
+                    && template
+                        .strip_prefix(c.raw.attribute((STYLENS, "num-prefix")).unwrap_or(""))
+                        .and_then(|v| {
+                            v.strip_suffix(c.raw.attribute((STYLENS, "num-suffix")).unwrap_or(""))
+                        })
+                        .and_then(|v| v.strip_prefix('%'))
+                        .and_then(|v| v.strip_suffix('%'))
+                        .and_then(|v| v.parse::<u8>().ok())
+                        == Some(level + 1)
+                {
+                    c.attribute((LOEXTNS, "num-list-format"));
+                    ancestors = 1;
+                }
                 for index in (level + 1).saturating_sub(ancestors)..=level {
                     list_text(&mut l.text, LevelText::Level(index), &mut self.budget)?;
                     if index < level {
@@ -156,6 +221,12 @@ impl<'a> Reader<'a, '_, '_> {
         self.budget
             .reserve(&mut self.doc.numbering.definitions, 1)?;
         let index = self.doc.numbering.definitions.len();
+        if matches!(
+            n.raw.attribute((TEXTNS, "consecutive-numbering")),
+            Some("true" | "1")
+        ) {
+            self.budget.insert(&mut self.consecutive, index, ())?;
+        }
         self.doc.numbering.definitions.push(ListDefinition {
             id: index as u32 + 1,
             template: None,
@@ -163,6 +234,9 @@ impl<'a> Reader<'a, '_, '_> {
             levels,
             name: Some(name.into()),
         });
+        if n.has_tag_name((TEXTNS, "outline-style")) {
+            return Ok(());
+        }
         insert_definition(
             &mut self.budget,
             &mut self.list_defs,
@@ -177,17 +251,25 @@ impl<'a> Reader<'a, '_, '_> {
     pub(super) fn list_instance(
         &mut self,
         n: Element<'a>,
-        parent: Option<NumberingRef>,
-    ) -> Result<NumberingRef> {
+        parent: Option<ListPosition>,
+        structural_parent: bool,
+    ) -> Result<ListPosition> {
         let name = n.attribute((TEXTNS, "style-name"));
-        let level = parent.map_or(0, |v| v.level + 1);
+        let numbered = n.has_tag_name((TEXTNS, "numbered-paragraph"));
+        let level = if numbered {
+            n.attribute((TEXTNS, "level"))
+                .and_then(|v| v.parse::<u8>().ok())
+                .unwrap_or(1)
+                .saturating_sub(1)
+        } else {
+            parent.map_or(0, |v| v.level + 1)
+        };
         if level > 8 {
             self.loss(Category::Numbering)?;
         }
-        let parent_instance = parent.and_then(|p| p.instance);
         let def = name
             .and_then(|v| self.list_defs.get(v).copied())
-            .or_else(|| parent_instance.map(|i| self.doc.numbering.instances[i].definition));
+            .or_else(|| parent.map(|p| p.definition));
         let def = match def {
             Some(i) => i,
             None => {
@@ -211,36 +293,347 @@ impl<'a> Reader<'a, '_, '_> {
                 i
             },
         };
-        let continued = n
-            .attribute((TEXTNS, "continue-list"))
-            .and_then(|v| self.list_ids.get(v.trim_start_matches('#')).copied())
-            .or_else(|| {
-                (n.attribute((TEXTNS, "continue-numbering")) == Some("true"))
-                    .then(|| self.last_list.get(&def).copied())
-                    .flatten()
-            })
-            .or_else(|| {
-                parent_instance.filter(|i| self.doc.numbering.instances[*i].definition == def)
-            });
-        let instance = if let Some(instance) = continued {
-            instance
+        let id = if numbered {
+            n.attribute((TEXTNS, "list-id"))
         } else {
-            self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
-            let i = self.doc.numbering.instances.len();
-            self.doc.numbering.instances.push(ListInstance {
-                definition: def,
-                start_overrides: Vec::new(),
-            });
-            i
+            n.attribute((XMLNS, "id"))
         };
-        self.budget.insert(&mut self.last_list, def, instance)?;
-        if let Some(id) = n.attribute((XMLNS, "id")) {
-            self.budget.insert(&mut self.list_ids, id, instance)?;
+        let reference = if numbered {
+            id
+        } else {
+            n.attribute((TEXTNS, "continue-list"))
+        };
+        let resume = n.attribute((TEXTNS, "continue-numbering"));
+        let (identity, sequence) = if let Some(parent) = parent {
+            let state = &mut self.sequences[parent.sequence];
+            if !structural_parent && !matches!(resume, Some("true" | "1")) && level <= 9 {
+                let at = usize::from(level);
+                state.restart |= state.counters.value(at + 1).is_some();
+                state.counters.reset(at + 1);
+                state.instances[at..].fill(None);
+            }
+            (parent.identity, parent.sequence)
+        } else {
+            let named = reference
+                .filter(|_| !matches!(resume, Some("false" | "0")))
+                .and_then(|name| {
+                    self.lists
+                        .history
+                        .ids
+                        .get(name.trim_start_matches('#'))
+                        .copied()
+                });
+            let continued = self.lists.history.continuation.resolve(
+                def,
+                reference.is_none() && matches!(resume, Some("true" | "1")),
+                named,
+            );
+            let note = matches!(self.story, Story::Footnote | Story::Endnote);
+            let identity = if let Some(i) = continued {
+                i
+            } else if note && id.is_none() {
+                // Reuse only unnamed note sequences. An open body list
+                // may still be emitting items on the other side of a note.
+                if let Some(&(i, _)) = self
+                    .lists
+                    .history
+                    .anonymous
+                    .iter()
+                    .find(|(_, users)| *users == 0)
+                {
+                    self.sequences[i] = Sequence::default();
+                    if let Some(&seq) = self.lists.history.note_sequences.get(&i) {
+                        self.sequences[seq] = Sequence::default();
+                    }
+                    i
+                } else {
+                    let i = self.new_sequence()?;
+                    self.budget.reserve(&mut self.lists.history.anonymous, 1)?;
+                    self.lists.history.anonymous.push((i, 0));
+                    i
+                }
+            } else {
+                self.new_sequence()?
+            };
+            self.lists.history.continuation.remember(def, identity);
+            // IDs and implicit eligibility follow document order. Each
+            // identity can own separate native sequences in body and notes.
+            let sequence = if !note {
+                identity
+            } else if let Some(&seq) = self.lists.history.note_sequences.get(&identity) {
+                seq
+            } else {
+                let seq = self.new_sequence()?;
+                self.budget
+                    .insert(&mut self.lists.history.note_sequences, identity, seq)?;
+                seq
+            };
+            (identity, sequence)
+        };
+        if let Some(id) = id {
+            self.lists.history.anonymous.retain(|&(i, _)| i != identity);
+            self.budget
+                .insert(&mut self.lists.history.ids, id, identity)?;
+        } else if let Some((_, users)) = self
+            .lists
+            .history
+            .anonymous
+            .iter_mut()
+            .find(|(i, _)| *i == identity)
+        {
+            *users += 1;
         }
-        Ok(NumberingRef {
-            instance: Some(instance),
-            level: level.min(8),
+        Ok(ListPosition {
+            definition: def,
+            sequence,
+            identity,
+            level,
         })
+    }
+
+    pub(super) fn finish_list(&mut self, position: ListPosition) {
+        if let Some((_, users)) = self
+            .lists
+            .history
+            .anonymous
+            .iter_mut()
+            .find(|(i, _)| *i == position.identity)
+        {
+            *users -= 1;
+        }
+    }
+
+    pub(super) fn item_style(&self, mut pos: ListPosition, item: Element<'a>) -> ListPosition {
+        if let Some(name) = item.attribute((TEXTNS, "style-override"))
+            && let Some(def) = self.list_defs.get(name)
+        {
+            pos.definition = *def;
+        }
+        pos
+    }
+
+    fn new_sequence(&mut self) -> Result<usize> {
+        self.budget.reserve(&mut self.sequences, 1)?;
+        self.sequences.push(Sequence::default());
+        Ok(self.sequences.len() - 1)
+    }
+
+    pub(super) fn heading_numbering(&mut self, n: Element<'a>, level: u8) -> Result<Marker> {
+        let Some(outline) = self.outline else {
+            return Ok(Marker::None);
+        };
+        if matches!(n.attribute((TEXTNS, "is-list-header")), Some("true" | "1"))
+            || n.attribute((TEXTNS, "style-name"))
+                .and_then(|name| self.styles.node(n, "paragraph", name))
+                .is_some_and(|style| style.raw.attribute((STYLENS, "list-style-name")) == Some(""))
+        {
+            return Ok(Marker::None);
+        }
+        let mut pos = if let Some(pos) = self.lists.outline {
+            pos
+        } else {
+            if !outline.children().any(|c| {
+                c.has_tag_name((TEXTNS, "outline-level-style"))
+                    && (c.raw.attribute((STYLENS, "num-format")) != Some("")
+                        || ["num-prefix", "num-suffix"].iter().any(|key| {
+                            c.raw
+                                .attribute((STYLENS, *key))
+                                .is_some_and(|s| !s.is_empty())
+                        }))
+            }) {
+                self.outline = None;
+                return Ok(Marker::None);
+            }
+            let definition = self.doc.numbering.definitions.len();
+            self.list_definition(
+                outline.attribute((STYLENS, "name")).unwrap_or("Outline"),
+                outline,
+            )?;
+            let sequence = self.new_sequence()?;
+            let pos = ListPosition {
+                definition,
+                sequence,
+                identity: sequence,
+                level,
+            };
+            self.lists.outline = Some(pos);
+            pos
+        };
+        pos.level = level;
+        let restart = matches!(
+            n.attribute((TEXTNS, "restart-numbering")),
+            Some("true" | "1")
+        );
+        let start = restart.then(|| {
+            n.attribute((TEXTNS, "start-value"))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        });
+        self.advance_list(pos, start)
+    }
+
+    pub(super) fn advance_list(&mut self, pos: ListPosition, start: Option<u32>) -> Result<Marker> {
+        let ListPosition {
+            definition,
+            sequence,
+            level,
+            ..
+        } = pos;
+        let at = usize::from(level);
+        let state = &mut self.sequences[sequence];
+        let def = &self.doc.numbering.definitions[definition];
+        let outline = self.lists.outline.is_some_and(|o| o.sequence == sequence);
+        let name = if outline {
+            None
+        } else {
+            Some(def.name.as_deref().unwrap_or(""))
+        };
+        let marker =
+            self.list_styles
+                .advance(&mut state.counters, name, at + 1, start, self.paragraph);
+        let Some(label) = marker else {
+            state.restart = true;
+            return Ok(Marker::None);
+        };
+        let levels = &def.levels;
+        let value = state.counters.value(at + 1).unwrap_or(1);
+        // Word's alphabetic numbering repeats the letter after Z. It has
+        // nine levels, no consecutive counter across levels, and no list
+        // properties inside the flattened text-box string.
+        let literal = self.story == Story::TextBox
+            || at >= 9
+            // A bullet never displays the shared counter. Keep its
+            // native glyph, font, and list membership.
+            || (!label.bullet && (self.consecutive.contains_key(&definition) || value == 0))
+            || levels.get(at).is_none_or(|current| {
+                current.format == NumberFormat(255)
+                    || (label.bullet && current.format != NumberFormat(23))
+                    || current.text.iter().any(|part| {
+                        let LevelText::Level(i) = part else {
+                            return false;
+                        };
+                        let i = usize::from(*i);
+                        let Some(l) = levels.get(i) else { return true };
+                        let n = state.counters.value(i + 1).unwrap_or(l.start);
+                        matches!(l.format.0, 23 | 255)
+                            || n == 0
+                            || (matches!(l.format.0, 3 | 4) && n > 26)
+                            || (matches!(l.format.0, 1 | 2) && n > 3999)
+                    })
+            });
+        if literal {
+            state.restart = true;
+            // A native first marker is replaced by the note citation.
+            // A literal marker would otherwise appear beside it.
+            if matches!(self.story, Story::Footnote | Story::Endnote) && self.paragraph == 0 {
+                return Ok(Marker::None);
+            }
+            self.rec.degraded(
+                Category::Numbering,
+                self.location(),
+                Reason::FlattenedToText,
+            )?;
+            return Ok(Marker::Text(if label.bullet {
+                label.plain_marker().into()
+            } else {
+                label.text
+            }));
+        }
+        let restart = std::mem::take(&mut state.restart);
+        let current = state.instances[..=at]
+            .iter()
+            .rev()
+            .flatten()
+            .next()
+            .copied();
+        let instances = &mut self.doc.numbering.instances;
+        // A note can interrupt a numbered body paragraph without displacing
+        // its native instance. Only another list in the same story can do so.
+        let note = self.target == FileFormat::Docx
+            && matches!(self.story, Story::Footnote | Story::Endnote);
+        let last_instances = &mut self.last_instance[usize::from(note)];
+        let last = last_instances.get(&definition).copied();
+        // Writer can join two w:num records with one abstractNum. Never
+        // resume a displaced instance without seeding its current counters.
+        let instance = if let Some(id) = current
+            && Some(id) == last
+            // Word starts an instance over at a note boundary. A continued
+            // sequence needs a fresh instance seeded at its resolved values.
+            && id >= self.lists.first_instance
+            && !restart
+            && start.is_none()
+        {
+            id
+        } else {
+            let mut start_overrides = Vec::new();
+            for (i, l) in levels.iter().take(at + 1).enumerate() {
+                let v = state.counters.value(i + 1).unwrap_or(l.start);
+                if v != l.start
+                    || (!note && i == at && (start.is_some() || restart || last.is_some()))
+                {
+                    self.budget.reserve(&mut start_overrides, 1)?;
+                    start_overrides.push((i as u8, v));
+                }
+            }
+            if note && !start_overrides.is_empty() {
+                self.budget.reserve(&mut self.note_restarts, 1)?;
+                self.note_restarts.push(instances.len());
+            }
+            self.budget.reserve(instances, 1)?;
+            instances.push(ListInstance {
+                definition,
+                start_overrides,
+            });
+            let id = instances.len() - 1;
+            self.budget.insert(last_instances, definition, id)?;
+            id
+        };
+        state.instances[at] = Some(instance);
+        state.instances[at + 1..].fill(None);
+        Ok(Marker::Native(NumberingRef {
+            instance: Some(instance),
+            level,
+        }))
+    }
+
+    // Writer ignores w:startOverride in notes. Instances can share an
+    // abstractNum when the source style and all effective starts match.
+    // Append definitions after lowering so body IDs remain unchanged.
+    pub(super) fn materialize_note_starts(&mut self) -> Result<()> {
+        let numbering = &mut self.doc.numbering;
+        let mut materialized = HashMap::new();
+        for &id in &self.note_restarts {
+            let instance = &mut numbering.instances[id];
+            let source = &numbering.definitions[instance.definition];
+            // The overrides contain only non-default starts, in level order.
+            let key = (
+                instance.definition,
+                std::mem::take(&mut instance.start_overrides),
+            );
+            if let Some(&definition) = materialized.get(&key) {
+                instance.definition = definition;
+                continue;
+            }
+            self.budget.charge(
+                source.name.as_ref().map_or(0, String::len)
+                    + source
+                        .levels
+                        .iter()
+                        .map(retained::level_bytes)
+                        .sum::<usize>(),
+            )?;
+            let mut definition = source.clone();
+            for &(level, start) in &key.1 {
+                definition.levels[usize::from(level)].start = start;
+            }
+            self.budget.reserve(&mut numbering.definitions, 1)?;
+            instance.definition = numbering.definitions.len();
+            self.budget
+                .insert(&mut materialized, key, instance.definition)?;
+            definition.id = instance.definition as u32 + 1;
+            numbering.definitions.push(definition);
+        }
+        Ok(())
     }
 
     pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) -> Result<()> {
@@ -609,6 +1002,22 @@ impl<'a> Reader<'a, '_, '_> {
                                 if cell.blocks.is_empty() {
                                     self.budget.reserve(&mut cell.blocks, 1)?;
                                     cell.blocks.push(Block::Paragraph(Paragraph::default()));
+                                }
+                                if let [Block::Paragraph(p)] = cell.blocks.as_mut_slice()
+                                    && p.inlines.is_empty()
+                                    && let Some(style) = c.raw.attribute((TABLENS, "style-name"))
+                                    && let Some(kind) = c.raw.attribute((OFFICENS, "value-type"))
+                                    && let Some(raw) = c.raw.attribute((
+                                        OFFICENS,
+                                        if kind == "date" {
+                                            "date-value"
+                                        } else {
+                                            "value"
+                                        },
+                                    ))
+                                    && let Some(value) = self.value_styles.cell(style, kind, raw)
+                                {
+                                    self.budget.text(&mut p.inlines, &value, &p.mark)?;
                                 }
                                 row.cells.push(cell);
                             } else {

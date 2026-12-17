@@ -37,7 +37,7 @@ dependencies = ["typing_extensions>=4.7"]
 
 [project.optional-dependencies]
 # What CI uses to type-check the package and the test-suite.
-typecheck = ["mypy>=1.19", "pyright>=1.1.400"]
+typecheck = ["mypy>=2.5", "pyright>=1.1.400"]
 
 [project.urls]
 Homepage = "https://github.com/DevExzh/litchi"
@@ -58,6 +58,9 @@ warn_unreachable = true
 mypy_path = "python:tests"
 files = ["python/litchi_py", "tests", "scripts"]
 explicit_package_bases = true
+# The generated add() overload sets are too large for mypy's exhaustive
+# overlap check; mypy skips part of it and, from 2.5, reports that as an error.
+disable_error_code = ["performance-limit"]
 
 # The public package admits no Any at all: not written, not inferred.
 [[tool.mypy.overrides]]

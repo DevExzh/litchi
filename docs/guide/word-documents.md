@@ -101,6 +101,59 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## Paragraph layout in binary Word documents
+
+On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,
+`rightIndent`, `firstLineIndent`, `spaceBefore`, `spaceAfter`, `keepNext`,
+`keepLines` and `pageBreakBefore` at `/body/p[N]`. Use explicit point
+lengths such as `12pt`. Lengths must be exact multiples of one twip
+(0.05 points), up to 1,584 points in magnitude. Spacing must be
+nonnegative. A negative `firstLineIndent` makes a hanging indent.
+
+These settings also work in batches and transactions. A layout edit
+requires the paragraph and its terminating mark to occupy one text piece
+with its own paragraph formatting run. Replacing text can split a paragraph
+across pieces. To change text and layout together, supply both in one
+`set` call. The whole assignment fails for tracked text or formatting,
+a conflicting style selector, or competing layout controls such as
+automatic spacing on the side being changed.
+
+You can apply a paragraph style and override its character formatting in
+one assignment. For example, setting `bold` to `false` alongside `style`
+keeps the paragraph nonbold even when the new style supplies bold.
+Setting `underline` to `single` replaces an inherited double underline.
+
+Batch dumps group paragraphs with the same layout, including nonadjacent
+paragraphs. They can also group repeated character formatting on single-run
+paragraphs. Atomic replay shares an edit across consecutive paragraph
+appends or layout assignments, even when each indent is different.
+When separate layout and character groups would retain too many copies
+of a document, the dump places each run override immediately after the
+paragraph it formats and batches the layout assignments together.
+
+Replay a complete version 2 dump, including its leading `meta` command,
+into a newly created blank DOC. Replay registers missing font names in
+the document's font table. For custom font attributes or a nonstandard
+default text font, the first item includes `docFonts`, a base64-encoded
+Word font table. Keep this field even when no run names a font. Text
+can inherit a symbol font from the document. Even with an explicit ASCII
+font, a run can inherit its East Asian, other or complex-script font.
+Replay validates the records before applying them and does not embed
+font files.
+
+Keep the dump's `font` values intact. A single name retains the original
+version 2 behavior. For partial assignments a DOC dump can use five
+strings in this order — legacy default, ASCII, East Asian, other and
+complex-script. An empty string leaves the corresponding modifier unset.
+For example, `["", "Courier New", "", "", ""]` changes only the ASCII
+font. This list form is specific to replay on the blank DOC template.
+
+The dump carries resolved character and paragraph settings where writable.
+Check its warnings for omitted style definitions, read-only formatting or
+separate script-specific defaults. Conflicting records for the same font
+name prevent a dump. Ordinary `set` commands on existing documents still
+require a font already in the table.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.

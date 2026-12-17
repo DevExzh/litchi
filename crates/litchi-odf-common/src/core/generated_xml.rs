@@ -635,6 +635,7 @@ fn parse_envelope_shape(bytes: &[u8], boundary: usize) -> Result<usize> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|error| invalid_generated_xml(format!("envelope is not UTF-8: {error}")))?;
+    let offsets = crate::core::private::XmlOffsets::new(text);
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -642,18 +643,22 @@ fn parse_envelope_shape(bytes: &[u8], boundary: usize) -> Result<usize> {
     let mut insertion_depth = 0usize;
     let mut seen = false;
     loop {
-        let start_offset = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let start_offset = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| invalid_generated_xml(format!("invalid envelope: {error}")))?;
-        let end_offset = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let end_offset = offsets.position(reader.buffer_position())?;
         if start_offset < boundary && end_offset > boundary {
             return Err(invalid_generated_xml(
                 "envelope boundary splits an XML event",
             ));
         }
         match event {
-            Event::Decl(_) if start_offset == 0 && !seen && bytes.starts_with(b"<?xml") => {
+            Event::Decl(_)
+                if start_offset == offsets.start()
+                    && !seen
+                    && bytes[offsets.start()..].starts_with(b"<?xml") =>
+            {
                 seen = true;
             },
             Event::Start(start) => {
@@ -729,6 +734,7 @@ fn parse_prelude_envelope_shape(bytes: &[u8], boundary: usize) -> Result<usize> 
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|error| invalid_generated_xml(format!("envelope is not UTF-8: {error}")))?;
+    let offsets = crate::core::private::XmlOffsets::new(text);
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -739,11 +745,11 @@ fn parse_prelude_envelope_shape(bytes: &[u8], boundary: usize) -> Result<usize> 
     let mut trailing_starts = 0usize;
 
     loop {
-        let start_offset = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let start_offset = offsets.position(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| invalid_generated_xml(format!("invalid envelope: {error}")))?;
-        let end_offset = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let end_offset = offsets.position(reader.buffer_position())?;
         if start_offset < boundary && end_offset > boundary {
             return Err(invalid_generated_xml(
                 "envelope boundary splits an XML event",
@@ -757,9 +763,9 @@ fn parse_prelude_envelope_shape(bytes: &[u8], boundary: usize) -> Result<usize> 
         match event {
             Event::Decl(_)
                 if in_prefix
-                    && start_offset == 0
+                    && start_offset == offsets.start()
                     && !saw_document_event
-                    && bytes.starts_with(b"<?xml") =>
+                    && bytes[offsets.start()..].starts_with(b"<?xml") =>
             {
                 saw_document_event = true;
             },

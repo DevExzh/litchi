@@ -623,3 +623,43 @@ fn redo_from_an_independent_undo_can_recreate_the_original_item() {
         original.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn appended_plain_lookup_is_branch_local_and_matches_cold_replay() {
+    let source = book();
+    let uri = source.inner.shared_strings_uri.as_ref().unwrap();
+    let large = replace_xml(&source, uri, "Last", &"L".repeat(20000));
+    let left = set(&large, "Other", "A1", "left & _x0041_").into_package();
+    let right = set(&large, "Other", "A1", "right").into_package();
+    for (branch, own, sibling) in [
+        (&left, "left & _x0041_", "right"),
+        (&right, "right", "left & _x0041_"),
+    ] {
+        let values = branch.inner.shared_strings.get().expect("verified append");
+        let index = branch
+            .inner
+            .plain_shared_strings
+            .get()
+            .expect("plain lookup");
+        assert_eq!(index.get(&values[4]), Some(&4));
+        assert_eq!(values[4].as_str(), own);
+        let cold = Package::from_opc(branch.inner.package.clone()).unwrap();
+        assert_eq!(
+            cold.inner.shared_strings().unwrap().unwrap(),
+            values.as_slice()
+        );
+        for text in [own, sibling, "Sales"] {
+            let warm = set(branch, "Other", "B1", text);
+            let fresh = set(&cold, "Other", "B1", text);
+            assert_eq!(
+                warm.package().to_bytes().unwrap(),
+                fresh.package().to_bytes().unwrap()
+            );
+            let undone = warm.package().apply(&warm.patch().inverse()).unwrap();
+            assert_eq!(
+                undone.package().to_bytes().unwrap(),
+                branch.to_bytes().unwrap()
+            );
+        }
+    }
+}

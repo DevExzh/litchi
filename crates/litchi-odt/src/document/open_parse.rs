@@ -170,57 +170,61 @@ impl OpenParse {
         let mut body_depth = 0_usize;
         let mut units = 0_u64;
         loop {
-            // Borrowing read: events borrow `content_xml` directly, avoiding
-            // the per-event buffer copy of the `_into` API.  ResolvedReader
-            // applies the retained byte, token, depth, event and namespace
-            // policy before returning each event.
-            let event = reader.read_event().map_err(map_odt_reader_error)?;
-            let office = match &event {
-                Event::Start(element) | Event::Empty(element)
-                    if validate.needs_office_namespace() =>
-                {
-                    matches!(reader.resolver().resolve_element(element.name()).0,
-                        ResolveResult::Bound(Namespace(uri)) if uri == OFFICE_NAMESPACE)
-                },
-                _ => false,
-            };
-            match &event {
-                Event::Start(element) => {
-                    depth += 1;
-                    // Only the root/body/text chain needs a name; deeper
-                    // elements cost one comparison.
-                    if depth == 4 {
-                        if body_depth == 3 {
-                            units += 1;
-                        }
-                    } else if depth == 2 && office && element.local_name().as_ref() == b"body" {
-                        body_depth = 2;
-                    } else if depth == 3
-                        && office
-                        && body_depth == 2
-                        && element.local_name().as_ref() == b"text"
+            let is_eof = reader
+                .visit_event(|resolver, event| -> Result<bool> {
+                    let office = match event {
+                        Event::Start(element) | Event::Empty(element)
+                            if validate.needs_office_namespace() =>
+                        {
+                            matches!(
+                                resolver.resolve_element(element.name()).0,
+                                ResolveResult::Bound(Namespace(uri)) if uri == OFFICE_NAMESPACE
+                            )
+                        },
+                        _ => false,
+                    };
+                    match event {
+                        Event::Start(element) => {
+                            depth += 1;
+                            // Only the root/body/text chain needs a name; deeper
+                            // elements cost one comparison.
+                            if depth == 4 {
+                                if body_depth == 3 {
+                                    units += 1;
+                                }
+                            } else if depth == 2
+                                && office
+                                && element.local_name().as_ref() == b"body"
+                            {
+                                body_depth = 2;
+                            } else if depth == 3
+                                && office
+                                && body_depth == 2
+                                && element.local_name().as_ref() == b"text"
+                            {
+                                body_depth = 3;
+                            }
+                        },
+                        Event::Empty(_) if depth == 3 && body_depth == 3 => units += 1,
+                        Event::End(_) => {
+                            if depth == body_depth {
+                                body_depth -= 1;
+                            }
+                            depth = depth.saturating_sub(1);
+                        },
+                        _ => {},
+                    }
+                    // Validation errors early-returned historically, discarding any
+                    // style state; abort the scan at the same event.
+                    validate.on_event(office, event)?;
+                    if style_error.is_none()
+                        && let Err(error) = styles.on_event(event)
                     {
-                        body_depth = 3;
+                        style_error = Some(error);
                     }
-                },
-                Event::Empty(_) if depth == 3 && body_depth == 3 => units += 1,
-                Event::End(_) => {
-                    if depth == body_depth {
-                        body_depth -= 1;
-                    }
-                    depth = depth.saturating_sub(1);
-                },
-                _ => {},
-            }
-            let is_eof = matches!(event, Event::Eof);
-            // Validation errors early-returned historically, discarding any
-            // style state; abort the scan at the same event.
-            validate.on_event(office, &event)?;
-            if style_error.is_none()
-                && let Err(error) = styles.on_event(&event)
-            {
-                style_error = Some(error);
-            }
+                    Ok(matches!(event, Event::Eof))
+                })
+                .map_err(map_odt_reader_error)??;
             if is_eof {
                 break;
             }

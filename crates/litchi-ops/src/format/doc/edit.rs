@@ -4,9 +4,9 @@
 //! Targets resolve against the caller's immutable handle. One call stages
 //! every selected operation into one native edit and publishes one commit:
 //!
-//! - `set` on `/body/p[N]`: `text`, and run formatting (`bold`, `italic`,
+//! - `set` on `/body/p[N]`: text, paragraph layout, styles, and run formatting (`bold`, `italic`,
 //!   `underline`, `size`, `color`, `font`) over the whole paragraph;
-//! - `set` on `/body/p[N]/r[M]`: the same keys on one run;
+//! - `set` on `/body/p[N]/r[M]`: text, character style and run formatting;
 //! - `add` of a paragraph under `/body`, `remove` of paragraphs or runs,
 //!   `move_to` and `swap` of paragraphs.
 //!
@@ -17,7 +17,8 @@
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
+use litchi_doc::body_text::{CharacterProperty, CharacterValue, ParagraphValue, TextTarget};
+use litchi_doc::parts::chp::UnderlineStyle;
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -34,26 +35,46 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 enum Format {
     Bold(bool),
     Italic(bool),
-    Underline(bool),
+    Underline(UnderlineStyle),
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
+    FontSlots(Box<[String; 5]>),
     /// A character style, by stylesheet index.
     Style(u16),
 }
 
 impl Format {
+    fn font_names(&self) -> impl Iterator<Item = &str> {
+        let names: &[String] = match self {
+            Self::Font(name) => std::slice::from_ref(name),
+            Self::FontSlots(names) => names.as_slice(),
+            _ => &[],
+        };
+        names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+    }
+
     /// Whether `run` already reads as this value.
-    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
+    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>, replay: bool) -> bool {
         match self {
+            // Dumps distinguish explicit false from an absent toggle.
+            // Ordinary setters compare the effective boolean instead.
+            Self::Bold(value) if replay => run.bold() == Some(*value),
+            Self::Italic(value) if replay => run.italic() == Some(*value),
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Underline(value) => run.underline().is_some() == *value,
+            Self::Underline(value) => run.underline_style() == *value,
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
             },
             Self::Font(value) => font == Some(value.as_str()),
+            // A resolved name cannot prove that the same direct modifiers
+            // exist. The native edit compares the complete stored fragment.
+            Self::FontSlots(_) => false,
             Self::Style(istd) => {
                 run.properties()
                     .style_index
@@ -63,7 +84,35 @@ impl Format {
         }
     }
 
-    fn stage(&self, edit: &mut litchi_doc::Edit<'static>, target: TextTarget) -> Result<()> {
+    /// An effective font alone cannot prove that the replay preserved the
+    /// stored modifiers. Check every slot, including those left inherited.
+    fn matches_saved(&self, doc: &litchi_doc::Document, run: &litchi_doc::Run) -> Result<bool> {
+        if let Self::FontSlots(expected) = self {
+            let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
+                return Ok(false);
+            };
+            return Ok(font_slot_names(doc, slots)? == **expected);
+        }
+        let font = match (self, run.font_index()) {
+            (Self::Font(_), Some(index)) => doc.font_name(index)?,
+            _ => None,
+        };
+        Ok(self.holds(run, font, false))
+    }
+
+    fn stage(
+        &self,
+        edit: &mut litchi_doc::Edit<'static>,
+        target: TextTarget,
+        replay: bool,
+    ) -> Result<()> {
+        let mut set_value = |value| {
+            if replay {
+                edit.stage_character_value(target, value)
+            } else {
+                edit.set_character_value(target, value)
+            }
+        };
         match self {
             Self::Bold(value) => {
                 edit.set_character_property(target, CharacterProperty::Bold, *value)
@@ -71,13 +120,23 @@ impl Format {
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
             },
-            Self::Underline(value) => {
-                edit.set_character_property(target, CharacterProperty::Underline, *value)
-            },
-            Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
-            Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
-            Self::Font(value) => edit.set_character_value(target, CharacterValue::Font(value)),
-            Self::Style(istd) => edit.set_character_value(target, CharacterValue::Style(*istd)),
+            Self::Underline(value) => edit.set_character_property(
+                target,
+                CharacterProperty::Underline,
+                *value == UnderlineStyle::Single,
+            ),
+            Self::Size(value) => set_value(CharacterValue::Size(*value)),
+            Self::Color(value) => set_value(CharacterValue::Color(*value)),
+            // Older v2 batches use the builder's three modifiers. A slot
+            // list specifies the complete direct assignment instead.
+            Self::FontSlots(names) => set_value(CharacterValue::FontSlots(
+                names
+                    .each_ref()
+                    .map(|name| (!name.is_empty()).then_some(name.as_str())),
+            )),
+            Self::Font(value) if replay => set_value(CharacterValue::DefaultFont(value)),
+            Self::Font(value) => set_value(CharacterValue::Font(value)),
+            Self::Style(istd) => set_value(CharacterValue::Style(*istd)),
         }
         .map_err(Error::from)
     }
@@ -88,14 +147,15 @@ impl Format {
 struct Assignment {
     text: Option<String>,
     formats: Vec<Format>,
+    layout: Vec<ParagraphValue>,
     /// `style`, `styleId` or `styleName`: a paragraph style, by id or name.
-    style: Option<String>,
+    styles: Vec<String>,
     /// `rStyle`: a character style, by id or name.
     run_style: Option<String>,
 }
 
 impl Assignment {
-    fn parse(props: &Props<'_>) -> Result<Self> {
+    fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
         let mut assignment = Self::default();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -122,14 +182,31 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
+            } else if let Some(layout) = paragraph_value(name, value)? {
+                assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
                 .iter()
                 .any(|key| name.eq_ignore_ascii_case(key))
             {
-                assignment.style = Some(style_value(value, "style")?);
+                assignment.styles.push(style_value(value, "style")?);
             } else if name.eq_ignore_ascii_case("rStyle") {
                 assignment.run_style = Some(style_value(value, "rStyle")?);
             } else if name.eq_ignore_ascii_case("font") {
+                if replay && let PropValue::List(names) = value {
+                    let names: &[String; 5] = names.as_ref().try_into().map_err(|_length| {
+                        invalid("DOC replay requires five font slots", "font")
+                    })?;
+                    if names.iter().all(String::is_empty) {
+                        return Err(invalid(
+                            "DOC replay needs at least one assigned font slot",
+                            "font",
+                        ));
+                    }
+                    assignment
+                        .formats
+                        .push(Format::FontSlots(Box::new(names.clone())));
+                    continue;
+                }
                 let font = value
                     .as_text()
                     .filter(|font| !font.is_empty())
@@ -149,8 +226,9 @@ impl Assignment {
 
     const fn len(&self) -> usize {
         self.formats.len()
+            + self.layout.len()
             + if self.text.is_some() { 1 } else { 0 }
-            + if self.style.is_some() { 1 } else { 0 }
+            + if self.styles.is_empty() { 0 } else { 1 }
             + if self.run_style.is_some() { 1 } else { 0 }
     }
 
@@ -161,11 +239,209 @@ impl Assignment {
             let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)?;
             self.formats.push(Format::Style(istd));
         }
-        self.style
-            .as_deref()
-            .map(|name| resolve_style(doc, name, litchi_doc::parts::styles::StyleKind::Paragraph))
-            .transpose()
+        let Some((last, others)) = self.styles.split_last() else {
+            return Ok(None);
+        };
+        let kind = litchi_doc::parts::styles::StyleKind::Paragraph;
+        let selected = resolve_style(doc, last, kind)?;
+        if !self.layout.is_empty() {
+            for name in others {
+                if resolve_style(doc, name, kind)? != selected {
+                    return Err(invalid(
+                        "DOC layout requires one unambiguous paragraph style",
+                        "style",
+                    ));
+                }
+            }
+        }
+        Ok(Some(selected))
     }
+
+    fn stage_paragraph(
+        &self,
+        edit: &mut litchi_doc::Edit<'static>,
+        position: Position,
+        style: Option<u16>,
+    ) -> Result<()> {
+        match (style, self.layout.as_slice()) {
+            (Some(istd), []) => edit.set_paragraph_style(position, istd)?,
+            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values)?,
+            (None, []) => {},
+            (None, values) => edit.set_paragraph_values(position, values)?,
+        }
+        Ok(())
+    }
+
+    /// A mixed style assignment is accepted only if the serialized candidate
+    /// resolves to the requested style, layout, text and character formatting.
+    fn verify_styled(&self, doc: &Doc, position: Position, style: u16) -> Result<()> {
+        let refused = || {
+            Error::new(
+                Code::UnsupportedCapability,
+                "DOC could not preserve every requested style and formatting property",
+            )
+            .with_format(FileFormat::Doc)
+        };
+        let node = Node::paragraph(doc, position);
+        let paragraph = node.native_paragraph()?.ok_or_else(refused)?;
+        let properties = paragraph.properties();
+        if properties.style_index.unwrap_or(0) != style
+            || self.layout.iter().any(|value| !value.matches(properties))
+        {
+            return Err(refused());
+        }
+        if !self.formats.is_empty() {
+            let runs = paragraph.runs()?;
+            if runs.is_empty() {
+                return Err(refused());
+            }
+            let reader = doc.reader()?;
+            for run in &runs {
+                for format in &self.formats {
+                    if !format.matches_saved(reader, run)? {
+                        return Err(refused());
+                    }
+                }
+            }
+        }
+        if let Some(text) = &self.text
+            && node.paragraph_text()?.as_deref()
+                != Some(litchi_doc::parts::text::display_text_breaks(text).as_ref())
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Option<ParagraphValue>> {
+    use litchi_doc::parts::pap::Justification;
+
+    let setting = if name.eq_ignore_ascii_case("align") {
+        let token =
+            super::marks_write::token(value, ValueType::Token(&super::spec::ALIGNMENT), "align")?;
+        let alignment = (0..=9)
+            .filter_map(|code| Justification::try_from(code).ok())
+            .find(|&j| super::spec::alignment_name(j) == token)
+            .ok_or_else(|| invalid("unknown DOC paragraph alignment", "align"))?;
+        ParagraphValue::Alignment(alignment)
+    } else if name.eq_ignore_ascii_case("keepNext") {
+        ParagraphValue::KeepNext(boolean(value, "keepNext")?)
+    } else if name.eq_ignore_ascii_case("keepLines") {
+        ParagraphValue::KeepLines(boolean(value, "keepLines")?)
+    } else if name.eq_ignore_ascii_case("pageBreakBefore") {
+        ParagraphValue::PageBreakBefore(boolean(value, "pageBreakBefore")?)
+    } else if name.eq_ignore_ascii_case("indent") {
+        ParagraphValue::LeftIndent(layout_twips(value, "indent", true)?)
+    } else if name.eq_ignore_ascii_case("rightIndent") {
+        ParagraphValue::RightIndent(layout_twips(value, "rightIndent", true)?)
+    } else if name.eq_ignore_ascii_case("firstLineIndent") {
+        ParagraphValue::FirstLineIndent(layout_twips(value, "firstLineIndent", true)?)
+    } else if name.eq_ignore_ascii_case("spaceBefore") {
+        ParagraphValue::SpaceBefore(layout_twips(value, "spaceBefore", false)?.unsigned_abs())
+    } else if name.eq_ignore_ascii_case("spaceAfter") {
+        ParagraphValue::SpaceAfter(layout_twips(value, "spaceAfter", false)?.unsigned_abs())
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(setting))
+}
+
+/// Check the authored decimal before the shared length parser rounds to
+/// EMUs or twips. Removing insignificant zeros bounds the coefficient of
+/// every representable DOC distance, even in scientific notation.
+fn layout_emu(text: &str, signed: bool) -> Option<i64> {
+    let text = text.trim();
+    let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit = &text[number.len()..];
+    let factor = match unit {
+        "" if signed => 1,
+        "" => 635,
+        _ if unit.len() <= 3 => crate::value::Length::parse(&format!("1{unit}")).ok()?.emu(),
+        _ => return None,
+    };
+    let (mantissa, exponent) = match number.trim().split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().ok()?),
+        None => (number.trim(), 0),
+    };
+    let unsigned = mantissa.trim_start_matches(['-', '+']);
+    let fraction = unsigned
+        .split_once('.')
+        .map_or(0, |(_, digits)| digits.len());
+    let significant = unsigned.trim_end_matches(['0', '.']);
+    if significant.is_empty() {
+        return Some(0);
+    }
+    let zeros = unsigned[significant.len()..]
+        .bytes()
+        .filter(|&b| b == b'0')
+        .count();
+    let shift = exponent
+        .checked_sub(i64::try_from(fraction).ok()?)?
+        .checked_add(i64::try_from(zeros).ok()?)?;
+    let coefficient = significant
+        .bytes()
+        .filter(|&b| b != b'.')
+        .try_fold(0i128, |n, b| {
+            n.checked_mul(10)?
+                .checked_add(i128::from(char::from(b).to_digit(10)?))
+        })?;
+    let emu = coefficient.checked_mul(i128::from(factor))?;
+    let scale = 10i128.checked_pow(u32::try_from(shift.unsigned_abs()).ok()?)?;
+    let magnitude = if shift >= 0 {
+        emu.checked_mul(scale)?
+    } else if emu % scale == 0 {
+        emu / scale
+    } else {
+        return None;
+    };
+    i64::try_from(if mantissa.starts_with('-') {
+        -magnitude
+    } else {
+        magnitude
+    })
+    .ok()
+}
+
+/// Test the unscaled JSON decimal before it is rounded to a binary float.
+pub(crate) fn integral_distance(text: &str) -> bool {
+    layout_emu(text, true).is_some()
+}
+
+fn layout_twips(value: &PropValue<'_>, key: &'static str, signed: bool) -> Result<i16> {
+    let spec = if signed {
+        super::spec::SIGNED_POINTS
+    } else {
+        super::spec::SPACING
+    };
+    let bad = || {
+        invalid(
+            "DOC paragraph lengths require whole twips within 22 inches",
+            key,
+        )
+    };
+    let original = match value {
+        PropValue::Text(text) => Some(layout_emu(text, signed).ok_or_else(bad)?),
+        PropValue::Length(length) => Some(length.emu()),
+        PropValue::Number(number) if number.fract() != 0.0 => return Err(bad()),
+        _ => None,
+    };
+    value
+        .with_coerced(ValueType::Length(spec), |parsed| {
+            let Some(Scalar::Length(length)) = parsed else {
+                return Err(invalid("DOC paragraph layout requires a length", key));
+            };
+            let emu = length.emu();
+            let minimum = if signed { -31_680 } else { 0 };
+            if original.is_some_and(|raw| raw != emu)
+                || emu % 635 != 0
+                || !(minimum..=31_680).contains(&(emu / 635))
+            {
+                return Err(bad());
+            }
+            i16::try_from(emu / 635).map_err(|_| bad())
+        })
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
 fn style_value(value: &PropValue<'_>, key: &'static str) -> Result<String> {
@@ -211,6 +487,134 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
         .with_format(FileFormat::Doc)
 }
 
+/// Resolve every stored index before deciding how to represent a font.
+/// Only an absent modifier can be represented by an empty slot.
+fn font_slot_names(doc: &litchi_doc::Document, slots: [Option<u16>; 5]) -> Result<[&str; 5]> {
+    let mut names = [""; 5];
+    for (name, slot) in names.iter_mut().zip(slots) {
+        if let Some(index) = slot {
+            *name = doc
+                .font_name(index)?
+                .filter(|face| !face.is_empty())
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::UnsupportedCapability,
+                        "DOC run font slot has no corresponding font record",
+                    )
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire("font")
+                })?;
+        }
+    }
+    Ok(names)
+}
+
+impl Node<'_> {
+    /// Replace the single display name by the actual font assignments if
+    /// they differ from the three modifiers implied by a legacy v2 name.
+    pub(crate) fn dump_run_fonts(
+        &self,
+        props: &mut Props<'static>,
+    ) -> Result<([Option<u16>; 5], bool)> {
+        let Some(run) = self.run() else {
+            return Ok(([None; 5], true));
+        };
+        let doc = self.doc.reader()?;
+        let chp = run.properties();
+        // A style can supply indexes for scripts whose direct records
+        // are absent. Keep the ordinary best-effort name and report loss
+        // instead of inventing direct assignments for those scripts.
+        let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
+            return Ok((
+                [
+                    None,
+                    chp.font_index,
+                    chp.font_index_fe,
+                    chp.font_index_other,
+                    chp.font_index_bidi,
+                ],
+                true,
+            ));
+        };
+        let names = font_slot_names(doc, slots)?;
+        let loss = chp.symbol.is_some();
+        let [legacy, ascii, east, other, complex] = slots;
+        if loss
+            || slots == [None; 5]
+            || (legacy == ascii && ascii == other && east.is_none() && complex.is_none())
+        {
+            return Ok((slots, loss));
+        }
+        *props = std::mem::take(props)
+            .into_iter()
+            .filter(|(key, _)| key != "font")
+            .collect();
+        props.push(
+            crate::Key::wire("font"),
+            names.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+        );
+        Ok((slots, loss))
+    }
+}
+
+/// A single direct assignment to the text of a newly appended paragraph.
+/// Other commands must see the published document before resolving paths.
+pub(super) struct AppendedRun {
+    pub(super) position: usize,
+    pub(super) item: usize,
+    formats: Vec<Format>,
+}
+
+impl AppendedRun {
+    pub(super) fn plan(
+        position: usize,
+        item: usize,
+        props: &Props<'_>,
+        replay: bool,
+    ) -> Option<Self> {
+        if props.is_empty()
+            || !props.iter().all(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "bold" | "italic" | "size" | "underline" | "color" | "font"
+                )
+            })
+        {
+            return None;
+        }
+        let formats = Assignment::parse(props, replay).ok()?.formats;
+        Some(Self {
+            position,
+            item,
+            formats,
+        })
+    }
+
+    pub(super) fn font_names(&self) -> impl Iterator<Item = &str> {
+        self.formats.iter().flat_map(Format::font_names)
+    }
+
+    pub(super) fn stage(
+        &self,
+        doc: &Doc,
+        edit: &mut litchi_doc::Edit<'static>,
+        replay: bool,
+    ) -> Result<usize> {
+        use crate::IntoTarget;
+        let path = format!("/body/p[{}]/r[1]", self.position + 1);
+        let targets = resolve_targets(doc, &path.as_str().into_target()?, 1, true)?;
+        let target = &targets[0];
+        let mut count = 0;
+        for format in &self.formats {
+            if !target.holds(format, replay) {
+                format.stage(edit, target.leaf(), replay)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
 /// A direct paragraph `bold` or `italic` assignment a coalesced body run
 /// stages: the leaf property, the requested value, and
 /// whether every run of the resolved paragraph already reads as it (the
@@ -219,6 +623,7 @@ pub(super) fn paragraph_toggle(
     node: &Node<'_>,
     key: &str,
     value: &PropValue<'_>,
+    replay: bool,
 ) -> Result<Option<(CharacterProperty, bool, bool)>> {
     let (property, format) = if key.eq_ignore_ascii_case("bold") {
         let enabled = boolean(value, "bold")?;
@@ -233,7 +638,7 @@ pub(super) fn paragraph_toggle(
     let Target::Paragraph { .. } = Target::of(node, false)? else {
         return Ok(None);
     };
-    let holds = Target::of(node, true)?.holds(&format);
+    let holds = Target::of(node, true)?.holds(&format, replay);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -241,18 +646,18 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| match value {
             Some(Scalar::Bool(value)) => Ok(value),
-            _ => Err(invalid("DOC character formatting requires a boolean", key)),
+            _ => Err(invalid("DOC formatting requires a boolean", key)),
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
-fn underline(value: &PropValue<'_>) -> Result<bool> {
+fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
     value
         .with_coerced(
             ValueType::Token(&super::spec::UNDERLINE),
             |value| match value {
-                Some(Scalar::Token("none")) => Ok(false),
-                Some(Scalar::Token("single")) => Ok(true),
+                Some(Scalar::Token("none")) => Ok(UnderlineStyle::None),
+                Some(Scalar::Token("single")) => Ok(UnderlineStyle::Single),
                 Some(Scalar::Token(_)) => Err(Error::new(
                     Code::UnsupportedCapability,
                     "DOC run writes accept the `none` and `single` underline styles",
@@ -402,15 +807,15 @@ impl Target {
     }
 
     /// Whether every run of the target already reads as `format`.
-    fn holds(&self, format: &Format) -> bool {
+    fn holds(&self, format: &Format, replay: bool) -> bool {
         match self {
             Self::Paragraph { runs, .. } => {
                 !runs.is_empty()
                     && runs
                         .iter()
-                        .all(|(run, font)| format.holds(run, font.as_deref()))
+                        .all(|(run, font)| format.holds(run, font.as_deref(), replay))
             },
-            Self::Run { run, font, .. } => format.holds(run, font.as_deref()),
+            Self::Run { run, font, .. } => format.holds(run, font.as_deref(), replay),
         }
     }
 }
@@ -578,12 +983,42 @@ impl Doc {
         })
     }
 
+    pub(crate) fn initialize_fonts(
+        &self,
+        data: &str,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        self.check_source_for_write()?;
+        limit(
+            LimitKind::StagedBytes,
+            data.len(),
+            limits.max_staged_bytes(),
+        )?;
+        if !self.is_replay_template()? {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "DOC font records require a blank DOC replay target",
+            )
+            .with_format(FileFormat::Doc));
+        }
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_error| invalid("DOC font records must be base64", "docFonts"))?;
+        let mut edit = self.native_edit(limits)?;
+        edit.initialize_font_table(&bytes)?;
+        let candidate = self.publish(edit, 1, limits)?;
+        self.check_source_for_write()?;
+        Ok(candidate)
+    }
+
     /// Apply `props` to the selected paragraphs or runs in one native edit.
     pub(crate) fn set_with_limits<'p, 'v>(
         &self,
         target: TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        replay: bool,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
         let result = (|| -> Result<WriteCommit> {
@@ -597,7 +1032,16 @@ impl Doc {
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
-            let mut assignment = Assignment::parse(&props)?;
+            if replay {
+                let bytes = props.iter().fold(0usize, |sum, (_, value)| match value {
+                    PropValue::List(values) => values
+                        .iter()
+                        .fold(sum, |n, value| n.saturating_add(value.len())),
+                    _ => sum,
+                });
+                limit(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+            }
+            let mut assignment = Assignment::parse(&props, replay)?;
             if assignment.len() == 0 {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -606,12 +1050,33 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
             let paragraph_style = assignment.resolve_styles(self)?;
-            let targets = resolve_targets(
+            let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
+            let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
-                !assignment.formats.is_empty(),
+                !assignment.formats.is_empty() && mixed_style.is_none(),
             )?;
+            // Keep the original view positions even when the editor omits
+            // section marks from its paragraph numbering.
+            let mut view_positions = Vec::new();
+            if !assignment.layout.is_empty() || mixed_style.is_some() {
+                // CR-terminated edit slots exclude section marks. Resolve once,
+                // including for styles and text in the same assignment.
+                for target in &mut targets {
+                    let Target::Paragraph { position, .. } = target else {
+                        return Err(Error::new(
+                            Code::UnsupportedCapability,
+                            "DOC paragraph layout requires an ordinary main-story paragraph",
+                        )
+                        .with_format(FileFormat::Doc));
+                    };
+                    if mixed_style.is_some() {
+                        view_positions.push(*position);
+                    }
+                    *position = self.edit_position(*position)?;
+                }
+            }
             if paragraph_style.is_some()
                 && targets
                     .iter()
@@ -636,25 +1101,65 @@ impl Doc {
                     limits.max_staged_bytes(),
                 )?;
             }
+            if let Some(style) = mixed_style {
+                // Evaluate inherited character values after the style cascade.
+                // This private candidate is dropped before staging the single
+                // reversible edit on the caller's original source.
+                let mut preview = self.native_edit(limits)?;
+                for target in &targets {
+                    if let Target::Paragraph { position, .. } = target {
+                        assignment.stage_paragraph(&mut preview, *position, Some(style))?;
+                        for format in &assignment.formats {
+                            if matches!(format, Format::Style(_)) {
+                                format.stage(&mut preview, target.leaf(), replay)?;
+                            }
+                        }
+                    }
+                }
+                let proposed = self.publish(preview, targets.len(), limits)?;
+                for (target, &view) in targets.iter_mut().zip(&view_positions) {
+                    if let Target::Paragraph { runs, .. } = target
+                        && let Target::Paragraph {
+                            runs: effective, ..
+                        } = Target::of(&Node::paragraph(&proposed.after, view), true)?
+                    {
+                        *runs = effective;
+                    }
+                }
+            }
             let mut edit = self.native_edit(limits)?;
             let mut operations = 0usize;
+            if replay {
+                let names = assignment
+                    .formats
+                    .iter()
+                    .flat_map(Format::font_names)
+                    .collect::<Vec<_>>();
+                operations += usize::from(edit.register_fonts(&names)?);
+            }
             for target in &targets {
                 for format in &assignment.formats {
-                    if target.holds(format) {
+                    if target.holds(format, replay)
+                        && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
+                    {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf())?;
+                    format.stage(&mut edit, target.leaf(), replay)?;
                     operations += 1;
                 }
-                if let (Some(istd), Target::Paragraph { position, .. }) = (paragraph_style, target)
-                {
-                    edit.set_paragraph_style(*position, istd)?;
-                    operations += 1;
+                if let Target::Paragraph { position, .. } = target {
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style)?;
+                    operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
                     match target {
                         Target::Paragraph { position, .. } => {
-                            edit.replace_displayed_paragraph(self.edit_position(*position)?, text)?;
+                            let slot = if assignment.layout.is_empty() && mixed_style.is_none() {
+                                self.edit_position(*position)?
+                            } else {
+                                *position
+                            };
+                            edit.replace_displayed_paragraph(slot, text)?;
                             operations += 1;
                         },
                         Target::Run { run, .. } => {
@@ -666,7 +1171,13 @@ impl Doc {
                     }
                 }
             }
-            self.publish(edit, operations, limits)
+            let candidate = self.publish(edit, operations, limits)?;
+            if let Some(style) = mixed_style {
+                for position in view_positions {
+                    assignment.verify_styled(&candidate.after, position, style)?;
+                }
+            }
+            Ok(candidate)
         })();
         self.check_source_for_write()?;
         result
@@ -835,7 +1346,7 @@ impl Doc {
     }
 }
 
-fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
+pub(super) fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
     let mut text = "";
     for (key, value) in props.iter() {
         if !key.eq_ignore_ascii_case("text") {
@@ -939,7 +1450,7 @@ fn move_destination(
     Ok(destination)
 }
 
-fn paragraph_path(position: usize) -> Path<'static> {
+pub(super) fn paragraph_path(position: usize) -> Path<'static> {
     Path::from_steps([
         Step::new("body"),
         Step::new("p").with(Predicate::Index(Position::new(position))),

@@ -28,6 +28,15 @@ impl Document {
         &self.state.tolerance
     }
 
+    /// Generated list and outline labels in body block order. Paragraph text
+    /// remains editable independently of these computed markers.
+    pub fn list_labels(&self) -> Result<Vec<crate::elements::text::ListLabel>> {
+        TextElements::labels(
+            self.transaction_content_xml(),
+            self.transaction_styles_xml(),
+        )
+    }
+
     /// Extract all text content from the document.
     ///
     /// This method extracts plain text from all paragraphs, headings, and text elements
@@ -52,7 +61,10 @@ impl Document {
     /// # }
     /// ```
     pub fn text(&self) -> Result<String> {
-        TextElements::extract_text(self.state.content.xml_content())
+        TextElements::extract_with_styles(
+            self.transaction_content_xml(),
+            self.transaction_styles_xml(),
+        )
     }
 
     /// Write visible paragraphs and headings as bounded UTF-8 text to a
@@ -77,7 +89,12 @@ impl Document {
         litchi_core::TextOutputReport,
         litchi_core::TextOutputError<litchi_core::Error>,
     > {
-        TextElements::write_text_to(self.state.content.xml_content(), output, options)
+        TextElements::write_text_to(
+            self.transaction_content_xml(),
+            self.transaction_styles_xml(),
+            output,
+            options,
+        )
     }
 
     /// The structural index of the text body: every paragraph, heading,

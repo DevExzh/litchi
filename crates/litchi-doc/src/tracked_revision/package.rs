@@ -46,6 +46,7 @@ use std::sync::Arc;
 
 mod advisory;
 mod equation;
+mod layout;
 mod pictures;
 mod properties;
 
@@ -1861,6 +1862,20 @@ impl RevisionEditor {
         opcodes: &[u16],
         fragment: &[u8],
     ) -> Result<()> {
+        let mut candidate = self.clone();
+        candidate.stage_character_sprms(start, end, opcodes, fragment)?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn stage_character_sprms(
+        &mut self,
+        start: u32,
+        end: u32,
+        opcodes: &[u16],
+        fragment: &[u8],
+    ) -> Result<()> {
         validate_range(
             start,
             end,
@@ -1873,8 +1888,10 @@ impl RevisionEditor {
             return Err(corrupted("character SPRM fragment names another property"));
         }
         let intervals = self.fc_intervals(start, end)?;
-        let mut candidate = self.clone();
-        split_transform_chpx(&mut candidate.chpx, &intervals, |group| {
+        // Repeated valued assignments can share the same deferred FKP
+        // rebuild as toggles. split_transform_chpx replaces the run list
+        // only after every transformation and coverage check succeeds.
+        split_transform_chpx(&mut self.chpx, &intervals, |group| {
             let mut output = retain_sprms(group, opcodes)?;
             output.extend_from_slice(fragment);
             if output.len() > 255 {
@@ -1882,7 +1899,23 @@ impl RevisionEditor {
             }
             Ok(output)
         })?;
-        candidate.rewrite_chpx()?;
+        self.chpx_dirty = true;
+        self.changed = true;
+        self.release_retained_render();
+        Ok(())
+    }
+
+    /// Publish a checked extension without overwriting old FFNs or any
+    /// other FIB entry that may refer to their original storage.
+    pub(crate) fn publish_font_table(&mut self, table: &[u8]) -> Result<()> {
+        crate::parts::fonts::FontTable::parse(table)?;
+        let mut candidate = self.clone();
+        append_table_block(
+            &mut candidate.word,
+            &mut candidate.table,
+            crate::parts::fonts::FIB_INDEX,
+            table,
+        )?;
         candidate.commit()?;
         *self = candidate;
         Ok(())
@@ -2219,6 +2252,17 @@ impl RevisionEditor {
     /// boundary, appending its text as one Unicode piece, shifting modeled
     /// CP tables, and rebuilding the CHPX/PAPX FKPs and the CLX.
     pub(crate) fn insert_paragraph_copy(&mut self, at: u32, copy: &ParagraphCopy) -> Result<()> {
+        let mut candidate = self.clone();
+        candidate.stage_paragraph_copy(at, copy)?;
+        candidate.finish_paragraph_insertions()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    // A private candidate can stage consecutive inserts using the live
+    // piece and run lists. Serialize the replacement tables just once,
+    // after the last insert, so obsolete pages never reach the package.
+    pub(crate) fn stage_paragraph_copy(&mut self, at: u32, copy: &ParagraphCopy) -> Result<()> {
         if at > self.main_ccp {
             return Err(corrupted("paragraph insertion is outside the main story"));
         }
@@ -2246,50 +2290,51 @@ impl RevisionEditor {
             return Err(corrupted("inserted paragraph runs do not cover its text"));
         }
         let saved_selection = self.saved_selection_splice(at, at, added)?;
-        let mut candidate = self.clone();
-        let fc = align2(candidate.word.len())?;
-        candidate.word.resize(fc, 0);
+        let fc = align2(self.word.len())?;
+        self.word.resize(fc, 0);
         for unit in &copy.units {
-            candidate.word.extend_from_slice(&unit.to_le_bytes());
+            self.word.extend_from_slice(&unit.to_le_bytes());
         }
         let fc =
             u32::try_from(fc).map_err(|_error| corrupted("inserted paragraph FC exceeds u32"))?;
-        insert_piece(&mut candidate.pieces, at, added, fc)?;
+        insert_piece(&mut self.pieces, at, added, fc)?;
         let mut cursor = fc;
         for (count, grpprl) in &copy.runs {
             let end = count
                 .checked_mul(2)
                 .and_then(|bytes| cursor.checked_add(bytes))
                 .ok_or_else(|| corrupted("inserted paragraph FC overflow"))?;
-            candidate.chpx.push(FcRun {
+            self.chpx.push(FcRun {
                 start: cursor,
                 end,
                 grpprl: grpprl.clone(),
             });
             cursor = end;
         }
-        candidate.papx.push(PapxRun::new(
+        self.papx.push(PapxRun::new(
             fc,
             cursor,
             copy.papx.clone(),
             super::codec::papx_table_state(&copy.papx)?,
             copy.phe,
         ));
-        candidate.shift_cp_tables(at, 0, added)?;
-        candidate.main_ccp = candidate
+        self.shift_cp_tables(at, 0, added)?;
+        self.main_ccp = self
             .main_ccp
             .checked_add(added)
             .ok_or_else(|| corrupted("main story CP insertion overflow"))?;
-        candidate.rewrite_chpx()?;
-        candidate.rewrite_papx()?;
-        candidate.append_clx_and_cp_tables()?;
-        candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
-            candidate.apply_saved_selection_splice(replacement)?;
+            self.apply_saved_selection_splice(replacement)?;
         }
-        candidate.commit()?;
-        *self = candidate;
         Ok(())
+    }
+
+    pub(crate) fn finish_paragraph_insertions(&mut self) -> Result<()> {
+        self.rewrite_chpx()?;
+        self.rewrite_papx()?;
+        self.append_clx_and_cp_tables()?;
+        self.patch_sizes()?;
+        self.commit()
     }
 
     /// Deletes one main-story range of whole paragraphs, shifting modeled CP
@@ -3869,11 +3914,20 @@ impl RevisionEditor {
         for pn in pns {
             plc.extend_from_slice(&pn.to_le_bytes());
         }
-        let result = append_table_block(&mut self.word, &mut self.table, PLCFBTE_CHPX, &plc);
-        if result.is_ok() {
-            self.chpx_dirty = false;
+        self.append_formatting_table(PLCFBTE_CHPX, &plc)?;
+        self.chpx_dirty = false;
+        Ok(())
+    }
+
+    // Either kind of FKP can grow WordDocument independently. Update cbMac
+    // after all pending pages have been flushed, retaining the admission
+    // decision made before any edits changed the original stream bounds.
+    fn append_formatting_table(&mut self, index: usize, plc: &[u8]) -> Result<()> {
+        append_table_block(&mut self.word, &mut self.table, index, plc)?;
+        if self.section_bounds == SectionBounds::ValidSource {
+            self.section_bounds = SectionBounds::Rewritten;
         }
-        result
+        Ok(())
     }
 
     fn flush_pending_chpx(&mut self) -> Result<()> {
@@ -3905,7 +3959,7 @@ impl RevisionEditor {
             plc.extend_from_slice(&pn.to_le_bytes());
             self.word.extend_from_slice(&page.bytes);
         }
-        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &plc)
+        self.append_formatting_table(PLCFBTE_PAPX, &plc)
     }
 
     fn shift_cp_tables(&mut self, start: u32, removed: u32, added: u32) -> Result<()> {

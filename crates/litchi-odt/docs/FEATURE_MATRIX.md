@@ -37,14 +37,14 @@
 | Text blocks and ordering | ✅ | ✅ | ✅ |
 | Lists and list items | ✅ | ✅ | ✅ |
 | Outline styles and label alignment | ✅ | ✅ | ✅ |
-| List label computation | ❌ | ❌ | N/A |
+| List label computation | 🟡 | 🟡 | N/A |
 | Hyperlinks | ✅ | ✅ | ✅ |
 | Bookmarks | ✅ | ✅ | ✅ |
 | Reference marks | ✅ | ✅ | ✅ |
 | Ruby annotations | 🟡 | ✅ | 🟡 |
 | Ruby layout | ❌ | ❌ | N/A |
 | Frames and text boxes in text flow | 🟡 | ✅ | ✅ |
-| Nested frame content | 🟡 | 🟡 | 🟡 |
+| Nested frame content | 🟡 | ✅ | 🟡 |
 | Header and footer text | ✅ | ✅ | ✅ |
 | Page breaks and inline structural markers | ✅ | ✅ | ✅ |
 | Plain-text extraction (no pagination or line wrapping) | 🟡 | ✅ | N/A |
@@ -67,7 +67,7 @@
 | Font-face declarations | ✅ | ✅ | ✅ |
 | Font loading | ❌ | ❌ | N/A |
 | Data and number styles | ✅ | ✅ | ✅ |
-| Value formatting with data styles | ❌ | ❌ | N/A |
+| Value formatting with data styles | 🟡 | 🟡 | N/A |
 | Drawing style resources | ✅ | ✅ | ✅ |
 | Style registry and inheritance | 🟡 | ✅ | 🟡 |
 | Complete style cascade resolution | ❌ | ❌ | N/A |

@@ -432,7 +432,9 @@ impl Blocks {
     pub fn len(&self) -> usize {
         match &self.index {
             Index::Full(index) => index.entries.len(),
-            Index::Paragraphs(body) => body.ranges.len() + usize::from(body.section.is_some()),
+            Index::Paragraphs(body) => {
+                body.ranges.len() + body.tables.len() + usize::from(body.section.is_some())
+            },
         }
     }
 
@@ -468,6 +470,7 @@ impl Blocks {
             Index::Full(index) => index.of_kind(kind).len(),
             Index::Paragraphs(body) => match kind {
                 BlockKind::Paragraph => body.ranges.len(),
+                BlockKind::Table => body.tables.len(),
                 BlockKind::SectionProperties => usize::from(body.section.is_some()),
                 _ => 0,
             },
@@ -481,8 +484,14 @@ impl Blocks {
         let position = match &self.index {
             Index::Full(index) => usize::try_from(*index.of_kind(kind).get(ordinal.get())?).ok()?,
             Index::Paragraphs(body) => match kind {
-                BlockKind::Paragraph if ordinal.get() < body.ranges.len() => ordinal.get(),
-                BlockKind::SectionProperties if ordinal.get() == 0 => body.ranges.len(),
+                BlockKind::Paragraph => {
+                    let paragraph = body.ranges.get(ordinal.get())?;
+                    ordinal.get() + body.tables.partition_point(|t| t.start < paragraph.start)
+                },
+                BlockKind::Table => *body.table_positions().get(ordinal.get())?,
+                BlockKind::SectionProperties if ordinal.get() == 0 => {
+                    body.ranges.len() + body.tables.len()
+                },
                 _ => return None,
             },
         };

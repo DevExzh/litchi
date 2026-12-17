@@ -87,6 +87,7 @@ conversion = [
 # `Signed::unsign` through `litchi-sign`.
 doc     = [
     "dep:base64",
+    "serde_json/raw_value",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
     "dep:litchi-doc",
@@ -149,7 +150,7 @@ xlsb    = [
 rtf     = ["dep:litchi-rtf", "dep:chrono"]
 odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:soapberry-zip"]
 ods     = ["dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:soapberry-zip"]
-odp     = ["dep:litchi-odf-common", "dep:litchi-odp", "dep:soapberry-zip"]
+odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:soapberry-zip"]
 # The ODF text-family formats read and write through the ODT body machinery:
 # `File::Oth`/`File::Odm` hold the ODT handle; the leaf crate supplies the
 # minimal package `create` starts from.

@@ -433,6 +433,38 @@ pub(super) struct StringCensus {
     pub(super) hints_match: bool,
 }
 
+/// Share the large, immutable plain-item lookup across appended tables.
+/// A bounded suffix keeps a long-lived branch from retaining a chain of
+/// old tables. On overflow the next text edit builds a fresh index.
+#[derive(Debug, Clone)]
+pub(super) struct PlainIndex {
+    base: Arc<HashMap<Text, usize>>,
+    appended: HashMap<Text, usize>,
+}
+
+impl PlainIndex {
+    pub(super) fn new(base: HashMap<Text, usize>) -> Self {
+        Self {
+            base: Arc::new(base),
+            appended: HashMap::new(),
+        }
+    }
+
+    pub(super) fn get(&self, text: &Text) -> Option<&usize> {
+        self.base.get(text).or_else(|| self.appended.get(text))
+    }
+
+    pub(super) fn extended(&self, added: HashMap<Text, usize>) -> Option<Self> {
+        if self.appended.len().saturating_add(added.len()) > 1024 {
+            return None;
+        }
+        let mut next = self.clone();
+        next.appended.try_reserve(added.len()).ok()?;
+        next.appended.extend(added);
+        Some(next)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Inner {
     pub(super) package: OpcPackage,
@@ -442,8 +474,8 @@ pub(crate) struct Inner {
     )]
     pub(super) workbook_uri: PackURI,
     pub(super) shared_strings_uri: Option<PackURI>,
-    pub(super) shared_strings: OnceLock<Box<[Text]>>,
-    pub(super) plain_shared_strings: OnceCell<HashMap<Text, usize>>,
+    pub(super) shared_strings: OnceLock<Arc<Vec<Text>>>,
+    pub(super) plain_shared_strings: OnceCell<PlainIndex>,
     pub(super) string_references: OnceCell<StringCensus>,
     /// Repairs made while the shared-string table was parsed; published
     /// before the table itself (see `crate::leniency`).
@@ -796,6 +828,31 @@ impl Workbook {
             }),
             policy,
         })
+    }
+
+    /// A style or row edit can leave the shared table unchanged. Share
+    /// only clean, already materialized values: a repaired table must
+    /// still publish its diagnostics lazily on the descendant's first read.
+    pub(super) fn reuse_shared_strings(&self, source: &Self) {
+        let before = &source.inner;
+        if Arc::ptr_eq(
+            &self.inner.shared_string_lineage,
+            &before.shared_string_lineage,
+        ) && let Some(values) = before.shared_strings.get()
+            && before
+                .shared_strings_tolerance
+                .get()
+                .is_some_and(ToleranceReport::is_clean)
+        {
+            let _ = self
+                .inner
+                .shared_strings_tolerance
+                .set(ToleranceReport::default());
+            let _ = self.inner.shared_strings.set(values.clone());
+            if let Some(index) = before.plain_shared_strings.get() {
+                let _ = self.inner.plain_shared_strings.set(index.clone());
+            }
+        }
     }
 
     /// Publish commit-time worksheet validation into an otherwise-cold target
@@ -2121,10 +2178,10 @@ impl Inner {
         // The report is published first, so a published table always has
         // its report; a racing parse of the same bytes reports the same.
         let _publish_result = self.shared_strings_tolerance.set(tolerance);
-        let _publish_result = self.shared_strings.set(parsed);
+        let _publish_result = self.shared_strings.set(Arc::new(parsed.into_vec()));
         self.shared_strings
             .get()
-            .map(|strings| Some(strings.as_ref()))
+            .map(|strings| Some(strings.as_slice()))
             .ok_or_else(|| invalid("shared-string cache initialization did not publish a value"))
     }
 

@@ -100,7 +100,7 @@ impl KnownPrefixes {
 /// Retain only slices of the original input, never a caller's read buffer.
 #[derive(Clone)]
 struct OrdinaryAttributes<'a> {
-    source: &'a [u8],
+    source: &'a str,
     entries: [(&'a [u8], usize); 16],
 }
 
@@ -113,7 +113,7 @@ impl std::fmt::Debug for OrdinaryAttributes<'_> {
 impl<'a> OrdinaryAttributes<'a> {
     fn new(source: &'a str) -> Self {
         Self {
-            source: source.strip_prefix('\u{feff}').unwrap_or(source).as_bytes(),
+            source: super::xml_offsets::XmlOffsets::reader_view(source),
             entries: [(&[], 0); 16],
         }
     }
@@ -129,12 +129,33 @@ impl<'a> OrdinaryAttributes<'a> {
         // different input origin) simply leaves the entry unpopulated.
         let end = (end as usize).saturating_sub(if empty { 2 } else { 1 });
         let start = end.saturating_sub(raw.len());
-        if let Some(source) = self.source.get(start..end)
+        if let Some(source) = self.source.get(start..end).map(str::as_bytes)
             && (std::ptr::eq(source, raw) || source == raw)
         {
             self.entries[Self::slot(raw)] = (source, count);
         }
     }
+}
+
+/// Check short, declaration-free lists without heap storage for duplicate
+/// detection. A duplicate, a binding, a malformed list or a longer tag is
+/// replayed by the full parser, including its original error and budget order.
+fn ordinary_attribute_count(element: &BytesStart<'_>) -> Option<usize> {
+    let mut keys = [&[][..]; 8];
+    let mut count = 0;
+    for raw in element.attributes().with_checks(false) {
+        let attribute = raw.ok()?;
+        if count == keys.len() || attribute.key.as_namespace_binding().is_some() {
+            return None;
+        }
+        let key = attribute.key.into_inner();
+        if keys[..count].contains(&key) {
+            return None;
+        }
+        keys[count] = key;
+        count += 1;
+    }
+    Some(count)
 }
 
 /// Where document validation stands in the XML document.
@@ -329,6 +350,9 @@ impl<'a> ResolvedReader<'a> {
     /// Read an event and maintain its namespace scope under the same XML
     /// limits as the resolved reader. Callers can resolve selected names
     /// through [`Self::resolver`] before reading the next event.
+    // Keep the borrowed event in the caller. An out-of-line return
+    // copies the event and its error discriminant on every XML token.
+    #[inline(always)]
     pub fn read_event(&mut self) -> Result<Event<'a>> {
         let (event, start) = self.next_slice_event()?;
         if self.document.enabled {
@@ -338,10 +362,43 @@ impl<'a> ResolvedReader<'a> {
         Ok(event)
     }
 
-    fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
+    /// Inspect an event with its in-scope namespace bindings. Applies the
+    /// same checks as [`Self::read_event`] and keeps the event in the XML
+    /// reader's return slot for consumers that only need a reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns the XML or policy error before calling the visitor.
+    #[inline]
+    pub fn visit_event<T>(
+        &mut self,
+        visit: impl FnOnce(&NamespaceResolver, &Event<'a>) -> T,
+    ) -> Result<T> {
+        if self.document.enabled {
+            let event = self.read_event()?;
+            return Ok(visit(&self.resolver, &event));
+        }
+        let start = self.begin_slice_event()?;
+        match self.reader.read_event() {
+            Ok(ref event) => {
+                self.check_token_bytes(start)?;
+                self.track_scope(event)?;
+                Ok(visit(&self.resolver, event))
+            },
+            Err(error) => Err(map_reader_error(error)),
+        }
+    }
+
+    #[inline(always)]
+    fn begin_slice_event(&mut self) -> Result<u64> {
         self.pop_pending_scope();
         self.admit_event()?;
-        let start = self.reader.buffer_position();
+        Ok(self.reader.buffer_position())
+    }
+
+    #[inline(always)]
+    fn next_slice_event(&mut self) -> Result<(Event<'a>, u64)> {
+        let start = self.begin_slice_event()?;
         let event = self.reader.read_event().map_err(map_reader_error)?;
         self.check_token_bytes(start)?;
         Ok((event, start))
@@ -360,6 +417,11 @@ impl<'a> ResolvedReader<'a> {
     /// malformed attribute and let its enclosing validator preserve that
     /// scanner's historical error precedence.
     pub const fn set_attribute_error_checks(&mut self, enabled: bool) {
+        if enabled && !self.check_attribute_errors {
+            // Lenient scans can admit duplicate keys. Never replay those
+            // counts in a mode that requires qualified-name checks.
+            self.ordinary.entries = [(&[], 0); 16];
+        }
         self.check_attribute_errors = enabled;
     }
 
@@ -448,6 +510,7 @@ impl<'a> ResolvedReader<'a> {
         Ok(())
     }
 
+    #[inline]
     fn push(&mut self, element: &BytesStart<'_>, empty: bool) -> Result<()> {
         let attempted_depth = self.depth.saturating_add(1);
         if attempted_depth > self.limits.max_depth() {
@@ -484,9 +547,21 @@ impl<'a> ResolvedReader<'a> {
             self.depth = attempted_depth;
             return Ok(());
         }
+        if self.check_attribute_errors
+            && !self.document.enabled
+            && let Some(count) = ordinary_attribute_count(element)
+            && count <= self.limits.max_attributes().saturating_sub(self.attributes)
+        {
+            self.ordinary
+                .remember(raw, self.reader.buffer_position(), empty, count);
+            self.attributes += count;
+            self.depth = attempted_depth;
+            return Ok(());
+        }
         self.push_attributes(element, empty, attempted_depth)
     }
 
+    #[inline(never)]
     fn push_attributes(
         &mut self,
         element: &BytesStart<'_>,
@@ -496,6 +571,7 @@ impl<'a> ResolvedReader<'a> {
         let before = self.attributes;
         let mut declarations = 0usize;
         let mut declaration_bytes = 0usize;
+        let mut complete = true;
         let mut attributes = element.attributes();
         // With document validation on, its expanded-name check refuses every
         // duplicate attribute (two equal qualified names have one expanded
@@ -504,7 +580,10 @@ impl<'a> ResolvedReader<'a> {
         for attribute in attributes {
             let attribute = match attribute {
                 Ok(attribute) => attribute,
-                Err(_error) if !self.check_attribute_errors => break,
+                Err(_error) if !self.check_attribute_errors => {
+                    complete = false;
+                    break;
+                },
                 Err(error) => {
                     return Err(Error::from(litchi_core::Error::InvalidFormat(format!(
                         "XML attribute parsing error: {error}"
@@ -649,7 +728,9 @@ impl<'a> ResolvedReader<'a> {
                 bindings: declarations,
                 bytes: declaration_bytes,
             });
-        } else if self.check_attribute_errors && !self.document.enabled {
+        } else if complete && !self.document.enabled {
+            // Switching from deferred to strict checks clears every entry,
+            // so complete lists can be reused within either mode.
             self.ordinary.remember(
                 element.attributes_raw(),
                 self.reader.buffer_position(),
@@ -1157,6 +1238,43 @@ mod cache_tests {
     }
 
     #[test]
+    fn event_visitors_observe_scope_exit_and_fail_before_the_visit_on_limit() {
+        let xml = r#"<p:r xmlns:p="outer"><p:x xmlns:p="inner"/><p:x/><p:y n="1"/></p:r>"#;
+        for document in [false, true] {
+            let mut reader =
+                ResolvedReader::from_xml(xml, XmlStreamLimits::new(256, 4, 12, 2, 128).unwrap())
+                    .unwrap();
+            if document {
+                reader.enable_document_validation();
+            }
+            for expected in ["outer", "inner", "outer"] {
+                reader
+                    .visit_event(|resolver, event| {
+                        let (Event::Start(tag) | Event::Empty(tag)) = event else {
+                            panic!("expected element")
+                        };
+                        assert_eq!(
+                            namespace_view(resolver.resolve_element(tag.name()).0),
+                            (1, expected.as_bytes().to_vec())
+                        );
+                    })
+                    .unwrap();
+            }
+            let error = reader
+                .visit_event(|_, _| panic!("unexpected visit"))
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                Error::Limit {
+                    kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                    observed: 3,
+                    maximum: 2
+                }
+            ));
+        }
+    }
+
+    #[test]
     fn prefix_hits_follow_normalized_bindings_and_scope_exit() {
         let escaped = TABLENS.replace(':', "&#58;");
         let xml = format!(
@@ -1226,6 +1344,57 @@ mod cache_tests {
     }
 
     #[test]
+    fn deferred_checks_cache_complete_lists_in_original_utf8_bytes() {
+        for buffered in [false, true] {
+            for prefix in ["", "\u{feff}"] {
+                let attrs = " x='🙂' y='é'";
+                let xml =
+                    format!("{prefix}<r>文<p{attrs}/><p{attrs}/><p x='1' broken/><p x='1'/></r>");
+                let mut reader = ResolvedReader::from_xml(
+                    &xml,
+                    XmlStreamLimits::new(128, 4, 10, 5, 64).unwrap(),
+                )
+                .unwrap();
+                reader.set_attribute_error_checks(false);
+                let mut buf = Vec::new();
+                for count in [0, 0, 2, 4, 5] {
+                    if buffered {
+                        buf.clear();
+                        reader.read_resolved_event_into(&mut buf).unwrap();
+                    } else {
+                        reader.read_event().unwrap();
+                    }
+                    assert_eq!(reader.attribute_count(), count);
+                }
+                let cached = reader
+                    .ordinary
+                    .entries
+                    .iter()
+                    .filter(|(raw, _)| !raw.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>();
+                assert_eq!(cached, [(attrs.as_bytes(), 2)]);
+                reader.set_attribute_error_checks(true);
+                assert!(
+                    reader
+                        .ordinary
+                        .entries
+                        .iter()
+                        .all(|(raw, _)| raw.is_empty())
+                );
+                assert!(matches!(
+                    reader.read_event(),
+                    Err(Error::Limit {
+                        kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                        observed: 6,
+                        maximum: 5
+                    })
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn lenient_or_duplicate_lists_never_seed_a_strict_hit() {
         for raw in [" x='1' x='2'", " x='1' broken"] {
             let xml = format!("<r><a{raw}/><b{raw}/></r>");
@@ -1236,6 +1405,30 @@ mod cache_tests {
             reader.read_resolved_event().unwrap();
             reader.set_attribute_error_checks(true);
             assert!(reader.read_resolved_event().is_err());
+        }
+    }
+
+    #[test]
+    fn ordinary_lists_preserve_duplicate_and_budget_precedence() {
+        for count in [1, 7, 8, 9, 20] {
+            let attrs = (0..count).map(|i| format!(" a{i}='v'")).collect::<String>();
+            let xml = format!("<r{attrs} a0='x'/>");
+            let mut reader =
+                ResolvedReader::from_xml(&xml, XmlStreamLimits::default_value()).unwrap();
+            let error = reader.read_event().unwrap_err();
+            assert!(error.to_string().contains("attribute parsing error"));
+            assert_eq!(reader.attribute_count(), count);
+            if count > 1 {
+                let limits = XmlStreamLimits::new(1024, 4, 10, count - 1, 1024).unwrap();
+                let mut reader = ResolvedReader::from_xml(&xml, limits).unwrap();
+                assert!(matches!(
+                    reader.read_event(),
+                    Err(Error::Limit {
+                        kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                        ..
+                    })
+                ));
+            }
         }
     }
 

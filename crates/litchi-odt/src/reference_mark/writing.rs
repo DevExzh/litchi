@@ -270,9 +270,10 @@ fn validated_scan(xml: &str) -> Result<(Vec<ReferenceMark>, Scan)> {
 }
 
 fn scan_locations(xml: &str) -> Result<Scan> {
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
-    let mut previous_end = 0usize;
+    let mut previous_end = offsets.start();
     let mut depth = 0usize;
     let mut mark_count = 0usize;
     let mut open_elements = Vec::<OpenElement>::new();
@@ -287,7 +288,7 @@ fn scan_locations(xml: &str) -> Result<Scan> {
             })?;
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
         drop(namespace);
-        let event_end = reader.buffer_position() as usize;
+        let event_end = offsets.position(reader.buffer_position())?;
         let span = Span {
             start: previous_end,
             end: event_end,

@@ -1516,11 +1516,17 @@ impl PhysPkgWriter<Cursor<Vec<u8>>> {
 impl<W: Write> PhysPkgWriter<W> {
     /// Create a physical package writer over a sequential sink.
     pub fn with_writer(writer: W) -> Self {
+        Self::with_entry_bound(writer, u64::MAX)
+    }
+
+    pub(crate) fn with_entry_bound(writer: W, maximum: u64) -> Self {
+        let limits = soapberry_zip::office::StreamingArchiveLimits::default();
+        let limits = soapberry_zip::office::StreamingArchiveLimits {
+            max_entry_size: limits.max_entry_size.min(maximum),
+            ..limits
+        };
         Self {
-            archive: soapberry_zip::office::StreamingArchiveWriter::with_writer(
-                writer,
-                soapberry_zip::office::StreamingArchiveLimits::default(),
-            ),
+            archive: soapberry_zip::office::StreamingArchiveWriter::with_writer(writer, limits),
             part_names: PartNamePolicy::Ordinary(PartNameSet::default()),
             directory_spool: false,
         }
@@ -1674,6 +1680,14 @@ impl<W: Write> PhysPkgWriter<W> {
     /// # Errors
     /// Returns an error if the part cannot be written to the archive.
     pub fn write(&mut self, pack_uri: &PackURI, blob: &[u8]) -> Result<()> {
+        self.write_deflated::<false>(pack_uri, blob)
+    }
+
+    pub(crate) fn write_deflated<const FAST: bool>(
+        &mut self,
+        pack_uri: &PackURI,
+        blob: &[u8],
+    ) -> Result<()> {
         let ordinary_name = match &mut self.part_names {
             PartNamePolicy::Ordinary(part_names) => {
                 let prepared_name = PartNameSet::prepare(pack_uri)?;
@@ -1686,7 +1700,12 @@ impl<W: Write> PhysPkgWriter<W> {
                 None
             },
         };
-        let result = self.archive.write_deflated(pack_uri.membername(), blob);
+        let result = if FAST {
+            self.archive
+                .write_deflated_fast(pack_uri.membername(), blob)
+        } else {
+            self.archive.write_deflated(pack_uri.membername(), blob)
+        };
         if let Err(error) = result {
             let written = self.archive.output_bytes();
             return Err(map_write_error(error, self.directory_spool, written));

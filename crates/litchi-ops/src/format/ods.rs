@@ -512,6 +512,18 @@ impl Ods {
         Self::from_package(package, None)
     }
 
+    /// The exact slice published by an in-memory owner in a single write.
+    /// Source-backed conversions retain the writer's source checks.
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_bytes(&self) -> Option<&[u8]> {
+        match self.owner() {
+            OdsOwner::Eager { package, .. } => Some(package.as_bytes()),
+            OdsOwner::Flat(flat) => Some(flat.as_bytes()),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { .. } => None,
+        }
+    }
+
     /// Publish this snapshot's exact bytes to `sink`.
     pub(crate) fn write_to<W: std::io::Write>(&self, sink: &mut W) -> Result<()> {
         self.check_source()?;

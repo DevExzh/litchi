@@ -339,6 +339,8 @@ enum RunState {
     Idle,
     #[cfg(feature = "doc")]
     Doc(crate::format::doc::write::Run),
+    #[cfg(feature = "doc")]
+    DocAppends(crate::format::doc::write::Appends),
     #[cfg(feature = "docx")]
     DocxFormatting(crate::format::docx::write::coalesce::Run),
     #[cfg(feature = "docx")]
@@ -409,6 +411,23 @@ impl RunState {
                 run.commit()
                     .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
             ),
+            #[cfg(feature = "doc")]
+            Self::DocAppends(run) => {
+                let first = Some(run.first);
+                run.commit()
+                    .and_then(|(commit, reported)| {
+                        let (step, ()) = wrap_doc(&commit.before.clone(), commit, ())?;
+                        Ok(Some(Published {
+                            first,
+                            step,
+                            reported,
+                        }))
+                    })
+                    .map_err(|error| {
+                        let item = error.item().or(first);
+                        (error, item)
+                    })
+            },
             #[cfg(feature = "docx")]
             Self::DocxReorder(run) => published(
                 Some(run.first),
@@ -581,6 +600,9 @@ struct Savepoint {
 /// Reads observe successful changes staged so far.
 pub struct Edit {
     identity: Arc<()>,
+    /// A v2 batch starting from the canonical blank DOC can register fonts.
+    #[cfg(feature = "doc")]
+    pub(crate) doc_replay: bool,
     current: File,
     steps: Vec<Step>,
     limits: SemanticLimits,
@@ -693,6 +715,8 @@ impl File {
                 // keeps the same signed disposition on that leaf, while the
                 // outer wrapper remains the immutable transaction endpoint.
                 current: transaction_owner(self),
+                #[cfg(feature = "doc")]
+                doc_replay: false,
                 steps: Vec::new(),
                 limits,
                 failure: None,
@@ -750,6 +774,24 @@ impl File {
 }
 
 impl Edit {
+    #[cfg(feature = "doc")]
+    pub(crate) fn initialize_doc_fonts(&mut self, data: &str) -> Result<()> {
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Doc(handle) = file else {
+                return Err(crate::Error::new(
+                    Code::UnsupportedCapability,
+                    "DOC font records require a blank DOC replay target",
+                ));
+            };
+            wrap_doc(handle, handle.initialize_fonts(data, &limits)?, ())
+        })
+    }
+
     /// Read a required node from the current candidate.
     ///
     /// # Errors
@@ -872,11 +914,13 @@ impl Edit {
                     .max_snapshot_bytes()
                     .saturating_sub(self.snapshot_bytes),
             );
+            #[cfg(feature = "doc")]
+            let doc_replay = self.doc_replay;
             self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, doc_replay)?,
                     (),
                 ),
                 #[cfg(feature = "odp")]
@@ -1323,6 +1367,50 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "doc")]
+        if matches!(self.current, File::Doc(_)) {
+            use crate::format::doc::write::Appends;
+
+            self.check()?;
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            if !Appends::accepts(&parent, &node) {
+                return Ok(None);
+            }
+            if self.operations >= self.limits.max_operations() {
+                self.flush_pending()?;
+                return Err(Error::Limit {
+                    kind: LimitKind::Operations,
+                    observed: self.operations.saturating_add(1),
+                    maximum: self.limits.max_operations(),
+                }
+                .into());
+            }
+            if let RunState::DocAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&node)?
+            {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            self.flush_pending()?;
+            let File::Doc(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            let mut run = Appends::new(
+                handle,
+                self.limits.with_snapshot_budget(budget),
+                _item,
+                self.doc_replay,
+            )?;
+            let path = run.push(&node)?;
+            self.begin(RunState::DocAppends(run));
+            self.operations += 1;
+            return Ok(path);
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             let parent = self.admit_argument(parent.into_path())?;
@@ -1343,6 +1431,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "doc")]
+        if matches!(self.current, File::Doc(_)) {
+            return true;
+        }
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             return true;
@@ -2080,14 +2172,24 @@ impl Edit {
             return Ok(None);
         }
         #[cfg(feature = "doc")]
+        if let RunState::DocAppends(run) = &mut self.pending {
+            if self.operations < self.limits.max_operations()
+                && run.join_run(_spelling, _props, _index)?
+            {
+                self.operations += 1;
+                return Ok(Some(true));
+            }
+            self.flush_pending()?;
+        }
+        #[cfg(feature = "doc")]
         if let File::Doc(handle) = self.current.clone() {
             // A body paragraph's ordinal is stable across text replacement,
             // so direct `text` assignments can share one variable-width leaf
             // edit. Queries and non-text properties close the run before the
             // ordinary setter resolves them against the published candidate.
             let planned = match &self.pending {
-                RunState::Doc(run) => run.plan(_spelling, _target, _props),
-                _ => handle.paragraph_plan(_target, _props),
+                RunState::Doc(run) => run.plan(_spelling, _target, _props, self.doc_replay),
+                _ => handle.paragraph_plan(_target, _props, self.doc_replay),
             };
             if planned.is_err() {
                 self.flush_pending()?;

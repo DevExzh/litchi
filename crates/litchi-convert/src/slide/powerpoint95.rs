@@ -6,10 +6,11 @@
 //! box on its slide, positioned by its rectangle when the rectangle lies on
 //! the slide and by its layout otherwise; the notes become the slide's
 //! notes. One master carries a title layout and a title-and-content layout.
-//! Formatting, pictures, embedded objects, drawings without text, the
+//! Paragraph styles, colors, pictures, embedded objects, drawings without text, the
 //! source masters, backgrounds, slide-show settings and field values are not
-//! decoded and are recorded as findings.
+//! preserved and are recorded as findings.
 
+use litchi_core::FileFormat;
 use litchi_ppt::powerpoint95::{Bounds, Presentation, ShapeText, SlideSize, TextRole};
 
 use super::model::{
@@ -40,7 +41,11 @@ const SUBTITLE_FRAME: Frame = [150, 567, 700, 256];
 
 /// Reads `source`, recording what the model leaves out and counting what
 /// it holds.
-pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result<Deck> {
+pub(super) fn read(
+    source: &Presentation,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Deck> {
     let size = source.slide_size();
     let width = master_to_emu(i64::from(size.width));
     let height = master_to_emu(i64::from(size.height));
@@ -73,9 +78,10 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
         recorder.converted(Category::Metadata, 1);
     }
 
+    deck.slides.reserve_exact(source.slide_count());
     let mut has_text = false;
     for (index, slide) in source.slides().iter().enumerate() {
-        let mut shapes = Vec::new();
+        let mut shapes = Vec::with_capacity(slide.texts().len());
         let mut next_id = 2_u32;
         let mut body_index = 0_u32;
         let title_slide = slide
@@ -114,7 +120,10 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
             if holds_field(text.text()) {
                 recorder.degraded(Category::Fields, location, Reason::NotYetSupported)?;
             }
-            shape.text = Some(body(text.text()));
+            shape.text = Some(body(text, target));
+            if target != FileFormat::Odp {
+                recorder.converted(Category::CharacterFormatting, text.run_count() as u64);
+            }
             recorder.converted(Category::Shapes, 1);
             if placeholder.is_some() {
                 recorder.converted(Category::Placeholders, 1);
@@ -135,7 +144,15 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
                 Reason::NotYetSupported,
             )?;
         }
-        let notes = slide.notes_text().map(|notes| body(&notes));
+        let mut notes = None;
+        for text in slide.notes().iter().filter(|s| !s.text().trim().is_empty()) {
+            let page: &mut TextBody = notes.get_or_insert_with(TextBody::default);
+            page.paragraphs.extend(body(text, target).paragraphs);
+            if target != FileFormat::Odp {
+                recorder.converted(Category::CharacterFormatting, text.run_count() as u64);
+            }
+            has_text = true;
+        }
         if notes.is_some() {
             recorder.converted(Category::SpeakerNotes, 1);
         }
@@ -153,9 +170,25 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
     }
 
     if has_text {
-        for category in [Category::CharacterFormatting, Category::ParagraphFormatting] {
-            recorder.dropped(category, Location::Document, Reason::NotYetSupported)?;
+        // Color, baseline and effects are outside the basic run projection.
+        if target == FileFormat::Odp {
+            recorder.dropped(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        } else {
+            recorder.degraded(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::Approximated,
+            )?;
         }
+        recorder.dropped(
+            Category::ParagraphFormatting,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     for index in 0..source.picture_count() {
         recorder.dropped(
@@ -241,40 +274,88 @@ fn frame_xfrm(frame: Frame, width: i64, height: i64) -> Xfrm {
     }
 }
 
-/// Unformatted paragraphs at line feeds, a vertical tab as a line break.
-/// The source font sizes are not decoded, so the text shrinks to its frame
-/// rather than overflow it.
-fn body(text: &str) -> TextBody {
-    let mut body = TextBody::plain("");
+/// Split styles across paragraphs and soft breaks in one forward pass.
+fn body(shape: &ShapeText, target: FileFormat) -> TextBody {
+    let mut body = TextBody::default();
     body.props.autofit = Some(Autofit::Normal);
-    body.paragraphs = text
-        .split('\n')
-        .map(|line| {
-            let mut runs = Vec::new();
-            for (index, piece) in line.split('\u{b}').enumerate() {
-                if index > 0 {
-                    runs.push(Run {
-                        text: String::new(),
-                        props: RunProps::default(),
-                        line_break: true,
-                        field: None,
-                    });
-                }
-                if !piece.is_empty() || index == 0 {
-                    runs.push(Run {
-                        text: piece.to_owned(),
-                        props: RunProps::default(),
+    body.paragraphs.reserve_exact(
+        shape
+            .text()
+            .as_bytes()
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+            + 1,
+    );
+    let mut paragraph = Paragraph::default();
+    let mut append = |text: &str, mut props: RunProps| {
+        let mut left = text.len();
+        for piece in text.split_inclusive(['\n', '\x0b']) {
+            left -= piece.len();
+            let content = piece.trim_end_matches(['\n', '\x0b']);
+            if !content.is_empty() {
+                if let Some(previous) = paragraph.runs.last_mut()
+                    && !previous.line_break
+                    && previous.props == props
+                {
+                    previous.text.push_str(content);
+                } else {
+                    if paragraph.runs.is_empty() {
+                        paragraph.runs.reserve_exact(1);
+                    }
+                    paragraph.runs.push(Run {
+                        text: content.to_owned(),
+                        // Move the typeface into the final run. Only a split
+                        // paragraph or a following soft break needs a copy.
+                        props: if left == 0 && !piece.ends_with('\x0b') {
+                            std::mem::take(&mut props)
+                        } else {
+                            props.clone()
+                        },
                         line_break: false,
                         field: None,
                     });
                 }
             }
-            Paragraph {
-                runs,
-                ..Paragraph::default()
+            if piece.ends_with('\x0b') {
+                if paragraph.runs.is_empty() {
+                    paragraph.runs.reserve_exact(1);
+                }
+                paragraph.runs.push(Run {
+                    text: String::new(),
+                    props: props.clone(),
+                    line_break: true,
+                    field: None,
+                });
+            } else if piece.ends_with('\n') {
+                body.paragraphs.push(std::mem::take(&mut paragraph));
             }
-        })
-        .collect();
+        }
+    };
+    if target == FileFormat::Odp || shape.run_count() == 0 {
+        append(shape.text(), RunProps::default());
+    } else {
+        for run in shape.character_runs() {
+            append(
+                &shape.text()[run.range()],
+                RunProps {
+                    bold: run.bold().then_some(true),
+                    italic: run.italic().then_some(true),
+                    underline: run.underline().then_some(true),
+                    size: run.font_size().map(|points| u32::from(points) * 100),
+                    // Dingbat glyphs have already been decoded to Unicode.
+                    latin: run
+                        .font_name()
+                        .filter(|name| {
+                            !matches!(*name, "Monotype Sorts" | "Wingdings" | "Zapf Dingbats")
+                        })
+                        .map(str::to_owned),
+                    ..RunProps::default()
+                },
+            );
+        }
+    }
+    body.paragraphs.push(paragraph);
     body
 }
 

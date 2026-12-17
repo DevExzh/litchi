@@ -678,6 +678,7 @@ pub(crate) fn set_xml(xml: &str, requested: &Style) -> Result<String> {
     if xml.len() > MAX_XML {
         return Err(bad("styles XML is too large"));
     }
+    let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_reader(xml.as_bytes());
     let mut version = XmlVersion::Implicit1_0;
     let mut stack: Vec<(KnownNamespace, Vec<u8>)> = Vec::new();
@@ -687,7 +688,7 @@ pub(crate) fn set_xml(xml: &str, requested: &Style) -> Result<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -750,7 +751,7 @@ pub(crate) fn set_xml(xml: &str, requested: &Style) -> Result<String> {
                 }
             },
             Ok(Event::Empty(start)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let current = element(&reader, start.name());
                 let parent = stack.last();
@@ -809,7 +810,7 @@ pub(crate) fn set_xml(xml: &str, requested: &Style) -> Result<String> {
                 }
             },
             Ok(Event::End(_)) => {
-                let end = reader.buffer_position() as usize;
+                let end = offsets.position(reader.buffer_position())?;
                 let begin = boundary(xml, end)?;
                 let depth = stack.len();
                 if let Some(spans) = active.as_mut() {
