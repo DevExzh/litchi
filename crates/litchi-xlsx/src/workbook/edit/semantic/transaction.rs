@@ -4074,11 +4074,6 @@ impl Edit {
         }
         validate_final_sheet_names(&base, &final_order, &added, &rename_by_position)?;
         for (position, after) in &effective_renames {
-            crate::workbook::settings::check_title_rename(
-                &base.inner.defined_names,
-                *position,
-                after.as_str(),
-            )?;
             let before = base
                 .inner
                 .sheets
@@ -5646,6 +5641,13 @@ impl Edit {
                             "workbook tab rename verification failed at position {position}"
                         )));
                     }
+                    crate::workbook::settings::check_title_rename(
+                        &base.inner.defined_names,
+                        *identity,
+                        &expected.name,
+                        &catalog,
+                        position,
+                    )?;
                 }
                 if effective_order.is_some() || !created.is_empty() {
                     let source = scope_source.as_ref().ok_or_else(|| {

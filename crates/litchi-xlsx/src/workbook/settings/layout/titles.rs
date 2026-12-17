@@ -59,7 +59,7 @@ impl SheetLayout {
 
 // A quoted qualifier can contain separators and doubled apostrophes.
 // A bare qualifier must be one identifier, never a formula expression.
-fn qualifier<'a>(input: &'a str, sheet: &str) -> Result<&'a str> {
+fn qualifier(input: &str) -> Result<(String, &str)> {
     let (name, rest) = if let Some(mut tail) = input.strip_prefix('\'') {
         let mut name = String::new();
         loop {
@@ -81,18 +81,18 @@ fn qualifier<'a>(input: &'a str, sheet: &str) -> Result<&'a str> {
         }
         (name.to_owned(), rest)
     };
-    // Formula references preserve non-ASCII spelling. Catalog lookup also
-    // folds and normalizes Unicode, which can bind a different qualifier.
-    if !name.eq_ignore_ascii_case(sheet) {
-        return Err(ambiguous());
-    }
-    Ok(rest)
+    Ok((name, rest))
 }
 
 fn parse(mut formula: &str, sheet: &str) -> Result<SheetLayout> {
     let mut result = SheetLayout::default();
     loop {
-        let rest = qualifier(formula, sheet)?;
+        let (name, rest) = qualifier(formula)?;
+        // Formula references preserve non-ASCII spelling. Catalog lookup
+        // also folds and normalizes Unicode, which can change the target.
+        if !name.eq_ignore_ascii_case(sheet) {
+            return Err(ambiguous());
+        }
         let (band, tail) = rest
             .split_once(',')
             .map_or((rest, None), |(a, b)| (a, Some(b)));
@@ -147,25 +147,55 @@ fn check_identity(sheet: &str) -> Result<()> {
     Ok(())
 }
 
-/// Unusual tab names remain available to sheets without a title dependency.
+/// The general dependency writer matches sheet names using catalog rules.
+/// Verify scoped print titles against their actual formula spelling before
+/// publishing a rename. A sheet without titles needs no such restriction.
 pub(crate) fn check_title_rename(
     names: &[crate::raw::DefinedName],
     index: usize,
-    after: &str,
+    before: &str,
+    catalog: &Catalog,
+    position: usize,
 ) -> Result<()> {
-    if check_identity(after).is_ok() {
-        return Ok(());
-    }
+    let after = &catalog.sheets.get(position).ok_or_else(ambiguous)?.name;
     for entry in names
         .iter()
         .filter(|n| n.local_sheet_id == Some(index as u32))
     {
-        if entry.name.eq_ignore_ascii_case(NAME)
+        let is_title = entry.name.eq_ignore_ascii_case(NAME)
             || (escape_in(&entry.name)
                 && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
-                    .eq_ignore_ascii_case(NAME))
-        {
-            return Err(ambiguous());
+                    .eq_ignore_ascii_case(NAME));
+        if !is_title {
+            continue;
+        }
+        check_identity(after)?;
+        // The title writer emits simple bands. For other expressions,
+        // refuse a qualifier matched only by Unicode folding, without
+        // changing admission of unrelated formulas.
+        let mut rest = entry.reference.as_str();
+        while let Ok((spelling, band)) = qualifier(rest) {
+            if !spelling.eq_ignore_ascii_case(before) && crate::sheet::equivalent(&spelling, before)
+            {
+                return Err(ambiguous());
+            }
+            let Some((_, next)) = band.split_once(',') else {
+                break;
+            };
+            rest = next;
+        }
+        if let Ok(original) = parse(&entry.reference, before) {
+            let changed = catalog
+                .defined_names
+                .iter()
+                .find(|n| {
+                    n.local_sheet_id == Some(position as u32)
+                        && n.name.eq_ignore_ascii_case(&entry.name)
+                })
+                .ok_or_else(ambiguous)?;
+            if parse(&changed.reference, after)? != original {
+                return Err(ambiguous());
+            }
         }
     }
     Ok(())

@@ -620,6 +620,8 @@ fn formula_qualifiers_only_fold_ascii() {
             let file = open_bytes_owner(bytes.clone(), eager);
             let changed = file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "C:E"));
             assert_eq!(changed.is_ok(), accepted, "{sheet} {qualifier}");
+            let renamed = file.set(TAB, Props::new().with(Key::wire("name"), "New name"));
+            assert_eq!(renamed.is_ok(), accepted, "rename {sheet} {qualifier}");
             let warnings = if accepted {
                 &[][..]
             } else {
