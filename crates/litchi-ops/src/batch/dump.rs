@@ -449,7 +449,8 @@ impl Out {
                 {
                     continue;
                 }
-                if !crate::format::docx::setters::replayable_property(element, key, &value) {
+                if !crate::format::docx::setters::replayable_property(&props, element, key, &value)
+                {
                     dropped.push(key);
                     continue;
                 }

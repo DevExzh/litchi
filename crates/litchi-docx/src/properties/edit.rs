@@ -1600,6 +1600,33 @@ fn attribute_escape(character: char) -> Option<&'static [u8]> {
     }
 }
 
+impl Run {
+    /// Whether the font and language tags written on a new run fit the
+    /// default template's XML token limit. Check the serialized tags because
+    /// the visible block reader can see a shorter spelling of the values.
+    #[must_use]
+    pub fn fits_replay_tokens(&self) -> bool {
+        let Ok(changes) = run_changes(&Self::default(), self) else {
+            return false;
+        };
+        let limit = xml_minifier::audit::Limits::default().max_token_bytes();
+        let mut tag = Vec::new();
+        for change in changes {
+            if matches!(change.local, "rFonts" | "lang")
+                && let Some(plan) = change.plan
+            {
+                tag.clear();
+                if serialize(&mut tag, b"w", b"w", change.local, &plan).is_err()
+                    || tag.len() > limit
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Check whether a direct property value fits in one XML attribute when
 /// replayed on the default DOCX template.
 ///

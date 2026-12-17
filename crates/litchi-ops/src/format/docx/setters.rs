@@ -123,10 +123,54 @@ fn table_width(text: &str) -> Option<direct::Width> {
     (n >= 0).then_some(direct::Width::Twips(direct::Twips(n)))
 }
 
+/// An assignment can share an XML tag with previously admitted properties.
+/// Use the actual setter and serializer for large tags, including both
+/// slots written by the Latin font shorthand.
+fn replayable_tag(prior: &crate::Props<'_>, key: &str, value: &crate::PropValue<'_>) -> bool {
+    let font = key.starts_with("font");
+    let same_tag = |k: &str| {
+        if font {
+            k == "font" || k.starts_with("font.")
+        } else {
+            k.starts_with("lang.")
+        }
+    };
+    let fields = prior
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .filter(|(k, _)| same_tag(k))
+        .chain(std::iter::once((key, value)));
+    // Four family slots at six bytes per input byte still leave over
+    // a megabyte for tag syntax and the bounded theme and hint tokens.
+    if fields
+        .clone()
+        .all(|(_, v)| v.as_text().is_some_and(|s| s.len() <= 128 * 1024))
+    {
+        return true;
+    }
+    let mut run = direct::Run::default();
+    for (k, v) in fields {
+        let k = if k == "font" { "font.latin" } else { k };
+        let Ok((_, entry)) = super::spec::RUN_REGISTRY.resolve(k) else {
+            return false;
+        };
+        if entry
+            .prepare(crate::registry::Operation::Set, v, |setter, scalar| {
+                setter.apply_run(&mut run, scalar)
+            })
+            .is_err()
+        {
+            return false;
+        }
+    }
+    run.fits_replay_tokens()
+}
+
 /// A dump replays on the default template. Only body attributes go through
 /// its block reader. A style definition can carry the same keys in a
 /// separate part with its own limits.
 pub(crate) fn replayable_property(
+    prior: &crate::Props<'_>,
     element: crate::vocab::ElementKind,
     key: &str,
     value: &crate::PropValue<'_>,
@@ -142,7 +186,15 @@ pub(crate) fn replayable_property(
             Run | Paragraph | Hyperlink,
             "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
             | "lang.latin" | "lang.ea" | "lang.cs",
-        ) => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
+        ) => {
+            value.as_text().is_some_and(|s| !s.is_empty())
+                && attribute()
+                && replayable_tag(prior, key, value)
+        },
+        (
+            Run | Paragraph | Hyperlink,
+            "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
+        ) => replayable_tag(prior, key, value),
         (Hyperlink, "tooltip") => attribute(),
         // Table alternative text also has an independent physical write limit.
         (Table, "caption" | "description") => {

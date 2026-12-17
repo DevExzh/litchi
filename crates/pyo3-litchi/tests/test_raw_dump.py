@@ -18,7 +18,7 @@ import zipfile
 
 from _support import L, fixture
 from _typecheck import violations
-from litchi_py import AddedPart, ErrorCode, FileFormat, PartInfo, PartType, RawAction, RawSetResult, ViewMode
+from litchi_py import AddedPart, ErrorCode, File, FileFormat, PartInfo, PartType, RawAction, RawSetResult, ViewMode
 from litchi_py.types import MetaItem, Validation
 
 
@@ -138,6 +138,53 @@ class DumpTests(unittest.TestCase):
             saved = L.open_bytes(replay.to_bytes())
             self.assertEqual(saved.get(path)["format"][key], value)
             self.assertEqual(saved.dump(strict=True), commands)
+
+    def test_docx_dump_limits_serialized_font_and_language_tags(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        path = "/body/p[1]/r[1]"
+
+        def authored(tag: str) -> File:
+            data = io.BytesIO()
+            run = f"<w:p><w:r><w:rPr>{tag}<w:b/></w:rPr><w:t>Keep</w:t></w:r></w:p>"
+            with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+                for name in src.namelist():
+                    part = src.read(name)
+                    if name == "word/document.xml":
+                        part = part.replace(b"<w:body>", b"<w:body>" + run.encode())
+                    dst.writestr(name, part)
+            return L.open_bytes(data.getvalue())
+
+        def check_omission(tag: str, key: str) -> None:
+            source = authored(tag)
+            self.assertIn(key, source.get(path)["format"])
+            with self.assertRaises(L.LitchiError) as raised:
+                source.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = L.open_bytes(blank.batch(source.dump()).file.to_bytes())
+            self.assertEqual(replay.text(), "Keep")
+            self.assertTrue(replay.get(path)["format"]["bold"])
+            self.assertNotIn(key, replay.get(path)["format"])
+
+        for key, pattern in (
+            ("font.ascii", '<w:rFonts w:ascii="{}"/>'),
+            ("lang.latin", '<w:lang w:val="{}"/>'),
+            ("font.latin", '<w:rFonts w:ascii="{0}" w:hAnsi="{0}"/>'),
+        ):
+            # The Latin shorthand duplicates its value in the same tag.
+            slots = 2 if key == "font.latin" else 1
+            available = (4_194_304 - len(pattern.format(""))) // slots
+            value = ">" * (available // 4) + "a" * (available % 4)
+            saved = blank.batch(authored(pattern.format(value)).dump(strict=True)).file.to_bytes()
+            self.assertEqual(L.open_bytes(saved).get(path)["format"][key], value)
+            check_omission(pattern.format(value + "x"), key)
+
+        # Individually admissible attributes can overflow together.
+        quotes = '"' * 174_761
+        attrs = " ".join(
+            f"w:{name}='{quotes}{index}'"
+            for index, name in enumerate(("ascii", "hAnsi", "eastAsia", "cs"))
+        )
+        check_omission(f"<w:rFonts {attrs}/>", "font.cs")
 
     def test_strict_and_refused(self) -> None:
         with self.assertRaises(L.UnsupportedError) as raised:
