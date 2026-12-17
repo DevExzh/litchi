@@ -29,6 +29,7 @@ use crate::value::Scalar;
 /// the transaction coordinator uses them for source-bound replay and final
 /// semantic equality without serializing and reopening the workbook.
 pub(crate) struct Commit {
+    pub(crate) check_settings_ownership: bool,
     after_xlsx: Xlsx,
     source: xlsx::Package,
     target: xlsx::Package,
@@ -90,6 +91,7 @@ impl Commit {
                 base.clone()
             };
             let commit = Self {
+                check_settings_ownership: false,
                 after_xlsx,
                 source,
                 target,
@@ -143,6 +145,7 @@ impl Commit {
                 return Err(snapshot_limit(snapshot_bytes, max_snapshot_bytes));
             }
             let commit = Self {
+                check_settings_ownership: false,
                 after_xlsx: base.clone(),
                 source: original,
                 target,
@@ -157,6 +160,7 @@ impl Commit {
             .saturating_add(target.retained_bytes())
             .saturating_add(native_patch_bytes);
         let commit = Self {
+            check_settings_ownership: false,
             after_xlsx,
             source,
             target,
@@ -3126,6 +3130,7 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
         .with_property_wire(key.as_str().to_owned())
 }
 
+pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.
 ///
 /// This is deliberately kept behind the format adapter.  The transaction
@@ -3599,6 +3604,7 @@ pub(crate) mod coalesce {
                     Ok((
                         base.clone(),
                         Commit {
+                            check_settings_ownership: false,
                             after_xlsx: base.clone(),
                             source: original.clone(),
                             target,

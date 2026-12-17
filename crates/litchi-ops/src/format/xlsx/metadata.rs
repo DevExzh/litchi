@@ -80,7 +80,7 @@ impl Xlsx {
             .map(Some)
     }
 
-    // The two native transactions operate on private immutable snapshots.
+    // The native transactions operate on private immutable snapshots.
     // Publish only the final pair of endpoints, including on signed no-ops.
     fn set_settings(&self, props: &Props<'_>, limits: &SemanticLimits) -> Result<Commit> {
         use super::spec::{WORKBOOK_WRITE_TABLE, WorkbookSetter as Key};
@@ -88,10 +88,12 @@ impl Xlsx {
         use crate::registry::Operation;
         use crate::value::Scalar;
         use xlsx::calculation_properties::Mode;
-        use xlsx::workbook::settings::{Extended, Update};
+        use xlsx::workbook::settings::{Calculation, Extended, Update, theme::Colors};
 
         let mut update = Update::default();
         let mut extended = Extended::default();
+        let mut calculation = Calculation::default();
+        let mut colors = Colors::default();
         let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
         for (name, value) in props.iter() {
             let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str())?;
@@ -129,6 +131,26 @@ impl Xlsx {
                                 },
                             });
                         },
+                        (Key::Iterate, Some(Scalar::Bool(v))) => calculation.iterate = Some(v),
+                        (Key::Count, Some(Scalar::Int(v))) => calculation.count = Some(v as u32),
+                        (Key::Delta, Some(Scalar::Number(v))) => calculation.delta = Some(v),
+                        (Key::Precision, Some(Scalar::Bool(v))) => {
+                            calculation.full_precision = Some(v)
+                        },
+                        (Key::Theme(i), Some(Scalar::Color(v))) => {
+                            if let crate::value::Base::Rgb(rgb) = v.base()
+                                && rgb.is_opaque()
+                                && v.transforms().is_empty()
+                                && v.spreadsheet_tint().is_none()
+                            {
+                                colors[i] = Some([rgb.red(), rgb.green(), rgb.blue()]);
+                            } else {
+                                return Err(Error::new(
+                                    Code::InvalidValue,
+                                    "a theme slot requires an opaque RGB colour",
+                                ));
+                            }
+                        },
                         (Key::Application, Some(Scalar::Text(v))) => {
                             extended.application = Some(v.to_owned())
                         },
@@ -154,11 +176,25 @@ impl Xlsx {
         let mut target = source.clone();
         let mut changed = false;
         let mut bytes = 0;
-        if update != Update::default() {
+        if update != Update::default() || calculation != Calculation::default() {
+            // All of these attributes belong to the same workbook part.
+            // Retain one reversible patch, including when mode is present.
             let options = xlsx::EditOptions::default().with_max_retained_bytes(maximum);
-            let commit = source.set_workbook_settings(update, options)?;
+            let commit = if calculation == Calculation::default() {
+                source.set_workbook_settings(update, options)?
+            } else {
+                source.set_workbook_settings_with_calculation(update, calculation, options)?
+            };
             changed = commit.diagnostics().changed();
             bytes = commit.patch().retained_bytes();
+            target = commit.into_package();
+        }
+        if colors.iter().any(Option::is_some) {
+            let options =
+                xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
+            let commit = target.set_theme_colors(colors, options)?;
+            changed |= commit.diagnostics().changed();
+            bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
         }
         let app = extended != Extended::default();
@@ -177,7 +213,7 @@ impl Xlsx {
         } else {
             self.adopt_workbook(target.clone())
         };
-        Commit::from_metadata(
+        let mut commit = Commit::from_metadata(
             self,
             after,
             source,
@@ -186,7 +222,10 @@ impl Xlsx {
             props.len(),
             bytes,
             maximum,
-        )
+        )?;
+        commit.check_settings_ownership =
+            calculation != Calculation::default() || colors.iter().any(Option::is_some);
+        Ok(commit)
     }
 
     fn set_metadata(

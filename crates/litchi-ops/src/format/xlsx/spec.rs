@@ -24,7 +24,7 @@ static CALC_MODE: Tokens = Tokens::new(
     &[],
 );
 pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); workbook::WORKBOOK_PROPS.len() + 2];
+    let mut props = [PropSpec::new("", ValueType::Text); workbook::WORKBOOK_PROPS.len() + 14];
     let mut i = 0;
     while i < workbook::WORKBOOK_PROPS.len() {
         props[i] = workbook::WORKBOOK_PROPS[i];
@@ -32,6 +32,19 @@ pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
     }
     props[i] = PropSpec::new("firstSheet", ValueType::Int);
     props[i + 1] = PropSpec::new("calc.mode", ValueType::Token(&CALC_MODE));
+    props[i + 2] = PropSpec::new("calc.iterate", ValueType::Bool);
+    props[i + 3] = PropSpec::new("calc.iterateCount", ValueType::Int);
+    props[i + 4] = PropSpec::new("calc.iterateDelta", ValueType::Number);
+    props[i + 5] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
+    let color = ValueType::Color(ColorContext::Drawing);
+    props[i + 6] = PropSpec::new("theme.color.accent1", color);
+    props[i + 7] = PropSpec::new("theme.color.accent2", color);
+    props[i + 8] = PropSpec::new("theme.color.accent3", color);
+    props[i + 9] = PropSpec::new("theme.color.accent4", color);
+    props[i + 10] = PropSpec::new("theme.color.accent5", color);
+    props[i + 11] = PropSpec::new("theme.color.accent6", color);
+    props[i + 12] = PropSpec::new("theme.color.hlink", color);
+    props[i + 13] = PropSpec::new("theme.color.folHlink", color);
     props
 };
 pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();
@@ -1082,6 +1095,11 @@ pub(crate) enum WorkbookSetter {
     Date1904,
     FirstSheet,
     CalculationMode,
+    Iterate,
+    Count,
+    Delta,
+    Precision,
+    Theme(usize),
     Application,
     Pages,
     Words,
@@ -1113,7 +1131,7 @@ const COUNT: Constraint = Constraint::Int {
     min: 0,
     max: i32::MAX as i64,
 };
-pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 8, 2> = Table::new(
+pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 20, 3> = Table::new(
     [
         setting(
             "workbook.date1904",
@@ -1142,6 +1160,65 @@ pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 8, 2> = Table::new(
         setting("extended.words", WorkbookSetter::Words, COUNT),
         setting("extended.characters", WorkbookSetter::Characters, COUNT),
         setting("extended.totalTime", WorkbookSetter::TotalTime, COUNT),
+        setting("calc.iterate", WorkbookSetter::Iterate, Constraint::None),
+        setting(
+            "calc.iterateCount",
+            WorkbookSetter::Count,
+            Constraint::Int { min: 1, max: 32767 },
+        ),
+        setting(
+            "calc.iterateDelta",
+            WorkbookSetter::Delta,
+            Constraint::Number {
+                min: 0.0,
+                max: f64::MAX,
+            },
+        ),
+        setting(
+            "calc.fullPrecision",
+            WorkbookSetter::Precision,
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent1",
+            WorkbookSetter::Theme(0),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent2",
+            WorkbookSetter::Theme(1),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent3",
+            WorkbookSetter::Theme(2),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent4",
+            WorkbookSetter::Theme(3),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent5",
+            WorkbookSetter::Theme(4),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.accent6",
+            WorkbookSetter::Theme(5),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.hlink",
+            WorkbookSetter::Theme(6),
+            Constraint::None,
+        ),
+        setting(
+            "theme.color.folHlink",
+            WorkbookSetter::Theme(7),
+            Constraint::None,
+        ),
     ],
     [
         Alias {
@@ -1151,6 +1228,10 @@ pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 8, 2> = Table::new(
         Alias {
             name: "calcmode",
             entry: 2,
+        },
+        Alias {
+            name: "iterate",
+            entry: 8,
         },
     ],
 );
