@@ -1141,6 +1141,45 @@ fn page_table_has_no_inline_selector() -> TestResult<()> {
 }
 
 #[test]
+fn rotated_page_line_has_a_scaled_path_and_rises_to_the_right() -> TestResult<()> {
+    use litchi_iwa_common::shape::{geometry::Point, line::Segment};
+    use litchi_iwa_protos::shape_style_codec as codec;
+
+    let source = include_bytes!("../../../test-data/iwork/pages/floating-text.pages");
+    let payload = message_payload(source, 1_732_679, 2011)?;
+    let (segment, flip) = litchi_iwa_style::shape_path::line_segment(&payload)?
+        .ok_or_else(|| io::Error::other("expected a straight line"))?;
+    assert!(!flip);
+    // The page path starts at the bottom left and ends at the top right.
+    let expected = Segment::new(
+        Point {
+            x: 131.349,
+            y: 495.390,
+        },
+        Point {
+            x: 378.651,
+            y: 352.610,
+        },
+    )?;
+    assert!(segment.matches(expected), "{segment:?}");
+    let stored = codec::line(&payload, codec::Limits::DEFAULT)?.unwrap();
+    let (point, size, angle) = expected.geometry();
+    assert!((point.x - 112.22045).abs() < 0.001);
+    assert!((point.y - 424.0).abs() < 0.001);
+    assert!((size.width - stored.natural_width).abs() < 0.001);
+    assert!((angle - 30.0).abs() < 0.001);
+    let identical = codec::rewrite_line(
+        &payload,
+        stored.geometry,
+        stored.natural_width,
+        codec::Limits::DEFAULT,
+    )?;
+    assert!(!identical.changed());
+    assert_eq!(identical.as_bytes(), payload);
+    Ok(())
+}
+
+#[test]
 fn floating_text_uses_page_order_without_body_anchors() -> TestResult<()> {
     use litchi_pages::drawable::PageDrawable;
 
