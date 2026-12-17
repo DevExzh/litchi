@@ -152,7 +152,7 @@ impl Node<'_> {
         let Item::Sheet(sheet) = self.item() else {
             return Ok((Props::new(), Props::new(), false));
         };
-        let mut tab = Props::new().with(
+        let mut tab = Props::with_capacity(1).with(
             Key::wire("name"),
             super::node::sheet_name(self.file(), sheet.position).to_owned(),
         );
