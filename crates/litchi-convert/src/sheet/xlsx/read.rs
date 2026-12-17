@@ -902,6 +902,61 @@ pub(in crate::sheet) fn independent_formula(expr: &crate::sheet::formula::Expr) 
     independent
 }
 
+/// A broken shared group can leave a scalar expression on its master
+/// and only a cached value on its followers. The normal cell iterator
+/// sees the latter as ordinary values, so consult the reader's repairs.
+fn report_discarded_formulas(
+    worksheet: &litchi_xlsx::Worksheet,
+    index: usize,
+    sheet: &Sheet,
+    recorder: &mut Recorder<'_>,
+) -> std::result::Result<(), ReadError> {
+    use litchi_xlsx::{CellDefect, Defect, ToleranceLocation};
+
+    let repairs = worksheet.tolerance_report()?;
+    let mut remaining = repairs.discarded_shared_formulas();
+    if remaining == 0 {
+        return Ok(());
+    }
+    for repair in repairs {
+        let (Defect::Cell(CellDefect::BrokenSharedFormulaGroup), ToleranceLocation::Cell(at)) =
+            (&repair.defect, &repair.location)
+        else {
+            continue;
+        };
+        if matches!(worksheet.cell(*at)?.stored(), Some(XCell::Formula(_))) {
+            continue;
+        }
+        let row = at.row().get();
+        let column = at.column().get();
+        let cache = sheet
+            .cells
+            .binary_search_by_key(&(row, column), |cell| (cell.row, cell.column))
+            .map_or(&Value::Blank, |i| &sheet.cells[i].value);
+        crate::sheet::names::lost_formula(
+            recorder,
+            Location::Cell {
+                sheet: index,
+                row,
+                column,
+            },
+            cache,
+        )?;
+        remaining -= 1;
+        if remaining == 0 {
+            return Ok(());
+        }
+    }
+    // The defect sample is bounded. Do not let an unrecorded loss pass
+    // a strict export, or invent an address for it.
+    recorder.dropped(
+        Category::Formulas,
+        Location::Sheet { sheet: index },
+        Reason::UnreadableSource,
+    )?;
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the sheet reader threads the workbook-wide tables it fills"
@@ -1073,6 +1128,7 @@ fn read_sheet(
         }
     }
     sheet.normalize();
+    report_discarded_formulas(worksheet, index, sheet, recorder)?;
     for merge in worksheet.merges()? {
         let start = merge.start();
         let (last_row, last_column) = merge.end();

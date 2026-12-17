@@ -349,6 +349,7 @@ fn orphaned_shared_formula_member_keeps_its_cached_value() {
     ));
 
     let report = both_reports(&bytes);
+    assert_eq!(report.discarded_shared_formulas(), 1);
     assert_eq!(
         worksheet_entries(&report),
         [(

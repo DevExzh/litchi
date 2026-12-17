@@ -234,6 +234,11 @@ worksheets in an XLS file specify different calculation modes, the
 converter uses the first worksheet's mode and reports each conflicting
 sheet. ODS export reports the loss of a non-default calculation mode.
 
+If an XLSX shared formula has no usable source expression, conversion
+keeps its saved result when available and reports the lost formula.
+Strict conversion refuses the loss. Cells with their own usable
+expressions can still be exported as individual formulas.
+
 Excel conversions preserve supported character formatting in shared and
 inline strings. An unformatted prefix stays separate from later font changes.
 Between XLSX and XLSB, formatted text and pronunciation guides keep their

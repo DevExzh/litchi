@@ -26,6 +26,120 @@ fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 #[test]
+fn unresolved_shared_formulas_report_the_follower_without_discarding_the_master() {
+    use litchi_convert::Location;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/FormatConditionTests.xlsx");
+    // The shared groups start above the cells that actually carry expressions.
+    // The reader can preserve those expressions, but cannot infer their followers.
+    for target in [
+        FileFormat::Xls,
+        FileFormat::Xlsb,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
+    ] {
+        let result = convert(source, target, &Options::new()).unwrap();
+        let mut rows = result
+            .report
+            .findings()
+            .iter()
+            .filter_map(|item| match item.location {
+                Location::Cell {
+                    sheet: 1,
+                    row,
+                    column: 0,
+                } if item.category == Category::Formulas
+                    && item.reason == Reason::CachedValueOnly =>
+                {
+                    Some(row + 1)
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        assert_eq!(rows, [25, 30, 31], "{target:?}");
+    }
+}
+
+#[test]
+fn shared_formula_loss_distinguishes_saved_results_and_refuses_strict_exports() {
+    use litchi_convert::Location;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for (cache, expected) in [
+        ("<x:v>0</x:v>", Reason::CachedValueOnly),
+        ("", Reason::FormulaNotTranslatable),
+    ] {
+        let input = replace_xlsx_xml(
+            source,
+            "/xl/worksheets/sheet1.xml",
+            "</x:row>",
+            &format!(r#"<x:c r="B1"><x:f t="shared" si="7"/>{cache}</x:c></x:row>"#),
+        );
+        for target in [FileFormat::Xls, FileFormat::Xlsb] {
+            let result = convert(&input, target, &Options::new()).unwrap();
+            let findings = result.report.findings();
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            assert_eq!(findings[0].category, Category::Formulas);
+            assert_eq!(
+                findings[0].location,
+                Location::Cell {
+                    sheet: 0,
+                    row: 0,
+                    column: 1
+                }
+            );
+            assert_eq!(findings[0].reason, expected);
+            assert!(matches!(
+                convert(&input, target, &strict),
+                Err(Error::LossRefused { finding }) if *finding == findings[0]
+            ));
+        }
+    }
+}
+
+#[test]
+fn shared_formula_loss_survives_a_full_sample_of_repaired_masters() {
+    use std::fmt::Write;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let mut rows = String::new();
+    for row in 2..=1025 {
+        write!(rows, r#"<x:row r="{row}"><x:c r="A{row}"><x:f t="shared" si="{row}">1+1</x:f><x:v>2</x:v></x:c></x:row>"#).unwrap();
+    }
+    let with_rows = |rows: &str| {
+        replace_xlsx_xml(
+            source,
+            "/xl/worksheets/sheet1.xml",
+            "</x:sheetData>",
+            &format!("{rows}</x:sheetData>"),
+        )
+    };
+    // Each malformed master still carries its own complete expression.
+    convert(&with_rows(&rows), FileFormat::Xls, &strict).unwrap();
+    rows.push_str(
+        r#"<x:row r="1026"><x:c r="A1026"><x:f t="shared" si="1"/><x:v>2</x:v></x:c></x:row>"#,
+    );
+    let input = with_rows(&rows);
+    let source = litchi_xlsx::Package::from_bytes(&input).unwrap();
+    let sheet = source.workbook().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.tolerance_report().unwrap().unrecorded(), 1);
+    assert_eq!(
+        sheet
+            .tolerance_report()
+            .unwrap()
+            .discarded_shared_formulas(),
+        1
+    );
+    assert!(matches!(
+        convert(&input, FileFormat::Xls, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::Formulas
+    ));
+}
+
+#[test]
 fn implicit_inline_cells_keep_run_boundaries_in_strict_conversions() {
     let input = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
     let strict = Options::new().on_loss(OnLoss::Fail);
