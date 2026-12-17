@@ -175,7 +175,9 @@ impl Reader<'_, '_, '_> {
         depth: u32,
         context: Context,
     ) -> Result<Vec<Block>> {
-        let mut blocks = Vec::new();
+        // Avoid spare full-sized blocks in single-paragraph cells. Nested
+        // paragraphs can collapse into one table, so cap the initial size.
+        let mut blocks = Vec::with_capacity(paragraphs.len().clamp(1, 4));
         let mut index = 0;
         while index < paragraphs.len() {
             let paragraph = paragraphs[index];

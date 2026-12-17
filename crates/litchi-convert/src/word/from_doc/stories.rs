@@ -90,7 +90,9 @@ impl Reader<'_, '_, '_> {
     ) -> Result<Vec<(u32, Block)>> {
         let blocks = self.document.story_blocks(story).map_err(read_error)?;
         let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
-        let mut out = Vec::new();
+        // A complete story contributes one model block per source block.
+        // A note or header range can be a tiny slice of the same story.
+        let mut out = Vec::with_capacity(if range.is_none() { blocks.len() } else { 0 });
         for block in blocks.iter() {
             let cp = block.cp_range();
             if let Some((start, end)) = range
@@ -335,11 +337,12 @@ impl Reader<'_, '_, '_> {
                 props.numbering = numbering;
             }
         }
-        let mut inlines = Vec::new();
         let mut fields = FieldState::default();
         let mut mark = RunProps::default();
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
+        // Most paragraphs have one run. Long sequences can coalesce.
+        let mut inlines = Vec::with_capacity(run_count.min(4));
         for (index, run) in runs.enumerate() {
             let inherited = !self.adjusted_styles.is_empty()
                 && (self.adjusted_styles.contains(&style_index)
@@ -1172,6 +1175,9 @@ fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
 
 /// Joins adjacent text items of one formatting.
 fn merge_text(inlines: &mut Vec<Inline>) {
+    if inlines.len() == inlines.capacity() && inlines.len() <= 1 {
+        return;
+    }
     let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in inlines.drain(..) {
         if let (
