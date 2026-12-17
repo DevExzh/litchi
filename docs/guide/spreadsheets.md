@@ -60,6 +60,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+On an XLSB workbook, read `firstSheet` and `calc.mode` at `/`. Both are
+read-only. `firstSheet` is the zero-based position of the leftmost tab in
+the primary window, including chart tabs. It can differ from `activeTab`
+and is absent if there is no workbook view. `calc.mode` is `auto`, `manual`
+or `autoExceptTables`.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8

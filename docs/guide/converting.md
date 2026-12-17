@@ -220,7 +220,20 @@ Grouped BIFF findings include the occurrence count and first source offset.
 Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
 Password-to-open encryption and unsupported legacy BIFF versions return errors.
 
+Direct exports from Excel 4.0 and Excel 5.0/95 to XLSX, XLSB and ODS use
+the saved formula results. The report identifies formula records replaced
+by their cached values and omitted content such as chart tabs and defined
+names. A shared formula definition and its member cells count as separate
+records. To keep supported formulas, upgrade to BIFF8 first.
+
 ## Fidelity findings
+
+Conversions between XLS, XLSX and XLSB preserve the calculation mode and
+the position of the leftmost tab independently of the active sheet. If
+worksheets in an XLS file specify different calculation modes, the
+converter uses the first worksheet's mode and reports each conflicting
+sheet. ODS export reports the loss of a non-default calculation mode.
+
 
 Conversion reports distinguish a retained value from a value that had to be
 normalized for the target format. For XLSX → XLS, a note with an empty author
