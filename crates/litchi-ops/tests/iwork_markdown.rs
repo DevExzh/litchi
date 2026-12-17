@@ -116,6 +116,38 @@ mod pages {
     use super::*;
 
     #[test]
+    fn blank_tables_and_the_margins_of_a_single_cell_keep_their_dimensions() {
+        let source = read("pages/body-table-catalog-native.pages");
+        let empty = source.to_markdown().unwrap();
+        let (first, second) = empty.split_once("## Table 2").unwrap();
+        assert_eq!(
+            first
+                .lines()
+                .filter(|&line| line == "|  |  |  |  |")
+                .count(),
+            5
+        );
+        assert_eq!(second.lines().filter(|&line| line == "|  |  |").count(), 3);
+
+        let edited = source
+            .set(
+                "/body/tbl[1]/tr[4]/tc[3]",
+                litchi_ops::props! { litchi_ops::keys::TEXT => "C4" },
+            )
+            .unwrap();
+        let markdown = edited.to_markdown().unwrap();
+        let (first, after) = markdown.split_once("## Table 2").unwrap();
+        assert_eq!(after, second);
+        assert!(
+            first.ends_with(concat!(
+                "|  |  |  |  |\n|----------|----------|----------|----------|\n",
+                "|  |  |  |  |\n|  |  |  |  |\n|  |  | C4 |  |\n|  |  |  |  |\n\n"
+            )),
+            "{markdown}"
+        );
+    }
+
+    #[test]
     fn anchors_preserve_the_order_of_body_text_and_populated_tables() {
         let file = read("pages/body-table-cells-native.pages");
         let markdown = file.to_markdown().unwrap();
@@ -208,6 +240,10 @@ mod pages {
         let markdown = file.to_markdown().unwrap();
         let (before, after) = markdown.split_once("| Quarter |").unwrap();
         assert!(before.starts_with("Plan 🎯\n\n"), "{markdown}");
+        assert!(
+            after.starts_with("  |\n|----------|----------|\n|  |  |\n"),
+            "{markdown}"
+        );
         assert!(after.contains("\n\nNorth\n\n"), "{markdown}");
     }
 
@@ -309,6 +345,26 @@ mod keynote {
     }
 
     #[test]
+    fn sparse_slide_tables_keep_blank_rows_and_merged_cells() {
+        let markdown = read("keynote/table-discovery.key").to_markdown().unwrap();
+        assert_eq!(
+            markdown
+                .lines()
+                .filter(|&line| line == "|  |  |  |  |")
+                .count(),
+            4
+        );
+        let merged = read("keynote/slide-table-read-native.key")
+            .to_markdown()
+            .unwrap();
+        assert_eq!(merged.matches("<tr>").count(), 5);
+        assert!(
+            merged.contains("<td colspan=\"2\" rowspan=\"2\"></td>"),
+            "{merged}"
+        );
+    }
+
+    #[test]
     fn title_body_text_boxes_and_tables_appear_once_without_notes() {
         let file = read("keynote/slide-table-read-native.key");
         let markdown = file.to_markdown().unwrap();
@@ -321,7 +377,7 @@ mod keynote {
             "Buffa lazy\\-view migration verification",
             "2026\\-08\\-07",
             "Buffa discovery",
-            "| Café 北京 | 12.5 | true | 13.5 |",
+            "<td>Café 北京</td><td>12.5</td><td>true</td><td>13.5</td>",
         ] {
             assert_eq!(markdown.matches(text).count(), 1, "{text} in {markdown}");
         }

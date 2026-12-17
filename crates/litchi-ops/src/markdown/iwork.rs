@@ -54,6 +54,15 @@ fn table(
         book.push(format_args!("## {title}\n\n"))?;
     }
     let mut grid = book.grid();
+    // The sparse iterator omits empty cells, even for a visible table with
+    // no content. Include the two corners before expanding any merged spans.
+    if let (Some(row), Some(column)) = (
+        table.row_count().checked_sub(1),
+        table.column_count().checked_sub(1),
+    ) {
+        grid.include_cell(0, 0)?;
+        grid.include_cell(row, column)?;
+    }
     for cell in table.iter_cells() {
         let at = cell.position();
         grid.cell(at.row(), at.column(), cell.display_text())?;

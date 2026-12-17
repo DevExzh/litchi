@@ -144,6 +144,8 @@ fn main() -> litchi::Result<()> {
 
 With the `markdown` feature, Pages tables appear between the surrounding
 text and Numbers uses one section per worksheet. Keynote includes on-slide
-text boxes and tables in source order. Speaker notes remain available
+text boxes and tables in source order. Pages and Keynote tables keep
+their outer rows and columns, including a completely blank grid.
+Speaker notes remain available
 through `Slide::notes` and in whole-file plain text. Merged cells use HTML
 row and column spans.

@@ -325,8 +325,8 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
-    /// Slides specify a physical table, including any blank outer cells.
-    #[cfg(feature = "pptx")]
+    /// Document and slide tables have physical bounds, including blank cells.
+    #[cfg(any(feature = "pptx", feature = "pages", feature = "keynote"))]
     pub(super) fn include_cell(&mut self, r: u32, c: u32) -> Result<()> {
         let cell = Rectangle {
             r,
