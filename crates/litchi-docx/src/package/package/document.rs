@@ -340,28 +340,18 @@ impl Package {
             None => MainReplacement::Copied(candidate.xml_bytes().to_vec()),
         };
         self.edit_semantic_opc("apply", move |opc| {
+            let mut stories = crate::document::readback::AffectedParts::default();
             for (change, forward) in &graph_changes {
                 apply_graph_change(opc, change, *forward)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
-                if *forward {
-                    for part in change.parts.iter() {
-                        crate::document::readback::story(&part.content_type, &[], &part.blob)?;
-                    }
-                }
-                for part in change.replaced.iter() {
-                    let name = litchi_opc::PackURI::new(part.name.clone()).map_err(Error::Uri)?;
-                    let changed = opc.get_part(&name)?;
-                    let before = if *forward { &part.before } else { &part.after };
-                    crate::document::readback::story(
-                        changed.content_type(),
-                        before,
-                        &changed.blob_arc(),
-                    )?;
-                }
+                stories.record(change, *forward);
             }
             if let Some((graph, insert, expected_digest)) = graph_transition {
                 apply_transfer_graph(opc, &graph, insert)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+                if insert {
+                    stories.inserted(&graph.parts, &graph.main_relationships);
+                }
                 let actual = relationship_graph_digest_opc(opc)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
                 if actual != expected_digest.as_ref() {
@@ -376,7 +366,7 @@ impl Package {
                 MainReplacement::Proven(proof) => part.set_blob_verified(proof),
                 MainReplacement::Copied(bytes) => part.set_blob(bytes),
             }
-            Ok(())
+            stories.validate(opc)
         })?;
         Ok(candidate)
     }

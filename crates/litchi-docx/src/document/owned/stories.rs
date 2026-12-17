@@ -1169,6 +1169,56 @@ mod tests {
 
     const HEADER: &str = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Old</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>tail</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:hdr>"#;
 
+    fn ascii_font(name: &str) -> properties::Run {
+        let mut run = properties::Run::default();
+        run.fonts.get_or_insert_default().ascii = Some(name.to_owned());
+        run
+    }
+
+    #[test]
+    fn related_stories_validate_only_the_final_payload_regardless_of_mime_case() {
+        let oversized = "a".repeat(crate::document::MAX_BLOCK_ATTRIBUTE_BYTES + 1);
+        for role in [Role::Header, Role::Footer] {
+            let file = Package::new().unwrap();
+            let mut edit = file.edit().unwrap();
+            let story = NewStory::new("Keep").with_run(ascii_font(&oversized));
+            let name = edit.add_header_footer(role, Kind::Primary, &story).unwrap();
+            let correct = |run: &mut properties::Run| *run = ascii_font("Arial");
+            edit.format_story(&name, None, Some(&correct)).unwrap();
+            let file = edit.commit().unwrap().into_package();
+
+            let mut graph = file.edit_opc();
+            let uri = litchi_opc::PackURI::new(name.clone()).unwrap();
+            let part = graph.package_mut().get_part_mut(&uri).unwrap();
+            let mime = part
+                .content_type()
+                .replacen("application/", "Application/", 1);
+            part.set_content_type(mime).unwrap();
+            let file = graph.commit().unwrap().into_package();
+            for corrected in [false, true] {
+                let mut edit = file.edit().unwrap();
+                edit.format_story(&name, None, Some(&|run| *run = ascii_font(&oversized)))
+                    .unwrap();
+                if !corrected {
+                    assert!(matches!(
+                        edit.commit(),
+                        Err(Error::Document(crate::Error::BlockReadLimit { .. }))
+                    ));
+                    continue;
+                }
+                edit.format_story(&name, None, Some(&correct)).unwrap();
+                let file = edit.commit().unwrap().into_package();
+                let reopened = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+                let xml = reopened.part_xml(&name).unwrap().unwrap();
+                assert!(String::from_utf8_lossy(&xml).contains("Arial"));
+                let story =
+                    crate::header_footer::Story::from_shared_bytes(xml, Kind::Primary).unwrap();
+                story.blocks().unwrap();
+                assert!(story.text().unwrap().contains("Keep"));
+            }
+        }
+    }
+
     #[test]
     fn text_refuses_fields_and_text_beside_the_first_paragraph() {
         assert!(story_with_text(HEADER.as_bytes(), "New", false).is_err());

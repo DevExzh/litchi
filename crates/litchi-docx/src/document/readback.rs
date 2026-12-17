@@ -85,19 +85,64 @@ impl super::Snapshot {
     }
 }
 
-/// Header and footer parts have their own compatibility profile. Styles
-/// and numbering do not go through a story block reader.
-pub(crate) fn story(
-    content_type: &str,
-    before: &[u8],
-    after: &std::sync::Arc<Vec<u8>>,
-) -> Result<()> {
-    use litchi_opc::constants::content_type::{WML_FOOTER, WML_HEADER};
-    if matches!(content_type, WML_HEADER | WML_FOOTER) && changed(before, after) {
-        crate::header_footer::Story::from_shared_bytes(after.clone(), Default::default())?
-            .blocks()?;
+/// A transaction can replace or remove a part several times. Remember
+/// identities only, then resolve the surviving stories through the same
+/// relationships as the reader. OPC part names compare ignoring ASCII case.
+#[derive(Default)]
+pub(crate) struct AffectedParts {
+    names: std::collections::BTreeSet<String>,
+    relationships: std::collections::BTreeSet<String>,
+}
+
+impl AffectedParts {
+    pub(crate) fn record(&mut self, change: &super::GraphChange, forward: bool) {
+        if forward {
+            self.inserted(&change.parts, &change.relationships);
+        }
+        self.names.extend(
+            change
+                .replaced
+                .iter()
+                .map(|part| part.name.to_ascii_lowercase()),
+        );
     }
-    Ok(())
+
+    pub(crate) fn inserted(
+        &mut self,
+        parts: &[super::TransferPart],
+        relationships: &[super::TransferRelationship],
+    ) {
+        self.names
+            .extend(parts.iter().map(|part| part.name.to_ascii_lowercase()));
+        self.relationships
+            .extend(relationships.iter().map(|rel| rel.id.clone()));
+    }
+
+    pub(crate) fn validate(mut self, opc: &litchi_opc::OpcPackage) -> Result<()> {
+        if self.names.is_empty() && self.relationships.is_empty() {
+            return Ok(());
+        }
+        let main = opc.main_document_part()?;
+        let entries = crate::header_footer::catalog::entries_of(main.rels())?;
+        for entry in &entries {
+            if self.relationships.contains(entry.relationship_id()) {
+                self.names.insert(entry.name().to_ascii_lowercase());
+            }
+        }
+        for entry in entries {
+            if self.names.remove(&entry.name().to_ascii_lowercase()) {
+                let name =
+                    litchi_opc::PackURI::new(entry.name().to_owned()).map_err(crate::Error::Uri)?;
+                let part = opc.get_part(&name)?;
+                crate::header_footer::Story::from_shared_bytes(
+                    part.blob_arc(),
+                    Default::default(),
+                )?
+                .blocks()?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
