@@ -311,20 +311,28 @@ fn batches_mix_destination_kinds_atomically() {
 fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
-    assert_eq!(
-        refusal(source.set(
-            "/body/tbl[1]/tr[1]/tc[1]",
-            props! {litchi_ops::Key::wire("valign") => "top"}
-        )),
-        Code::UnsupportedCapability
-    );
-    assert_eq!(
-        refusal(source.set(
-            "/body/p[2]/hyperlink[1]",
-            props! {litchi_ops::Key::wire("url") => "x"}
-        )),
-        Code::UnsupportedCapability
-    );
+    let row = "/body/tbl[1]/tr[1]";
+    let link = "/body/p[2]/hyperlink[1]";
+    let picture = "/body/p[3]/picture[1]";
+    for (path, key, value) in [
+        (row, "header", "false"),
+        (row, "height", "650pt"),
+        (row, "cantSplit", "true"),
+        ("/body/tbl[1]/tr[1]/tc[1]", "valign", "bottom"),
+        (picture, "width", "96pt"),
+        (picture, "height", "96pt"),
+        ("/field[1]", "fldLock", "true"),
+        (link, "url", "https://example.org/new"),
+        (link, "anchor", "Target"),
+        (link, "tooltip", "Next"),
+        (link, "tgtFrame", "Window"),
+    ] {
+        assert_eq!(
+            refusal(source.set(path, props! {litchi_ops::Key::wire(key) => value})),
+            Code::UnsupportedCapability,
+            "{path} {key}"
+        );
+    }
     assert_eq!(
         refusal(source.remove("/body/tbl[1]/tr[1]/tc[1]")),
         Code::UnsupportedCapability

@@ -84,6 +84,141 @@ mod bench {
         Props::from_wire([(spec.set_key, support::value(spec, i, generation))])
     }
 
+    // Include detection, parsing and teardown in the measured operation.
+    // Metadata on a retained handle and saving an edited document exercise
+    // different code from a cold metadata read and an unmodified save.
+    #[cfg(feature = "rtf")]
+    fn cold_rtf(c: &mut Criterion) {
+        use std::fmt::Write as _;
+        let mut source = String::from(r"{\rtf1\ansi{\stylesheet");
+        // A cold open validates each style's typed identity and inheritance.
+        for id in 0..5 {
+            write!(source, r"{{\s{id} Style {id};}}").unwrap();
+        }
+        source.push_str(r"}{\info{\title Lists}}{\*\listtable");
+        for id in 1..=10 {
+            write!(source,r"{{\list\listtemplateid{id}{{\listlevel\levelnfc0\levelstartat1{{\leveltext\'02\'00.;}}{{\levelnumbers\'01;}}}}\listid{id}}}").unwrap();
+        }
+        source.push_str(r"}{\*\listoverridetable");
+        for id in 1..=10 {
+            write!(
+                source,
+                r"{{\listoverride\listid{id}\listoverridecount0\ls{id}}}"
+            )
+            .unwrap();
+        }
+        source.push_str(r"}\sectd\cols2");
+        for i in 0..400 {
+            write!(source, r"\pard\plain\s{}\ls{}\ilvl0\li720\fi-360\fs22 Item {i} with {{\b bold}} and {{\i italic}} text.\par ", i % 5, i % 10 + 1).unwrap();
+        }
+        source.push('}');
+        let bytes = source.into_bytes();
+        let sample = litchi::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(sample.to_bytes().unwrap(), bytes);
+        let mut group = c.benchmark_group("cold/rtf");
+        group.throughput(Throughput::Bytes(bytes.len() as u64));
+        group.bench_function("metadata", |b| {
+            b.iter_batched(
+                || bytes.clone(),
+                |input| {
+                    let file = litchi::open_bytes(input).unwrap();
+                    black_box(file.metadata().unwrap());
+                },
+                BatchSize::SmallInput,
+            )
+        });
+        group.bench_function("save", |b| {
+            b.iter_batched(
+                || bytes.clone(),
+                |input| {
+                    let file = litchi::open_bytes(input).unwrap();
+                    black_box(file.to_bytes().unwrap());
+                },
+                BatchSize::SmallInput,
+            )
+        });
+        group.finish();
+    }
+
+    /// Split hexadecimal digits, including odd runs that divide a byte.
+    /// Report throughput in decoded bytes for every layout.
+    #[cfg(feature = "rtf")]
+    fn rtf_picture_hex(c: &mut Criterion) {
+        use std::fmt::Write as _;
+        let png = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/images/png/lena.png"),
+        )
+        .unwrap();
+        let mut hex = String::with_capacity(png.len() * 2);
+        for byte in &png {
+            write!(hex, "{byte:02x}").unwrap();
+        }
+        // Use the same sequence of run lengths on every benchmark run.
+        let mut state = 0x9e37_79b9_u32;
+        let random: Vec<_> = (0..4096)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                1 + (state >> 26) as usize
+            })
+            .collect();
+        let layouts: &[(&str, &[usize], &str)] = &[
+            ("continuous", &[hex.len()], ""),
+            ("2", &[2], " "),
+            ("8", &[8], " "),
+            ("16", &[16], " "),
+            ("30", &[30], " "),
+            ("64", &[64], " "),
+            ("128", &[128], " "),
+            ("24_8", &[24, 8], " "),
+            ("14_18", &[14, 18], " "),
+            ("8_2", &[8, 2], " "),
+            ("3_5", &[3, 5], " "),
+            ("random_1_to_64", &random, " "),
+            ("crlf64", &[64], "\r\n"),
+            ("crlf128", &[128], "\r\n"),
+        ];
+        let mut group = c.benchmark_group("cold/rtf/picture_hex");
+        group.throughput(Throughput::Bytes(png.len() as u64));
+        for &(label, widths, separator) in layouts {
+            let mut source = String::from(
+                r"{\rtf1\ansi\sectd\cols2\pard Image {\pict\pngblip\picw512\pich512\picwgoal1440\pichgoal960 ",
+            );
+            let mut rest = hex.as_str();
+            for &width in widths.iter().cycle() {
+                let (run, tail) = rest.split_at(width.min(rest.len()));
+                source.push_str(run);
+                if tail.is_empty() {
+                    break;
+                }
+                source.push_str(separator);
+                rest = tail;
+            }
+            source.push_str(r"} End\par}");
+            let bytes = source.into_bytes();
+            group.bench_function(BenchmarkId::new("open", label), |b| {
+                b.iter_batched(
+                    || bytes.clone(),
+                    |input| black_box(litchi::open_bytes(input).unwrap()),
+                    BatchSize::PerIteration,
+                );
+            });
+            let props = Props::from_wire([("columns", "3")]);
+            group.bench_function(BenchmarkId::new("section_edit", label), |b| {
+                b.iter_batched(
+                    || bytes.clone(),
+                    |input| {
+                        let file = litchi::open_bytes(input).unwrap();
+                        let edited = file.set("/section[1]", props.clone()).unwrap();
+                        black_box(edited.to_bytes().unwrap())
+                    },
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+        group.finish();
+    }
+
     #[cfg(feature = "conversion")]
     fn convert_notes(c: &mut Criterion) {
         use std::fmt::Write;
@@ -191,6 +326,11 @@ mod bench {
         let ops = numbers("LITCHI_BENCH_OPS", "1000,10000");
         for spec in selected() {
             let name = spec.name;
+            #[cfg(feature = "rtf")]
+            if name == "rtf" {
+                cold_rtf(c);
+                rtf_picture_hex(c);
+            }
             #[cfg(all(feature = "odt", any(feature = "markdown", feature = "conversion")))]
             if name == "odt" {
                 #[cfg(feature = "conversion")]

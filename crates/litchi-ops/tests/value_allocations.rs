@@ -959,3 +959,23 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
         );
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_metadata_and_clean_save_do_not_build_an_edit_index() {
+    let probe = |count| {
+        let mut source = String::from(
+            r"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\sbasedon0 Heading;}}{\info{\title Lists}}\sectd\cols2",
+        );
+        for _ in 0..count {
+            source.push_str(r"\pard\s1{\uc2\u945??}{\b Heading}\par ");
+        }
+        source.push('}');
+        let file = litchi_ops::open_bytes(source.as_bytes().to_vec()).unwrap();
+        let metadata = allocation_measure(|| file.metadata().unwrap());
+        let (allocations, bytes) = allocation_measure(|| file.to_bytes().unwrap());
+        assert_eq!(file.to_bytes().unwrap(), source.as_bytes());
+        (metadata, allocations, bytes - source.len())
+    };
+    assert_eq!(probe(1), probe(1024));
+}
