@@ -445,14 +445,6 @@ fn check_materialized_cell_limit(observed: usize) -> Result<(), Error> {
 impl SidecarReadBudget for PagesCellReadBudget {
     type Error = Error;
 
-    fn segments(
-        &mut self,
-    ) -> Option<
-        &mut litchi_numbers_wire::table_data_list::shared::SegmentCache<sidecars::SidecarValue>,
-    > {
-        Some(&mut self.decoded.segments)
-    }
-
     fn list_options(
         &mut self,
         _kind: SidecarKind,

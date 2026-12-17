@@ -517,43 +517,12 @@ impl<'a> Iterator for GridIter<'a> {
     }
 }
 
-// Most tables own a unique buffer. Share it only when a reader has
-// proven that another table has the same immutable cell contents.
-#[derive(Clone)]
-enum CellStorage {
-    Owned(Box<[Cell]>),
-    Shared(std::sync::Arc<[Cell]>),
-}
-
-impl std::ops::Deref for CellStorage {
-    type Target = [Cell];
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Owned(cells) => cells,
-            Self::Shared(cells) => cells,
-        }
-    }
-}
-
-impl PartialEq for CellStorage {
-    fn eq(&self, other: &Self) -> bool {
-        self[..] == other[..]
-    }
-}
-
-impl fmt::Debug for CellStorage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self[..].fmt(f)
-    }
-}
-
 /// An immutable, sparse semantic table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     name: Box<str>,
     dimensions: Dimensions,
-    cells: CellStorage,
+    cells: Box<[Cell]>,
     column_headers: Box<[String]>,
     row_headers: Box<[String]>,
 }
@@ -565,7 +534,7 @@ impl Table {
         Self {
             name: name.into().into_boxed_str(),
             dimensions,
-            cells: CellStorage::Owned(Box::new([])),
+            cells: Box::new([]),
             column_headers: Box::new([]),
             row_headers: Box::new([]),
         }
@@ -832,33 +801,7 @@ impl Table {
     /// Consumes the table and returns its immutable sparse cells.
     #[must_use]
     pub fn into_cells(self) -> Box<[Cell]> {
-        match self.cells {
-            CellStorage::Owned(cells) => cells,
-            CellStorage::Shared(cells) => Box::from(cells.as_ref()),
-        }
-    }
-
-    /// Reuse immutable numeric cell storage when the values and positions
-    /// match exactly. Names, dimensions and formatting remain independent.
-    pub fn share_numeric_cells(&mut self, previous: &mut Self) {
-        fn same(left: &Cell, right: &Cell) -> bool {
-            left.position() == right.position()
-                && matches!((left.value(),right.value()), (Value::Number(a),Value::Number(b)) if a.get().to_bits()==b.get().to_bits())
-        }
-        if self.cells.is_empty()
-            || self.cells.len() != previous.cells.len()
-            || !self
-                .cells
-                .iter()
-                .zip(previous.cells.iter())
-                .all(|(a, b)| same(a, b))
-        {
-            return;
-        }
-        if let CellStorage::Owned(owned) = &mut previous.cells {
-            previous.cells = CellStorage::Shared(std::mem::take(owned).into());
-        }
-        self.cells = previous.cells.clone();
+        self.cells
     }
 }
 
@@ -1008,15 +951,7 @@ impl Builder {
                     self.cells[index].formula_cache = None;
                 },
                 Err(index) => {
-                    // A tiny table cannot fill the default initial capacity
-                    // of four cells. Allocate only the possible addresses.
-                    let extent = self.dimensions.rows.saturating_mul(self.dimensions.columns);
-                    let reserve = if self.cells.is_empty() && extent < 4 {
-                        self.cells.try_reserve_exact(extent as usize)
-                    } else {
-                        self.cells.try_reserve(1)
-                    };
-                    if let Err(_allocation) = reserve {
+                    if let Err(_allocation) = self.cells.try_reserve(1) {
                         return Err(InsertError::new(
                             Error::Allocation {
                                 resource: "table cells",
@@ -1222,7 +1157,7 @@ impl Builder {
         Ok(Table {
             name: self.name.into_boxed_str(),
             dimensions: self.dimensions,
-            cells: CellStorage::Owned(self.cells.into_boxed_slice()),
+            cells: self.cells.into_boxed_slice(),
             column_headers: self.column_headers.into_boxed_slice(),
             row_headers: self.row_headers.into_boxed_slice(),
         })
@@ -1253,40 +1188,6 @@ mod tests {
 
     fn number(value: f64) -> Value {
         Value::number(value).expect("finite test number")
-    }
-
-    #[test]
-    fn numeric_storage_sharing_preserves_bits_positions_names_and_ownership() {
-        let make = |name: &str, column, value| {
-            let mut builder = Table::builder(name, Dimensions::new(1, 2));
-            builder
-                .set(At::new(0, column), number(value))
-                .expect("valid cell");
-            builder.finish().expect("valid table")
-        };
-        let mut first = make("first", 0, 0.);
-        let mut second = make("second", 0, 0.);
-        second.share_numeric_cells(&mut first);
-        assert_eq!(first.name(), "first");
-        assert_eq!(second.name(), "second");
-        assert!(std::ptr::eq(
-            first.iter_cells().next().unwrap(),
-            second.iter_cells().next().unwrap()
-        ));
-        for mut other in [
-            make("position", 1, 0.),
-            make("sign", 0, -0.),
-            make("value", 0, 1.),
-        ] {
-            other.share_numeric_cells(&mut first);
-            assert!(!std::ptr::eq(
-                first.iter_cells().next().unwrap(),
-                other.iter_cells().next().unwrap()
-            ));
-        }
-        let copy = second.into_cells();
-        assert_eq!(copy[0].value(), &number(0.));
-        assert_eq!(first.into_cells(), copy);
     }
 
     #[test]

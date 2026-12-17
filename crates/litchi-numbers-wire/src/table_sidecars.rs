@@ -143,7 +143,7 @@ impl SidecarValue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SidecarList {
     kind: SidecarKind,
-    entries: table_data_list::shared::Entries<SidecarValue>,
+    entries: std::sync::Arc<[(u32, SidecarValue)]>,
 }
 
 impl SidecarList {
@@ -193,7 +193,10 @@ impl SidecarList {
     /// Look up one sidecar entry by its cell-local key.
     #[must_use]
     pub fn get(&self, key: u32) -> Option<&SidecarValue> {
-        self.entries.get(key)
+        self.entries
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+            .ok()
+            .map(|index| &self.entries[index].1)
     }
 
     /// Iterate sorted sidecar keys and values.
@@ -221,8 +224,6 @@ fn value_matches_kind(value: &SidecarValue, kind: SidecarKind) -> bool {
 /// key because one native object may carry several distinct list types.
 #[derive(Default)]
 pub struct DecodedSidecars {
-    /// Physical segment payloads shared by distinct list roots.
-    pub segments: table_data_list::shared::SegmentCache<SidecarValue>,
     /// Lists shared by different models.
     pub lists: std::collections::HashMap<(u64, SidecarKind), SidecarList>,
     /// Payload identities mapped to validated text storage identities.
@@ -431,10 +432,6 @@ impl std::error::Error for SidecarIssue {}
 /// read.  Implementations should update their cumulative ledger only after a
 /// strict report is available, while retaining attempted work on failures.
 pub trait SidecarReadBudget {
-    /// Source-local storage for validated shared segments, when available.
-    fn segments(&mut self) -> Option<&mut table_data_list::shared::SegmentCache<SidecarValue>> {
-        None
-    }
     /// Adapter error type.
     type Error;
 
@@ -550,33 +547,16 @@ where
 {
     let max_entries = budget.max_entries(kind);
     let mut decoder = SidecarListDecoder { kind, budget };
-    let policy = table_data_list::ListReadPolicy {
-        max_entries,
-        ..Default::default()
-    };
-    if let Some(mut cache) = decoder.budget.segments().map(std::mem::take) {
-        let result = table_data_list::shared::read_list(
-            object_id,
-            kind.list_type(),
-            root_messages,
-            |segment_id, decoder| resolve_segment(segment_id, decoder.budget),
-            &mut decoder,
-            policy,
-            &mut cache,
-        );
-        cache.finish_table(result.is_ok());
-        if let Some(target) = decoder.budget.segments() {
-            *target = cache;
-        }
-        return result.map(|entries| SidecarList { kind, entries });
-    }
     let values = table_data_list::read_list_with_decoder(
         object_id,
         kind.list_type(),
         root_messages,
         |segment_id, decoder| resolve_segment(segment_id, decoder.budget),
         &mut decoder,
-        policy,
+        table_data_list::ListReadPolicy {
+            max_entries,
+            ..table_data_list::ListReadPolicy::default()
+        },
     )?;
     SidecarList::from_entries(kind, values).map_err(|issue| decoder.budget.map_issue(issue))
 }

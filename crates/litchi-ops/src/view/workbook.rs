@@ -76,7 +76,10 @@ pub(crate) enum Inner<'a> {
 }
 
 impl<'a> WorkbookView<'a> {
-    #[cfg(feature = "markdown")]
+    #[cfg(all(
+        feature = "markdown",
+        any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods")
+    ))]
     pub(crate) fn inner(&self) -> Inner<'a> {
         self.0
     }

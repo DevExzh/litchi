@@ -42,44 +42,6 @@ fn cache(package: &Package, at: At) -> Result<u64> {
     Ok(value.get().to_bits())
 }
 
-// The original checksums cover the scalar lines. Validate the additional
-// display lines separately while keeping those checksums and the comparison
-// against archived generator output byte-for-byte intact.
-#[cfg(test)]
-fn scalar_text(file: &File) -> litchi_ops::Result<String> {
-    let rendered = file.text()?;
-    let File::Numbers(handle) = file else {
-        panic!("expected Numbers")
-    };
-    let mut lines = rendered.split('\n');
-    let mut original = Vec::new();
-    for sheet in handle.numbers().unwrap().sheets() {
-        if !sheet.name().is_empty() {
-            original.push(lines.next().unwrap());
-        }
-        for table in sheet.tables() {
-            if !table.name().is_empty() {
-                original.push(lines.next().unwrap());
-            }
-            for cell in table.iter_cells().filter(|cell| !cell.value().is_empty()) {
-                original.push(lines.next().unwrap());
-                if matches!(cell.value(), Value::Date(_) | Value::Duration(_))
-                    || cell.formula_cache().is_some()
-                {
-                    assert_eq!(lines.next(), Some(cell.display_text().as_ref()));
-                }
-            }
-        }
-    }
-    assert_eq!(lines.next(), None);
-    Ok(original.join("\n"))
-}
-
-#[cfg(not(test))]
-fn scalar_text(file: &File) -> litchi_ops::Result<String> {
-    file.text()
-}
-
 fn input_workbook(input: Input) -> Result<Package> {
     Ok(Package::new()
         .edit_table_cells(0usize, 0usize)?
@@ -261,7 +223,7 @@ fn selectors(out: &mut Vec<u8>) -> Result {
                             "{literal} {selector}"
                         );
                     }
-                    writeln!(out, "{:?}", scalar_text(&edited)?)?;
+                    writeln!(out, "{:?}", edited.text()?)?;
                 }
             }
         }

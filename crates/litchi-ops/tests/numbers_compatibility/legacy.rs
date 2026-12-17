@@ -179,7 +179,7 @@ fn tied_cell(
         crc32(&data),
         table.get(A),
         table.get(B),
-        scalar_text(&file)?,
+        file.text()?,
         crc32(table.to_csv().as_bytes())
     )?;
     for key in ["value", "text"] {
@@ -190,7 +190,7 @@ fn tied_cell(
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mutation = file
             .set(selector.as_str(), props! {Key::wire("value")=>"chosen"})
-            .and_then(|p| scalar_text(&litchi_ops::open_bytes(p.to_bytes()?)?))
+            .and_then(|p| litchi_ops::open_bytes(p.to_bytes()?)?.text())
             .map_err(|e| e.code());
         writeln!(out, "{selector} {hits:?} {mutation:?}")?;
     }
@@ -232,7 +232,7 @@ fn mixed_cells(out: &mut Vec<u8>) -> Result {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let mutation = file
                 .set(selector.as_str(), props! {Key::wire("value")=>"changed"})
-                .and_then(|p| scalar_text(&p))
+                .and_then(|p| p.text())
                 .map_err(|e| e.code());
             writeln!(out, "{selector} {hits:?} {mutation:?}")?;
         }
@@ -302,7 +302,7 @@ fn mixed_formula_values(out: &mut Vec<u8>, directory: Option<&Path>) -> Result {
             "{number} {:?} {:?} {:?} {:?} {:?}",
             table.get(A),
             table.to_csv(),
-            scalar_text(&file)?,
+            file.text()?,
             sheet.cell(1, 1)?.value(),
             table.formula_cache(B)
         )?;
@@ -324,7 +324,7 @@ fn selector_results(out: &mut Vec<u8>, file: &File, literal: &str) -> Result {
             if matches!(op, "=" | "!=" | "<") {
                 let outcome = file
                     .set(selector.as_str(), props! {Key::wire("value")=>"HIT"})
-                    .and_then(|change| scalar_text(&litchi_ops::open_bytes(change.to_bytes()?)?))
+                    .and_then(|change| litchi_ops::open_bytes(change.to_bytes()?)?.text())
                     .map_err(|e| e.code());
                 write!(out, " {outcome:?}")?;
             }

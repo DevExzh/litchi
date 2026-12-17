@@ -60,97 +60,7 @@ pub use litchi_iwa_common::table::model::{
 /// selector API. The owned sparse storage, bounded grid, and CSV projection
 /// live in the shared common model.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Table(litchi_iwa_common::table::model::Table, DecimalCells);
-
-pub(crate) type DecimalCells = std::sync::Arc<[(At, Decimal)]>;
-
-/// The decimal display settings carried by a native numeric cell.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Decimal {
-    pub(crate) coefficient: u128,
-    pub(crate) exponent: i32,
-    pub(crate) style: DecimalStyle,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DecimalStyle {
-    pub(crate) places: Option<u8>,
-    pub(crate) grouped: bool,
-    pub(crate) percent: bool,
-    pub(crate) parentheses: bool,
-}
-
-impl Decimal {
-    fn render(self, number: f64) -> String {
-        let mut coefficient = self.coefficient;
-        let mut exponent = self.exponent + if self.style.percent { 2 } else { 0 };
-        // Round the unsigned coefficient at the requested decimal place.
-        // A divisor larger than u128 is more than twice any 113-bit coefficient.
-        if let Some(places) = self.style.places {
-            let shift = -i32::from(places) - exponent;
-            if shift > 0 {
-                coefficient = 10_u128.checked_pow(shift as u32).map_or(0, |divisor| {
-                    coefficient / divisor + u128::from(coefficient % divisor >= divisor / 2)
-                });
-                exponent += shift;
-            }
-        }
-        if coefficient == 0 {
-            exponent = 0;
-        }
-        let mut digits = coefficient.to_string();
-        if exponent >= 0 {
-            digits.extend(std::iter::repeat_n('0', exponent as usize));
-        } else {
-            let fraction = (-exponent) as usize;
-            if digits.len() <= fraction {
-                digits = format!("{coefficient:0width$}", width = fraction + 1);
-            }
-            digits.insert(digits.len() - fraction, '.');
-            if self.style.places.is_none() {
-                digits.truncate(digits.trim_end_matches('0').trim_end_matches('.').len());
-            }
-        }
-        if let Some(places) = self.style.places.filter(|&n| n > 0) {
-            if exponent >= 0 {
-                digits.push('.');
-            }
-            let padding = i32::from(places) + exponent.min(0);
-            digits.extend(std::iter::repeat_n('0', padding as usize));
-        }
-        if !number.is_sign_negative()
-            && (!self.style.grouped || digits.find('.').unwrap_or(digits.len()) <= 3)
-        {
-            if self.style.percent {
-                digits.push('%');
-            }
-            return digits;
-        }
-        let mut result = String::new();
-        if number.is_sign_negative() {
-            result.push(if self.style.parentheses { '(' } else { '-' });
-        }
-        let integer = digits.find('.').unwrap_or(digits.len());
-        if self.style.grouped && integer > 3 {
-            for (index, digit) in digits[..integer].chars().enumerate() {
-                if index != 0 && (integer - index).is_multiple_of(3) {
-                    result.push(',');
-                }
-                result.push(digit);
-            }
-            result.push_str(&digits[integer..]);
-        } else {
-            result.push_str(&digits);
-        }
-        if self.style.percent {
-            result.push('%');
-        }
-        if number.is_sign_negative() && self.style.parentheses {
-            result.push(')');
-        }
-        result
-    }
-}
+pub struct Table(litchi_iwa_common::table::model::Table);
 
 /// The shared table representation accepted by host and cross-format APIs.
 pub type SharedTable = litchi_iwa_common::table::model::Table;
@@ -159,7 +69,7 @@ impl Table {
     /// Creates an empty immutable table with a declared extent.
     #[must_use]
     pub fn new(name: impl Into<String>, dimensions: Dimensions) -> Self {
-        Self(SharedTable::new(name, dimensions), Default::default())
+        Self(SharedTable::new(name, dimensions))
     }
 
     /// Creates a mutable builder for a table.
@@ -171,72 +81,7 @@ impl Table {
     /// Wraps the shared table model in the Numbers compatibility facade.
     #[must_use]
     pub fn from_shared(table: SharedTable) -> Self {
-        Self(table, Default::default())
-    }
-
-    pub(crate) fn reuse_cells(mut self, previous: Option<&mut Self>) -> Self {
-        if let Some(table) = previous {
-            self.0.share_numeric_cells(&mut table.0);
-        }
-        self
-    }
-
-    pub(crate) fn with_decimals(mut self, decimals: DecimalCells) -> Self {
-        self.1 = decimals;
-        self
-    }
-
-    /// Format a Number or Percentage cell with its explicit decimal places,
-    /// grouping and negative parentheses. Uses a period as decimal separator.
-    /// Returns `None` for automatic and unsupported formats.
-    #[must_use]
-    pub fn formatted_number(&self, position: At) -> Option<String> {
-        let index = self
-            .1
-            .binary_search_by_key(&position, |entry| entry.0)
-            .ok()?;
-        let number = match self.get(position)? {
-            Value::Number(n) => n.get(),
-            Value::Formula(_) => match self.formula_cache(position)? {
-                FormulaCachedValue::Number(n) => n.get(),
-                _ => return None,
-            },
-            _ => return None,
-        };
-        Some(self.1[index].1.render(number))
-    }
-
-    /// Iterate cells in row order with their optional formatted numeric
-    /// display. Each ordered list is traversed once, including sparse tables.
-    pub fn iter_cells_with_formats(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (&Cell, Option<String>)> + '_ {
-        let mut formats = self.1.iter().peekable();
-        let mut last = None::<(Decimal, bool, String)>;
-        self.iter_cells().map(move |cell| {
-            let decimal = formats.next_if(|(at, _)| *at == cell.position());
-            let formatted = decimal.and_then(|(_, decimal)| {
-                let value = match cell.value() {
-                    Value::Number(n) => n.get(),
-                    Value::Formula(_) => match cell.formula_cache()? {
-                        FormulaCachedValue::Number(n) => n.get(),
-                        _ => return None,
-                    },
-                    _ => return None,
-                };
-                let negative = value.is_sign_negative();
-                if let Some((previous, sign, display)) = &last
-                    && previous == decimal
-                    && *sign == negative
-                {
-                    return Some(display.clone());
-                }
-                let display = decimal.render(value);
-                last = Some((*decimal, negative, display.clone()));
-                Some(display)
-            });
-            (cell, formatted)
-        })
+        Self(table)
     }
 
     /// Consumes the Numbers facade and returns the shared table model.

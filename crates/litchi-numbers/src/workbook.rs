@@ -282,7 +282,6 @@ pub struct Workbook {
 struct State {
     sheets: Arc<[Sheet]>,
     plain_text_len: usize,
-    include_display: bool,
     diagnostics: Option<SourceDiagnostics>,
 }
 
@@ -503,14 +502,11 @@ impl Workbook {
             }
         }
 
-        // Preserve the plain scalar projection under a caller's exact byte
-        // ceiling when the additional display lines would exceed it.
-        let (plain_text_len, include_display) = checked_plain_text_len(&sheets, max_text_bytes)?;
+        let plain_text_len = checked_plain_text_len(&sheets, max_text_bytes)?;
         Ok(Self {
             state: Arc::new(State {
                 sheets: Arc::from(sheets.into_boxed_slice()),
                 plain_text_len,
-                include_display,
                 diagnostics: None,
             }),
         })
@@ -529,7 +525,6 @@ impl Workbook {
             state: Arc::new(State {
                 sheets: Arc::clone(&document.state.sheets),
                 plain_text_len: document.state.plain_text_len,
-                include_display: document.state.include_display,
                 diagnostics: Some(SourceDiagnostics { metadata, stats }),
             }),
         }
@@ -625,9 +620,7 @@ impl Workbook {
     ///
     /// Sheets and tables retain source order; materialized cells retain
     /// row-major order. Non-empty sheet names, table names, and cell display
-    /// values are emitted with one newline between values. A formula source
-    /// or a date or duration in seconds is followed by its readable result
-    /// when present and the complete projection fits the text budget. Headers, missing
+    /// values are emitted with one newline between values. Headers, missing
     /// cells, auxiliary drawings, comments, charts, templates, and source
     /// storages are outside this rooted workbook projection.
     ///
@@ -641,13 +634,7 @@ impl Workbook {
             .map_err(|_allocation| ReadError::Allocation {
                 amount: self.state.plain_text_len,
             })?;
-        self.for_each_plain_text_line(|line| {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(line);
-            true
-        });
+        append_plain_text(&self.state.sheets, &mut text);
         debug_assert_eq!(text.len(), self.state.plain_text_len);
         Ok(text)
     }
@@ -661,7 +648,6 @@ impl Workbook {
         F: FnMut(&str) -> bool,
     {
         let mut scratch = String::new();
-        let mut last_number = None;
         for sheet in self.state.sheets.iter() {
             if !sheet.name().is_empty() {
                 if !visit(sheet.name()) {
@@ -674,30 +660,17 @@ impl Workbook {
                         return;
                     }
                 }
-                for (cell, formatted) in table.iter_cells_with_formats() {
+                for cell in table.iter_cells() {
                     let line = match cell.value() {
                         Value::Empty => continue,
                         Value::Text(text) | Value::Formula(text) => text.as_str(),
                         value => {
-                            let bits = match value {
-                                Value::Number(n) => Some(n.get().to_bits()),
-                                _ => None,
-                            };
-                            if bits.is_none() || bits != last_number {
-                                scratch.clear();
-                                append_value_text(value, &mut scratch);
-                                last_number = bits;
-                            }
+                            scratch.clear();
+                            append_value_text(value, &mut scratch);
                             scratch.as_str()
                         },
                     };
                     if !line.is_empty() && !visit(line) {
-                        return;
-                    }
-                    if self.state.include_display
-                        && let Some(extra) = display_line(cell, formatted)
-                        && !visit(&extra)
-                    {
                         return;
                     }
                 }
@@ -756,30 +729,7 @@ fn checked_text_add(current: usize, added: usize, limit: usize) -> Result<usize>
     Ok(total)
 }
 
-fn display_line<'a>(
-    cell: &'a crate::Cell,
-    formatted: Option<String>,
-) -> Option<std::borrow::Cow<'a, str>> {
-    if let Some(formatted) = formatted {
-        return ((matches!(cell.value(), Value::Number(_)) && formatted.ends_with('%'))
-            || formatted != cell.value().as_text())
-        .then_some(std::borrow::Cow::Owned(formatted));
-    }
-    if matches!(cell.value(), Value::Date(_) | Value::Duration(_))
-        || (matches!(cell.value(), Value::Formula(s) if !s.is_empty())
-            && cell.formula_cache().is_some())
-    {
-        let display = cell.display_text();
-        if !display.is_empty() {
-            return Some(display);
-        }
-    }
-    None
-}
-
-fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool)> {
-    let mut extra = 0usize;
-    let mut last_number = None;
+fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<usize> {
     let mut length = 0usize;
     let mut lines = 0usize;
     for sheet in sheets {
@@ -790,36 +740,19 @@ fn checked_plain_text_len(sheets: &[Sheet], limit: usize) -> Result<(usize, bool
             if !table.name().is_empty() {
                 charge_plain_text_line(&mut length, &mut lines, table.name().len(), limit)?;
             }
-            for (cell, formatted) in table.iter_cells_with_formats() {
+            for cell in table.iter_cells() {
                 if cell.value().is_empty() {
                     continue;
                 }
-                let value_len = match cell.value() {
-                    Value::Number(n) => {
-                        let bits = n.get().to_bits();
-                        if let Some((previous, len)) = last_number
-                            && previous == bits
-                        {
-                            len
-                        } else {
-                            let len = value_text_len(cell.value());
-                            last_number = Some((bits, len));
-                            len
-                        }
-                    },
-                    other => value_text_len(other),
-                };
+                let value_len = value_text_len(cell.value());
                 if value_len == 0 {
                     continue;
                 }
                 charge_plain_text_line(&mut length, &mut lines, value_len, limit)?;
-                if let Some(display) = display_line(cell, formatted) {
-                    extra = extra.saturating_add(display.len()).saturating_add(1);
-                }
             }
         }
     }
-    Ok((checked_text_add(length, extra, limit)?, extra != 0))
+    Ok(length)
 }
 
 fn charge_plain_text_line(
@@ -863,6 +796,36 @@ impl fmt::Write for CountingWriter {
     fn write_str(&mut self, value: &str) -> fmt::Result {
         self.bytes = self.bytes.checked_add(value.len()).ok_or(fmt::Error)?;
         Ok(())
+    }
+}
+
+fn append_plain_text(sheets: &[Sheet], output: &mut String) {
+    fn start_line(output: &mut String) {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+    }
+    for sheet in sheets {
+        if !sheet.name().is_empty() {
+            start_line(output);
+            output.push_str(sheet.name());
+        }
+        for table in sheet.tables() {
+            if !table.name().is_empty() {
+                start_line(output);
+                output.push_str(table.name());
+            }
+            for cell in table.iter_cells() {
+                match cell.value() {
+                    Value::Empty => continue,
+                    Value::Text(text) | Value::Formula(text) if text.is_empty() => continue,
+                    value => {
+                        start_line(output);
+                        append_value_text(value, output);
+                    },
+                }
+            }
+        }
     }
 }
 

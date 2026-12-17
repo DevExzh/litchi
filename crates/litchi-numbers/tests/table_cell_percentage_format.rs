@@ -261,17 +261,6 @@ fn percentage_transaction_types_are_strictly_typed_send_sync_and_redacted() -> T
 fn percentage_selectors_and_option_semantics_are_explicit() -> TestResult {
     let source = shared_source()?;
     let package = Package::from_bytes(&source)?;
-    let table = package.sheets()[0].at(0)?.unwrap();
-    assert_eq!(
-        table.formatted_number(selected_position()).as_deref(),
-        Some("123,450.00%")
-    );
-    assert!(
-        package
-            .workbook_ref()
-            .plain_text()?
-            .contains("1234.5\n123,450.00%")
-    );
     let expected = fixed_percentage(2, NegativeStyle::Parentheses, ThousandsSeparator::Shown);
     assert_eq!(
         package.table_cell_percentage_format(0usize, 0usize, selected_position())?,
@@ -1205,37 +1194,5 @@ fn percentage_missing_metadata_is_rejected_without_publication() -> TestResult {
     let without_metadata = Catalog::from_bytes(&source, Default::default())?
         .reassemble_with_deletions_to_bytes(&[], &[fixture::METADATA_MEMBER], Limits::default())?;
     assert_rejected_or_owner(&without_metadata)?;
-    Ok(())
-}
-
-#[test]
-fn decimal_scaling_and_rounding_keep_the_native_digits() -> TestResult {
-    for (coefficient, exponent, places, expected) in [
-        (29u128, -2i32, 253, "29%"),
-        (1005, -5, 2, "1.01%"),
-        (99995, -5, 2, "100.00%"),
-        (123456789123456789, -18, 18, "12.345678912345678900%"),
-        (123456789123456789, -18, 253, "12.3456789123456789%"),
-    ] {
-        let source = rewrite_payload(&shared_source()?, &native_payload(258, places, 0, false)?)?;
-        let source = fixture::rewrite_tile_cells(&source, |cells| {
-            let bits = coefficient | (((6176 + exponent) as u128) << 113);
-            cells[0][12..28].copy_from_slice(&bits.to_le_bytes());
-            Ok(())
-        })?;
-        let package = Package::from_bytes(&source)?;
-        let table = package.sheets()[0].at(0)?.unwrap();
-        assert_eq!(
-            table.formatted_number(selected_position()).as_deref(),
-            Some(expected)
-        );
-        assert!(
-            package
-                .workbook_ref()
-                .plain_text()?
-                .lines()
-                .any(|line| line == expected)
-        );
-    }
     Ok(())
 }

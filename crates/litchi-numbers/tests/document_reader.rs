@@ -674,7 +674,7 @@ fn zip_input_limit_is_exact_across_path_borrowed_and_shared_sources() -> TestRes
 #[test]
 fn semantic_text_is_deterministic_and_excludes_empty_values_and_headers() -> TestResult {
     let document = semantic_document()?;
-    let expected = "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n12.25\n2001-01-01 00:00:12.250\n-3.5\n-3.5s\nERROR: bad";
+    let expected = "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n12.25\n-3.5\nERROR: bad";
     let text = document.plain_text()?;
     assert_eq!(text, expected);
     assert_eq!(document.text_len(), expected.len());
@@ -700,7 +700,7 @@ fn rooted_formula_source_is_materialized_once_in_semantic_text() -> TestResult {
             .ok_or_else(|| std::io::Error::other("synthetic formula table is missing"))?;
         assert!(matches!(table.get_a1("A1")?, Some(Value::Formula(value)) if value == "=203"));
         assert!(matches!(table.get_a1("B1")?, Some(Value::Text(value)) if value == "Rich cell"));
-        let expected = "Formula sheet\nFormula table\n=203\n0\nRich cell";
+        let expected = "Formula sheet\nFormula table\n=203\nRich cell";
         assert_eq!(document.plain_text()?, expected);
         assert_eq!(document.text_len(), expected.len());
         assert_eq!(document.stats().map(|stats| stats.sheet_count), Some(1));

@@ -1174,136 +1174,6 @@ fn default_archive_info_bounds_are_safe(message_infos: &[MessageInfo]) -> bool {
     outside == 0
 }
 
-// Bound lookahead by one allocation. Dense components often have
-// hundreds of consecutive objects with one short message header. Count
-// their frames without walking payloads or retaining any metadata. This
-// is only a capacity hint. Admission always runs on every original byte.
-fn short_frames(mut input: &[u8], bound: usize) -> usize {
-    fn next(input: &[u8]) -> Option<&[u8]> {
-        let (&width, rest) = input.split_first()?;
-        if width >= 128 {
-            return None;
-        }
-        let (header, tail) = rest.split_at_checked(usize::from(width))?;
-        let id = header.strip_prefix(&[8])?;
-        let (_, skip) = litchi_iwa_common::decode_varint_from_bytes(id).ok()?;
-        let (&width, body) = id.get(skip..)?.strip_prefix(&[18])?.split_first()?;
-        if usize::from(width) != body.len() {
-            return None;
-        }
-        let kind = body.strip_prefix(&[8])?;
-        let (_, skip) = litchi_iwa_common::decode_varint_from_bytes(kind).ok()?;
-        let body = kind.get(skip..)?;
-        let length = body
-            .strip_prefix(&[0x12, 3, 1, 0, 5])
-            .unwrap_or(body)
-            .strip_prefix(&[24])?;
-        let (size, _) = litchi_iwa_common::decode_varint_from_bytes(length).ok()?;
-        tail.get(usize::try_from(size).ok()?..)
-    }
-    let mut count = 0;
-    while count < bound
-        && let Some(tail) = next(input)
-    {
-        count += 1;
-        input = tail;
-    }
-    count
-}
-
-// A flat ArchiveInfo often contains only an identifier and an array of
-// type/length pairs, optionally with packed object references. The
-// caller has already charged the complete wire tree. Decode this exact
-// canonical layout straight into the retained records, avoiding a second
-// array of message metadata. Any other layout uses the full codec, including
-// its source-provenance handling for unknown and noncanonical fields.
-fn flat_header(source: &[u8], count: usize, limits: Limits) -> Option<ArchiveInfo> {
-    fn varint(input: &mut &[u8]) -> Option<u64> {
-        let (value, size) = litchi_iwa_common::decode_varint_from_bytes(input).ok()?;
-        if size != u64_varint_length(value) {
-            return None;
-        }
-        *input = &input[size..];
-        Some(value)
-    }
-
-    let mut input = source.strip_prefix(&[0x08])?;
-    let identifier = varint(&mut input)?;
-    if count == 0 || !input.starts_with(&[0x12]) {
-        return None;
-    }
-    let mut messages = Vec::new();
-    for index in 0..count {
-        // Only short entries can match this layout. A one-byte length
-        // prefix is canonical and bounds the slice before any field read.
-        let (length, rest) = input.strip_prefix(&[0x12])?.split_first()?;
-        if *length >= 128 {
-            return None;
-        }
-        let (entry, remaining) = rest.split_at_checked(usize::from(*length))?;
-        input = remaining;
-        let mut body = entry.strip_prefix(&[0x08])?;
-        let type_ = u32::try_from(varint(&mut body)?).ok()?;
-        // A versioned primary message can precede a long flat tail. Let
-        // the full codec prove this bounded prefix, including all metadata.
-        // The fast path still requires byte-for-byte canonical framing.
-        if index == 0 && count >= 32 && body.first() == Some(&0x12) {
-            let prefix = &source[..source.len() - remaining.len()];
-            let mut primary = ArchiveInfo::decode(prefix, limits).ok()?;
-            if primary.message_infos.len() != 1
-                || encode_archive_info(&primary, limits).ok()? != prefix
-            {
-                return None;
-            }
-            messages.try_reserve_exact(count).ok()?;
-            messages.push(primary.message_infos.pop()?);
-            continue;
-        }
-        // Also accept the exact packed version tuple emitted by the
-        // conventional encoder. Other versions still use the full codec.
-        let versions = if let Some(rest) = body.strip_prefix(&[0x12, 3, 1, 0, 5]) {
-            body = rest;
-            SmallVec::from_buf([1, 0, 5])
-        } else {
-            SmallVec::new()
-        };
-        body = body.strip_prefix(&[0x18])?;
-        let length = u32::try_from(varint(&mut body)?).ok()?;
-        let mut references = Vec::new();
-        if !body.is_empty() {
-            let (width, mut packed) = body.strip_prefix(&[0x2a])?.split_first()?;
-            if usize::from(*width) != packed.len() {
-                return None;
-            }
-            // Count terminators before reserving. The one-byte record
-            // length bounds this scan, even for a truncated final ID.
-            let count = packed.iter().filter(|byte| **byte < 128).count();
-            if count == 0 {
-                return None;
-            }
-            references.try_reserve_exact(count).ok()?;
-            while !packed.is_empty() {
-                references.push(varint(&mut packed)?);
-            }
-        }
-        if index == 0 {
-            messages.try_reserve_exact(count).ok()?;
-        }
-        messages.push(MessageInfo {
-            type_,
-            length,
-            versions,
-            object_references: references,
-            ..MessageInfo::conventional(type_, length)
-        });
-    }
-    input.is_empty().then_some(ArchiveInfo {
-        identifier: Some(identifier),
-        message_infos: messages,
-        should_merge: None,
-    })
-}
-
 /// Metadata for one payload in an archive object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageInfo {
@@ -4554,18 +4424,12 @@ impl Archive {
             })?;
             let header_admission =
                 preflight_header_with_admission(header, HeaderKind::ArchiveInfo, limits)?;
-            let (archive_info, archive_info_admission, flat) =
-                if let Some(info) = flat_header(header, header_admission.message_infos, limits) {
-                    let admission = check_archive_info_constructor(&info, limits)?;
-                    (info, admission, true)
-                } else {
-                    let (info, admission) = ArchiveInfo::decode_with_preflight_and_admission(
-                        header,
-                        limits,
-                        header_admission.preflight,
-                    )?;
-                    (info, admission, false)
-                };
+            let (archive_info, archive_info_admission) =
+                ArchiveInfo::decode_with_preflight_and_admission(
+                    header,
+                    limits,
+                    header_admission.preflight,
+                )?;
             if let Some(identifiers) = discarded_identifiers.as_mut() {
                 let identifier = archive_info.identifier.ok_or_else(|| {
                     Error::invalid_archive(object_start, "object is missing its archive identifier")
@@ -4582,7 +4446,7 @@ impl Archive {
             }
             let selected = selected_identifier
                 .is_none_or(|identifier| archive_info.identifier == Some(identifier));
-            let source_provenance = if selected && !flat {
+            let source_provenance = if selected {
                 // Most headers are already canonical. Compare against the
                 // admitted fields in place, without building another codec
                 // object graph or allocating a serialization for each one.
@@ -4672,26 +4536,6 @@ impl Archive {
                         data: owned,
                     });
                     cursor = end;
-                }
-                if objects.len() == objects.capacity() {
-                    // Do one bounded lookahead after the first validated record.
-                    // At the tail, even a zero-length header needs a prefix.
-                    let remaining = &data[payload_end..];
-                    let available = limits.max_objects() - objects.len();
-                    let mut growth = objects
-                        .len()
-                        .min(remaining.len().saturating_add(1))
-                        .min(available);
-                    if objects.is_empty() && selected_identifier.is_none() {
-                        // A run of short frames can span several thousand
-                        // objects. Reserve their actual slot count once, up
-                        // to one MiB of metadata, before retaining messages.
-                        let bound = (1024 * 1024 / size_of::<ArchiveObject>()).min(available - 1);
-                        growth = growth.max(short_frames(remaining, bound) + 1);
-                    }
-                    objects
-                        .try_reserve_exact(growth.max(1))
-                        .map_err(|_| Error::allocation("IWA objects", growth))?;
                 }
                 objects.push(ArchiveObject {
                     archive_info,
@@ -11320,162 +11164,6 @@ mod tests {
         assert!(matches!(error, Error::InvalidArchive { .. }));
         assert!(strict.0.is_empty());
         Ok(())
-    }
-
-    #[test]
-    fn flat_headers_match_the_full_codec_and_keep_ingress_limits() -> Result<()> {
-        let limits = Limits::default();
-        let mut object = ArchiveObject::new(
-            u64::MAX,
-            vec![
-                RawMessage {
-                    type_: 2011,
-                    data: vec![3, 4],
-                },
-                RawMessage {
-                    type_: u32::MAX,
-                    data: Vec::new(),
-                },
-            ],
-            limits,
-        )?;
-        for info in &mut object.archive_info.message_infos {
-            info.versions.clear();
-        }
-        for reference in [0, 127, 128, u64::MAX] {
-            object.archive_info.message_infos[0].object_references = vec![reference];
-            let header = encode_archive_info(&object.archive_info, limits)?;
-            let full = ArchiveInfo::decode(&header, limits)?;
-            assert_eq!(super::flat_header(&header, 2, limits), Some(full));
-            let mut extended = header;
-            extended.extend_from_slice(&[0x20, 1]);
-            assert!(super::flat_header(&extended, 2, limits).is_none());
-        }
-        let bytes = Archive {
-            objects: vec![object],
-        }
-        .to_bytes(limits)?;
-        let parsed = Archive::parse(&bytes, limits)?;
-        assert_eq!(parsed.to_bytes(limits)?, bytes);
-        assert!(parsed.objects[0].source_header().is_none());
-        for strict in [
-            limits.with_message_bytes(1)?,
-            limits.with_messages_per_object(1)?,
-            limits.with_header_fields(2)?,
-            limits.with_metadata_items(1)?,
-            limits.with_header_memory_bytes(1)?,
-        ] {
-            assert!(Archive::parse(&bytes, strict).is_err());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn canonical_versioned_primary_and_flat_tail_keep_exact_metadata() -> Result<()> {
-        let limits = Limits::default();
-        for count in [1024, 4096, 16384] {
-            let mut object = ArchiveObject::new(
-                1,
-                vec![
-                    RawMessage {
-                        type_: 8888,
-                        data: Vec::new()
-                    };
-                    count
-                ],
-                limits,
-            )?;
-            let (first, tail) = object.archive_info.message_infos.split_first_mut().unwrap();
-            first.object_references.push(17);
-            for message in tail {
-                message.versions.clear();
-            }
-            let header = encode_archive_info(&object.archive_info, limits)?;
-            assert_eq!(
-                super::flat_header(&header, count, limits),
-                Some(ArchiveInfo::decode(&header, limits)?)
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn packed_references_and_dense_object_tails_match_the_full_decoder() -> Result<()> {
-        let limits = Limits::default();
-        let mut archive = Archive {
-            objects: Vec::new(),
-        };
-        for n in [64usize, 256, 1024] {
-            while archive.objects.len() <= n {
-                let id = archive.objects.len() as u64 + 1;
-                let mut object = ArchiveObject::new(
-                    id,
-                    vec![RawMessage {
-                        type_: 6001,
-                        data: Vec::new(),
-                    }],
-                    limits,
-                )?;
-                object.archive_info.message_infos[0].object_references =
-                    vec![1, 127, 128, id, u64::MAX];
-                let header = encode_archive_info(&object.archive_info, limits)?;
-                assert_eq!(
-                    super::flat_header(&header, 1, limits),
-                    Some(ArchiveInfo::decode(&header, limits)?)
-                );
-                archive.objects.push(object);
-            }
-            let bytes = archive.to_bytes(limits)?;
-            let read = Archive::parse(&bytes, limits)?;
-            assert_eq!(read.objects.len(), n + 1);
-            assert_eq!(read.to_bytes(limits)?, bytes);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn packed_version_headers_must_match_the_canonical_codec() -> Result<()> {
-        let limits = Limits::default();
-        for count in [1, 3, 32] {
-            let mut object = ArchiveObject::new(
-                17,
-                vec![
-                    RawMessage {
-                        type_: 2001,
-                        data: vec![7]
-                    };
-                    count
-                ],
-                limits,
-            )?;
-            let canonical = encode_archive_info(&object.archive_info, limits)?;
-            assert_eq!(
-                super::flat_header(&canonical, count, limits),
-                Some(object.archive_info.clone())
-            );
-            object
-                .archive_info
-                .message_infos
-                .last_mut()
-                .unwrap()
-                .versions[2] = 6;
-            let extended = encode_archive_info(&object.archive_info, limits)?;
-            assert!(super::flat_header(&extended, count, limits).is_none());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn flat_headers_defer_noncanonical_or_unrecognized_bytes_to_the_full_codec() {
-        for header in [
-            &[8, 0x81, 0, 18, 4, 8, 1, 24, 0][..],
-            &[8, 1, 18, 5, 8, 1, 24, 0x80, 0],
-            &[8, 1, 18, 4, 24, 0, 8, 1],
-            &[8, 1, 18, 6, 8, 1, 24, 0, 42, 0],
-            &[8, 1, 18, 7, 8, 1, 24, 0, 42, 1, 0x80],
-        ] {
-            assert!(super::flat_header(header, 1, Limits::default()).is_none());
-        }
     }
 
     #[test]

@@ -955,24 +955,3 @@ fn decode_requires_the_selected_input_budget() {
         })) if observed == source.len() && maximum + 1 == observed
     ));
 }
-
-#[test]
-fn decimal_helpers_propagate_the_exact_cell_limit() {
-    use litchi_numbers_wire::cell_value::{
-        decimal_format_key, decode_cell_with_decimal, formatted_decimal,
-    };
-    let mut cell = vec![5, 2, 0, 0, 0, 0, 1, 0, 1, 48, 0, 0];
-    cell.extend_from_slice(&(29u128 + (6174u128 << 113)).to_le_bytes());
-    cell.extend_from_slice(&1u32.to_le_bytes());
-    cell.extend_from_slice(&7u32.to_le_bytes());
-    for n in [1, 35] {
-        let limits = TEST_LIMITS.with_input_bytes(n).unwrap();
-        let error = decode_cell_with_decimal(&cell, &limits).unwrap_err();
-        assert_eq!(decimal_format_key(&cell, &limits).unwrap_err(), error);
-        assert_eq!(formatted_decimal(&cell, &limits).unwrap_err(), error);
-    }
-    let exact = TEST_LIMITS.with_input_bytes(36).unwrap();
-    assert_eq!(decimal_format_key(&cell, &exact).unwrap(), Some(7));
-    let value = formatted_decimal(&cell, &exact).unwrap().unwrap();
-    assert_eq!((value.key, value.coefficient, value.exponent), (7, 29, -2));
-}

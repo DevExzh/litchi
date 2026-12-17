@@ -15,7 +15,7 @@ use super::table::{Table, map_table_error};
 pub(super) struct DecodedSheet {
     pub(crate) name: String,
     pub(crate) index: usize,
-    pub(crate) tables: Vec<crate::Table>,
+    pub(crate) tables: Vec<Table>,
 }
 
 impl DecodedSheet {
@@ -28,12 +28,6 @@ impl DecodedSheet {
         }
     }
 
-    pub(super) fn reserve_tables(&mut self, capacity: usize) -> super::Result<()> {
-        self.tables
-            .try_reserve_exact(capacity)
-            .map_err(|_| super::allocation_error("Numbers rooted sheet tables", capacity))
-    }
-
     /// Adds an archive-decoded table without relying on infallible growth.
     pub(super) fn try_add_table(&mut self, table: Table) -> super::Result<()> {
         self.tables.try_reserve(1).map_err(|_error| {
@@ -42,9 +36,6 @@ impl DecodedSheet {
                 amount: self.tables.len().saturating_add(1),
             })
         })?;
-        // Release the per-table builders and temporary comment maps before
-        // moving to the next owner of the shared sidecars.
-        let table = table.into_semantic()?.reuse_cells(self.tables.last_mut());
         self.tables.push(table);
         Ok(())
     }
@@ -63,13 +54,13 @@ impl DecodedSheet {
 
     /// Iterates native tables without exposing the backing collection.
     #[must_use]
-    pub(super) fn tables(&self) -> impl ExactSizeIterator<Item = &crate::Table> + '_ {
+    pub(super) fn tables(&self) -> impl ExactSizeIterator<Item = &Table> + '_ {
         self.tables.iter()
     }
 
     /// Returns a native table by exact name.
     #[must_use]
-    pub(super) fn table(&self, name: &str) -> Option<&crate::Table> {
+    pub(super) fn table(&self, name: &str) -> Option<&Table> {
         self.tables.iter().find(|table| table.name() == name)
     }
 
@@ -89,12 +80,25 @@ impl DecodedSheet {
     pub(super) fn total_cell_count(&self) -> usize {
         self.tables
             .iter()
-            .map(|table| table.row_count() as usize * table.column_count() as usize)
+            .map(|table| table.row_count() * table.column_count())
             .sum()
     }
 
     /// Consumes the archive adapter into the canonical dependency-free sheet.
     pub(super) fn into_semantic(self) -> super::Result<crate::Sheet> {
-        crate::Sheet::try_from_tables(self.name, self.index, self.tables).map_err(map_table_error)
+        let mut tables = Vec::new();
+        tables
+            .try_reserve_exact(self.tables.len())
+            .map_err(|_error| {
+                super::Error::Common(litchi_iwa_common::Error::Allocation {
+                    resource: "Numbers rooted semantic sheet tables",
+                    amount: self.tables.len(),
+                })
+            })?;
+        for table in self.tables {
+            let semantic = table.into_semantic()?;
+            tables.push(semantic);
+        }
+        crate::Sheet::try_from_tables(self.name, self.index, tables).map_err(map_table_error)
     }
 }

@@ -126,56 +126,6 @@ pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSour
     }
 }
 
-/// The primary key for an explicitly formatted decimal, if present.
-///
-/// # Errors
-///
-/// Propagates cell decoding errors and exhausted wire limits.
-pub fn decimal_format_key(source: &[u8], limits: &Limits) -> Result<Option<u32>, DecodeError> {
-    Ok(formatted_decimal(source, limits)?.map(|digits| digits.key))
-}
-
-/// Exact unsigned digits and power of ten for a formatted numeric cell.
-/// The sign is retained by the semantic scalar.
-#[derive(Debug, Clone, Copy)]
-pub struct FormattedDecimal {
-    pub key: u32,
-    pub coefficient: u128,
-    pub exponent: i32,
-}
-
-/// Decode the stored decimal before conversion to binary floating point.
-/// A binary-only scalar uses its shortest round-tripping decimal.
-///
-/// # Errors
-///
-/// Propagates cell decoding errors and exhausted wire limits.
-pub fn formatted_decimal(
-    source: &[u8],
-    limits: &Limits,
-) -> Result<Option<FormattedDecimal>, DecodeError> {
-    Ok(decode_cell_with_decimal(source, limits)?.1)
-}
-
-fn decimal_digits(cell: &BncCellView<'_>) -> Option<FormattedDecimal> {
-    let key = cell.format_identifier()?;
-    let bytes = match cell.field(crate::DECIMAL_FLAG) {
-        Some(raw) => raw.try_into().ok()?,
-        None => {
-            let CachedScalar::Number(n) = cell.cached_scalar()? else {
-                return None;
-            };
-            crate::decimal128_le(n.get()).ok()?
-        },
-    };
-    let bits = u128::from_le_bytes(bytes);
-    Some(FormattedDecimal {
-        key,
-        coefficient: bits & ((1u128 << 113) - 1),
-        exponent: ((bits >> 113) & 0x3fff) as i32 - crate::DECIMAL128_EXPONENT_BIAS,
-    })
-}
-
 /// Decode the typed cache retained beside a formula, if the cell carries one.
 ///
 /// This accessor keeps the compatibility value projection allocation-free and
@@ -207,39 +157,8 @@ pub fn formula_cache(
     }
 }
 
-/// Decode a cell and its decimal display key from the same validated view.
-/// A malformed or over-budget cell fails before any presentation fallback.
-pub fn decode_cell_with_decimal(
-    source: &[u8],
-    limits: &Limits,
-) -> Result<(CellValueSource, Option<FormattedDecimal>), DecodeError> {
-    if source.first() != Some(&5) {
-        return decode_cell_value(source, limits).map(|value| (value, None));
-    }
-    limits
-        .check_input(source.len())
-        .map_err(|error| DecodeError::Bnc(error.into()))?;
-    let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
-    let value = decode_bnc_view(&cell)?;
-    let decimal = if source
-        .get(crate::EXPLICIT_FORMAT_FLAGS_START..crate::EXPLICIT_FORMAT_FLAGS_END)
-        == Some(&crate::EXPLICIT_DECIMAL_FORMAT.to_le_bytes()[..])
-        && cell.cell_format_kind() == Some(crate::DECIMAL_CELL_FORMAT_KIND)
-        && cell.has_only_decimal_format_metadata()
-    {
-        decimal_digits(&cell)
-    } else {
-        None
-    };
-    Ok((value, decimal))
-}
-
 fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
     let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
-    decode_bnc_view(&cell)
-}
-
-fn decode_bnc_view(cell: &BncCellView<'_>) -> Result<CellValueSource, DecodeError> {
     let comment_identifier = cell.comment_identifier();
     let stored_value = cell.stored_value();
     if let StoredValue::Formula(identifier) = stored_value {
@@ -349,13 +268,6 @@ fn formula_cache_from_bnc(
             CachedScalar::Boolean(value) => CachedValueSource::Boolean(value),
             CachedScalar::Date(value) => CachedValueSource::Date(value),
             CachedScalar::Duration(value) => CachedValueSource::Duration(value),
-            // Text cells carry a string-list key instead of an inline scalar.
-            CachedScalar::Unsupported(crate::CELL_TYPE_TEXT) => {
-                return Ok(cell.formula_text_key().map(CachedValueSource::Text));
-            },
-            CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER) => {
-                return Ok(cell.rich_text_identifier().map(CachedValueSource::RichText));
-            },
             CachedScalar::Unsupported(_) => return Ok(None),
         };
         return Ok(Some(cache));

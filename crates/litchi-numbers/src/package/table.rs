@@ -23,8 +23,6 @@ pub(super) struct Table {
     model: TableBuilder,
     comments: HashMap<(usize, usize), Comment>,
     dynamic_dimensions: bool,
-    pub(super) decimal_keys: Option<Vec<(At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
-    pub(super) decimals: crate::table::DecimalCells,
 }
 
 impl Table {
@@ -33,8 +31,6 @@ impl Table {
         Self {
             model: TableBuilder::new(name, Dimensions::new(0, 0)),
             comments: HashMap::new(),
-            decimal_keys: None,
-            decimals: Default::default(),
             dynamic_dimensions: true,
         }
     }
@@ -50,8 +46,6 @@ impl Table {
         Ok(Self {
             model: TableBuilder::new(name, dimensions),
             comments: HashMap::new(),
-            decimal_keys: None,
-            decimals: Default::default(),
             dynamic_dimensions: false,
         })
     }
@@ -207,13 +201,6 @@ impl Table {
             .map(|(position, comment)| (*position, comment))
     }
 
-    /// Transfer already charged materializations into the package read index.
-    pub(super) fn drain_comments(
-        &mut self,
-    ) -> impl Iterator<Item = ((usize, usize), Comment)> + '_ {
-        self.comments.drain()
-    }
-
     /// Return the number of materialized cell comments.
     pub(super) fn comment_count(&self) -> usize {
         self.comments.len()
@@ -337,13 +324,8 @@ impl Table {
     /// this path separate from [`Self::into_semantic_parts`] avoids sorting
     /// and boxing native comments that would otherwise be discarded.
     pub(super) fn into_semantic_table(self) -> super::Result<crate::Table> {
-        let Self {
-            model, decimals, ..
-        } = self;
-        model
-            .finish()
-            .map(|table| table.with_decimals(decimals))
-            .map_err(map_table_error)
+        let Self { model, .. } = self;
+        model.finish().map_err(map_table_error)
     }
 
     /// Consume the archive adapter while moving its canonical sparse table
@@ -352,15 +334,9 @@ impl Table {
         self,
     ) -> super::Result<(crate::Table, Box<[((usize, usize), Comment)]>)> {
         let Self {
-            model,
-            comments,
-            decimals,
-            ..
+            model, comments, ..
         } = self;
-        let table = model
-            .finish()
-            .map_err(map_table_error)?
-            .with_decimals(decimals);
+        let table = model.finish().map_err(map_table_error)?;
         let mut sorted_comments = Vec::new();
         sorted_comments.try_reserve(comments.len()).map_err(|_| {
             super::Error::Common(litchi_iwa_common::Error::Allocation {

@@ -192,7 +192,7 @@
           "type": "scalar",
           "add": false,
           "set": true,
-          "get": true
+          "get": false
         },
         "comment": {
           "type": "string",

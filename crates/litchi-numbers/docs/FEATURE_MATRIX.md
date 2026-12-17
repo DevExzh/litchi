@@ -37,8 +37,6 @@
 |---|---|---|---|
 | Sparse scalar cells and bounded dense ranges | 🟡 | ✅ | 🟡 |
 | Formula source and cached values (13 authorable functions) | 🟡 | 🟡 | 🟡 |
-| Plain text with cached results, dates and durations | 🟡 | 🟡 | N/A |
-| Markdown with tables, cached results and decimal formats | 🟡 | 🟡 | N/A |
 | Formula evaluation and recalculation | ❌ | ❌ | N/A |
 | Existing-cell Checkbox, Star Rating, Slider, and Stepper controls | 🟡 | 🟡 | 🟡 |
 | Existing-cell Pop-Up Menu control/display format | 🟡 | 🟡 | 🟡 |

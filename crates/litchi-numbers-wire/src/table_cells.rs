@@ -18,6 +18,29 @@ use crate::{LimitKind, Limits};
 /// Native message type for one table tile.
 pub const TILE_MESSAGE_KIND: u32 = 6_002;
 
+// The focused Pages and Keynote projections also resolve textual
+// results stored as sidecar keys on modern formula cells.
+fn stored_result(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<Option<cell_value::CachedValueSource>, cell_value::DecodeError> {
+    use cell_value::CachedValueSource;
+    let result = cell_value::formula_cache(source, limits)?;
+    if result.is_some() || source.first() != Some(&5) {
+        return Ok(result);
+    }
+    let cell = crate::BncCellView::parse(source, limits).map_err(cell_value::DecodeError::Bnc)?;
+    Ok(match cell.cached_scalar() {
+        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_TEXT)) => {
+            cell.formula_text_key().map(CachedValueSource::Text)
+        },
+        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER)) => {
+            cell.rich_text_identifier().map(CachedValueSource::RichText)
+        },
+        _ => None,
+    })
+}
+
 /// Dimensions and tile geometry already selected by a format adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableDimensions {
@@ -954,7 +977,7 @@ where
                 },
             };
             let cache = if matches!(value.value, cell_value::ValueSource::Formula(_)) {
-                match cell_value::formula_cache(cell_bytes, &self.limits) {
+                match stored_result(cell_bytes, &self.limits) {
                     Ok(cache) => cache,
                     Err(error) => {
                         self.record_semantic(TableCellIssue::CellValueDecode {

@@ -634,32 +634,6 @@ impl Decoder {
         for pair in pairs {
             self.decode_pair(pair, next_index, expected_table, rows, columns, depth + 1)?;
         }
-        self.indexes.sort_unstable();
-        if self.indexes.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(invalid("iWork merge formula index is duplicated"));
-        }
-        // Reuse the index allocation as the row sweep order, leaving the
-        // published rectangles in source order. Active columns are disjoint.
-        for (position, index) in self.indexes.iter_mut().enumerate() {
-            *index = position as u32;
-        }
-        self.indexes
-            .sort_unstable_by_key(|&index| self.regions[index as usize].row());
-        let mut active = std::collections::BTreeMap::<u32, Region>::new();
-        for &index in &self.indexes {
-            let region = self.regions[index as usize];
-            // Discard expired intervals lazily. Each is removed at most once.
-            while let Some((&column, other)) = active.range(..=region.end_column()).next_back() {
-                if other.end_row() < region.row() {
-                    active.remove(&column);
-                } else if other.end_column() >= region.column() {
-                    return Err(invalid("iWork merge regions overlap"));
-                } else {
-                    break;
-                }
-            }
-            active.insert(region.column(), region);
-        }
         Ok(())
     }
 
@@ -696,9 +670,12 @@ impl Decoder {
         if index >= next_index {
             return Err(invalid("iWork merge formula index reaches next index"));
         }
-        // Preserve the existing pairwise work ceilings for callers that
-        // share a budget with later reads or rewrites.
-        self.charge_work(self.indexes.len())?;
+        for previous_index in 0..self.indexes.len() {
+            self.charge_work(1)?;
+            if self.indexes[previous_index] == index {
+                return Err(invalid("iWork merge formula index is duplicated"));
+            }
+        }
         if self.regions.len() >= self.limits.max_regions {
             return Err(limit(
                 LimitKind::TableCells,
@@ -710,20 +687,21 @@ impl Decoder {
         if region.end_row() >= rows || region.end_column() >= columns {
             return Err(invalid("iWork merge region exceeds table dimensions"));
         }
-        self.charge_overlap_checks(self.regions.len())?;
+        for previous_region in 0..self.regions.len() {
+            self.charge_overlap_check()?;
+            if self.regions[previous_region].overlaps(region) {
+                return Err(invalid("iWork merge regions overlap"));
+            }
+        }
         self.indexes.push(index);
         self.regions.push(region);
         Ok(())
     }
 
     fn charge_overlap_check(&mut self) -> Result<(), Error> {
-        self.charge_overlap_checks(1)
-    }
-
-    fn charge_overlap_checks(&mut self, count: usize) -> Result<(), Error> {
         let observed = self
             .overlap_checks
-            .checked_add(count)
+            .checked_add(1)
             .ok_or_else(|| invalid("table merge overlap-check count overflow"))?;
         if observed > self.limits.max_overlap_checks {
             return Err(limit(
@@ -733,7 +711,7 @@ impl Decoder {
             ));
         }
         self.overlap_checks = observed;
-        self.charge_work(count)
+        self.charge_work(1)
     }
 
     fn decode_formula(

@@ -9,6 +9,7 @@ use super::{Components, Error, Result, SemanticLimitKind, SemanticPath};
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Entry {
     identifier: u64,
+    primary_message_type: u32,
 }
 
 impl Entry {
@@ -35,9 +36,7 @@ struct ObjectLocator {
 #[derive(Debug)]
 pub(super) struct Index {
     locators: Box<[ObjectLocator]>,
-    // Keep the message type and a compact index into the sorted locators.
-    // Object identities need only one stored copy.
-    primary_entries: Box<[(u32, u32)]>,
+    primary_entries: Box<[Entry]>,
     /// Number of physical objects scanned while constructing this index.
     ///
     /// Some native Numbers packages retain exact aliases of one object in
@@ -144,16 +143,17 @@ impl Index {
 
         // Alias entries have identical payload semantics, so expose one
         // primary type candidate per resolved bare identifier as well.
-        for (position, locator) in locators.iter().enumerate() {
+        for locator in &locators {
             let object = object_for_locator(components, *locator)?;
             if let Some(message) = object.messages.first() {
-                let position = u32::try_from(position).map_err(|_| {
-                    Error::InvalidFormat("Numbers object index exceeds u32".to_owned())
-                })?;
-                primary_entries.push((message.type_, position));
+                primary_entries.push(Entry {
+                    identifier: locator.identifier,
+                    primary_message_type: message.type_,
+                });
             }
         }
-        primary_entries.sort_unstable();
+        primary_entries
+            .sort_unstable_by_key(|entry| (entry.primary_message_type, entry.identifier));
         Ok(Self {
             locators: locators.into_boxed_slice(),
             primary_entries: primary_entries.into_boxed_slice(),
@@ -183,7 +183,7 @@ impl Index {
     pub(super) fn rebuild_work(&self) -> usize {
         let object_count = self.physical_object_count;
         let allocation = object_count
-            .saturating_mul(size_of::<ObjectLocator>().saturating_add(size_of::<(u32, u32)>()));
+            .saturating_mul(size_of::<ObjectLocator>().saturating_add(size_of::<Entry>()));
         let comparison_work = comparison_work(object_count);
         let populate_and_sort = object_count
             .saturating_mul(comparison_work)
@@ -195,18 +195,14 @@ impl Index {
     pub(super) fn iter_entries_by_type(
         &self,
         message_type: u32,
-    ) -> impl ExactSizeIterator<Item = Entry> + '_ {
+    ) -> impl Iterator<Item = Entry> + '_ {
         let start = self
             .primary_entries
-            .partition_point(|entry| entry.0 < message_type);
+            .partition_point(|entry| entry.primary_message_type < message_type);
         let end = self
             .primary_entries
-            .partition_point(|entry| entry.0 <= message_type);
-        self.primary_entries[start..end]
-            .iter()
-            .map(|&(_, position)| Entry {
-                identifier: self.locators[position as usize].identifier,
-            })
+            .partition_point(|entry| entry.primary_message_type <= message_type);
+        self.primary_entries[start..end].iter().copied()
     }
 
     pub(super) fn resolve_ref<'a>(
