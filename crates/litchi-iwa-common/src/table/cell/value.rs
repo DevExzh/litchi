@@ -277,7 +277,7 @@ impl Value {
 impl fmt::Display for Value {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = self.as_text();
-        if text.contains([',', '"', '\n']) {
+        if text.contains([',', '"', '\n', '\r']) {
             write!(formatter, "\"{}\"", text.replace('"', "\"\""))
         } else {
             formatter.write_str(&text)
@@ -371,6 +371,7 @@ mod tests {
 
     #[test]
     fn display_escapes_csv_values() {
+        assert_eq!(Value::Text("A\rB".to_owned()).to_string(), "\"A\rB\"");
         assert_eq!(Value::Text("Simple".to_owned()).to_string(), "Simple");
         assert_eq!(
             Value::Text("Hello, World".to_owned()).to_string(),

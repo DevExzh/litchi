@@ -250,7 +250,7 @@ fn paragraph_starts(text: &str) -> Result<Vec<u32>, Error> {
         index = index
             .checked_add(character.len_utf16() as u32)
             .ok_or(Error::InvalidSource)?;
-        if character == '\n' {
+        if litchi_iwa_text::paragraph::is_break(character) {
             starts.push(index);
         }
     }
@@ -779,4 +779,37 @@ pub fn apply<P: TableLeaf>(
         return Ok(None);
     }
     Ok(Some(working.publish(&transition)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promoted_cell_preserves_native_paragraph_positions() {
+        let text = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+        let starts = [0, 4, 5, 9, 11, 13, 15];
+        let storage = cell_storage(text, 3, 4, 5).unwrap();
+        assert_eq!(single_bytes(&storage, 3).unwrap(), Some(text.as_bytes()));
+        for field in [6, 14, 24] {
+            let table = single_bytes(&storage, field).unwrap().unwrap();
+            let indices: Vec<_> = repeated_bytes(table, 1)
+                .unwrap()
+                .iter()
+                .map(|entry| single_varint(entry, 1).unwrap().unwrap())
+                .collect();
+            assert_eq!(indices, starts.map(u64::from));
+        }
+        assert_eq!(
+            list::paragraph_starts(&storage, WireLimits::default()).unwrap(),
+            starts
+        );
+        for index in starts {
+            require_start(text, TextPosition::from_utf16_code_units(index)).unwrap();
+        }
+        assert!(matches!(
+            require_start(text, TextPosition::from_utf16_code_units(7)),
+            Err(Error::Refused(Refusal::NotAParagraphStart))
+        ));
+    }
 }

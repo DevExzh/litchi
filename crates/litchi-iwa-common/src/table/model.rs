@@ -1580,6 +1580,25 @@ mod tests {
     }
 
     #[test]
+    fn csv_projection_quotes_embedded_carriage_returns() {
+        let mut builder = Builder::new("Breaks", Dimensions::new(1, 2));
+        assert!(
+            builder
+                .set(At::new(0, 0), Value::Text("A\rB".to_owned()))
+                .is_ok()
+        );
+        assert!(
+            builder
+                .set(At::new(0, 1), Value::Text("A\r\nB".to_owned()))
+                .is_ok()
+        );
+        let table = builder
+            .finish()
+            .unwrap_or_else(|error| panic!("unexpected table error: {error}"));
+        assert_eq!(table.to_csv(), "\"A\rB\",\"A\r\nB\"\n");
+    }
+
+    #[test]
     fn csv_projection_preserves_sparse_values_and_headers() {
         let mut builder = Builder::new("Test", Dimensions::new(2, 2));
         assert!(
