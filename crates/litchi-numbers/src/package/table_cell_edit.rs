@@ -6822,6 +6822,10 @@ mod tests {
     }
 
     fn synthetic_wide_source(columns: u32) -> Package {
+        wide_source_with_offsets(columns, false)
+    }
+
+    fn wide_source_with_offsets(columns: u32, compact: bool) -> Package {
         let source = Package::open(fixture()).expect("native basic fixture opens");
         let (target, _report) =
             super::resolve::resolve_changed_target(&source, 0, 0, &[At::new(1, 1)])
@@ -6844,16 +6848,28 @@ mod tests {
                 .expect("source tile payload"),
         )
         .expect("source tile decodes");
+        if compact {
+            tile.should_use_wide_rows = Some(true);
+        }
         for row in &mut tile.row_infos {
-            let wide = row.has_wide_offsets.unwrap_or(false);
+            let wide = compact || row.has_wide_offsets.unwrap_or(false);
             let mut cells = decoded_test_row(
                 row,
                 usize::try_from(target.native.columns).expect("source width fits"),
             );
-            cells.resize(
-                usize::try_from(columns).expect("synthetic width fits"),
-                None,
-            );
+            if compact {
+                while cells.last().is_some_and(Option::is_none) {
+                    cells.pop();
+                }
+                row.has_wide_offsets = Some(true);
+                row.cell_storage_buffer_pre_bnc = vec![0xf0, 0x9f, 0xa4, 0xa0];
+                row.cell_offsets_pre_bnc = row.cell_storage_buffer_pre_bnc.clone();
+            } else {
+                cells.resize(
+                    usize::try_from(columns).expect("synthetic width fits"),
+                    None,
+                );
+            }
             let (storage, offsets) = encoded_test_row(&cells, wide);
             row.cell_storage_buffer = Some(storage);
             row.cell_offsets = Some(offsets);
@@ -8355,6 +8371,53 @@ mod tests {
             .clear_a1("F3")?
             .commit()?;
         assert_eq!(counts(cleared.package()), [Some(2), None, Some(0)]);
+        Ok(())
+    }
+
+    #[test]
+    fn compact_wide_rows_extend_to_the_last_written_column_only() -> TestResult {
+        let source = wide_source_with_offsets(264, true);
+        let commit = source
+            .edit_table_cells(0usize, 0usize)?
+            .set_a1("B3", Input::number(43.0)?)?
+            .set_a1("IW2", Input::number(257.0)?)?
+            .clear_a1("JD2")?
+            .set_a1("C4", Input::number(3.0)?)?
+            .commit()?;
+        let result = commit.package();
+        assert_eq!(commit.diagnostics().changed_cells(), 3);
+        for (address, expected) in [("B3", 43.0), ("IW2", 257.0), ("C4", 3.0)] {
+            let state = result.table_cell(0usize, 0usize, At::from_a1(address)?)?;
+            assert!(matches!(
+                state.storage().value(),
+                Some(Value::Number(value)) if value.get() == expected
+            ));
+        }
+        let (target, _) = super::resolve::resolve_changed_target(result, 0, 0, &[At::new(1, 1)])?;
+        let tile = tst::Tile::decode(super::message_payload(
+            result,
+            target.storage.tiles[0].message,
+            Path::Package,
+        )?)?;
+        assert_eq!(tile.row_infos.len(), 3);
+        for row in tile.row_infos {
+            assert_eq!(row.has_wide_offsets, Some(true));
+            assert_eq!(row.cell_offsets_pre_bnc, [0xf0, 0x9f, 0xa4, 0xa0]);
+            assert_eq!(row.cell_storage_buffer_pre_bnc, row.cell_offsets_pre_bnc);
+            let offsets = row.cell_offsets.expect("modern row offsets");
+            match row.tile_row_index {
+                1 => {
+                    assert_eq!(offsets.len(), 257 * 2);
+                    assert_eq!(&offsets[4..512], &[0xff; 508]);
+                    assert_eq!(&offsets[512..], &6u16.to_le_bytes());
+                },
+                2 => assert_eq!(offsets.len(), 2 * 2),
+                3 => assert_eq!(offsets.len(), 3 * 2),
+                _ => panic!("unexpected row"),
+            }
+        }
+        let restored = result.apply_table_cells(&commit.patch().inverse())?;
+        assert_eq!(restored.package().source_bytes(), source.source_bytes());
         Ok(())
     }
 

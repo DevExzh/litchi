@@ -26,6 +26,8 @@ use crate::cell::{
 
 const MISSING_OFFSET: u16 = u16::MAX;
 const BNC_STORAGE_VERSION: u32 = 5;
+// Numbers writes this marker in both legacy buffers of a new wide row.
+const WIDE_LEGACY_MARKER: &[u8; 4] = b"\xf0\x9f\xa4\xa0";
 const MINIMAL_BNC_CELL: [u8; 12] = [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 #[cfg(test)]
@@ -1364,6 +1366,27 @@ fn preclassify_empty_modern_tile(
     })
 }
 
+// A wide row can stop at its last occupied column. The remaining logical
+// columns have no offset words and are implicitly empty.
+fn stored_slots(
+    row: storage::TileRowInfoSnapshot<'_>,
+    columns: usize,
+    storage: &[u8],
+    offsets: &[u8],
+) -> Result<usize> {
+    let count = offsets.len() / 2;
+    let occupied = usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)?;
+    if row.storage_version() != Some(BNC_STORAGE_VERSION)
+        || !offsets.len().is_multiple_of(2)
+        || (count < columns && !row.has_wide_offsets().unwrap_or(false))
+        || occupied > count.min(columns)
+        || (occupied == 0) != storage.is_empty()
+    {
+        return Err(TileError::InvalidSource);
+    }
+    Ok(count)
+}
+
 fn preclassify_row(
     row: storage::TileRowInfoSnapshot<'_>,
     columns: u32,
@@ -1385,16 +1408,8 @@ fn preclassify_row(
             column: position.column,
         }
     })?;
-    if row.storage_version() != Some(BNC_STORAGE_VERSION) || !offsets.len().is_multiple_of(2) {
-        return Err(TileError::InvalidSource);
-    }
     let requested_columns = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
-    let slot_count = offsets.len() / 2;
-    if slot_count < requested_columns
-        || usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)? > slot_count
-    {
-        return Err(TileError::InvalidSource);
-    }
+    stored_slots(row, requested_columns, storage_buffer, offsets)?;
 
     let unit = if row.has_wide_offsets().unwrap_or(false) {
         4usize
@@ -1419,7 +1434,9 @@ fn preclassify_row(
         let start = usize::from(raw)
             .checked_mul(unit)
             .ok_or(TileError::InvalidSource)?;
-        if start >= storage_buffer.len()
+        if column >= requested_columns
+            || (previous.is_none() && start != 0)
+            || start >= storage_buffer.len()
             || previous.is_some_and(|(_, previous_start)| previous_start >= start)
         {
             return Err(TileError::InvalidSource);
@@ -1704,6 +1721,7 @@ fn prepare_tile_internal<'source>(
             _ if mode == PreparedTileMode::New => Some(prepare_canonical_row(
                 row_index,
                 request.columns,
+                snapshot.should_use_wide_rows().unwrap_or(false),
                 row_changes,
                 &mut counters,
             )?),
@@ -1726,8 +1744,13 @@ fn prepare_tile_internal<'source>(
                 });
             },
             Err(position) => {
-                let mut row =
-                    prepare_canonical_row(row_index, request.columns, row_changes, &mut counters)?;
+                let mut row = prepare_canonical_row(
+                    row_index,
+                    request.columns,
+                    snapshot.should_use_wide_rows().unwrap_or(false),
+                    row_changes,
+                    &mut counters,
+                )?;
                 row.insert_before = raw_rows.get(position).map(|raw| raw.field_index);
                 Some(row)
             },
@@ -2375,6 +2398,31 @@ struct RawRow<'source> {
     payload: &'source [u8],
 }
 
+fn slots_after_insertions(
+    stored: usize,
+    changes: &[TileChange],
+    counters: &mut Counters,
+) -> Result<usize> {
+    // Changes are sorted. A clear beyond the last stored slot must not grow
+    // the offset table, including when another cell in the same row changes.
+    for change in changes.iter().rev() {
+        let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
+        if column < stored {
+            break;
+        }
+        counters.charge(1)?;
+        if matches!(
+            change.change,
+            BncChange::Set(_) | BncChange::FormulaSet { .. } | BncChange::CommentSet { .. }
+        ) {
+            let span = column.checked_add(1).ok_or(TileError::InvalidSource)?;
+            counters.charge(u64_from_usize(span - stored)?)?;
+            return Ok(span);
+        }
+    }
+    Ok(stored)
+}
+
 fn prepare_borrowed_row<'source>(
     row: storage::TileRowInfoSnapshot<'source>,
     raw: &'source [u8],
@@ -2397,21 +2445,13 @@ fn prepare_borrowed_row<'source>(
             column: change.column,
         });
     };
-    if row.storage_version() != Some(BNC_STORAGE_VERSION) || !offsets.len().is_multiple_of(2) {
-        return Err(TileError::InvalidSource);
-    }
     let requested_columns = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
-    let slot_count = offsets.len() / 2;
-    if slot_count < requested_columns
-        || usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)? > slot_count
-    {
-        return Err(TileError::InvalidSource);
-    }
+    let stored = stored_slots(row, requested_columns, storage_buffer, offsets)?;
     let slots = parse_slots(
         storage_buffer,
         offsets,
         row.has_wide_offsets().unwrap_or(false),
-        slot_count,
+        requested_columns,
         counters,
     )?;
     if slots.iter().filter(|slot| slot.bytes().is_some()).count()
@@ -2419,6 +2459,7 @@ fn prepare_borrowed_row<'source>(
     {
         return Err(TileError::InvalidSource);
     }
+    let slot_count = slots_after_insertions(stored, changes, counters)?;
     let prepared_bytes = slot_count
         .checked_mul(size_of::<PreparedSlot<'source>>())
         .ok_or(TileError::InvalidSource)?;
@@ -2445,19 +2486,20 @@ fn prepare_borrowed_row<'source>(
             .ok_or(TileError::InvalidSource)?,
     )?;
     drop(slots);
+    prepared.resize_with(slot_count, || PreparedSlot::Missing);
 
     let mut changed_slots = 0usize;
     let mut transition_count = 0usize;
     let mut cache_count = 0usize;
     for change in changes {
         let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
-        if column >= requested_columns || column >= prepared.len() {
+        if column >= requested_columns {
             return Err(TileError::OutOfBounds {
                 row: change.row,
                 column: change.column,
             });
         }
-        let previous = prepared[column].borrowed();
+        let previous = prepared.get(column).and_then(|slot| slot.borrowed());
         counters.charge(u64_from_usize(previous.map_or(0, <[u8]>::len))?)?;
         let cache_change = matches!(change.change, BncChange::FormulaCache(_));
         if cache_change {
@@ -2504,7 +2546,7 @@ fn prepare_borrowed_row<'source>(
             change.change,
             output_len,
         )?;
-        prepared[column] = PreparedSlot::Mutation {
+        *prepared.get_mut(column).ok_or(TileError::InvalidSource)? = PreparedSlot::Mutation {
             previous,
             change: change.change,
             output_len,
@@ -2558,10 +2600,15 @@ fn prepare_borrowed_row<'source>(
 fn prepare_canonical_row<'source>(
     row: u32,
     columns: u32,
+    wide_rows: bool,
     changes: &[TileChange],
     counters: &mut Counters,
 ) -> Result<PreparedRow<'source>> {
-    let slot_count = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
+    let slot_count = if wide_rows {
+        slots_after_insertions(0, changes, counters)?
+    } else {
+        usize::try_from(columns).map_err(|_| TileError::InvalidSource)?
+    };
     let prepared_bytes = slot_count
         .checked_mul(size_of::<PreparedSlot<'source>>())
         .ok_or(TileError::InvalidSource)?;
@@ -2580,7 +2627,7 @@ fn prepare_canonical_row<'source>(
     for change in changes {
         counters.charge(1)?;
         let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
-        if column >= slot_count {
+        if change.column >= columns {
             return Err(TileError::OutOfBounds {
                 row: change.row,
                 column: change.column,
@@ -2594,7 +2641,7 @@ fn prepare_canonical_row<'source>(
         }
         let output_len = plan_cell_mutation(None, change.change, counters.limits.max_output_bytes)?;
         let transition = planned_transition(row, change.column, None, change.change, output_len)?;
-        slots[column] = PreparedSlot::Mutation {
+        *slots.get_mut(column).ok_or(TileError::InvalidSource)? = PreparedSlot::Mutation {
             previous: None,
             change: change.change,
             output_len,
@@ -2607,7 +2654,7 @@ fn prepare_canonical_row<'source>(
             .checked_add(1)
             .ok_or(TileError::InvalidSource)?;
     }
-    let wide = prepared_slots_require_wide(&slots)?;
+    let wide = wide_rows || prepared_slots_require_wide(&slots)?;
     let slot_layout = plan_slot_lengths(slots.iter().copied().map(PreparedSlot::output_len), wide)?;
     let cell_count = u32::try_from(
         slots
@@ -2621,6 +2668,7 @@ fn prepare_canonical_row<'source>(
         cell_count,
         slot_layout.storage_len,
         slot_layout.offsets_len,
+        wide,
     )?;
     counters.release_scratch(prepared_bytes)?;
     counters.retain(prepared_bytes, slots.len())?;
@@ -2661,8 +2709,14 @@ fn plan_canonical_row_message(
     cell_count: u32,
     storage_len: usize,
     offsets_len: usize,
+    wide: bool,
 ) -> Result<RowMessageLayout> {
-    let output_len = 12usize
+    let prefix_len = if wide {
+        12 + 2 * WIDE_LEGACY_MARKER.len()
+    } else {
+        12
+    };
+    let output_len = prefix_len
         .checked_add(varint_len(u64::from(row)))
         .and_then(|value| value.checked_add(varint_len(u64::from(cell_count))))
         .and_then(|value| value.checked_add(varint_len(u64::try_from(storage_len).ok()?)))
@@ -2820,7 +2874,7 @@ fn write_canonical_row_message(
     layout: RowMessageLayout,
     counters: &mut Counters,
 ) -> Result<Vec<u8>> {
-    let expected = plan_canonical_row_message(row, cell_count, storage.len(), offsets.len())?;
+    let expected = plan_canonical_row_message(row, cell_count, storage.len(), offsets.len(), wide)?;
     if expected.output_len != layout.output_len || expected.append_wide != layout.append_wide {
         return Err(TileError::InvalidSource);
     }
@@ -2830,7 +2884,15 @@ fn write_canonical_row_message(
     encode_varint(&mut output, u64::from(row));
     output.push(0x10);
     encode_varint(&mut output, u64::from(cell_count));
-    output.extend_from_slice(&[0x1a, 0, 0x22, 0, 0x28, 5, 0x32]);
+    if wide {
+        for key in [0x1a, 0x22] {
+            output.extend_from_slice(&[key, 4]);
+            output.extend_from_slice(WIDE_LEGACY_MARKER);
+        }
+    } else {
+        output.extend_from_slice(&[0x1a, 0, 0x22, 0]);
+    }
+    output.extend_from_slice(&[0x28, 5, 0x32]);
     encode_varint(
         &mut output,
         u64::try_from(storage.len()).map_err(|_| TileError::InvalidSource)?,
@@ -2923,9 +2985,10 @@ fn parse_slots<'source>(
     storage: &'source [u8],
     offsets: &[u8],
     wide: bool,
-    slot_count: usize,
+    columns: usize,
     counters: &mut Counters,
 ) -> Result<Vec<Slot<'source>>> {
+    let slot_count = offsets.len() / 2;
     let starts_bytes = slot_count
         .checked_mul(size_of::<(usize, usize)>())
         .ok_or(TileError::InvalidSource)?;
@@ -2951,7 +3014,7 @@ fn parse_slots<'source>(
             let offset = usize::from(encoded)
                 .checked_mul(unit)
                 .ok_or(TileError::InvalidSource)?;
-            if offset >= storage.len() {
+            if column >= columns || (starts.is_empty() && offset != 0) || offset >= storage.len() {
                 return Err(TileError::InvalidSource);
             }
             starts.push((column, offset));
@@ -4046,6 +4109,83 @@ mod tests {
             .expect("unknown field")
             .raw()
             .to_vec()
+    }
+
+    #[test]
+    fn offset_padding_cannot_hide_cells_beyond_the_declared_width() {
+        let cell = MINIMAL_BNC_CELL.to_vec();
+        let positions = [TileReadPosition { row: 0, column: 0 }];
+        let changes = [TileChange {
+            row: 0,
+            column: 0,
+            change: BncChange::Set(ScalarInput::Boolean(true)),
+        }];
+        // Native narrow arrays can have unused trailing words. A populated
+        // word in this region cannot safely be carried into an edited row.
+        for (last, valid) in [(None, true), (Some(cell.clone()), false)] {
+            let source = one_row_tile(0, &[Some(cell.clone()), None, last]);
+            let read = preclassify_tile(&source, 2, &positions, limits());
+            let write = prepare_tile(TileRewriteRequest {
+                source: &source,
+                columns: 2,
+                changes: &changes,
+                limits: limits(),
+            });
+            if valid {
+                assert!(read.is_ok());
+                assert!(write.is_ok());
+            } else {
+                assert!(matches!(read, Err(TileError::InvalidSource)));
+                assert!(matches!(write, Err(TileError::InvalidSource)));
+            }
+        }
+    }
+
+    #[test]
+    fn wide_insert_preflights_growth_and_keeps_the_rest_of_the_row_sparse() {
+        let mut source = empty_modern_tile();
+        let flag = source
+            .windows(2)
+            .position(|bytes| bytes == [0x40, 0])
+            .unwrap();
+        source[flag + 1] = 1;
+        let changes = [TileChange {
+            row: 0,
+            column: 258,
+            change: BncChange::Set(ScalarInput::Boolean(true)),
+        }];
+        let prepare = || {
+            prepare_tile(TileRewriteRequest {
+                source: &source,
+                columns: 264,
+                changes: &changes,
+                limits: limits(),
+            })
+            .expect("plan wide insertion")
+        };
+        let plan = prepare();
+        let exact = plan.execution_requirements().exact_limits();
+        let mut low = exact;
+        low.max_output_bytes -= 1;
+        reset_prepared_execution_allocations();
+        assert!(matches!(
+            plan.execute(low),
+            Err(TileError::LimitExceeded { .. })
+        ));
+        assert_eq!(prepared_execution_allocations(), 0);
+        let output = prepare().execute(exact).expect("exact limit");
+        let bytes = output.payload.as_deref().expect("materialized wide row");
+        assert_eq!(bytes.len(), exact.max_output_bytes);
+        let (_, rows) = decode_rows(bytes);
+        let row = &rows.values[0];
+        assert!(row.4);
+        assert_eq!(row.3.len(), 259 * 2);
+        assert_eq!(&row.3[..516], &[0xff; 516]);
+        assert_eq!(&row.3[516..], &[0, 0]);
+        assert_eq!(
+            classify_bnc_cell(Some(row_cell(row, 258))),
+            Ok(CellValue::Boolean)
+        );
     }
 
     #[test]
