@@ -83,7 +83,7 @@ impl NoteFormat {
             let latin = slots.ascii.as_ref().or(slots.h_ansi.as_ref());
             if scripts
                 || latin != Some(font)
-                || (text.chars().any(|c| !c.is_ascii()) && slots.h_ansi.as_ref() != Some(font))
+                || (!text.is_ascii() && slots.h_ansi.as_ref() != Some(font))
                 || (text.chars().any(|c| c.is_ascii()) && slots.ascii.as_ref() != Some(font))
                 || slots.ascii_theme.is_some()
                 || slots.h_ansi_theme.is_some()

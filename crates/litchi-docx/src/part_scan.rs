@@ -559,84 +559,113 @@ pub(crate) fn note_text(xml: &[u8]) -> Result<String> {
 fn collect_runs<const NOTE: bool>(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
     let mut reader = Reader::from_reader(xml);
     let mut text = String::new();
-    let mut run = String::new();
-    let mut in_run = 0usize;
-    let mut skipped = false;
-    let mut in_text = false;
-    let mut fallback = 0usize;
+    let mut runs = RunText::default();
     loop {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        if matches!(event, Event::Eof) {
+            return Ok(text);
+        }
+        if let Some(content) = runs.push::<NOTE>(&event, skip)? {
+            text.push_str(content);
+        }
+    }
+}
+
+/// Accumulate a single outer run. Both the public text projection and
+/// the physical note index feed this reader their existing XML events.
+#[derive(Default)]
+pub(crate) struct RunText {
+    run: String,
+    in_run: usize,
+    in_text: bool,
+    skipped: bool,
+    fallback: usize,
+}
+
+impl RunText {
+    pub(crate) fn push<const NOTE: bool>(
+        &mut self,
+        event: &Event<'_>,
+        skip: &[&[u8]],
+    ) -> Result<Option<&str>> {
         if NOTE
-            && in_run > 0
-            && fallback == 0
-            && let Event::Start(element) | Event::Empty(element) = &event
-            && let Some(character) =
-                crate::paragraph::word_control_character(element.local_name().as_ref())
+            && self.in_run > 0
+            && self.fallback == 0
+            && let Event::Start(element) | Event::Empty(element) = event
         {
-            run.push(character);
+            let local = element.local_name();
+            if local.as_ref() == b"ptab" {
+                self.run.push('\t');
+            } else if let Some(character) = crate::paragraph::word_control_character(local.as_ref())
+            {
+                self.run.push(character);
+            }
         }
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
-                b"Fallback" => fallback += 1,
-                b"r" if fallback == 0 => {
-                    in_run += 1;
-                    if in_run == 1 {
-                        run.clear();
-                        skipped = false;
+                b"Fallback" => self.fallback += 1,
+                b"r" if self.fallback == 0 => {
+                    self.in_run += 1;
+                    if self.in_run == 1 {
+                        self.run.clear();
+                        self.skipped = false;
                     }
                 },
-                b"t" if fallback == 0 && in_run > 0 => in_text = true,
-                local if skip.contains(&local) => skipped = true,
+                b"t" if self.fallback == 0 && self.in_run > 0 => self.in_text = true,
+                local if skip.contains(&local) => self.skipped = true,
                 _ => {},
             },
             Event::Empty(element) if skip.contains(&element.local_name().as_ref()) => {
-                skipped = true;
+                self.skipped = true;
             },
             Event::End(element) => match element.local_name().as_ref() {
-                b"Fallback" => fallback = fallback.saturating_sub(1),
-                b"r" if fallback == 0 && in_run > 0 => {
-                    in_run -= 1;
-                    if in_run == 0 && !skipped {
-                        text.push_str(&run);
+                b"Fallback" => self.fallback = self.fallback.saturating_sub(1),
+                b"r" if self.fallback == 0 && self.in_run > 0 => {
+                    self.in_run -= 1;
+                    if self.in_run == 0 && !self.skipped {
+                        return Ok(Some(&self.run));
                     }
                 },
-                b"t" => in_text = false,
+                b"t" => self.in_text = false,
                 _ => {},
             },
-            Event::Text(content) if in_text => {
+            Event::Text(content) if self.in_text => {
                 let decoded = content
                     .xml10_content()
                     .map_err(|error| Error::Xml(error.to_string()))?;
-                run.push_str(&decoded);
+                self.run.push_str(&decoded);
             },
-            Event::CData(data) if NOTE && in_text => {
+            Event::CData(data) if NOTE && self.in_text => {
                 let decoded = data
                     .xml10_content()
                     .map_err(|e| Error::Xml(e.to_string()))?;
-                run.push_str(&decoded);
+                self.run.push_str(&decoded);
             },
-            Event::GeneralRef(reference) if in_text => {
+            Event::GeneralRef(reference) if self.in_text => {
                 if let Ok(Some(character)) = reference.resolve_char_ref() {
-                    run.push(character);
+                    self.run.push(character);
                 } else {
                     let name = reference
                         .decode()
                         .map_err(|error| Error::Xml(error.to_string()))?;
-                    run.push_str(match name.as_ref() {
+                    self.run.push_str(match name.as_ref() {
                         "amp" => "&",
                         "lt" => "<",
                         "gt" => ">",
                         "quot" => "\"",
                         "apos" => "'",
+                        _ if NOTE => {
+                            return Err(Error::Xml("unresolved note text reference".into()));
+                        },
                         _ => "",
                     });
                 }
             },
-            Event::Eof => return Ok(text),
             _ => {},
         }
+        Ok(None)
     }
 }
 

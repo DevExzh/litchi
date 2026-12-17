@@ -110,20 +110,21 @@ pub(super) struct Target {
     pub lossy: bool,
 }
 
-fn formatting(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"b" | b"i"
-            | b"bCs"
-            | b"iCs"
-            | b"sz"
-            | b"szCs"
-            | b"color"
-            | b"rFonts"
-            | b"u"
-            | b"rtl"
-            | b"cs"
-    )
+fn property_bit(name: &[u8]) -> u16 {
+    match name {
+        b"b" => 1,
+        b"i" => 2,
+        b"bCs" => 4,
+        b"iCs" => 8,
+        b"sz" => 16,
+        b"szCs" => 32,
+        b"color" => 64,
+        b"rFonts" => 128,
+        b"u" => 256,
+        b"rtl" => 512,
+        b"cs" => 1024,
+        _ => 0,
+    }
 }
 
 #[derive(Default)]
@@ -133,7 +134,8 @@ struct Scan {
     scopes: NamespaceCapture,
     reference: bool,
     marker: bool,
-    seen: Vec<Vec<u8>>,
+    seen: u16,
+    content: part_scan::RunText,
     in_properties: bool,
     paragraph_properties: bool,
     paragraph_style: Option<Arc<str>>,
@@ -199,7 +201,7 @@ impl Scan {
                 };
                 self.marker = false;
                 self.in_properties = false;
-                self.seen.clear();
+                self.seen = 0;
             },
             (3, b"pPr") => self.paragraph_properties = !empty,
             (
@@ -214,8 +216,8 @@ impl Scan {
                 self.in_properties = !empty;
             },
             (4, b"t" | b"tab" | b"lastRenderedPageBreak") => {},
-            (4, b"br") => self.target.lossy |= tag.attributes().next().is_some(),
-            (4, b"cr" | b"noBreakHyphen" | b"softHyphen") => self.target.lossy = true,
+            (4, b"br") => self.target.lossy |= tag.checked_attributes().next().is_some(),
+            (4, b"ptab" | b"cr" | b"noBreakHyphen" | b"softHyphen") => self.target.lossy = true,
             (4, b"commentReference") => {
                 self.marker = true;
                 self.target.lossy = true;
@@ -225,13 +227,16 @@ impl Scan {
                 self.target.lossy |= self.reference || !self.target.runs.is_empty();
                 self.reference = true;
             },
-            (5, _) if self.in_properties && formatting(name) => {
-                if self.seen.iter().any(|key| key == name) {
+            (5, _) if self.in_properties => {
+                let bit = property_bit(name);
+                if self.seen & bit != 0 {
                     return Err(complex());
                 }
-                self.seen.push(name.to_vec());
+                self.seen |= bit;
+                if bit == 0 && !matches!(name, b"vertAlign" | b"rStyle") {
+                    self.target.lossy = true;
+                }
             },
-
             (2..=4, _) => self.target.rich = true,
             (_, b"r" | b"t") => self.target.rich = true,
             _ => {},
@@ -239,27 +244,22 @@ impl Scan {
         Ok(())
     }
 
-    fn finish_run(&mut self, xml: &[u8], end: usize) -> Result<()> {
-        self.run.range.end = end;
-        let bytes = &xml[self.run.range.clone()];
+    fn content(&mut self, event: &Event<'_>, end: usize) -> Result<()> {
+        // Inspect the mark's own characters before excluding its run.
+        let Some(text) = self.content.push::<true>(event, &[])? else {
+            return Ok(());
+        };
         if self.marker {
-            // A tab that separates the mark from its text belongs to the
-            // reference. A mark sharing a run with visible text is ambiguous.
-            let visible = part_scan::run_text(bytes, &[])?;
-            if !visible.is_empty() || bytes.windows(9).any(|s| s == b"<![CDATA[") {
+            if !text.chars().all(|ch| ch == '\t') {
                 return Err(complex());
             }
-            self.target.lossy |= bytes
-                .windows(3)
-                .any(|w| w == b"tab" || w == b":br" || w == b":cr");
-        } else {
-            let content = part_scan::note_text(bytes)?;
-            if !content.is_empty() {
-                let start = self.target.text.len();
-                self.target.text.push_str(&content);
-                self.run.characters = start..self.target.text.len();
-                self.target.runs.push(std::mem::take(&mut self.run));
-            }
+            self.target.lossy |= !text.is_empty();
+        } else if !text.is_empty() {
+            self.run.range.end = end;
+            let start = self.target.text.len();
+            self.target.text.push_str(text);
+            self.run.characters = start..self.target.text.len();
+            self.target.runs.push(std::mem::take(&mut self.run));
         }
         Ok(())
     }
@@ -282,6 +282,9 @@ impl Target {
             let start = offset(reader.buffer_position())?;
             let event = reader.read_event().map_err(|_| complex())?;
             let end = offset(reader.buffer_position())?;
+            if selected && !scan.target.rich && depth >= 3 {
+                scan.content(&event, end)?;
+            }
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
@@ -308,7 +311,8 @@ impl Target {
                         );
                     }
                     let same = |binding: ResolveResult<'_>| matches!(binding,ResolveResult::Bound(Namespace(uri)) if Some(uri)==namespace);
-                    if tag.attributes_raw().contains(&b'&') || (selected && formatting(name)) {
+                    if tag.attributes_raw().contains(&b'&') || (selected && property_bit(name) != 0)
+                    {
                         for attr in tag.checked_attributes() {
                             let attr = attr.map_err(|_| complex())?;
                             let key = attr.key.as_ref();
@@ -317,7 +321,7 @@ impl Target {
                                     return Err(complex());
                                 }
                             } else if selected
-                                && formatting(name)
+                                && property_bit(name) != 0
                                 && !same(resolver.resolve_attribute(attr.key).0)
                             {
                                 return Err(complex());
@@ -373,7 +377,6 @@ impl Target {
                             scan.target.close.get_or_insert(start);
                         },
                         (3, b"pPr") => scan.paragraph_properties = false,
-                        (3, b"r") if !scan.target.rich => scan.finish_run(xml, end)?,
                         (4, b"rPr") => {
                             scan.in_properties = false;
                             if let Some(p) = &mut scan.run.properties {
