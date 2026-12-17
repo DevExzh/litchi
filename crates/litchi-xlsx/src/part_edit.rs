@@ -1449,7 +1449,7 @@ mod tests {
 }
 
 /// The direct children of `worksheet`, in ECMA-376 `CT_Worksheet` order.
-const WORKSHEET_CHILDREN: &[&[u8]] = &[
+pub(crate) const WORKSHEET_CHILDREN: &[&[u8]] = &[
     b"sheetPr",
     b"dimension",
     b"sheetViews",

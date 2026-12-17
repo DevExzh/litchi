@@ -367,6 +367,18 @@ impl SourceWorksheet {
         )
     }
 
+    /// Explicit view, print and protection assignments for replay.
+    pub fn replay_layout(&self) -> Result<crate::workbook::settings::SheetLayout> {
+        self.finish_result(self.blocks().map(|blocks| {
+            crate::workbook::settings::SheetLayout::project(
+                blocks.xml(),
+                self.owner.defined_names_slice(),
+                self.position(),
+                self.name(),
+            )
+        }))
+    }
+
     /// Printed page orientation and odd-page text outside the cell grid.
     pub fn print_settings(&self) -> Result<litchi_sheet::print::Settings> {
         self.finish_result(
