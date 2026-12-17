@@ -91,18 +91,21 @@ slots use direct RGB colours without transforms. Changing a slot changes
 the colour displayed everywhere it is referenced, including in cell styles,
 charts, drawings and `&K` header and footer codes. The references stay intact.
 
-A new XLSX workbook has no theme, so a batch dump warns when it skips a
-palette. The dump omits default iteration and precision values. It combines
-calculation settings with other workbook settings in one command after
-creating all tabs, so `firstSheet` can refer to any tab. When calculation
-settings are the only workbook settings, the dump places them before cell
-edits to keep replay snapshots small.
+A new XLSX workbook has no theme. A batch dump checks for a theme part
+without opening it and warns when it skips the palette. Read the workbook
+properties directly to inspect its colours.
 
-Check `dump.warnings()` before replay. If adding iteration or precision
-settings would exceed the default 10,000-item limit or the cumulative
-snapshot budget, the dump can omit those settings and issue a warning.
-It keeps `calc.mode`. Replay can then succeed with different iteration
-or precision settings.
+The dump omits default iteration and precision values. It restores
+`calc.mode` and other workbook settings together after creating all tabs,
+so `firstSheet` can refer to any tab. For formatted text, it can move
+standalone iteration and precision settings before cell edits or combine
+repeated font assignments into one range command to reduce snapshot size.
+
+Check `dump.warnings()` before replay. If adding settings would exceed
+the default 10,000-item limit or the estimated snapshot budget, the dump
+can omit some or all iteration and precision settings with a warning.
+It keeps `calc.mode`. Replay enforces the actual limits, so a large
+workbook can still exceed the budget even without these settings.
 
 ## XLSX cell selection
 
