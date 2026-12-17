@@ -46,7 +46,7 @@ class ConversionExportTests(unittest.TestCase):
         self.assertIs(converted.target, L.FileFormat.Ods)
         self.assertTrue(converted.report.findings)
         reopened = L.open_bytes(converted.output)
-        self.assertEqual(reopened.get("/sheet[2]/A1")["text"], "Item")
+        self.assertEqual(reopened.get("/sheet[2]/A1").get("text"), "Item")
         self.assertEqual(reopened.get("/sheet[2]/D2")["format"]["formula"], "of:=[.B2]*[.C2]")
         with self.assertRaises(L.LitchiError):
             source.convert_to(L.FileFormat.Ods, on_loss=L.OnLoss.Fail)
