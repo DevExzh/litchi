@@ -734,7 +734,7 @@ impl<'r> Parser<'r> {
                     }
                     parser.reserve_hint(&element, decoder)?;
                     if element.name().as_ref() == b"sst"
-                        && content.len() <= 16 * 1024
+                        && (parser.tolerance.is_some() || content.len() <= 16 * 1024)
                         && parser.literal_items(reader.get_ref())
                     {
                         return Ok(parser.strings.into_boxed_slice());
@@ -803,7 +803,7 @@ impl<'r> Parser<'r> {
         Ok(parser.strings.into_boxed_slice())
     }
 
-    /// A short table of literal, unprefixed simple strings inherits the
+    /// A table of literal, unprefixed simple strings inherits the
     /// checked root's default namespace. Counts and their repairs have
     /// already been admitted. Decode all other shapes with the full reader.
     fn literal_items(&mut self, tail: &[u8]) -> bool {
@@ -824,20 +824,34 @@ impl<'r> Parser<'r> {
                 break;
             };
             let literal = &rest[..end];
-            if !literal
+            // The encoded byte length bounds the decoded character count.
+            // Defer longer items to the exact character check in finish().
+            if literal.len() > MAX_CELL_CHARACTERS || self.strings.try_reserve(1).is_err() {
+                break;
+            }
+            let text = if self.tolerance.is_some() {
+                let Ok(text) = std::str::from_utf8(literal) else {
+                    break;
+                };
+                if text.contains("_x") || text.contains("&#") || text.contains('>') {
+                    break;
+                }
+                // Only the five XML predefined entities are accepted.
+                let Ok(text) =
+                    quick_xml::escape::unescape_with(text, quick_xml::escape::resolve_xml_entity)
+                else {
+                    break;
+                };
+                Text::from(text.as_ref())
+            } else if literal
                 .iter()
                 .all(|&b| (b' '..=b'~').contains(&b) && !matches!(b, b'&' | b'_' | b'>'))
             {
+                Text::from(std::str::from_utf8(literal).expect("literal shared string is ASCII"))
+            } else {
                 break;
-            }
-            if self.strings.try_reserve(1).is_err() {
-                break;
-            }
-            self.strings.push(
-                std::str::from_utf8(literal)
-                    .expect("literal shared string is ASCII")
-                    .into(),
-            );
+            };
+            self.strings.push(text);
             body = next;
         }
         if body.is_empty() {
@@ -1197,6 +1211,28 @@ mod tests {
             &StreamLimits::default(),
             requested,
         )
+    }
+
+    #[test]
+    fn large_simple_tables_observe_decoding_and_per_item_limits() {
+        let prefix = "<si><t>A_B &amp; 東京 &lt; C</t></si>".repeat(1000);
+        for last in ["&quot;last&apos;", "_x0041_", "&#65;", "bad &unknown;"] {
+            let xml = format!(
+                r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{prefix}<si><t>{last}</t></si></sst>"#
+            );
+            let mut report = ToleranceReport::default();
+            let result = parse_repairing(xml.as_bytes(), &mut report);
+            if last.contains("unknown") {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), parse(xml.as_bytes()).unwrap());
+            }
+        }
+        let oversized = "a".repeat(MAX_CELL_CHARACTERS + 1);
+        let xml = format!(
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>{oversized}</t></si></sst>"#
+        );
+        assert!(parse_repairing(xml.as_bytes(), &mut ToleranceReport::default()).is_err());
     }
 
     #[test]
