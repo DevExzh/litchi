@@ -1181,6 +1181,8 @@ impl FormatRootCost {
     }
 }
 
+type ShortFormats = Vec<(Box<[u8]>, crate::table::DecimalStyle)>;
+
 type FormatRoots<'a> = HashMap<(u32, &'a [u8]), (u64, FormatRootCost)>;
 
 struct TableDataListDecoder<'a, T, C> {
@@ -1191,6 +1193,7 @@ struct TableDataListDecoder<'a, T, C> {
     expected_type: i32,
     list_type: tst::table_data_list::ListType,
     root_object_id: u64,
+    uses: &'a ListUses,
     root_cost: Option<FormatRootCost>,
     value: PhantomData<fn() -> T>,
 }
@@ -1202,6 +1205,10 @@ where
 {
     type Value = T;
     type Error = Error;
+
+    fn cache_segment(&self, id: u64) -> bool {
+        self.uses.shared(id)
+    }
 
     fn probe(
         &mut self,
@@ -1218,6 +1225,14 @@ where
             {
                 return Ok(role);
             }
+        }
+        // A canonical leading list type is enough to route the candidate.
+        // The coordinator always runs the full strict decode next, including
+        // required fields, duplicate tags, ranges and unknown groups.
+        if let [0x08, role @ 0..=127, ..] = source
+            && i32::from(*role) == self.expected_type
+        {
+            return Ok(self.expected_type);
         }
         probe_table_data_list_type(
             source,
@@ -1417,13 +1432,31 @@ where
             return Ok(());
         }
         let identifier = reference.reference().identifier();
-        if self.segment_id_set.contains(&identifier) {
+        // Most roots have only a few references. Use the already retained
+        // IDs for small lists and promote to a set for longer ones.
+        let indexed = self.segment_ids.len() >= 8;
+        if indexed && self.segment_id_set.is_empty() {
+            self.segment_id_set
+                .try_reserve(self.segment_ids.len())
+                .map_err(|_| {
+                    numbers_table_cell_storage_codec::DecodeError::allocation(
+                        self.segment_ids.len(),
+                    )
+                })?;
+            self.segment_id_set.extend(self.segment_ids.iter().copied());
+        }
+        let duplicate = if indexed {
+            self.segment_id_set.contains(&identifier)
+        } else {
+            self.segment_ids.contains(&identifier)
+        };
+        if duplicate {
             self.record_structural_error(Error::InvalidFormat(format!(
                 "Numbers table-data-list repeats segment object {identifier}"
             )));
             return Ok(());
         }
-        if self.segment_id_set.try_reserve(1).is_err() {
+        if indexed && self.segment_id_set.try_reserve(1).is_err() {
             self.record_semantic_error(allocation_error(
                 "Numbers table-list segment identities",
                 self.segment_id_set.len().saturating_add(1),
@@ -1437,7 +1470,9 @@ where
             ));
             return Ok(());
         }
-        self.segment_id_set.insert(identifier);
+        if indexed {
+            self.segment_id_set.insert(identifier);
+        }
         self.segment_ids.push(identifier);
         Ok(())
     }
@@ -2155,6 +2190,64 @@ fn optional_format<T>(
     })
 }
 
+// A cheap upper bound on the number of incoming list and segment edges.
+// The strict storage codec requires the canonical reference identifier
+// tag (field 1, varint). Count all such byte sequences, including ones in
+// unknown fields and unrelated payloads. False positives and collisions
+// only retain an extra cache entry. Actual admission always uses the codec.
+#[derive(Default)]
+struct ListUses(Vec<u8>);
+
+impl ListUses {
+    fn count(components: &Components, index: &Index) -> Self {
+        let count = index
+            .iter_entries_by_type(shared_table_data_list::TABLE_DATA_LIST_SEGMENT_MESSAGE_KIND)
+            .len();
+        if count < 2 {
+            return Self::default();
+        }
+        let size = count.min(2048).next_power_of_two() * 8;
+        let mut uses = Vec::new();
+        if uses.try_reserve_exact(size).is_err() {
+            return Self::default();
+        }
+        uses.resize(size, 0u8);
+        let mut remaining = MAX_PAYLOAD_WORK;
+        for object in components.iter_objects() {
+            for message in &object.messages {
+                if !matches!(
+                    message.type_,
+                    TABLE_MODEL_MESSAGE_TYPE
+                        | 6000
+                        | shared_table_data_list::TABLE_DATA_LIST_MESSAGE_KIND
+                        | shared_table_data_list::NATIVE_TABLE_DATA_LIST_MESSAGE_KIND
+                ) {
+                    continue;
+                }
+                let Some(left) = remaining.checked_sub(message.data.len()) else {
+                    return Self::default();
+                };
+                remaining = left;
+                // Always retain short identifiers. For longer identifiers
+                // two varint bytes give all fourteen bits needed by the
+                // counter array, independent of the rest of the value.
+                for bytes in message.data.windows(3) {
+                    if bytes[0] == 8 && bytes[1] >= 128 {
+                        let id = usize::from(bytes[1] & 127) | (usize::from(bytes[2] & 127) << 7);
+                        let slot = id & (size - 1);
+                        uses[slot] = uses[slot].saturating_add(1);
+                    }
+                }
+            }
+        }
+        Self(uses)
+    }
+
+    fn shared(&self, id: u64) -> bool {
+        id < 128 || self.0.is_empty() || self.0[id as usize & (self.0.len() - 1)] != 1
+    }
+}
+
 /// Extractor for Numbers table data
 pub(super) struct TableDataExtractor<'a> {
     bundle: &'a Components,
@@ -2164,8 +2257,10 @@ pub(super) struct TableDataExtractor<'a> {
     // unsupported format cannot displace a previously readable scalar.
     format_budget: RefCell<ProjectionBudget>,
     messages: litchi_iwa_core::archive::MessageIndex<'a>,
+    list_uses: ListUses,
     formats: RefCell<HashMap<u64, DecimalFormats>>,
     format_roots: RefCell<FormatRoots<'a>>,
+    short_formats: RefCell<ShortFormats>,
     previous_decimals: RefCell<[Option<crate::table::DecimalCells>; 16]>,
     pending_digits: RefCell<Vec<(crate::At, litchi_numbers_wire::cell_value::FormattedDecimal)>>,
     format_segments: Segments<Option<crate::table::DecimalStyle>>,
@@ -2231,8 +2326,10 @@ impl<'a> TableDataExtractor<'a> {
             projection_budget: RefCell::new(ProjectionBudget::new(limits)),
             format_budget: RefCell::new(ProjectionBudget::new(limits)),
             messages: Default::default(),
+            list_uses: ListUses::count(bundle, object_index),
             formats: RefCell::default(),
             format_roots: RefCell::default(),
+            short_formats: RefCell::default(),
             previous_decimals: Default::default(),
             pending_digits: Default::default(),
             format_segments: Default::default(),
@@ -2371,11 +2468,9 @@ impl<'a> TableDataExtractor<'a> {
     /// Strictly project the model and its embedded datastore without
     /// constructing generated Prost values.
     ///
-    /// The model codec already walks the datastore once while validating the
-    /// model envelope.  The second datastore pass is deliberately retained
-    /// only to recover the borrowed sidecar/tile routes needed by extraction;
-    /// its references are not charged twice, while its actual field/work
-    /// inspection remains part of the aggregate projection budget.
+    /// Retain the borrowed data store from the model traversal when its
+    /// validation mode matches the selected routes. Mixed compatibility
+    /// profiles still need their own stricter sidecar pass.
     fn project_table_model<'source>(
         &self,
         source: &'source [u8],
@@ -2391,14 +2486,25 @@ impl<'a> TableDataExtractor<'a> {
             budget.remaining_payload_fields(),
             budget.remaining_payload_work(),
         );
+        let mut validated_store = None;
+        let mut project = |(snapshot, report): (
+            numbers_table_cell_storage_codec::TableModelDataStoreSnapshot<'source>,
+            _,
+        )| {
+            validated_store = Some(snapshot.data_store());
+            (snapshot.model(), report)
+        };
         let decoded = if compatibility_defaults {
-            numbers_table_cell_storage_codec::decode_table_model_compatibility_with_report(
-                source, options,
-            )
+            numbers_table_cell_storage_codec::decode_table_model_compatibility_with_data_store_and_visitor(
+                source, options, &mut (),
+            ).map(project)
         } else {
-            match numbers_table_cell_storage_codec::decode_table_model_with_report(source, options)
-            {
-                Ok(decoded) => Ok(decoded),
+            match numbers_table_cell_storage_codec::decode_table_model_with_data_store_and_visitor(
+                source,
+                options,
+                &mut (),
+            ) {
+                Ok(decoded) => Ok(project(decoded)),
                 Err(error) if error.resource_limit().is_some() => Err(error),
                 Err(error) => {
                     // Classification is deliberately deferred until the
@@ -2471,37 +2577,40 @@ impl<'a> TableDataExtractor<'a> {
         };
         budget.charge_output_text(table_name.len())?;
 
-        let data_store_source = model.base_data_store();
-        let data_store_options = table_cell_decode_options(
-            data_store_source,
-            usize::MAX,
-            usize::MAX,
-            budget.remaining_payload_fields(),
-            budget.remaining_payload_work(),
-        );
-        let data_store_decoded = if compatibility_data_store {
-            numbers_table_cell_storage_codec::decode_data_store_compatibility_with_report(
-                data_store_source,
-                data_store_options,
-            )
+        let base_data_store = if let Some(store) = validated_store {
+            store
         } else {
-            numbers_table_cell_storage_codec::decode_data_store_with_report(
+            let data_store_source = model.base_data_store();
+            let data_store_options = table_cell_decode_options(
                 data_store_source,
-                data_store_options,
-            )
+                usize::MAX,
+                usize::MAX,
+                budget.remaining_payload_fields(),
+                budget.remaining_payload_work(),
+            );
+            let data_store_decoded = if compatibility_data_store {
+                numbers_table_cell_storage_codec::decode_data_store_compatibility_with_report(
+                    data_store_source,
+                    data_store_options,
+                )
+            } else {
+                numbers_table_cell_storage_codec::decode_data_store_with_report(
+                    data_store_source,
+                    data_store_options,
+                )
+            };
+            let (base_data_store, data_store_report) = data_store_decoded.map_err(|error| {
+                map_table_cell_codec_error_with_offsets(
+                    error,
+                    budget.references,
+                    budget.payload_fields,
+                    budget.payload_work,
+                    0,
+                )
+            })?;
+            budget.charge_decode_work(data_store_report)?;
+            base_data_store
         };
-        let (base_data_store, data_store_report) = data_store_decoded.map_err(|error| {
-            map_table_cell_codec_error_with_offsets(
-                error,
-                budget.references,
-                budget.payload_fields,
-                budget.payload_work,
-                0,
-            )
-        })?;
-        // The model pass is authoritative for selected reference admission;
-        // this recovery pass only adds the second scan's fields/work cost.
-        budget.charge_decode_work(data_store_report)?;
 
         Ok(ProjectedTableModel {
             table_name,
@@ -2762,11 +2871,13 @@ impl<'a> TableDataExtractor<'a> {
         // Reuse only exact projections after charging each cell. Limit
         // retention of large projections to the most recent one.
         decimals.sort_unstable_by_key(|entry| entry.0);
-        let bucket = match decimals.as_slice() {
-            [(_, first), ..] if decimals.len() <= 4 => {
-                1 + usize::from(first.style.places.unwrap_or_default()) % 15
-            },
-            _ => 0,
+        let bucket = if !decimals.is_empty() && decimals.len() <= 4 {
+            let key = decimals.iter().fold(0usize, |k, (_, v)| {
+                k * 16 + usize::from(v.style.places.unwrap_or_default())
+            });
+            1 + key % 15
+        } else {
+            0
         };
         let mut cache = self.previous_decimals.borrow_mut();
         if let Some(previous) = &cache[bucket]
@@ -2782,38 +2893,42 @@ impl<'a> TableDataExtractor<'a> {
     fn format_list(&self, id: u64) -> Result<DecimalFormats> {
         // The immutable list already shares its backing blocks. A second
         // reference-counted allocation per root would only wrap the handle.
-        if let Some(formats) = self.formats.borrow().get(&id) {
-            return Ok(formats.clone());
-        }
-        let root = self
-            .object_index
-            .resolve_ref_id(self.bundle, id)?
-            .and_then(|object| {
-                // Comparing a complete, single-message root also proves role,
-                // local values, ordered segment references and key collisions.
-                // Multi-message objects require independent candidate selection.
-                match object.messages {
-                    [message] if message.data.len() <= 256 => {
-                        Some((message.type_, message.data.as_slice()))
-                    },
-                    _ => None,
+        let shared = self.list_uses.shared(id);
+        if shared {
+            if let Some(formats) = self.formats.borrow().get(&id) {
+                return Ok(formats.clone());
+            }
+            let root = self
+                .object_index
+                .resolve_ref_id(self.bundle, id)?
+                .and_then(|object| {
+                    // Comparing a complete, single-message root also proves role,
+                    // local values, ordered segment references and key collisions.
+                    // Multi-message objects require independent candidate selection.
+                    match object.messages {
+                        [message] if message.data.len() <= 256 => {
+                            Some((message.type_, message.data.as_slice()))
+                        },
+                        _ => None,
+                    }
+                });
+            let alias = root.and_then(|key| self.format_roots.borrow().get(&key).copied());
+            if let Some((other, cost)) = alias {
+                let mut formats = self.formats.borrow_mut();
+                if let Some(result) = formats.get(&other).cloned() {
+                    cost.charge(&mut self.format_budget.borrow_mut())?;
+
+                    formats
+                        .try_reserve(1)
+                        .map_err(|_| allocation_error("Numbers format lists", 1))?;
+                    formats.insert(id, result.clone());
+                    return Ok(result);
                 }
-            });
-        let alias = root.and_then(|key| self.format_roots.borrow().get(&key).copied());
-        if let Some((other, cost)) = alias {
-            let mut formats = self.formats.borrow_mut();
-            if let Some(result) = formats.get(&other).cloned() {
-                cost.charge(&mut self.format_budget.borrow_mut())?;
-                formats
-                    .try_reserve(1)
-                    .map_err(|_| allocation_error("Numbers format lists", 1))?;
-                formats.insert(id, result.clone());
-                return Ok(result);
             }
         }
         use litchi_iwa_protos::numbers_table_cell_number_format_codec as codec;
-        let mut last = Vec::<u8>::new();
-        let mut previous = None;
+        let mut styles = self.short_formats.borrow_mut();
+        let mut previous: Option<usize> = None;
         let mut convert = |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<
             '_,
         >,
@@ -2821,8 +2936,10 @@ impl<'a> TableDataExtractor<'a> {
             let Some(raw) = entry.format() else {
                 return Ok(None);
             };
-            if !last.is_empty() && raw == last.as_slice() {
-                return Ok(previous);
+            if let Some(i) = previous
+                && styles[i].0.as_ref() == raw
+            {
+                return Ok(Some(styles[i].1));
             }
             budget.payload_work = projection_charge(
                 budget.payload_work,
@@ -2830,6 +2947,12 @@ impl<'a> TableDataExtractor<'a> {
                 MAX_PAYLOAD_WORK,
                 SemanticLimitKind::FormulaWork,
             )?;
+            if raw.len() <= 128
+                && let Some(i) = styles.iter().position(|(bytes, _)| bytes.as_ref() == raw)
+            {
+                previous = Some(i);
+                return Ok(Some(styles[i].1));
+            }
             let options = codec::DecodeOptions::for_source(raw);
             let (places, grouped, percent, negative) =
                 if let Some(number) = optional_format(codec::decode_number_format(raw, options))? {
@@ -2851,22 +2974,30 @@ impl<'a> TableDataExtractor<'a> {
                 } else {
                     return Ok(None);
                 };
-            let style = Some(crate::table::DecimalStyle {
+            let style = crate::table::DecimalStyle {
                 places: (places != codec::NATIVE_AUTOMATIC_DECIMAL_PLACES).then_some(places as u8),
                 grouped,
                 percent,
                 parentheses: matches!(negative, 2 | 3),
-            });
-            // Adjacent keys frequently carry the same native format.
-            // Bound the memoized bytes even for opaque extensions.
+            };
+            // A column and the private tail of several lists can refer
+            // to the same short format. Compare complete payloads only.
             if raw.len() <= 128 {
-                last.clear();
-                last.try_reserve(raw.len())
+                if styles.len() == 16 {
+                    styles.pop();
+                }
+                let mut bytes = Vec::new();
+                bytes
+                    .try_reserve_exact(raw.len())
                     .map_err(|_| allocation_error("Numbers format", raw.len()))?;
-                last.extend_from_slice(raw);
-                previous = style;
+                bytes.extend_from_slice(raw);
+                styles
+                    .try_reserve(1)
+                    .map_err(|_| allocation_error("Numbers formats", 1))?;
+                previous = Some(styles.len());
+                styles.push((bytes.into_boxed_slice(), style));
             }
-            Ok(style)
+            Ok(Some(style))
         };
         let result = self.load_table_data_list_entries(
             &self.format_segments,
@@ -2875,11 +3006,13 @@ impl<'a> TableDataExtractor<'a> {
             &mut self.format_budget.borrow_mut(),
             &mut convert,
         )?;
-        let mut formats = self.formats.borrow_mut();
-        formats
-            .try_reserve(1)
-            .map_err(|_| allocation_error("Numbers format lists", 1))?;
-        formats.insert(id, result.clone());
+        if shared {
+            let mut formats = self.formats.borrow_mut();
+            formats
+                .try_reserve(1)
+                .map_err(|_| allocation_error("Numbers format lists", 1))?;
+            formats.insert(id, result.clone());
+        }
         Ok(result)
     }
 
@@ -2916,11 +3049,14 @@ impl<'a> TableDataExtractor<'a> {
 
             // Extract string table for cell text values
             // string_table is a required field, not Optional
-            let string_table =
+            let string_table = if self.list_uses.shared(string_table_id) {
                 self.strings
                     .get(self.document_projection, string_table_id, || {
                         self.load_string_table(string_table_id, &mut projection_budget)
-                    })?;
+                    })?
+            } else {
+                Arc::new(self.load_string_table(string_table_id, &mut projection_budget)?)
+            };
 
             // Extract formula table for formula cells
             // formula_table is a required field, not Optional
@@ -3447,7 +3583,9 @@ impl<'a> TableDataExtractor<'a> {
         let expected = list_type as i32;
         let mut verified = self.verified_roots.borrow_mut();
         let mut decoder = TableDataListDecoder {
+            uses: &self.list_uses,
             root_cost: (list_type == tst::table_data_list::ListType::Format
+                && self.list_uses.shared(object_id)
                 && resolved.messages.len() == 1
                 && resolved.messages[0].data.len() <= 256)
                 .then(|| FormatRootCost::start(budget)),
@@ -7798,6 +7936,70 @@ mod tests {
                     assert_eq!(budget.references, n as usize);
                     Ok(())
                 })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn private_segments_expire_without_redecoding_shared_strings() -> super::Result<()> {
+        use tst::table_data_list::ListType::String as Strings;
+        for n in [64, 256, 1024] {
+            for alternating in [false, true] {
+                let mut objects = Vec::new();
+                for id in 500..502 {
+                    let entries = (1..=n)
+                        .filter(|&i| {
+                            (if alternating { i % 2 == 0 } else { i > n / 2 }) == (id == 501)
+                        })
+                        .map(|i| string_list_entry(i, "shared"))
+                        .collect();
+                    objects.push(archive_object(
+                        id,
+                        vec![segment_message(Strings, 1, n, entries)],
+                    )?);
+                }
+                for i in 0..n {
+                    let id = 9000 + u64::from(i);
+                    let mut route = vec![500, 501, id];
+                    if i % 2 == 0 {
+                        route.reverse();
+                    }
+                    objects.push(archive_object(
+                        id,
+                        vec![segment_message(
+                            Strings,
+                            n + 1,
+                            1,
+                            vec![string_list_entry(n + 1, &format!("owner{i}"))],
+                        )],
+                    )?);
+                    objects.push(archive_object(
+                        6000 + u64::from(i),
+                        vec![list_message(Strings, vec![], route)],
+                    )?);
+                }
+                for native in [true, false] {
+                    with_list_extractor(objects.clone(), native, |reader| {
+                        let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                        let mut reference = None;
+                        assert!(reader.list_uses.shared(500));
+                        assert!(!reader.list_uses.shared(9000));
+                        for i in 0..n {
+                            let list =
+                                reader.load_string_table(6000 + u64::from(i), &mut budget)?;
+                            assert_eq!(list.get(n + 1).unwrap(), &format!("owner{i}"));
+                            let first = reference.get_or_insert_with(|| list.clone());
+                            assert!(std::ptr::eq(
+                                first.get(i + 1).unwrap(),
+                                list.get(i + 1).unwrap()
+                            ));
+                            reader.string_segments.borrow_mut().finish_table(true);
+                        }
+                        assert_eq!(budget.references, 3 * n as usize);
+                        Ok(())
+                    })?;
+                }
             }
         }
         Ok(())
