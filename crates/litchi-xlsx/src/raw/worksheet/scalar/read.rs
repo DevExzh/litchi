@@ -16,7 +16,7 @@ pub(crate) struct Records<'a> {
 
 impl<'a> Records<'a> {
     pub(crate) fn scan(xml: &'a [u8]) -> Option<Self> {
-        if xml.len() < 16 * 1024 {
+        if xml.len() < 16 * 1024 || xml.len() > crate::raw::web::MAX_XML_BYTES {
             return None;
         }
         let (envelope, layout) = if let Some(envelope) = Envelope::read(xml) {
@@ -33,6 +33,13 @@ impl<'a> Records<'a> {
         } else {
             // Producer metadata is checked independently of the row body.
             // Leave namespace rewriting and extension capture to the codec.
+            // Formula attributes and explicit row heights both require the
+            // full codec. Decline before parsing a potentially large header.
+            if memchr::memmem::find(xml, b"<f ").is_some()
+                || memchr::memmem::find(xml, b" ht=").is_some()
+            {
+                return None;
+            }
             let layout = metadata::layout(xml, |outer| {
                 !outer.contains(&b'&')
                     && memchr::memmem::find(outer, b"markup-compatibility").is_none()

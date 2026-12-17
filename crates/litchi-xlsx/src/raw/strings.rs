@@ -810,6 +810,11 @@ impl<'r> Parser<'r> {
         let Some(mut body) = tail.strip_suffix(b"</sst>") else {
             return false;
         };
+        // A late rich-text run would discard the entire literal prefix.
+        // Raw '<' cannot occur in a literal, so this probe is unambiguous.
+        if self.tolerance.is_some() && memchr::memmem::find(body, b"<r").is_some() {
+            return false;
+        }
         while !body.is_empty() {
             let Some(rest) = body
                 .strip_prefix(b"<si><t>")
