@@ -305,6 +305,20 @@ impl Reader<'_, '_, '_> {
     ) -> Result<Paragraph> {
         let location = self.next_location(context.story());
         let pap = paragraph.properties();
+        if pap.frame_width.is_some()
+            || pap.frame_height.is_some()
+            || pap.frame_horizontal_position.is_some()
+            || pap.frame_vertical_position.is_some()
+            || pap.frame_anchor.is_some()
+            || pap.frame_text_flow.is_some()
+        {
+            self.recorder
+                .unmapped(Category::ParagraphFormatting, location, "PAP.frame")?;
+        }
+        if pap.drop_cap.is_some() {
+            self.recorder
+                .unmapped(Category::ParagraphFormatting, location, "PAP.dropCap")?;
+        }
         let style_index = pap.style_index.unwrap_or(0);
         let (base_para, base_pap) = self.para_base(style_index);
         let mut props = super::props::para_props(pap).minus(base_para);
