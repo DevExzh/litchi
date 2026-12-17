@@ -514,6 +514,9 @@ impl File {
 
     /// The plain text of the content, in the format's reading order.
     ///
+    /// For XLSX and XLSB, a formula with a saved error contributes the
+    /// error text, such as `#DIV/0!`. This read does not recalculate cells.
+    ///
     /// # Errors
     ///
     /// Returns [`Code::DocumentProtected`](crate::Code::DocumentProtected)
