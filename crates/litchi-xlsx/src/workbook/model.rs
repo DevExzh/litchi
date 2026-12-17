@@ -1838,12 +1838,17 @@ impl Worksheet {
                 .data
                 .inline_runs
                 .get_or_try_init(|| inline_positions(xml, store))?;
+            if !DISPLAY && index.selected.is_some() {
+                return inline_rich(xml, &address.a1());
+            }
             // A tolerated duplicate coordinate has the last stored value.
             let end = index.positions.partition_point(|p| p.address <= address);
             return match index.positions[..end].last() {
-                Some(p) if p.address == address && (DISPLAY || p.canonical) => {
-                    rich_at::<DISPLAY>(xml, p.offset, &index.scopes)
-                },
+                Some(p) if p.address == address && (DISPLAY || p.canonical) => rich_at::<DISPLAY>(
+                    index.selected.as_deref().unwrap_or(xml),
+                    p.offset,
+                    &index.scopes,
+                ),
                 _ => Ok(None),
             };
         }
@@ -1851,17 +1856,13 @@ impl Worksheet {
             return Ok(None);
         };
         let items = self.owner.rich_shared_strings()?;
-        let Some(offset) = items.offset(index) else {
+        if items.offset(index).is_none() {
             return Ok(None);
-        };
+        }
         let Some(uri) = self.owner.shared_strings_uri.as_ref() else {
             return Ok(None);
         };
-        rich_at::<DISPLAY>(
-            self.owner.package.get_part(uri)?.blob(),
-            offset,
-            &items.scopes,
-        )
+        items.runs::<DISPLAY>(self.owner.package.get_part(uri)?.blob(), index)
     }
 
     /// Read requested runs in one inline pass and decode each requested
@@ -2202,7 +2203,19 @@ impl Inner {
             return Ok(indexes);
         }
         let indexes = match self.shared_strings_uri.as_ref() {
-            Some(uri) => rich_items(self.package.get_part(uri)?.blob())?,
+            Some(uri) => {
+                let xml = self.package.get_part(uri)?.blob();
+                // The cell grid has already validated this table. Plain
+                // tables need no further parse to enumerate formatted items.
+                if self.shared_strings.get().is_some()
+                    && memchr::memmem::find(xml, b"<r").is_none()
+                    && memchr::memmem::find(xml, b":r").is_none()
+                {
+                    RichItems::default()
+                } else {
+                    rich_items(xml)?
+                }
+            },
             None => RichItems::default(),
         };
         let _publish_result = self.rich_shared_strings.set(indexes);
@@ -2421,6 +2434,29 @@ struct InlinePosition {
 struct InlinePositions {
     positions: Box<[InlinePosition]>,
     scopes: RunScopes,
+    selected: Option<Box<[u8]>>,
+}
+
+/// These two markup compatibility constructs can insert or replace
+/// SpreadsheetML children. Ignorable extensions alone cannot do that.
+fn may_select_runs(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"AlternateContent").is_some()
+        || memchr::memmem::find(xml, b"ProcessContent").is_some()
+}
+
+fn selected_runs(xml: &[u8]) -> Result<Option<Box<[u8]>>> {
+    if may_select_runs(xml)
+        && let std::borrow::Cow::Owned(selected) = litchi_ooxml_common::mce::process_ooxml(xml)?
+    {
+        return Ok(Some(selected.into_boxed_slice()));
+    }
+    Ok(None)
+}
+
+#[derive(Debug)]
+struct SelectedStrings {
+    xml: Box<[u8]>,
+    original: OnceCell<RichItems>,
 }
 
 /// Sorted source positions of shared items that contain formatted runs.
@@ -2429,14 +2465,40 @@ struct InlinePositions {
 pub(super) struct RichItems {
     positions: Box<[(usize, usize)]>,
     scopes: RunScopes,
+    selected: Option<Box<SelectedStrings>>,
 }
 
 impl RichItems {
     pub(super) fn read(&self, xml: &[u8], index: usize) -> Result<Option<crate::RichText>> {
-        match self.offset(index) {
-            Some(offset) => rich_at::<false>(xml, offset, &self.scopes),
-            None => Ok(None),
+        self.runs::<false>(xml, index)
+    }
+
+    fn runs<const DISPLAY: bool>(
+        &self,
+        original: &[u8],
+        index: usize,
+    ) -> Result<Option<crate::RichText>> {
+        let Some(offset) = self.offset(index) else {
+            return Ok(None);
+        };
+        let Some(selected) = &self.selected else {
+            return rich_at::<DISPLAY>(original, offset, &self.scopes);
+        };
+        let value = rich_at::<DISPLAY>(&selected.xml, offset, &self.scopes)?;
+        if !DISPLAY && value.is_some() {
+            // Replacing runs may not discard a compatibility branch or
+            // edit a different item when selection shifts the ordinals.
+            let raw = selected
+                .original
+                .get_or_try_init(|| index_shared_runs(original))?;
+            let Some(start) = raw.offset(index) else {
+                return Ok(None);
+            };
+            if rich_at::<false>(original, start, &raw.scopes)? != value {
+                return Ok(None);
+            }
         }
+        Ok(value)
     }
 
     pub(super) fn offset(&self, index: usize) -> Option<usize> {
@@ -2459,8 +2521,8 @@ impl RichItems {
                 source,
             })?;
         for &index in wanted {
-            if let Some(offset) = self.offset(index) {
-                values.insert(index, rich_at::<false>(xml, offset, &self.scopes)?);
+            if self.offset(index).is_some() {
+                values.insert(index, self.read(xml, index)?);
             }
         }
         Ok(values)
@@ -2468,6 +2530,20 @@ impl RichItems {
 }
 
 pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
+    let Some(selected) = selected_runs(xml)? else {
+        return index_shared_runs(xml);
+    };
+    let mut index = index_shared_runs(&selected)?;
+    if !index.positions.is_empty() {
+        index.selected = Some(Box::new(SelectedStrings {
+            xml: selected,
+            original: OnceCell::new(),
+        }));
+    }
+    Ok(index)
+}
+
+fn index_shared_runs(xml: &[u8]) -> Result<RichItems> {
     use quick_xml::events::Event;
 
     let origin = litchi_core::xml::ReaderOrigin::of(xml);
@@ -2526,6 +2602,7 @@ pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
     Ok(RichItems {
         positions: rich.into_boxed_slice(),
         scopes,
+        selected: None,
     })
 }
 
@@ -2593,8 +2670,9 @@ pub(crate) fn inline_rich_many(
 fn inline_positions(xml: &[u8], store: &Store) -> Result<InlinePositions> {
     let mut positions = Vec::new();
     let mut scopes = RunScopes::default();
+    let selected = selected_runs(xml)?;
     scan_inline_rich(
-        xml,
+        selected.as_deref().unwrap_or(xml),
         |at, key| {
             store
                 .entry(at)?
@@ -2621,6 +2699,7 @@ fn inline_positions(xml: &[u8], store: &Store) -> Result<InlinePositions> {
     Ok(InlinePositions {
         positions: positions.into_boxed_slice(),
         scopes,
+        selected,
     })
 }
 

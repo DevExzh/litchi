@@ -212,6 +212,89 @@ fn formatted_inline_cells_resolve_source_addresses_and_ignore_empty_run_offsets(
 }
 
 #[test]
+fn excel_runs_follow_the_selected_compatibility_branch() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let worksheet = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(
+        input,
+        shared,
+        "<sst ",
+        concat!(
+            r#"<sst xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+            r#"xmlns:future="urn:future" mc:Ignorable="future" "#,
+        ),
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        worksheet,
+        "<worksheet ",
+        r#"<worksheet xmlns:future="urn:future" "#,
+    );
+    let first = "<r><rPr><b/></rPr><t>Alpha</t></r>";
+    let second = "<r><rPr><i/></rPr><t>Omega</t></r>";
+    let alternate = |content: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="future">{}</mc:Choice><mc:Fallback>{content}</mc:Fallback></mc:AlternateContent>"#,
+            content.replace("Omega", "inactive")
+        )
+    };
+    for entire in [true, false] {
+        let item = |name: &str| {
+            if entire {
+                alternate(&format!("<{name}>{first}{second}</{name}>"))
+            } else {
+                format!("<{name}>{first}{}</{name}>", alternate(second))
+            }
+        };
+        let shared = replace_xlsx_xml(
+            &source,
+            shared,
+            "<si><t>EXCEL_REVISIONS_014</t></si>",
+            &item("si"),
+        );
+        let bytes = replace_xlsx_xml(
+            &shared,
+            worksheet,
+            r#"<c r="B1" t="s"><v>1</v></c>"#,
+            &format!(r#"<c r="B1" t="inlineStr">{}</c>"#, item("is")),
+        );
+        let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        for address in ["A1", "B1"] {
+            assert!(sheet.has_rich_text(address).unwrap());
+            let runs = sheet.display_runs(address).unwrap().unwrap();
+            assert_eq!(runs.text(), "AlphaOmega");
+            assert!(sheet.rich_text(address).unwrap().is_none());
+        }
+        let result = convert(
+            &bytes,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let binary = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let book = binary.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        for col in 0..2 {
+            let c = sheet.get_cell(0, col).unwrap();
+            let rich = &book.shared_strings()[c.shared_string_index().unwrap()];
+            assert_eq!(rich.text, "AlphaOmega");
+            assert_eq!(rich.runs.len(), 2);
+            let first = book
+                .styles()
+                .get_font(usize::from(rich.runs[0].font_id))
+                .unwrap();
+            let second = book
+                .styles()
+                .get_font(usize::from(rich.runs[1].font_id))
+                .unwrap();
+            assert!(first.bold && second.italic);
+        }
+    }
+}
+
+#[test]
 fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
     for target in [FileFormat::Xlsx, FileFormat::Xls] {
