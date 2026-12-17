@@ -2595,7 +2595,9 @@ fn plain_shape_text_writes_an_extension_with_content_once() -> Result<()> {
     let (after, _) = shape_text(&run, "Single")?;
     let after = String::from_utf8(after.unwrap()).unwrap();
     assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
-    // An extension entry without content repeats.
+    // An extension entry without content repeats, and so does one holding
+    // only whitespace, spelled or referenced, or a comment, which later
+    // copies leave out.
     let (after, _) = shape_text(&plain, "First\nLast")?;
     let after = String::from_utf8(after.unwrap()).unwrap();
     assert_eq!(
@@ -2603,6 +2605,18 @@ fn plain_shape_text_writes_an_extension_with_content_once() -> Result<()> {
         2,
         "{after}"
     );
+    for payload in [" &#32;&#x9; ", "<!--Note-->"] {
+        let xml = with_paragraphs(&format!(
+            r#"<a:p><a:r><a:rPr lang="hu-HU"><a:extLst><a:ext uri="urn:formatting">{payload}</a:ext></a:extLst></a:rPr><a:t>X</a:t></a:r></a:p>"#
+        ))?;
+        let (after, _) = shape_text(&xml, "First\nLast")?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert_eq!(
+            after.matches(r#"<a:ext uri="urn:formatting">"#).count(),
+            2,
+            "{after}"
+        );
+    }
     Ok(())
 }
 

@@ -652,7 +652,8 @@ pub(crate) fn holds_identity(fragment: &[u8]) -> Result<bool> {
 }
 
 /// Whether `fragment` holds an extension entry (an element named `ext`)
-/// with content: what an extension means is unknown, so it may hold an
+/// with content other than whitespace, spelled or as character references:
+/// what an extension means is unknown, so it may hold an
 /// identity, an asset reference or text that must occur only once.
 pub(crate) fn holds_extension_content(fragment: &[u8]) -> Result<bool> {
     let mut reader = Reader::from_reader(fragment);
@@ -672,6 +673,11 @@ pub(crate) fn holds_extension_content(fragment: &[u8]) -> Result<bool> {
             (Event::End(_), Some(0)) => inside = None,
             (Event::End(_), Some(depth)) => inside = Some(depth - 1),
             (Event::Text(text), Some(_)) if text.iter().all(u8::is_ascii_whitespace) => {},
+            (Event::GeneralRef(reference), Some(_))
+                if matches!(
+                    reference.resolve_char_ref(),
+                    Ok(Some(' ' | '\t' | '\n' | '\r'))
+                ) => {},
             (_, Some(_)) => return Ok(true),
             _ => {},
         }

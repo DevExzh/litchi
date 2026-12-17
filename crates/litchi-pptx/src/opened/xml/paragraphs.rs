@@ -192,7 +192,8 @@ impl Template {
             child(run_xml, &run_kids, b"rPr").map_or(&[][..], |rpr| &run_xml[rpr.span.clone()]);
         let run_identity =
             super::expanded::holds_identity(&run_tag)? || super::expanded::holds_identity(rpr)?;
-        let run_extension = super::expanded::holds_extension_content(rpr)?;
+        // Later copies leave out comments and processing instructions.
+        let run_extension = super::expanded::holds_extension_content(&without_notes(rpr)?)?;
         let t = qualified(run.prefix(run_xml), "t");
         let mut text_open = vec![b'<'];
         text_open.extend_from_slice(&t);
