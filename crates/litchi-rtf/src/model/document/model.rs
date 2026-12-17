@@ -554,6 +554,8 @@ impl<'a> Tree<'a> {
     /// Latin-1 view keeps that phase lossless, but high bytes can expand to
     /// two UTF-8 bytes in the temporary string. Reserve the exact encoded
     /// size before writing so a failed allocation is reported by the parser.
+    // Keep the conversion loop out of the ASCII transport path.
+    #[inline(never)]
     fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
         // Latin-1 needs exactly one extra UTF-8 byte per high byte.
         // Reserve once, including for large binary picture destinations.
