@@ -1088,12 +1088,18 @@ impl Edit {
         })
     }
 
-    /// Replace one paragraph's text while preserving the surrounding XML.
+    /// Replace one paragraph's text at a checked position.
     ///
     /// Positions follow the editable paragraph order, excluding headings
-    /// and the contents of tables and lists. [`Edit::commit`] applies the
-    /// change in staging order and returns a typed refusal for fields or
-    /// multiple text runs that cannot be replaced without losing markup.
+    /// and the contents of tables and lists. [`Edit::commit`] applies
+    /// replacements in staging order. A transaction consisting only of
+    /// these replacements preserves surrounding XML and refuses fields
+    /// or multiple text runs that cannot be replaced unambiguously.
+    ///
+    /// When combined with structural edits such as [`Edit::add_paragraph`],
+    /// replacements share the structural editor's paragraph model. This
+    /// retains newly authored hyperlinks but can discard source markup
+    /// the model does not represent.
     pub fn replace_paragraph_at(
         &mut self,
         position: Position,
