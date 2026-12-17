@@ -1333,6 +1333,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     #[cfg(feature = "xlsx")]
     let workbook_start = out.items.len();
+    #[cfg(feature = "xlsx")]
+    let mut layouts = Vec::new();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1353,6 +1355,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if sheet_hidden(&child)? {
             hidden.push(sheets);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(node) = child.as_xlsx() {
+            let layout = node.dump_layout()?;
+            if !layout.is_empty() {
+                layouts.push((sheets, layout));
+            }
         }
         sheet(out, &child, sheets, separate)?;
     }
@@ -1441,6 +1450,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        for (index, props) in layouts {
+            if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    "dump skipped worksheet layout at the batch item limit",
+                ));
+                break;
+            }
+            out.set(&format!("/sheet[{index}]"), props);
+        }
     }
     Ok(())
 }

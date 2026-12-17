@@ -577,9 +577,9 @@ fn render_keys(registry: &Registry) -> String {
     let (_, property_enum) = token_enums(registry);
     let mut root = Namespace::default();
     for (name, property) in &registry.properties {
-        // The original flat chart key accepts style text. Axis gridlines
+        // The original flat chart keys accept style text. Axis and sheet gridlines
         // have their own boolean key in the scoped vocabulary.
-        let flat_type = if name == "minorGridlines" {
+        let flat_type = if matches!(name.as_str(), "minorGridlines" | "gridlines") {
             KeyType::Plain("Text")
         } else {
             key_type(property, property_enum.get(name))
