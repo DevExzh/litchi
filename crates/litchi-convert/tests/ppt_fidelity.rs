@@ -871,3 +871,75 @@ fn title_edit_converts_as_a_title_placeholder() {
         .unwrap();
     assert!(title.contains("type=\"title\""), "{title}");
 }
+
+#[test]
+fn master_direction_and_script_font_reach_the_same_pptx_level() {
+    use litchi_convert::{Error, Location, OnLoss, Reason};
+    let bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let ppt = source.presentation().unwrap();
+    let masters = ppt.masters().unwrap();
+    let styles = masters.main()[0].text_styles().unwrap();
+    let level = &styles.iter().find(|s| s.text_type == 1).unwrap().levels[0];
+    assert_eq!(level.paragraph.get_value("textDirection"), Some(1));
+    assert_eq!(level.paragraph.get_value("defaultTabSize"), Some(283));
+    let index = usize::try_from(level.character.get_value("asian.font.index").unwrap()).unwrap();
+    let fonts = ppt.fonts().unwrap();
+    let expected = &fonts.collection(litchi_ppt::FontScope::Base).unwrap().fonts[index].name;
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&output).unwrap();
+    let (para, run) = &deck.masters[0].body_style.levels[0];
+    assert_eq!(para.right_to_left, Some(true));
+    assert_eq!(run.east_asian.as_ref(), Some(expected));
+    for field in ["wrapFlags", "defaultTabSize"] {
+        let key = format!("TxMasterStyleAtom.{field}");
+        assert!(
+            converted
+                .report
+                .findings_in(Category::ParagraphFormatting)
+                .any(|f| f.location == Location::Master { index: 0 }
+                    && matches!(&f.reason, Reason::UnmappedSourceItem{name} if name==&key))
+        );
+    }
+    assert!(matches!(
+        convert(
+            bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+#[test]
+fn master_bullet_uses_the_source_scheme_and_reports_unmapped_shadow() {
+    use litchi_pptx::authoring::{Bullet, Color, SchemeSlot};
+    let bytes = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let ppt = source.presentation().unwrap();
+    let masters = ppt.masters().unwrap();
+    let styles = masters.main()[0].text_styles().unwrap();
+    let body = styles.iter().find(|s| s.text_type == 1).unwrap();
+    assert_eq!(
+        body.levels[0].paragraph.get_value("bullet.color"),
+        Some(0x0500_0000)
+    );
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&output).unwrap();
+    let para = &deck.masters[0].body_style.levels[0].0;
+    assert!(
+        matches!(
+            para.bullet,
+            Bullet::Char {
+                color: Some(Color::Scheme(SchemeSlot::Accent(1), _)),
+                ..
+            }
+        ),
+        "{:?}",
+        para.bullet
+    );
+    assert!(converted.report.findings_in(Category::CharacterFormatting).any(|f|
+        matches!(&f.reason, litchi_convert::Reason::UnmappedSourceItem{name} if name.ends_with(".shadow"))));
+}

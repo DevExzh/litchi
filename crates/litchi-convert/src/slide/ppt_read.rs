@@ -525,6 +525,7 @@ impl Reader<'_, '_, '_> {
             .any(|main| modern_master(main.record()));
         let source_limits = presentation.source_limits();
         let mut master_headers = Vec::new();
+        let mut master_text_losses = Vec::new();
         let mut master_ids: Vec<u32> = Vec::new();
         for (index, main) in inventory.main().iter().enumerate() {
             let record = main.record();
@@ -548,7 +549,8 @@ impl Reader<'_, '_, '_> {
                     number: None,
                 },
             )?;
-            let (title_style, body_style, other_style) = self.master_styles(record);
+            let (title_style, body_style, other_style) =
+                self.master_styles(record, index, &mut master_text_losses)?;
             let theme = Theme {
                 name: None,
                 colors: theme_colors(&scheme),
@@ -957,17 +959,35 @@ impl Reader<'_, '_, '_> {
             });
             self.recorder.converted(Category::SlideShows, 1);
         }
+        // Keep slide-specific losses first. Shared master settings may
+        // affect many levels and slides, so report each field once per master.
+        for (index, category, name) in master_text_losses {
+            self.recorder
+                .unmapped(category, Location::Master { index }, name)?;
+        }
         Ok(deck)
     }
 
     /// The title, body and other text styles of a main master.
-    fn master_styles(&mut self, record: &Record) -> (ListStyle, ListStyle, ListStyle) {
+    fn master_styles(
+        &mut self,
+        record: &Record,
+        index: usize,
+        losses: &mut Vec<(usize, Category, &'static str)>,
+    ) -> Result<(ListStyle, ListStyle, ListStyle)> {
         let mut title = ListStyle::default();
         let mut body = ListStyle::default();
         let mut other = ListStyle::default();
+        let first = losses.len();
+        let location = Location::Master { index };
         for atom in record.find_children(RecordType::TxMasterStyleAtom) {
             let Ok(style) = litchi_ppt::TextMasterStyle::parse(atom.data.as_slice(), atom.instance)
             else {
+                self.recorder.dropped(
+                    Category::MastersLayouts,
+                    location,
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             };
             let target = match style.text_type {
@@ -984,6 +1004,11 @@ impl Reader<'_, '_, '_> {
                 };
                 let mut para = ParaProps {
                     align: value(paragraph, "alignment").and_then(alignment_from_raw),
+                    right_to_left: value(paragraph, "textDirection").and_then(|v| match v {
+                        0 => Some(false),
+                        1 => Some(true),
+                        _ => None,
+                    }),
                     ..ParaProps::default()
                 };
                 let margin = value(paragraph, "text.offset");
@@ -995,8 +1020,12 @@ impl Reader<'_, '_, '_> {
                 para.line_spacing = value(paragraph, "linespacing").and_then(spacing);
                 para.space_before = value(paragraph, "spacebefore").and_then(spacing);
                 para.space_after = value(paragraph, "spaceafter").and_then(spacing);
-                let flags = value(paragraph, "paragraph.flags").unwrap_or(0);
-                if value(paragraph, "paragraph.flags").is_some() {
+                // A flag outside its property's mask inherits from the parent.
+                let flags = value(paragraph, "paragraph.flags")
+                    .unwrap_or(0)
+                    .cast_unsigned()
+                    & paragraph.property_mask;
+                if paragraph.property_mask & 1 != 0 {
                     para.bullet = if flags & 0x01 != 0 {
                         let character = value(paragraph, "bullet.char")
                             .and_then(|code| u32::try_from(code).ok())
@@ -1013,27 +1042,77 @@ impl Reader<'_, '_, '_> {
                                 .flatten()
                                 .filter(|size| *size > 0)
                                 .map(|size| size.unsigned_abs() * 1000),
-                            color: None,
+                            color: (flags & 0x04 != 0)
+                                .then(|| value(paragraph, "bullet.color"))
+                                .flatten()
+                                .and_then(|raw| self.text_color(raw)),
                         }
                     } else {
                         Bullet::None
                     };
                 }
                 let mut run = RunProps::default();
-                if let Some(flags) = value(character, "char.flags") {
-                    run.bold = Some(flags & 0x01 != 0);
-                    run.italic = Some(flags & 0x02 != 0);
-                    run.underline = Some(flags & 0x04 != 0);
-                }
+                let flag = |mask: u32| {
+                    let flags = value(character, "char.flags")?.cast_unsigned();
+                    (character.property_mask & mask != 0).then_some(flags & mask != 0)
+                };
+                run.bold = flag(0x01);
+                run.italic = flag(0x02);
+                run.underline = flag(0x04);
+                run.strike = flag(0x100).filter(|strike| *strike);
+                run.baseline = value(character, "superscript")
+                    .filter(|v| *v != 0 && (-100..=100).contains(v))
+                    .map(|v| v * 1000);
                 run.size = value(character, "font.size")
                     .filter(|size| *size > 0)
                     .map(|size| size.unsigned_abs() * 100);
-                run.latin = value(character, "font.index").and_then(|index| self.font_name(index));
+                let font = |name| value(character, name).and_then(|index| self.font_name(index));
+                let ansi = font("ansi.font.index");
+                run.latin = font("font.index").or_else(|| ansi.clone());
+                run.east_asian = font("asian.font.index");
+                run.symbol = font("symbol.font.index");
+                for (present, category, field) in [
+                    (
+                        ansi.is_some() && ansi != run.latin,
+                        Category::Fonts,
+                        "TxMasterStyleAtom.ansi.font.index",
+                    ),
+                    (
+                        flag(0x10) == Some(true),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.shadow",
+                    ),
+                    (
+                        flag(0x200) == Some(true),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.emboss",
+                    ),
+                    (
+                        value(paragraph, "wrapFlags").is_some(),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.wrapFlags",
+                    ),
+                    (
+                        !paragraph.tab_stops.is_empty(),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.tabStops",
+                    ),
+                    // The implicit DrawingML tab interval is one inch (576 master units).
+                    (
+                        value(paragraph, "defaultTabSize").is_some_and(|size| size != 576),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.defaultTabSize",
+                    ),
+                ] {
+                    if present && !losses[first..].iter().any(|&(_, _, name)| name == field) {
+                        losses.push((index, category, field));
+                    }
+                }
                 run.color = value(character, "font.color").and_then(|raw| self.text_color(raw));
                 target.levels.push((para, run));
             }
         }
-        (title, body, other)
+        Ok((title, body, other))
     }
 
     fn font_name(&self, index: i32) -> Option<String> {
@@ -1852,6 +1931,24 @@ impl Reader<'_, '_, '_> {
             let text = shape.text().ok().flatten().unwrap_or_default();
             return Ok(Some(plain_body(&text)));
         }
+        let runs = extractor.runs();
+        for (present, field) in [
+            (
+                runs.iter()
+                    .any(|run| run.formatting.shadow_explicit == Some(true)),
+                "TextCFRun.shadow",
+            ),
+            (
+                runs.iter()
+                    .any(|run| run.formatting.embossed_explicit == Some(true)),
+                "TextCFRun.emboss",
+            ),
+        ] {
+            if present {
+                self.recorder
+                    .unmapped(Category::CharacterFormatting, location, field)?;
+            }
+        }
         let interactions = text_links(self, shape);
         let mut fields = HashMap::new();
         match litchi_ppt::text_metachar::metachars_from_records(&records) {
@@ -2102,7 +2199,12 @@ impl Reader<'_, '_, '_> {
                 .and_then(|raw| self.text_color(raw.cast_signed())),
             latin: formatting
                 .font_index
-                .and_then(|index| self.font_name(i32::from(index))),
+                .and_then(|index| self.font_name(i32::from(index)))
+                .or_else(|| {
+                    formatting
+                        .ansi_font_index
+                        .and_then(|index| self.font_name(i32::from(index)))
+                }),
             east_asian: formatting
                 .asian_font_index
                 .and_then(|index| self.font_name(i32::from(index))),
