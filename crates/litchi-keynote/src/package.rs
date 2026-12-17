@@ -1083,6 +1083,8 @@ impl Package {
     ///
     /// Only storages reached through the Keynote show/slide graph participate;
     /// unrelated native messages are never speculatively decoded as text.
+    /// Table text is omitted when the selected lists share segments with
+    /// another table or have more than eight segment references in total.
     ///
     /// # Errors
     ///

@@ -107,7 +107,9 @@ fn display_table(table: &TableRead, remaining: &mut usize, limit: usize) -> Pack
 impl Package {
     /// Return text boxes and tables in reading order with their zero-based
     /// UTF-16 offsets in the body story. The positions refer to the original
-    /// storage, before inserting any text for an attachment.
+    /// storage, before inserting any text for an attachment. Tables whose
+    /// lists share segments with another table or have more than eight
+    /// segment references in total are omitted from this projection.
     ///
     /// # Errors
     ///

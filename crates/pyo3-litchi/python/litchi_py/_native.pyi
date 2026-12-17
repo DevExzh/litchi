@@ -405,9 +405,10 @@ class Document:
         ...
 
     def tables(self) -> List[Table]:
-        """Get all tables in the document
+        """Get the readable tables in the document
 
-        Pages tables follow their anchors in the body story.
+        Pages tables follow their anchors in the body story. Tables with
+        shared list segments or more than eight segment references are omitted.
 
         Returns:
             List of Table objects
