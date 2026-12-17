@@ -1281,6 +1281,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 // Workbooks: sheets, cells and row layout.
 
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    let workbook_start = out.items.len();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1299,11 +1301,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if child
-            .view()
-            .format()?
-            .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true)))
-        {
+        if sheet_hidden(&child)? {
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
@@ -1329,7 +1327,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        for prop in root.view().format()? {
+        let (properties, palette) = root
+            .as_xlsx()
+            .ok_or_else(|| refused(file))?
+            .workbook_dump_props()?;
+        let mut calculation = Props::new();
+        let defaults = litchi_xlsx::calculation_properties::Properties::new();
+        for prop in properties {
             let key = prop.key();
             if crate::format::xlsx::WORKBOOK_WRITE_TABLE
                 .lookup(key)
@@ -1352,11 +1356,50 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Value::Bool(b) => PropValue::Bool(*b),
                 _ => PropValue::Text(Cow::Owned(prop.to_string())),
             };
+            let implicit = match (key, prop.value()) {
+                ("calc.iterate", Value::Bool(v)) => *v == defaults.iterative_calculation(),
+                ("calc.iterateCount", Value::Int(v)) => *v == i64::from(defaults.iteration_count()),
+                ("calc.iterateDelta", Value::Number(v)) => *v == defaults.iteration_delta(),
+                ("calc.fullPrecision", Value::Bool(v)) => *v == defaults.full_precision(),
+                _ => false,
+            };
+            if implicit {
+                continue;
+            }
+            if key.starts_with("calc.") {
+                calculation.push(crate::Key::wire(key), value);
+                continue;
+            }
             settings.push(crate::Key::wire(key), value);
+        }
+        if palette {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped the XLSX palette because a new workbook has no theme",
+            ));
+        }
+        if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
+            &mut out.items,
+            workbook_start,
+            &mut settings,
+            calculation,
+        ) {
+            out.warnings.push(warning);
         }
         out.set("/", settings);
     }
     Ok(())
+}
+
+fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = child.as_xlsx() {
+        return node.dump_hidden();
+    }
+    Ok(child
+        .view()
+        .format()?
+        .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true))))
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
@@ -1389,8 +1432,11 @@ fn last_step(node: &Node<'_>) -> String {
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
-fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
-    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = cell.as_xlsx() {
+        return node.dump_content();
+    }
     let mut kind = None;
     let mut formula = None;
     for prop in cell.view().format()? {
@@ -1400,6 +1446,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             _ => {},
         }
     }
+    Ok((kind, formula))
+}
+
+fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
+    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+    let (kind, formula) = cell_content(cell)?;
     // A cell reads `display` as its value formatted by its number format,
     // which the value and format items already rebuild. Writing `display`
     // sets a hyperlink's display text instead, so the dump never carries it.

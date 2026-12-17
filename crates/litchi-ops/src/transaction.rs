@@ -202,6 +202,7 @@ struct PptxLeaf {
 }
 #[cfg(feature = "xlsx")]
 struct XlsxLeaf {
+    check_settings_ownership: bool,
     source: litchi_xlsx::Package,
     target: litchi_xlsx::Package,
     // Retain the complete native proof even though process-local replay
@@ -735,6 +736,19 @@ impl File {
                 return Err(Error::PatchConflict.into());
             }
             edit.flush_pending()?;
+            #[cfg(feature = "xlsx")]
+            if let Some(Step {
+                leaf: Leaf::Xlsx(last),
+                ..
+            }) = edit.steps.last()
+                && edit
+                    .steps
+                    .iter()
+                    .any(|step| matches!(&step.leaf, Leaf::Xlsx(x) if x.check_settings_ownership))
+            {
+                // Later commands can create metadata parts or alter links.
+                last.target.validate_settings_ownership()?;
+            }
             let changed = changed(&edit.steps)?;
             if changed && self.is_signed() {
                 return Err(crate::Error::signed(self.format().ok_or_else(pending)?));
@@ -3892,6 +3906,7 @@ fn wrap_xlsx<T>(
     commit: crate::format::xlsx::write::Commit,
     value: T,
 ) -> Result<(Step, T)> {
+    let check_settings_ownership = commit.check_settings_ownership;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
     let (after, source, target, patch) = commit.into_parts();
@@ -3900,6 +3915,7 @@ fn wrap_xlsx<T>(
             before: File::Xlsx(before.clone()),
             after: File::Xlsx(after),
             leaf: Leaf::Xlsx(Box::new(XlsxLeaf {
+                check_settings_ownership,
                 source,
                 target,
                 _patch: patch,

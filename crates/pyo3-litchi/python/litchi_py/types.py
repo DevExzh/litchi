@@ -465,6 +465,7 @@ class SchemaProperty(TypedDict):
     valueAliases: NotRequired[Dict[str, str]]
     unit: NotRequired[Unit]
     colorContext: NotRequired[ColorContext]
+    description: NotRequired[str]
     constraint: NotRequired[Constraint]
     clearable: NotRequired[bool]
     writeGap: NotRequired[ElementGap]

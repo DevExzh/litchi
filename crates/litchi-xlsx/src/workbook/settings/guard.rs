@@ -9,7 +9,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::unsupported;
+use super::{Family, Host, Snapshot, calculation, property_error, unsupported};
 use crate::Result;
 use crate::part_edit::{exclusively_owned, is_referenced};
 use crate::raw::namespace::{SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE};
@@ -51,6 +51,52 @@ pub(super) fn exclusive(opc: &OpcPackage, part: &PackURI, present: bool) -> Resu
     Ok(())
 }
 
+/// Require exactly one package-level office document and one incoming
+/// internal edge. The tolerant graph alone cannot prove either fact.
+pub(super) fn owner(opc: &OpcPackage) -> Result<&dyn litchi_opc::Part> {
+    use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+    let main = opc.main_document_part()?;
+    let mut links = opc.rels().iter().filter(|link| {
+        matches!(
+            link.reltype(),
+            rt::OFFICE_DOCUMENT | rt::STRICT_OFFICE_DOCUMENT
+        )
+    });
+    let link = links.next().ok_or_else(ambiguous)?;
+    if links.next().is_some()
+        || link.is_external()
+        || link.target_fragment().is_some()
+        || link.target_query().is_some()
+        || &link.target_partname()? != main.partname()
+    {
+        return Err(ambiguous());
+    }
+    exclusive(opc, main.partname(), true)?;
+    // A separate metadata assignment can precede or follow these settings
+    // in the same atomic batch. Neither endpoint may alias another owner's
+    // document properties. The physical relationship audit above covers
+    // the entire graph, including edges the tolerant reader discarded.
+    let properties = Snapshot::read(opc, Host::Excel).map_err(property_error)?;
+    for (family, ty) in [
+        (Family::Core, ct::OPC_CORE_PROPERTIES),
+        (Family::App, ct::OFC_EXTENDED_PROPERTIES),
+        (Family::Custom, ct::OFC_CUSTOM_PROPERTIES),
+    ] {
+        let mut parts = opc.iter_parts().filter(|part| part.content_type() == ty);
+        match (properties.part_name(family), parts.next()) {
+            (Some(name), Some(part))
+                if part.partname().is_equivalent_to(name)
+                    && parts.next().is_none()
+                    && exclusively_owned(opc, [name])? => {},
+            // The planner can choose a numbered filename when the usual
+            // name is occupied. Check its actual destination before use.
+            (None, None) if !is_referenced(opc, properties.new_part_name(family)) => {},
+            _ => return Err(ambiguous()),
+        }
+    }
+    Ok(main)
+}
+
 fn ambiguous() -> crate::Error {
     unsupported("the property has competing or non-navigable XML owners")
 }
@@ -58,7 +104,11 @@ fn ambiguous() -> crate::Error {
 // The catalog's lexical namespace comparison can disagree with a consumer
 // that expands character references. Do not reconstruct namespace scopes
 // from decoded attributes. Nor can a selected MCE branch prove ownership.
-fn direct(tag: &BytesStart<'_>) -> Result<()> {
+pub(super) fn direct(tag: &BytesStart<'_>) -> Result<()> {
+    check_tag(tag, false)
+}
+
+fn check_tag(tag: &BytesStart<'_>, exclude_calculation: bool) -> Result<()> {
     for attr in tag.checked_attributes() {
         let attr = attr.map_err(|_| ambiguous())?;
         let name = attr.key.as_ref();
@@ -66,7 +116,12 @@ fn direct(tag: &BytesStart<'_>) -> Result<()> {
             if attr.value.contains(&b'&') {
                 return Err(ambiguous());
             }
-        } else if attr.key.local_name().as_ref() == b"ProcessContent" {
+        } else if attr.key.local_name().as_ref() == b"ProcessContent"
+            || (exclude_calculation
+                && calculation::KEYS
+                    .iter()
+                    .any(|key| key.as_bytes() == attr.key.local_name().as_ref()))
+        {
             return Err(ambiguous());
         }
     }
@@ -176,6 +231,7 @@ const ORDER: &[&[u8]] = &[
 #[derive(Default)]
 pub(super) struct Layout {
     pub(super) prefix: String,
+    pub(super) calculation: calculation::Attributes,
     pub(super) date: Option<Range<usize>>,
     pub(super) first: Option<Range<usize>>,
     pub(super) mode: Option<Range<usize>>,
@@ -201,7 +257,12 @@ impl Layout {
 /// Only the unqualified attribute's quoted value can be replaced. An
 /// absent attribute gets a zero-length range just after the tag name.
 /// All other bytes, including namespace declarations, stay in place.
-fn attribute(xml: &[u8], start: usize, tag: &BytesStart<'_>, key: &[u8]) -> Result<Range<usize>> {
+pub(super) fn attribute(
+    xml: &[u8],
+    start: usize,
+    tag: &BytesStart<'_>,
+    key: &[u8],
+) -> Result<Range<usize>> {
     let at = start + 1 + tag.name().as_ref().len();
     let mut value = None;
     for attr in tag.checked_attributes() {
@@ -230,18 +291,19 @@ fn attribute(xml: &[u8], start: usize, tag: &BytesStart<'_>, key: &[u8]) -> Resu
 
 const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 const AC: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
+const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
 const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
 
 // Excel stores the original folder in a choice between an empty absPath
 // and nothing. Admit only that entire physical shape. A fallback, wrapper
 // or additional choice could introduce an independent settings owner.
-fn folder_choice(reader: &mut NsReader<&[u8]>) -> Result<()> {
+fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
         (ResolveResult::Bound(Namespace(MC)), Event::Start(tag))
             if tag.local_name().as_ref() == b"Choice" =>
         {
-            direct(&tag)?
+            check_tag(&tag, calculation)?
         },
         _ => return Err(ambiguous()),
     }
@@ -249,7 +311,7 @@ fn folder_choice(reader: &mut NsReader<&[u8]>) -> Result<()> {
         (ResolveResult::Bound(Namespace(AC)), Event::Empty(tag))
             if tag.local_name().as_ref() == b"absPath" =>
         {
-            direct(&tag)?
+            check_tag(&tag, calculation)?
         },
         _ => return Err(ambiguous()),
     }
@@ -264,6 +326,14 @@ fn folder_choice(reader: &mut NsReader<&[u8]>) -> Result<()> {
 }
 
 pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
+    resolve(xml, sheets, false)
+}
+
+pub(super) fn calculation(xml: &[u8], sheets: usize) -> Result<Layout> {
+    resolve(xml, sheets, true)
+}
+
+fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
@@ -272,6 +342,7 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
     let mut previous = None;
     let mut views = false;
     let mut catalog = false;
+    let mut extension = false;
     let mut tabs = 0usize;
     loop {
         let at = origin
@@ -281,7 +352,10 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
         let start = matches!(event, Event::Start(_));
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
-                direct(&tag)?;
+                check_tag(
+                    &tag,
+                    calculation && !(depth == 1 && tag.local_name().as_ref() == b"calcPr"),
+                )?;
                 let local = tag.local_name();
                 let name = local.as_ref();
                 if name == b"AlternateContent" {
@@ -291,13 +365,26 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
                     {
                         return Err(ambiguous());
                     }
-                    folder_choice(&mut reader)?;
+                    folder_choice(&mut reader, calculation)?;
                     continue;
                 }
                 if depth == 1
                     && !start
                     && name == b"revisionPtr"
                     && matches!(binding, ResolveResult::Bound(Namespace(REVISION)))
+                {
+                    continue;
+                }
+                // Excel also emits an empty x14 marker in Strict documents.
+                // Admit only that marker directly under a workbook extension.
+                if depth == 3
+                    && extension
+                    && !start
+                    && name == b"workbookPr"
+                    && matches!(binding, ResolveResult::Bound(Namespace(X14)))
+                    && tag
+                        .checked_attributes()
+                        .all(|a| a.is_ok_and(|a| a.key.as_namespace_binding().is_some()))
                 {
                     continue;
                 }
@@ -320,6 +407,12 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
                     },
                     _ => None,
                 };
+                if depth == 2 {
+                    extension = previous == Some(ORDER.len() - 1)
+                        && start
+                        && name == b"ext"
+                        && uri == namespace;
+                }
                 if depth == 0 {
                     if !start || namespace.is_some() || uri.is_none() || name != b"workbook" {
                         return Err(ambiguous());
@@ -343,7 +436,17 @@ pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
                     layout.offsets[index] = Some(at);
                     match name {
                         b"workbookPr" => layout.date = Some(attribute(xml, at, &tag, b"date1904")?),
-                        b"calcPr" => layout.mode = Some(attribute(xml, at, &tag, b"calcMode")?),
+                        b"calcPr" => {
+                            layout.mode = Some(attribute(xml, at, &tag, b"calcMode")?);
+                            if calculation {
+                                for (range, key) in
+                                    layout.calculation.ranges.iter_mut().zip(calculation::KEYS)
+                                {
+                                    *range = attribute(xml, at, &tag, key.as_bytes())?;
+                                }
+                                layout.calculation.parse(xml)?;
+                            }
+                        },
                         b"bookViews" if start => views = true,
                         b"sheets" if start => catalog = true,
                         b"workbookProtection"

@@ -70,6 +70,12 @@ properties such as `title` in a separate set in the same transaction.
 | `workbook.date1904` | Boolean. Changes the date system while keeping stored cell numbers, so displayed dates can change. |
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
 | `calc.mode` | `auto`, `manual` or `autoExceptTables` |
+| `calc.iterate` | Boolean. Enables iterative calculation. |
+| `calc.iterateCount` | Maximum iterations from 1 through 32767 |
+| `calc.iterateDelta` | Finite, non-negative convergence threshold |
+| `calc.fullPrecision` | Boolean. Set to false to calculate with displayed precision. |
+| `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
@@ -77,8 +83,31 @@ properties such as `title` in a separate set in the same transaction.
 Workbook settings require a single direct view when views are present.
 Edits refuse ambiguous markup and shared property parts. For Strict
 workbooks, the application-properties part must already exist to set
-`extended.*` statistics. A batch dump restores these settings after
-creating the sheets.
+`extended.*` statistics. Setting the iteration count or threshold leaves
+`calc.iterate` unchanged.
+
+Editing a theme requires an existing, uniquely owned theme whose eight
+slots use direct RGB colours without transforms. Changing a slot changes
+the colour displayed everywhere it is referenced, including in cell styles,
+charts, drawings and `&K` header and footer codes. The references stay intact.
+
+A new XLSX workbook has no theme. A batch dump checks for a theme part
+without opening it and warns when it skips the palette. Read the workbook
+properties directly to inspect its colours.
+
+The dump omits default iteration and precision values. When these are the
+only workbook settings to restore, their command goes immediately after
+the dump header, while the workbook is still empty. Otherwise they share
+the final workbook command with settings such as `calc.mode` or `firstSheet`
+after all tabs exist. The dump can also combine repeated font assignments
+into one range command to reduce snapshot size.
+
+Check `dump.warnings()` before replay. If adding settings would exceed
+the default 10,000-item limit or the estimated snapshot budget, the dump
+can omit some or all iteration and precision settings with a warning.
+It keeps `calc.mode`. The snapshot estimate covers some formatted text
+edits. For other edits, including formulas and fills, replay can reach
+the actual snapshot limit without an advance warning.
 
 ## XLSX cell selection
 
