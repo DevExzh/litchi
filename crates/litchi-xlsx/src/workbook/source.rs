@@ -1907,6 +1907,15 @@ impl SourceWorksheet {
                         }
                     {
                         if let Some(cells) = records.into_cells(strings) {
+                            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                            if let Some(mut xml) = temporary {
+                                // Release the large mapping before the caller grows
+                                // its result. Freeing it at full capacity raises
+                                // glibc's mmap threshold, leaving old result
+                                // buffers resident across subsequent sheets.
+                                xml.clear();
+                                xml.shrink_to(64 * 1024);
+                            }
                             return Ok(CellRead::Projected(Box::new(cells)));
                         }
                     } else {

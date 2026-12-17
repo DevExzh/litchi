@@ -15,8 +15,8 @@ enum Payload {
     Number(u16),
     Text(u16),
     Date,
-    Shared(u32),
-    Formula { expression: u16, cached: u16 },
+    Shared,
+    Formula,
 }
 
 #[derive(Default)]
@@ -24,6 +24,9 @@ struct Values<'a> {
     records: Vec<(Address, Payload)>,
     text: String,
     dates: Vec<&'a str>,
+    // Keep the wide payloads separate so a number needs just its length.
+    shared: Vec<usize>,
+    formulas: Vec<(u16, u16)>,
 }
 
 fn append(text: &mut String, value: &str) -> Option<u16> {
@@ -45,10 +48,18 @@ impl<'a> Values<'a> {
                 self.dates.push(t);
                 Payload::Date
             },
-            Scalar::Shared(index) => Payload::Shared(u32::try_from(index).ok()?),
-            Scalar::Formula { expression, cached } => Payload::Formula {
-                expression: append(&mut self.text, expression)?,
-                cached: append(&mut self.text, cached)?,
+            Scalar::Shared(index) => {
+                self.shared.try_reserve(1).ok()?;
+                self.shared.push(index);
+                Payload::Shared
+            },
+            Scalar::Formula { expression, cached } => {
+                self.formulas.try_reserve(1).ok()?;
+                self.formulas.push((
+                    append(&mut self.text, expression)?,
+                    append(&mut self.text, cached)?,
+                ));
+                Payload::Formula
             },
         };
         self.records.try_reserve(1).ok()?;
@@ -69,6 +80,8 @@ impl<'a> Values<'a> {
             text: self.text,
             offset: 0,
             dates: dates.into_iter(),
+            shared: self.shared.into_iter(),
+            formulas: self.formulas.into_iter(),
             strings,
         })
     }
@@ -79,6 +92,8 @@ pub(crate) struct Cells<'a> {
     text: String,
     offset: usize,
     dates: std::vec::IntoIter<Date>,
+    shared: std::vec::IntoIter<usize>,
+    formulas: std::vec::IntoIter<(u16, u16)>,
     strings: &'a [Text],
 }
 
@@ -108,18 +123,27 @@ impl Iterator for Cells<'_> {
                     .next()
                     .expect("one validated date per date record"),
             )),
-            Payload::Shared(index) => {
-                let index = index as usize;
+            Payload::Shared => {
+                let index = self
+                    .shared
+                    .next()
+                    .expect("one index per shared string record");
                 shared = Some(index);
                 Cell::Value(Value::Text(self.strings[index].clone()))
             },
-            Payload::Formula { expression, cached } => Cell::Formula(Formula::parsed(
-                self.take_text(expression).to_owned(),
-                Kind::Scalar,
-                Some(Cache::stored(Value::Number(Number::from_validated(
-                    self.take_text(cached),
-                )))),
-            )),
+            Payload::Formula => {
+                let (expression, cached) = self
+                    .formulas
+                    .next()
+                    .expect("one length pair per formula record");
+                Cell::Formula(Formula::parsed(
+                    self.take_text(expression).to_owned(),
+                    Kind::Scalar,
+                    Some(Cache::stored(Value::Number(Number::from_validated(
+                        self.take_text(cached),
+                    )))),
+                ))
+            },
         };
         Some((at, cell, shared))
     }
