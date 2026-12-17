@@ -203,12 +203,16 @@ impl Item {
         Ok(())
     }
 
-    fn finish(self, xml: &[u8]) -> Result<Option<Guide>> {
+    fn finish(
+        self,
+        xml: &[u8],
+        resolver: &quick_xml::name::NamespaceResolver,
+    ) -> Result<Option<Guide>> {
         if self.invalid {
             return Ok(None);
         }
         let rich_text = if self.formatted {
-            let Some(rich) = super::model::annotated_runs(&xml[self.start..])? else {
+            let Some(rich) = super::model::annotated_runs(&xml[self.start..], resolver)? else {
                 return Ok(None);
             };
             Some(rich)
@@ -377,7 +381,10 @@ fn scan(
                         if (item.invalid || item.properties.is_some() || !item.runs.is_empty()) =>
                     {
                         if let Some(at) = place.take() {
-                            insert(at, std::mem::take(&mut item).finish(&xml)?);
+                            insert(
+                                at,
+                                std::mem::take(&mut item).finish(&xml, reader.resolver())?,
+                            );
                         }
                     },
                     _ => {},

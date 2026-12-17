@@ -950,7 +950,7 @@ fn read_sheet(
                             ))
                         },
                         Ok(None) if worksheet.has_rich_text(at)? => {
-                            let rich = if let Some(rich) = worksheet.rich_text(at)? {
+                            let rich = if let Some(rich) = worksheet.display_runs(at)? {
                                 rich_text(&rich, styles)
                             } else {
                                 recorder.degraded(
@@ -1112,6 +1112,11 @@ pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> Ri
     let mut runs = Vec::new();
     let mut position = 0u32;
     for run in rich.runs() {
+        // Empty XML runs have no character to style. They would create
+        // duplicate offsets or an offset beyond the last character.
+        if run.text().is_empty() {
+            continue;
+        }
         if run.is_formatted()
             && let Ok(font) = run.font()
         {

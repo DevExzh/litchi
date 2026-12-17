@@ -115,7 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
-    inline_runs: OnceCell<Box<[(Address, usize)]>>,
+    inline_runs: OnceCell<InlinePositions>,
     pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
     /// Exact-source page-break projection identity and bounded cache handle.
@@ -1813,34 +1813,55 @@ impl Worksheet {
     /// The errors of reading the worksheet's cell store or the
     /// shared-string part.
     pub fn rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<Option<crate::RichText>> {
-        let address = at.into().resolve()?;
+        self.runs_at::<false>(at.into().resolve()?)
+    }
+
+    /// Read the formatted base text for display or conversion, omitting
+    /// extension elements and pronunciations. Use [`Self::rich_text`] to
+    /// check whether a run edit would keep the stored markup.
+    ///
+    /// # Errors
+    ///
+    /// Returns a read error for an invalid cell or unreadable string part.
+    pub fn display_runs<'a>(&self, at: impl Into<At<'a>>) -> Result<Option<crate::RichText>> {
+        self.runs_at::<true>(at.into().resolve()?)
+    }
+
+    fn runs_at<const DISPLAY: bool>(&self, address: Address) -> Result<Option<crate::RichText>> {
         let store = self.store()?;
         let Some(entry) = store.entry(address) else {
             return Ok(None);
         };
         if entry.inline_rich {
             let xml = self.owner.package.get_part(&self.data.part_uri)?.blob();
-            let positions = self
+            let index = self
                 .data
                 .inline_runs
                 .get_or_try_init(|| inline_positions(xml, store))?;
             // A tolerated duplicate coordinate has the last stored value.
-            let end = positions.partition_point(|p| p.0 <= address);
-            return match positions[..end].last() {
-                Some(&(key, offset)) if key == address => rich_at(xml, offset),
+            let end = index.positions.partition_point(|p| p.address <= address);
+            return match index.positions[..end].last() {
+                Some(p) if p.address == address && (DISPLAY || p.canonical) => {
+                    rich_at::<DISPLAY>(xml, p.offset, &index.scopes)
+                },
                 _ => Ok(None),
             };
         }
         let Some(index) = entry.shared_string else {
             return Ok(None);
         };
-        let Some(offset) = self.owner.rich_shared_strings()?.offset(index) else {
+        let items = self.owner.rich_shared_strings()?;
+        let Some(offset) = items.offset(index) else {
             return Ok(None);
         };
         let Some(uri) = self.owner.shared_strings_uri.as_ref() else {
             return Ok(None);
         };
-        rich_at(self.owner.package.get_part(uri)?.blob(), offset)
+        rich_at::<DISPLAY>(
+            self.owner.package.get_part(uri)?.blob(),
+            offset,
+            &items.scopes,
+        )
     }
 
     /// Read requested runs in one inline pass and decode each requested
@@ -2332,24 +2353,97 @@ impl Inner {
     }
 }
 
+/// The prefixes in scope when a formatted item is read out of its part.
+/// Most parts use only the default namespace. Keep changes to that set,
+/// ignoring the many other namespaces declared on a worksheet.
+#[derive(Debug, Default)]
+struct RunScopes(Vec<(usize, Vec<Box<[u8]>>)>);
+
+impl RunScopes {
+    fn capture(&mut self, start: usize, resolver: &quick_xml::name::NamespaceResolver) {
+        use quick_xml::name::PrefixDeclaration;
+        let active = || {
+            resolver.bindings().filter_map(|(prefix, ns)| {
+                matches!(
+                    ns.as_ref(),
+                    raw::namespace::SPREADSHEETML_NAMESPACE
+                        | raw::namespace::STRICT_SPREADSHEETML_NAMESPACE
+                )
+                .then_some(match prefix {
+                    PrefixDeclaration::Default => b"".as_slice(),
+                    PrefixDeclaration::Named(prefix) => prefix,
+                })
+            })
+        };
+        let unchanged = match self.0.last() {
+            None => active().eq([b"".as_slice()]),
+            Some((_, previous)) => active().eq(previous.iter().map(AsRef::as_ref)),
+        };
+        if !unchanged {
+            self.0.push((start, active().map(Box::from).collect()));
+        }
+    }
+
+    fn apply(&self, offset: usize, reader: &mut quick_xml::NsReader<&[u8]>) -> Result<()> {
+        use quick_xml::name::{Namespace, PrefixDeclaration};
+        let mut bind = |prefix: PrefixDeclaration<'_>| {
+            reader
+                .resolver_mut()
+                .add(prefix, Namespace(raw::namespace::SPREADSHEETML_NAMESPACE))
+                .map_err(|e| invalid(format!("invalid rich-text prefix: {e}")))
+        };
+        let end = self.0.partition_point(|p| p.0 <= offset);
+        if let Some((_, names)) = self.0[..end].last() {
+            for prefix in names {
+                bind(if prefix.is_empty() {
+                    PrefixDeclaration::Default
+                } else {
+                    PrefixDeclaration::Named(prefix)
+                })?;
+            }
+        } else {
+            bind(PrefixDeclaration::Default)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct InlinePosition {
+    address: Address,
+    offset: usize,
+    /// Edits need the exact canonical spelling. A display read can also
+    /// use a decoded or lower-case reference accepted by the cell grid.
+    canonical: bool,
+}
+
+#[derive(Debug)]
+struct InlinePositions {
+    positions: Box<[InlinePosition]>,
+    scopes: RunScopes,
+}
+
 /// Sorted source positions of shared items that contain formatted runs.
 /// Positions refer to the exact shared-string part in this snapshot.
 #[derive(Debug, Default)]
-pub(super) struct RichItems(Box<[(usize, usize)]>);
+pub(super) struct RichItems {
+    positions: Box<[(usize, usize)]>,
+    scopes: RunScopes,
+}
 
 impl RichItems {
     pub(super) fn read(&self, xml: &[u8], index: usize) -> Result<Option<crate::RichText>> {
         match self.offset(index) {
-            Some(offset) => rich_at(xml, offset),
+            Some(offset) => rich_at::<false>(xml, offset, &self.scopes),
             None => Ok(None),
         }
     }
 
     pub(super) fn offset(&self, index: usize) -> Option<usize> {
-        self.0
+        self.positions
             .binary_search_by_key(&index, |p| p.0)
             .ok()
-            .map(|i| self.0[i].1)
+            .map(|i| self.positions[i].1)
     }
 
     fn read_many(
@@ -2366,7 +2460,7 @@ impl RichItems {
             })?;
         for &index in wanted {
             if let Some(offset) = self.offset(index) {
-                values.insert(index, rich_at(xml, offset)?);
+                values.insert(index, rich_at::<false>(xml, offset, &self.scopes)?);
             }
         }
         Ok(values)
@@ -2382,6 +2476,7 @@ pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
     let mut item = None;
     let mut count = 0usize;
     let mut rich = Vec::new();
+    let mut scopes = RunScopes::default();
     loop {
         let start = origin
             .offset(reader.buffer_position())
@@ -2392,7 +2487,9 @@ pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(element) | Event::Empty(element) => {
-                if depth == 1 && element.local_name().as_ref() == b"si" {
+                if depth == 0 {
+                    scopes.capture(start, reader.resolver());
+                } else if depth == 1 && element.local_name().as_ref() == b"si" {
                     let (namespace, _) = reader.resolver().resolve_element(element.name());
                     if raw::namespace::is_spreadsheetml_name(&namespace, element.name(), b"si") {
                         if !empty {
@@ -2426,18 +2523,26 @@ pub(super) fn rich_items(xml: &[u8]) -> Result<RichItems> {
             _ => {},
         }
     }
-    Ok(RichItems(rich.into_boxed_slice()))
+    Ok(RichItems {
+        positions: rich.into_boxed_slice(),
+        scopes,
+    })
 }
 
-fn rich_at(xml: &[u8], offset: usize) -> Result<Option<crate::RichText>> {
+fn rich_at<const DISPLAY: bool>(
+    xml: &[u8],
+    offset: usize,
+    scopes: &RunScopes,
+) -> Result<Option<crate::RichText>> {
     let item = xml
         .get(offset..)
         .ok_or_else(|| invalid("rich text position outside its part"))?;
     let mut reader = quick_xml::NsReader::from_reader(item);
+    scopes.apply(offset, &mut reader)?;
     if !matches!(reader.read_event(), Ok(quick_xml::events::Event::Start(_))) {
         return Err(invalid("missing rich-text item at its indexed position"));
     }
-    read_runs(&mut reader, false).map(RunsRead::into_value)
+    read_runs_inner::<DISPLAY>(&mut reader, false).map(RunsRead::into_value)
 }
 
 /// The runs of the inline string of cell `a1` in worksheet `xml`.
@@ -2485,24 +2590,38 @@ pub(crate) fn inline_rich_many(
     Ok(values)
 }
 
-fn inline_positions(xml: &[u8], store: &Store) -> Result<Box<[(Address, usize)]>> {
+fn inline_positions(xml: &[u8], store: &Store) -> Result<InlinePositions> {
     let mut positions = Vec::new();
+    let mut scopes = RunScopes::default();
     scan_inline_rich(
         xml,
-        |at, key| (store.entry(at)?.inline_rich && key == at.a1().as_bytes()).then_some(at),
-        |at, offset, _| {
+        |at, key| {
+            store
+                .entry(at)?
+                .inline_rich
+                .then(|| (at, key == at.a1().as_bytes()))
+        },
+        |(address, canonical), offset, reader| {
+            scopes.capture(offset, reader.resolver());
             positions
                 .try_reserve(1)
                 .map_err(|source| Error::Allocation {
                     resource: "inline rich-text positions",
                     source,
                 })?;
-            positions.push((at, offset));
+            positions.push(InlinePosition {
+                address,
+                offset,
+                canonical,
+            });
             Ok(InlineAction::Skip)
         },
     )?;
-    positions.sort_unstable();
-    Ok(positions.into_boxed_slice())
+    positions.sort_unstable_by_key(|p| (p.address, p.offset));
+    Ok(InlinePositions {
+        positions: positions.into_boxed_slice(),
+        scopes,
+    })
 }
 
 /// The grid can omit either coordinate. Count empty rows and cells too,
@@ -2679,15 +2798,19 @@ fn read_runs(reader: &mut quick_xml::NsReader<&[u8]>, consume_invalid: bool) -> 
 
 /// Read-only projection of the base runs before the first annotation.
 /// A run edit must still refuse to discard that annotation.
-pub(super) fn annotated_runs(item: &[u8]) -> Result<Option<crate::RichText>> {
+pub(super) fn annotated_runs(
+    item: &[u8],
+    resolver: &quick_xml::name::NamespaceResolver,
+) -> Result<Option<crate::RichText>> {
     let mut reader = quick_xml::NsReader::from_reader(item);
+    reader.resolver_mut().clone_from(resolver);
     reader
         .read_event()
         .map_err(|e| invalid(format!("invalid annotated item: {e}")))?;
     read_runs_inner::<true>(&mut reader, false).map(RunsRead::into_value)
 }
 
-fn read_runs_inner<const ANNOTATED: bool>(
+fn read_runs_inner<const DISPLAY: bool>(
     reader: &mut quick_xml::NsReader<&[u8]>,
     consume_invalid: bool,
 ) -> Result<RunsRead> {
@@ -2709,13 +2832,31 @@ fn read_runs_inner<const ANNOTATED: bool>(
     let mut depth = 0usize;
     let mut place = RunPlace::Item;
     let mut valid = true;
+    // Standalone, unqualified fragments use local names. A workbook
+    // item always inherits at least one SpreadsheetML binding.
+    let scoped = reader.resolver().bindings().next().is_some();
     loop {
         let event = match reader.read_event() {
             Ok(event) => event,
             Err(_error) if consume_invalid && !valid => return Ok(RunsRead::Aborted),
             Err(error) => return Err(invalid(format!("malformed string item: {error}"))),
         };
-        if ANNOTATED
+        if scoped && let Event::Start(element) | Event::Empty(element) = &event {
+            let (namespace, local) = reader.resolver().resolve_element(element.name());
+            if !raw::namespace::is_spreadsheetml_name(&namespace, element.name(), local.as_ref()) {
+                if DISPLAY {
+                    if matches!(event, Event::Start(_)) {
+                        reader
+                            .read_to_end(element.name())
+                            .map_err(|e| invalid(format!("invalid string extension: {e}")))?;
+                    }
+                    continue;
+                }
+                // An editable projection must also preserve extension markup.
+                valid = false;
+            }
+        }
+        if DISPLAY
             && depth == 0
             && matches!(&event, Event::Start(e) | Event::Empty(e)
             if matches!(e.local_name().as_ref(), b"rPh" | b"phoneticPr"))
@@ -2934,10 +3075,12 @@ mod rich_item_tests {
     fn rich_items_lists_the_items_with_runs() {
         let xml = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4" uniqueCount="4"><si><t>plain</t></si><si><r><rPr><b/></rPr><t>rich</t></r><r><t> text</t></r></si><si/><si><t>x</t><rPh sb="0" eb="1"><t>y</t></rPh></si><si><r><t>z</t></r></si></sst>"#;
         let items = super::rich_items(xml).unwrap();
-        assert_eq!(items.0.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(
+            items.positions.iter().map(|x| x.0).collect::<Vec<_>>(),
+            [1, 4]
+        );
         for (index, text) in [(4, "z"), (1, "rich text"), (1, "rich text")] {
-            let offset = items.offset(index).unwrap();
-            assert_eq!(super::rich_at(xml, offset).unwrap().unwrap().text(), text);
+            assert_eq!(items.read(xml, index).unwrap().unwrap().text(), text);
         }
         assert!(super::rich_items(b"<sst").is_err());
     }
@@ -2964,11 +3107,7 @@ mod rich_item_tests {
     fn rich_item_keeps_each_runs_properties() {
         let xml = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>plain</t></si><si><r><rPr><b/><sz val="11"/><color rgb="FFFF0000"/></rPr><t>rich &amp; </t></r><r><t xml:space="preserve">text_x0009_</t></r></si><si><t>x</t><rPh sb="0" eb="1"><t>y</t></rPh></si><si><r><t>a</t></r><rPh sb="0" eb="1"><t>y</t></rPh></si></sst>"#;
         let positions = super::rich_items(xml).unwrap();
-        let rich_item = |index| {
-            positions
-                .offset(index)
-                .and_then(|offset| super::rich_at(xml, offset).unwrap())
-        };
+        let rich_item = |index| positions.read(xml, index).unwrap();
         assert_eq!(rich_item(0), None);
         let rich = rich_item(1).unwrap();
         assert_eq!(rich.text(), "rich & text\t");

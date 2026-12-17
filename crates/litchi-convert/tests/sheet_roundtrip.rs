@@ -115,6 +115,103 @@ fn indexed_rich_strings_and_readings_allow_a_utf8_byte_order_mark() {
 }
 
 #[test]
+fn extension_runs_cannot_add_text_or_formatting_to_excel_cells() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let sheet = "/xl/worksheets/sheet1.xml";
+    let item = concat!(
+        "<other:r><other:t>hidden</other:t></other:r>",
+        "<r><rPr><b/><other:i/></rPr><t>Alpha</t><other:t>unrelated</other:t></r>",
+        "<s:r><s:t>Omega</s:t></s:r>",
+    );
+    let bindings = r#"xmlns:other="urn:extension" xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
+    let source = replace_xlsx_xml(input, shared, "<sst ", &format!("<sst {bindings} "));
+    let source = replace_xlsx_xml(&source, shared, "<t>EXCEL_REVISIONS_014</t>", item);
+    let source = replace_xlsx_xml(
+        &source,
+        sheet,
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c r="B1" t="inlineStr" {bindings}><is>{item}</is></c>"#),
+    );
+    let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let worksheet = package.workbook().sheet(0usize).unwrap().unwrap();
+    let result = convert(
+        &source,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    for (column, cell) in [(0, "A1"), (1, "B1")] {
+        let value = sheet.get_cell(0, column).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "AlphaOmega");
+        assert_eq!(text.runs.len(), 2);
+        assert_eq!(text.runs[1].character_index, 5);
+        let font = workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert!(font.bold && !font.italic);
+        // A run rewrite would discard extension elements.
+        assert!(worksheet.has_rich_text(cell).unwrap());
+        assert!(worksheet.rich_text(cell).unwrap().is_none());
+    }
+}
+
+#[test]
+fn formatted_inline_cells_resolve_source_addresses_and_ignore_empty_run_offsets() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let path = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(
+        input,
+        path,
+        r#"<x:t xml:space="preserve">more text"#,
+        r#"<x:rPr><x:i/></x:rPr><x:t xml:space="preserve">more text"#,
+    );
+    let empty = "<x:r><x:rPr><x:b/></x:rPr><x:t/></x:r>";
+    let source = replace_xlsx_xml(
+        &source,
+        path,
+        "<x:rPr><x:i/>",
+        &format!("<x:t/></x:r>{empty}<x:r><x:rPr><x:i/>"),
+    );
+    let source = replace_xlsx_xml(&source, path, "</x:is>", &format!("{empty}</x:is>"));
+    for reference in ["a1", "&#65;1", "A1"] {
+        let source = replace_xlsx_xml(
+            &source,
+            path,
+            r#"<x:c t="inlineStr">"#,
+            &format!(r#"<x:c r="{reference}" t="inlineStr">"#),
+        );
+        let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        assert_eq!(sheet.rich_text("A1").unwrap().is_some(), reference == "A1");
+        let result = convert(
+            &source,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let workbook = package.workbook().unwrap();
+        let sheet = workbook.worksheet(0).unwrap();
+        let value = sheet.get_cell(0, 0).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "😜more text");
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+        let font = workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert!(font.italic && !font.bold);
+    }
+}
+
+#[test]
 fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
     let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
     for target in [FileFormat::Xlsx, FileFormat::Xls] {
