@@ -1027,9 +1027,12 @@ pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> Ri
         if run.is_formatted()
             && let Ok(font) = run.font()
         {
+            let mut font = run_font(&font);
+            font.outline = run.outline().unwrap_or(false);
+            font.shadow = run.shadow().unwrap_or(false);
             runs.push(Run {
                 start: position,
-                font: intern(&mut styles.fonts, run_font(&font)),
+                font: intern(&mut styles.fonts, font),
             });
         } else if !runs.is_empty() || position > 0 {
             runs.push(Run {

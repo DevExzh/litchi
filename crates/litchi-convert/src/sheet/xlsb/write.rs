@@ -284,12 +284,58 @@ fn register_styles(
     Ok(indexes)
 }
 
+/// Run and pronunciation fonts can be absent from the cell format table.
+fn run_font(
+    workbook: &Workbook,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, (u16, bool)>,
+    index: u32,
+) -> std::result::Result<(u16, bool), Reason> {
+    if let Some(&value) = fonts.get(&index) {
+        return Ok(value);
+    }
+    let font = workbook
+        .styles
+        .fonts
+        .get(index as usize)
+        .ok_or(Reason::UnreadableSource)?;
+    if !(1..=31).contains(&font.name.encode_utf16().count())
+        || !(20..=8191).contains(&font.height)
+        || font.family > 5
+    {
+        return Err(Reason::NotYetSupported);
+    }
+    let encoded = xlsb_font(workbook, font);
+    let approximate = !matches!(font.underline, Underline::None | Underline::Single)
+        || (!matches!(font.color, Color::Auto | Color::Indexed(64)) && encoded.color.is_none());
+    let details = styles::FontDetails {
+        effects: (u16::from(font.outline) << 4) | (u16::from(font.shadow) << 5),
+        script: match font.script {
+            crate::sheet::model::Script::Baseline => 0,
+            crate::sheet::model::Script::Superscript => 1,
+            crate::sheet::model::Script::Subscript => 2,
+        },
+        family: font.family,
+        charset: font.charset,
+        scheme: 2,
+    };
+    let id = builder
+        .styles_mut()
+        .intern_font_with_details(encoded, details);
+    let result = (
+        u16::try_from(id).map_err(|_| Reason::NotYetSupported)?,
+        approximate,
+    );
+    fonts.insert(index, result);
+    Ok(result)
+}
+
 /// Register each source font once. Validate UTF-16 boundaries before handing
 /// runs to the builder so a malformed style cannot discard the cell text.
 fn text_runs(
     workbook: &Workbook,
     builder: &mut Builder,
-    fonts: &mut HashMap<u32, u16>,
+    fonts: &mut HashMap<u32, (u16, bool)>,
     string: &RichText,
 ) -> std::result::Result<(Arc<[SharedStringRun]>, bool), Reason> {
     if string.runs.len() > 0x7fff || string.text.encode_utf16().count() > 0x7fff {
@@ -309,28 +355,8 @@ fn text_runs(
         if offset != run.start || chars.as_str().is_empty() {
             return Err(Reason::UnreadableSource);
         }
-        let font = workbook
-            .styles
-            .fonts
-            .get(run.font as usize)
-            .ok_or(Reason::UnreadableSource)?;
-        approximate |= approximate_font(font)
-            || font.charset != 0
-            || !matches!(font.family, 0 | 2)
-            || (!matches!(font.color, Color::Auto | Color::Indexed(64))
-                && argb(workbook, &font.color).is_none());
-        let font_id = match fonts.entry(run.font) {
-            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                if !(1..=31).contains(&font.name.encode_utf16().count())
-                    || !(20..=8191).contains(&font.height)
-                {
-                    return Err(Reason::NotYetSupported);
-                }
-                let id = builder.styles_mut().intern_font(xlsb_font(workbook, font));
-                *entry.insert(u16::try_from(id).map_err(|_| Reason::NotYetSupported)?)
-            },
-        };
+        let (font_id, lossy) = run_font(workbook, builder, fonts, run.font)?;
+        approximate |= lossy;
         runs.push(SharedStringRun {
             character_index: u16::try_from(offset).map_err(|_| Reason::UnreadableSource)?,
             font_id,

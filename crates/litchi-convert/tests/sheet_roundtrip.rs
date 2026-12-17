@@ -97,9 +97,11 @@ fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
     for (properties, loss) in [
         ("<b/>", None),
         (
-            r#"<vertAlign val="superscript"/>"#,
-            Some(Reason::Approximated),
+            r#"<vertAlign val="superscript"/><outline/><shadow val="0"/><charset val="128"/>"#,
+            None,
         ),
+        (r#"<vertAlign val="subscript"/><shadow/>"#, None),
+        (r#"<u val="double"/>"#, Some(Reason::Approximated)),
         (
             r#"<rFont val="An exceptionally long typeface name"/>"#,
             Some(Reason::NotYetSupported),
@@ -142,6 +144,18 @@ fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
         }
         assert_eq!(text.runs.len(), 1);
         assert_eq!(text.runs[0].character_index, 2);
+        let details = workbook
+            .style_details()
+            .font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        if properties.contains("superscript") {
+            assert_eq!(
+                (details.script, details.effects & 0x30, details.charset),
+                (1, 0x10, 128)
+            );
+        } else if properties.contains("subscript") {
+            assert_eq!((details.script, details.effects & 0x30), (2, 0x20));
+        }
     }
 }
 

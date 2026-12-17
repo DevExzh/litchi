@@ -14,8 +14,16 @@ use crate::package::styles::{Border, BorderSide};
 use crate::package::styles_table::{Fill, Font};
 use crate::raw::Encoder;
 use crate::raw::kind;
-use crate::styles::CellFormat;
+use crate::styles::{CellFormat, FontDetails};
 use std::io::Write;
+
+const DEFAULT_FONT_DETAILS: FontDetails = FontDetails {
+    effects: 0,
+    script: 0,
+    family: 2,
+    charset: 0,
+    scheme: 2,
+};
 
 /// Differential formatting style for conditional formatting rules.
 ///
@@ -31,7 +39,7 @@ pub struct DxfStyle {
 /// Styles writer for XLSB with support for custom fonts, fills, borders, and DXFs
 pub struct StylesWriter {
     /// Custom fonts (index 0 is the default font)
-    fonts: Vec<Font>,
+    fonts: Vec<(Font, FontDetails)>,
     /// Custom fills (indices 0-1 are default fills)
     fills: Vec<Fill>,
     /// Custom borders (index 0 is the default border)
@@ -49,7 +57,7 @@ impl StylesWriter {
     /// Create a new styles writer with default styles
     pub fn new() -> Self {
         StylesWriter {
-            fonts: vec![Font::default()],
+            fonts: vec![(Font::default(), DEFAULT_FONT_DETAILS)],
             fills: vec![
                 Fill::default(),
                 Fill {
@@ -84,7 +92,7 @@ impl StylesWriter {
     /// let font_id = styles.add_font(font);
     /// ```
     pub fn add_font(&mut self, font: Font) -> usize {
-        self.fonts.push(font);
+        self.fonts.push((font, DEFAULT_FONT_DETAILS));
         self.fonts.len() - 1
     }
 
@@ -114,10 +122,20 @@ impl StylesWriter {
 
     /// Add a font or reuse an equal existing font.
     pub fn intern_font(&mut self, font: Font) -> usize {
-        if let Some(index) = self.fonts.iter().position(|held| *held == font) {
+        self.intern_font_with_details(font, DEFAULT_FONT_DETAILS)
+    }
+
+    /// Reuse or add a font with its own family, character set, theme
+    /// scheme and vertical alignment. The effects field supplies outline
+    /// and shadow. Italic and strikeout come from the font itself.
+    pub fn intern_font_with_details(&mut self, font: Font, mut details: FontDetails) -> usize {
+        details.effects &= 0x30;
+        let value = (font, details);
+        if let Some(index) = self.fonts.iter().position(|held| *held == value) {
             return index;
         }
-        self.add_font(font)
+        self.fonts.push(value);
+        self.fonts.len() - 1
     }
 
     /// Add a fill or reuse an equal existing fill.
@@ -218,25 +236,12 @@ impl StylesWriter {
 
     /// Write fonts (default and custom)
     fn write_default_fonts<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
-        // For now we always serialize at least one default font. Additional
-        // fonts added through `add_font` are serialized using a simplified
-        // BrtFont layout used by SheetJS and Excel.
-        let mut count_data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        let font_count = if self.fonts.is_empty() {
-            1u32
-        } else {
-            self.fonts.len() as u32
+        let Ok(count) = u32::try_from(self.fonts.len()) else {
+            return Err(Error::Encoding("too many XLSB fonts"));
         };
-        temp_writer.write_u32(font_count)?;
-        writer.write_record(kind::BEGIN_FONTS, &count_data)?;
-
-        if self.fonts.is_empty() {
-            Self::write_font_record(writer, &Font::default())?;
-        } else {
-            for font in &self.fonts {
-                Self::write_font_record(writer, font)?;
-            }
+        writer.write_record(kind::BEGIN_FONTS, &count.to_le_bytes())?;
+        for (font, details) in &self.fonts {
+            writer.write_record(kind::FONT, &Self::encode_font(font, *details)?)?;
         }
 
         writer.write_record(kind::END_FONTS, &[])?;
@@ -512,6 +517,17 @@ impl StylesWriter {
     /// used by this crate. This closely follows SheetJS'
     /// `write_BrtFont` implementation.
     pub(crate) fn encode_font_payload(font: &Font) -> Result<Vec<u8>> {
+        Self::encode_font(font, DEFAULT_FONT_DETAILS)
+    }
+
+    fn encode_font(font: &Font, details: FontDetails) -> Result<Vec<u8>> {
+        if details.family > 5 || details.script > 2 || details.scheme > 2 {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "build_xlsb",
+                "invalid XLSB font family, vertical alignment or theme scheme",
+            ));
+        }
         let height = (font.size * 20.0).round();
         if !font.size.is_finite() || !(20.0..=8191.0).contains(&height) {
             return Err(Error::refused(
@@ -535,48 +551,36 @@ impl StylesWriter {
         // Height in twips (size * 20)
         temp_writer.write_u16(height as u16)?;
 
-        // FontFlags (2 bytes) – we currently map italic and strikeout only.
-        let mut grbit: u8 = 0;
+        let mut grbit = details.effects;
         if font.italic {
             grbit |= 0x02;
         }
         if font.strike {
             grbit |= 0x08;
         }
-        temp_writer.write_u8(grbit)?;
-        temp_writer.write_u8(0)?; // reserved
+        temp_writer.write_u16(grbit)?;
 
         // Weight: 0x02BC for bold, 0x0190 for normal.
         let weight = if font.bold { 0x02BC } else { 0x0190 };
         temp_writer.write_u16(weight)?;
 
-        // Vertical alignment (baseline).
-        temp_writer.write_u16(0)?;
+        temp_writer.write_u16(details.script)?;
 
         // Underline style: 1 = single underline, 0 = none.
         temp_writer.write_u8(if font.underline { 1 } else { 0 })?;
 
-        // Family (2 = Swiss, matches Calibri in the default theme).
-        temp_writer.write_u8(2)?;
-
-        // Charset and reserved byte.
-        temp_writer.write_u8(0)?; // charset
+        temp_writer.write_u8(details.family)?;
+        temp_writer.write_u8(details.charset)?;
         temp_writer.write_u8(0)?; // reserved
 
         Self::write_brt_color(&mut temp_writer, font.color)?;
 
-        // Scheme: 2 = minor (Calibri in the default theme).
-        temp_writer.write_u8(2)?;
+        temp_writer.write_u8(details.scheme)?;
 
         // Font name as XLWideString.
         temp_writer.write_wide_string(&font.name)?;
 
         Ok(font_data)
-    }
-
-    fn write_font_record<W: Write>(writer: &mut Encoder<W>, font: &Font) -> Result<()> {
-        writer.write_record(kind::FONT, &Self::encode_font_payload(font)?)?;
-        Ok(())
     }
 
     pub(crate) fn encode_fill_payload(fill: &Fill) -> Result<Vec<u8>> {

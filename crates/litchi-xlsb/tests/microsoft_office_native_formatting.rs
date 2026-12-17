@@ -175,8 +175,16 @@ fn pronunciation_is_shared_but_visibility_and_failed_builds_are_local() {
     let sample = &book.shared_strings()[1];
     let mut guide = sample.phonetic.clone().unwrap();
     let mut builder = Builder::new();
-    let font = book.styles().get_font(usize::from(guide.font_id)).unwrap();
-    guide.font_id = u16::try_from(builder.styles_mut().intern_font(font.clone())).unwrap();
+    let index = usize::from(guide.font_id);
+    let font = book.styles().get_font(index).unwrap();
+    let details = book.style_details().font(index).unwrap();
+    let plain = builder.styles_mut().intern_font(font.clone());
+    let source_id = builder
+        .styles_mut()
+        .intern_font_with_details(font.clone(), details);
+    assert_ne!(plain, source_id);
+    assert_eq!(plain, builder.styles_mut().intern_font(font.clone()));
+    guide.font_id = u16::try_from(source_id).unwrap();
     let mut sheet = Worksheet::new("Readings");
     for column in 0..4 {
         sheet.set_cell(0, column, sample.text.clone());
@@ -216,6 +224,8 @@ fn pronunciation_is_shared_but_visibility_and_failed_builds_are_local() {
     let package = Package::from_bytes(&bytes).unwrap();
     let result = package.workbook().unwrap();
     assert_eq!(result.shared_strings().len(), 3);
+    assert_eq!(result.style_details().font(source_id).unwrap().charset, 128);
+    assert_eq!(result.style_details().font(plain).unwrap().charset, 0);
     assert!(result.shared_strings()[0].phonetic.is_none());
     for item in &result.shared_strings()[1..] {
         assert_eq!(item.phonetic.as_ref(), Some(&guide));
