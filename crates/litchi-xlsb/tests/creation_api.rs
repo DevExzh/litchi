@@ -68,6 +68,41 @@ fn repeated_builds_recompute_shared_strings_without_mutating_prior_packages() {
 }
 
 #[test]
+fn invalid_string_runs_do_not_leak_into_a_later_build() {
+    use litchi_xlsb::package::SharedStringRun;
+
+    let mut builder = Builder::new();
+    let mut sheet = builder::Worksheet::new("Text");
+    sheet.set_cell(0, 0, "a😀b");
+    sheet.set_cell(0, 1, 42.0);
+    builder.add_worksheet(sheet);
+    let original = builder.build().unwrap().to_bytes().unwrap();
+    let run = |character_index, font_id| SharedStringRun {
+        character_index,
+        font_id,
+    };
+    for (at, list) in [
+        ((0, 0, 0), vec![]),
+        ((0, 0, 0), vec![run(2, 0)]),
+        ((0, 0, 0), vec![run(4, 0)]),
+        ((0, 0, 0), vec![run(0, 1)]),
+        ((0, 0, 0), vec![run(1, 0), run(1, 0)]),
+        ((0, 0, 0), vec![run(3, 0), run(1, 0)]),
+        ((0, 0, 1), vec![run(0, 0)]),
+        ((0, 1, 0), vec![run(0, 0)]),
+        ((1, 0, 0), vec![run(0, 0)]),
+    ] {
+        let runs = builder::CellTextRuns::from([(at, list.into())]);
+        assert!(
+            builder
+                .build_with_cells_and_runs::<std::iter::Empty<_>>(|_| None, runs)
+                .is_err()
+        );
+        assert!(builder.build().unwrap().to_bytes().unwrap() == original);
+    }
+}
+
+#[test]
 fn build_refuses_invalid_numeric_cells_before_package_publication() {
     let mut builder = Builder::new();
     let mut sheet = builder::Worksheet::new("Data");

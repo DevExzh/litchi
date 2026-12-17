@@ -35,6 +35,14 @@ pub use crate::writer::{
     VerticalAnchor, Worksheet, Wrap,
 };
 
+/// Formatting changes for string cells, keyed by zero-based worksheet
+/// ordinal, row and column. Each run starts at a UTF-16 character boundary
+/// and names a font in the builder's style table. Cells may share a run list.
+pub type CellTextRuns = std::collections::BTreeMap<
+    (usize, u32, u32),
+    std::sync::Arc<[crate::package::SharedStringRun]>,
+>;
+
 /// Shared worksheet-chart authoring values.
 pub mod chart {
     pub use litchi_spreadsheet_drawing::chart::builder::{

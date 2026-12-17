@@ -510,7 +510,7 @@ impl Worksheet {
     pub(super) fn write_cell<W: Write>(
         &self,
         writer: &mut Encoder<W>,
-        _row: u32,
+        row: u32,
         col: u32,
         cell_data: &CellData,
         shared_strings: &mut crate::writer::SharedStringsWriter,
@@ -518,7 +518,8 @@ impl Worksheet {
         match &cell_data.value {
             CellValue::Empty => self.write_blank_cell(writer, col, cell_data.style)?,
             CellValue::String(s) => {
-                self.write_shared_string_cell(writer, col, s, cell_data.style, shared_strings)?
+                let index = shared_strings.add_cell_string(row, col, s)?;
+                self.write_shared_string_cell(writer, col, index, cell_data.style)?
             },
             CellValue::Int(i) => self.write_number_cell(writer, col, *i as f64, cell_data.style)?,
             CellValue::Float(f) => self.write_number_cell(writer, col, *f, cell_data.style)?,
@@ -679,13 +680,9 @@ impl Worksheet {
         &self,
         writer: &mut Encoder<W>,
         col: u32,
-        value: &str,
+        string_index: u32,
         style: u32,
-        shared_strings: &mut crate::writer::SharedStringsWriter,
     ) -> Result<()> {
-        // Add string to shared strings table and get index
-        let string_index = shared_strings.add_string(value);
-
         let mut data = [0; 12];
         let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 

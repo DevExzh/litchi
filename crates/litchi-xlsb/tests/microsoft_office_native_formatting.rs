@@ -108,6 +108,59 @@ fn native_rich_sst_runs_resolve_exact_font_changes() {
     }
 }
 #[test]
+fn building_plain_and_formatted_copies_of_native_text_keeps_distinct_sst_entries() {
+    use litchi_xlsb::builder::{Builder, CellData, CellTextRuns, Worksheet};
+    use std::sync::Arc;
+
+    let original = Package::from_bytes(&native("excel-metadata.xlsb")).unwrap();
+    let source = original.workbook().unwrap();
+    let mut rich = source
+        .shared_strings()
+        .iter()
+        .find(|s| s.text == "RICH_TEXT_015 bold italic")
+        .unwrap()
+        .clone();
+    let mut builder = Builder::new();
+    for run in &mut rich.runs {
+        let font = source.styles().get_font(usize::from(run.font_id)).unwrap();
+        run.font_id = u16::try_from(builder.styles_mut().intern_font(font.clone())).unwrap();
+    }
+    let mut sheet = Worksheet::new("Draft");
+    sheet.set_cell(0, 0, rich.text.clone());
+    sheet.set_cell(0, 1, rich.text.clone());
+    builder.add_worksheet(sheet);
+    builder.add_worksheet(Worksheet::new("Stream"));
+    let changes = Arc::from(rich.runs.clone());
+    let runs = CellTextRuns::from([((0, 0, 1), Arc::clone(&changes)), ((1, 0, 0), changes)]);
+    let package = builder
+        .build_with_cells_and_runs(
+            |index| {
+                let cell = CellData {
+                    value: CellValue::String(rich.text.clone()),
+                    style: 0,
+                    formula_binary: None,
+                    formula_flags: 0,
+                };
+                (index == 1).then(|| (0, 0, std::iter::once((0, 0, cell))))
+            },
+            runs,
+        )
+        .unwrap();
+    let reopened = Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
+    let book = reopened.workbook().unwrap();
+    assert_eq!(book.shared_strings().len(), 2);
+    assert!(book.shared_strings()[0].runs.is_empty());
+    assert_eq!(book.shared_strings()[1], rich);
+    for (sheet, col, entry) in [(0, 0, 0), (0, 1, 1), (1, 0, 1)] {
+        let sheet = book.worksheet(sheet).unwrap();
+        let cell = sheet.get_cell(0, col).unwrap();
+        assert_eq!(cell.shared_string_index(), Some(entry));
+    }
+    let plain = builder.build().unwrap();
+    assert_eq!(plain.workbook().unwrap().shared_strings().len(), 1);
+}
+
+#[test]
 fn native_merge_remove_create_overlap_refusal_and_inverse_preserve_cell_records() {
     let bytes = native("excel-values-formulas-chart.xlsb");
     let p = Package::from_bytes(&bytes).unwrap();

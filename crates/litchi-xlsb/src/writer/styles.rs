@@ -42,6 +42,10 @@ pub struct StylesWriter {
 }
 
 impl StylesWriter {
+    pub(crate) fn font_count(&self) -> usize {
+        self.fonts.len()
+    }
+
     /// Create a new styles writer with default styles
     pub fn new() -> Self {
         StylesWriter {
