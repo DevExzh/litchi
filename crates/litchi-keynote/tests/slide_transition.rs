@@ -1184,6 +1184,68 @@ fn clear_absent_and_native_none_are_exact_noops_and_edit_debug_is_redacted() -> 
 }
 
 #[test]
+fn slide_and_object_effects_use_distinct_native_identifiers() -> TestResult<()> {
+    for (initial, native, next, replacement) in [
+        (
+            Effect::Cube,
+            "apple:3D-cube",
+            Effect::ObjectCube,
+            "apple:ca-cube",
+        ),
+        (
+            Effect::Flip,
+            "apple:revolve",
+            Effect::ObjectFlip,
+            "apple:ca-dissolve-and-flip",
+        ),
+        (
+            Effect::Push,
+            "apple:push",
+            Effect::ObjectPush,
+            "apple:ca-push",
+        ),
+        (
+            Effect::Drop,
+            "apple:bounce",
+            Effect::FadeThroughColor,
+            "com.apple.iWork.Keynote.BLTFadeThruColor",
+        ),
+    ] {
+        assert_eq!(initial.identifier(), native);
+        let before = Settings::builder()
+            .effect(Some(initial))?
+            .duration(Some(1.5))?
+            .build()?;
+        let bytes = package_bytes(
+            Some(&before),
+            None,
+            ["Alpha", "Beta"],
+            [true, false],
+            Malformation::None,
+        )?;
+        let package = Package::from_bytes(&bytes)?;
+        assert_eq!(package.slide_transition(0usize)?, Some(before.clone()));
+        let mut target = before.clone();
+        target.set_effect(Some(next))?;
+        let commit = package
+            .edit_slide_transition(0usize)?
+            .set(target.clone())?
+            .commit()?;
+        let updated = commit.package();
+        assert_eq!(updated.slide_transition(0usize)?, Some(target));
+        let payload = component_payload(updated.exact_bytes(), "Index/Slide-4.iwa", FIRST_SLIDE)?;
+        assert!(
+            payload
+                .windows(replacement.len())
+                .any(|bytes| bytes == replacement.as_bytes())
+        );
+        let restored = updated.apply_slide_transition(&commit.patch().inverse())?;
+        assert_eq!(restored.package().slide_transition(0usize)?, Some(before));
+    }
+    Ok(())
+}
+
+#[test]
 fn selector_patch_inverse_unknowns_and_cache_reconciliation_are_transactional() -> TestResult<()> {
     let before = Settings::new();
     let target = full_settings()?;
