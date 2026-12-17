@@ -384,6 +384,12 @@ fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
             assert_eq!((font.bold, font.italic), expected);
             assert_eq!(font.name.as_deref(), Some("Aptos Narrow"));
             assert_eq!(font.size, Some(12.0));
+            if target == FileFormat::Xlsx {
+                assert_eq!(
+                    font.scheme,
+                    Some(litchi_xlsx::style::cell_format::Scheme::Minor)
+                );
+            }
         }
     }
 }
@@ -418,6 +424,73 @@ fn xlsb_export_preserves_native_font_changes_and_plain_prefixes() {
             assert_eq!((&*font.name, font.size), ("Aptos Narrow", 12.0));
         }
         assert_eq!(converted.report.converted(Category::CharacterFormatting), 1);
+    }
+}
+
+#[test]
+fn excel_theme_schemes_distinguish_matching_run_and_reading_fonts() {
+    use litchi_xlsx::style::cell_format::Scheme;
+
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let input = replace_xlsx_xml(
+        input,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        concat!(
+            r#"<r><rPr><rFont val="Calibri"/><scheme val="major"/></rPr><t>上</t></r>"#,
+            r#"<r><rPr><rFont val="Calibri"/></rPr><t>中</t></r>"#,
+            r#"<r><rPr><rFont val="Calibri"/><scheme val="minor"/></rPr><t>下</t></r>"#,
+            r#"<r><t>。</t></r>"#,
+            r#"<rPh sb="0" eb="1"><t>うえ</t></rPh><phoneticPr fontId="0"/>"#,
+        ),
+    );
+    for (scheme, xml, code) in [
+        (Scheme::None, "", 0),
+        (Scheme::Major, r#"<scheme val="major"/>"#, 1),
+        (Scheme::Minor, r#"<scheme val="minor"/>"#, 2),
+    ] {
+        let input = replace_xlsx_xml(&input, "/xl/styles.xml", r#"<scheme val="minor"/>"#, xml);
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let output = convert(&input, FileFormat::Xlsb, &strict).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&output.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(0, 0).unwrap();
+        let rich = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        let theme = |id| book.style_details().font(usize::from(id)).unwrap().scheme;
+        assert_eq!(
+            rich.runs
+                .iter()
+                .map(|r| theme(r.font_id))
+                .collect::<Vec<_>>(),
+            [1, 0, 2, code]
+        );
+        assert_eq!(theme(rich.phonetic.as_ref().unwrap().font_id), code);
+
+        let back = convert(&output.output, FileFormat::Xlsx, &strict).unwrap();
+        let package = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        let sheet = package.workbook().sheet(0).unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        let reading = readings
+            .get(litchi_xlsx::Address::at(0, 0).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reading.font.unwrap().scheme().unwrap_or(Scheme::None),
+            scheme
+        );
+        let runs = reading.rich_text.unwrap().runs();
+        assert_eq!(
+            runs.iter()
+                .map(|r| r.font().unwrap().scheme)
+                .collect::<Vec<_>>(),
+            [
+                Some(Scheme::Major),
+                None,
+                Some(Scheme::Minor),
+                (scheme != Scheme::None).then_some(scheme)
+            ]
+        );
     }
 }
 

@@ -5,6 +5,7 @@ use super::{
     model::{ConditionalFormat, Range, Sheet},
 };
 use crate::conditional_formatting::{ColorScale, DataBar, IconSet, Icons};
+use crate::style::cell_format::Scheme;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -92,6 +93,7 @@ impl SheetObjects {
 #[non_exhaustive]
 pub struct ObjectParts {
     pub(super) external_links: BTreeMap<usize, Vec<u8>>,
+    font_schemes: BTreeMap<u32, Scheme>,
     pub(super) phonetic_formats: BTreeMap<u32, PhoneticFormat>,
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
@@ -101,6 +103,26 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Bind a zero-based index in the authored font table to the theme's
+    /// heading or body font. Use [`Scheme::None`] for a fixed typeface.
+    pub fn set_font_scheme(&mut self, index: u32, scheme: Scheme) {
+        if scheme == Scheme::None {
+            self.font_schemes.remove(&index);
+        } else {
+            self.font_schemes.insert(index, scheme);
+        }
+    }
+
+    /// Return the theme selection for a font, including its uses in
+    /// rich text and pronunciation guides.
+    #[must_use]
+    pub fn font_scheme(&self, index: u32) -> Scheme {
+        self.font_schemes
+            .get(&index)
+            .copied()
+            .unwrap_or(Scheme::None)
+    }
+
     /// Select the type and alignment of a pronunciation guide by index in
     /// the authored workbook's string table, before shared-string deduplication.
     pub fn set_phonetic_format(

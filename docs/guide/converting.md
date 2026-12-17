@@ -236,6 +236,8 @@ sheet. ODS export reports the loss of a non-default calculation mode.
 
 Excel conversions preserve supported character formatting in shared and
 inline strings. An unformatted prefix stays separate from later font changes.
+Between XLSX and XLSB, formatted text and pronunciation guides keep their
+choice of a fixed typeface, the theme heading font or the theme body font.
 XLSB export reports approximations such as a double underline rendered as
 a single underline.
 

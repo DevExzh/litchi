@@ -287,6 +287,7 @@ fn register_styles(
 /// Run and pronunciation fonts can be absent from the cell format table.
 fn run_font(
     workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
     builder: &mut Builder,
     fonts: &mut HashMap<u32, (u16, bool)>,
     index: u32,
@@ -317,7 +318,11 @@ fn run_font(
         },
         family: font.family,
         charset: font.charset,
-        scheme: 2,
+        scheme: match objects.font_scheme(index) {
+            litchi_xlsx::style::cell_format::Scheme::None => 0,
+            litchi_xlsx::style::cell_format::Scheme::Major => 1,
+            litchi_xlsx::style::cell_format::Scheme::Minor => 2,
+        },
     };
     let id = builder
         .styles_mut()
@@ -334,6 +339,7 @@ fn run_font(
 /// runs to the builder so a malformed style cannot discard the cell text.
 fn text_runs(
     workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
     builder: &mut Builder,
     fonts: &mut HashMap<u32, (u16, bool)>,
     string: &RichText,
@@ -355,7 +361,7 @@ fn text_runs(
         if offset != run.start || chars.as_str().is_empty() {
             return Err(Reason::UnreadableSource);
         }
-        let (font_id, lossy) = run_font(workbook, builder, fonts, run.font)?;
+        let (font_id, lossy) = run_font(workbook, objects, builder, fonts, run.font)?;
         approximate |= lossy;
         runs.push(SharedStringRun {
             character_index: u16::try_from(offset).map_err(|_| Reason::UnreadableSource)?,
@@ -430,7 +436,7 @@ fn text_format(
     let mut format = CellTextFormat::default();
     let mut loss = None;
     if !string.runs.is_empty() {
-        match text_runs(workbook, builder, fonts, string) {
+        match text_runs(workbook, objects, builder, fonts, string) {
             Ok((runs, approximate)) => {
                 format.runs = runs;
                 if approximate {
@@ -443,7 +449,7 @@ fn text_format(
     if let Some(guide) = &string.phonetic {
         let (kind, alignment) = objects.phonetic_format(index);
         let reading = pronunciation(&string.text, guide, kind, alignment).and_then(|mut result| {
-            let (id, approximate) = run_font(workbook, builder, fonts, guide.font)?;
+            let (id, approximate) = run_font(workbook, objects, builder, fonts, guide.font)?;
             result.font_id = id;
             if approximate && loss.is_none() {
                 loss = Some(Reason::Approximated);

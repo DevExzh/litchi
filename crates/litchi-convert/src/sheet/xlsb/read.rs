@@ -50,8 +50,14 @@ fn font(font: &litchi_xlsb::styles::Font) -> Font {
     }
 }
 
-fn font_details(source: &litchi_xlsb::Workbook, font: &mut Font, index: usize) {
-    if let Some(details) = source.style_details().font(index) {
+fn font_details(
+    source: &litchi_xlsb::Workbook,
+    font: &mut Font,
+    index: u16,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+) {
+    use litchi_xlsx::style::cell_format::Scheme;
+    if let Some(details) = source.style_details().font(usize::from(index)) {
         font.family = details.family;
         font.charset = details.charset;
         font.outline = details.effects & 0x10 != 0;
@@ -61,6 +67,11 @@ fn font_details(source: &litchi_xlsb::Workbook, font: &mut Font, index: usize) {
             2 => Script::Subscript,
             _ => Script::Baseline,
         };
+        match details.scheme {
+            1 => objects.set_font_scheme(u32::from(index), Scheme::Major),
+            2 => objects.set_font_scheme(u32::from(index), Scheme::Minor),
+            _ => {},
+        }
     }
 }
 
@@ -135,7 +146,7 @@ fn formatted_text(
     if !invalid_runs {
         for run in &rich.runs {
             let i = usize::from(run.font_id);
-            font_details(source, &mut fonts[i], i);
+            font_details(source, &mut fonts[i], run.font_id, objects);
             text.runs.push(Run {
                 start: u32::from(run.character_index),
                 font: u32::from(run.font_id),
@@ -152,7 +163,7 @@ fn formatted_text(
         } else if let Some(font) = fonts.get_mut(i) {
             match phonetic_text(&rich.text, guide) {
                 Ok(phonetic) => {
-                    font_details(source, font, i);
+                    font_details(source, font, guide.font_id, objects);
                     text.phonetic = Some(phonetic);
                     objects.set_phonetic_format(
                         index,

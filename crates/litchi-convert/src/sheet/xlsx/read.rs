@@ -161,7 +161,7 @@ fn read_workbook(
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
-        keep_readings: target == FileFormat::Xlsb,
+        keep_text_metadata: target == FileFormat::Xlsb,
         formatted: HashMap::new(),
     };
     let source = package.workbook();
@@ -217,7 +217,7 @@ fn read_workbook(
             .map(differential)
             .collect();
     }
-    let positions = styles.read(&source, &mut workbook.styles);
+    let positions = styles.read(&source, &mut workbook.styles, &mut objects);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
         .map(|table| {
@@ -617,7 +617,7 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 #[derive(Default)]
 struct StyleReader {
     resolve_defaults: bool,
-    keep_readings: bool,
+    keep_text_metadata: bool,
     formatted: HashMap<litchi_xlsx::workbook::readings::SharedTextKey, u32>,
 }
 
@@ -636,14 +636,15 @@ impl StyleReader {
             return *index;
         }
         let index = u32::try_from(strings.len()).unwrap_or(0);
-        let mut value = source
-            .rich_text
-            .map_or_else(|| RichText::plain(text), |r| rich_text(r, styles));
-        if self.keep_readings {
+        let mut value = source.rich_text.map_or_else(
+            || RichText::plain(text),
+            |r| rich_text(r, styles, self.keep_text_metadata.then_some(&mut *objects)),
+        );
+        if self.keep_text_metadata {
             let mut guide = source.guide.clone();
             guide.font = source
                 .font
-                .map_or(0, |f| intern(&mut styles.fonts, cell_font(f)));
+                .map_or(0, |f| text_font(styles, objects, cell_font(f), f.scheme()));
             value.phonetic = Some(guide);
             objects.set_phonetic_format(index, source.kind, source.alignment);
         }
@@ -655,7 +656,12 @@ impl StyleReader {
     }
 
     /// Fills `styles` and returns the model XF of each source XF index.
-    fn read(&mut self, workbook: &litchi_xlsx::Workbook, styles: &mut Styles) -> HashMap<u32, u32> {
+    fn read(
+        &mut self,
+        workbook: &litchi_xlsx::Workbook,
+        styles: &mut Styles,
+        objects: &mut litchi_xlsx::authoring::ObjectParts,
+    ) -> HashMap<u32, u32> {
         let mut map = HashMap::new();
         let Ok(source) = workbook.styles() else {
             return map;
@@ -679,7 +685,17 @@ impl StyleReader {
             }
             let protection = format.protection();
             let xf = Xf {
-                font: intern(&mut styles.fonts, font),
+                // An unformatted run can switch back to the default font.
+                font: if self.keep_text_metadata {
+                    text_font(
+                        styles,
+                        objects,
+                        font,
+                        format.font().and_then(cf::Font::scheme),
+                    )
+                } else {
+                    intern(&mut styles.fonts, font)
+                },
                 number_format: id,
                 fill: format
                     .fill()
@@ -923,7 +939,7 @@ fn read_sheet(
                     };
                     let converted = match readings.get(at) {
                         Ok(Some(reading)) => {
-                            if reader.keep_readings {
+                            if reader.keep_text_metadata {
                                 if reading.visible {
                                     objects.show_phonetic(index, row, column);
                                 }
@@ -955,7 +971,11 @@ fn read_sheet(
                                 Value::Text(*id)
                             } else if let Some(rich) = worksheet.display_runs(at)? {
                                 let id = u32::try_from(strings.len()).unwrap_or(0);
-                                strings.push(rich_text(&rich, styles));
+                                strings.push(rich_text(
+                                    &rich,
+                                    styles,
+                                    reader.keep_text_metadata.then_some(&mut *objects),
+                                ));
                                 if let Some(key) = key {
                                     reader.formatted.insert(key, id);
                                 }
@@ -1113,7 +1133,34 @@ fn read_sheet(
     Ok(())
 }
 
-pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> RichText {
+/// A theme can currently resolve to the same typeface as a fixed font.
+/// Keep the distinct selections when assigning the authored font index.
+fn text_font(
+    styles: &mut Styles,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+    font: Font,
+    scheme: Option<cf::Scheme>,
+) -> u32 {
+    let scheme = scheme.unwrap_or(cf::Scheme::None);
+    if let Some((index, _)) = styles
+        .fonts
+        .iter()
+        .enumerate()
+        .find(|(index, held)| **held == font && objects.font_scheme(*index as u32) == scheme)
+    {
+        return index as u32;
+    }
+    let index = styles.fonts.len() as u32;
+    styles.fonts.push(font);
+    objects.set_font_scheme(index, scheme);
+    index
+}
+
+fn rich_text(
+    rich: &litchi_xlsx::RichText,
+    styles: &mut Styles,
+    mut objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
+) -> RichText {
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut position = 0u32;
@@ -1126,12 +1173,16 @@ pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> Ri
         if run.is_formatted()
             && let Ok(font) = run.font()
         {
+            let scheme = font.scheme;
             let mut font = run_font(&font);
             font.outline = run.outline().unwrap_or(false);
             font.shadow = run.shadow().unwrap_or(false);
             runs.push(Run {
                 start: position,
-                font: intern(&mut styles.fonts, font),
+                font: match objects.as_deref_mut() {
+                    Some(parts) => text_font(styles, parts, font, scheme),
+                    None => intern(&mut styles.fonts, font),
+                },
             });
         } else if !runs.is_empty() || position > 0 {
             runs.push(Run {

@@ -11,6 +11,7 @@ use super::model::{
 };
 use super::objects::PhoneticFormat;
 use super::opc::{self, PartSpec, Rel, escape};
+use crate::style::cell_format::Scheme;
 
 const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -271,9 +272,14 @@ pub fn write_to_with_parts<W: Write>(
     parts.push(PartSpec {
         name: "/xl/styles.xml".to_owned(),
         content_type: CT_STYLES,
-        data: styles_xml(&workbook.styles, &dxfs, workbook.palette.as_deref())
-            .into_bytes()
-            .into(),
+        data: styles_xml(
+            &workbook.styles,
+            &dxfs,
+            workbook.palette.as_deref(),
+            &objects,
+        )
+        .into_bytes()
+        .into(),
         rels: Vec::new(),
     });
     workbook_rels.push(Rel {
@@ -287,7 +293,7 @@ pub fn write_to_with_parts<W: Write>(
         parts.push(PartSpec {
             name: "/xl/sharedStrings.xml".to_owned(),
             content_type: CT_SST,
-            data: strings.xml(workbook).into_bytes().into(),
+            data: strings.xml(workbook, &objects).into_bytes().into(),
             rels: Vec::new(),
         });
         workbook_rels.push(Rel {
@@ -408,7 +414,7 @@ impl<'a> SharedStrings<'a> {
         }
     }
 
-    fn xml(&self, workbook: &Workbook) -> String {
+    fn xml(&self, workbook: &Workbook, objects: &super::ObjectParts) -> String {
         let mut xml = format!(
             "{HEADER}<sst xmlns=\"{MAIN_NS}\" count=\"{}\" uniqueCount=\"{}\">",
             self.count,
@@ -421,6 +427,7 @@ impl<'a> SharedStrings<'a> {
                 text_of(workbook, source),
                 &workbook.styles,
                 self.formats.get(&source).copied(),
+                objects,
             );
             xml.push_str("</si>");
         }
@@ -435,6 +442,7 @@ fn rich_text_xml(
     text: &RichText,
     styles: &Styles,
     format: Option<PhoneticFormat>,
+    objects: &super::ObjectParts,
 ) {
     if text.runs.is_empty() {
         push_t(xml, &text.text);
@@ -462,7 +470,7 @@ fn rich_text_xml(
             xml.push_str("<r>");
             if let Some(font) = styles.fonts.get(run.font as usize) {
                 xml.push_str("<rPr>");
-                font_body(xml, font, true);
+                font_body(xml, font, true, objects.font_scheme(run.font));
                 xml.push_str("</rPr>");
             }
             push_t(xml, &String::from_utf16_lossy(&units[start..end]));
@@ -640,7 +648,7 @@ pub(crate) fn color_attributes(color: &Color) -> String {
 }
 
 /// The child elements of a font (`<font>` or `<rPr>`).
-fn font_body(xml: &mut String, font: &Font, run: bool) {
+fn font_body(xml: &mut String, font: &Font, run: bool, scheme: Scheme) {
     if font.bold {
         xml.push_str("<b/>");
     }
@@ -679,6 +687,9 @@ fn font_body(xml: &mut String, font: &Font, run: bool) {
     }
     if font.charset != 0 {
         let _ = write!(xml, "<charset val=\"{}\"/>", font.charset);
+    }
+    if scheme != Scheme::None {
+        let _ = write!(xml, "<scheme val=\"{scheme}\"/>");
     }
 }
 
@@ -794,6 +805,7 @@ fn styles_xml(
     styles: &Styles,
     dxfs: &[super::model::Dxf],
     palette: Option<&[litchi_core::RGBColor]>,
+    objects: &super::ObjectParts,
 ) -> String {
     let mut xml = format!("{HEADER}<styleSheet xmlns=\"{MAIN_NS}\">");
     if !styles.number_formats.is_empty() {
@@ -808,9 +820,9 @@ fn styles_xml(
         xml.push_str("</numFmts>");
     }
     let _ = write!(xml, "<fonts count=\"{}\">", styles.fonts.len());
-    for font in &styles.fonts {
+    for (index, font) in styles.fonts.iter().enumerate() {
         xml.push_str("<font>");
-        font_body(&mut xml, font, false);
+        font_body(&mut xml, font, false, objects.font_scheme(index as u32));
         xml.push_str("</font>");
     }
     let _ = write!(xml, "</fonts><fills count=\"{}\">", styles.fills.len());
