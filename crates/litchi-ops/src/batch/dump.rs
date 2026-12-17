@@ -393,7 +393,18 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
-        for prop in node.view().format()? {
+        #[cfg(feature = "xlsx")]
+        let properties = if element == ElementKind::Sheet
+            && command == Command::Add
+            && let Some(sheet) = node.as_xlsx()
+        {
+            sheet.sheet_dump_props()?
+        } else {
+            node.view().format()?
+        };
+        #[cfg(not(feature = "xlsx"))]
+        let properties = node.view().format()?;
+        for prop in properties {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.
@@ -1358,9 +1369,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         if let Some(node) = child.as_xlsx() {
-            let layout = node.dump_layout()?;
-            if !layout.is_empty() {
-                layouts.push((sheets, layout));
+            let (layout, protect) = node.dump_layout(&mut out.warnings)?;
+            if !layout.is_empty() || protect {
+                layouts.push((sheets, layout, protect));
             }
         }
         sheet(out, &child, sheets, separate)?;
@@ -1450,15 +1461,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
-        for (index, props) in layouts {
-            if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    "dump skipped worksheet layout at the batch item limit",
-                ));
-                break;
+        let start = out.items.len();
+        for (index, props, protect) in layouts {
+            let path = format!("/sheet[{index}]");
+            out.set(&path, props);
+            if protect {
+                out.set(&path, Props::new().with(crate::Key::wire("protect"), true));
             }
-            out.set(&format!("/sheet[{index}]"), props);
+        }
+        if let Some(warning) = crate::format::xlsx::write::dump::plan_layout(&mut out.items, start)
+        {
+            out.warnings.push(warning);
         }
     }
     Ok(())

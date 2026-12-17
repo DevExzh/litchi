@@ -1163,6 +1163,34 @@ impl<'f> Node<'f> {
             .finish(|| self.props_unfenced(requested, true))
     }
 
+    /// Only the tab colour and filter accompany the sheet name at creation.
+    /// Read layout and protection once in the physical replay projection.
+    pub(crate) fn sheet_dump_props(&self) -> Result<Format<'_>> {
+        self.file.0.owner.finish(|| {
+            let Item::Sheet(sheet) = &self.item else {
+                return Ok(Format::empty());
+            };
+            let read = |key| {
+                sheet
+                    .handle
+                    .sheet_settings(self.file, sheet.position, Some(key))
+            };
+            let mut tab = read("tabColor")?;
+            tab.filter = read("autoFilter")?.filter;
+            let settings = super::spec::print::Settings::load(tab, Some("tabColor"), || {
+                Ok(Default::default())
+            })?;
+            Ok(Format::new(
+                SHEET_PROPS,
+                Source::Xlsx(Props::Sheet {
+                    settings: Box::new(settings),
+                    name: sheet_name(self.file, sheet.position),
+                    visibility: sheet.handle.visibility(),
+                }),
+            ))
+        })
+    }
+
     /// Avoid a second projection of all sheet settings just for visibility.
     pub(crate) fn dump_hidden(&self) -> Result<bool> {
         self.file.0.owner.finish(|| {

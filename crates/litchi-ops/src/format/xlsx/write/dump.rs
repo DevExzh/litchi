@@ -10,6 +10,27 @@ mod budget;
 
 type Item = BatchItem<'static>;
 
+/// Layout is optional. Keep every sheet switch with its restrictions and
+/// leave the original command plan intact when there is no replay budget.
+pub(crate) fn plan_layout(items: &mut Vec<Item>, start: usize) -> Option<Error> {
+    if items.len() == start {
+        return None;
+    }
+    let limits = SemanticLimits::default();
+    let reason = if items.len() > limits.max_operations() {
+        "batch item limit"
+    } else if !budget::layout_fits(items, limits.max_snapshot_bytes()) {
+        "replay snapshot limit"
+    } else {
+        return None;
+    };
+    items.truncate(start);
+    Some(Error::new(
+        Code::UnsupportedProperty,
+        format!("dump skipped worksheet layout and protection at the {reason}"),
+    ))
+}
+
 /// Share the final workbook command whenever one already exists. A
 /// standalone iteration or precision command always precedes growing cells.
 pub(crate) fn plan_calculation(

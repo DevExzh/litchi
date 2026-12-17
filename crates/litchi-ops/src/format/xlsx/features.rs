@@ -306,7 +306,7 @@ impl SheetHandle {
         })
     }
 
-    fn sheet_settings(
+    pub(super) fn sheet_settings(
         &self,
         file: &Xlsx,
         pos: usize,

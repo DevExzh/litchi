@@ -162,6 +162,38 @@ impl Sheet {
     }
 }
 
+/// Estimate a complete history with the optional trailing layout commands.
+/// Count individual commands even where replay could coalesce adjacent cells.
+/// Each step may keep both endpoints, both part images and spare buffer
+/// capacity. Include XML growth for cell tags, styles and escaped values.
+pub(super) fn layout_fits(items: &[Item], maximum: usize) -> bool {
+    let mut bytes = 0usize;
+    let mut remaining = maximum;
+    for item in items {
+        if item.dump_version.is_some() {
+            continue;
+        }
+        // Sheet creation also grows the catalog, relationships and part list.
+        bytes = bytes.saturating_add(if item.parent.is_some() { 4096 } else { 256 });
+        if let Some(props) = &item.props {
+            for (_, value) in props.iter() {
+                let text = match value {
+                    PropValue::Text(text) => encoded_len(text),
+                    PropValue::List(list) => list.iter().map(|s| encoded_len(s)).sum(),
+                    _ => 0,
+                };
+                bytes = bytes.saturating_add(256).saturating_add(text);
+            }
+        }
+        let estimate = bytes.saturating_add(8192).saturating_mul(8);
+        let Some(left) = remaining.checked_sub(estimate) else {
+            return false;
+        };
+        remaining = left;
+    }
+    true
+}
+
 /// Separate cell edits dominate the cumulative budget. Don't extrapolate
 /// that cost to scalar runs, which the transaction coalesces, or to other
 /// worksheet features with different native patch shapes.

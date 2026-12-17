@@ -141,20 +141,37 @@ impl Xlsx {
 }
 
 impl Node<'_> {
-    pub(crate) fn dump_layout(&self) -> Result<Props<'static>> {
+    pub(crate) fn dump_layout(&self, warnings: &mut Vec<Error>) -> Result<(Props<'static>, bool)> {
         let mut props = Props::new();
         let Item::Sheet(sheet) = self.item() else {
-            return Ok(props);
+            return Ok((props, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok(props);
+            return Ok((props, false));
         }
-        let value = self.file().0.owner.finish(|| {
+        let replay = self.file().0.owner.finish(|| {
             Ok(match &sheet.handle {
-                SheetHandle::Eager { sheet, .. } => sheet.replay_layout()?,
-                SheetHandle::Source { sheet } => sheet.replay_layout()?,
+                SheetHandle::Eager { sheet, .. } => sheet.layout_replay()?,
+                SheetHandle::Source { sheet } => sheet.layout_replay()?,
             })
         })?;
+        for (skipped, block) in [
+            (replay.skipped_view, "sheet view"),
+            (
+                replay.skipped_protection,
+                "sheet protection, including any credentials and restrictions",
+            ),
+            (replay.skipped_margins, "page margins"),
+            (replay.skipped_print_options, "print options"),
+            (replay.skipped_titles, "print titles"),
+        ] {
+            if skipped {
+                warnings.push(Error::new(Code::UnsupportedProperty,format!(
+                    "dump skipped {block} on sheet {} because it cannot be replayed exactly",self.sheet_position()+1
+                )).with_format(FileFormat::Xlsx));
+            }
+        }
+        let value = replay.layout;
         if let Some(rtl) = value.right_to_left {
             props.push(Key::wire("direction"), if rtl { "rtl" } else { "ltr" });
         }
@@ -197,6 +214,6 @@ impl Node<'_> {
                 format!("{}:{}", a.a1(), b.a1()),
             );
         }
-        Ok(props)
+        Ok((props, replay.enable_protection))
     }
 }
