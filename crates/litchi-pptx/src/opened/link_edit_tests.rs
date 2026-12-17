@@ -225,10 +225,41 @@ fn a_click_bound_through_an_encoded_relationship_declaration_is_retargeted() -> 
     let after = slide(&edit.commit()?.into_package());
     let click = &after[after.find("<a:hlinkClick").unwrap()..];
     let click = &click[..click.find('>').unwrap()];
-    // The click keeps its declaration and writes the id under its prefix.
+    // The click keeps its declaration, which a reader does not recognize
+    // as the relationship namespace, and writes the id under a prefix
+    // declared as spelled, which it does.
     assert!(click.contains(r#"history="1""#), "{click}");
-    assert_eq!(click.matches("xmlns:").count(), 1, "{click}");
-    assert!(click.contains(r#" r:id="rId"#), "{click}");
+    assert!(
+        click.contains(
+            r#"xmlns:r="http://schemas.openxmlformats.org/off&#105;ceDocument/2006/relationships""#
+        ),
+        "{click}"
+    );
+    assert!(
+        click.contains(r#" xmlns:r1="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r1:id="rId"#),
+        "{click}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_click_extension_with_attributes_named_like_the_written_ones_is_kept() -> Result<()> {
+    let ext = r#"<a:extLst><a:ext uri="{9D8B9621-8C41-4DB4-A83F-28BE28FCA427}"><v:q xmlns:v="urn:x" action="tag" tooltip="note"/></a:ext></a:extLst>"#;
+    let package = deck(&format!(
+        r#"<a:p><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" tooltip="old" history="1">{ext}</a:hlinkClick></a:rPr><a:t>One</a:t></a:r></a:p>"#
+    ));
+    let mut edit = package.edit()?;
+    assert!(edit.set_text_run_hyperlink(
+        0usize,
+        0usize,
+        Position::new(0),
+        Position::new(0),
+        Some(&link("https://example.org/new")),
+    )?);
+    let after = slide(&edit.commit()?.into_package());
+    assert!(after.contains(ext), "{after}");
+    assert!(after.contains(r#"history="1""#), "{after}");
+    assert!(!after.contains(r#"tooltip="old""#), "{after}");
     Ok(())
 }
 

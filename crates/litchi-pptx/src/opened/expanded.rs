@@ -372,23 +372,6 @@ pub(crate) fn scopes_at(xml: &[u8], positions: &[usize]) -> Result<Vec<Namespace
     }
 }
 
-/// Whether `scope` binds `prefix` (`None` for the default namespace) to
-/// `namespace`, read with its character references decoded.
-pub(crate) fn binds(
-    scope: &NamespaceResolver,
-    prefix: Option<&[u8]>,
-    namespace: &[u8],
-) -> Result<bool> {
-    let qualified = prefix.map(|prefix| [prefix, b":x".as_slice()].concat());
-    let wanted = qualified
-        .as_deref()
-        .and_then(|name| quick_xml::name::QName(name).prefix());
-    let decoder = Reader::from_reader(b"".as_slice()).decoder();
-    Ok(
-        matches!(space(scope.resolve_prefix(wanted, true), decoder)?, Space::Uri(uri) if uri == namespace),
-    )
-}
-
 /// Whether `scope` binds `prefix` to `namespace` exactly as spelled.
 pub(crate) fn binds_as_spelled(scope: &NamespaceResolver, prefix: &[u8], namespace: &[u8]) -> bool {
     let qualified = [prefix, b":x".as_slice()].concat();

@@ -194,6 +194,7 @@ impl Written {
         {
             return Err(expanded::changed(OPERATION));
         }
+        reads_back(&out, scope, self)?;
         Ok(out)
     }
 }
@@ -361,9 +362,12 @@ fn retarget(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Resul
     }
     let relationship = written.relationship().as_bytes();
     let used = expanded::prefixes(click)?;
+    // A reader finds the relationship id only through a binding spelled as
+    // the relationship namespace; one spelled with character references is
+    // passed over, and a literal declaration is written instead.
     let bound = std::iter::once(b"r".to_vec())
         .chain(used.iter().cloned())
-        .find(|prefix| expanded::binds(&tag_scope, Some(prefix), relationship).unwrap_or(false));
+        .find(|prefix| expanded::binds_as_spelled(&tag_scope, prefix, relationship));
     let prefix = match bound {
         Some(prefix) => {
             String::from_utf8(prefix).map_err(|_| invalid("a relationship prefix is not UTF-8"))?
@@ -383,22 +387,93 @@ fn retarget(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Resul
     out.extend_from_slice(if content.empty { b"/>" } else { b">" });
     out.extend_from_slice(&click[content.open_end..]);
     // Read both clicks where they sit: everything but the written
-    // attributes keeps its expanded name, and those are written once.
-    let kept = |names: Vec<expanded::Name>| -> Vec<expanded::Name> {
-        names.into_iter().filter(|name| !is_written(name)).collect()
+    // attributes of the click itself keeps its expanded name, and those
+    // are written once. Descendants keep every name, an attribute spelled
+    // like a written one included.
+    let split =
+        |fragment: &[u8], open_end: usize| -> Result<(Vec<expanded::Name>, Vec<expanded::Name>)> {
+            let mut tag = fragment[..open_end].to_vec();
+            if !tag.ends_with(b"/>") {
+                tag.pop();
+                tag.extend_from_slice(b"/>");
+            }
+            let own = expanded::names(&tag, scope)?.len();
+            let mut names = expanded::names(fragment, scope)?;
+            let rest = names.split_off(own.min(names.len()));
+            Ok((names, rest))
+        };
+    let (own_before, rest_before) = split(click, content.open_end)?;
+    let (own_after, rest_after) = split(&out, expanded::start_tag_end(&out)?)?;
+    let kept = |names: &[expanded::Name]| -> Vec<expanded::Name> {
+        names
+            .iter()
+            .filter(|name| !is_written(name))
+            .cloned()
+            .collect()
     };
-    let before = kept(expanded::names(click, scope)?);
-    let after_names = expanded::names(&out, scope)?;
-    let mut written_names: Vec<expanded::Name> = after_names
+    let mut written_names: Vec<expanded::Name> = own_after
         .iter()
         .filter(|name| is_written(name))
         .cloned()
         .collect();
     written_names.sort();
-    if before != kept(after_names) || written_names != written.names() {
+    if kept(&own_before) != kept(&own_after)
+        || rest_before != rest_after
+        || written_names != written.names()
+    {
         return Err(expanded::changed(OPERATION));
     }
+    reads_back(&out, scope, written)?;
     Ok(Some(out))
+}
+
+/// Check that a reader resolving `click`, where `scope` is in effect, finds
+/// the written relationship id, action and tooltip: the id through a
+/// binding spelled as the relationship namespace, as the reader matches it.
+fn reads_back(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Result<()> {
+    use quick_xml::name::{Namespace, ResolveResult};
+    let end = expanded::start_tag_end(click)?;
+    let tag_scope = expanded::inside(&click[..end], scope)?;
+    let mut reader = quick_xml::Reader::from_reader(&click[..end]);
+    let (quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) = reader
+        .read_event()
+        .map_err(|_| invalid("a written click is malformed"))?
+    else {
+        return Err(invalid("a written click is malformed"));
+    };
+    let (mut id, mut action, mut tooltip) = (Vec::new(), None, None);
+    for attribute in start.checked_attributes() {
+        let attribute = attribute.map_err(|_| invalid("a written click is malformed"))?;
+        let key = attribute.key.as_ref();
+        if key == b"xmlns" || key.starts_with(b"xmlns:") {
+            continue;
+        }
+        let value = attribute
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
+            .map_err(|_| invalid("a written click is malformed"))?
+            .into_owned();
+        match tag_scope.resolve_attribute(attribute.key) {
+            (ResolveResult::Bound(Namespace(uri)), local)
+                if local.as_ref() == b"id"
+                    && (uri == REL.as_bytes() || uri == STRICT_REL.as_bytes()) =>
+            {
+                id.push(value);
+            },
+            (ResolveResult::Unbound, local) if local.as_ref() == b"action" => action = Some(value),
+            (ResolveResult::Unbound, local) if local.as_ref() == b"tooltip" => {
+                tooltip = Some(value);
+            },
+            _ => {},
+        }
+    }
+    if id != [written.id.clone()] || action != written.action || tooltip != written.tooltip {
+        return Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            OPERATION,
+            "the written hyperlink would not read back as its target and tooltip",
+        ));
+    }
+    Ok(())
 }
 
 fn expand(tag: &[u8], element: &Element, content: &[u8]) -> Result<Vec<u8>> {
