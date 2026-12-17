@@ -917,3 +917,41 @@ fn block_projection_preserves_mce_parser_results() {
         assert_eq!(debug(source.views()), debug(eager.views()));
     }
 }
+
+#[test]
+fn owned_cell_iteration_projects_clean_sheets_and_retains_repaired_grids() {
+    let mut input = numeric_sheet("Data", 300, 4);
+    input.xml = input.xml.replace(
+        r#"<c r="A1"><v>100</v></c>"#,
+        r#"<c r="A1" s="1" t="s"><v>0</v></c>"#,
+    );
+    for (xml, repairs) in [
+        (input.xml.clone(), 0),
+        (input.xml.replace("s=\"1\"", "s=\"25\""), 1),
+        (input.xml.replace("<v>0</v>", "<v>25</v>"), 1),
+    ] {
+        let bytes = workbook_bytes(&[sheet("Data", xml)], "");
+        let book = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+        let sheet = book.sheet("Data").unwrap().unwrap();
+        let projected: Vec<_> = sheet
+            .stored_cells()
+            .unwrap()
+            .map(|(at, cell)| (at, cell.into_owned()))
+            .collect();
+        assert_eq!(projected.len(), 1200);
+        assert_eq!(sheet.store_resident(), repairs != 0);
+        assert_eq!(book.tolerance_report().total(), repairs);
+        let grid = sheet.grid().unwrap();
+        assert!(
+            grid.cells(litchi_sheet::Rect::ALL)
+                .unwrap()
+                .eq(projected.iter().map(|(at, v)| (*at, v)))
+        );
+        assert!(
+            sheet
+                .stored_cells()
+                .unwrap()
+                .all(|(_, v)| matches!(v, std::borrow::Cow::Borrowed(_)))
+        );
+    }
+}

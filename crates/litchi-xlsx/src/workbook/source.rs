@@ -488,6 +488,33 @@ const _: () = {
     assert_send_sync::<SourceWorksheet>();
 };
 
+/// Row-major physical cells of a source worksheet. A retained grid supplies
+/// borrowed cells. A one-pass projection owns only the cells being traversed.
+pub struct StoredCells<'a> {
+    inner: CellRead<'a>,
+    next: usize,
+}
+
+enum CellRead<'a> {
+    Grid(&'a Store),
+    Projected(std::vec::IntoIter<SourceCell>),
+}
+
+impl<'a> Iterator for StoredCells<'a> {
+    type Item = (Address, Cow<'a, Cell>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            CellRead::Grid(store) => {
+                let (at, cell) = store.record(crate::RecordIndex::new(self.next))?;
+                self.next += 1;
+                Some((at, Cow::Borrowed(cell)))
+            },
+            CellRead::Projected(cells) => cells.next().map(|c| (c.address, Cow::Owned(c.cell))),
+        }
+    }
+}
+
 /// Owned semantic state at one coordinate in a source-backed worksheet.
 ///
 /// This mirrors [`crate::cell::View`] without borrowing a lazily retained
@@ -1792,6 +1819,21 @@ impl SourceWorksheet {
         Ok(extent)
     }
 
+    /// Traverse every stored cell in row-major order, including explicit
+    /// blanks and stored cells covered by a merge. The whole worksheet is
+    /// checked before iteration starts. Simple sheets in an owned workbook
+    /// can be traversed without retaining a grid for random access.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::grid`].
+    pub fn stored_cells(&self) -> Result<StoredCells<'_>> {
+        let project =
+            self.owner.execution.is_none() && self.owner.package.is_unmanaged_owned_source();
+        self.finish_result(self.read_cells(project))
+            .map(|inner| StoredCells { inner, next: 0 })
+    }
+
     /// The parsed grid of this worksheet, pinned by this handle.
     ///
     /// A grid this handle already pins is returned after the source and
@@ -1800,6 +1842,13 @@ impl SourceWorksheet {
     /// lock so racing readers share one build, and the result is offered to
     /// the cache. Only a complete, successfully parsed grid is published.
     fn store(&self) -> Result<&Store> {
+        match self.read_cells(false)? {
+            CellRead::Grid(store) => Ok(store),
+            CellRead::Projected(_) => Err(invalid("worksheet grid was not materialized")),
+        }
+    }
+
+    fn read_cells(&self, project: bool) -> Result<CellRead<'_>> {
         self.owner.execution_check()?;
         if self.data.kind != WorksheetKind::Worksheet {
             return Err(Error::NotWorksheet {
@@ -1812,18 +1861,45 @@ impl SourceWorksheet {
         // change has invalidated the snapshot.
         let part = self.owner.package.part(&self.data.part_uri)?;
         if let Some(grid) = self.grid.get() {
-            return self.resident_store(grid);
+            return self.resident_store(grid).map(CellRead::Grid);
         }
         if let Some(store) = self.cached_grid(true) {
-            return self.pin(store);
+            return self.pin(store).map(CellRead::Grid);
         }
         let _build = self.data.lock_build();
         if let Some(store) = self.cached_grid(false) {
-            return self.pin(store);
+            return self.pin(store).map(CellRead::Grid);
         }
 
         let data = part.data()?;
-        let mut parsed = raw::worksheet::parse(data.as_bytes(), || self.owner.shared_strings())?;
+        let mut grid = None;
+        if let Some(records) = raw::worksheet::scalar::read::Records::scan(data.as_bytes()) {
+            let strings = if records.needs_strings() {
+                self.owner.shared_strings()?.unwrap_or_default()
+            } else {
+                &[]
+            };
+            // Stale references require the normal repair and reporting path.
+            // Resolve the catalog at most once, never for an unstyled sheet.
+            if records.resolved(strings) {
+                if project
+                    && match records.max_style {
+                        Some(style) => style < self.owner.style_count()?,
+                        None => true,
+                    }
+                {
+                    if let Some(cells) = records.into_cells(strings) {
+                        return Ok(CellRead::Projected(cells.into_iter()));
+                    }
+                } else {
+                    grid = records.into_store(strings);
+                }
+            }
+        }
+        let mut parsed = match grid {
+            Some(grid) => grid,
+            None => raw::worksheet::parse(data.as_bytes(), || self.owner.shared_strings())?,
+        };
         drop(data);
         self.owner.repair_styles(&mut parsed)?;
         self.owner.execution_check()?;
@@ -1843,9 +1919,12 @@ impl SourceWorksheet {
             },
         };
         let _publish_result = self.grid.set(Grid::new(store));
-        self.grid.get().map(Grid::store).ok_or_else(|| {
-            invalid("source-backed worksheet cache initialization did not publish a value")
-        })
+        self.grid
+            .get()
+            .map(|grid| CellRead::Grid(grid.store()))
+            .ok_or_else(|| {
+                invalid("source-backed worksheet cache initialization did not publish a value")
+            })
     }
 
     /// Return a resident store after the fences every cached read runs.
