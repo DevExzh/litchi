@@ -1222,7 +1222,7 @@ pub(crate) fn needs_underscore_escape(tail: &str) -> bool {
         && rest.starts_with(|c| c == '_' || needs_spreadsheet_escape(c))
 }
 
-fn needs_spreadsheet_escape(c: char) -> bool {
+pub(crate) fn needs_spreadsheet_escape(c: char) -> bool {
     matches!(c, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
 }
 
@@ -1765,6 +1765,10 @@ mod tests {
             "_x00😀_\t&<_x004A\n",
         ] {
             let encoded = encode_spreadsheet_text(original);
+            assert_eq!(
+                crate::workbook::Patch::inline_string_xml_len(original),
+                litchi_core::xml::escape_xml(&encoded).len()
+            );
             assert!(!encoded.contains(['\u{b}', '\r', '\u{fffe}', '\u{ffff}']));
             assert_eq!(decode_spreadsheet_text(&encoded).unwrap(), original);
 
