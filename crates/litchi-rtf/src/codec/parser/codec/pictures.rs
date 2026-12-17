@@ -445,6 +445,28 @@ impl<'a> Parser<'a> {
         let trimmed = text.trim_ascii();
         if digits == trimmed.len() {
             Self::decode_picture_run(trimmed.as_bytes(), data, high_nibble)?;
+        } else if trimmed.len() - digits <= digits / 16 {
+            // With at least a block per separator on average, locate
+            // separators in blocks and decode the runs in bulk. Every
+            // ASCII separator is at most space. The scalar search below
+            // still leaves other control bytes for the hex validator.
+            let mut bytes = trimmed.as_bytes();
+            while !bytes.is_empty() {
+                let mut rest = bytes;
+                while let Some((block, tail)) = rest.split_first_chunk::<16>() {
+                    if block.iter().copied().min().is_some_and(|b| b <= b' ') {
+                        break;
+                    }
+                    rest = tail;
+                }
+                let end = rest
+                    .iter()
+                    .position(u8::is_ascii_whitespace)
+                    .unwrap_or(rest.len());
+                let (run, next) = bytes.split_at(bytes.len() - rest.len() + end);
+                Self::decode_picture_run(run, data, high_nibble)?;
+                bytes = next.trim_ascii_start();
+            }
         } else {
             // A producer can separate every byte or even every nibble.
             // Pair the digits directly instead of invoking the contiguous
@@ -1102,6 +1124,29 @@ mod tests {
                 Parser::decode_picture_hex(token, &mut Vec::new(), &mut None),
                 Err(crate::Error::MalformedDocument(_))
             ));
+        }
+    }
+
+    #[test]
+    fn sparse_picture_separators_keep_nibble_pairs_and_validate_each_block() {
+        for width in [16, 17, 31, 32, 63, 64, 65, 127, 128] {
+            let digits = "ab".repeat(width);
+            let (first, last) = digits.split_at(width);
+            for separator in [" ", "\n", "\t", "\r\n"] {
+                let mut data = Vec::new();
+                let mut high = None;
+                let text = format!("{first}{separator}{last}");
+                Parser::decode_picture_hex(&text, &mut data, &mut high).unwrap();
+                assert_eq!(data, vec![0xab; width]);
+                assert_eq!(high, None);
+            }
+            for bad in ["\0", "\u{b}", "X", "é"] {
+                let text = format!("{first}{bad} {last}");
+                assert!(matches!(
+                    Parser::decode_picture_hex(&text, &mut Vec::new(), &mut None),
+                    Err(crate::Error::MalformedDocument(_))
+                ));
+            }
         }
     }
 
