@@ -393,7 +393,8 @@ fn shape_text_lines_keep_template_comments_once_and_refuse_repeated_identities()
 
     // A run made for an empty paragraph from its end-of-paragraph
     // properties is a copy of the end mark, which keeps them: a comment
-    // stays on the end mark alone, and an identity refuses the copy.
+    // and extension content stay on the end mark alone, and an identity
+    // elsewhere refuses the copy.
     let package = deck(r#"<a:p><a:endParaRPr lang="de-DE"><!--OnceMarker--></a:endParaRPr></a:p>"#);
     let mut edit = package.edit()?;
     edit.set_shape_text(0_usize, 0_usize, "Fresh")?;
@@ -409,11 +410,19 @@ fn shape_text_lines_keep_template_comments_once_and_refuse_repeated_identities()
     ] {
         let package = deck(paragraph);
         let mut edit = package.edit()?;
-        let error = edit
-            .set_shape_text(0_usize, 0_usize, "Fresh")
-            .and_then(|_| edit.commit().map(drop))
-            .unwrap_err();
-        assert!(matches!(error, Error::Refused(_)), "{error}");
+        edit.set_shape_text(0_usize, 0_usize, "Fresh")?;
+        let after = slide(&edit.commit()?.into_package());
+        assert_eq!(after.matches("Once22").count(), 1, "{after}");
+        assert!(after.contains("<a:t>Fresh</a:t>"), "{after}");
     }
+    let package = deck(
+        r#"<a:p><a:endParaRPr lang="de-DE"><a:latin typeface="Keep" xml:id="Once22"/></a:endParaRPr></a:p>"#,
+    );
+    let mut edit = package.edit()?;
+    let error = edit
+        .set_shape_text(0_usize, 0_usize, "Fresh")
+        .and_then(|_| edit.commit().map(drop))
+        .unwrap_err();
+    assert!(matches!(error, Error::Refused(_)), "{error}");
     Ok(())
 }

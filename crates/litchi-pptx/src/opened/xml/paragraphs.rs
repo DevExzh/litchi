@@ -55,10 +55,12 @@ impl Output {
 
 /// One paragraph's template. Its first copy is written as read; later
 /// copies leave out comments and processing instructions, which occur once,
-/// and are refused when the copied markup holds an identity, or when a second
-/// copy of run properties holding an extension with content would be
-/// written. A run made
-/// from the end-of-paragraph properties is a later copy from the start.
+/// and are refused when the copied markup holds an identity, when a later
+/// paragraph would repeat paragraph or end-of-paragraph properties holding
+/// an extension with content, or when a second copy of run properties
+/// holding one would be written. A run made from the end-of-paragraph
+/// properties is a later copy from the start and leaves out their
+/// extension lists with content.
 struct Template {
     before_runs: Vec<u8>,
     run_open: Vec<u8>,
@@ -78,6 +80,9 @@ struct Later {
     run_open: Vec<u8>,
     after_runs: Vec<u8>,
     paragraph_identity: bool,
+    /// The paragraph or end-of-paragraph properties hold an extension with
+    /// content, which a later paragraph would repeat.
+    paragraph_extension: bool,
     run_identity: bool,
     /// The run properties hold an extension with content, which is written
     /// once: its meaning is unknown, so it may hold an identity, an asset
@@ -108,6 +113,16 @@ fn repeated_extension() -> Error {
         "set_text_properties",
         "text with several lines repeats run properties that hold an extension with content, \
          which may hold an identity, an asset reference or text that must occur only once",
+    )
+}
+
+fn repeated_paragraph_extension() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "set_text_properties",
+        "text with several lines repeats paragraph properties that hold an extension with \
+         content, which may hold an identity, an asset reference or text that must occur \
+         only once",
     )
 }
 
@@ -148,6 +163,10 @@ impl Template {
         let paragraph_identity = super::expanded::holds_identity(&paragraph_open)?
             || super::expanded::holds_identity(ppr)?
             || super::expanded::holds_identity(end)?;
+        // A later paragraph repeats the paragraph and end-of-paragraph
+        // properties without comments and processing instructions.
+        let paragraph_extension = super::expanded::holds_extension_content(&without_notes(ppr)?)?
+            || super::expanded::holds_extension_content(&without_notes(end)?)?;
         let mut before_runs = paragraph_open.clone();
         before_runs.extend_from_slice(ppr);
         let mut later_before = paragraph_open;
@@ -183,7 +202,12 @@ impl Template {
                 },
                 _ => None,
             };
-            empty = empty_run(p.qname(xml), namespace.as_deref(), end_mark)?;
+            // The end mark keeps its extension content; the run made from
+            // it leaves out each extension list that holds some.
+            let end_mark = end_mark
+                .map(super::expanded::without_extension_content)
+                .transpose()?;
+            empty = empty_run(p.qname(xml), namespace.as_deref(), end_mark.as_deref())?;
             (empty.as_slice(), root(&empty)?)
         };
         let run_kids = children(run_xml, &run)?;
@@ -217,6 +241,7 @@ impl Template {
                 run_open: later_run_open,
                 after_runs: later_after,
                 paragraph_identity,
+                paragraph_extension,
                 run_identity,
                 run_extension,
             },
@@ -231,6 +256,9 @@ impl Template {
         let first_paragraph = !std::mem::replace(&mut self.paragraph_written, true);
         if !first_paragraph && self.later.paragraph_identity {
             return Err(repeated_identity());
+        }
+        if !first_paragraph && self.later.paragraph_extension {
+            return Err(repeated_paragraph_extension());
         }
         output.append(if first_paragraph {
             &self.before_runs

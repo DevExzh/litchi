@@ -2584,17 +2584,51 @@ fn plain_shape_text_writes_an_extension_with_content_once() -> Result<()> {
     for xml in [&run, &line, &end] {
         for text in ["First\nLast", "First\u{b}Last"] {
             let result = shape_text(xml, text);
-            assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+            if std::ptr::eq(xml, &end) && text.contains('\u{b}') {
+                // Runs made from the end mark leave its extension list out,
+                // and one paragraph repeats no end mark.
+                let after = String::from_utf8(result?.0.unwrap()).unwrap();
+                assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
+            } else {
+                assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+            }
         }
-        // One line writes the extension once more at most: the run keeps
-        // it, or a run made from the end mark copies it.
+        // One line keeps the extension once: on the run, or on the end
+        // mark, whose copy for a new run leaves the extension list out.
         let (after, _) = shape_text(xml, "Single")?;
         let after = String::from_utf8(after.unwrap()).unwrap();
         assert!(after.contains(">Single<"), "{after}");
+        assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
     }
-    let (after, _) = shape_text(&run, "Single")?;
+    let (after, _) = shape_text(&end, "Single")?;
     let after = String::from_utf8(after.unwrap()).unwrap();
-    assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
+    assert!(
+        after.contains(r#"<a:r><a:rPr lang="hu-HU"></a:rPr><a:t>Single</a:t></a:r>"#),
+        "{after}"
+    );
+    // Paragraph and end-of-paragraph properties are repeated by every later
+    // paragraph, so their extension content refuses several lines too.
+    for xml in [
+        format!(
+            r#"<a:p><a:pPr algn="ctr">{ext}</a:pPr><a:r><a:rPr lang="hu-HU"/><a:t>X</a:t></a:r></a:p>"#
+        ),
+        format!(
+            r#"<a:p><a:r><a:rPr lang="hu-HU"/><a:t>X</a:t></a:r><a:endParaRPr lang="hu-HU">{ext}</a:endParaRPr></a:p>"#
+        ),
+    ] {
+        let xml = with_paragraphs(&xml)?;
+        let result = shape_text(&xml, "First\nLast");
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        let (after, _) = shape_text(&xml, "First\u{b}Last")?;
+        let after = String::from_utf8(after.unwrap()).unwrap();
+        assert_eq!(after.matches("<v:bookmark ").count(), 1, "{after}");
+    }
+    // An attribute other than `uri` on an extension entry is content.
+    let attributed = with_paragraphs(
+        r#"<a:p><a:r><a:rPr lang="hu-HU"><a:extLst><a:ext uri="urn:formatting" xmlns:v="urn:formatting" v:name="Start"/></a:extLst></a:rPr><a:t>X</a:t></a:r></a:p>"#,
+    )?;
+    let result = shape_text(&attributed, "First\nLast");
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
     // An extension entry without content repeats, and so does one holding
     // only whitespace, spelled or referenced, or a comment, which later
     // copies leave out.
@@ -2605,7 +2639,7 @@ fn plain_shape_text_writes_an_extension_with_content_once() -> Result<()> {
         2,
         "{after}"
     );
-    for payload in [" &#32;&#x9; ", "<!--Note-->"] {
+    for payload in [" &#32;&#x9; ", "<!--Note-->", "<![CDATA[  ]]>"] {
         let xml = with_paragraphs(&format!(
             r#"<a:p><a:r><a:rPr lang="hu-HU"><a:extLst><a:ext uri="urn:formatting">{payload}</a:ext></a:extLst></a:rPr><a:t>X</a:t></a:r></a:p>"#
         ))?;

@@ -652,33 +652,84 @@ pub(crate) fn holds_identity(fragment: &[u8]) -> Result<bool> {
 }
 
 /// Whether `fragment` holds an extension entry (an element named `ext`)
-/// with content other than whitespace, spelled or as character references:
-/// what an extension means is unknown, so it may hold an
-/// identity, an asset reference or text that must occur only once.
+/// with content: an attribute other than `uri` and namespace declarations,
+/// or anything but whitespace (spelled, as character references or in a
+/// character data section). What an extension means is unknown, so its
+/// content may be an identity, an asset reference or text that must occur
+/// only once.
 pub(crate) fn holds_extension_content(fragment: &[u8]) -> Result<bool> {
+    fn whitespace(bytes: &[u8]) -> bool {
+        bytes.iter().all(u8::is_ascii_whitespace)
+    }
+    fn attributed(tag: &BytesStart<'_>) -> Result<bool> {
+        for attribute in tag.checked_attributes() {
+            let key = attribute.map_err(|_| malformed())?.key;
+            let key = key.as_ref();
+            if key != b"uri" && key != b"xmlns" && !key.starts_with(b"xmlns:") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     let mut reader = Reader::from_reader(fragment);
-    // The depth inside the outermost open `ext`, if any.
-    let mut inside: Option<usize> = None;
+    let mut inside = false;
     loop {
         let event = reader.read_event().map_err(|_| malformed())?;
         match (&event, inside) {
             (Event::Eof, _) => return Ok(false),
-            (Event::Start(tag), None) if tag.local_name().as_ref() == b"ext" => inside = Some(0),
-            (Event::Start(_), Some(depth)) => {
-                if depth == 0 {
+            (Event::Start(tag) | Event::Empty(tag), false)
+                if tag.local_name().as_ref() == b"ext" =>
+            {
+                if attributed(tag)? {
                     return Ok(true);
                 }
-                inside = Some(depth + 1);
+                inside = matches!(event, Event::Start(_));
             },
-            (Event::End(_), Some(0)) => inside = None,
-            (Event::End(_), Some(depth)) => inside = Some(depth - 1),
-            (Event::Text(text), Some(_)) if text.iter().all(u8::is_ascii_whitespace) => {},
-            (Event::GeneralRef(reference), Some(_))
+            (Event::End(_), true) => inside = false,
+            (Event::Text(text), true) if whitespace(text) => {},
+            (Event::CData(data), true) if whitespace(data) => {},
+            (Event::GeneralRef(reference), true)
                 if matches!(
                     reference.resolve_char_ref(),
                     Ok(Some(' ' | '\t' | '\n' | '\r'))
                 ) => {},
-            (_, Some(_)) => return Ok(true),
+            (_, true) => return Ok(true),
+            _ => {},
+        }
+    }
+}
+
+/// `fragment` without each extension list (an element named `extLst`) that
+/// holds extension content, for a copy that must not repeat it.
+pub(crate) fn without_extension_content(fragment: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = Reader::from_reader(fragment);
+    let mut ranges = Vec::new();
+    // The start and depth of the open outermost `extLst`.
+    let mut open: Option<(usize, usize)> = None;
+    let mut depth = 0usize;
+    loop {
+        let start = usize::try_from(reader.buffer_position()).map_err(|_| malformed())?;
+        let event = reader.read_event().map_err(|_| malformed())?;
+        let end = usize::try_from(reader.buffer_position()).map_err(|_| malformed())?;
+        match event {
+            Event::Start(tag) => {
+                if open.is_none() && tag.local_name().as_ref() == b"extLst" {
+                    open = Some((start, depth));
+                }
+                depth += 1;
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(malformed)?;
+                if let Some((list, at)) = open
+                    && at == depth
+                {
+                    open = None;
+                    if holds_extension_content(&fragment[list..end])? {
+                        ranges.push(list..end);
+                    }
+                }
+            },
+            Event::Eof => return Ok(without(fragment, &ranges)),
             _ => {},
         }
     }
