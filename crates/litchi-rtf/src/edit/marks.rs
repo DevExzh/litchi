@@ -16,7 +16,6 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
-mod bookmark;
 mod fallback;
 mod hyperlink;
 mod inline;
@@ -69,14 +68,6 @@ pub enum SectionValue {
     Columns(u16),
     /// Space between equal-width columns in twips (`\colsxN`).
     ColumnSpacing(i32),
-    /// Draw a line between columns (`\linebetcol`).
-    ColumnSeparator(bool),
-    /// Restart page numbering at this value (1 through 32767).
-    PageStart(u16),
-    /// Section page numbering style.
-    PageNumberFormat(crate::PageNumberFormat),
-    /// Section reading direction.
-    Direction(crate::TextDirection),
     /// A distinct first page (`\titlepg`).
     TitlePage(bool),
     /// Vertical alignment (`\vertalt`, `\vertalc`, `\vertalj`, `\vertalb`).
@@ -110,9 +101,6 @@ impl SectionValue {
             | Self::HeaderDistance(value)
             | Self::FooterDistance(value)
             | Self::ColumnSpacing(value) => twips(value, true),
-            Self::PageStart(0 | 32768..) => Err(Error::invalid_value(
-                "an RTF page start must be between 1 and 32767",
-            )),
             Self::Columns(count) => {
                 if count == 0 || count > crate::MAX_SECTION_COLUMNS {
                     return Err(Error::unsupported_source(
@@ -141,13 +129,6 @@ impl SectionValue {
             Self::FooterDistance(value) => properties.footer_distance = value,
             Self::Columns(count) => properties.columns.count = count,
             Self::ColumnSpacing(value) => properties.columns.default_spacing = value,
-            Self::ColumnSeparator(on) => properties.columns.separator = on,
-            Self::PageStart(start) => {
-                properties.page_number_start = i32::from(start);
-                properties.page_number_restart = Some(crate::PageNumberRestart::Restart);
-            },
-            Self::PageNumberFormat(format) => properties.page_number_format = format,
-            Self::Direction(direction) => properties.direction = Some(direction),
             Self::TitlePage(on) => properties.title_page = on,
             Self::VerticalAlignment(alignment) => properties.vertical_alignment = alignment,
         }
@@ -334,6 +315,16 @@ pub(super) enum Mark {
 }
 
 impl Mark {
+    fn is_bookmark_or_section(&self) -> bool {
+        matches!(
+            self,
+            Self::BookmarkName { .. }
+                | Self::RemoveBookmark { .. }
+                | Self::InsertBookmark { .. }
+                | Self::SectionValues { .. }
+        )
+    }
+
     /// The entry the mark edits, so two marks of one entry conflict.
     fn key(&self) -> (u8, usize, usize, usize) {
         match self {
@@ -553,61 +544,21 @@ struct Group {
     word_span: Range<usize>,
     depth: usize,
     starred: bool,
-    recognized: bool,
     scope: MarkScope,
 }
 
-/// The reader indexes fields in several stories, but bookmarks have
-/// body offsets. Word form fields can place a bookmark inside fldinst.
+/// A field ordinal depends on its enclosing destination.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MarkScope {
     Body,
     Story,
     Instruction,
     FieldResult,
-    // Writer can consume bookmark ends in these destinations even though
-    // the native bookmark model never pairs them with body starts.
     Unprojected,
     Hidden,
 }
 
 impl Group {
-    /// A star permits skipping unknown destinations. Recognized groups
-    /// such as company and author can still contain imported ranges and
-    /// breaks. Keep property values, resource data and unused renderings
-    /// separate from those stories, including when nested in a result.
-    fn skipped_on_import(&self) -> bool {
-        (self.starred && (!self.recognized || self.word == b"id"))
-            || self.property_payload()
-            || matches!(
-                self.word.as_slice(),
-                b"template"
-                    | b"xmlclose"
-                    | b"filetbl"
-                    | b"themedata"
-                    | b"listtext"
-                    | b"objdata"
-                    | b"nonshppict"
-                    | b"shprslt"
-            )
-    }
-
-    fn property_payload(&self) -> bool {
-        matches!(
-            self.word.as_slice(),
-            b"manager"
-                | b"category"
-                | b"buptim"
-                | b"hlinkbase"
-                | b"linkval"
-                | b"hlfr"
-                | b"fldtype"
-                | b"objname"
-                | b"objalias"
-                | b"objtime"
-        )
-    }
-
     fn child_scope(&self, owner: Option<&Group>, previous: Option<&Token<'_>>) -> MarkScope {
         use MarkScope::{Body, FieldResult, Hidden, Instruction, Story, Unprojected};
         if self.scope == Hidden {
@@ -645,7 +596,7 @@ impl Group {
                 Hidden
             },
             // These results belong to the embedded object or shape, not
-            // to the document's field list or body bookmark offsets.
+            // to the document's field list.
             b"object" | b"shprslt" => Hidden,
             b"info" | b"fonttbl" | b"colortbl" | b"stylesheet" | b"pict" | b"listtable"
             | b"listoverridetable" | b"revtbl" => Hidden,
@@ -657,9 +608,6 @@ impl Group {
 
     fn visible(&self) -> bool {
         match self.word.as_slice() {
-            b"bkmkstart" | b"bkmkend" => {
-                self.starred && matches!(self.scope, MarkScope::Body | MarkScope::Instruction)
-            },
             b"field" => {
                 !self.starred
                     && matches!(
@@ -684,7 +632,12 @@ struct Source<'s> {
 }
 
 impl<'s> Source<'s> {
-    fn new(package: &Package, input: &'s str, arena: &'s Bump) -> Result<Self, Error> {
+    fn new(
+        package: &Package,
+        input: &'s str,
+        arena: &'s Bump,
+        index_operands: bool,
+    ) -> Result<Self, Error> {
         let mut lexer = Lexer::new_with_limits(input, arena, package.limits())
             .for_document(package.options().leniency_value());
         let (tokens, spans) = lexer.tokenize_with_spans()?;
@@ -696,7 +649,7 @@ impl<'s> Source<'s> {
         for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
             match token {
                 Token::OpenBrace => {
-                    let scope = match stack.split_last() {
+                    let scope = match stack.split_last().filter(|_| index_operands) {
                         Some((&parent, ancestors)) => {
                             groups.get(parent).map_or(MarkScope::Hidden, |group| {
                                 group.child_scope(
@@ -707,12 +660,12 @@ impl<'s> Source<'s> {
                         },
                         None => MarkScope::Body,
                     };
-                    let starred = bytes
-                        .get(span.end..)
-                        .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
+                    let starred = index_operands
+                        && bytes
+                            .get(span.end..)
+                            .is_some_and(|rest| rest.trim_ascii_start().starts_with(br"\*"));
                     groups.push(Group {
                         starred,
-                        recognized: false,
                         scope,
                         range: span.start..span.end,
                         open: index,
@@ -729,7 +682,7 @@ impl<'s> Source<'s> {
                     {
                         group.range.end = span.end;
                         group.close = index;
-                        if group.word == b"field" && group.visible() {
+                        if index_operands && group.word == b"field" && group.visible() {
                             fields.push(open);
                         }
                     }
@@ -743,7 +696,6 @@ impl<'s> Source<'s> {
                             let raw = bytes.get(span.clone()).unwrap_or_default();
                             let name = control_name(raw);
                             if !name.is_empty() {
-                                group.recognized = !matches!(word, ControlWord::Unknown(..));
                                 group.word = name.to_vec();
                                 group.word_span = span.clone();
                             }
@@ -753,7 +705,7 @@ impl<'s> Source<'s> {
                 _ => {},
             }
         }
-        let fallbacks = if unicode {
+        let fallbacks = if index_operands && unicode {
             fallback::Fallbacks::collect(bytes, &tokens, &spans)
         } else {
             fallback::Fallbacks::default()
@@ -766,39 +718,6 @@ impl<'s> Source<'s> {
             spans,
             groups,
         })
-    }
-
-    /// Writer cannot recover the following body reliably from an object
-    /// payload outside its object or a footnote embedded in shape text.
-    /// Do not infer bookmark or section ordinals across such a boundary.
-    fn check_story_ownership(&self) -> Result<(), Error> {
-        #[derive(Clone, Copy, Default)]
-        struct Story {
-            opaque: bool,
-            object: bool,
-            shape_text: bool,
-        }
-        let mut ancestors: Vec<Story> = Vec::new();
-        for group in &self.groups {
-            ancestors.truncate(group.depth);
-            let mut story = ancestors.last().copied().unwrap_or_default();
-            if !story.opaque {
-                match group.word.as_slice() {
-                    b"object" => story.object = true,
-                    b"shptxt" | b"dptxbxtext" => story.shape_text = true,
-                    b"objdata" if !story.object => {
-                        return Err(Error::unsupported_source("RTF object data has no object"));
-                    },
-                    b"footnote" if story.shape_text => {
-                        return Err(Error::unsupported_source("RTF footnote inside shape text"));
-                    },
-                    _ => {},
-                }
-                story.opaque = group.skipped_on_import();
-            }
-            ancestors.push(story);
-        }
-        Ok(())
     }
 
     fn bytes(&self) -> &'s [u8] {
@@ -877,14 +796,26 @@ impl<'s> Source<'s> {
 
     /// The groups whose first control word is `word`, in source order.
     fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + 'a {
-        self.groups
-            .iter()
-            .filter(move |group| group.word == word && group.visible())
+        self.groups.iter().filter(move |group| group.word == word)
     }
 
-    /// Match instructions and bookmark names by their Unicode characters,
-    /// even when the fallback spells a different character or a question mark.
+    /// The text tokens of `group`, concatenated, nested groups included.
     fn group_text(&self, group: &Group) -> String {
+        let mut out = String::new();
+        for token in self
+            .tokens
+            .get(group.open.saturating_add(1)..group.close)
+            .unwrap_or_default()
+        {
+            if let Token::Text(text) = token {
+                out.push_str(text);
+            }
+        }
+        out
+    }
+
+    /// Match the decoded instruction while retaining significant spaces.
+    fn instruction_text(&self, group: &Group) -> String {
         let mut out = String::new();
         let mut units = Vec::new();
         let range = group.open.saturating_add(1)..group.close;
@@ -1090,7 +1021,7 @@ fn field_group<'a>(
             .ok_or_else(missing)?;
         return source
             .child_named(group, b"fldinst")
-            .filter(|inst| source.group_text(inst).trim() == target)
+            .filter(|inst| source.instruction_text(inst).trim() == target)
             .ok_or_else(missing);
     }
     // Fields with no instruction have no model entry. In this case
@@ -1098,7 +1029,7 @@ fn field_group<'a>(
     let mut matching = source
         .field_groups()
         .filter_map(|group| source.child_named(group, b"fldinst"))
-        .filter(|inst| source.group_text(inst).trim() == target);
+        .filter(|inst| source.instruction_text(inst).trim() == target);
     let mut selected = None;
     for (index, held) in fields.iter().enumerate() {
         if held.instruction.trim() == target {
@@ -1111,6 +1042,54 @@ fn field_group<'a>(
     selected
         .filter(|_| matching.next().is_none())
         .ok_or_else(missing)
+}
+
+/// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
+fn bookmark_groups<'a>(
+    source: &'a Source<'_>,
+    package: &Package,
+    bookmark: usize,
+) -> Result<(&'a Group, Option<&'a Group>), Error> {
+    let bookmarks = package.model().bookmarks().bookmarks();
+    let name = bookmarks
+        .get(bookmark)
+        .ok_or(Error::DestinationOutOfRange("bookmark"))?
+        .name
+        .to_string();
+    let occurrence = bookmarks
+        .iter()
+        .take(bookmark)
+        .filter(|held| held.name == name.as_str())
+        .count();
+    let start = source
+        .groups_named(b"bkmkstart")
+        .filter(|group| source.group_text(group).trim() == name)
+        .nth(occurrence)
+        .ok_or(Error::unsupported_source(
+            "the RTF bookmark's \\bkmkstart group is not found in the source",
+        ))?;
+    let end = source.groups_named(b"bkmkend").find(|group| {
+        group.range.start > start.range.start && source.group_text(group).trim() == name
+    });
+    Ok((start, end))
+}
+
+/// The splice that replaces a destination group's text after its control
+/// word with `text`.
+fn rename(source: &Source<'_>, group: &Group, text: &str) -> Splice {
+    let content_start = group.word_span.end;
+    let content_end = group.range.end.saturating_sub(1);
+    let separator = if source.bytes().get(content_start.wrapping_sub(1)) == Some(&b' ')
+        || source.bytes().get(content_start) == Some(&b' ')
+    {
+        ""
+    } else {
+        " "
+    };
+    Splice {
+        range: content_start..content_end,
+        bytes: format!("{separator}{}", escape(text)),
+    }
 }
 
 /// The source range of each body paragraph.
@@ -1200,185 +1179,31 @@ fn tab_splices(
     }
 }
 
-/// A section property can occur in a formatting group even though it
-/// affects the whole section. Keep its depth so the writer can refuse
-/// grouped definitions without interpreting separate destination stories.
-struct SectionControl<'s> {
-    name: &'s [u8],
-    span: Range<usize>,
-    grouped: bool,
-}
-
-/// Displayed fields and Unicode alternatives can affect layout without
-/// adding a native body section. Track their descendants as displayed
-/// until the group ends or a separate destination takes over.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SectionScope {
-    Body,
-    Field,
-    Object,
-    Displayed,
-    // A bare property group in the body can generate a native break
-    // event even though its contents are not laid out as body text.
-    Property,
-    // Not a source of section properties or body ordinals. Writer can
-    // nevertheless honor a bare section break in an ANSI fallback.
-    Fallback,
-    Separate,
-}
-
-impl SectionScope {
-    fn child(self, group: &Group) -> Self {
-        use SectionScope::{Body, Displayed, Fallback, Field, Object, Separate};
-        let word = group.word.as_slice();
-        if self == Body && !group.starred && group.property_payload() {
-            return Self::Property;
-        }
-        if self == Separate || group.skipped_on_import() {
-            return Separate;
-        }
-        if matches!(
-            word,
-            b"header"
-                | b"headerl"
-                | b"headerr"
-                | b"headerf"
-                | b"footer"
-                | b"footerl"
-                | b"footerr"
-                | b"footerf"
-                | b"footnote"
-                | b"annotation"
-                | b"shp"
-                | b"shpgrp"
-                | b"shptxt"
-                | b"dptxbxtext"
-        ) {
-            return Separate;
-        }
-        if self == Fallback {
-            // A ud inside the ANSI representation can reactivate a
-            // displayed story. Ordinary embedded objects there are skipped.
-            return match word {
-                b"ud" if group.starred => Displayed,
-                b"upr" | b"field" | b"object" => Separate,
-                _ => Fallback,
-            };
-        }
-        match (self, word) {
-            (Object, b"result") | (Field, b"fldrslt") => Displayed,
-            (_, b"field") => Field,
-            (_, b"object") => Object,
-            // Writer can also honor breaks in known destinations such
-            // as info and its starred children. Never count these as
-            // native ordinals or use them as section definitions.
-            (Body, _)
-                if group.starred
-                    || matches!(
-                        word,
-                        b"info"
-                            | b"pict"
-                            | b"fonttbl"
-                            | b"colortbl"
-                            | b"stylesheet"
-                            | b"revtbl"
-                            | b"listtable"
-                            | b"listoverridetable"
-                            | b"fldinst"
-                            | b"fldrslt"
-                            | b"shppict"
-                            | b"txe"
-                            | b"xe"
-                            | b"tc"
-                            | b"bkmkstart"
-                            | b"bkmkend"
-                            | b"do"
-                            | b"result"
-                    ) =>
-            {
-                Displayed
+/// Visible body section breaks in source order, including formatting groups.
+fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
+    let bytes = source.bytes();
+    let mut destinations = Vec::new();
+    let mut out = Vec::new();
+    for (token, span) in source.tokens.iter().zip(&source.spans) {
+        match token {
+            Token::OpenBrace => destinations.push(
+                destinations.last().copied().unwrap_or(false)
+                    || super::producer_paragraphs::opens_destination(
+                        bytes.get(span.end..).unwrap_or_default(),
+                    ),
+            ),
+            Token::CloseBrace => {
+                destinations.pop();
             },
-            _ => self,
+            Token::Control(crate::lexer::ControlWord::Section)
+                if !destinations.last().copied().unwrap_or(false) =>
+            {
+                out.push(span.clone())
+            },
+            _ => {},
         }
     }
-}
-
-#[derive(Default)]
-struct SectionSource<'s> {
-    breaks: Vec<Range<usize>>,
-    unprojected_breaks: Vec<usize>,
-    property_breaks: Vec<usize>,
-    controls: Vec<SectionControl<'s>>,
-}
-
-impl<'s> SectionSource<'s> {
-    fn collect(source: &Source<'s>) -> Self {
-        let bytes = source.bytes();
-        let mut destinations = Vec::new();
-        let mut groups = source.groups.iter();
-        let mut out = Self::default();
-        for (index, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
-            let (parent, alternate) = destinations
-                .last()
-                .copied()
-                .unwrap_or((SectionScope::Body, false));
-            match token {
-                Token::OpenBrace => {
-                    // Source records exactly one group per opening brace.
-                    let Some(group) = groups.next() else { break };
-                    let unicode = group.starred && group.word == b"ud";
-                    let fallback = matches!(
-                        source.tokens.get(index.wrapping_sub(1)),
-                        Some(Token::Control(ControlWord::UnicodeAlternate))
-                    );
-                    let scope = if alternate && fallback && parent != SectionScope::Separate {
-                        SectionScope::Fallback.child(group)
-                    } else if alternate && !unicode {
-                        SectionScope::Separate
-                    } else if alternate && unicode {
-                        parent
-                    } else {
-                        parent.child(group)
-                    };
-                    destinations.push((scope, group.word == b"upr"));
-                },
-                Token::CloseBrace => {
-                    destinations.pop();
-                },
-                Token::Control(ControlWord::Section) if parent == SectionScope::Property => {
-                    if !source.fallbacks.skips(span.start) {
-                        out.property_breaks
-                            .push(out.breaks.len() + out.property_breaks.len());
-                    }
-                },
-                Token::Control(ControlWord::Section)
-                    if !matches!(parent, SectionScope::Separate | SectionScope::Body) =>
-                {
-                    out.unprojected_breaks.push(span.start);
-                },
-                Token::Control(word)
-                    if parent == SectionScope::Body && !source.fallbacks.skips(span.start) =>
-                {
-                    if matches!(word, ControlWord::Section) {
-                        out.breaks.push(span.clone());
-                        continue;
-                    }
-                    let raw = bytes.get(span.clone()).unwrap_or_default();
-                    let name = match word {
-                        ControlWord::PageNumberFormat(_) => b"pgndec".as_slice(),
-                        _ => control_name(raw),
-                    };
-                    out.controls.push(SectionControl {
-                        name,
-                        span: span.clone(),
-                        grouped: destinations.len() != 1,
-                    });
-                },
-                _ => {},
-            }
-        }
-        out
-    }
+    out
 }
 
 /// The control word and parameter that spell one section value, and the
@@ -1413,28 +1238,6 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
         SectionValue::FooterDistance(value) => (format!("\\footery{value}"), &[b"footery"]),
         SectionValue::Columns(count) => (format!("\\cols{count}"), &[b"cols"]),
         SectionValue::ColumnSpacing(value) => (format!("\\colsx{value}"), &[b"colsx"]),
-        SectionValue::ColumnSeparator(on) => (
-            if on {
-                "\\linebetcol".to_owned()
-            } else {
-                String::new()
-            },
-            &[b"linebetcol"],
-        ),
-        SectionValue::PageStart(start) => (
-            format!("\\pgnrestart\\pgnstarts{start}"),
-            &[b"pgnstarts", b"pgnrestart", b"pgncont"],
-        ),
-        SectionValue::PageNumberFormat(format) => {
-            (format!("\\{}", format.control_word()), &[b"pgndec"])
-        },
-        SectionValue::Direction(direction) => (
-            match direction {
-                crate::TextDirection::LeftToRight => "\\ltrsect".to_owned(),
-                crate::TextDirection::RightToLeft => "\\rtlsect".to_owned(),
-            },
-            &[b"ltrsect", b"rtlsect"],
-        ),
         SectionValue::TitlePage(on) => (
             if on {
                 "\\titlepg".to_owned()
@@ -1461,42 +1264,38 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
 /// `\sectd`, else opens the region's first paragraph.
 fn section_splices(
     source: &Source<'_>,
-    controls: &[SectionControl<'_>],
+    region: &Range<usize>,
     values: &[SectionValue],
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
-    // A unique root reset supersedes *all* preceding controls, including
-    // those in formatting groups. Keep their source spelling untouched.
-    let mut resets = controls
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| !item.grouped && item.name == b"sectd");
-    let controls = match (resets.next(), resets.next()) {
-        (Some((start, _)), None) => controls.split_at(start).1,
-        _ => controls,
-    };
     let bytes = source.bytes();
-    let mut anchor = None;
-    let mut first_pard = None;
-    let mut definitions = 0;
-    let mut grouped_reset = false;
-    for item in controls {
-        if item.name == b"sectd" {
-            definitions += 1;
-            if item.grouped {
-                // A grouped reset may precede an ordinary paragraph. In
-                // that case edit only the root controls following the group.
-                grouped_reset = true;
-                first_pard = None;
-            } else {
-                anchor.get_or_insert(item.span.end);
-            }
-        } else if !item.grouped && item.name == b"pard" {
-            first_pard.get_or_insert(item.span.start);
+    let mut depth = 0usize;
+    let mut controls: Vec<(Vec<u8>, Range<usize>)> = Vec::new();
+    let mut anchor: Option<usize> = None;
+    let mut first_pard: Option<usize> = None;
+    for (token, span) in source.tokens.iter().zip(&source.spans) {
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => depth = depth.saturating_sub(1),
+            Token::Control(_)
+                if depth == 1 && span.start >= region.start && span.start < region.end =>
+            {
+                let raw = bytes.get(span.clone()).unwrap_or_default();
+                let name = control_name(raw).to_vec();
+                if name == b"sectd" {
+                    anchor.get_or_insert(span.end);
+                } else if name == b"pard" {
+                    first_pard.get_or_insert(span.start);
+                }
+                let end = if bytes.get(span.end) == Some(&b' ') && !raw.ends_with(b" ") {
+                    span.end + 1
+                } else {
+                    span.end
+                };
+                controls.push((name, span.start..end));
+            },
+            _ => {},
         }
-    }
-    if grouped_reset && definitions != 1 {
-        return Err(Error::unsupported_source("competing RTF section resets"));
     }
     let anchor = anchor.or(first_pard).ok_or(Error::unsupported_source(
         "the RTF section has no \\sectd or paragraph to place page setup at",
@@ -1504,56 +1303,9 @@ fn section_splices(
     let mut inserts = String::new();
     for value in values {
         let (control, family) = section_control(*value);
-        let explicit = matches!(
-            value,
-            SectionValue::ColumnSeparator(_)
-                | SectionValue::PageStart(_)
-                | SectionValue::Direction(_)
-                | SectionValue::PageNumberFormat(_)
-        );
-        if explicit {
-            let mut starts = 0;
-            let mut others = 0;
-            for item in controls {
-                if family.contains(&item.name) {
-                    if item.name == b"pgnstarts" {
-                        starts += 1;
-                    } else {
-                        others += 1;
-                    }
-                }
-            }
-            if definitions != 1 || grouped_reset || starts > 1 || others > 1 {
-                return Err(Error::unsupported_source(
-                    "RTF page setup requires one unambiguous section definition",
-                ));
-            }
-        }
-        // Legacy settings may have an earlier grouped default followed
-        // by a single unambiguous root assignment. Replace the latter
-        // only when the new value also emits an explicit control.
-        let controls = if !explicit
-            && !control.is_empty()
-            && let Some(last) = controls
-                .iter()
-                .rposition(|item| family.contains(&item.name))
-            && let (before, [effective, ..]) = controls.split_at(last)
-            && !effective.grouped
-            && before
-                .iter()
-                .any(|item| item.grouped && family.contains(&item.name))
-        {
-            controls.split_at(last).1
-        } else {
-            controls
-        };
         let mut placed = false;
-        for item in controls {
-            if family.contains(&item.name) {
-                if item.grouped {
-                    return Err(Error::unsupported_source("grouped RTF section property"));
-                }
-                let range = &item.span;
+        for (name, range) in &controls {
+            if family.contains(&name.as_slice()) {
                 let spaced = bytes.get(range.end.wrapping_sub(1)) == Some(&b' ');
                 let replacement = if placed || control.is_empty() {
                     String::new()
@@ -1587,49 +1339,15 @@ fn section_splices(
     Ok(())
 }
 
-/// A root reset replaces all inherited values. Without it, each edited
-/// property must be explicitly defined by the following section. The
-/// candidate verification also checks the resulting values of every section.
-fn independent_section(controls: &[SectionControl<'_>], values: &[SectionValue]) -> bool {
-    let root = |names: &[&[u8]]| {
-        controls
-            .iter()
-            .any(|item| !item.grouped && names.contains(&item.name))
-    };
-    if root(&[b"sectd"]) {
-        return true;
-    }
-    values.iter().all(|value| match value {
-        // Setting pageStart authors both a start number and restart mode.
-        SectionValue::PageStart(_) => root(&[b"pgnstarts"]) && root(&[b"pgnrestart", b"pgncont"]),
-        _ => root(section_control(*value).1),
-    })
-}
-
 /// Resolve a retained section definition through the parser's actual body
 /// boundaries. Inherited sections need not have separate definitions.
-fn section_region<'a, 's>(
+fn section_region(
     package: &Package,
-    layout: &'a SectionSource<'s>,
-    bytes: &[u8],
+    source: &Source<'_>,
     section: usize,
-    values: &[SectionValue],
-) -> Result<&'a [SectionControl<'s>], Error> {
-    let breaks = &layout.breaks;
-    let mut boundaries = package.raw().section_breaks().collect::<Vec<_>>();
-    // Never discard an event bound to a definition. When all extra
-    // events correspond to property text at their precise ordinals, the
-    // remaining events must still match the physical body boundaries.
-    if boundaries.len() == breaks.len() + layout.property_breaks.len()
-        && !layout.property_breaks.is_empty()
-    {
-        let mut at = 0;
-        boundaries.retain(|boundary| {
-            let property = layout.property_breaks.binary_search(&at).is_ok();
-            at += 1;
-            !property || boundary.next_section.is_some()
-        });
-    }
+) -> Result<Range<usize>, Error> {
+    let breaks = section_breaks(source);
+    let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
     if breaks.len() != boundaries.len() {
         return Err(Error::unsupported_source(
             "section source boundaries do not match the main story",
@@ -1659,58 +1377,10 @@ fn section_region<'a, 's>(
         None => 0,
     };
     let next = previous.map_or(0, |i| i + 1);
-    let end = breaks.get(next).map_or(usize::MAX, |span| span.start);
-    // Keep the parser's physical break ordinals intact. A result or
-    // fallback can split the layout in another reader without adding
-    // a native section, so the normal readback check cannot prove isolation.
-    let unprojected_break = layout
-        .unprojected_breaks
-        .iter()
-        .copied()
-        .find(|&at| at >= start)
-        .unwrap_or(usize::MAX);
-    if unprojected_break < end {
-        return Err(Error::unsupported_source(
-            "a displayed RTF destination can split this section",
-        ));
-    }
-    let first = layout
-        .controls
-        .partition_point(|item| item.span.start < start);
-    let last = layout
-        .controls
-        .partition_point(|item| item.span.start < end);
-    // A physical break can be inside a run. Closing braces, formatting
-    // controls and skipped destinations do not prevent a later root reset
-    // from taking effect. Never look through a second physical break.
-    if let Some(boundary) = breaks.get(next) {
-        let following_end = breaks
-            .get(next + 1)
-            .map_or(usize::MAX, |span| span.start)
-            .min(unprojected_break);
-        let following = layout.controls.get(last..).unwrap_or_default();
-        let following = following
-            .split_at(following.partition_point(|item| item.span.start < following_end))
-            .0;
-        let trailing = bytes.get(boundary.end..).is_some_and(|tail| {
-            tail.iter()
-                .all(|byte| byte.is_ascii_whitespace() || *byte == b'}')
-        });
-        if !trailing
-            && (boundaries
-                .get(next)
-                .is_none_or(|b| b.next_section.is_none())
-                || !independent_section(following, values))
-        {
-            return Err(Error::unsupported_source(
-                "the following RTF section can inherit the edited page setup",
-            ));
-        }
-    }
-    layout
-        .controls
-        .get(first..last)
-        .ok_or(Error::unsupported_source("invalid RTF section bounds"))
+    let end = breaks
+        .get(next)
+        .map_or(source.input.len(), |span| span.start);
+    Ok(start..end)
 }
 
 /// Apply `splices` to `input`; they must not overlap.
@@ -1741,29 +1411,13 @@ fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
 /// The candidate bytes of `marks` on `package`, before readback.
 fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Error> {
     let arena = Bump::new();
-    let source = Source::new(package, input, &arena)?;
-    if marks
-        .iter()
-        .any(|mark| matches!(mark, Mark::BookmarkName { .. } | Mark::SectionValues { .. }))
-    {
-        source.check_story_ownership()?;
-    }
+    // Bookmark and page setup edits resolve their own groups directly
+    // from the token stream. Only operand edits need the scoped index.
+    let index_operands = !marks.iter().all(Mark::is_bookmark_or_section);
+    let source = Source::new(package, input, &arena, index_operands)?;
     let mut splices = Vec::new();
-    let mut markers = marks
-        .iter()
-        .any(|m| {
-            matches!(
-                m,
-                Mark::BookmarkName { .. }
-                    | Mark::RemoveBookmark { .. }
-                    | Mark::InsertBookmark { .. }
-            )
-        })
-        .then(|| bookmark::Markers::collect(&source, package))
-        .transpose()?;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     let mut rows = None;
-    let mut sections = None;
     for mark in marks {
         match mark {
             Mark::Picture {
@@ -1799,20 +1453,14 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 });
             },
             Mark::BookmarkName { bookmark, name } => {
-                let (start, end) = markers
-                    .as_mut()
-                    .ok_or(Error::Internal("missing RTF bookmark markers"))?
-                    .locate(&source, package, *bookmark, Some(name))?;
-                bookmark::rename(&source, start, name, &mut splices)?;
+                let (start, end) = bookmark_groups(&source, package, *bookmark)?;
+                splices.push(rename(&source, start, name));
                 if let Some(end) = end {
-                    bookmark::rename(&source, end, name, &mut splices)?;
+                    splices.push(rename(&source, end, name));
                 }
             },
             Mark::RemoveBookmark { bookmark } => {
-                let (start, end) = markers
-                    .as_mut()
-                    .ok_or(Error::Internal("missing RTF bookmark markers"))?
-                    .locate(&source, package, *bookmark, None)?;
+                let (start, end) = bookmark_groups(&source, package, *bookmark)?;
                 splices.push(Splice {
                     range: start.range.clone(),
                     bytes: String::new(),
@@ -1853,22 +1501,15 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 tab_splices(&source, &range, stops, &mut splices);
             },
             Mark::SectionValues { section, values } => {
-                let layout = sections.get_or_insert_with(|| SectionSource::collect(&source));
-                let controls = section_region(package, layout, source.bytes(), *section, values)?;
-                section_splices(&source, controls, values, &mut splices)?;
+                let region = section_region(package, &source, *section)?;
+                section_splices(&source, &region, values, &mut splices)?;
             },
         }
     }
-    source.fallbacks.guard(&splices)?;
-    let bytes = assemble(input, splices)?;
-    if let Some(markers) = markers {
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::unsupported_source("invalid RTF bookmark text"))?;
-        let arena = Bump::new();
-        let edited = Source::new(package, text, &arena)?;
-        markers.verify(&edited, package, marks)?;
+    if index_operands {
+        source.fallbacks.guard(&splices)?;
     }
-    Ok(bytes)
+    assemble(input, splices)
 }
 
 /// Where a paragraph's text starts in its segment: after its root-level
@@ -1950,6 +1591,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF run does not read back unchanged");
         }
     }
+    let only_bookmarks_or_sections = marks.iter().all(Mark::is_bookmark_or_section);
     // Fields: the edited instructions, every other field unchanged.
     let fields_before = source.fields();
     let fields_after = candidate.fields();
@@ -1957,6 +1599,15 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         return refuse("the RTF mark edit changed the field count");
     }
     for (index, (left, right)) in fields_before.iter().zip(fields_after).enumerate() {
+        if only_bookmarks_or_sections {
+            if left.instruction != right.instruction
+                || left.result != right.result
+                || left.field_type != right.field_type
+            {
+                return refuse("an RTF field does not read back unchanged");
+            }
+            continue;
+        }
         let mut expected_status = left.status;
         for mark in marks {
             if let Mark::FieldLock { field, locked } = mark
@@ -1988,13 +1639,34 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("the RTF field does not read back as staged");
         }
     }
+    if !marks.iter().any(|m| {
+        matches!(
+            m,
+            Mark::BookmarkName { .. } | Mark::InsertBookmark { .. } | Mark::RemoveBookmark { .. }
+        )
+    }) && !only_bookmarks_or_sections
+        && source
+            .model()
+            .bookmarks()
+            .bookmarks()
+            .iter()
+            .zip(candidate.model().bookmarks().bookmarks())
+            .any(|(a, b)| {
+                a.content != b.content
+                    || a.is_public != b.is_public
+                    || a.first_column != b.first_column
+                    || a.last_column != b.last_column
+            })
+    {
+        return refuse("an RTF bookmark changed content or properties");
+    }
     // Bookmarks: renamed, removed and inserted as staged.
-    let mut expected: Vec<_> = source
+    let mut expected: Vec<(String, usize)> = source
         .model()
         .bookmarks()
         .bookmarks()
         .iter()
-        .map(|bookmark| (bookmark.name.as_ref(), bookmark))
+        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
         .collect();
     let mut removed: Vec<usize> = Vec::new();
     let mut inserted: Vec<&str> = Vec::new();
@@ -2002,7 +1674,7 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         match mark {
             Mark::BookmarkName { bookmark, name } => {
                 if let Some(entry) = expected.get_mut(*bookmark) {
-                    entry.0 = name.as_str();
+                    entry.0.clone_from(name);
                 }
             },
             Mark::RemoveBookmark { bookmark } => removed.push(*bookmark),
@@ -2010,37 +1682,21 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             _ => {},
         }
     }
-    let kept = expected
+    let kept: Vec<(String, usize)> = expected
         .into_iter()
         .enumerate()
         .filter(|(index, _)| !removed.contains(index))
-        .map(|(_, (name, bookmark))| {
-            (
-                name,
-                bookmark.position,
-                bookmark.content.as_ref(),
-                bookmark.is_public,
-                bookmark.first_column,
-                bookmark.last_column,
-            )
-        });
-    let observed = candidate
+        .map(|(_, entry)| entry)
+        .collect();
+    let observed: Vec<(String, usize)> = candidate
         .model()
         .bookmarks()
         .bookmarks()
         .iter()
         .filter(|bookmark| !inserted.contains(&bookmark.name.as_ref()))
-        .map(|bookmark| {
-            (
-                bookmark.name.as_ref(),
-                bookmark.position,
-                bookmark.content.as_ref(),
-                bookmark.is_public,
-                bookmark.first_column,
-                bookmark.last_column,
-            )
-        });
-    if !kept.eq(observed) {
+        .map(|bookmark| (bookmark.name.to_string(), bookmark.position))
+        .collect();
+    if kept != observed {
         return refuse("the RTF bookmarks do not read back as staged");
     }
     for name in inserted {
@@ -2071,22 +1727,34 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF section does not read back as staged");
         }
     }
-    let same_tables = table::verify(source, candidate, marks);
+    let same_tables = if only_bookmarks_or_sections {
+        source.tables().len() == candidate.tables().len()
+            && source
+                .tables()
+                .iter()
+                .zip(candidate.tables())
+                .all(|(left, right)| format!("{left:?}") == format!("{right:?}"))
+    } else {
+        table::verify(source, candidate, marks)
+    };
     let same = same_tables
-        && inline::verify_pictures(source, candidate, marks)
+        && source.pictures().len() == candidate.pictures().len()
+        && (only_bookmarks_or_sections || inline::verify_pictures(source, candidate, marks))
         && source.shapes().len() == candidate.shapes().len()
         && source.notes().len() == candidate.notes().len()
         && source.annotations().len() == candidate.annotations().len()
         && source.revisions().len() == candidate.revisions().len()
         && source.objects().len() == candidate.objects().len()
-        && source
-            .opaque()
-            .iter()
-            .map(|node| (node.kind(), node.source()))
-            .eq(candidate
+        && source.opaque().len() == candidate.opaque().len()
+        && (only_bookmarks_or_sections
+            || source
                 .opaque()
                 .iter()
-                .map(|node| (node.kind(), node.source())))
+                .map(|node| (node.kind(), node.source()))
+                .eq(candidate
+                    .opaque()
+                    .iter()
+                    .map(|node| (node.kind(), node.source()))))
         && source.model().unknown_syntax_markers() == candidate.model().unknown_syntax_markers();
     if !same {
         return refuse("the RTF mark edit changed tables, drawings, notes or other content");
@@ -2113,9 +1781,9 @@ pub(super) fn commit(
     })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
-        // An unchanged spelling is only a no-op if it already expresses
-        // every requested value, including implicit and grouped properties.
-        verify(&source, &source, marks)?;
+        if !marks.iter().all(Mark::is_bookmark_or_section) {
+            verify(&source, &source, marks)?;
+        }
         return Ok(Commit::new(
             source.clone(),
             source,

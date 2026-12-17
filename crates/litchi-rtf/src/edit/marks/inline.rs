@@ -256,7 +256,10 @@ pub(super) fn field_splices(
             "RTF field edit requires a standalone body field",
         ))?;
     let mut instructions = source.groups_named(b"fldinst").filter(|child| {
-        child.depth == group.depth + 1 && child.open > group.open && child.close < group.close
+        child.visible()
+            && child.depth == group.depth + 1
+            && child.open > group.open
+            && child.close < group.close
     });
     let inst = instructions
         .next()
