@@ -174,6 +174,13 @@ impl Table {
         Self(table, Default::default())
     }
 
+    pub(crate) fn reuse_cells(mut self, previous: Option<&mut Self>) -> Self {
+        if let Some(table) = previous {
+            self.0.share_numeric_cells(&mut table.0);
+        }
+        self
+    }
+
     pub(crate) fn with_decimals(mut self, decimals: DecimalCells) -> Self {
         self.1 = decimals;
         self

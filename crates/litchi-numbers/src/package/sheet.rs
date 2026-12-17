@@ -28,6 +28,12 @@ impl DecodedSheet {
         }
     }
 
+    pub(super) fn reserve_tables(&mut self, capacity: usize) -> super::Result<()> {
+        self.tables
+            .try_reserve_exact(capacity)
+            .map_err(|_| super::allocation_error("Numbers rooted sheet tables", capacity))
+    }
+
     /// Adds an archive-decoded table without relying on infallible growth.
     pub(super) fn try_add_table(&mut self, table: Table) -> super::Result<()> {
         self.tables.try_reserve(1).map_err(|_error| {
@@ -38,7 +44,8 @@ impl DecodedSheet {
         })?;
         // Release the per-table builders and temporary comment maps before
         // moving to the next owner of the shared sidecars.
-        self.tables.push(table.into_semantic()?);
+        let table = table.into_semantic()?.reuse_cells(self.tables.last_mut());
+        self.tables.push(table);
         Ok(())
     }
 

@@ -2206,7 +2206,9 @@ impl ListUses {
         if count < 2 {
             return Self::default();
         }
-        let size = count.min(2048).next_power_of_two() * 8;
+        // Four two-bit counters per byte. Zero and saturated counters
+        // both keep the physical value. Only exactly one edge can elide it.
+        let size = count.min(2048).next_power_of_two() * 2;
         let mut uses = Vec::new();
         if uses.try_reserve_exact(size).is_err() {
             return Self::default();
@@ -2234,8 +2236,9 @@ impl ListUses {
                 for bytes in message.data.windows(3) {
                     if bytes[0] == 8 && bytes[1] >= 128 {
                         let id = usize::from(bytes[1] & 127) | (usize::from(bytes[2] & 127) << 7);
-                        let slot = id & (size - 1);
-                        uses[slot] = uses[slot].saturating_add(1);
+                        let slot = (id >> 2) & (size - 1);
+                        let bit = 1u8 << (2 * (id & 3));
+                        uses[slot] |= bit | ((uses[slot] & bit) << 1);
                     }
                 }
             }
@@ -2244,7 +2247,12 @@ impl ListUses {
     }
 
     fn shared(&self, id: u64) -> bool {
-        id < 128 || self.0.is_empty() || self.0[id as usize & (self.0.len() - 1)] != 1
+        if id < 128 || self.0.is_empty() {
+            return true;
+        }
+        let slot = (id as usize >> 2) & (self.0.len() - 1);
+        let shift = 2 * (id & 3);
+        (self.0[slot] >> shift) & 3 != 1
     }
 }
 
@@ -2422,7 +2430,8 @@ impl<'a> TableDataExtractor<'a> {
             tables
                 .try_reserve(1)
                 .map_err(|_| allocation_error("Numbers semantic table results", next_count))?;
-            tables.push(table.into_semantic_table()?);
+            let table = table.into_semantic_table()?.reuse_cells(tables.last_mut());
+            tables.push(table);
             Ok(())
         })?;
         Ok(tables)

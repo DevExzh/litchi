@@ -1272,10 +1272,21 @@ impl Package {
                         projected_drawables.len(),
                     )
                 })?;
+            // A drawable can select at most one table. Bound the initial
+            // reservation by the physical model census and the remaining
+            // semantic table allowance, even on a drawing-heavy sheet.
+            let capacity = projected_drawables
+                .len()
+                .min(index.iter_entries_by_type(TABLE_MODEL_MESSAGE_TYPE).len())
+                .min(limits.max_tables().saturating_sub(seen_models.len()));
+            seen_models
+                .try_reserve(capacity)
+                .map_err(|_| allocation_error("Numbers rooted table identities", capacity))?;
             let mut sheet = DecodedSheet::new(
                 try_owned_text(projected_name, "Numbers rooted sheet name")?,
                 position,
             );
+            sheet.reserve_tables(capacity)?;
             for (drawable_position, drawable_identifier) in
                 projected_drawables.into_iter().enumerate()
             {
