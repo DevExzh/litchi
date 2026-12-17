@@ -241,3 +241,47 @@ fn a_paragraph_moves_across_a_section_break_and_back() {
         matches!(edit.commit(), Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent)
     );
 }
+
+#[test]
+fn field_instruction_ordinals_include_fields_in_result_groups() {
+    let input = r"{\rtf1\ansi\sectd\cols2\pard Begin {\fldrslt {\field{\*\fldinst PAGE}{\fldrslt One}}} mid {\field{\*\fldinst PAGE}{\fldrslt Two}} End\par}";
+    let source = Package::parse(input).unwrap();
+    for mixed in [false, true] {
+        let mut edit = source.edit();
+        let mut expected = input.replace(r"PAGE}{\fldrslt Two", r"{ DATE }}{\fldrslt Two");
+        if mixed {
+            edit.set_section_values(0, &[SectionValue::Columns(3)])
+                .unwrap();
+            expected = expected.replace(r"\cols2", r"\cols3");
+        }
+        edit.set_field_instruction(1, "DATE").unwrap();
+        let after = edit.commit().unwrap().into_package();
+        assert_eq!(bytes(&after), expected);
+        assert_eq!(after.fields()[0].instruction, "PAGE");
+        assert_eq!(after.fields()[1].instruction.trim(), "DATE");
+    }
+}
+
+#[test]
+fn adding_tab_stops_preserves_the_standalone_bookmark_splice() {
+    let input = r"{\rtf1\ansi\ansicpg1252\pard Start {\*\bkmkstart Mark}A{\*\vendor{\*\bkmkend Mark}}B{\*\bkmkend Mark} end\par}";
+    let source = Package::parse(input).unwrap();
+    let mut single = source.edit();
+    single.rename_bookmark(0, "Fresh").unwrap();
+    let expected =
+        bytes(single.commit().unwrap().package()).replace(r"\pard ", r"\pard \tqr\tx720 ");
+    let mut mixed = source.edit();
+    mixed
+        .rename_bookmark(0, "Fresh")
+        .unwrap()
+        .set_paragraph_tab_stops(
+            0,
+            &[TabStop {
+                position: 720,
+                alignment: TabAlignment::Right,
+                leader: TabLeader::None,
+            }],
+        )
+        .unwrap();
+    assert_eq!(bytes(mixed.commit().unwrap().package()), expected);
+}
