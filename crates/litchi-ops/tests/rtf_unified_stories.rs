@@ -748,7 +748,7 @@ fn picture_extent_preserves_neutral_scale_and_binary_bytes() {
 }
 
 #[test]
-fn hyperlink_operands_and_lock_preserve_the_cached_result() {
+fn hyperlink_operands_preserve_the_cached_result() {
     let path = "/body/p[2]/hyperlink[1]";
     let file = file();
     let after = file
@@ -762,10 +762,7 @@ fn hyperlink_operands_and_lock_preserve_the_cached_result() {
                     litchi_ops::Key::wire("tgtFrame") => "_blank"
                 },
             )?;
-            edit.set(
-                "/field[1]",
-                props! {litchi_ops::Key::wire("fldLock") => true},
-            )
+            Ok(())
         })
         .unwrap();
     let reopened = open_bytes(after.file().to_bytes().unwrap()).unwrap();
@@ -782,8 +779,8 @@ fn hyperlink_operands_and_lock_preserve_the_cached_result() {
         assert_eq!(err.code(), Code::UnsupportedCapability);
     }
     assert_eq!(
-        property(&reopened, "/field[1]", "fldLock").as_deref(),
-        Some("true")
+        property(&reopened, "/field[1]", "fldLock"),
+        property(&file, "/field[1]", "fldLock")
     );
     let cleared = reopened
         .set(path, props! {litchi_ops::Key::wire("url") => ""})

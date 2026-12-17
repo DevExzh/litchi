@@ -208,7 +208,9 @@ pub struct HyperlinkPatch<'a> {
 }
 
 impl super::super::Edit {
-    /// Lock or unlock a field by zero-based index, retaining its cached result.
+    /// Lock or unlock a plain body DATE or TIME field by zero-based index.
+    /// The cached result must use M/d/yy or 24-hour HH:mm:ss respectively.
+    /// Other instructions and non-US language overrides are unsupported.
     ///
     /// # Errors
     /// Returns an error for a missing field, conflicting edits or finite limits.
@@ -259,6 +261,107 @@ impl super::super::Edit {
     }
 }
 
+fn two_digits(part: &str) -> Option<u8> {
+    if part.len() != 2 || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
+fn date_cache(text: &str) -> bool {
+    fn component(part: &str) -> Option<u8> {
+        if part.starts_with('0') || part.len() > 2 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
+    }
+    let Some((month, rest)) = text.split_once('/') else {
+        return false;
+    };
+    let Some((day, year)) = rest.split_once('/') else {
+        return false;
+    };
+    let (Some(month), Some(day), Some(year)) = (component(month), component(day), two_digits(year))
+    else {
+        return false;
+    };
+    let days = match month {
+        2 if year.is_multiple_of(4) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    day <= days
+}
+
+fn time_cache(text: &str) -> bool {
+    let mut parts = text.split(':');
+    parts.next().and_then(two_digits).is_some_and(|h| h < 24)
+        && parts.next().and_then(two_digits).is_some_and(|m| m < 60)
+        && parts.next().and_then(two_digits).is_some_and(|s| s < 60)
+        && parts.next().is_none()
+}
+
+/// Writer can recompute a locked page number or reinterpret a formatted
+/// date. Require both a recognized clock field and its literal cache.
+fn check_lock_source(
+    source: &Source<'_>,
+    group: &Group,
+    field: &crate::field::Field<'_>,
+) -> Result<(), Error> {
+    let refuse = || {
+        Error::unsupported_source(
+            "RTF field locks require a plain body DATE (M/d/yy) or TIME (HH:mm:ss) with a matching US English cache",
+        )
+    };
+    if field.owner != crate::field::FieldOwner::Body
+        || field.field_type != crate::field::FieldType::Date
+        || !match field.instruction.as_ref() {
+            "DATE" => date_cache(&field.result),
+            "TIME" => time_cache(&field.result),
+            _ => false,
+        }
+    {
+        return Err(refuse());
+    }
+    // A style or a run language can change the displayed order and
+    // separators even when the cached RTF text and lock flag read back.
+    if source
+        .tokens
+        .iter()
+        .take(group.open)
+        .any(|token| match token {
+            Token::Control(ControlWord::Language(n) | ControlWord::DefaultLanguage(n)) => {
+                *n != 1033
+            },
+            Token::Control(
+                ControlWord::LanguageEastAsian(_)
+                | ControlWord::DefaultLanguageEastAsian(_)
+                | ControlWord::DefaultLanguageComplexScript(_)
+                | ControlWord::LanguageNoProof(_)
+                | ControlWord::LanguageEastAsianNoProof(_)
+                | ControlWord::AssociatedLanguage(_)
+                | ControlWord::ThemeLanguage(_)
+                | ControlWord::ThemeLanguageEastAsian(_)
+                | ControlWord::ThemeLanguageComplexScript(_),
+            ) => true,
+            _ => false,
+        })
+    {
+        return Err(refuse());
+    }
+    let status = if field.status.locked { r"\fldlock" } else { "" };
+    let expected = format!(
+        r"{{\field{status}{{\*\fldinst {}}}{{\fldrslt {}}}}}",
+        field.instruction, field.result
+    );
+    if source.input.get(group.range.clone()) != Some(expected.as_str()) {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
 pub(super) fn field_splices(
     source: &Source<'_>,
     package: &Package,
@@ -294,6 +397,12 @@ pub(super) fn field_splices(
         ))?;
     match change {
         Mark::FieldLock { locked, .. } => {
+            let target = package
+                .fields()
+                .get(field)
+                .ok_or(Error::DestinationOutOfRange("field"))?;
+            check_lock_source(source, group, target)?;
+
             source.control_splice(
                 group.open + 2..group.close,
                 group.word_span.end,

@@ -1232,6 +1232,9 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
             },
             Mark::FieldInstruction { field, instruction } => {
                 if extended {
+                    if marks.iter().any(|other| matches!(other, Mark::FieldLock { field: index, .. } if index == field)) {
+                        return Err(Error::unsupported_source("set an RTF field lock separately from its instruction"));
+                    }
                     inline::field_splices(&source, package, *field, mark, &mut splices)?;
                     continue;
                 }

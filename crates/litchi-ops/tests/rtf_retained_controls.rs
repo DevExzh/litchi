@@ -6,7 +6,7 @@ use litchi_ops::{BatchItem, BatchMode, File, Key, Props, open_bytes};
 const ROW: &str = "/body/tbl[1]/tr[1]";
 const CELL: &str = "/body/tbl[1]/tr[1]/tc[2]";
 const PICTURE: &str = "/body/p[1]/picture[1]";
-const FIELD: &str = "/field[1]";
+const FIELD: &str = "/field[2]";
 const LINK: &str = "/body/p[1]/hyperlink[1]";
 
 const EDITS: &[(&str, &str, &str)] = &[
@@ -23,7 +23,7 @@ const EDITS: &[(&str, &str, &str)] = &[
 
 fn source(codepage: u16, extra: &str) -> String {
     format!(
-        r#"{{\rtf1\ansi\ansicpg{codepage}\sectd\cols2\pard Start{extra}{{\field{{\*\fldinst HYPERLINK "old"}}{{\fldrslt{{\b label}}}}}}{{\pict\pngblip\picw20\pich10\picwgoal1440\pichgoal720 89504e470d0a1a0a0000000d49484452}}end\par
+        r#"{{\rtf1\ansi\ansicpg{codepage}\sectd\cols2\pard Start{extra}{{\field{{\*\fldinst HYPERLINK "old"}}{{\fldrslt{{\b label}}}}}}{{\field{{\*\fldinst DATE}}{{\fldrslt 7/7/07}}}}{{\pict\pngblip\picw20\pich10\picwgoal1440\pichgoal720 89504e470d0a1a0a0000000d49484452}}end\par
 \trowd\cellx1440\clvertalt\cellx2880\pard\intbl One\cell Two\cell\row
 \pard Tail\par}}"#
     )
@@ -176,8 +176,8 @@ fn a_late_refusal_discards_earlier_edits() {
 fn producer_wrappers_and_document_defaults_stay_outside_the_splices() {
     let before = source(1252, "")
         .replace(r"\sectd", r"\ltrsect\pgndec\sectd\ltrsect\pgndec")
-        .replace(r"{\field", r"{{\field")
-        .replace(r"{\pict", r"}{\pict")
+        .replacen(r"{\field", r"{{\field", 1)
+        .replace(r"{\field{\*\fldinst DATE", r"}{\field{\*\fldinst DATE")
         .replace(r"\row", r"{\fs20 \row }");
     let file = open_bytes(before.as_bytes().to_vec()).unwrap();
     for &(path, key, value) in EDITS {
@@ -422,7 +422,7 @@ fn new_setters_do_not_cross_ambiguous_field_ordinals() {
         (r#"HYPERLINK "old" \\l "A" \\l "B""#, LINK, "tooltip", "new"),
         (
             r"FORMTEXT {\*\formfield{\fftype0{\*\ffname Other}}}",
-            FIELD,
+            "/field[1]",
             "fldLock",
             "true",
         ),
@@ -469,6 +469,80 @@ fn merged_and_nested_table_definitions_cannot_be_edited_as_flat_cells() {
                 .set(path, Props::new().with(Key::wire(key), value))
                 .unwrap_err();
             assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn lock_and_unlock_only_plain_date_and_time_caches() {
+    for (code, cache) in [
+        ("DATE", "7/7/07"),
+        ("DATE", "12/25/15"),
+        ("DATE", "2/29/24"),
+        ("TIME", "00:00:00"),
+        ("TIME", "01:01:01"),
+        ("TIME", "23:59:59"),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard A{{\field{{\*\fldinst {code}}}{{\fldrslt {cache}}}}}B\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let set = |value| Props::new().with(Key::wire("fldLock"), value);
+        let path = "/field[1]";
+        let locked = file.set(path, set(true)).unwrap();
+        assert_eq!(
+            locked.to_bytes().unwrap(),
+            input.replace(r"\field", r"\field\fldlock").as_bytes()
+        );
+        let reopened = open_bytes(locked.to_bytes().unwrap()).unwrap();
+        check(&reopened, path, "fldLock", "true");
+        assert_eq!(reopened.text().unwrap(), file.text().unwrap());
+        assert_eq!(
+            reopened.set(path, set(false)).unwrap().to_bytes().unwrap(),
+            input.as_bytes()
+        );
+        let err = file
+            .set(path, set(true).with(Key::wire("instruction"), "PAGE"))
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+    }
+}
+
+#[test]
+fn lock_refuses_recalculated_fields_and_ambiguous_caches() {
+    for (prefix, code, cache) in [
+        ("", "PAGE", "7"),
+        ("", "NUMPAGES", "7"),
+        ("", "SECTIONPAGES", "7"),
+        ("", "UNKNOWN", "7"),
+        ("", "CREATEDATE", "7/7/07"),
+        ("", "SAVEDATE", "7/7/07"),
+        ("", "PRINTDATE", "7/7/07"),
+        ("", "DATE", "7"),
+        ("", "DATE", "2/29/23"),
+        ("", "DATE", "7/7/2007"),
+        ("", "DATE", "07/07/07"),
+        ("", "DATE", r"{\b 7/7/07}"),
+        ("", "TIME", "7:07:07"),
+        ("", "TIME", "25:00:00"),
+        ("", "TIME", "18:60:00"),
+        (r"\lang1031", "DATE", "7/7/07"),
+        (r"\deflang2057", "DATE", "1/2/07"),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi{prefix}\pard A{{\field{{\*\fldinst {code}}}{{\fldrslt {cache}}}}}B\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for value in [true, false] {
+            let err = file
+                .set("/field[1]", Props::new().with(Key::wire("fldLock"), value))
+                .unwrap_err();
+            assert_eq!(
+                err.code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{input}"
+            );
             assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
         }
     }

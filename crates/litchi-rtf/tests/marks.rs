@@ -260,13 +260,12 @@ fn flat_row_and_cell_splices_preserve_exact_height_mode_and_siblings() {
 }
 
 #[test]
-fn field_lock_and_link_choose_one_of_two_identical_instructions() {
+fn link_edits_choose_one_of_two_identical_instructions() {
     use litchi_rtf::edit::HyperlinkPatch;
     let field = r#"{\field{\*\fldinst HYPERLINK "old"}{\fldrslt{\b label}}}"#;
     let before = format!(r"{{\rtf1\ansi\pard one{field} two{field}\par}}");
     let package = Package::from_bytes(before.as_bytes()).unwrap();
     let mut edit = package.edit();
-    edit.set_field_lock(1, true).unwrap();
     edit.set_hyperlink(
         1,
         HyperlinkPatch {
@@ -280,7 +279,7 @@ fn field_lock_and_link_choose_one_of_two_identical_instructions() {
     assert_eq!(
         bytes,
         format!(
-            r#"{{\rtf1\ansi\pard one{field} two{{\field\fldlock{{\*\fldinst HYPERLINK "new"}}{{\fldrslt{{\b label}}}}}}\par}}"#
+            r#"{{\rtf1\ansi\pard one{field} two{{\field{{\*\fldinst HYPERLINK "new"}}{{\fldrslt{{\b label}}}}}}\par}}"#
         )
     );
 }
@@ -316,7 +315,7 @@ fn opaque_instruction_content_cannot_be_rewritten() {
 fn layout_and_field_changes_share_a_durable_mark_patch() {
     use litchi_rtf::edit::HyperlinkPatch;
     use litchi_rtf::table::TableCellVerticalAlignment;
-    let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "old"}{\fldrslt label}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
+    let input = br#"{\rtf1\ansi\sectd\cols2\pard Start{\field{\*\fldinst HYPERLINK "old"}{\fldrslt label}}{\field{\*\fldinst DATE}{\fldrslt 7/7/07}}{\pict\pngblip\picw1\pich1 89504e470d0a1a0a0000000d49484452}end\par
 \trowd\cellx1440\cellx2880\pard\intbl One\cell Two\cell\row
 \pard Tail\par}"#;
     let file = Package::from_bytes(input).unwrap();
@@ -327,7 +326,7 @@ fn layout_and_field_changes_share_a_durable_mark_patch() {
     edit.set_cell_alignment(0, 0, 1, TableCellVerticalAlignment::Bottom)
         .unwrap();
     edit.set_picture_extent(0, Some(2880), Some(1440)).unwrap();
-    edit.set_field_lock(0, true).unwrap();
+    edit.set_field_lock(1, true).unwrap();
     edit.set_hyperlink(
         0,
         HyperlinkPatch {
