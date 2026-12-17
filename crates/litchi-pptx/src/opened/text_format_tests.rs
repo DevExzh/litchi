@@ -3104,8 +3104,7 @@ fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() -> Result<()
             "{after}"
         );
     }
-    // A run bound through its own declaration is the paragraph's first text
-    // run; a field or line break bound that way shifts no text run.
+    // A run bound through its own declaration is the paragraph's first run.
     let own = with_paragraphs(&format!(
         r#"<a:p><g:r xmlns:g="{ENCODED}"><g:rPr lang="fr-FR" sz="2200"/><g:t>Deep</g:t></g:r><a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r></a:p>"#
     ))?;
@@ -3141,32 +3140,51 @@ fn paragraph_and_run_edits_reach_markup_bound_through_a_reference() -> Result<()
         let after = stage(&own, &[TextAssignment::new(target, properties)])?;
         assert!(after.contains(&expected), "{after}");
     }
-    for other in [
-        format!(
-            r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>F</g:t></g:fld>"#
-        ),
-        format!(r#"<g:br xmlns:g="{ENCODED}"/>"#),
+    // A field or line break bound that way holds its physical position too,
+    // as main's writer counts it: a path position selects among every
+    // run-like child.
+    let field = format!(
+        r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>F</g:t></g:fld>"#
+    );
+    let brk = format!(r#"<g:br xmlns:g="{ENCODED}"/>"#);
+    let runs = r#"<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t></a:r>"#;
+    let text = TextProperties::default()
+        .with_kind_position()
+        .with_text("Changed");
+    let xml = with_paragraphs(&format!("<a:p>{field}{runs}</a:p>"))?;
+    let after = stage(&xml, &[TextAssignment::new(run(0, 0), text)])?;
+    assert!(
+        after.contains(&format!(
+            r#"<g:fld xmlns:g="{ENCODED}" id="{{AA7764CB-4B8E-4560-8E23-F5A375C4F216}}"><g:t>Changed</g:t></g:fld>{runs}"#
+        )),
+        "{after}"
+    );
+    for other in [&field, &brk] {
+        let xml = with_paragraphs(&format!("<a:p>{other}{runs}</a:p>"))?;
+        let after = stage(&xml, &[TextAssignment::new(run(0, 1), text)])?;
+        assert!(
+            after.contains(&format!(
+                r#"{other}<a:r><a:rPr lang="en-US"/><a:t>Changed</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t>"#
+            )),
+            "{after}"
+        );
+    }
+    // A text run bound that way after a field keeps the field's position.
+    let decoded = format!(
+        r#"<a:p><g:r xmlns:g="{ENCODED}"><a:rPr lang="de-DE"/><a:t>X</a:t></g:r><a:fld id="{{C07764CB-4B8E-4560-8E23-F5A375C4F216}}" type="slidenum"><a:rPr lang="es-MX"/><a:t>Field</a:t></a:fld><a:r><a:rPr lang="fr-FR"/><a:t>Y</a:t></a:r></a:p>"#
+    );
+    let xml = with_paragraphs(&decoded)?;
+    for (position, expected) in [
+        (0, r#"<a:rPr lang="de-DE" b="1"/><a:t>X</a:t>"#),
+        (1, r#"<a:rPr lang="es-MX" b="1"/><a:t>Field</a:t>"#),
+        (2, r#"<a:rPr lang="fr-FR" b="1"/><a:t>Y</a:t>"#),
     ] {
-        let xml = with_paragraphs(&format!(
-            r#"<a:p>{other}<a:r><a:rPr lang="en-US"/><a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t></a:r></a:p>"#
-        ))?;
-        for (position, expected) in [
-            (
-                0,
-                r#"<a:t>Changed</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Two</a:t>"#,
-            ),
-            (
-                1,
-                r#"<a:t>One</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>Changed</a:t>"#,
-            ),
-        ] {
-            let text = TextProperties::default()
-                .with_kind_position()
-                .with_text("Changed");
-            let after = stage(&xml, &[TextAssignment::new(run(0, position), text)])?;
-            assert!(after.contains(&other), "{after}");
-            assert!(after.contains(expected), "{after}");
-        }
+        let bold = TextProperties::default()
+            .with_kind_position()
+            .with_bold(Some(true));
+        let after = stage(&xml, &[TextAssignment::new(run(0, position), bold)])?;
+        assert!(after.contains(expected), "{position} {after}");
+        assert_eq!(after.matches(r#"b="1""#).count(), 1, "{after}");
     }
     Ok(())
 }

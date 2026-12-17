@@ -1072,8 +1072,8 @@ fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
         r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#,
         &field,
     );
-    // `run[N]` counts text runs alone: a field, however its binding reads,
-    // does not change which run it selects.
+    // A link's `run[N]` counts the text runs the reader navigates, so a
+    // field bound through a reference does not change which run it selects.
     for (path, text) in [
         ("/slide[1]/shape[1]/paragraph[1]/run[1]", "Learning PPTX"),
         ("/slide[1]/shape[1]/paragraph[1]/run[2]", "R3"),
@@ -1093,7 +1093,9 @@ fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
             assert_eq!(reported(&saved, path, "link"), "https://example.org/test");
         }
     }
-    // Replacement text with the link selects the same run.
+    // Replacement text counts every run-like child at its physical position,
+    // the field bound that way included, as main's writer does: with a link
+    // the text reaches the field while the link reaches the text run.
     let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
     for file in owners(&bytes) {
         let edited = file
@@ -1103,9 +1105,16 @@ fn a_run_link_counts_text_runs_past_a_field_bound_through_a_reference() {
             )
             .unwrap();
         let xml = slide_xml(&edited.to_bytes().unwrap());
-        assert!(xml.contains("<a:t>Field</a:t>"), "{xml}");
-        assert!(!xml.contains("Learning PPTX"), "{xml}");
-        assert!(xml.contains("<a:t>New</a:t>"), "{xml}");
-        assert!(xml.contains("<a:t>R3</a:t>"), "{xml}");
+        assert!(
+            xml.contains(r#"<a:rPr lang="en-US"/><a:t>New</a:t></g:fld>"#),
+            "{xml}"
+        );
+        assert!(xml.contains("hlinkClick"), "{xml}");
+        assert!(
+            xml.contains(
+                r#"</a:rPr><a:t>Learning PPTX</a:t></a:r><a:r><a:rPr lang="it-IT"/><a:t>R3</a:t>"#
+            ),
+            "{xml}"
+        );
     }
 }

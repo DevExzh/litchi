@@ -265,13 +265,14 @@ impl<'a> TextProperties<'a> {
     ///
     /// This does not convert positions: the target's `run` position is
     /// still the physical position among every run-like child (`a:r`,
-    /// `a:br`, `a:fld`), as without this flag. The flag only changes which
-    /// children bound to DrawingML through a character reference refuse the
-    /// edit: before the target, only one of the target's own kind can shift
-    /// what the caller selected, so a field or line break bound that way no
-    /// longer refuses it. In a paragraph holding a line break, a field and
-    /// then the text runs `One` and `Two`, `One` is run position 2 with or
-    /// without the flag. The flag has no effect on other targets.
+    /// `a:br`, `a:fld`), as without this flag. The flag only changes how
+    /// run-like children bound to DrawingML through a character reference
+    /// are treated: with it, they count at their physical position like any
+    /// other run-like child; without it, one before the target refuses the
+    /// edit. In a paragraph holding a line break, a field and then the text
+    /// runs `One` and `Two`, `One` is run position 2 with or without the
+    /// flag, whichever of them is bound that way. The flag has no effect on
+    /// other targets.
     #[must_use]
     pub const fn with_kind_position(mut self) -> Self {
         self.kind_position = true;
@@ -2271,39 +2272,6 @@ fn is_run(local: &[u8]) -> bool {
     matches!(local, b"r" | b"br" | b"fld")
 }
 
-/// The run a path position selects once runs bound through a character
-/// reference are counted. `run` is the position among the navigated
-/// run-like children; the selected run is the one with the same ordinal
-/// among every child of its kind, so such a field or line break before it
-/// never shifts a text run, while such a text run does. Without a navigated
-/// run there, the position counts every run-like child.
-fn same_kind_run<'a>(
-    paragraph: &[u8],
-    navigated: &[Node],
-    kids: &'a [Node],
-    run: usize,
-) -> Option<&'a Node> {
-    let Some(seen) = navigated
-        .iter()
-        .filter(|kid| is_run(kid.local(paragraph)))
-        .nth(run)
-    else {
-        return kids
-            .iter()
-            .filter(|kid| is_run(kid.local(paragraph)))
-            .nth(run);
-    };
-    let kind = seen.local(paragraph);
-    let ordinal = navigated
-        .iter()
-        .take_while(|kid| kid.span.start < seen.span.start)
-        .filter(|kid| kid.local(paragraph) == kind)
-        .count();
-    kids.iter()
-        .filter(|kid| kid.local(paragraph) == kind)
-        .nth(ordinal)
-}
-
 /// Rewrite one run element (`a:r`, `a:br`, `a:fld`) for run properties and
 /// optional replacement text.
 pub(super) fn rewrite_run(
@@ -2773,18 +2741,11 @@ fn rewrite_scoped_paragraph(
     // only decodes to DrawingML: a reader that decodes it formats them too.
     // Replacement text removes them with the other runs, as such a reader
     // would otherwise still show their text.
-    // A path position counts the runs of its own kind whose binding only
-    // decodes to DrawingML as well, as such a reader numbers them: the
-    // navigated position is mapped onto them below.
-    // Only a run-like child left out of the navigated ones can change the
-    // selection: otherwise the position selects among `kids` as it is.
+    // A path position is the physical position among every run-like child,
+    // those bound to DrawingML only through a character reference included,
+    // as main's writer counts them.
     const RUN_LIKE: &[&[u8]] = &[b"r", b"br", b"fld"];
-    let navigated = (run.is_some()
-        && properties.kind_position
-        && scope.is_some()
-        && guard::leaves_out(paragraph, &physical, &kids, Some(RUN_LIKE)))
-    .then(|| kids.clone());
-    let kids = if navigated.is_some()
+    let kids = if (run.is_some() && properties.kind_position)
         || (run.is_none()
             && !plain
             && (properties.text.is_some() || properties.has_run_properties()))
@@ -2803,10 +2764,7 @@ fn rewrite_scoped_paragraph(
     let mut splices = Splices::new();
     if let Some(run) = run {
         let mut runs = kids.iter().filter(|kid| is_run(kid.local(paragraph)));
-        let selected = match &navigated {
-            Some(navigated) => same_kind_run(paragraph, navigated, &kids, run),
-            None => runs.nth(run),
-        };
+        let selected = runs.nth(run);
         let target = selected.ok_or_else(|| Error::IndexOutOfBounds {
             index: run,
             len: kids
