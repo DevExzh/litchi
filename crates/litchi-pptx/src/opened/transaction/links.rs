@@ -375,7 +375,15 @@ fn retarget(click: &[u8], scope: &NamespaceResolver, written: &Written) -> Resul
         None => {
             let prefix = std::iter::once("r".to_owned())
                 .chain((1..).map(|n| format!("r{n}")))
-                .find(|prefix| !used.contains(prefix.as_bytes()))
+                .find(|prefix| {
+                    // A new prefix must not shadow a binding in scope, which
+                    // content of the click may use in a qualified value, nor
+                    // be spelled anywhere in the click.
+                    let spelled = [prefix.as_bytes(), b":"].concat();
+                    !used.contains(prefix.as_bytes())
+                        && !expanded::binds(&tag_scope, prefix.as_bytes())
+                        && memchr::memmem::find(click, &spelled).is_none()
+                })
                 .unwrap_or_else(|| "r".to_owned());
             out.extend_from_slice(
                 format!(" xmlns:{prefix}=\"{}\"", written.relationship()).as_bytes(),

@@ -244,6 +244,64 @@ fn a_click_extension_with_attributes_named_like_the_written_ones_is_kept() -> Re
     Ok(())
 }
 
+/// The namespace `prefix` resolves to on the first element named `local`.
+fn resolved_at(xml: &str, local: &[u8], prefix: &[u8]) -> Option<Vec<u8>> {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    let mut reader = quick_xml::NsReader::from_str(xml);
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == local => {
+                let qualified = [prefix, b":x".as_slice()].concat();
+                let wanted = quick_xml::name::QName(&qualified).prefix();
+                return match reader.resolver().resolve_prefix(wanted, true) {
+                    ResolveResult::Bound(Namespace(uri)) => Some(uri.to_vec()),
+                    _ => None,
+                };
+            },
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}
+
+#[test]
+fn a_new_relationship_prefix_keeps_qualified_values_in_scope() -> Result<()> {
+    // The paragraph binds `r1`, which the extension uses only in its text;
+    // the click binds `r` to another namespace.
+    for (paragraph, value) in [
+        (r#" xmlns:r1="urn:meaning""#, "r1:Green"),
+        (
+            r#" xmlns:r1="urn:meaning" xmlns:r2="urn:other""#,
+            "r2:Green",
+        ),
+        ("", "r1:Green"),
+    ] {
+        let package = deck(&format!(
+            r#"<a:p{paragraph}><a:r><a:rPr lang="en-US"><a:hlinkClick action="ppaction://noaction" tooltip="old" xmlns:r="urn:foreign" history="1"><a:extLst><a:ext uri="urn:meta"><v:property xmlns:v="urn:policy">{value}</v:property></a:ext></a:extLst></a:hlinkClick></a:rPr><a:t>First</a:t></a:r></a:p>"#
+        ));
+        let before = slide(&package);
+        let mut edit = package.edit()?;
+        assert!(edit.set_text_run_hyperlink(
+            0usize,
+            0usize,
+            Position::new(0),
+            Position::new(0),
+            Some(&link("https://example.org/new")),
+        )?);
+        let after = slide(&edit.commit()?.into_package());
+        let prefix = value.split_once(':').unwrap().0.as_bytes();
+        assert_eq!(
+            resolved_at(&after, b"property", prefix),
+            resolved_at(&before, b"property", prefix),
+            "{after}"
+        );
+        assert!(after.contains(&format!(">{value}</v:property>")), "{after}");
+        assert!(after.contains(r#":id="rId"#), "{after}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_click_with_an_empty_extension_list_is_removed() -> Result<()> {
     for list in ["<a:extLst/>", "<a:extLst> </a:extLst>"] {

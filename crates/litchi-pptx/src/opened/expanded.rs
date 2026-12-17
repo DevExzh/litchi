@@ -437,6 +437,13 @@ pub(crate) fn binds_as_spelled(scope: &NamespaceResolver, prefix: &[u8], namespa
     matches!(scope.resolve_prefix(wanted, true), ResolveResult::Bound(Namespace(raw)) if raw == namespace)
 }
 
+/// Whether `prefix` is bound to any namespace in `scope`.
+pub(crate) fn binds(scope: &NamespaceResolver, prefix: &[u8]) -> bool {
+    let qualified = [prefix, b":x".as_slice()].concat();
+    let wanted = quick_xml::name::QName(&qualified).prefix();
+    matches!(scope.resolve_prefix(wanted, true), ResolveResult::Bound(_))
+}
+
 /// Every prefix `fragment` uses or declares, in element names, attribute
 /// names and namespace declarations.
 pub(crate) fn prefixes(fragment: &[u8]) -> Result<BTreeSet<Vec<u8>>> {
