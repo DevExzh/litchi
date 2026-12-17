@@ -198,6 +198,68 @@ fn native_rich_text_runs_keep_fonts_and_explicit_vs_inherited_properties() {
     }
 }
 #[test]
+fn spreadsheet_escapes_cannot_span_formatted_runs() {
+    use litchi_xlsx::{Cell, SourceBackedWorkbook, Value};
+
+    let mut opc = Package::from_bytes(&native("excel-metadata.xlsx"))
+        .unwrap()
+        .into_plain_opc();
+    let part = opc
+        .get_part_mut(&litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replacen("RICH_TEXT_015 ", "z_x00", 1)
+        .replacen("<t>bold</t>", "<t>41_w_x00<![CDATA[4]]>&#50;_</t>", 1);
+    part.set_blob(xml.into_bytes());
+    let book = Package::from_opc(opc).unwrap();
+    let sheet = book.workbook().sheet("Sheet1").unwrap().unwrap();
+    let mut rich = sheet.rich_text("A2").unwrap().unwrap();
+    assert_eq!(rich.text(), "z_x0041_wB italic");
+    assert!(rich.runs()[1].font().unwrap().bold);
+    assert_eq!(
+        sheet.cell("A2").unwrap().stored(),
+        Some(&Cell::Value(Value::text(rich.text())))
+    );
+
+    let path = tempfile::NamedTempFile::with_suffix(".xlsx")
+        .unwrap()
+        .into_temp_path();
+    book.save(&path).unwrap();
+    let source = SourceBackedWorkbook::open(&path).unwrap();
+    let sheet = source.sheet("Sheet1").unwrap().unwrap();
+    assert_eq!(sheet.rich_text("A2").unwrap().unwrap(), rich);
+    assert_eq!(
+        sheet.cell("A2").unwrap().stored(),
+        Some(&Cell::Value(Value::text(rich.text())))
+    );
+
+    for (left, right) in [
+        ("z_x00", "0D_tail"),
+        ("z_x", "D800_end"),
+        ("z_x005F_", "x0041_tail"),
+        ("z_x0041_", "x000D_tail"),
+    ] {
+        rich.set_run_text(0, left).unwrap();
+        rich.set_run_text(1, right).unwrap();
+        let mut edit = book.edit().unwrap();
+        edit.sheet("Sheet1")
+            .unwrap()
+            .unwrap()
+            .set_rich_text("A2", rich.clone())
+            .unwrap();
+        let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+        let saved = Package::from_bytes(&bytes).unwrap();
+        let sheet = saved.workbook().sheet("Sheet1").unwrap().unwrap();
+        assert_eq!(sheet.rich_text("A2").unwrap().unwrap(), rich);
+        assert_eq!(
+            sheet.cell("A2").unwrap().stored(),
+            Some(&Cell::Value(Value::text(rich.text())))
+        );
+    }
+}
+
+#[test]
 fn formatted_and_plain_cell_reads_agree_on_xml_line_endings() {
     use litchi_xlsx::{Cell, SourceBackedWorkbook, Value};
 

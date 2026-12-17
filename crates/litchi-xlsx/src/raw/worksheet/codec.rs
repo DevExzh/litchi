@@ -14,7 +14,7 @@ use quick_xml::reader::NsReader;
 
 use super::super::formula::Range as FormulaRange;
 use super::super::namespace::is_spreadsheetml_name;
-use super::super::strings::{RichTextDefect, RichTextState, decode_spreadsheet_text};
+use super::super::strings::{RichTextDefect, RichTextState, TextBreaks};
 use super::lane;
 use super::model::{CellFields, LaneCell};
 use super::model::{
@@ -1284,7 +1284,7 @@ impl<'c> Parser<'c> {
             formula_characters: 0,
             formula_kind: None,
             inline: String::new(),
-            inline_bytes: 0,
+            inline_breaks: TextBreaks::default(),
             saw_inline: false,
             inline_state: RichTextState::Empty,
         });
@@ -1435,6 +1435,7 @@ impl<'c> Parser<'c> {
             .cell
             .as_mut()
             .ok_or_else(|| invalid("inline text outside a worksheet cell"))?;
+        cell.inline_breaks.before_text(&cell.inline)?;
         if in_run {
             cell.inline_state.run_text()
         } else {
@@ -1477,8 +1478,8 @@ impl<'c> Parser<'c> {
                 owned.push_str(value);
             },
             TextTarget::Inline => {
-                cell.inline_bytes = cell
-                    .inline_bytes
+                cell.inline
+                    .len()
                     .checked_add(value.len())
                     .filter(|length| *length <= MAX_ENCODED_CELL_BYTES)
                     .ok_or_else(|| invalid("worksheet inline text is too large"))?;
@@ -1594,7 +1595,7 @@ impl<'c> Parser<'c> {
             cell.formula_kind = None;
         }
         if cell.saw_inline {
-            cell.inline = decode_spreadsheet_text(&cell.inline)?;
+            cell.inline = cell.inline_breaks.decode(cell.inline, false)?.0;
             if cell.inline.chars().count() > MAX_CELL_CHARACTERS {
                 return Err(invalid(format!(
                     "inline string exceeds {MAX_CELL_CHARACTERS} characters"

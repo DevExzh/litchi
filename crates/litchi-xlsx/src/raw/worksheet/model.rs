@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use litchi_sheet::{Cell as Address, Rect};
 
 use super::super::formula::Range as FormulaRange;
-use super::super::strings::{RichTextState, xml_text};
+use super::super::strings::{RichTextState, TextBreaks, xml_text};
 use super::x14ac;
 use crate::cell::SharedFormulaStorage;
 use crate::column::{self, Assignments};
@@ -156,7 +156,7 @@ pub(super) struct PendingCell<'c> {
     pub(super) formula_characters: usize,
     pub(super) formula_kind: Option<RawFormulaKind>,
     pub(super) inline: String,
-    pub(super) inline_bytes: usize,
+    pub(super) inline_breaks: TextBreaks,
     pub(super) saw_inline: bool,
     /// Content model of the cell's `<is>` item.
     pub(super) inline_state: RichTextState,
