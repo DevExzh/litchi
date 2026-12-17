@@ -1901,29 +1901,49 @@ fn render_tables<'a>(
     budget: &mut ReadBudget<'a>,
 ) -> Result<HashMap<u64, String>, Error> {
     let mut cache = wire_cells::TileCache::default();
-    let rooted = core::rooted_tables(package, &mut budget.budget, routes, Some(&mut cache))
-        .map_err(map_core_error)?;
-    let mut roles = HashMap::new();
-    let routes: Vec<_> = rooted
-        .iter()
-        .map(|t| (t.table_info_identifier, t.model))
-        .collect();
-    let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
-    let mut tables = HashMap::new();
-    tables
-        .try_reserve(routes.len())
+    let rooted =
+        core::rooted_tables(package, &mut budget.budget, routes, true).map_err(map_core_error)?;
+    let mut models = Vec::new();
+    models
+        .try_reserve_exact(rooted.len())
         .map_err(|_| Error::Allocation {
-            amount: routes.len(),
+            amount: rooted.len(),
         })?;
-    let mut remaining = package.semantic_limits().max_text_bytes();
-    let mut cells = 0usize;
-    for (id, model) in routes {
-        let Some((model, slot)) = model else {
-            tables.insert(id, String::new());
-            continue;
-        };
+    for table in &rooted {
+        let (model, slot) = table.model;
         let object = package.object(model).ok_or(Error::InvalidSource)?;
         let payload = &object.messages.get(slot).ok_or(Error::InvalidSource)?.data;
+        models.push((table.table_info_identifier, model, slot, payload.as_slice()));
+    }
+    let mut eligible = sidecars::eligible_tables(
+        models.iter().map(|t| t.3),
+        |id| budget.messages(id, table_data_list::TABLE_DATA_LIST_MESSAGE_KIND),
+        map_common_wire_error,
+    )?;
+    for (table, include) in models.iter().zip(&mut eligible) {
+        if *include
+            && core::empty_tiles(table.3, package, &mut budget.budget, &mut cache)
+                .map_err(map_core_error)?
+        {
+            *include = false;
+        }
+    }
+    let mut tables = HashMap::new();
+    let count = eligible.iter().filter(|v| **v).count();
+    if count == 0 {
+        return Ok(tables);
+    }
+    tables
+        .try_reserve(count)
+        .map_err(|_| Error::Allocation { amount: count })?;
+    let mut roles = HashMap::new();
+    let mut names = Some(FormulaNameResolver::from_catalog(package, budget, rooted)?);
+    let mut remaining = package.semantic_limits().max_text_bytes();
+    let mut cells = 0usize;
+    for ((id, model, slot, payload), include) in models.into_iter().zip(eligible) {
+        if !include {
+            continue;
+        }
         let selected =
             table_storage(package, payload, &mut budget.budget, true).map_err(map_core_error)?;
         core::validate_storage_routes::<false>(
@@ -2518,7 +2538,7 @@ mod tests {
         let package = Package::from_bytes(source).expect("native Keynote table fixture");
         let mut budget = ReadBudget::new(&package).expect("read budget");
         let names = core::rooted_table_name_catalog(&package, &mut budget.budget).unwrap();
-        let (model, slot) = names[0].model.unwrap();
+        let (model, slot) = names[0].model;
         let payload = &package.object(model).unwrap().messages[slot].data;
         let selected = table_storage(&package, payload, &mut budget.budget, true).unwrap();
         let mut roles = HashMap::new();

@@ -2600,3 +2600,60 @@ fn repeated_navigator_entries_share_slide_decoding_and_charge_every_copy() -> Te
     }
     Ok(())
 }
+
+#[test]
+fn wide_lists_leave_the_original_slide_text_and_package_intact() -> TestResult {
+    let expected = Package::from_bytes(NATIVE_CELLS)?.text()?;
+    for width in [1u64, 8, 9, 64] {
+        let input = replace_member_archive(NATIVE_CELLS, "Index/Tables/DataList.iwa", |archive| {
+            let root = archive.object_mut(2_653_156).unwrap();
+            let mut list = tst::TableDataList::decode(root.messages[0].data.as_slice())?;
+            let mut entries = std::mem::take(&mut list.entries);
+            let ids = 8_200_000..8_200_000 + width;
+            list.segments = ids
+                .clone()
+                .map(|identifier| tsp::Reference {
+                    identifier,
+                    ..Default::default()
+                })
+                .collect();
+            root.replace_message_preserving_header(
+                0,
+                RawMessage {
+                    type_: 6005,
+                    data: list.encode_to_vec(),
+                },
+                Default::default(),
+            )?;
+            root.archive_info.message_infos[0]
+                .object_references
+                .extend(ids.clone());
+            for id in ids {
+                let segment = tst::TableDataListSegment {
+                    list_type: list.list_type,
+                    key_range: tsp::Range {
+                        location: 0,
+                        length: u32::MAX,
+                    },
+                    entries: std::mem::take(&mut entries),
+                };
+                archive
+                    .objects
+                    .push(object(id, 6011, segment.encode_to_vec(), &[])?);
+            }
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&input)?;
+        let text = package.text()?;
+        if width <= 8 {
+            assert_eq!(text, expected);
+        } else {
+            assert_eq!(
+                text,
+                "Litchi native Keynote fixture\nBuffa lazy-view migration verification\n2026-08-07"
+            );
+        }
+        assert_eq!(package.to_bytes()?, input);
+    }
+    Ok(())
+}

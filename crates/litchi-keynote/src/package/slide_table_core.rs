@@ -1315,7 +1315,7 @@ pub(crate) struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootedTableName {
     pub(crate) table_info_identifier: u64,
-    pub(super) model: Option<(u64, usize)>,
+    pub(super) model: (u64, usize),
     pub(crate) name: Box<str>,
 }
 
@@ -1394,11 +1394,11 @@ pub(crate) fn rooted_table_name_catalog(
             routes.push((record.slide_identifier, table_info_identifier));
         }
     }
-    rooted_tables(package, budget, &routes, None)
+    rooted_tables(package, budget, &routes, false)
 }
 
 // A TileStorage envelope may carry optional settings without any tiles.
-fn empty_tiles(
+pub(super) fn empty_tiles(
     model: &[u8],
     package: &Package,
     budget: &mut Budget,
@@ -1448,9 +1448,8 @@ pub(super) fn rooted_tables(
     package: &Package,
     budget: &mut Budget,
     routes: &[(u64, u64)],
-    mut tile_plan: Option<&mut dyn storage_codec::StorageVisitor>,
+    read_cells: bool,
 ) -> Result<Vec<RootedTableName>> {
-    let read_cells = tile_plan.is_some();
     let mut names = Vec::new();
     let mut seen_table_info = HashSet::new();
     let mut seen_models = HashSet::new();
@@ -1511,11 +1510,6 @@ pub(super) fn rooted_tables(
         }
         let (model_message_index, model_payload) =
             unique_message(model_object, TABLE_MODEL_MESSAGE_TYPE, budget)?;
-        let empty = if let Some(plan) = tile_plan.as_deref_mut() {
-            empty_tiles(model_payload, package, budget, plan)?
-        } else {
-            false
-        };
         if read_cells && !seen_models.insert(model_identifier) {
             return Err(Error::InvalidSource);
         }
@@ -1547,7 +1541,7 @@ pub(super) fn rooted_tables(
         owned_name.push_str(name);
         names.push(RootedTableName {
             table_info_identifier,
-            model: (!empty).then_some((model_identifier, model_message_index)),
+            model: (model_identifier, model_message_index),
             name: owned_name.into_boxed_str(),
         });
     }
