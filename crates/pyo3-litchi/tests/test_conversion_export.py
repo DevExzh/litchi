@@ -13,6 +13,33 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_xlsb_rule_losses_keep_source_object_coordinates(self) -> None:
+        source = L.open(fixture("biff8/crossed-rule-ranges.xls"))
+        findings = source.convert_to("xlsb").report.findings
+        rules = [f for f in findings if f.category is L.Category.ConditionalFormatting]
+        self.assertEqual(
+            [(f.location.sheet, f.location.index) for f in rules],
+            [(0, 0), (0, 1)],
+        )
+        (validation,) = (f for f in findings if f.category is L.Category.DataValidation)
+        self.assertIs(validation.reason.kind, L.ReasonKind.XlsbValidationOrigin)
+        self.assertEqual((validation.location.sheet, validation.location.index), (0, 0))
+        for finding in [*rules, validation]:
+            self.assertIs(finding.location.kind, L.LocationKind.SheetObject)
+            self.assertIsNone(finding.location.detail)
+            self.assertIsNone(finding.reason.detail)
+
+    def test_xlsb_pivot_loss_preserves_the_source_range_and_explanation(self) -> None:
+        source = L.open(fixture("microsoft-office/excel/excel-pivot-controls.xls"))
+        findings = source.convert_to("xlsb").report.findings
+        (pivot,) = (f for f in findings if f.category is L.Category.Pivots)
+        self.assertIs(pivot.reason.kind, L.ReasonKind.PivotTable)
+        self.assertIn("without a live PivotTable", pivot.reason.detail or "")
+        self.assertIs(pivot.location.kind, L.LocationKind.Range)
+        self.assertEqual((pivot.location.sheet, pivot.location.first_row, pivot.location.last_row), (1, 2, 5))
+        self.assertIsNone(pivot.reason.cache_index)
+        self.assertIsNone(pivot.reason.count)
+
     def test_excel_export_to_ods_keeps_formulas_and_reports_losses(self) -> None:
         source = L.open(fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx"))
         converted = source.convert_to("ods")

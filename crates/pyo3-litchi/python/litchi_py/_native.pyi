@@ -774,6 +774,8 @@ class ConversionReason:
     limit: Optional[TargetLimit]
     value: Optional[int]
     maximum: Optional[int]
+    cache_index: Optional[int]
+    count: Optional[int]
     field: Optional[str]
     stream: Optional[str]
     dropped: Optional[PropertyGroup]

@@ -367,9 +367,19 @@ with open("presentation.pptx", "rb") as f:
   `detail`. `ConversionLocation` exposes `kind`, optional story/index/sheet,
   table/row/column and range coordinates, shape-container metadata, slide and
   detail fields.
+  For a `LocationKind.SheetObject` finding, `location.sheet` is the zero-based
+  worksheet index. Within that sheet, `location.index` counts objects of
+  the affected category in source order, starting at zero.
 - **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
   `maximum`, producer `field`, the unreadable `stream` and the
   `PropertyGroup` it `dropped`, source/target image kinds and detail.
+  For `ReasonKind.XlsbValidationOrigin`, spreadsheet readers disagree about
+  the origin of a relative validation formula. For a missing PivotTable,
+  `ReasonKind.PivotTable` gives the cause in `reason.detail`. PivotTable
+  formatting and selection findings expose the affected rule `count`.
+  `ReasonKind.PivotCacheRecordsAttributeLimit` identifies the source
+  `cache_index`, the required XML attribute count in `value` and the
+  configured `maximum`.
 - `ReasonKind.CommentAuthorNormalized`: an XLSX note had no author. XLS output
   retains its text and cell coordinates while using one neutral space for the
   required BIFF author field. `OnLoss.Fail` refuses this degraded conversion.
