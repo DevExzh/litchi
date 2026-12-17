@@ -11,8 +11,8 @@ mod titles;
 mod worksheet;
 
 /// Explicit view, printing and protection assignments for one worksheet.
-/// Unspecified fields are preserved. Setting any protection restriction also
-/// turns on sheet protection. A true restriction forbids the operation.
+/// Unspecified fields are preserved. Restrictions do not enable protection.
+/// A true restriction forbids the operation while sheet protection is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SheetLayout {
     /// Display the first column on the right.
@@ -50,31 +50,50 @@ impl SheetLayout {
         self.title_rows.is_some() || self.title_columns.is_some()
     }
 
-    fn protected(&self) -> bool {
+    fn has_restrictions(&self) -> bool {
         self.format_cells.is_some()
             || self.insert_rows.is_some()
             || self.sort.is_some()
             || self.auto_filter.is_some()
     }
+}
 
-    /// Explicit, reproducible settings for a sheet with its local defined names.
-    /// Ambiguous optional blocks do not prevent dumping unrelated cell content.
+/// A replayable subset of the worksheet layout. Each omission flag identifies
+/// a block that could not be represented without losing information.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct LayoutReplay {
+    /// Independently recoverable layout assignments.
+    pub layout: SheetLayout,
+    /// Restore the sheet switch after all cell edits and restrictions.
+    pub enable_protection: bool,
+    /// Ambiguous or unsupported sheet view.
+    pub skipped_view: bool,
+    /// Incomplete, conditional or ambiguous margins.
+    pub skipped_margins: bool,
+    /// Print options without equivalent layout assignments.
+    pub skipped_print_options: bool,
+    /// Protection that cannot be replayed in full, including password verifiers.
+    pub skipped_protection: bool,
+    /// Conditional, ambiguous or unsupported print titles.
+    pub skipped_titles: bool,
+}
+
+impl LayoutReplay {
     pub(crate) fn project(
         xml: &[u8],
-        names: &[crate::raw::DefinedName],
+        workbook: &[u8],
+        count: usize,
         sheet: usize,
         name: &str,
     ) -> Self {
-        let mut result = worksheet::read(xml).unwrap_or_default();
-        let mut candidates = names.iter().filter(|n| {
-            n.local_sheet_id == Some(sheet as u32) && n.name.eq_ignore_ascii_case(titles::NAME)
-        });
-        if let Some(title) = candidates.next()
-            && candidates.next().is_none()
-            && let Ok(existing) = titles::parse(&title.reference, name)
-        {
-            result.title_rows = existing.title_rows;
-            result.title_columns = existing.title_columns;
+        let mut result = worksheet::project(xml);
+        match titles::project(workbook, count, sheet, name) {
+            Ok(titles) => {
+                result.layout.title_rows = titles.title_rows;
+                result.layout.title_columns = titles.title_columns;
+            },
+            Err(_) => result.skipped_titles = true,
         }
         result
     }
@@ -83,9 +102,15 @@ impl SheetLayout {
 impl crate::Worksheet {
     /// Explicit view, print and protection assignments for replay.
     pub fn replay_layout(&self) -> Result<SheetLayout> {
-        Ok(SheetLayout::project(
+        Ok(self.layout_replay()?.layout)
+    }
+
+    /// Recover assignable settings and identify blocks omitted from replay.
+    pub fn layout_replay(&self) -> Result<LayoutReplay> {
+        Ok(LayoutReplay::project(
             crate::workbook::worksheet::xml(self)?,
-            &self.owner.defined_names,
+            self.owner.package.main_document_part()?.blob(),
+            self.owner.sheets.len(),
             self.position(),
             self.name(),
         ))

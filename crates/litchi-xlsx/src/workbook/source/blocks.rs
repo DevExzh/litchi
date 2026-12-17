@@ -369,13 +369,27 @@ impl SourceWorksheet {
 
     /// Explicit view, print and protection assignments for replay.
     pub fn replay_layout(&self) -> Result<crate::workbook::settings::SheetLayout> {
-        self.finish_result(self.blocks().map(|blocks| {
-            crate::workbook::settings::SheetLayout::project(
+        Ok(self.layout_replay()?.layout)
+    }
+
+    /// Recover assignable settings and identify blocks omitted from replay.
+    pub fn layout_replay(&self) -> Result<crate::workbook::settings::LayoutReplay> {
+        self.finish_result(self.blocks().and_then(|blocks| {
+            let fetched;
+            let workbook = match self.owner._catalog_data.as_ref() {
+                Some(data) => data,
+                None => {
+                    fetched = self.owner.package.main_document_part()?.data()?;
+                    &fetched
+                },
+            };
+            Ok(crate::workbook::settings::LayoutReplay::project(
                 blocks.xml(),
-                self.owner.defined_names_slice(),
+                workbook.as_bytes(),
+                self.owner.sheets.len(),
                 self.position(),
                 self.name(),
-            )
+            ))
         }))
     }
 
