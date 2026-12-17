@@ -279,7 +279,7 @@ pub(super) fn read_regions(
     read_model_regions(message, target.table_rows, target.table_columns, budget)
 }
 
-fn read_model_regions(
+pub(super) fn read_model_regions(
     message: &RawMessage,
     rows: u32,
     columns: u32,

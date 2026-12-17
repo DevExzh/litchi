@@ -1109,6 +1109,76 @@ fn concurrent_section_text_commits_are_isolated_and_source_remains_immutable() -
 }
 
 #[test]
+fn page_table_has_no_inline_selector() -> TestResult<()> {
+    use litchi_pages::drawable::PageDrawable;
+    let source = include_bytes!("../../../test-data/iwork/pages/floating-table.pages");
+    let package = Package::from_bytes(source)?;
+    let [
+        (first, PageDrawable::TextBox(label)),
+        (
+            second,
+            PageDrawable::Table {
+                cells,
+                merges,
+                title,
+            },
+        ),
+    ] = package.page_drawables()?
+    else {
+        return Err(io::Error::other("expected page text and a floating table").into());
+    };
+    assert_eq!(first.get(), 0);
+    assert_eq!(first, second);
+    assert_eq!(label, "LAYOUT_TABLE_PAGE_MARKER");
+    assert_eq!(cells.table().name(), "TinyFloatingTable");
+    assert_eq!(cells.table().cell_count(), 4);
+    assert!(merges.is_empty());
+    assert!(!title.is_visible());
+    assert!(package.body_tables()?.is_empty());
+    assert!(package.body_attachments()?.is_empty());
+    assert_eq!(exact_bytes(&package)?, source.as_slice());
+    Ok(())
+}
+
+#[test]
+fn floating_text_uses_page_order_without_body_anchors() -> TestResult<()> {
+    use litchi_pages::drawable::PageDrawable;
+
+    let source = include_bytes!("../../../test-data/iwork/pages/floating-text.pages");
+    let package = Package::from_bytes(source)?;
+    assert!(!package.body_is_enabled()?);
+    assert!(package.body_attachments()?.is_empty());
+    let items = package.page_drawables()?;
+    assert!(matches!(
+        items,
+        [(page, PageDrawable::TextBox(first)), (same, PageDrawable::Shape(second))]
+            if page.get() == 0 && same == page && first == "TEXT_BOX_rot30" && second == "SHAPE_rot30"
+    ));
+    assert_eq!(
+        package.page_text_blocks()?.join("\n"),
+        "TEXT_BOX_rot30\nSHAPE_rot30"
+    );
+    assert!(std::ptr::eq(items, package.page_drawables()?));
+    assert_eq!(package.text()?.trim(), "TEXT_BOX_rot30\nSHAPE_rot30");
+    assert_eq!(exact_bytes(&package)?, source.as_slice());
+
+    let limited = |maximum| -> TestResult<Package> {
+        let limits = litchi_pages::SemanticLimits::builder()
+            .max_text_bytes(maximum)?
+            .build()?;
+        let options = litchi_pages::OpenOptions::new().semantic_limits(limits);
+        Ok(Package::from_bytes_with_options(source, options)?)
+    };
+    let total = "TEXT_BOX_rot30".len() + "SHAPE_rot30".len();
+    assert_eq!(limited(total)?.page_drawables()?.len(), 2);
+    let short = limited(total - 1)?;
+    assert!(short.page_drawables().is_err());
+    assert!(short.page_text_blocks().is_err());
+    assert_eq!(exact_bytes(&short)?, source.as_slice());
+    Ok(())
+}
+
+#[test]
 fn unattached_replacement_character_is_preserved_in_visible_text() -> TestResult<()> {
     let bytes = synthetic_package_with_text(["First\u{fffc}\u{0004}Se", "cond東京\u{0004}Third"])?;
     let package = Package::from_bytes(&bytes)?;

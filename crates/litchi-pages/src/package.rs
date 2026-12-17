@@ -510,6 +510,7 @@ struct State {
     semantic_limits: crate::SemanticLimits,
     body_tables: BodyReferenceTables,
     projection: OnceLock<projection::TextProjection>,
+    floating: OnceLock<projection::Floating>,
 }
 
 #[derive(Debug, Default)]
@@ -847,6 +848,7 @@ impl Package {
                 semantic_limits: semantic,
                 body_tables,
                 projection: OnceLock::new(),
+                floating: OnceLock::new(),
             }),
         })
     }
@@ -983,8 +985,8 @@ impl Package {
         directory::save_bundle(&self.state.source, path.as_ref())
     }
 
-    /// Render body text, keeping the original markers and including readable
-    /// inline tables, shapes with text, text boxes, notes and header/footer slots.
+    /// Render stored body text with the original markers, readable inline
+    /// objects, page drawings, notes and header/footer slots.
     ///
     /// # Errors
     ///

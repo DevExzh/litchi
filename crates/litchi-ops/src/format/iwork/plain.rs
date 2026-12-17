@@ -14,7 +14,10 @@ pub(crate) fn with_blocks<R>(
     consume: impl FnOnce(Vec<Cow<'_, str>>) -> R,
 ) -> Result<R> {
     if !super::pages::body_is_enabled(package)? {
-        return Ok(consume(Vec::new()));
+        return package
+            .page_text_blocks()
+            .map(consume)
+            .map_err(|error| LeafError::Pages(error).into());
     }
     package
         .with_visible_text_blocks(consume)

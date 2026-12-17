@@ -2273,6 +2273,11 @@ fn direct_paragraph(file: &Iwork, path: &Path<'_>) -> Option<Option<(usize, usiz
     }
     let index = paragraph.index()?.get();
     let package = file.pages()?;
+    // Page-layout documents can retain an inactive first section. It
+    // contributes no paragraph children to the public body path.
+    if !package.body_is_enabled().ok()? {
+        return Some(None);
+    }
     let starts = file.paragraph_starts(|| paragraph_starts(package));
     let (&total, sections) = starts.split_last()?;
     if index >= total {

@@ -2215,6 +2215,21 @@ pub(super) fn inline_tables(
     wire.for_tables(positions.len());
     let targets =
         table_lock::inline_tables(package, &mut wire, positions).map_err(map_lock_error)?;
+    project_tables(package, wire, &targets, |target, table, _| {
+        visit(target.position, table)
+    })
+}
+
+pub(super) fn project_tables(
+    package: &Package,
+    mut wire: table_lock::WireBudget,
+    targets: &[table_lock::ProjectionModel<'_>],
+    mut visit: impl FnMut(
+        &table_lock::ProjectionModel<'_>,
+        TableRead,
+        &mut table_lock::WireBudget,
+    ) -> super::PackageResult<()>,
+) -> super::PackageResult<()> {
     let index = ObjectIndex::new(package, &mut wire)?;
     let mut budget = PagesCellReadBudget::new(wire);
     let mut names = None;
@@ -2225,7 +2240,7 @@ pub(super) fn inline_tables(
             amount: targets.len(),
         })?;
     let limits = package_limits(package)?;
-    for target in &targets {
+    for target in targets {
         let selected = storage_from_model(
             target.message,
             &target.table_name,
@@ -2233,7 +2248,7 @@ pub(super) fn inline_tables(
             target.table_columns,
             budget.wire_mut(),
         )?;
-        inputs.push((target.anchor_character_index, CellInput::new(selected)));
+        inputs.push((target, CellInput::new(selected)));
     }
     let mut remaining = HashMap::new();
     let mut cache = if inputs.len() > 1 {
@@ -2253,7 +2268,7 @@ pub(super) fn inline_tables(
         None
     };
     let mut cells = 0usize;
-    for (anchor, selected) in inputs {
+    for (target, selected) in inputs {
         let sidecars = read_sidecars(&index, &selected, &mut budget, &mut remaining)?;
         if names.is_none()
             && sidecars
@@ -2280,7 +2295,7 @@ pub(super) fn inline_tables(
         )?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
-        visit(anchor, read)?;
+        visit(target, read, budget.wire_mut())?;
     }
     Ok(())
 }
@@ -2606,7 +2621,7 @@ fn map_storage_error(error: storage::DecodeError) -> Error {
     }
 }
 
-fn map_lock_error(error: table_lock::Error) -> Error {
+pub(super) fn map_lock_error(error: table_lock::Error) -> Error {
     match error {
         table_lock::Error::Refused(crate::table::lock::Refusal::TableNotFound) => {
             Error::TableNotFound

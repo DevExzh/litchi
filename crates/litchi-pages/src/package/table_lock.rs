@@ -733,12 +733,11 @@ pub(crate) fn body_table_targets_from_components_with_budget(
     )
 }
 
-/// The ownership walk validates the full native target. A read then
-/// needs just the selected model and its semantic position, not the
-/// physical addresses used to rewrite all of its owners.
-pub(super) struct InlineModel<'source> {
+/// A rooted table selected for projection. Its position is a UTF-16
+/// body anchor for an inline table or a drawing ordinal on the page list.
+pub(super) struct ProjectionModel<'source> {
     pub(super) message: &'source RawMessage,
-    pub(super) anchor_character_index: usize,
+    pub(super) position: usize,
     pub(super) table_name: Box<str>,
     pub(super) table_rows: u32,
     pub(super) table_columns: u32,
@@ -752,7 +751,7 @@ pub(super) fn inline_tables<'a>(
     package: &'a Package,
     budget: &mut WireBudget,
     positions: &std::collections::HashSet<usize>,
-) -> Result<Vec<InlineModel<'a>>, Error> {
+) -> Result<Vec<ProjectionModel<'a>>, Error> {
     let source = physical_source(package)?;
     budget.charge_source_catalog(source)?;
     let targets = native_body_table_targets_from_components_with_budget_mode(
@@ -762,9 +761,9 @@ pub(super) fn inline_tables<'a>(
         true,
         Some(package),
         AnchorSelection::Only(positions),
-        |target, message| InlineModel {
+        |target, message| ProjectionModel {
             message,
-            anchor_character_index: target.anchor_character_index,
+            position: target.anchor_character_index,
             table_name: target.table_name,
             table_rows: target.table_rows,
             table_columns: target.table_columns,
@@ -1374,7 +1373,7 @@ fn parse_drawable_attachment(budget: &mut WireBudget, source: &[u8]) -> Result<N
     parse_local_reference(budget, field.payload(), 3)
 }
 
-fn decode_table_model_facts(
+pub(super) fn decode_table_model_facts(
     budget: &mut WireBudget,
     source: &[u8],
 ) -> Result<(Box<str>, u32, u32), Error> {

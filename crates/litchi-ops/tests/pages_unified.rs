@@ -289,6 +289,61 @@ fn native_paragraph_boundaries_agree_across_pages_views_and_edits() {
 }
 
 #[test]
+fn page_layout_exports_table_cells_in_page_order() {
+    let file = read("pages/floating-table.pages");
+    let text = file.text().unwrap();
+    for value in [
+        "LAYOUT_TABLE_PAGE_MARKER",
+        "TINY_A1",
+        "TINY_B1",
+        "TINY_A2",
+        "TINY_B2",
+    ] {
+        assert_eq!(text.matches(value).count(), 1, "{text:?}");
+    }
+    assert!(text.starts_with("LAYOUT_TABLE_PAGE_MARKER\nTINY_A1\tTINY_B1\nTINY_A2\tTINY_B2"));
+    assert!(!text.contains("TinyFloatingTable"));
+    assert!(file.get("/body/tbl[1]").is_err());
+    assert_eq!(file.query("tc").unwrap().count(), 0);
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert_eq!(streamed, text.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = file.to_markdown().unwrap().replace("\\_", "_");
+        assert!(markdown.starts_with("LAYOUT_TABLE_PAGE_MARKER"));
+        assert!(markdown.contains("| TINY_A1 | TINY_B1 |"), "{markdown:?}");
+        assert!(markdown.contains("| TINY_A2 | TINY_B2 |"), "{markdown:?}");
+        assert!(!markdown.contains("TinyFloatingTable"));
+    }
+}
+
+#[test]
+fn page_layout_exports_floating_text_without_a_body() {
+    let file = read("pages/floating-text.pages");
+    let expected = "TEXT_BOX_rot30\nSHAPE_rot30";
+    assert_eq!(file.text().unwrap(), expected);
+    assert!(file.get("/body").is_err());
+    let document = file.document().unwrap();
+    assert_eq!(document.paragraph_count().unwrap(), 0);
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert_eq!(streamed, expected.as_bytes());
+    streamed.clear();
+    document
+        .write_text_to(&mut streamed, Default::default())
+        .unwrap();
+    assert_eq!(streamed, expected.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = file.to_markdown().unwrap().replace("\\_", "_");
+        assert_eq!(markdown.trim(), "TEXT_BOX_rot30\n\nSHAPE_rot30");
+    }
+}
+
+#[test]
 fn page_layout_keeps_stored_body_content_out_of_reads_and_edits() {
     let package =
         litchi_pages::Package::open(fixture("pages/body-table-cells-native.pages")).unwrap();

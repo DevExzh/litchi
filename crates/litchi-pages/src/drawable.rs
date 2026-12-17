@@ -1,7 +1,6 @@
-//! Drawables anchored in the Pages body: their layer order, their frame,
-//! property and playback transactions, and the archive-free geometry and
-//! property values shared by images, movies, audio and shapes.
-
+//! Page-positioned objects and drawables anchored in the Pages body.
+//! [PageDrawable] describes the text-bearing objects in the page list.
+//! Body drawables have frame, layer order, property and playback transactions.
 //!
 //! [`DrawableSelector`] picks one image, movie, audio clip or shape by kind
 //! and text-flow position; [`crate::Package::edit_body_drawable_properties`]
@@ -28,6 +27,25 @@ pub use crate::drawable_order::{BodyDrawableHandle, BodyDrawableSelector, Drawab
 pub use crate::selector::DrawableSelector;
 pub use litchi_iwa_common::media::playback::{MediaLoopMode, MediaPlaybackSettings, MediaVolume};
 pub use litchi_iwa_common::shape::geometry::{FlipAxis, Point, Size};
+
+/// Content of a drawing positioned on a page. See [crate::Package::page_drawables].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PageDrawable {
+    /// Text owned by a text box.
+    TextBox(String),
+    /// Text inside a shape.
+    Shape(String),
+    /// A table in the page list, independent of the body table catalog.
+    Table {
+        /// Sparse cell values, styles and cached formula results.
+        cells: crate::table::read::TableRead,
+        /// Merged rectangles in table coordinates.
+        merges: Vec<crate::table::merge::Region>,
+        /// Visibility and border of the table title.
+        title: crate::table::title::Settings,
+    },
+}
 
 /// Exact-source frame, property and playback transactions for body
 /// images, movies, audio clips and shapes.

@@ -43,7 +43,7 @@ pub(super) fn convert(handle: &Iwork, options: &MarkdownOptions) -> Result<Strin
 fn table(
     book: &mut Book<'_>,
     read: &TableRead,
-    merges: Vec<Region>,
+    merges: &[Region],
     show_title: bool,
     options: &MarkdownOptions,
 ) -> Result<()> {
@@ -84,14 +84,37 @@ fn pages(
     book: &mut Book<'_>,
     options: &MarkdownOptions,
 ) -> Result<()> {
+    if crate::format::iwork::pages::body_is_enabled(package)? {
+        pages_body(package, book, options)?;
+    }
+    for (_, drawable) in package.page_drawables().map_err(LeafError::Pages)? {
+        use litchi_pages::drawable::PageDrawable;
+        match drawable {
+            PageDrawable::TextBox(text) | PageDrawable::Shape(text) => {
+                paragraphs(text, book, options, None)?
+            },
+            PageDrawable::Table {
+                cells,
+                merges,
+                title,
+            } => table(book, cells, merges, title.is_visible(), options)?,
+            _ => book.placeholder("Object")?,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "pages")]
+fn pages_body(
+    package: &litchi_pages::Package,
+    book: &mut Book<'_>,
+    options: &MarkdownOptions,
+) -> Result<()> {
     use litchi_pages::header_footer::Kind;
     use litchi_pages::table::catalog::Object;
 
     use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
 
-    if !crate::format::iwork::pages::body_is_enabled(package)? {
-        return Ok(());
-    }
     let mut anchors = Anchors::new(package)?;
     let mut notes = None;
     let mut remaining = package.header_footer_regions().map_err(LeafError::Pages)?;
@@ -121,7 +144,7 @@ fn pages(
                     let cells = selected.cells().map_err(LeafError::PagesTableCells)?;
                     let merges = selected.merges().map_err(LeafError::PagesTableMerges)?;
                     let title = selected.title().map_err(LeafError::PagesTableTitle)?;
-                    table(book, &cells, merges, title.is_visible(), options)?;
+                    table(book, &cells, &merges, title.is_visible(), options)?;
                 },
                 BodyItem::Object(Object::Image) => book.placeholder("Image")?,
                 BodyItem::Object(Object::Chart) => book.placeholder("Chart")?,
@@ -303,7 +326,13 @@ fn keynote(
                         .map_err(LeafError::KeynoteTableTitle)?;
                     let cells = selected.cells().map_err(LeafError::KeynoteTableCells)?;
                     let merges = selected.merges().map_err(LeafError::KeynoteTableMerges)?;
-                    table(book, &cells, merges, selected.title().is_visible(), options)?;
+                    table(
+                        book,
+                        &cells,
+                        &merges,
+                        selected.title().is_visible(),
+                        options,
+                    )?;
                 },
                 BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
                 BodyItem::Drawable(Kind::Image) => book.placeholder("Image")?,
