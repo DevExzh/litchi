@@ -408,3 +408,90 @@ fn corpus_structural_edits_read_back_or_refuse_typed() {
     assert!(admitted > 20, "too few corpus edits admitted: {admitted}");
     eprintln!("corpus structural edits: {admitted} admitted, {refused} refused");
 }
+
+#[test]
+fn effects_preserve_run_boundaries_and_reject_conflicting_or_mixed_targets() {
+    use litchi_doc::body_text::CharacterEffect;
+    use litchi_doc::parts::chp::HighlightColor;
+
+    let original = mixed_runs();
+    let run = |start, end| TextTarget::BodySpan {
+        paragraph: Position::new(1),
+        start,
+        end,
+    };
+    let strike = CharacterValue::Effect(CharacterEffect::Strike, true);
+    let highlight = CharacterValue::Highlight(HighlightColor::Yellow);
+    let (edited, changed) = commit(&original, |edit| {
+        assert_eq!(
+            refusal(edit.set_character_value(run(0, 10), strike).unwrap_err()),
+            Refusal::FormattingDependency
+        );
+        edit.stage_character_value(run(6, 10), strike).unwrap();
+        edit.stage_character_value(run(6, 10), highlight).unwrap();
+        assert_eq!(
+            refusal(
+                edit.set_character_value(
+                    run(6, 10),
+                    CharacterValue::Effect(CharacterEffect::DoubleStrike, true)
+                )
+                .unwrap_err()
+            ),
+            Refusal::FormattingDependency
+        );
+    });
+    assert!(changed);
+    let paragraph = reopen(&edited)
+        .body_paragraph(Position::new(1))
+        .unwrap()
+        .unwrap();
+    let runs = paragraph.runs().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].strikethrough(), Some(true));
+    assert_eq!(runs[1].properties().highlight, Some(HighlightColor::Yellow));
+    assert_eq!(runs[1].bold(), Some(true));
+    for run in [&runs[0], &runs[2]] {
+        assert_eq!(run.properties().highlight, None);
+        assert_eq!(run.strikethrough(), None);
+    }
+    let (same, changed) = commit(&edited, |edit| {
+        edit.set_character_value(run(6, 10), highlight).unwrap();
+        edit.set_character_value(run(6, 10), strike).unwrap();
+    });
+    assert!(!changed);
+    assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+}
+
+#[test]
+fn effects_refuse_the_interior_of_a_field_even_without_delimiters_in_the_span() {
+    let mut builder = Builder::new();
+    builder
+        .add_hyperlink(
+            "Visit",
+            "https://example.invalid",
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let source = builder.build().unwrap();
+    let displayed = source
+        .document()
+        .body_paragraph_text(Position::new(0))
+        .unwrap()
+        .unwrap()
+        .to_owned();
+    let offset = u32::try_from(displayed.find("Visit").unwrap()).unwrap();
+    let target = TextTarget::BodySpan {
+        paragraph: Position::new(0),
+        start: offset,
+        end: offset + 5,
+    };
+    let mut edit = source.edit().unwrap();
+    let error = edit
+        .set_character_value(
+            target,
+            CharacterValue::Effect(litchi_doc::body_text::CharacterEffect::Caps, true),
+        )
+        .unwrap_err();
+    assert_eq!(refusal(error), Refusal::ComplexField);
+    assert!(!edit.commit().unwrap().diagnostics().changed());
+}

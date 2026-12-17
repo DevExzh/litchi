@@ -20,7 +20,10 @@
     reason = "the ordinary immutable DOC root uses checked conversions and propagated typed errors"
 )]
 
+mod effects;
 mod equations;
+use crate::parts::chp::HighlightColor;
+pub use effects::CharacterEffect;
 mod properties;
 mod segments;
 
@@ -350,6 +353,10 @@ pub enum CharacterProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// A script-independent effect on an ordinary body run.
+    Effect(CharacterEffect, bool),
+    /// A Word palette highlight on an ordinary body run.
+    Highlight(HighlightColor),
     /// Font size in half-points (`sprmCHps`), from 2 through 3276.
     Size(u16),
     /// Direct RGB text color (`sprmCCv`, plus `sprmCIco` when the color is
@@ -377,6 +384,8 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::Effect(effect, _) => CharacterValueProperty::Effect(*effect),
+            Self::Highlight(_) => CharacterValueProperty::Highlight,
             Self::Size(_) => CharacterValueProperty::Size,
             Self::Color(_) => CharacterValueProperty::Color,
             Self::Font(_) => CharacterValueProperty::Font,
@@ -391,6 +400,10 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// A script-independent effect.
+    Effect(CharacterEffect),
+    /// Highlight color.
+    Highlight,
     /// Font size.
     Size,
     /// Text color.
@@ -408,6 +421,8 @@ pub enum CharacterValueProperty {
 impl CharacterValueProperty {
     const fn wire_name(self) -> &'static str {
         match self {
+            Self::Effect(effect) => effect.wire_name(),
+            Self::Highlight => "highlight",
             Self::Size => "size",
             Self::Color => "color",
             Self::Font => "font",
@@ -420,6 +435,8 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Effect(effect) => effect.opcodes(),
+            Self::Highlight => &[crate::sprm_operations::SPRM_C_ICO_HIGHLIGHT],
             Self::Size => &[SPRM_C_HPS],
             Self::Color => &[SPRM_C_ICO, SPRM_C_CV],
             Self::Font => &[SPRM_C_RG_FTC0],
@@ -2650,6 +2667,14 @@ impl Edit {
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         match value {
+            CharacterValue::Effect(_, enabled) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(u8::from(enabled));
+            },
+            CharacterValue::Highlight(color) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(color.wire_code());
+            },
             CharacterValue::Size(half_points) => {
                 if !(2..=3276).contains(&half_points) {
                     return Err(Error::Refused(Refusal::InvalidFontSize));
@@ -2821,7 +2846,14 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+        if matches!(
+            property,
+            CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
+        ) {
+            if self.check_run_effect(&span, property, &fragment)? {
+                return Ok(());
+            }
+        } else if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let before = self
@@ -8326,6 +8358,54 @@ mod tests {
             assert_eq!(paragraph.properties().justification, Justification::Left);
             assert!(!paragraph.properties().keep_on_page);
         }
+        assert_formatting_streams(&source, bytes, 13);
+    }
+
+    #[test]
+    fn character_effects_preserve_piece_and_position_tables_and_invert_exactly() {
+        use super::{CharacterEffect, CharacterValue};
+
+        let source =
+            Snapshot::from_bytes(doc_with_opaque_stream(&["one", "a😀b", "last"])).unwrap();
+        let mut edit = source.edit().unwrap();
+        let target = TextTarget::BodySpan {
+            paragraph: Position::new(1),
+            start: 1,
+            end: 3,
+        };
+        edit.set_character_value(
+            target,
+            CharacterValue::Effect(CharacterEffect::Outline, true),
+            false,
+        )
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        let bytes = commit.package().bytes();
+        assert_formatting_streams(&source, bytes, 12);
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
+        let runs = doc
+            .body_paragraph(Position::new(1))
+            .unwrap()
+            .unwrap()
+            .runs()
+            .unwrap();
+        assert_eq!(runs[1].text().unwrap(), "😀");
+        assert_eq!(runs[1].properties().is_outline, Some(true));
+        assert_eq!(runs[0].properties().is_outline, None);
+        assert_eq!(runs[2].properties().is_outline, None);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.package())
+                .unwrap()
+                .bytes(),
+            source.bytes()
+        );
+    }
+
+    fn assert_formatting_streams(source: &Snapshot, bytes: &[u8], index_slot: usize) {
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
         let mut old = OleFile::open(
             Cursor::new(source.bytes()),
             litchi_cfb::OleFileLimits::default(),
@@ -8348,18 +8428,18 @@ mod tests {
                     doc.fib().word_document_size().unwrap() as usize,
                     after.len()
                 );
-                // Only fcMac, cbMac and the PlcfBtePapx pointer may change
+                // Only fcMac, cbMac and the selected BTE pointer may change
                 // in the old prefix, including all old formatting pages.
                 for (index, &byte) in before.iter().enumerate() {
                     if !(28..32).contains(&index)
                         && !(64..68).contains(&index)
-                        && !(154 + 13 * 8..154 + 14 * 8).contains(&index)
+                        && !(154 + index_slot * 8..154 + (index_slot + 1) * 8).contains(&index)
                     {
                         assert_eq!(byte, after[index], "offset {index}");
                     }
                 }
             } else if path == [table] {
-                // CLX and CHPX are still at their original offsets.
+                // CLX and the other BTE are still at their original offsets.
                 assert!(after.starts_with(&before));
             } else {
                 assert_eq!(before, after);

@@ -761,7 +761,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(|error| (index, error))
     }
 
-    /// Set one valued direct character property (size, color or font).
+    /// Set one valued direct character property. Effects and highlights require
+    /// an ordinary body run addressed by [`body_text::TextTarget::BodySpan`].
     pub fn set_character_value(
         &mut self,
         target: body_text::TextTarget,

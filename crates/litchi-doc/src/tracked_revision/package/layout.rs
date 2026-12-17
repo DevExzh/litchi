@@ -1,4 +1,4 @@
-//! Copy-on-write PAPX pages for ordinary paragraph layout changes.
+//! Physical ownership checks for run and paragraph formatting, and copy-on-write PAPX pages.
 
 use super::{
     PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
@@ -6,12 +6,17 @@ use super::{
 };
 use crate::tracked_revision::codec::{papx_table_state, parse_bte};
 
+struct PrivateRange {
+    first: u32,
+    last: u32,
+    pieces: Vec<(u32, u32)>,
+}
+
 impl RevisionEditor {
-    /// A PAPX boundary inside a piece is interpreted as a paragraph end
-    /// ([MS-DOC] 2.4.2). Require the entire paragraph, including its CR,
-    /// in one piece and one private run. Physical gaps before or after the
-    /// paragraph are safe only when they contain no other live text.
-    fn layout_range(&self, start: u32, end: u32, before: &[u8]) -> Result<Option<(u32, u32)>> {
+    /// A private physical interval for an ordinary main-story range.
+    /// This includes fast saves only when the CLX has no piece modifiers,
+    /// every piece owns distinct bytes and the target lies in one piece.
+    fn private_text_range(&self, start: u32, end: u32) -> Result<Option<PrivateRange>> {
         if u16_at(&self.word, 8)? != 0 || start >= end || end > self.main_ccp {
             return Ok(None);
         }
@@ -30,6 +35,45 @@ impl RevisionEditor {
         }
         let spans = self.fc_intervals(start, end)?;
         let &[(first, last)] = spans.as_slice() else {
+            return Ok(None);
+        };
+        Ok(Some(PrivateRange {
+            first,
+            last,
+            pieces,
+        }))
+    }
+
+    pub(crate) fn can_format_run(&self, start: u32, end: u32) -> Result<bool> {
+        if u16_at(&self.word, 2)? < 0x00C1
+            || u16_at(&self.word, 10)? & 0x8100 != 0
+            || self.section_bounds == SectionBounds::InvalidSource
+            || self.unmodeled_cp_tables.contains(&super::PLCFFLD_MOM)
+            || self.private_text_range(start, end)?.is_none()
+            // The FKP builder joins successive FCs. A gap could silently
+            // extend the preceding modifier group into unrelated text.
+            || self.chpx.windows(2).any(|pair| pair[0].end != pair[1].start)
+        {
+            return Ok(false);
+        }
+        if self.section_bounds == SectionBounds::Unchecked {
+            super::properties::validate_section_streams(&self.word, &self.table)?;
+        }
+        Ok(self.has_uniform_character_format(start, end)?
+            && !self.has_special_character_format(start, end)?)
+    }
+
+    /// A PAPX boundary inside a piece is interpreted as a paragraph end
+    /// ([MS-DOC] 2.4.2). Require the entire paragraph, including its CR,
+    /// in one piece and one private run. Physical gaps before or after the
+    /// paragraph are safe only when they contain no other live text.
+    fn layout_range(&self, start: u32, end: u32, before: &[u8]) -> Result<Option<(u32, u32)>> {
+        let Some(PrivateRange {
+            first,
+            last,
+            pieces,
+        }) = self.private_text_range(start, end)?
+        else {
             return Ok(None);
         };
         let Some(run) = super::containing_papx(&self.papx, first) else {
@@ -197,6 +241,7 @@ mod tests {
         alias.start = 4;
         alias.end = 8;
         edit.pieces.push(alias);
+        assert!(!edit.can_format_run(0, 3).unwrap());
         assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
         edit.pieces.pop();
         let middle = edit.fc_at_cp(2).unwrap();
@@ -204,6 +249,24 @@ mod tests {
         edit.papx[0].grpprl.extend_from_slice(&[0x05, 0x24, 1]);
         assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
     }
+    #[test]
+    fn run_effect_requires_a_modern_unencrypted_single_piece_range() {
+        let mut edit = editor();
+        assert!(edit.can_format_run(0, 3).unwrap());
+        let original = edit.word.clone();
+        for (offset, value) in [(2, 0x0065u16), (2, 0x0068), (10, 0x8200), (10, 0x0300)] {
+            edit.word[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            assert!(!edit.can_format_run(0, 3).unwrap());
+            edit.word.clone_from(&original);
+        }
+        let mut tail = edit.pieces[0].clone();
+        tail.start = 2;
+        tail.fc += 4;
+        edit.pieces[0].end = 2;
+        edit.pieces.push(tail);
+        assert!(!edit.can_format_run(0, 3).unwrap());
+    }
+
     #[test]
     fn one_papx_run_covering_several_marks_is_never_split_for_one_owner() {
         let mut writer = crate::Builder::new();
