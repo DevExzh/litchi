@@ -1819,7 +1819,9 @@ impl RevisionEditor {
                 output.push(u8::from(enabled));
             }
             if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+                return Err(PackageError::UnsupportedStructure(
+                    crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+                ));
             }
             Ok(output)
         })?;
@@ -1895,7 +1897,9 @@ impl RevisionEditor {
             let mut output = retain_sprms(group, opcodes)?;
             output.extend_from_slice(fragment);
             if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+                return Err(PackageError::UnsupportedStructure(
+                    crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+                ));
             }
             Ok(output)
         })?;
