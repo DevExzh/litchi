@@ -1301,11 +1301,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if child
-            .view()
-            .format()?
-            .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true)))
-        {
+        if sheet_hidden(&child)? {
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
@@ -1395,6 +1391,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     Ok(())
 }
 
+fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = child.as_xlsx() {
+        return node.dump_hidden();
+    }
+    Ok(child
+        .view()
+        .format()?
+        .any(|prop| prop.key() == "hidden" && matches!(prop.value(), Value::Bool(true))))
+}
+
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     for child in children(sheet) {
         let child = child?;
@@ -1425,8 +1432,11 @@ fn last_step(node: &Node<'_>) -> String {
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
-fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
-    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = cell.as_xlsx() {
+        return node.dump_content();
+    }
     let mut kind = None;
     let mut formula = None;
     for prop in cell.view().format()? {
@@ -1436,6 +1446,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             _ => {},
         }
     }
+    Ok((kind, formula))
+}
+
+fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
+    let path = format!("/sheet[{sheet}]/{}", last_step(cell));
+    let (kind, formula) = cell_content(cell)?;
     // A cell reads `display` as its value formatted by its number format,
     // which the value and format items already rebuild. Writing `display`
     // sets a hyperlink's display text instead, so the dump never carries it.

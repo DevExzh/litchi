@@ -1163,6 +1163,34 @@ impl<'f> Node<'f> {
             .finish(|| self.props_unfenced(requested, true))
     }
 
+    /// Avoid a second projection of all sheet settings just for visibility.
+    pub(crate) fn dump_hidden(&self) -> Result<bool> {
+        self.file.0.owner.finish(|| {
+            Ok(matches!(&self.item, Item::Sheet(sheet) if sheet.handle.visibility().is_hidden()))
+        })
+    }
+
+    /// Read the two fields needed to encode a cell assignment without
+    /// projecting formatting, hyperlinks or rich text a second time.
+    pub(crate) fn dump_content(&self) -> Result<(Option<String>, Option<String>)> {
+        self.file.0.owner.finish(|| {
+            let Item::Cell(item) = &self.item else {
+                return Ok((None, None));
+            };
+            Ok(match item.state()? {
+                CellState::Stored(cell) => {
+                    let formula = match cell {
+                        xlsx::Cell::Formula(f) => Some(f.text().to_owned()),
+                        _ => None,
+                    };
+                    (Some(cell_type(cell).to_owned()), formula)
+                },
+                CellState::Stub => (Some("Number".to_owned()), None),
+                _ => (None, None),
+            })
+        })
+    }
+
     /// A dump targets a blank workbook, so only the presence of a theme
     /// matters. Neither the theme data nor the colour slots are needed.
     pub(crate) fn workbook_dump_props(&self) -> Result<(Format<'_>, bool)> {
