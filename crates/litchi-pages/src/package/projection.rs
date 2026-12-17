@@ -294,7 +294,22 @@ impl Package {
         &self,
         consume: impl FnOnce(Vec<Cow<'_, str>>) -> R,
     ) -> PackageResult<R> {
-        if !self.state.body_tables.attachments || self.state.projection.get().is_some() {
+        // Reuse a small attachment projection across text, Markdown and
+        // structured queries. Stop counting as soon as a batch warrants
+        // streaming. The graph walk still validates every declared anchor.
+        const SMALL_STORY: usize = 8;
+        let large_batch = || {
+            self.sections()
+                .iter()
+                .flat_map(|s| s.text_storages())
+                .flat_map(|storage| storage.text().matches('\u{fffc}'))
+                .nth(SMALL_STORY)
+                .is_some()
+        };
+        if !self.state.body_tables.attachments
+            || self.state.projection.get().is_some()
+            || !large_batch()
+        {
             return Ok(consume(self.text_blocks()?));
         }
         let limit = self.state.semantic_limits.max_text_bytes();
@@ -377,5 +392,26 @@ impl Package {
             }
             blocks.join("\n")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_body_projection_reuses_the_validated_tables() -> PackageResult<()> {
+        let package = Package::from_bytes(include_bytes!(
+            "../../../../test-data/iwork/pages/body-table-cells-native.pages"
+        ))?;
+        let plain = package.text()?;
+        let cached = package.state.projection.get().expect("cached short body");
+        assert!(!cached.attachments.is_empty());
+        assert!(std::ptr::eq(
+            package.body_attachments()?,
+            cached.attachments.as_ref()
+        ));
+        assert_eq!(package.with_text_blocks(|blocks| blocks.join("\n"))?, plain);
+        Ok(())
     }
 }
