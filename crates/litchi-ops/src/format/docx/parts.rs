@@ -1570,14 +1570,11 @@ pub(super) fn props<'a>(docx: &'a Docx, value: PartValue) -> Result<PartProps<'a
             let Some(note) = notes.get(index as usize) else {
                 return Ok(PartProps::None);
             };
-            let run = note
-                .first_text_properties()
-                .map_err(Error::from)?
-                .map(Box::new);
+            let (text, run) = note.text_with_properties().map_err(Error::from)?;
             PartProps::Note {
                 id: note.id(),
-                text: note.run_text().map_err(Error::from)?,
-                run,
+                text,
+                run: run.map(Box::new),
             }
         },
         PartValue::Notes(_) => PartProps::None,

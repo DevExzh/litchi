@@ -200,12 +200,119 @@ impl Note {
     /// # Errors
     /// Returns an error for malformed paragraph or run content.
     pub fn first_text_properties(&self) -> Result<Option<crate::properties::Run>> {
-        for paragraph in self.paragraphs()? {
-            if let Some(properties) = paragraph.first_note_properties()? {
-                return Ok(Some(properties));
+        self.text_with_properties().map(|(_, run)| run)
+    }
+
+    /// The same characters as [`Self::run_text`] and the direct formatting of
+    /// the first contributing addressable run, collected in one traversal.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or invalid namespace bindings.
+    pub fn text_with_properties(&self) -> Result<(String, Option<crate::properties::Run>)> {
+        use crate::namespace::{NamespaceCapture, is_wordprocessing_namespace};
+        use litchi_core::xml::ReaderOrigin;
+        use quick_xml::name::{Namespace, PrefixDeclaration};
+        use quick_xml::reader::NsReader;
+
+        let xml = self.xml_bytes();
+        let mut reader = NsReader::from_reader(xml);
+        let inherited = self.xml_data.namespace_bindings();
+        for (prefix, uri) in inherited.iter() {
+            let prefix = prefix
+                .as_deref()
+                .map_or(PrefixDeclaration::Default, PrefixDeclaration::Named);
+            reader
+                .resolver_mut()
+                .add(prefix, Namespace(uri))
+                .map_err(|e| Error::Xml(e.to_string()))?;
+        }
+        let origin = ReaderOrigin::of(xml);
+        let mut text = String::new();
+        let mut properties = None;
+        let mut runs = crate::part_scan::RunText::default();
+        let mut paragraph = None;
+        let mut excluded = None;
+        let mut candidate = None;
+        let mut depth = 0usize;
+        let mut count = 0usize;
+        loop {
+            let start = reader.buffer_position();
+            let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+            let content = runs.push::<true>(&event, crate::part_scan::NOTE_MARKS)?;
+            if let Some(value) = content {
+                text.push_str(value);
+            }
+            match event {
+                Event::Start(tag) => {
+                    count += 1;
+                    depth += 1;
+                    if depth > 128 || count > 1_000_000 {
+                        return Err(Error::InvalidFormat(
+                            "note exceeds the XML scan limit".into(),
+                        ));
+                    }
+                    if properties.is_some() || excluded.is_some() || candidate.is_some() {
+                        continue;
+                    }
+                    let word = || {
+                        is_wordprocessing_namespace(
+                            &reader.resolver().resolve_element(tag.name()).0,
+                        )
+                    };
+                    match tag.local_name().as_ref() {
+                        b"p" if paragraph.is_none() && word() => paragraph = Some(depth),
+                        _ if paragraph.is_none() => {},
+                        b"AlternateContent" | b"Choice" | b"Fallback" => excluded = Some(depth),
+                        b"sdt" | b"fldSimple" | b"txbxContent" if word() => excluded = Some(depth),
+                        b"r" if word() => candidate = Some((depth, start)),
+                        _ => {},
+                    }
+                },
+                Event::End(_) => {
+                    if let Some((at, offset)) = candidate
+                        && at == depth
+                    {
+                        candidate = None;
+                        if content.is_some_and(|s| !s.is_empty()) {
+                            // The run's bindings are still in scope at its closing tag.
+                            let scope = NamespaceCapture::with_inherited(inherited)
+                                .capture(reader.resolver())?;
+                            let pos = |n| {
+                                origin.offset(n).ok_or_else(|| {
+                                    Error::InvalidFormat("note offset overflow".into())
+                                })
+                            };
+                            properties = Some(crate::properties::parse_run(
+                                &xml[pos(offset)?..pos(reader.buffer_position())?],
+                                &scope,
+                            )?);
+                        }
+                    }
+                    if excluded == Some(depth) {
+                        excluded = None;
+                    }
+                    if paragraph == Some(depth) {
+                        paragraph = None;
+                    }
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| Error::InvalidFormat("unmatched note tag".into()))?;
+                },
+                Event::Empty(_) => {
+                    count += 1;
+                    if count > 1_000_000 {
+                        return Err(Error::InvalidFormat(
+                            "note exceeds the XML scan limit".into(),
+                        ));
+                    }
+                },
+                Event::Eof if depth == 0 => return Ok((text, properties)),
+                Event::Eof | Event::DocType(_) => {
+                    return Err(Error::InvalidFormat("invalid note XML".into()));
+                },
+                _ => {},
             }
         }
-        Ok(None)
     }
 
     /// Get the XML bytes of this note.

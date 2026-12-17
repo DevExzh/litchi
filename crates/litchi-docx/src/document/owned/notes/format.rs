@@ -45,7 +45,10 @@ impl NoteFormat {
         Ok(())
     }
 
-    fn apply(&self, run: &mut Run, scripts: bool, text: &str) {
+    fn apply(&self, run: &mut Run, selection: &Selection, text: &str) {
+        let scripts = selection.cs == Some(true)
+            || selection.rtl == Some(true)
+            || text.chars().any(complex_character);
         if let Some(bold) = self.bold
             && (run.bold != Some(bold) || scripts)
         {
@@ -83,6 +86,8 @@ impl NoteFormat {
             let latin = slots.ascii.as_ref().or(slots.h_ansi.as_ref());
             if scripts
                 || latin != Some(font)
+                || (text.chars().any(|c| east_asian_font(c, selection.hint))
+                    && (slots.east_asia.as_ref() != Some(font) || slots.east_asia_theme.is_some()))
                 || (!text.is_ascii() && slots.h_ansi.as_ref() != Some(font))
                 || (text.chars().any(|c| c.is_ascii()) && slots.ascii.as_ref() != Some(font))
                 || slots.ascii_theme.is_some()
@@ -120,7 +125,7 @@ impl Edit<Package> {
         if target.rich || target.runs.is_empty() {
             return Err(complex());
         }
-        let styles = Scripts::new(self.style_catalog()?)?;
+        let styles = RunStyles::new(self.style_catalog()?)?;
         let mut output = Vec::new();
         let mut cursor = 0;
         for run in &target.runs {
@@ -129,11 +134,14 @@ impl Edit<Package> {
             let bindings = run.bindings.as_deref().ok_or_else(complex)?;
             let current = properties::parse_run(bytes, bindings)?;
             let mut changed = current.clone();
-            format.apply(
-                &mut changed,
-                styles.required(&current, run.paragraph_style.as_deref(), text)?,
-                text,
-            );
+            let mut direct = Selection::default();
+            direct.inherit(&current);
+            let selected = styles.resolve(
+                current.style.as_deref(),
+                run.paragraph_style.as_deref(),
+                direct,
+            )?;
+            format.apply(&mut changed, &selected, text);
             if let Some(spliced) = properties::splice_run(bytes, &current, &changed, bindings)
                 .map_err(|e| match e {
                     properties::SpliceError::Refused(reason) => Error::Refused {
@@ -157,27 +165,34 @@ impl Edit<Package> {
     }
 }
 
-/// For a Latin run the ordinary properties suffice only if neither the
-/// direct formatting nor the applicable styles select complex script.
+/// Properties that affect whether ordinary formatting will be visible.
 #[derive(Default)]
 struct Selection {
     cs: Option<bool>,
     rtl: Option<bool>,
+    hidden: bool,
+    hint: Option<properties::FontHint>,
 }
 
 impl Selection {
     fn inherit(&mut self, props: &Run) {
         self.cs = self.cs.or(props.complex_script);
         self.rtl = self.rtl.or(props.right_to_left);
+        self.hint = self
+            .hint
+            .or_else(|| props.fonts.as_ref().and_then(|fonts| fonts.hint));
+        // A style-level vanish is a toggle. Do not assume a run is
+        // visible when more than one level can affect the toggle.
+        self.hidden |= props.vanish == Some(true);
     }
 }
 
-struct Scripts {
+struct RunStyles {
     catalog: Option<Catalog>,
     defaults: Selection,
 }
 
-impl Scripts {
+impl RunStyles {
     fn new(catalog: Option<Catalog>) -> Result<Self> {
         let mut defaults = Selection::default();
         if let Some(styles) = &catalog {
@@ -193,27 +208,24 @@ impl Scripts {
                 };
                 defaults.cs = flag(b"cs");
                 defaults.rtl = flag(b"rtl");
+                defaults.hidden = flag(b"vanish") == Some(true);
+                defaults.hint = tree
+                    .child(mark, b"rFonts")
+                    .and_then(|at| tree.elements[at].attribute(b"hint"))
+                    .and_then(properties::FontHint::from_xml);
             }
         }
         Ok(Self { catalog, defaults })
     }
 
-    fn required(&self, run: &Run, paragraph: Option<&str>, text: &str) -> Result<bool> {
-        // Basic Latin, Latin-1, Latin Extended A/B, combining accents and
-        // Latin Extended Additional share the ordinary Word font slots.
-        if !text
-            .chars()
-            .all(|c| matches!(c,'\0'..='\u{024f}'|'\u{0300}'..='\u{036f}'|'\u{1e00}'..='\u{1eff}'))
-        {
-            return Ok(true);
-        }
-        let mut selected = Selection::default();
-        selected.inherit(run);
+    fn resolve(
+        &self,
+        character: Option<&str>,
+        paragraph: Option<&str>,
+        mut selected: Selection,
+    ) -> Result<Selection> {
         if let Some(catalog) = &self.catalog {
-            for (id, kind) in [
-                (run.style.as_deref(), Type::Character),
-                (paragraph, Type::Paragraph),
-            ] {
+            for (id, kind) in [(character, Type::Character), (paragraph, Type::Paragraph)] {
                 let mut next = id.and_then(|key| catalog.get(key)).or_else(|| {
                     catalog
                         .entries()
@@ -226,12 +238,93 @@ impl Scripts {
                     if depth > 128 {
                         return Err(complex());
                     }
-                    selected.inherit(&catalog.run_properties(entry)?);
+                    let properties = catalog.run_properties(entry)?;
+                    if properties
+                        .invalid_properties()
+                        .any(|k| matches!(k, "cs" | "rtl" | "vanish"))
+                    {
+                        return Err(complex());
+                    }
+                    selected.inherit(&properties);
                     next = entry.based_on().and_then(|key| catalog.get(key));
                 }
             }
         }
-        Ok(selected.cs.or(self.defaults.cs) == Some(true)
-            || selected.rtl.or(self.defaults.rtl) == Some(true))
+        selected.cs = selected.cs.or(self.defaults.cs);
+        selected.rtl = selected.rtl.or(self.defaults.rtl);
+        selected.hint = selected.hint.or(self.defaults.hint);
+        selected.hidden |= self.defaults.hidden;
+        Ok(selected)
     }
+}
+
+impl Edit<Package> {
+    /// Choose the earliest visible source. Unstyled insertions inherit the
+    /// first paragraph. Visibility must also account for staged style edits.
+    pub(super) fn replacement_source(&self, target: &Target) -> Result<usize> {
+        let styles = self
+            .related_part(super::super::styles::styles_relationship(self.is_strict()?))?
+            .map(|(name, _)| self.part_payload(&name)?.ok_or_else(complex))
+            .transpose()?;
+        // XML names cannot contain references. The absence of this local
+        // name rules out inherited hiding without indexing the styles part.
+        let catalog = match styles {
+            Some(xml)
+                if std::str::from_utf8(&xml)
+                    .map_err(|_| complex())?
+                    .contains("vanish") =>
+            {
+                Some(Catalog::from_xml(xml)?)
+            },
+            _ => None,
+        };
+        let styles = RunStyles::new(catalog)?;
+        if target.runs.is_empty() {
+            if styles
+                .resolve(None, target.first_style.as_deref(), Selection::default())?
+                .hidden
+            {
+                return Err(complex());
+            }
+            return Ok(0);
+        }
+        for (index, run) in target.runs.iter().enumerate() {
+            let hidden = match run.hidden {
+                Some(hidden) => hidden,
+                None => {
+                    styles
+                        .resolve(
+                            run.character_style.as_deref(),
+                            run.paragraph_style.as_deref(),
+                            Selection::default(),
+                        )?
+                        .hidden
+                },
+            };
+            if !hidden {
+                return Ok(index);
+            }
+        }
+        Err(complex())
+    }
+}
+
+// ECMA-376 §17.3.2.7 and §17.3.2.30 allow cs and rtl to force the
+// complex-script properties for the entire run. Without an override, only
+// text in complex-script ranges needs the extra bold, italic and size slots.
+fn complex_character(c: char) -> bool {
+    matches!(u32::from(c),
+        0x0590..=0x109f | 0x1780..=0x18af | 0x1900..=0x1cff |
+        0xa800..=0xabff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff |
+        0x10800..=0x11fff | 0x1e800..=0x1eeff)
+}
+
+// Word's eastAsia font slot also covers ambiguous punctuation when the
+// run requests an East Asian hint ([MS-OI29500] 2.1.88).
+fn east_asian_font(c: char, hint: Option<properties::FontHint>) -> bool {
+    let value = u32::from(c);
+    matches!(value,0x1100..=0x11ff | 0x2f00..=0x9fff | 0xa000..=0xa4cf |
+        0xac00..=0xd7af | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xffef | 0x20000..=0x323af)
+        || (hint == Some(properties::FontHint::EastAsia)
+            && matches!(value,0xa0..=0x04ff | 0x1e00..=0x1eff | 0x2000..=0x27bf | 0x2e80..=0x2eff | 0xe000..=0xf8ff))
 }

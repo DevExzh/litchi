@@ -254,17 +254,22 @@ impl Edit<Package> {
         if target.rich {
             // An equal write on an otherwise non-replaceable note is safe
             // only after proving the physical note identity.
-            if part_scan::note_text(&xml[target.note])? == text {
+            if part_scan::note_matches(&xml[target.note], text)? {
                 return Ok(self);
             }
             return Err(guard::complex());
         }
-        if target.text == text {
+        let source = if text.is_empty() {
+            0
+        } else {
+            self.replacement_source(&target)?
+        };
+        if source == 0 && target.text == text && !target.other_controls {
             return Ok(self);
         }
         let mut output = Vec::with_capacity(xml.len());
         let mut cursor = 0;
-        if let Some(first) = target.runs.first() {
+        if let Some(first) = target.runs.get(source) {
             let open = &xml[first.range.start..first.open_end];
             let properties = first.properties.clone().map(|range| &xml[range]);
             let mut replacement = text_run(tag_prefix(open), properties, text)?;
@@ -278,7 +283,7 @@ impl Edit<Package> {
             }
             for (index, run) in target.runs.iter().enumerate() {
                 output.extend_from_slice(&xml[cursor..run.range.start]);
-                if index == 0 {
+                if index == source {
                     output.extend_from_slice(&replacement);
                 }
                 cursor = run.range.end;
@@ -302,7 +307,8 @@ impl Edit<Package> {
         }
         output.extend_from_slice(&xml[cursor..]);
         let end = output.len() - (xml.len() - target.note.end);
-        if part_scan::note_text(&output[target.note.start..end])? != text {
+        let updated = &output[target.note.start..end];
+        if !part_scan::note_matches(updated, text)? {
             return Err(guard::complex());
         }
         self.replace_part(&name, output)

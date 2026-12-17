@@ -97,6 +97,8 @@ pub(super) struct TextRun {
     pub bindings: Option<NamespaceBindings>,
     pub characters: Range<usize>,
     pub paragraph_style: Option<Arc<str>>,
+    pub character_style: Option<Arc<str>>,
+    pub hidden: Option<bool>,
 }
 
 #[derive(Default)]
@@ -107,6 +109,8 @@ pub(super) struct Target {
     pub paragraph: Option<Range<usize>>,
     pub close: Option<usize>,
     pub rich: bool,
+    pub other_controls: bool,
+    pub first_style: Option<Arc<str>>,
 }
 
 fn property_bit(name: &[u8]) -> u16 {
@@ -122,6 +126,8 @@ fn property_bit(name: &[u8]) -> u16 {
         b"u" => 256,
         b"rtl" => 512,
         b"cs" => 1024,
+        b"vanish" => 2048,
+        b"rStyle" => 4096,
         _ => 0,
     }
 }
@@ -191,6 +197,7 @@ impl Scan {
                 self.run = TextRun {
                     range: range.clone(),
                     open_end: range.end,
+                    paragraph_style: self.paragraph_style.clone(),
                     ..TextRun::default()
                 };
                 self.marker = false;
@@ -201,7 +208,7 @@ impl Scan {
             (
                 3,
                 b"proofErr" | b"bookmarkStart" | b"bookmarkEnd" | b"commentRangeStart"
-                | b"commentRangeEnd",
+                | b"commentRangeEnd" | b"permStart" | b"permEnd",
             ) => {},
             (4, b"rPr") => {
                 if self.run.properties.replace(range).is_some() {
@@ -223,6 +230,20 @@ impl Scan {
                     return Err(complex());
                 }
                 self.seen |= bit;
+                if name == b"vanish" || name == b"rStyle" {
+                    let value = crate::namespace::word_attribute_value(
+                        tag,
+                        b"val",
+                        tag.decoder(),
+                        resolver,
+                    )?;
+                    if name == b"vanish" {
+                        self.run.hidden =
+                            Some(part_scan::on_off(value.as_deref()).ok_or_else(complex)?);
+                    } else {
+                        self.run.character_style = Some(Arc::from(value.ok_or_else(complex)?));
+                    }
+                }
             },
             (2..=4, _) => self.target.rich = true,
             (_, b"r" | b"t") => self.target.rich = true,
@@ -237,13 +258,14 @@ impl Scan {
             return Ok(());
         };
         if self.marker {
-            if !text.chars().all(|ch| ch == '\t') {
+            if !text.chars().all(|ch| matches!(ch, ' ' | '\t')) {
                 return Err(complex());
             }
         } else if !text.is_empty() {
             self.run.range.end = end;
             let start = self.target.text.len();
             self.target.text.push_str(text);
+            self.target.other_controls |= self.content.other_controls;
             self.run.characters = start..self.target.text.len();
             self.target.runs.push(std::mem::take(&mut self.run));
         }
@@ -332,16 +354,28 @@ impl Target {
                             selected = !empty;
                         }
                     } else if selected {
-                        if !same(resolved) {
+                        // These property extensions are metadata. Keep their
+                        // original bytes inside the paragraph or retained run.
+                        let extension = matches!(resolved,ResolveResult::Bound(Namespace(uri))
+                            if !word && ((scan.paragraph_properties && name==b"extLst" && empty)
+                                || (scan.in_properties && uri==b"http://schemas.microsoft.com/office/word/2010/wordml"
+                                    && matches!(name,b"glow"|b"srgbClr"|b"schemeClr"|b"alpha"))));
+                        if !extension && !same(resolved) {
                             return Err(complex());
                         }
                         // Once an unsupported wrapper is seen, its nested
                         // content cannot contribute direct replacement spans.
                         if !scan.target.rich {
                             scan.start(kind, depth, &tag, resolver, start..end, empty)?;
+                            if depth == 4
+                                && scan.paragraph_properties
+                                && name == b"pStyle"
+                                && scan.target.close.is_none()
+                            {
+                                scan.target.first_style = scan.paragraph_style.clone();
+                            }
                             if details && depth == 3 && name == b"r" {
                                 scan.run.bindings = Some(scan.scopes.capture(resolver)?);
-                                scan.run.paragraph_style = scan.paragraph_style.clone();
                             }
                         }
                     }

@@ -150,7 +150,7 @@ impl Edit<Package> {
     }
 }
 
-const fn styles_relationship(strict: bool) -> &'static str {
+pub(super) const fn styles_relationship(strict: bool) -> &'static str {
     if strict {
         STRICT_STYLES_RELATIONSHIP
     } else {

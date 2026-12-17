@@ -585,3 +585,146 @@ fn native_note_replacement_removes_controls_and_supports_normal_zero() {
         }
     }
 }
+
+#[test]
+fn replacement_uses_visible_formatting_or_refuses_an_invisible_source() {
+    let style = r#"<w:style w:type="character" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="character" w:styleId="Child"><w:basedOn w:val="Hidden"/></w:style>"#;
+    for kind in ["footnote", "endnote"] {
+        let path = format!("/{kind}[7]");
+        for hidden in [
+            "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Secret</w:t></w:r>",
+            "<w:r><w:rPr><w:vanish/></w:rPr><w:tab/></w:r>",
+            r#"<w:r><w:rPr><w:rStyle w:val="Child"/></w:rPr><w:t>Secret</w:t></w:r>"#,
+        ] {
+            for eager in [false, true] {
+                let xml = notes(kind, hidden);
+                let file = open(eager, package_with(kind, &xml, false, None, Some(style)));
+                assert!(
+                    file.set(path.as_str(), props(&[("text", "Changed")]))
+                        .is_err()
+                );
+                let visible = "<w:r><w:rPr><w:b/></w:rPr><w:t>Matter</w:t></w:r>";
+                let xml = notes(kind, &format!("{hidden}{visible}"));
+                let file = open(eager, package_with(kind, &xml, false, None, Some(style)));
+                let edited = file
+                    .set(path.as_str(), props(&[("text", "Changed")]))
+                    .unwrap();
+                let bytes = edited.to_bytes().unwrap();
+                let part = part(&bytes, &format!("word/{kind}s.xml"));
+                assert!(
+                    !part.contains("vanish") && !part.contains("Child") && !part.contains("Secret")
+                );
+                let after = open(eager, bytes);
+                assert_eq!(property(&after, &path, "text").as_deref(), Some("Changed"));
+                assert_eq!(property(&after, &path, "bold").as_deref(), Some("true"));
+            }
+        }
+    }
+}
+
+#[test]
+fn flattened_controls_do_not_make_a_replacement_equal() {
+    for kind in ["footnote", "endnote"] {
+        let path = format!("/{kind}[7]");
+        for (control, expected, tag) in [
+            (r#"</w:t><w:br w:type="page"/><w:t>"#, "A\nB", "<w:br/>"),
+            (r#"</w:t><w:br w:type="column"/><w:t>"#, "A\nB", "<w:br/>"),
+            (r#"</w:t><w:br w:clear="all"/><w:t>"#, "A\nB", "<w:br/>"),
+            ("</w:t><w:cr/><w:t>", "A\nB", "<w:br/>"),
+            (
+                r#"</w:t><w:ptab w:alignment="right" w:relativeTo="margin" w:leader="dot"/><w:t>"#,
+                "A\tB",
+                "<w:tab/>",
+            ),
+            ("&#10;", "A\nB", "<w:br/>"),
+            ("&#9;", "A\tB", "<w:tab/>"),
+        ] {
+            let xml = notes(kind, &format!("<w:r><w:t>A{control}B</w:t></w:r>"));
+            let file = open(false, package(kind, &xml, false));
+            let changed = file
+                .set(path.as_str(), props(&[("text", expected)]))
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let contents = part(&changed, &format!("word/{kind}s.xml"));
+            assert!(
+                contents.contains(tag) && !contents.contains(control),
+                "{contents}"
+            );
+            let after = open(true, changed.clone());
+            assert_eq!(property(&after, &path, "text").as_deref(), Some(expected));
+            let same = after
+                .set(path.as_str(), props(&[("text", expected)]))
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == changed);
+        }
+    }
+}
+
+#[test]
+fn direct_text_splices_preserve_ranges_spacing_and_nontext_metadata() {
+    let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+    let start = r#"<w:permStart w:id="2" w:edGrp="everyone"/>"#;
+    let end = r#"<w:permEnd w:id="2"/>"#;
+    let glow = r#"<w14:glow w14:rad="100"><w14:srgbClr w14:val="FF0000"/></w14:glow>"#;
+    for kind in ["footnote", "endnote"] {
+        let marker = format!(r#"<w:r><w:{kind}Ref/><w:t xml:space="preserve"> </w:t></w:r>"#);
+        let ppr = "<w:pPr><x:extLst/></w:pPr>";
+        let xml = notes(
+            kind,
+            &format!("{start}<w:r><w:rPr>{glow}</w:rPr><w:t>Old</w:t></w:r>{end}"),
+        )
+        .replace(
+            &format!(r#"xmlns:mc="{MC}""#),
+            &format!(
+                r#"xmlns:mc="{MC}" xmlns:x="urn:other" xmlns:w14="{w14}" mc:Ignorable="x w14""#
+            ),
+        )
+        .replace(
+            &format!("<w:r><w:{kind}Ref/></w:r>"),
+            &format!("{ppr}{marker}"),
+        );
+        for eager in [false, true] {
+            let file = open(eager, package(kind, &xml, false));
+            let path = format!("/{kind}[7]");
+            let changed = file
+                .set(path.as_str(), props(&[("text", "Changed")]))
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let contents = part(&changed, &format!("word/{kind}s.xml"));
+            for kept in [start, end, glow, &marker, ppr] {
+                assert!(contents.contains(kept), "{contents}");
+            }
+            assert_eq!(
+                property(&open(eager, changed), &path, "text").as_deref(),
+                Some("Changed")
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_script_and_punctuation_assignments_are_byte_exact() {
+    for kind in ["footnote", "endnote"] {
+        for text in ["Jean’s Café", "A—B", "€10", "Καφές", "Москва", "手"] {
+            let body = format!(
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Serif" w:hAnsi="Serif" w:eastAsia="Serif"/><w:b/><w:i/><w:sz w:val="48"/></w:rPr><w:t>{text}</w:t></w:r>"#
+            );
+            let bytes = package(kind, &notes(kind, &body), false);
+            let file = open(false, bytes.clone());
+            let same = file
+                .set(
+                    format!("/{kind}[7]").as_str(),
+                    props(&[
+                        ("bold", "true"),
+                        ("italic", "true"),
+                        ("size", "24pt"),
+                        ("font", "Serif"),
+                    ]),
+                )
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == bytes, "{kind} {text}");
+        }
+    }
+}
