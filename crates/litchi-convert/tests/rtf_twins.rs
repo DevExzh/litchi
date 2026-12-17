@@ -262,3 +262,22 @@ fn paragraph_fill_survives_docx_and_rtf_without_coloring_the_run() {
         assert!(marked_run(&bytes).shading.is_none());
     }
 }
+
+#[test]
+fn off_palette_highlight_cannot_replace_an_explicit_background() {
+    use litchi_convert::{Category, Reason, Severity};
+    let input = br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;\red50\green60\blue70;}Before {\highlight1\chcbpat2 Marked} after\par}";
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let props = marked_run(&result.output);
+    assert_eq!(
+        props.shading.unwrap().fill,
+        Some(litchi_core::RGBColor::new(50, 60, 70))
+    );
+    assert!(
+        result
+            .report
+            .findings_in(Category::CharacterFormatting)
+            .any(|f| f.severity == Severity::Dropped
+                && matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="RTF highlight1"))
+    );
+}

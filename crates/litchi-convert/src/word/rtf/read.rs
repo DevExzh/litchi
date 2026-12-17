@@ -2094,16 +2094,31 @@ macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$
 
 fn audit_run(f: &r::Formatting, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Result<()> {
     let default_language = raw.language_defaults().primary.map(|id| id.value());
+    let background = f
+        .character_shading
+        .and_then(|s| s.background_color)
+        .or(f.background_color);
+    if let Some(id) = background
+        && id != 0
+        && usize::from(id) >= raw.color_table().colors().len()
+    {
+        rec.dropped(
+            Category::CharacterFormatting,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?;
+    }
     if let Some(id) = f.highlight_color
         && super::format::highlight(raw, id).is_none()
     {
-        rec.degraded(
-            Category::CharacterFormatting,
-            Location::Document,
-            Reason::UnmappedSourceItem {
-                name: format!("RTF highlight{id}"),
-            },
-        )?;
+        let reason = Reason::UnmappedSourceItem {
+            name: format!("RTF highlight{id}"),
+        };
+        if background.is_some() || rgb(raw, id).is_none() {
+            rec.dropped(Category::CharacterFormatting, Location::Document, reason)?;
+        } else {
+            rec.degraded(Category::CharacterFormatting, Location::Document, reason)?;
+        }
     }
     let base = r::Formatting::default();
     let unmapped_associated = r::AssociatedCharacterFormatting {
