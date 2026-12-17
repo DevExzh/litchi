@@ -84,7 +84,7 @@ fn list_ids(model: &[u8]) -> Result<[Option<u64>; 5]> {
 // Only the type and segment references participate in admission. Protobuf
 // permits arbitrary ordering, so skip inline values by their encoded lengths
 // even when the producer placed a segment after them.
-fn segments(mut bytes: &[u8], mut visit: impl FnMut(u64)) -> Result<()> {
+fn segments(mut bytes: &[u8], mut visit: impl FnMut(u64) -> bool) -> Result<()> {
     use litchi_iwa_common::LimitKind;
     if bytes.len() > WireLimits::MAX_INPUT_BYTES {
         return Err(Error::LimitExceeded {
@@ -119,8 +119,9 @@ fn segments(mut bytes: &[u8], mut visit: impl FnMut(u64)) -> Result<()> {
                     .ok_or_else(|| Error::InvalidFormat("truncated table list field".into()))?;
                 if tag == 0x22
                     && let Some(id) = identifier(payload)?
+                    && !visit(id)
                 {
-                    visit(id);
+                    break;
                 }
                 bytes = tail;
             },
@@ -132,8 +133,9 @@ fn segments(mut bytes: &[u8], mut visit: impl FnMut(u64)) -> Result<()> {
                     if field.number() == 4
                         && field.wire_type() == 2
                         && let Some(id) = identifier(field.payload())?
+                        && !visit(id)
                     {
-                        visit(id);
+                        break;
                     }
                 }
                 return Ok(());
@@ -201,6 +203,9 @@ where
                         ids[count] = id;
                     }
                     count += 1;
+                    // Once the owner is excluded, the tail can only
+                    // matter to a different, still eligible owner.
+                    count <= MAX_SEGMENTS
                 })
                 .map_err(&map_error)?;
                 if count == start {
@@ -236,9 +241,33 @@ where
                 if let Some(&first) = owners.get(&id) {
                     eligible[first] = false;
                 }
+                true
             })
             .map_err(&map_error)?;
         }
     }
     Ok(eligible)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_stops_at_the_first_excess_segment() -> Result<()> {
+        for width in [64, 256, 1024] {
+            // Both ordinary and extended envelopes obey the same early stop.
+            for header in [&[8, 1][..], &[8, 1, 0x28, 1][..]] {
+                let mut root = header.to_vec();
+                root.extend([0x22, 2, 8, 1].repeat(width));
+                let mut count = 0;
+                segments(&root, |_| {
+                    count += 1;
+                    count <= MAX_SEGMENTS
+                })?;
+                assert_eq!(count, MAX_SEGMENTS + 1);
+            }
+        }
+        Ok(())
+    }
 }

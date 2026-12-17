@@ -1043,8 +1043,9 @@ fn document_tables_require_private_segments_with_bounded_fan_in() {
         vec![12],
         vec![],
         (20..28).collect(),
-        (30..39).collect(),
-        vec![38],
+        // The narrow owner shares only the last reference of a wide list.
+        (100..1124).collect(),
+        vec![1123],
         vec![40],
     ]
     .map(|ids| list_root_with_segments(SidecarKind::Strings, &[], &ids));
