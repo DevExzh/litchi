@@ -514,6 +514,24 @@ impl Docx {
         }
     }
 
+    pub(crate) fn begin_group(&self) -> Self {
+        Self(self.0.with_group(true))
+    }
+
+    /// Only the final endpoint escapes the transaction. Intermediate
+    /// handles are kept privately by the patch for source fencing.
+    pub(crate) fn finish_group(&self) -> Result<Self> {
+        let checked = match self.owner() {
+            DocxOwner::Eager(package) => package.finish_staged_stories()?,
+            DocxOwner::Source(_) => None,
+        };
+        let file = Self(self.0.with_group(false));
+        Ok(match checked {
+            Some(package) => file.adopt_eager_package(package),
+            None => file,
+        })
+    }
+
     /// Adopt a committed owning package without serializing and reopening it.
     ///
     /// The edit transaction has already validated the package's changed

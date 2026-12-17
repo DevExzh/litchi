@@ -111,7 +111,12 @@ impl Edit<Package> {
         updated.extend_from_slice(&xml[..open_end]);
         updated.extend_from_slice(edited);
         updated.extend_from_slice(&xml[close..]);
-        self.replace_part(&name, updated).map_err(E::from)?;
+        // The caller can replace the entire tree. Only a projection of
+        // the original wrapper has a complete record of its splices.
+        let splices = std::ptr::eq(staged.source().xml_bytes(), snapshot.xml_bytes())
+            .then_some(staged.block_readback);
+        self.replace_part_with_splices(&name, updated, splices)
+            .map_err(E::from)?;
         Ok(output)
     }
 }

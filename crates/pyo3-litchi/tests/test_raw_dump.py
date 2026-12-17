@@ -10,13 +10,15 @@ have their declared types.
 from __future__ import annotations
 
 import base64
+import io
 import struct
 import typing
 import unittest
+import zipfile
 
 from _support import L, fixture
 from _typecheck import violations
-from litchi_py import AddedPart, ErrorCode, FileFormat, PartInfo, PartType, RawAction, RawSetResult, ViewMode
+from litchi_py import AddedPart, ErrorCode, File, FileFormat, PartInfo, PartType, RawAction, RawSetResult, ViewMode
 from litchi_py.types import MetaItem, Validation
 
 
@@ -66,6 +68,123 @@ class DumpTests(unittest.TestCase):
                 items = L.create(kind).dump()
                 self.assertEqual(items[0]["command"], "meta")
                 self.assertEqual(L.create(kind).batch(items).file.dump(), items)
+
+    def test_strict_dump_refuses_table_text_that_would_expand_past_the_attribute_limit(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        # The source can use literal double quotes inside a single-quoted
+        # attribute. Replay must escape each quote to six bytes.
+        quotes = '"' * 174_763
+        for tag in ("tblCaption", "tblDescription"):
+            table = (
+                f"<w:tbl><w:tblPr><w:{tag} w:val='{quotes}'/></w:tblPr><w:tblGrid/>"
+                "<w:tr><w:tc><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            )
+            data = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+                for name in src.namelist():
+                    part = src.read(name)
+                    if name == "word/document.xml":
+                        part = part.replace(b"<w:body>", b"<w:body>" + table.encode())
+                    dst.writestr(name, part)
+            source = L.open_bytes(data.getvalue())
+            with self.assertRaises(L.LitchiError) as raised:
+                source.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = blank.batch(source.dump()).file
+            self.assertIn("Retained", L.open_bytes(replay.to_bytes()).text())
+
+    def test_strict_docx_dump_checks_the_replay_template_for_run_attributes(self) -> None:
+        # A bare document keeps the four-byte tab reference. Replaying the
+        # same value onto the default template expands that reference by one.
+        blank = L.create(FileFormat.Docx)
+        data = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+            for name in src.namelist():
+                part = src.read(name)
+                if name == "word/document.xml":
+                    part = (
+                        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                        b'<w:body><w:p><w:r><w:t>Retained</w:t></w:r></w:p></w:body></w:document>'
+                    )
+                dst.writestr(name, part)
+        path = "/body/p[1]/r[1]"
+        value = "x" * 1_048_571 + "\tZ"
+        for key in ("font.ascii", "lang.latin"):
+            source = L.open_bytes(data.getvalue()).set(path, {key: value, "bold": True})
+            saved = L.open_bytes(source.to_bytes())
+            self.assertEqual(saved.get(path)["format"][key], value)
+            with self.assertRaises(L.LitchiError) as raised:
+                saved.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = blank.batch(saved.dump()).file
+            reopened = L.open_bytes(replay.to_bytes())
+            self.assertEqual(reopened.text(), "Retained")
+            formatting = reopened.get(path)["format"]
+            self.assertNotIn(key, formatting)
+            self.assertTrue(formatting["bold"])
+
+    def test_strict_docx_dump_keeps_values_shortened_by_the_replay_projection(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        doc = blank.batch([{"command": "add", "parent": "/body", "type": "paragraph",
+                            "props": {"text": "Retained"}}]).file
+        path = "/body/p[1]/r[1]"
+        # The serializer escapes > to four bytes. The template's compatibility
+        # projection presents one byte to the block reader.
+        value = ">" * 262_145
+        for key in ("font.ascii", "font.ea", "lang.latin", "lang.cs"):
+            source = doc.set(path, {key: value})
+            commands = source.dump(strict=True)
+            replay = blank.batch(commands).file
+            saved = L.open_bytes(replay.to_bytes())
+            self.assertEqual(saved.get(path)["format"][key], value)
+            self.assertEqual(saved.dump(strict=True), commands)
+
+    def test_docx_dump_limits_serialized_font_and_language_tags(self) -> None:
+        blank = L.create(FileFormat.Docx)
+        path = "/body/p[1]/r[1]"
+
+        def authored(tag: str) -> File:
+            data = io.BytesIO()
+            run = f"<w:p><w:r><w:rPr>{tag}<w:b/></w:rPr><w:t>Keep</w:t></w:r></w:p>"
+            with zipfile.ZipFile(io.BytesIO(blank.to_bytes())) as src, zipfile.ZipFile(data, "w") as dst:
+                for name in src.namelist():
+                    part = src.read(name)
+                    if name == "word/document.xml":
+                        part = part.replace(b"<w:body>", b"<w:body>" + run.encode())
+                    dst.writestr(name, part)
+            return L.open_bytes(data.getvalue())
+
+        def check_omission(tag: str, key: str) -> None:
+            source = authored(tag)
+            self.assertIn(key, source.get(path)["format"])
+            with self.assertRaises(L.LitchiError) as raised:
+                source.dump(strict=True)
+            self.assertEqual(raised.exception.code, ErrorCode.UnsupportedProperty)
+            replay = L.open_bytes(blank.batch(source.dump()).file.to_bytes())
+            self.assertEqual(replay.text(), "Keep")
+            self.assertTrue(replay.get(path)["format"]["bold"])
+            self.assertNotIn(key, replay.get(path)["format"])
+
+        for key, pattern in (
+            ("font.ascii", '<w:rFonts w:ascii="{}"/>'),
+            ("lang.latin", '<w:lang w:val="{}"/>'),
+            ("font.latin", '<w:rFonts w:ascii="{0}" w:hAnsi="{0}"/>'),
+        ):
+            # The Latin shorthand duplicates its value in the same tag.
+            slots = 2 if key == "font.latin" else 1
+            available = (4_194_304 - len(pattern.format(""))) // slots
+            value = ">" * (available // 4) + "a" * (available % 4)
+            saved = blank.batch(authored(pattern.format(value)).dump(strict=True)).file.to_bytes()
+            self.assertEqual(L.open_bytes(saved).get(path)["format"][key], value)
+            check_omission(pattern.format(value + "x"), key)
+
+        # Individually admissible attributes can overflow together.
+        quotes = '"' * 174_761
+        attrs = " ".join(
+            f"w:{name}='{quotes}{index}'"
+            for index, name in enumerate(("ascii", "hAnsi", "eastAsia", "cs"))
+        )
+        check_omission(f"<w:rFonts {attrs}/>", "font.cs")
 
     def test_strict_and_refused(self) -> None:
         with self.assertRaises(L.UnsupportedError) as raised:

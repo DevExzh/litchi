@@ -27,6 +27,9 @@
 //! # }
 //! ```
 
+/// Maximum serialized value length of one attribute in the block view.
+pub(crate) const MAX_BLOCK_ATTRIBUTE_BYTES: usize = 1024 * 1024;
+
 mod blocks;
 mod codec;
 pub mod composition;
@@ -35,6 +38,8 @@ mod model;
 mod owned;
 mod package;
 pub mod raw;
+pub(crate) mod readback;
+pub use readback::BlockReadback;
 #[cfg(test)]
 mod tests;
 mod transaction;

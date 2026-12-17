@@ -482,7 +482,7 @@ impl Docx {
                     ));
                 };
                 both!(&mut work, |edit| edit
-                    .set_table_layout_at(path, &layout)
+                    .set_table_properties_at(path, &layout)
                     .map(|_| ()))?;
             }
             return O::publish(work, self);
@@ -1469,13 +1469,19 @@ impl WorkEdit {
     /// Commit and keep only the main-document patch and diagnostics.
     pub(super) fn commit_patch(
         self,
+        source: &Docx,
     ) -> Result<(
         litchi_docx::document::Patch,
         litchi_docx::document::Diagnostics,
     )> {
         Ok(match self {
             Self::Eager(edit) => {
-                let commit = edit.commit().map_err(Error::from)?;
+                let commit = if source.0.grouped {
+                    edit.stage()
+                } else {
+                    edit.commit()
+                }
+                .map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
                 (commit.into_parts().1, diagnostics)
             },
@@ -1490,7 +1496,12 @@ impl WorkEdit {
     pub(super) fn commit(self, source: &Docx) -> Result<Commit> {
         let (file, patch, diagnostics) = match self {
             Self::Eager(edit) => {
-                let commit = edit.commit().map_err(Error::from)?;
+                let commit = if source.0.grouped {
+                    edit.stage()
+                } else {
+                    edit.commit()
+                }
+                .map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
                 let (package, patch) = commit.into_parts();
                 (source.adopt_eager_package(package), patch, diagnostics)
@@ -1635,7 +1646,7 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
-) -> Result<Option<litchi_docx::properties::TableLayoutUpdate>> {
+) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments.iter().any(|a| {
         matches!(
             a.entry.access,
@@ -1644,7 +1655,7 @@ fn table_layout(
     }) {
         return Ok(None);
     }
-    let mut update = litchi_docx::properties::TableLayoutUpdate::default();
+    let mut update = litchi_docx::properties::TablePropertyUpdate::default();
     for assignment in assignments {
         assignment
             .entry

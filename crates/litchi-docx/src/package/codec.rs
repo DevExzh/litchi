@@ -217,6 +217,7 @@ impl Package {
         Ok(Self {
             opc: opc.into(),
             paragraph_index_cache: Arc::new(ParagraphIndexCache::new()),
+            pending_stories: None,
             main_admission: Arc::new(std::sync::Mutex::new(std::sync::Weak::new())),
             properties: properties.into(),
             custom_props: custom_props.into(),
@@ -347,6 +348,7 @@ impl Package {
         Ok(Self {
             opc: opc.into(),
             paragraph_index_cache: Arc::new(ParagraphIndexCache::new()),
+            pending_stories: None,
             main_admission: Arc::new(std::sync::Mutex::new(std::sync::Weak::new())),
             properties: properties.into(),
             custom_props: custom_props.into(),
@@ -1239,6 +1241,9 @@ impl Package {
     }
 
     fn write_plain<W: Write>(&self, writer: W) -> Result<()> {
+        // A staged candidate must pass the same check even if the caller
+        // serializes it without explicitly finishing the group.
+        self.check_staged_stories()?;
         // The package holds no unmaterialized state: every change was
         // published into the graph by its edit's commit, so output is a pure
         // function of the graph and repeated output is byte-identical.

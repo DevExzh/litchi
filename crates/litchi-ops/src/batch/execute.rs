@@ -209,7 +209,7 @@ impl File {
         options: &Options,
     ) -> Result<Commit<Applied>> {
         let unsupported = options.unsupported;
-        self.edit_with_options(options.edit, |edit| {
+        self.edit_group(options.edit, false, |edit| {
             let item = item.into();
             apply_item(edit, Verb::for_file(self, &item), &item, unsupported, 0)
                 .map_err(|error| error.with_item(0))
@@ -344,7 +344,7 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         self.preflight_batch()?;
-        let commit = self.edit_with_options(edit_options, |edit| {
+        let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
             for (index, item) in items.into_iter().enumerate() {
                 if index >= limits.max_operations() {
@@ -488,6 +488,10 @@ impl File {
                     continue;
                 }
                 edit.flush_pending()?;
+                #[cfg(feature = "docx")]
+                {
+                    edit.wire_item = Some(index);
+                }
                 match apply_item(edit, verb, &item, unsupported, index)
                     .map_err(|error| error.with_item(index))
                 {

@@ -46,7 +46,7 @@ impl Docx {
             if edits.is_empty() {
                 Ok(xml.clone())
             } else {
-                super::review::splice(xml, edits, budget)
+                super::main_part::splice(xml, edits, budget)
             }
         })
     }
