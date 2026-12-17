@@ -47,6 +47,16 @@ impl<'a> Records<'a> {
             })?;
             (layout.envelope, layout.store)
         };
+        // Catch a trailing error, string result or shared formula before
+        // allocating records. Bound the probe on ordinary large sheets. The
+        // delimiters cannot occur inside literal text admitted by scan_row.
+        let tail = &envelope.rows[envelope.rows.len().saturating_sub(4096)..];
+        if memchr::memmem::find(tail, br#" t="e">"#).is_some()
+            || memchr::memmem::find(tail, br#" t="str">"#).is_some()
+            || memchr::memmem::find(tail, b"<f ").is_some()
+        {
+            return None;
+        }
         let mut max_style = layout
             .column_entries()
             .iter()
@@ -215,6 +225,8 @@ mod tests {
     #[test]
     fn late_irregularities_leave_the_whole_sheet_to_the_codec() {
         for last in [
+            r#"<c r="A101" t="e"><v>#N/A</v></c>"#,
+            r#"<c r="A101" t="str"><v>text</v></c>"#,
             r#"<c r="A101"><f>=1</f><v>1</v></c>"#,
             r#"<c r="A101"><f></f><v>1</v></c>"#,
             r#"<c r="A101"><f t="shared" si="0">1</f><v>1</v></c>"#,

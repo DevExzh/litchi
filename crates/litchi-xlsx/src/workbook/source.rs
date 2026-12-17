@@ -1898,7 +1898,13 @@ impl SourceWorksheet {
         }
         let mut parsed = match grid {
             Some(grid) => grid,
-            None => raw::worksheet::parse(data.as_bytes(), || self.owner.shared_strings())?,
+            // Records already checked the scalar grammar. Retrying its narrower
+            // subset would rescan the entire prefix on a late decline.
+            None => raw::worksheet::parse_with_repairs(
+                data.as_bytes(),
+                || self.owner.shared_strings(),
+                raw::worksheet::Repairs::Apply,
+            )?,
         };
         drop(data);
         self.owner.repair_styles(&mut parsed)?;
