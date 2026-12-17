@@ -38,6 +38,19 @@ cargo bench -p litchi-bench --bench matched_xlsx -- \
   --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
 ```
 
+To measure peak RSS for a whole XLSX workbook, build the benchmark and set
+`bench` to the executable path printed by Cargo. Check the values first, then
+run each reader in a fresh process. Each worker collects the same typed cells
+as the Criterion benchmark, including cached formula results and date serials.
+
+```sh
+cargo bench -p litchi-bench --bench matched_xlsx --no-run
+export LITCHI_BENCH_XLSX=test-data/ooxml/xlsx/formats.xlsx
+LITCHI_BENCH_XLSX_MODE=check "$bench"
+LITCHI_BENCH_XLSX_MODE=litchi /usr/bin/time -v "$bench"
+LITCHI_BENCH_XLSX_MODE=calamine /usr/bin/time -v "$bench"
+```
+
 Measure whole-workbook XLSB reads in separate processes. Generate an input
 with 10000, 100000 or 1000000 cells, or use a tracked workbook such as
 `test-data/ooxml/xlsb/sample.xlsb`. The check compares worksheet names,

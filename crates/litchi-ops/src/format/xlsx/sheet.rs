@@ -222,18 +222,17 @@ impl Sheet {
     }
 
     fn stored_cells(&self) -> Result<Cells<'_>> {
-        let Some(extent) = self.extent()? else {
-            return Ok(Cells::Empty);
-        };
-        Ok(match &self.model {
-            SheetModel::Owned(worksheet) => Cells::Owned(worksheet.cells(extent)?),
-            // The extent read already parsed and pinned this grid. Its
-            // records remain in row-major order for the iterator's lifetime.
-            SheetModel::Source(worksheet) => Cells::Source {
-                grid: worksheet.grid()?,
-                next: 0,
+        match &self.model {
+            SheetModel::Source(worksheet) => match worksheet.stored_cells() {
+                Ok(cells) => Ok(Cells::Source(cells)),
+                Err(xlsx::Error::NotWorksheet { .. }) => Ok(Cells::Empty),
+                Err(error) => Err(error.into()),
             },
-        })
+            SheetModel::Owned(worksheet) => match self.extent()? {
+                Some(extent) => Ok(Cells::Owned(worksheet.cells(extent)?)),
+                None => Ok(Cells::Empty),
+            },
+        }
     }
 }
 
@@ -322,10 +321,7 @@ impl CoreWorksheet for Sheet {
 pub(crate) enum Cells<'a> {
     Empty,
     Owned(xlsx::Cells<'a>),
-    Source {
-        grid: xlsx::workbook::source::Grid,
-        next: usize,
-    },
+    Source(xlsx::workbook::source::StoredCells<'a>),
     Error(Option<Error>),
 }
 
@@ -335,18 +331,17 @@ impl Iterator for Cells<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let (address, cell) = match self {
             Self::Empty => return None,
-            Self::Owned(cells) => cells.next()?,
-            Self::Source { grid, next } => {
-                let record = grid.record(xlsx::RecordIndex::new(*next))?;
-                *next += 1;
-                record
+            Self::Owned(cells) => {
+                let (address, cell) = cells.next()?;
+                (address, Cow::Borrowed(cell))
             },
+            Self::Source(cells) => cells.next()?,
             Self::Error(error) => return error.take().map(Err),
         };
         Some(Ok(XlsxCell::new(
             address.row().get(),
             address.column().get(),
-            convert_cell(cell),
+            convert_cell(&cell),
         )))
     }
 }
@@ -443,12 +438,12 @@ impl super::Xlsx {
                 }
                 let source = handle.grid()?;
                 let mut grid = book.grid();
-                for (at, cell) in source.cells(Rect::ALL)? {
+                for (index, at, cell) in source.cells(Rect::ALL)?.indexed() {
                     if matches!(cell, xlsx::Cell::Empty) {
                         continue;
                     }
                     let key = match &handle {
-                        SheetHandle::Source { sheet } => sheet.style_key(at)?,
+                        SheetHandle::Source { sheet } => sheet.style_key_at_record(index)?,
                         SheetHandle::Eager { sheet, .. } => match sheet.local_style(at)? {
                             Some(xlsx::LocalStyle::Shared(style)) => Some(style.key()),
                             _ => None,

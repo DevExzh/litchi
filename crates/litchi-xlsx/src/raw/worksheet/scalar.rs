@@ -2,8 +2,9 @@
 //!
 //! Admission matches the complete envelope and every byte of every row. A
 //! namespace change, implicit coordinate, unrecognized attribute, entity,
-//! formula or unsupported worksheet feature leaves the ordinary codec in
-//! charge. This makes a row a self-contained parse and edit unit.
+//! shared formula or unsupported worksheet feature leaves the ordinary codec in
+//! charge. Only reads admit plain formulas with numeric caches. The row
+//! index for edits continues to require independent cells.
 
 use crate::cell::{Cell, Number, Store, Stored, Text, Value};
 use crate::{Outline, row};
@@ -12,6 +13,7 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 mod metadata;
+pub(crate) mod read;
 
 const DECL: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const ROOT: &[u8] =
@@ -76,8 +78,15 @@ impl<'a> Envelope<'a> {
 }
 
 enum Scalar<'a> {
-    Empty { events: usize },
+    Empty {
+        events: usize,
+    },
     Number(&'a str),
+    Date(&'a str),
+    Formula {
+        expression: &'a str,
+        cached: &'a str,
+    },
     Shared(usize),
     Bool(bool),
     Text(&'a str),
@@ -87,7 +96,9 @@ impl Scalar<'_> {
     fn stored(self, address: Address) -> Option<Stored> {
         let value = match self {
             Self::Number(text) => Value::Number(Number::new(text).ok()?),
-            Self::Empty { .. } | Self::Shared(_) => return None, // The bulk scalar reader has no workbook table.
+            Self::Empty { .. } | Self::Shared(_) | Self::Date(_) | Self::Formula { .. } => {
+                return None;
+            },
             Self::Bool(value) => Value::Bool(value),
             Self::Text(text) => Value::text(text),
         };
@@ -105,10 +116,10 @@ impl Scalar<'_> {
     }
 }
 
-fn scan_row(
-    rest: &mut &[u8],
+fn scan_row<'a, const READ: bool>(
+    rest: &mut &'a [u8],
     shell: Option<&metadata::Shell>,
-    mut visit: impl FnMut(Address, Scalar<'_>, Option<u32>) -> Option<()>,
+    mut visit: impl FnMut(Address, Scalar<'a>, Option<u32>) -> Option<()>,
 ) -> Option<(Row, usize, usize)> {
     let number = if let Some(shell) = shell {
         metadata::row_header(rest, shell.descent)?
@@ -120,6 +131,13 @@ fn scan_row(
             || !number.as_bytes().iter().all(u8::is_ascii_digit)
         {
             return None;
+        }
+        // Spans are advisory. Only skip literal digit ranges on reads.
+        if READ && take(rest, br#" spans=""#).is_some() {
+            let spans = until(rest, b'"')?;
+            if !spans.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+                return None;
+            }
         }
         take(rest, b">")?;
         number.parse::<u32>().ok()?
@@ -165,7 +183,26 @@ fn scan_row(
             return None;
         }
         previous = Some(c);
-        let scalar = if matches!(kind, None | Some("n")) && take(rest, b"><v>").is_some() {
+        let scalar = if matches!(kind, None | Some("n"))
+            && (rest.starts_with(b"><v>") || (READ && rest.starts_with(b"><f>")))
+        {
+            let expression = if READ && take(rest, b"><f>").is_some() {
+                let expression = until(rest, b'<')?;
+                if expression.is_empty()
+                    || expression.len() > super::model::MAX_FORMULA_CHARACTERS
+                    || expression.trim_start().starts_with('=')
+                    || !expression
+                        .bytes()
+                        .all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'&' | b'>'))
+                {
+                    return None;
+                }
+                take(rest, b"/f><v>")?;
+                Some(expression)
+            } else {
+                take(rest, b"><v>")?;
+                None
+            };
             let value = until(rest, b'<')?;
             if value.len() > super::model::MAX_CELL_CHARACTERS
                 || !value
@@ -176,7 +213,24 @@ fn scan_row(
                 return None;
             }
             take(rest, b"/v></c>")?;
-            Scalar::Number(value)
+            match expression {
+                Some(expression) => Scalar::Formula {
+                    expression,
+                    cached: value,
+                },
+                None => Scalar::Number(value),
+            }
+        } else if READ && kind == Some("d") && take(rest, b"><v>").is_some() {
+            let date = until(rest, b'<')?;
+            if date.len() > super::model::MAX_CELL_CHARACTERS
+                || !date
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"+-.:TZ".contains(&b))
+            {
+                return None;
+            }
+            take(rest, b"/v></c>")?;
+            Scalar::Date(date)
         } else if kind == Some("s") && take(rest, b"><v>").is_some() {
             let value = until(rest, b'<')?;
             if value.is_empty()
@@ -215,7 +269,8 @@ fn scan_row(
                 // References and SpreadsheetML escapes require a separate
                 // decoding pass. The narrow grammar accepts literal XML text.
                 || value.chars().any(|ch| ch.is_control()
-                    || matches!(ch, '&' | '<' | '>' | '_' | '\u{fffe}' | '\u{ffff}'))
+                    || matches!(ch, '&' | '<' | '>' | '\u{fffe}' | '\u{ffff}') || (!READ && ch == '_'))
+                || (READ && value.contains("_x"))
             {
                 return None;
             }
@@ -224,8 +279,9 @@ fn scan_row(
         };
         events += match scalar {
             Scalar::Empty { events } => events,
-            Scalar::Text(_) => 7, // c, is, t, text, /t, /is, /c
-            Scalar::Number(_) | Scalar::Bool(_) | Scalar::Shared(_) => 5, // c, v, text, /v, /c
+            Scalar::Formula { .. } => 8, // c, f, text, /f, v, text, /v, /c
+            Scalar::Text(_) => 7,        // c, is, t, text, /t, /is, /c
+            Scalar::Number(_) | Scalar::Date(_) | Scalar::Bool(_) | Scalar::Shared(_) => 5, // c, v, text, /v, /c
         };
         visit(address, scalar, style)?;
         cells += 1;
@@ -234,9 +290,9 @@ fn scan_row(
     Some((row, cells, events))
 }
 
-fn scan(
-    envelope: &Envelope<'_>,
-    mut visit_cell: impl FnMut(Address, Scalar<'_>, Option<u32>) -> Option<()>,
+fn scan<'a, const READ: bool>(
+    envelope: &Envelope<'a>,
+    mut visit_cell: impl FnMut(Address, Scalar<'a>, Option<u32>) -> Option<()>,
     mut visit_row: impl FnMut(Row, usize, usize) -> Option<()>,
 ) -> Option<(usize, usize)> {
     let mut rest = envelope.rows;
@@ -246,7 +302,7 @@ fn scan(
     while !rest.is_empty() {
         let offset = envelope.start + envelope.rows.len() - rest.len();
         let (row, len, row_events) =
-            scan_row(&mut rest, envelope.shell.as_deref(), |at, value, style| {
+            scan_row::<READ>(&mut rest, envelope.shell.as_deref(), |at, value, style| {
                 if envelope.dimension.is_some_and(|rect| !rect.contains(at)) {
                     return None;
                 }
@@ -272,7 +328,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     // Count only admitted records before allocating the large cell array.
     // Geometric growth otherwise pins spare capacity alongside earlier
     // sheets' cached grids while reading a workbook.
-    let (count, _) = scan(
+    let (count, _) = scan::<false>(
         &envelope,
         |_, value, style| {
             (style.is_none() && !matches!(value, Scalar::Shared(_) | Scalar::Empty { .. }))
@@ -295,7 +351,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     )?;
     let mut cells = Vec::new();
     cells.try_reserve_exact(count).ok()?;
-    scan(
+    scan::<false>(
         &envelope,
         |at, value, _| {
             cells.push(value.stored(at)?);
@@ -364,7 +420,7 @@ impl RowIndex {
         let mut max_style = None;
         let mut headers = Vec::new();
         let mut offsets = Vec::new();
-        let (cells, events) = scan(
+        let (cells, events) = scan::<false>(
             &envelope,
             |_, value, style| {
                 max_style = std::cmp::max(max_style, style);
@@ -578,7 +634,8 @@ impl RowIndex {
     }
 
     pub(crate) fn replacement_events(&self, mut bytes: &[u8], expected: Row) -> Option<usize> {
-        let (row, _, events) = scan_row(&mut bytes, self.shell.as_deref(), |_, _, _| Some(()))?;
+        let (row, _, events) =
+            scan_row::<false>(&mut bytes, self.shell.as_deref(), |_, _, _| Some(()))?;
         (row == expected && bytes.is_empty()).then_some(events)
     }
 

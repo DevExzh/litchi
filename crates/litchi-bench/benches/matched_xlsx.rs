@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::io::Cursor;
 
 use calamine::{Data, Reader, Xlsx, open_workbook_from_rs};
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group};
 use litchi::sheet::{Cell as _, CellValue, Worksheet as _};
 
 const AUTOFILTER: &[u8] = include_bytes!("../../../test-data/ooxml/xlsx/autofilter.xlsx");
@@ -126,4 +126,29 @@ fn matched_xlsx(c: &mut Criterion) {
 }
 
 criterion_group!(benches, matched_xlsx);
-criterion_main!(benches);
+fn main() {
+    let Some(mode) = std::env::var_os("LITCHI_BENCH_XLSX_MODE") else {
+        benches();
+        Criterion::default().configure_from_args().final_summary();
+        return;
+    };
+    // For process high-water marks, read just one file with one reader.
+    // Check equivalence separately so neither reader inherits the other's peak.
+    let path = std::env::var_os("LITCHI_BENCH_XLSX").expect("set LITCHI_BENCH_XLSX");
+    let input = std::fs::read(path).expect("read XLSX benchmark input");
+    let sheets = match mode.to_str() {
+        Some("litchi") => litchi_cells(&input),
+        Some("calamine") => calamine_cells(&input),
+        Some("check") => {
+            let cells = litchi_cells(&input);
+            assert!(
+                cells == calamine_cells(&input),
+                "readers disagree on worksheet cells"
+            );
+            cells
+        },
+        _ => panic!("LITCHI_BENCH_XLSX_MODE must be check, litchi or calamine"),
+    };
+    let count: usize = black_box(&sheets).iter().map(|s| s.cells.len()).sum();
+    println!("{} sheets, {count} populated cells", sheets.len());
+}

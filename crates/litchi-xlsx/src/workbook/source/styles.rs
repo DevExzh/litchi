@@ -119,6 +119,34 @@ impl SourceWorksheet {
         self.finish_result(key)
     }
 
+    /// Return the local style at a position from [`crate::Cells::indexed`].
+    ///
+    /// Use positions from this sheet's grid. The lookup is constant time
+    /// once the grid is pinned. It returns `None` past the last record or
+    /// for a cell without a local style, including an implicit base format.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::grid`].
+    pub fn style_key_at_record(&self, index: crate::RecordIndex) -> Result<Option<StyleKey>> {
+        let lookup = |store: &crate::cell::Store| {
+            store
+                .entries()
+                .get(index.get())
+                .and_then(|entry| entry.style)
+                .map(|raw| StyleKey::new(raw, Arc::clone(&self.owner.style_lineage)))
+        };
+        // A pinned grid over immutable owned bytes has neither a changing
+        // source nor a cancellation policy. All other owners keep both fences.
+        if let Some(grid) = self.grid.get()
+            && self.owner.execution.is_none()
+            && self.owner.package.is_unmanaged_owned_source()
+        {
+            return Ok(lookup(grid.store()));
+        }
+        self.finish_result(self.store().map(lookup))
+    }
+
     /// Readable local formatting of a shared cell format of this sheet's
     /// workbook; see [`SourceBackedWorkbook::format`].
     ///
@@ -437,6 +465,29 @@ mod tests {
             Arc::clone(&workbook.inner.style_lineage),
         )));
         assert!(matches!(outside, Err(Error::Invalid(_))), "{outside:?}");
+    }
+
+    #[test]
+    fn indexed_styles_agree_with_coordinate_lookups() {
+        let bytes = workbook_bytes(Some(&styles()));
+        let (_, external) = open(bytes.clone());
+        let owned = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+        for book in [owned, external] {
+            let sheet = book.sheet("Data").unwrap().unwrap();
+            let grid = sheet.grid().unwrap();
+            for (index, at, _) in grid.cells(litchi_sheet::Rect::ALL).unwrap().indexed() {
+                assert_eq!(
+                    sheet.style_key_at_record(index).unwrap(),
+                    sheet.style_key(at).unwrap()
+                );
+            }
+            assert!(
+                sheet
+                    .style_key_at_record(crate::RecordIndex::new(grid.stored_cell_count()))
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
