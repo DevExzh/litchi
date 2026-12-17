@@ -700,8 +700,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc)?;
         }
-        // DOCX notes are rebuilt at their inline reference.
-        // Other resources and stories (numbering, headers,
+        // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
     }
     Ok(())
@@ -1093,63 +1092,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         any = true;
         match child.kind() {
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
-                let text = text(&child)?;
-                #[cfg(feature = "docx")]
-                if let Node::Docx(run) = &child
-                    && kind == ElementKind::Run
-                {
-                    let mut added = false;
-                    for note in run.referenced_notes()? {
-                        let Some(replay) = note else {
-                            out.warnings.push(Error::new(Code::UnsupportedElement, format!(
-                                "dump skipped a DOCX note at {} because its reference, content or formatting cannot be replayed exactly",
-                                child.positional_path()
-                            )));
-                            continue;
-                        };
-                        let note = replay.node;
-                        let before = out.warnings.len();
-                        let properties = out.props(&note, note.kind(), Command::Set, &["id"])?;
-                        if before != out.warnings.len() {
-                            out.skip(&note);
-                            continue;
-                        }
-                        // Line feeds require a set after creating the note.
-                        let controls = crate::batch::has_text_controls(&properties);
-                        let mut add = Props::new();
-                        let mut rest = Props::new();
-                        for (key, value) in properties {
-                            if key == "text" && !controls {
-                                add.push(key, value);
-                            } else {
-                                rest.push(key, value);
-                            }
-                        }
-                        if controls {
-                            add.push(crate::Key::wire("text"), "");
-                        }
-                        out.add(path, note.kind(), add);
-                        let target = format!("/{}[last()]", note.kind().as_str());
-                        out.set(&target, rest);
-                        // Adding a note assigns FootnoteText or EndnoteText.
-                        // Leaving that style on an unstyled source changes
-                        // the size inherited by its text.
-                        if replay.unstyled {
-                            out.set(
-                                &format!("{target}/p[1]"),
-                                Props::new().with(crate::Key::wire("styleId"), PropValue::Null),
-                            );
-                        }
-                        runs += 1;
-                        added = true;
-                    }
-                    if added {
-                        continue;
-                    }
-                }
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
+                let text = text(&child)?;
                 rebuilt.push_str(&text);
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.

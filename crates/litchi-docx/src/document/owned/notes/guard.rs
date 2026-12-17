@@ -107,7 +107,6 @@ pub(super) struct Target {
     pub paragraph: Option<Range<usize>>,
     pub close: Option<usize>,
     pub rich: bool,
-    pub lossy: bool,
 }
 
 fn property_bit(name: &[u8]) -> u16 {
@@ -132,7 +131,6 @@ struct Scan {
     target: Target,
     run: TextRun,
     scopes: NamespaceCapture,
-    reference: bool,
     marker: bool,
     seen: u16,
     content: part_scan::RunText,
@@ -176,9 +174,6 @@ impl Scan {
                 self.paragraph_style =
                     crate::namespace::word_attribute_value(tag, b"val", tag.decoder(), resolver)?
                         .map(Arc::from);
-                self.target.lossy |= self.paragraph_style.as_deref() != Some(kind.text_style());
-            } else {
-                self.target.lossy = true;
             }
             if matches!(name, b"r" | b"t") {
                 self.target.rich = true;
@@ -188,7 +183,6 @@ impl Scan {
         match (depth, name) {
             (2, b"p") => {
                 self.paragraph_style = None;
-                self.target.lossy |= self.target.paragraph.is_some();
                 if self.target.paragraph.is_none() {
                     self.target.paragraph = Some(range);
                 }
@@ -208,24 +202,20 @@ impl Scan {
                 3,
                 b"proofErr" | b"bookmarkStart" | b"bookmarkEnd" | b"commentRangeStart"
                 | b"commentRangeEnd",
-            ) => self.target.lossy = true,
+            ) => {},
             (4, b"rPr") => {
                 if self.run.properties.replace(range).is_some() {
                     return Err(complex());
                 }
                 self.in_properties = !empty;
             },
-            (4, b"t" | b"tab" | b"lastRenderedPageBreak") => {},
-            (4, b"br") => self.target.lossy |= tag.checked_attributes().next().is_some(),
-            (4, b"ptab" | b"cr" | b"noBreakHyphen" | b"softHyphen") => self.target.lossy = true,
+            (4, b"t" | b"tab" | b"br" | b"lastRenderedPageBreak") => {},
+            (4, b"ptab" | b"cr" | b"noBreakHyphen" | b"softHyphen") => {},
             (4, b"commentReference") => {
                 self.marker = true;
-                self.target.lossy = true;
             },
             (4, mark) if mark == kind.mark().as_bytes() => {
                 self.marker = true;
-                self.target.lossy |= self.reference || !self.target.runs.is_empty();
-                self.reference = true;
             },
             (5, _) if self.in_properties => {
                 let bit = property_bit(name);
@@ -233,9 +223,6 @@ impl Scan {
                     return Err(complex());
                 }
                 self.seen |= bit;
-                if bit == 0 && !matches!(name, b"vertAlign" | b"rStyle") {
-                    self.target.lossy = true;
-                }
             },
             (2..=4, _) => self.target.rich = true,
             (_, b"r" | b"t") => self.target.rich = true,
@@ -253,7 +240,6 @@ impl Scan {
             if !text.chars().all(|ch| ch == '\t') {
                 return Err(complex());
             }
-            self.target.lossy |= !text.is_empty();
         } else if !text.is_empty() {
             self.run.range.end = end;
             let start = self.target.text.len();
@@ -394,7 +380,6 @@ impl Target {
         if depth != 0 || scan.target.note.end == 0 {
             return Err(not_found());
         }
-        scan.target.lossy |= !scan.reference;
         Ok(scan.target)
     }
 }

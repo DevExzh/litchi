@@ -326,39 +326,6 @@ fn generated_notes_check_each_assignment_in_isolation() {
 }
 
 #[test]
-fn replay_restores_note_text_format_and_reference_position() {
-    use litchi_ops::BatchMode;
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        let xml = notes(kind, "<w:r><w:t>Old</w:t></w:r>");
-        let input = package(kind, &xml, false);
-        let file = open(false, input)
-            .set(path.as_str(), props(&SETTERS))
-            .unwrap();
-        let dump = file.dump().unwrap();
-        assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
-        let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .unwrap()
-            .into_file();
-        let bytes = rebuilt.to_bytes().unwrap();
-        assert!(!part(&bytes, &format!("word/{kind}s.xml")).contains("<w:pStyle"));
-        let main = part(&bytes, "word/document.xml");
-        let mark = main.find(&format!("{kind}Reference w:id=")).unwrap();
-        assert!(main.find("Body").unwrap() < mark && main.find("After").unwrap() > mark);
-        let reopened = open(true, bytes);
-        for (key, value) in SETTERS {
-            assert_eq!(
-                property(&reopened, &format!("/{kind}[1]"), key).as_deref(),
-                Some(value)
-            );
-        }
-        assert_eq!(dump.items(), reopened.dump().unwrap().items());
-    }
-}
-
-#[test]
 fn strict_notes_reopen_through_both_owners() {
     for kind in ["footnote", "endnote"] {
         let xml = notes(kind, "<w:r><w:t>Strict</w:t></w:r>").replace(W, STRICT);
@@ -430,7 +397,7 @@ fn setting_the_first_runs_style_also_changes_later_runs() {
 }
 
 #[test]
-fn ordered_note_updates_invert_and_replay_across_body_edits() {
+fn ordered_note_updates_invert_across_body_edits() {
     use litchi_ops::{BatchItem, BatchMode};
     let input = package(
         "footnote",
@@ -470,29 +437,7 @@ fn ordered_note_updates_invert_and_replay_across_body_edits() {
         ] {
             assert_eq!(property(&reopened, path, key).as_deref(), Some(expected));
         }
-        let dump = reopened.dump().unwrap();
-        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .unwrap();
-        assert_eq!(dump.items(), replay.file().dump().unwrap().items());
     }
-}
-
-fn replay(file: &File, warnings: bool) -> File {
-    let dump = file.dump().unwrap();
-    assert_eq!(
-        !dump.warnings().is_empty(),
-        warnings,
-        "{:?}",
-        dump.warnings()
-    );
-    let rebuilt = litchi_ops::create(litchi_core::FileFormat::Docx)
-        .unwrap()
-        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
-        .unwrap()
-        .into_file();
-    open(true, rebuilt.to_bytes().unwrap())
 }
 
 #[test]
@@ -522,66 +467,13 @@ fn note_identity_ignores_declarations_and_validates_before_equality() {
                         .set(path.as_str(), props(&[("text", "Wrong")]))
                         .unwrap();
                     assert!(file.to_bytes().unwrap() != other.to_bytes().unwrap());
-                    let after = replay(&file, false);
-                    for (id, want) in [(1, "Wrong"), (2, "Other")] {
-                        assert_eq!(
-                            property(&after, &format!("/{kind}[{id}]"), "text").as_deref(),
-                            Some(want)
-                        );
-                    }
                 } else {
                     for text in ["Wrong", "Other"] {
                         assert!(file.set(path.as_str(), props(&[("text", text)])).is_err());
                     }
-                    let after = replay(&file, true);
-                    assert!(after.get(format!("/{kind}[1]").as_str()).is_err());
                 }
             }
         }
-    }
-}
-
-#[test]
-fn dump_compares_actual_characters_and_uniform_formatting_or_warns() {
-    for kind in ["footnote", "endnote"] {
-        let reference = format!(r#"<w:{kind}Reference w:id="7"/><w:t/>"#);
-        for (content, expected) in [
-            ("<w:t>A</w:t><w:br/><w:t>B</w:t>", "A\nB"),
-            ("<w:t>A</w:t><w:tab/><w:t>B</w:t>", "A\tB"),
-            ("<w:t><![CDATA[Foot & data]]></w:t>", "Foot & data"),
-        ] {
-            let xml = notes(
-                kind,
-                &format!(
-                    r#"<w:r><w:rPr><w:b/><w:color w:val="ABCDEF"/><w:sz w:val="28"/></w:rPr>{content}</w:r>"#
-                ),
-            );
-            let file = open(
-                false,
-                package_with(kind, &xml, false, Some(&reference), None),
-            );
-            let after = replay(&file, false);
-            let path = format!("/{kind}s/{kind}[1]");
-            for (key, want) in [
-                ("text", expected),
-                ("bold", "true"),
-                ("color", "#ABCDEF"),
-                ("size", "14pt"),
-            ] {
-                assert_eq!(property(&file, &path, key).as_deref(), Some(want));
-                assert_eq!(property(&after, &path, key).as_deref(), Some(want));
-            }
-        }
-        let xml = notes(
-            kind,
-            r#"<w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r><w:r><w:t>Regular</w:t></w:r>"#,
-        );
-        let file = open(false, package(kind, &xml, false));
-        assert!(
-            replay(&file, true)
-                .get(format!("/{kind}[1]").as_str())
-                .is_err()
-        );
     }
 }
 

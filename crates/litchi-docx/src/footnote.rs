@@ -27,8 +27,6 @@ enum NoteXmlData {
     Shared {
         slice: XmlSlice,
         namespaces: NamespaceBindings,
-        // Keep the physical owner when compatibility projection changed it.
-        original: Option<Arc<Vec<u8>>>,
     },
 }
 
@@ -162,14 +160,12 @@ impl Note {
         length: u32,
         note_type: NoteType,
         namespaces: NamespaceBindings,
-        original: Option<Arc<Vec<u8>>>,
     ) -> Self {
         Self {
             id,
             xml_data: NoteXmlData::Shared {
                 slice: XmlSlice::new(source, start, length),
                 namespaces,
-                original,
             },
             note_type,
         }
@@ -187,15 +183,6 @@ impl Note {
     #[must_use]
     pub fn note_type(&self) -> NoteType {
         self.note_type
-    }
-
-    pub(crate) fn original_part(&self) -> Option<Arc<Vec<u8>>> {
-        match &self.xml_data {
-            NoteXmlData::Shared {
-                original, slice, ..
-            } => Some(original.clone().unwrap_or_else(|| slice.arc())),
-            NoteXmlData::Owned(_) => None,
-        }
     }
 
     /// The note's text, including tabs, line breaks and hyphens, without
@@ -402,15 +389,15 @@ impl Note {
         capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
-        let (source, original) = match litchi_ooxml_common::mce::process_markup_compatibility(
+        let source = match litchi_ooxml_common::mce::process_markup_compatibility(
             blob,
             &capabilities,
             &litchi_ooxml_common::mce::Limits::default(),
         )?
         .xml
         {
-            std::borrow::Cow::Borrowed(_) => (shared(), None),
-            std::borrow::Cow::Owned(value) => (Arc::new(value), Some(shared())),
+            std::borrow::Cow::Borrowed(_) => shared(),
+            std::borrow::Cow::Owned(value) => Arc::new(value),
         };
         let mut notes = Vec::new();
         scan_word_element_ranges_with_context(
@@ -434,7 +421,6 @@ impl Note {
                         length,
                         note_type,
                         namespaces,
-                        original.clone(),
                     ));
                 }
                 Ok(())
