@@ -502,7 +502,6 @@ pub(crate) fn set_with_limits<'p, 'v>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedType,
-        props.get(crate::Key::wire("cantSplit")).is_some(),
         |node| {
             before_text_bytes = before_text_bytes
                 .saturating_add(node.native_run().map_or(0, |run| run.text().len()));
@@ -520,13 +519,14 @@ pub(crate) fn set_with_limits<'p, 'v>(
             );
         },
         MutationTargets::Destination(targets) => {
-            if props.get(crate::Key::wire("valign")).is_some() {
-                return marks::set_cells(file, targets.as_slice(), &props, limits);
-            }
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
         },
-        MutationTargets::Picture(indices) => {
-            return marks::set_pictures(file, indices.as_slice(), &props, limits);
+        MutationTargets::Picture(_) => {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "RTF picture properties are read-only; replace or remove the picture",
+            )
+            .with_format(FileFormat::Rtf));
         },
         MutationTargets::Mark(targets) => {
             return marks::set(file, targets.as_slice(), &props, limits);
@@ -690,19 +690,17 @@ enum MutationTargets {
     Destination(Batch<destination::Target>),
     /// Native picture indices.
     Picture(Batch<usize>),
-    /// Sections, bookmarks, fields, tables of contents, tab stops and row splitting.
+    /// Sections, bookmarks, fields, tables of contents and tab stops.
     Mark(Batch<marks::Target>),
 }
 
 /// The mutation family of `node`, or `None` when it is not a mutation target.
-fn mutation_kind(node: &Node<'_>, row_split: bool) -> Option<MutationKind> {
+fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
     match node.element_kind() {
         super::Kind::Paragraph if node.body_paragraph().is_some() => Some(MutationKind::Paragraph),
         super::Kind::Run => Some(MutationKind::Run),
         super::Kind::Picture => Some(MutationKind::Picture),
-        super::Kind::Row if row_split => Some(MutationKind::Mark),
-        super::Kind::Hyperlink
-        | super::Kind::Section
+        super::Kind::Section
         | super::Kind::Bookmark
         | super::Kind::Field
         | super::Kind::Toc
@@ -721,7 +719,6 @@ fn resolve_mutation_targets(
     target: &TargetArg<'_>,
     maximum: usize,
     unsupported_kind: Code,
-    row_split: bool,
     mut selected: impl FnMut(Node<'_>),
 ) -> Result<MutationTargets> {
     let mut kind = None;
@@ -732,7 +729,7 @@ fn resolve_mutation_targets(
     let mut mark_targets = Vec::new();
 
     let mut append = |node: Node<'_>| -> Result<()> {
-        let Some(current) = mutation_kind(&node, row_split) else {
+        let Some(current) = mutation_kind(&node) else {
             // Projected native concepts the editor cannot change yet are
             // capability gaps; structural containers are the wrong type.
             let code = match node.element_kind() {
@@ -792,7 +789,7 @@ fn resolve_mutation_targets(
             }
             .into());
         }
-        let single = match mutation_kind(&node, row_split) {
+        let single = match mutation_kind(&node) {
             Some(MutationKind::Paragraph) => node
                 .paragraph_position()
                 .map(|position| MutationTargets::Paragraph(Batch::One(position))),
@@ -1184,7 +1181,6 @@ pub(crate) fn remove_with_limits<'p>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedCapability,
-        false,
         |node| {
             let bytes = node.native_run().map_or_else(
                 || node.body_paragraph().map_or(0, |paragraph| paragraph.len()),

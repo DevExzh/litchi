@@ -516,7 +516,7 @@ pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 /// `firstSlideNum` (int): presentation in ppt.
 pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
 
-/// `fldLock` (bool): field in doc, docx, odm, odt, oth, rtf.
+/// `fldLock` (bool, read only): field in doc, docx, odm, odt, oth, rtf.
 pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 
 /// `flip` (string): picture, shape in ods, xls, xlsb, xlsx.
@@ -3480,7 +3480,7 @@ pub mod field {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-    /// `fldLock` (bool), scoped to the `field` element.
+    /// `fldLock` (bool, read only), scoped to the `field` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 

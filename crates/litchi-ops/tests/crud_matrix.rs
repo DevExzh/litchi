@@ -274,8 +274,6 @@ const SPECS: &[Spec] = &[
             // Sections, bookmarks, fields, a table of contents,
             // tab stops, a shape and a text box (hand-written).
             "unified-ops/acceptance-fixtures/parts.rtf",
-            // A quoted hyperlink and a flat picture with both display dimensions.
-            "unified-ops/acceptance-fixtures/inline.rtf",
         ],
     },
     Spec {

@@ -314,14 +314,14 @@ fn unsupported_story_writes_are_typed_refusals() {
     assert_eq!(
         refusal(source.set(
             "/body/tbl[1]/tr[1]/tc[1]",
-            props! {litchi_ops::Key::wire("width") => "12pt"}
+            props! {litchi_ops::Key::wire("valign") => "top"}
         )),
         Code::UnsupportedCapability
     );
     assert_eq!(
         refusal(source.set(
             "/body/p[2]/hyperlink[1]",
-            props! {litchi_ops::Key::wire("text") => "x"}
+            props! {litchi_ops::Key::wire("url") => "x"}
         )),
         Code::UnsupportedCapability
     );
@@ -405,7 +405,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
             .set
     );
     assert!(
-        capabilities
+        !capabilities
             .element(ElementKind::Hyperlink)
             .unwrap()
             .operations()
@@ -684,122 +684,5 @@ fn picture_removal_runs_split_at_the_native_cap() {
     assert_eq!(
         commit.file().to_bytes().unwrap(),
         sequential.to_bytes().unwrap()
-    );
-}
-
-#[test]
-fn table_layout_survives_text_edits_and_undo() {
-    let file = file();
-    let row = "/body/tbl[1]/tr[2]";
-    let cell = "/body/tbl[1]/tr[2]/tc[1]";
-    let commit = file
-        .edit(|edit| {
-            edit.set(row, props! { litchi_ops::Key::wire("cantSplit") => true })?;
-            edit.set(cell, props! { litchi_ops::Key::wire("text") => "new" })?;
-            edit.set(cell, props! { litchi_ops::Key::wire("valign") => "bottom" })?;
-            Ok(())
-        })
-        .unwrap();
-    let after = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
-    assert_eq!(text(&after, cell), "new");
-    assert_eq!(property(&after, cell, "valign").unwrap(), "bottom");
-    assert_eq!(property(&after, row, "cantSplit").unwrap(), "true");
-    for key in ["header", "height"] {
-        assert_eq!(property(&after, row, key), property(&file, row, key));
-    }
-    assert_eq!(
-        commit
-            .patch()
-            .inverse()
-            .apply(commit.file())
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        input().as_bytes()
-    );
-    for (path, key, value) in [(row, "cantSplit", "maybe"), (cell, "valign", "left")] {
-        let error = file
-            .set(path, props! {litchi_ops::Key::wire(key) => value})
-            .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue, "{key}: {error}");
-    }
-}
-
-#[test]
-fn picture_extent_preserves_neutral_scale_and_binary_bytes() {
-    let path = "/body/p[1]/picture[1]";
-    let bytes =
-        br"{\rtf1\ansi\pard x{\pict\pngblip\picscalex100\picscaley100\piccropl0\picwgoal720\pichgoal300\bin4 }{\x}y\par}";
-    let file = open_bytes(bytes.to_vec()).unwrap();
-    let edited = file.set(path,props!{litchi_ops::Key::wire("width") => "2in", litchi_ops::Key::wire("height") => "1in"}).unwrap();
-    let exact = String::from_utf8_lossy(bytes)
-        .replace(r"\picwgoal720\pichgoal300", r"\picwgoal2880\pichgoal1440");
-    assert_eq!(edited.to_bytes().unwrap(), exact.as_bytes());
-    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
-    assert_eq!(property(&reopened, path, "width").unwrap(), "5.08cm");
-    for key in ["width", "height"] {
-        for value in ["0pt", "1585pt"] {
-            let err = file
-                .set(path, props! {litchi_ops::Key::wire(key) => value})
-                .unwrap_err();
-            assert_eq!(err.code(), Code::InvalidValue, "{err}");
-        }
-    }
-}
-
-#[test]
-fn hyperlink_operands_preserve_the_cached_result() {
-    let path = "/body/p[2]/hyperlink[1]";
-    let file = file();
-    let after = file
-        .edit(|edit| {
-            edit.set(
-                path,
-                props! {
-                    litchi_ops::Key::wire("url") => "https://example.org",
-                    litchi_ops::Key::wire("tooltip") => "",
-                    litchi_ops::Key::wire("anchor") => "Intro",
-                    litchi_ops::Key::wire("tgtFrame") => "_blank"
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    let reopened = open_bytes(after.file().to_bytes().unwrap()).unwrap();
-    assert_eq!(text(&reopened, path), "site");
-    for (key, expected) in [
-        ("url", "https://example.org"),
-        ("anchor", "Intro"),
-        ("tgtFrame", "_blank"),
-    ] {
-        assert_eq!(property(&reopened, path, key).as_deref(), Some(expected));
-        let err = file
-            .set(path, props! {litchi_ops::Key::wire(key) => "bad\"value"})
-            .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
-    }
-    assert_eq!(
-        property(&reopened, "/field[1]", "fldLock"),
-        property(&file, "/field[1]", "fldLock")
-    );
-    let cleared = reopened
-        .set(path, props! {litchi_ops::Key::wire("url") => ""})
-        .unwrap();
-    assert_eq!(property(&cleared, path, "url"), None);
-    assert_eq!(property(&cleared, path, "anchor").unwrap(), "Intro");
-    assert_eq!(
-        file.set(path, props! {litchi_ops::Key::wire("url") => ""})
-            .unwrap_err()
-            .code(),
-        Code::InvalidValue
-    );
-    assert_eq!(
-        file.set(
-            "/field[1]",
-            props! {litchi_ops::Key::wire("fldLock") => "invalid"}
-        )
-        .unwrap_err()
-        .code(),
-        Code::InvalidValue
     );
 }

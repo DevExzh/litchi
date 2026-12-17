@@ -177,12 +177,6 @@ impl File {
                 owner.ensure_current()?;
                 result?;
             },
-            #[cfg(feature = "rtf")]
-            (Plan::Document, File::Rtf(rtf)) => {
-                document(&mut out, &root, format)?;
-                // A blank RTF cannot recreate the source field groups.
-                rtf.report_locked_fields(&mut out.warnings);
-            },
             (Plan::Document, _) => document(&mut out, &root, format)?,
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
@@ -1047,9 +1041,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         let child = child?;
         any = true;
         match child.kind() {
-            // RTF exposes links alongside its runs. Their properties can
-            // change on an existing field, but add cannot create the field.
-            ElementKind::Hyperlink if out.format == FileFormat::Rtf => out.skip(&child),
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);

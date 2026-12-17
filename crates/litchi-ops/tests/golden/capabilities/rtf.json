@@ -578,7 +578,7 @@
       ],
       "operations": {
         "add": false,
-        "set": true,
+        "set": false,
         "get": true,
         "query": true,
         "remove": false
@@ -604,7 +604,7 @@
         "cantSplit": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
@@ -662,7 +662,7 @@
             "bottom"
           ],
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "vmerge": {
@@ -951,7 +951,7 @@
       "parent": "paragraph",
       "operations": {
         "add": false,
-        "set": true,
+        "set": false,
         "get": true,
         "query": true,
         "remove": false
@@ -971,25 +971,25 @@
         "url": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "anchor": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "tgtFrame": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         }
       },
@@ -1011,7 +1011,7 @@
       ],
       "operations": {
         "add": false,
-        "set": true,
+        "set": false,
         "get": true,
         "query": true,
         "remove": true
@@ -1025,13 +1025,13 @@
         "width": {
           "type": "length",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
           "type": "length",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "type": {
@@ -1553,7 +1553,7 @@
         "fldLock": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "evaluated": {
@@ -2070,7 +2070,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat, unmerged row with explicit cell boundaries"
+      "reason": "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only"
     },
     {
       "subject": "operation",
@@ -2097,7 +2097,7 @@
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
-      "reason": "table dimensions, row headers and row heights are read-only. Row splitting requires a flat, unmerged row with explicit cell boundaries"
+      "reason": "table and row properties are read-only"
     },
     {
       "subject": "operation",
@@ -2156,20 +2156,11 @@
     {
       "subject": "operation",
       "verb": "set",
-      "element": "field",
-      "context": "native-field-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "field locks require a plain body DATE or TIME with a valid M/d/yy or 24-hour HH:mm:ss cache, default or US English language settings and no simultaneous instruction change"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
       "element": "hyperlink",
       "context": "native-field-editor",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses must be absolute ASCII HTTP, HTTPS or mailto URLs without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Anchors are limited to 40 characters. Screen tips cannot accompany an anchor or frame. Cached results are read-only"
+      "reason": "hyperlink targets and results are read-only field metadata"
     },
     {
       "subject": "operation",
@@ -2196,7 +2187,7 @@
       "context": "native-picture-properties",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, both display goals of at least 23 twips, 100% scale, no cropping and no tabs in hex data"
+      "reason": "picture extent and format are read-only"
     },
     {
       "subject": "operation",

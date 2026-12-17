@@ -123,7 +123,7 @@ impl History {
 
 mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
-pub use marks::{HyperlinkPatch, SectionValue};
+pub use marks::SectionValue;
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.
 const PARAGRAPH_SPLIT_BYTES: &[u8] = br"\par ";
@@ -1392,10 +1392,6 @@ pub enum Error {
 pub use litchi_core::edit::{Refusal, RefusalKind};
 
 impl Error {
-    const fn invalid_value(reason: &'static str) -> Self {
-        Self::Refused(Refusal::new(RefusalKind::InvalidValue, "edit", reason))
-    }
-
     pub(crate) const fn unsupported_source(reason: &'static str) -> Self {
         Self::Refused(Refusal::new(
             RefusalKind::UnsupportedContent,

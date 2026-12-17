@@ -16,18 +16,12 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
-mod fallback;
-mod hyperlink;
-mod inline;
-mod table;
-pub use inline::HyperlinkPatch;
-
 use std::ops::Range;
 
 use bumpalo::Bump;
 
 use super::{Change, Commit, Error, Package};
-use crate::lexer::{ControlWord, Lexer, Token};
+use crate::lexer::{Lexer, Token};
 use crate::{
     PageOrientation, SectionBreakType, SectionProperties, TabAlignment, TabLeader, TabStop,
     VerticalAlignment,
@@ -264,30 +258,6 @@ impl super::Edit {
 /// One staged mark edit.
 #[derive(Debug, Clone)]
 pub(super) enum Mark {
-    FieldLock {
-        field: usize,
-        locked: bool,
-    },
-    Hyperlink {
-        field: usize,
-        edits: Vec<(hyperlink::Operand, String)>,
-    },
-    Picture {
-        picture: usize,
-        width: Option<i32>,
-        height: Option<i32>,
-    },
-    Row {
-        table: usize,
-        row: usize,
-        keep_together: bool,
-    },
-    Cell {
-        table: usize,
-        row: usize,
-        cell: usize,
-        alignment: crate::table::TableCellVerticalAlignment,
-    },
     FieldInstruction {
         field: usize,
         instruction: String,
@@ -314,55 +284,27 @@ pub(super) enum Mark {
 }
 
 impl Mark {
-    /// Only edits to retained operands and layout need the additional
-    /// structural checks. Instruction, tab, section and bookmark edits
-    /// continue to use the original source matcher and readback rules.
-    fn requires_extended_checks(&self) -> bool {
-        matches!(
-            self,
-            Self::Row { .. }
-                | Self::Cell { .. }
-                | Self::Picture { .. }
-                | Self::FieldLock { .. }
-                | Self::Hyperlink { .. }
-        )
-    }
-
     /// The entry the mark edits, so two marks of one entry conflict.
-    fn key(&self) -> (u8, usize, usize, usize) {
+    fn key(&self) -> (u8, usize) {
         match self {
-            Self::FieldLock { field, .. } => (8, *field, 0, 0),
-            Self::Hyperlink { field, .. } | Self::FieldInstruction { field, .. } => {
-                (0, *field, 0, 0)
-            },
+            Self::FieldInstruction { field, .. } => (0, *field),
             Self::BookmarkName { bookmark, .. } | Self::RemoveBookmark { bookmark } => {
-                (1, *bookmark, 0, 0)
+                (1, *bookmark)
             },
-            Self::InsertBookmark { paragraph, .. } => (2, *paragraph, 0, 0),
-            Self::ParagraphTabs { paragraph, .. } => (3, *paragraph, 0, 0),
-            Self::SectionValues { section, .. } => (4, *section, 0, 0),
-            Self::Picture { picture, .. } => (7, *picture, 0, 0),
-            Self::Row { table, row, .. } => (5, *table, *row, 0),
-            Self::Cell {
-                table, row, cell, ..
-            } => (6, *table, *row, *cell),
+            Self::InsertBookmark { paragraph, .. } => (2, *paragraph),
+            Self::ParagraphTabs { paragraph, .. } => (3, *paragraph),
+            Self::SectionValues { section, .. } => (4, *section),
         }
     }
 
     /// The bytes the mark authors, charged against the replacement limit.
     pub(super) fn replacement_bytes(&self) -> usize {
         match self {
-            Self::FieldLock { .. } => 9,
-            Self::Hyperlink { edits, .. } => edits.iter().fold(0usize, |n, (_, value)| {
-                n.saturating_add(value.len()).saturating_add(8)
-            }),
             Self::FieldInstruction { instruction, .. } => instruction.len(),
             Self::BookmarkName { name, .. } | Self::InsertBookmark { name, .. } => {
                 name.len().saturating_mul(2)
             },
             Self::RemoveBookmark { .. } => 0,
-            Self::Picture { .. } | Self::Row { .. } => 32,
-            Self::Cell { .. } => 12,
             Self::ParagraphTabs { stops, .. } => stops.len().saturating_mul(24),
             Self::SectionValues { values, .. } => values.len().saturating_mul(16),
         }
@@ -387,29 +329,6 @@ pub(super) fn admit(source: &Package, staged: &[Mark], mark: &Mark) -> Result<()
     }
     let model = source.model();
     match mark {
-        Mark::Picture { picture, .. } => {
-            source
-                .pictures()
-                .get(*picture)
-                .ok_or(Error::DestinationOutOfRange("picture"))?;
-        },
-        Mark::Row { table, row, .. } => {
-            table::row(source, *table, *row)?;
-        },
-        Mark::Cell {
-            table, row, cell, ..
-        } => {
-            table::row(source, *table, *row)?
-                .cells()
-                .get(*cell)
-                .ok_or(Error::DestinationOutOfRange("table cell"))?;
-        },
-        Mark::FieldLock { field, .. } | Mark::Hyperlink { field, .. } => {
-            source
-                .fields()
-                .get(*field)
-                .ok_or(Error::DestinationOutOfRange("field"))?;
-        },
         Mark::FieldInstruction { field, instruction } => {
             if source.fields().get(*field).is_none() {
                 return Err(Error::DestinationOutOfRange("field"));
@@ -545,7 +464,6 @@ struct Source<'s> {
     tokens: Vec<Token<'s>>,
     spans: Vec<Range<usize>>,
     groups: Vec<Group>,
-    fallbacks: fallback::Fallbacks,
 }
 
 impl<'s> Source<'s> {
@@ -597,78 +515,11 @@ impl<'s> Source<'s> {
             tokens,
             spans,
             groups,
-            fallbacks: fallback::Fallbacks::default(),
         })
     }
 
     fn bytes(&self) -> &'s [u8] {
         self.input.as_bytes()
-    }
-
-    /// Change one direct control in a bounded group or definition. Child
-    /// destinations and binary tokens are opaque, even when they contain
-    /// control-like bytes. The anchor lies immediately before another control.
-    fn control_splice(
-        &self,
-        tokens: Range<usize>,
-        anchor: usize,
-        family: &[&[u8]],
-        mut value: String,
-        out: &mut Vec<Splice>,
-    ) -> Result<(), Error> {
-        let mut depth = 0usize;
-        let mut found = None;
-        let bounds = || Error::unsupported_source("invalid RTF definition bounds");
-        let spans = self.spans.get(tokens.clone()).ok_or_else(bounds)?;
-        for (token, span) in self
-            .tokens
-            .get(tokens)
-            .ok_or_else(bounds)?
-            .iter()
-            .zip(spans)
-        {
-            match token {
-                Token::OpenBrace => depth += 1,
-                Token::CloseBrace => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or(Error::unsupported_source("unbalanced RTF definition"))?
-                },
-                Token::Control(_) if depth == 0 && !self.fallbacks.skips(span.start) => {
-                    let raw = self.bytes().get(span.clone()).ok_or_else(bounds)?;
-                    if family.contains(&control_name(raw)) && found.replace(span.clone()).is_some()
-                    {
-                        return Err(Error::unsupported_source(
-                            "repeated RTF controls make the edit ambiguous",
-                        ));
-                    }
-                },
-                _ => {},
-            }
-        }
-        if depth != 0 {
-            return Err(Error::unsupported_source(
-                "RTF definition crosses a group boundary",
-            ));
-        }
-        let range = found.unwrap_or(anchor..anchor);
-        if !value.is_empty()
-            && (self
-                .bytes()
-                .get(range.clone())
-                .is_some_and(|raw| raw.ends_with(b" "))
-                || self
-                    .bytes()
-                    .get(range.end)
-                    .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-'))
-        {
-            value.push(' ');
-        }
-        out.push(Splice {
-            range,
-            bytes: value,
-        });
-        Ok(())
     }
 
     /// The groups whose first control word is `word`, in source order.
@@ -919,7 +770,7 @@ fn tab_splices(
         match token {
             Token::OpenBrace => depth += 1,
             Token::CloseBrace => depth = depth.saturating_sub(1),
-            Token::Control(_) if depth == 0 && !source.fallbacks.skips(span.start) => {
+            Token::Control(_) if depth == 0 => {
                 let raw = bytes.get(span.clone()).unwrap_or_default();
                 let name = control_name(raw);
                 if is_tab_control(name) {
@@ -986,7 +837,7 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
             Token::CloseBrace => {
                 destinations.pop();
             },
-            Token::Control(ControlWord::Section)
+            Token::Control(crate::lexer::ControlWord::Section)
                 if !destinations.last().copied().unwrap_or(false) =>
             {
                 out.push(span.clone())
@@ -1202,42 +1053,12 @@ fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
 /// The candidate bytes of `marks` on `package`, before readback.
 fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Error> {
     let arena = Bump::new();
-    let extended = marks.iter().any(Mark::requires_extended_checks);
-    let mut source = Source::new(package, input, &arena)?;
-    if extended {
-        source.fallbacks =
-            fallback::Fallbacks::collect(source.bytes(), &source.tokens, &source.spans);
-    }
+    let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
-    let mut rows = None;
     for mark in marks {
         match mark {
-            Mark::Picture {
-                picture,
-                width,
-                height,
-            } => {
-                inline::picture_splices(&source, package, *picture, *width, *height, &mut splices)?;
-            },
-            Mark::Row { .. } | Mark::Cell { .. } => {
-                let rows = match &rows {
-                    Some(rows) => rows,
-                    None => rows.insert(table::Rows::locate(&source, package)?),
-                };
-                rows.splice(&source, mark, &mut splices)?;
-            },
-            Mark::FieldLock { field, .. } | Mark::Hyperlink { field, .. } => {
-                inline::field_splices(&source, package, *field, mark, &mut splices)?;
-            },
             Mark::FieldInstruction { field, instruction } => {
-                if extended {
-                    if marks.iter().any(|other| matches!(other, Mark::FieldLock { field: index, .. } if index == field)) {
-                        return Err(Error::unsupported_source("set an RTF field lock separately from its instruction"));
-                    }
-                    inline::field_splices(&source, package, *field, mark, &mut splices)?;
-                    continue;
-                }
                 let group = field_group(&source, package, *field)?;
                 splices.push(Splice {
                     range: group.word_span.end..group.range.end.saturating_sub(1),
@@ -1297,9 +1118,6 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 section_splices(&source, &region, values, &mut splices)?;
             },
         }
-    }
-    if extended {
-        source.fallbacks.guard(&splices)?;
     }
     assemble(input, splices)
 }
@@ -1383,7 +1201,6 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF run does not read back unchanged");
         }
     }
-    let extended = marks.iter().any(Mark::requires_extended_checks);
     // Fields: the edited instructions, every other field unchanged.
     let fields_before = source.fields();
     let fields_after = candidate.fields();
@@ -1391,84 +1208,28 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
         return refuse("the RTF mark edit changed the field count");
     }
     for (index, (left, right)) in fields_before.iter().zip(fields_after).enumerate() {
-        if !extended {
-            let staged = marks.iter().find_map(|mark| match mark {
-                Mark::FieldInstruction { field, instruction } if *field == index => {
-                    Some(instruction)
-                },
-                _ => None,
-            });
-            match staged {
-                Some(instruction) => {
-                    if normalized(&right.instruction) != normalized(instruction)
-                        || left.result != right.result
-                        || left.position != right.position
-                    {
-                        return refuse("the RTF field instruction does not read back as staged");
-                    }
-                },
-                None => {
-                    if left.instruction != right.instruction
-                        || left.result != right.result
-                        || left.field_type != right.field_type
-                    {
-                        return refuse("an RTF field does not read back unchanged");
-                    }
-                },
-            }
-            continue;
-        }
-        let mut expected_status = left.status;
-        for mark in marks {
-            if let Mark::FieldLock { field, locked } = mark
-                && *field == index
-            {
-                expected_status.locked = *locked;
-            }
-        }
-        if expected_status != right.status {
-            return refuse("RTF field status does not match the staged change");
-        }
-        if left.result != right.result
-            || left.position != right.position
-            || left.owner != right.owner
-            || left.range_end != right.range_end
-            || left.result_events != right.result_events
-        {
-            return refuse("an RTF field changed its result or position");
-        }
-        let staged = marks.iter().find(|mark| matches!(mark,Mark::Hyperlink {field,..}|Mark::FieldInstruction {field,..} if *field==index));
-        let matches = match staged {
-            Some(Mark::Hyperlink { edits, .. }) => hyperlink::verify(left, right, edits),
-            Some(Mark::FieldInstruction { instruction, .. }) => {
-                right.instruction.trim() == instruction.trim()
+        let staged = marks.iter().find_map(|mark| match mark {
+            Mark::FieldInstruction { field, instruction } if *field == index => Some(instruction),
+            _ => None,
+        });
+        match staged {
+            Some(instruction) => {
+                if normalized(&right.instruction) != normalized(instruction)
+                    || left.result != right.result
+                    || left.position != right.position
+                {
+                    return refuse("the RTF field instruction does not read back as staged");
+                }
             },
-            _ => left.instruction == right.instruction && left.field_type == right.field_type,
-        };
-        if !matches {
-            return refuse("the RTF field does not read back as staged");
+            None => {
+                if left.instruction != right.instruction
+                    || left.result != right.result
+                    || left.field_type != right.field_type
+                {
+                    return refuse("an RTF field does not read back unchanged");
+                }
+            },
         }
-    }
-    if !marks.iter().any(|m| {
-        matches!(
-            m,
-            Mark::BookmarkName { .. } | Mark::InsertBookmark { .. } | Mark::RemoveBookmark { .. }
-        )
-    }) && extended
-        && source
-            .model()
-            .bookmarks()
-            .bookmarks()
-            .iter()
-            .zip(candidate.model().bookmarks().bookmarks())
-            .any(|(a, b)| {
-                a.content != b.content
-                    || a.is_public != b.is_public
-                    || a.first_column != b.first_column
-                    || a.last_column != b.last_column
-            })
-    {
-        return refuse("an RTF bookmark changed content or properties");
     }
     // Bookmarks: renamed, removed and inserted as staged.
     let mut expected: Vec<(String, usize)> = source
@@ -1537,34 +1298,20 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
             return refuse("an RTF section does not read back as staged");
         }
     }
-    let same_tables = if !extended {
-        source.tables().len() == candidate.tables().len()
-            && source
-                .tables()
-                .iter()
-                .zip(candidate.tables())
-                .all(|(left, right)| format!("{left:?}") == format!("{right:?}"))
-    } else {
-        table::verify(source, candidate, marks)
-    };
+    let same_tables = source.tables().len() == candidate.tables().len()
+        && source
+            .tables()
+            .iter()
+            .zip(candidate.tables())
+            .all(|(left, right)| format!("{left:?}") == format!("{right:?}"));
     let same = same_tables
         && source.pictures().len() == candidate.pictures().len()
-        && (!extended || inline::verify_pictures(source, candidate, marks))
         && source.shapes().len() == candidate.shapes().len()
         && source.notes().len() == candidate.notes().len()
         && source.annotations().len() == candidate.annotations().len()
         && source.revisions().len() == candidate.revisions().len()
         && source.objects().len() == candidate.objects().len()
         && source.opaque().len() == candidate.opaque().len()
-        && (!extended
-            || source
-                .opaque()
-                .iter()
-                .map(|node| (node.kind(), node.source()))
-                .eq(candidate
-                    .opaque()
-                    .iter()
-                    .map(|node| (node.kind(), node.source()))))
         && source.model().unknown_syntax_markers() == candidate.model().unknown_syntax_markers();
     if !same {
         return refuse("the RTF mark edit changed tables, drawings, notes or other content");
@@ -1591,9 +1338,6 @@ pub(super) fn commit(
     })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
-        if marks.iter().any(Mark::requires_extended_checks) {
-            verify(&source, &source, marks)?;
-        }
         return Ok(Commit::new(
             source.clone(),
             source,

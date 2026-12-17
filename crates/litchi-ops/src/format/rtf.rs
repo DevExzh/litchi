@@ -348,27 +348,6 @@ impl Rtf {
         Ok(self.0.package.tolerance_report().clone())
     }
 
-    /// Report field locks that require an existing source group to replay.
-    pub(crate) fn report_locked_fields(&self, warnings: &mut Vec<crate::Error>) {
-        use crate::{Code, Error};
-        for (ordinal, index) in parts::fields(self, false).enumerate() {
-            if self
-                .document()
-                .fields()
-                .get(index)
-                .is_some_and(|field| field.status.locked)
-            {
-                warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!(
-                        "dump skipped the locked RTF field at /field[{}]",
-                        ordinal + 1
-                    ),
-                ));
-            }
-        }
-    }
-
     /// The retained leaf owner, for the crate's family views.
     pub(crate) fn document(&self) -> &Tree<'static> {
         self.0.package.raw()

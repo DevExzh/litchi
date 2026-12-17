@@ -22,7 +22,6 @@ files are covered by the repository's Apache-2.0 license.
 | `parts.oth` | Web document containing the ODT fixture content | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.odm` | Master document containing the ODT fixture content | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.odp` | Presentation with links, breaks, media, formulas, and charts | Litchi | Created in this repository | Apache-2.0 (repository) |
-| `inline.rtf` | Rich-text document with a hyperlink and an inline picture | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.rtf` | Rich-text document with sections, fields, bookmarks, and shapes | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `video.ppt` | Derived legacy presentation with an embedded video container | Apache POI | `test-data/slideshow/sound.ppt` | Apache-2.0 (`test-data/poi/NOTICE`) |
 | `shapes.key` | Derived Keynote archive with connectors and groups | Litchi | `test-data/iwork/keynote/basic.key` | Repository license |
@@ -42,7 +41,6 @@ files are covered by the repository's Apache-2.0 license.
 | `parts.oth` | 3,219 | `a264abeefbdbda1d164e8261568e00c58d73c9a8e5df814e8a3816cec1b38725` |
 | `parts.odm` | 3,223 | `ae577d28afe0b74b0befb67f0076b14b9662b5974120555e51ca0dd08f2d7cdd` |
 | `parts.odp` | 3,196 | `7cb7864322129dec6fb58ec7ed712544264c01260e7e54ce8bcb0b435714278c` |
-| `inline.rtf` | 321 | `0fdca4222d285c96165a779beac5431e1950117f0b5e5fceb10930a75df8d405` |
 | `parts.rtf` | 1,028 | `ce02b25cade06b8b67d67008ed848cb61e92bcdaed45a247294a7d300b851738` |
 | `video.ppt` | 43,520 | `f32f0614958a177a5195cd7537cdfd2efef52c57de4decc13cf65eadc66cdb8a` |
 | `shapes.key` | 456,779 | `72f0ff952c4f9838db8eac3ffd75d93cb8a7e66dfa778bb9b69bb44dddd016cb` |

@@ -8,10 +8,7 @@ use crate::node::spec::{
 };
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
-use crate::registry::Constraint;
-use crate::value::{
-    ColorContext, Length, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType,
-};
+use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
 
 /// A RTF node kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -632,29 +629,19 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
     prop("cols", ValueType::Int, Access::READ),
 ];
 
-const fn bounded(name: &'static str, ty: ValueType, constraint: Constraint) -> PropSpec {
-    let mut spec = prop(name, ty, READ_SET);
-    spec.admission.constraint = constraint;
-    spec
-}
-
-const DIMENSION: Constraint = Constraint::Length {
-    min: Length::from_twips(1),
-    max: Length::from_twips(31_680),
-};
-
 /// Row properties, in node property-table order.
 pub(crate) const ROW_PROPS: &[PropSpec] = &[
     prop("header", ValueType::Bool, Access::READ),
-    prop("cantSplit", ValueType::Bool, READ_SET),
+    prop("cantSplit", ValueType::Bool, Access::READ),
     prop("height", ValueType::Length(SPACING), Access::READ),
 ];
 
-/// Cell properties, in node property-table order.
+/// Cell properties, in node property-table order. Only the text is writable:
+/// the native destination editor replaces the cell's text story exactly.
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET),
     prop("width", ValueType::Length(SIGNED_POINTS), Access::READ),
-    prop("valign", ValueType::Token(&VALIGN), READ_SET),
+    prop("valign", ValueType::Token(&VALIGN), Access::READ),
     prop("vmerge", ValueType::Token(&MERGE), Access::READ),
     prop("hmerge", ValueType::Token(&MERGE), Access::READ),
 ];
@@ -682,16 +669,20 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
 pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
-    prop("url", ValueType::Text, READ_SET),
-    prop("anchor", ValueType::Text, READ_SET),
-    prop("tooltip", ValueType::Text, READ_SET),
-    prop("tgtFrame", ValueType::Text, READ_SET),
+    prop("url", ValueType::Text, Access::READ),
+    prop("anchor", ValueType::Text, Access::READ),
+    prop("tooltip", ValueType::Text, Access::READ),
+    prop("tgtFrame", ValueType::Text, Access::READ),
 ];
 
 /// Picture properties: the displayed extent and the native media format.
 pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
-    bounded("width", ValueType::Length(LengthSpec::EXTENT), DIMENSION),
-    bounded("height", ValueType::Length(LengthSpec::EXTENT), DIMENSION),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), Access::READ),
+    prop(
+        "height",
+        ValueType::Length(LengthSpec::EXTENT),
+        Access::READ,
+    ),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
 ];
 
@@ -790,7 +781,7 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, R
 pub(crate) const FIELD_PROPS: &[PropSpec] = &[
     prop("fieldType", ValueType::Text, Access::READ),
     prop("instruction", ValueType::Text, READ_SET),
-    prop("fldLock", ValueType::Bool, READ_SET),
+    prop("fldLock", ValueType::Bool, Access::READ),
     prop("evaluated", ValueType::Bool, Access::READ),
 ];
 
@@ -1298,24 +1289,11 @@ const fn read_gap(element: &'static str) -> GapSpec {
     }
 }
 
-/// Elements with a writable property on retained RTF sources.
+/// Elements the unified RTF writer sets: main-story paragraphs and runs, and
+/// the text of retained destination stories.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p",
-    "r",
-    "tr",
-    "tc",
-    "picture",
-    "hyperlink",
-    "header",
-    "footer",
-    "footnote",
-    "endnote",
-    "comment",
-    "section",
-    "bookmark",
-    "field",
-    "toc",
-    "tab",
+    "p", "r", "tc", "header", "footer", "footnote", "endnote", "comment", "section", "bookmark",
+    "field", "toc", "tab",
 ];
 /// Elements the unified RTF writer creates: paragraphs (under the body)
 /// and runs. The body itself is a parent, never added.
@@ -1354,7 +1332,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
     operation_gap(
         "get",
         "metadata",
@@ -1451,7 +1429,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
         "cell",
         "native-source-closure",
         TABLE_EDITOR,
-        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and vertical alignment requires a separate set on a flat, unmerged row with explicit cell boundaries",
+        "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell properties other than `text` are read-only",
     ),
     operation_gap(
         "add",
@@ -1472,7 +1450,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
         "table",
         "native-table-structure",
         TABLE_EDITOR,
-        "table dimensions, row headers and row heights are read-only. Row splitting requires a flat, unmerged row with explicit cell boundaries",
+        "table and row properties are read-only",
     ),
     operation_gap(
         "add",
@@ -1518,17 +1496,10 @@ pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
     ),
     operation_gap(
         "set",
-        "field",
-        "native-field-editor",
-        FIELD_EDITOR,
-        "field locks require a plain body DATE or TIME with a valid M/d/yy or 24-hour HH:mm:ss cache, default or US English language settings and no simultaneous instruction change",
-    ),
-    operation_gap(
-        "set",
         "hyperlink",
         "native-field-editor",
         FIELD_EDITOR,
-        "hyperlink edits require a standalone HYPERLINK instruction with quoted operands, single spaces, lowercase switches in anchor then frame order, and no encoding controls or line breaks. Addresses must be absolute ASCII HTTP, HTTPS or mailto URLs without spaces or fragments. Anchors and frames use ASCII letters, digits, dots, underscores or hyphens. Anchors are limited to 40 characters. Screen tips cannot accompany an anchor or frame. Cached results are read-only",
+        "hyperlink targets and results are read-only field metadata",
     ),
     operation_gap(
         "add",
@@ -1549,7 +1520,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 35] = [
         "picture",
         "native-picture-properties",
         PICTURE_EDITOR,
-        "picture format is read-only. Width and height require a flat standalone picture with unique dimensions, both display goals of at least 23 twips, 100% scale, no cropping and no tabs in hex data",
+        "picture extent and format are read-only",
     ),
     operation_gap(
         "remove",

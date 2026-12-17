@@ -508,21 +508,6 @@ fn odp_elements() -> Vec<u8> {
     writer.finish_to_bytes().unwrap()
 }
 
-/// A plain body link and an inline PNG with explicit, unscaled display goals.
-fn rtf_inline() -> Vec<u8> {
-    use std::fmt::Write;
-
-    let mut text = String::from(concat!(
-        r#"{\rtf1\ansi\pard See {\field{\*\fldinst HYPERLINK "https://example.org/manual"}{\fldrslt Manual}}\par"#,
-        r"\pard Image {\pict\pngblip\picw4\pich2\picwgoal1440\pichgoal720 ",
-    ));
-    for byte in PNG {
-        write!(text, "{byte:02x}").unwrap();
-    }
-    text.push_str(r"}\par}");
-    text.into_bytes()
-}
-
 /// A two-section RTF document with every part the adapter reads: document
 /// and section page setup, two bookmarks, `PAGE`, `NUMPAGES` and `TOC`
 /// fields, a paragraph with two tab stops, a rectangle shape and a text-box
@@ -881,7 +866,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         ("layers.odg", odg_layers()),
         ("parts.odp", odp_elements()),
         ("parts.rtf", rtf_parts()),
-        ("inline.rtf", rtf_inline()),
         (
             "parts.odt",
             odt_parts("application/vnd.oasis.opendocument.text"),
