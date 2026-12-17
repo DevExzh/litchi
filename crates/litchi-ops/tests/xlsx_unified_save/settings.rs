@@ -1143,3 +1143,25 @@ fn formatted_text_with_room_for_layout_keeps_the_assignment() {
     assert!(props.get(Key::wire("gridlines")).is_some());
     blank.batch(dump.items(), BatchMode::Atomic).unwrap();
 }
+
+#[test]
+fn uncertain_layout_cost_matches_the_atomic_replay_on_a_renamed_sheet() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let renamed = blank
+        .set("/sheet[1]", Props::new().with(Key::wire("name"), "Data"))
+        .unwrap();
+    for length in [1024, 8000] {
+        let source = alternating_fonts(&renamed, length);
+        let layout = Props::new().with(Key::wire("gridlines"), false);
+        let mut complete = source.dump().unwrap().into_items();
+        let mut extra = litchi_ops::BatchItem::new("set");
+        extra.path = Some("/sheet[1]".into());
+        extra.props = Some(layout.clone());
+        complete.push(extra);
+        let fits = blank.batch(&complete, BatchMode::Atomic).is_ok();
+        let planned = source.set("/sheet[1]", layout).unwrap().dump().unwrap();
+        assert_eq!(planned.warnings().is_empty(), fits);
+        assert_eq!(planned.items().len(), complete.len() - usize::from(!fits));
+        blank.batch(planned.items(), BatchMode::Atomic).unwrap();
+    }
+}

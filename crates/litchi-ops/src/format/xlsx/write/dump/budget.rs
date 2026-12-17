@@ -222,8 +222,9 @@ pub(super) fn layout_exceeds_limit(
 ) -> bool {
     // Title-only commands touch the workbook. A protect-only command
     // uses a different patch family. Neither incurs this worksheet splice.
-    if minimum.is_some_and(|n| n > maximum)
-        && items[start..].iter().any(|item| {
+    let layout = &items[start..];
+    if let Some(required) = minimum
+        && layout.iter().any(|item| {
             item.path.as_deref() == Some("/sheet[1]")
                 && item.props.as_ref().is_some_and(|props| {
                     props.iter().any(|(k, _)| {
@@ -232,18 +233,90 @@ pub(super) fn layout_exceeds_limit(
                 })
         })
     {
-        return true;
+        let Some(room) = maximum.checked_sub(required) else {
+            return true;
+        };
+        // The sheet images have already been charged. For a single splice
+        // only the small template, styles and new attributes remain.
+        if layout.len() == 1 && !needs_check(layout, room) {
+            return false;
+        }
     }
     if !needs_check(items, maximum) {
         return false;
     }
-    // Estimates alone must never discard a policy. Where no lower bound
-    // settles the decision, use the actual default atomic replay charge.
-    crate::create(litchi_core::FileFormat::Xlsx)
-        .and_then(|blank| blank.batch(items, crate::BatchMode::Atomic))
-        .is_err_and(|e| {
-            e.code() == crate::Code::LimitExceeded && e.item().is_some_and(|i| i >= start)
-        })
+    // A high estimate alone must never discard a protection policy.
+    // Run only the XLSX commands the dump can emit, discarding each
+    // intermediate patch as soon as its exact charge has been counted.
+    check_replay(items, start, maximum).unwrap_or(false)
+}
+
+#[cold]
+fn check_replay(items: &[Item], start: usize, mut remaining: usize) -> crate::Result<bool> {
+    use crate::format::xlsx::{create, write::coalesce::Run};
+    use crate::{IntoTarget, NewNode, path::IntoPath, transaction::SemanticLimits};
+
+    let mut book = create::create(&crate::CreateOptions::new())?;
+    let mut run: Option<Run> = None;
+    let limits = SemanticLimits::default();
+    for (i, item) in items.iter().enumerate() {
+        if item.dump_version.is_some() {
+            continue;
+        }
+        let Some(props) = item.props.as_ref() else {
+            return Ok(false);
+        };
+        let path = item
+            .path
+            .as_deref()
+            .map(IntoTarget::into_target)
+            .transpose()?;
+        let plan = if let Some(target) = &path {
+            match &run {
+                Some(current) => current.cell_plan(target, props, &limits)?,
+                None => book.cell_plan_with_snapshot_limit(target, props, &limits, remaining)?,
+            }
+        } else {
+            None
+        };
+        if let Some(current) = &run
+            && plan
+                .as_ref()
+                .is_none_or(|p| current.requires_barrier(p, &limits))
+            && let Some(previous) = run.take()
+        {
+            let (_, commit) = previous.commit()?;
+            remaining = remaining.saturating_sub(commit.snapshot_bytes());
+            book = commit.into_file();
+        }
+        if let Some(plan) = plan {
+            let current = match &mut run {
+                Some(current) => current,
+                None => run.insert(Run::new(&book, &limits, remaining, None)?),
+            };
+            current.stage(plan, i)?;
+            continue;
+        }
+        let budget = limits.with_snapshot_budget(remaining);
+        let result = if let Some(target) = path {
+            book.set_with_limits(target, props, &budget)
+        } else if let (Some(parent), Some(kind)) = (item.parent.as_deref(), item.kind.as_deref()) {
+            let node = NewNode::wire(kind).with_props(props)?;
+            book.add_with_limits(parent.into_path()?, node, &budget)
+                .map(|(commit, _)| commit)
+        } else {
+            return Ok(false);
+        };
+        let commit = match result {
+            Err(error) if i >= start && error.code() == crate::Code::LimitExceeded => {
+                return Ok(true);
+            },
+            result => result?,
+        };
+        remaining = remaining.saturating_sub(commit.snapshot_bytes());
+        book = commit.into_file();
+    }
+    Ok(false)
 }
 
 /// Separate cell edits dominate the cumulative budget. Don't extrapolate

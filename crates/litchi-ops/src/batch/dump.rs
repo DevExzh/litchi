@@ -1459,6 +1459,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         let start = out.items.len();
+        if !layouts.is_empty() {
+            let extra = layouts
+                .iter()
+                .map(|(_, p, on)| usize::from(!p.is_empty()) + usize::from(*on))
+                .sum();
+            out.items.reserve_exact(extra);
+        }
         for (index, props, protect) in layouts {
             let path = format!("/sheet[{index}]");
             out.set(&path, props);
