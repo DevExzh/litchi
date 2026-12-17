@@ -5,17 +5,17 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use litchi_core::text_output::{DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS};
-#[cfg(workbook_view)]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 use litchi_markdown::ToMarkdown;
 use litchi_markdown::{MarkdownOptions, TableStyle};
 
-#[cfg(workbook_view)]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 use crate::WorkbookView;
-#[cfg(workbook_view)]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 use crate::view::workbook::Inner;
 use crate::{Code, Error, Result};
 
-#[cfg(workbook_view)]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 impl ToMarkdown for WorkbookView<'_> {
     type Error = Error;
 
@@ -50,9 +50,7 @@ impl ToMarkdown for WorkbookView<'_> {
                         #[cfg(feature = "ods")]
                         Inner::Ods(file) => file.metadata()?,
                         #[cfg(feature = "numbers")]
-                        Inner::Numbers { package, .. } => {
-                            package.workbook_ref().metadata().cloned()
-                        },
+                        Inner::Numbers { .. } => None,
                     };
                     if let Some(metadata) = metadata {
                         book.out
@@ -71,60 +69,14 @@ impl ToMarkdown for WorkbookView<'_> {
                 #[cfg(feature = "ods")]
                 Inner::Ods(file) => file.finish(|| file.write_markdown(&mut book))?,
                 #[cfg(feature = "numbers")]
-                Inner::Numbers { package, .. } => numbers(package, &mut book)?,
+                Inner::Numbers { .. } => {
+                    return Err(super::unsupported_format(Some(self.format())));
+                },
             }
             Ok(book.out.text)
         })();
         result.map_err(|error| super::in_format(error, self.format()))
     }
-}
-
-#[cfg(feature = "numbers")]
-fn numbers(package: &litchi_numbers::Package, book: &mut Book<'_>) -> Result<()> {
-    use crate::format::iwork::{LeafError, leaf_error, numbers::EditError};
-    let mut merges = package
-        .workbook_merges()
-        .map_err(|error| {
-            leaf_error(
-                LeafError::NumbersEdit(EditError::Merges(error)),
-                litchi_core::FileFormat::Numbers,
-            )
-        })?
-        .into_iter();
-    for sheet in package.sheets() {
-        book.heading(sheet.name(), false)?;
-        for table in sheet.tables() {
-            if !table.name().is_empty() {
-                write!(
-                    book.out,
-                    "## {}\n\n",
-                    litchi_markdown::escape::heading(
-                        litchi_markdown::escape::trim_block_breaks(table.name()),
-                        book.options.line_break_style,
-                    )
-                )
-                .map_err(byte_limit)?;
-            }
-            let mut grid = book.grid();
-            for region in merges.next().ok_or_else(missing_merges)? {
-                grid.iwork_merge(
-                    region.row(),
-                    region.column(),
-                    region.end_row(),
-                    region.end_column(),
-                )?;
-            }
-            for (cell, formatted) in table.iter_cells_with_formats() {
-                let at = cell.position();
-                let display = formatted
-                    .map(std::borrow::Cow::Owned)
-                    .unwrap_or_else(|| cell.display_text());
-                grid.cell(at.row(), at.column(), display)?;
-            }
-            book.table(grid)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(feature = "pages")]
@@ -156,7 +108,7 @@ pub(super) fn pages_table(
     Ok(())
 }
 
-#[cfg(any(feature = "pages", feature = "numbers"))]
+#[cfg(feature = "pages")]
 pub(super) fn missing_merges() -> Error {
     Error::new(Code::CorruptFile, "missing table merge inventory")
 }
@@ -216,7 +168,7 @@ pub(crate) struct Book<'a> {
 }
 
 impl Book<'_> {
-    #[cfg(workbook_view)]
+    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
         self.out
@@ -431,7 +383,7 @@ impl Grid {
 
     // Include empty anchors before trimming. Otherwise a stored value in a
     // covered cell could become the first visible value of a clipped span.
-    #[cfg(any(feature = "numbers", feature = "pages"))]
+    #[cfg(feature = "pages")]
     fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
         let rect = Rectangle { r, c, end_r, end_c };
         self.bounds.get_or_insert(rect).include(rect)?;
@@ -879,7 +831,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(any(feature = "numbers", feature = "pages"))]
+    #[cfg(feature = "pages")]
     #[test]
     fn an_empty_iwork_anchor_does_not_promote_a_covered_value() -> Result<()> {
         let options = MarkdownOptions::new();

@@ -70,9 +70,6 @@
 //! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
 //!   section per slide, separated by thematic breaks. Keynote includes
 //!   shapes and table text. Speaker notes stay in the separate notes view.
-//! - Numbers produces one section per sheet with a table for each grid.
-//!   Cells use stored formula results where present and otherwise show the
-//!   expression. Dates use ISO dates or UTC timestamps.
 //! - Excel and OpenDocument workbooks produce a section per tab. The first
 //!   row of the trimmed range is the header. Hidden tabs carry `(hidden)`,
 //!   and merged ranges use HTML row and column spans. Excel cells use en-US

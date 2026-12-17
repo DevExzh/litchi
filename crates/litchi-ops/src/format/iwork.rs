@@ -284,6 +284,7 @@ impl From<litchi_pages::PackageError> for Error {
 
 /// A missing optional projection can leave its siblings readable. A
 /// resource refusal must reach the caller even on a best-effort read.
+#[cfg(any(feature = "pages", feature = "keynote"))]
 pub(super) fn optional_read<T>(value: Result<T>) -> Result<Option<T>> {
     match value {
         Ok(value) => Ok(Some(value)),

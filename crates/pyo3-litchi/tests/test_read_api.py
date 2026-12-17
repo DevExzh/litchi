@@ -592,8 +592,8 @@ class OdsReadTests(unittest.TestCase):
 class NumbersReadTests(unittest.TestCase):
     """Numbers through ``Workbook``.
 
-    text() names each sheet and table and includes both formula expressions
-    and their stored results.
+    Unlike the other workbook formats, text() names each sheet and table and
+    then lists one cell per line, with formula source instead of a value.
     """
 
     BASIC = "iwork/numbers/basic.numbers"
@@ -626,7 +626,7 @@ class NumbersReadTests(unittest.TestCase):
                 "Boolean", "true", "Text line one", "line two",
                 "Date", "2026-09-10", "Native date",
                 "Duration", "1h 2m 3s", "Native duration",
-                "Formula", "=(B2+1)", "43.5", "Cached number",
+                "Formula", "=(B2+1)", "Cached number",
                 "Error", "=(1/0)", "Cached error",
                 "Empty", "Blank value",
             ],

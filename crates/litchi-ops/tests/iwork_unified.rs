@@ -318,41 +318,6 @@ mod numbers {
     }
 
     #[test]
-    fn reads_typed_formula_results_without_losing_expressions() {
-        let file = read("numbers/formula-events-native.numbers");
-        let cell = "/sheet[1]/table[1]/B4";
-        assert_eq!(
-            prop(&file, cell, "cachedValue").as_deref(),
-            Some("Café北京")
-        );
-        assert_eq!(prop(&file, cell, "value"), None);
-        assert_eq!(file.query("cell[cachedValue=48.5]").unwrap().count(), 1);
-        assert_eq!(file.query("cell[value=48.5]").unwrap().count(), 0);
-        assert_eq!(text(&file, cell), prop(&file, cell, "formula"));
-        assert_eq!(
-            prop(&file, "/sheet[1]/table[1]/C4", "cachedValue").as_deref(),
-            Some("48.5")
-        );
-        assert!(file.text().unwrap().contains("=SUM(B2:C2)\n48.5"));
-    }
-
-    #[cfg(feature = "markdown")]
-    #[test]
-    fn markdown_reads_stored_results_and_apple_seconds() {
-        use litchi_ops::markdown::ToMarkdown;
-        for (fixture, expected) in [
-            ("formula-events-native", "Café北京 | 48.5"),
-            ("custom-datetime-native", "2024\\-01\\-02 15:04:05"),
-            ("duration-native", "1h 23m 45s"),
-        ] {
-            let file = read(&format!("numbers/{fixture}.numbers"));
-            let md = file.to_markdown().unwrap();
-            assert_eq!(md, file.workbook().unwrap().to_markdown().unwrap());
-            assert!(md.contains(expected), "{md}");
-        }
-    }
-
-    #[test]
     fn sets_stored_and_empty_cells() {
         let file = read("numbers/basic.numbers");
         let edited = file
@@ -667,26 +632,6 @@ fn keynote_markdown_reads_shapes_and_table_values_once() {
     assert!(md.contains("Café 北京\t12.5\tTRUE\t13.5"), "{md}");
     assert_eq!(md.matches("migration verification").count(), 1);
     assert_eq!(md, file.presentation().unwrap().to_markdown().unwrap());
-}
-
-#[cfg(all(feature = "numbers", feature = "markdown"))]
-#[test]
-fn numbers_markdown_preserves_merges_and_suppresses_covered_text() {
-    use litchi_numbers::table::merge::Region;
-    use litchi_ops::markdown::ToMarkdown;
-    let source = include_bytes!("../../../test-data/iwork/numbers/table-merges-native.numbers");
-    let package = litchi_numbers::Package::from_bytes(source).unwrap();
-    let mut edit = package.edit_table_merges(0usize, 0usize).unwrap();
-    edit.merge(Region::new(1, 1, 1, 2).unwrap()).unwrap();
-    let commit = edit.commit().unwrap();
-    let mut data = Vec::new();
-    commit.package().write_to(&mut data).unwrap();
-    let file = open_bytes(data).unwrap();
-    let md = file.to_markdown().unwrap();
-    assert!(md.contains("colspan=\"2\">42.5</td>"), "{md}");
-    assert!(md.contains("rowspan=\"2\""), "{md}");
-    assert_eq!(md.matches("Text Café").count(), 2, "{md}");
-    assert_eq!(file.workbook().unwrap().to_markdown().unwrap(), md);
 }
 
 #[cfg(all(feature = "pages", feature = "markdown"))]
