@@ -1556,7 +1556,7 @@ fn plain_cell(xml: &[u8]) -> bool {
 }
 
 impl Node<'_> {
-    /// Only the five direct cell layout keys can follow a table add. Use
+    /// Only the direct cell layout keys can follow a table add. Use
     /// the same projection and key order as the public cell view.
     pub(crate) fn dump_cell_layout(&self) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
@@ -1567,7 +1567,10 @@ impl Node<'_> {
         }
         let direct = source.properties()?;
         require_valid(direct.invalid_properties().next().is_some())?;
-        if direct.vertical_align.is_none() && direct.margins.is_none() {
+        if direct.vertical_align.is_none()
+            && direct.margins.is_none()
+            && direct.text_direction.is_none()
+        {
             return Ok(None);
         }
         let mut props = crate::Props::new();
@@ -1577,6 +1580,7 @@ impl Node<'_> {
             C_PADDING_BOTTOM,
             C_PADDING_LEFT,
             C_PADDING_RIGHT,
+            C_TEXT_DIRECTION,
         ] {
             let key = crate::Key::wire(CELL_PROPS[index].name);
             match cell(&direct, index) {

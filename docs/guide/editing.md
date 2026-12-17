@@ -140,6 +140,36 @@ document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+Atomic DOCX batches and `File::edit` check affected headers and footers
+when the group finishes. A later command can correct an earlier value
+if the target is still addressable. A failed final check discards the
+whole group. Best-effort batches check each item independently.
+
+On a direct DOCX body table, set `width` to `auto`, a nonnegative number
+of twips or a percentage in increments of 0.02%. Trailing zeros are
+optional, so `50.020%` and `50.02%` set the same width. Use signed twips
+for `indent` and nonnegative twips for `cellSpacing`. Setting a dimension
+writes the exact value even if the previous value rounded to it on read.
+
+The `rowBandSize` and `colBandSize` counts affect styles with banding
+enabled. Use `caption` and `description` for nonempty accessible table
+text. Each must fit in 1 MiB after XML escaping and any applicable
+markup compatibility processing. A cell's `textDirection` sets its text
+flow. For vertical text, use `tbRl` in Transitional files and `rl` in
+Strict files.
+
+A DOCX dump checks whether the default template can replay table text,
+fonts and language tags. The complete font or language tag must fit the
+4 MiB XML token limit after escaping. For example, `font.latin` writes
+the same value into both the ASCII and high ANSI attributes. New tables
+also have a 253-byte style identifier limit. A regular dump warns and
+omits an unwritable property while keeping the remaining content. A strict
+dump returns `UnsupportedProperty` for that omission.
+
+These properties can share a layout assignment. Use separate commands
+in an atomic batch to change text, style or borders as well. A preceding
+field marker can make ownership ambiguous and prevent the edit.
+
 DOCX table and cell padding uses signed 64-bit integers in twips (20 twips
 per point). Both `set` and batch replay preserve the full range. Other
 applications may clamp negative or unusually large values when displaying

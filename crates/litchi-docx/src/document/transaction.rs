@@ -575,12 +575,24 @@ pub(crate) struct PartRelationship {
 }
 
 /// One exact replacement of an existing part's payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ReplacedPart {
     pub(crate) name: String,
     pub(crate) before: Arc<Vec<u8>>,
     pub(crate) after: Arc<Vec<u8>>,
+    /// A local proof about these exact bytes, never trusted from a durable
+    /// patch. Raw replacements have no splice information.
+    pub(crate) story_splices: Option<super::BlockReadback>,
 }
+
+// Splice information is an optimization, outside the durable operation.
+impl PartialEq for ReplacedPart {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.before == other.before && self.after == other.after
+    }
+}
+
+impl Eq for ReplacedPart {}
 
 impl RevisionKind {
     const fn local_name(self) -> &'static [u8] {
@@ -2233,6 +2245,7 @@ impl Snapshot {
         Edit {
             base: self.clone(),
             projected: self.clone(),
+            block_readback: super::BlockReadback::default(),
             operations: Vec::new(),
             replacement_text_bytes: 0,
             operation_admission: None,
@@ -3213,6 +3226,7 @@ pub enum CompactionPolicy {
 pub struct Edit {
     base: Snapshot,
     projected: Snapshot,
+    pub(super) block_readback: super::BlockReadback,
     operations: Vec<Operation>,
     replacement_text_bytes: usize,
     operation_admission: Option<Arc<OperationAdmission>>,
@@ -3259,6 +3273,7 @@ impl Edit {
             });
         }
         crate::document::raw::validate_xml(self.projected.xml_bytes(), limits)?;
+        self.block_readback.validate(self.projected.xml_bytes())?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(self.projected.xml_bytes().len())
@@ -3459,6 +3474,7 @@ impl Edit {
         Ok(Self {
             base: self.base.clone(),
             projected: self.projected.clone(),
+            block_readback: self.block_readback,
             operations,
             replacement_text_bytes: self.replacement_text_bytes,
             operation_admission,
@@ -3565,7 +3581,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, paragraph_start..paragraph_end);
         Ok(self)
     }
 
@@ -3760,6 +3776,7 @@ impl Edit {
             self.operation_string_admission = None;
             self.replacement_text_bytes = 0;
             self.projected = self.base.clone();
+            self.block_readback = super::BlockReadback::default();
             drop((
                 input_admission,
                 input_capacity_admission,
@@ -4022,6 +4039,7 @@ impl Edit {
             })?;
         consume_managed(&context, Resource::Work, reconstruction_work)?;
 
+        let mut block_readback = super::BlockReadback::default();
         let source_for_proofs = source.clone();
         let mut publication = source.into_publication().map_err(crate::Error::from)?;
         let base_xml = self.base.xml_bytes();
@@ -4085,6 +4103,7 @@ impl Edit {
                 let expected = base_xml.get(start..end).ok_or_else(|| {
                     crate::Error::InvalidFormat("text source range is outside XML".into())
                 })?;
+                block_readback.record(expected, &fragment);
                 let proof = source_for_proofs
                     .checked_range(start..end, expected)
                     .map_err(crate::Error::from)?;
@@ -4127,6 +4146,7 @@ impl Edit {
                 .into());
             }
         }
+        self.block_readback = block_readback;
         self.operations = planned_operations;
         self.operation_admission = Some(operation_admission);
         self.operation_string_admission = operation_string_admission;
@@ -4244,7 +4264,7 @@ impl Edit {
                 .into());
             }
         }
-        candidate.projected = projected;
+        candidate.stage_ranges(projected, &ranges);
         *self = candidate;
         Ok(self)
     }
@@ -4457,6 +4477,7 @@ impl Edit {
             self.operation_string_admission = None;
             self.replacement_text_bytes = 0;
             self.projected = self.base.clone();
+            self.block_readback = super::BlockReadback::default();
             return Ok(self);
         }
 
@@ -4692,7 +4713,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, hyperlink_start..hyperlink_end);
         Ok(self)
     }
 
@@ -4915,7 +4936,7 @@ impl Edit {
             after: Arc::new(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, text_start..text_end);
         Ok(self)
     }
 
@@ -5049,7 +5070,7 @@ impl Edit {
             after: Arc::new(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, marker_start..marker_end);
         Ok(self)
     }
 
@@ -5156,7 +5177,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -5312,7 +5333,7 @@ impl Edit {
             before,
             after,
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, paragraph_start..paragraph_end);
         Ok(self)
     }
 
@@ -5376,7 +5397,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, content.0..content.1);
         Ok(self)
     }
 
@@ -5643,7 +5664,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, paragraph_start..paragraph_end);
         Ok(self)
     }
 
@@ -5722,7 +5743,7 @@ impl Edit {
             after: text,
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, paragraph_start..paragraph_end);
         Ok(self)
     }
 
@@ -5899,7 +5920,7 @@ impl Edit {
         self.operations
             .push(Operation::InsertParagraph { position, text });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, offset..offset);
         Ok(self)
     }
 
@@ -6344,7 +6365,7 @@ impl Edit {
             before: Arc::clone(before),
             after: Arc::clone(after),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -6374,7 +6395,7 @@ impl Edit {
             position,
             text: expected_text.to_owned(),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -6424,7 +6445,7 @@ impl Edit {
             inverse_dependency_digest,
             graph,
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, offset..offset);
         Ok(self)
     }
 
@@ -6453,7 +6474,7 @@ impl Edit {
             inverse_dependency_digest: Arc::clone(inverse_dependency_digest),
             graph: Arc::clone(graph),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -6525,7 +6546,7 @@ impl Edit {
         }
         self.operations.push(operation(scanned.text, text));
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, owner_start..owner_end);
         Ok(self)
     }
 
@@ -6611,7 +6632,7 @@ impl Edit {
             after: Arc::clone(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, text_start..text_end);
         Ok(self)
     }
 
@@ -6744,7 +6765,7 @@ impl Edit {
             after: Arc::clone(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, marker_start..marker_end);
         Ok(self)
     }
 
@@ -6792,7 +6813,7 @@ impl Edit {
         }
         self.operations.push(operation(owner.text, text));
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -6824,6 +6845,7 @@ impl Edit {
         // (and with them replay and the inverse) would disagree with the
         // published document.
         let preserve_revision_source = self.operations.iter().any(Operation::retains_exact_markup);
+        let mut block_readback = self.block_readback;
         let projected = if self.base.same_source(&self.projected) {
             self.projected
         } else if self.base.is_source_backed() && self.projected.is_source_backed() {
@@ -6853,18 +6875,25 @@ impl Edit {
             self.projected
         } else {
             match self.compaction {
-                CompactionPolicy::PreserveUnmodified => {
-                    commit_preserving_unmodified(&self.base, &self.projected, snapshot_budget)?
-                },
-                CompactionPolicy::WholeDocument => {
-                    compact_whole_document(&self.base, &self.projected, snapshot_budget)?
-                },
+                CompactionPolicy::PreserveUnmodified => commit_preserving_unmodified(
+                    &self.base,
+                    &self.projected,
+                    snapshot_budget,
+                    &mut block_readback,
+                )?,
+                CompactionPolicy::WholeDocument => compact_whole_document(
+                    &self.base,
+                    &self.projected,
+                    snapshot_budget,
+                    &mut block_readback,
+                )?,
             }
         };
         // PreserveUnmodified and WholeDocument can compact a projection at
         // publication time.  Charge the bytes that the commit actually
         // retains, not only the pre-compaction candidate.
         admit_snapshot_pair(snapshot_budget, base_bytes, projected.xml_bytes().len())?;
+        block_readback.validate(projected.xml_bytes())?;
         if let Some(context) = managed_context.as_ref() {
             context.check().map_err(managed_execution)?;
         }
@@ -6909,6 +6938,30 @@ impl Edit {
             });
         }
         Ok(())
+    }
+
+    // Staging already knows the replaced XML boundaries. Carry only the
+    // decision across successful edits, never the superseded payloads.
+    fn stage_splice(&mut self, candidate: Snapshot, removed: std::ops::Range<usize>) {
+        let before = self.projected.xml_bytes();
+        let after = candidate.xml_bytes();
+        let suffix = before.len() - removed.end;
+        let added = removed.start..after.len() - suffix;
+        self.block_readback.record(&before[removed], &after[added]);
+        self.projected = candidate;
+    }
+
+    fn stage_ranges<T: std::borrow::Borrow<Vec<u8>>>(
+        &mut self,
+        candidate: Snapshot,
+        ranges: &[(usize, usize, T)],
+    ) {
+        let before = self.projected.xml_bytes();
+        for (start, end, bytes) in ranges {
+            self.block_readback
+                .record(&before[*start..*end], bytes.borrow());
+        }
+        self.projected = candidate;
     }
 
     fn projected_with_xml(&self, xml: Vec<u8>) -> Result<Snapshot> {
@@ -7707,8 +7760,9 @@ fn commit_preserving_unmodified(
     base: &Snapshot,
     projected: &Snapshot,
     snapshot_budget: Option<usize>,
+    block_readback: &mut super::BlockReadback,
 ) -> Result<Snapshot> {
-    let compacted = compact_changed_paragraphs(base, projected, snapshot_budget);
+    let compacted = compact_changed_paragraphs(base, projected, snapshot_budget, block_readback);
     let replacement = compacted
         .as_ref()
         .ok()
@@ -7734,7 +7788,7 @@ fn commit_preserving_unmodified(
         (None, None) => (publication_accepts_preserved_xml(base.xml_bytes()), None),
     };
     if !source_publishes {
-        return compact_whole_document(base, projected, snapshot_budget);
+        return compact_whole_document(base, projected, snapshot_budget, block_readback);
     }
     let candidate = compacted?;
     Ok(match proof {
@@ -7786,12 +7840,14 @@ fn compact_whole_document(
     base: &Snapshot,
     projected: &Snapshot,
     snapshot_budget: Option<usize>,
+    block_readback: &mut super::BlockReadback,
 ) -> Result<Snapshot> {
     let source = std::str::from_utf8(projected.xml_bytes()).map_err(|error| {
         crate::Error::InvalidFormat(format!("changed main-document XML is not UTF-8: {error}"))
     })?;
     let compact = compact_changed_document_preserving_bom(source)?;
     admit_snapshot_pair(snapshot_budget, base.xml_bytes().len(), compact.len())?;
+    block_readback.record(projected.xml_bytes(), compact.as_bytes());
     projected.with_rewritten_xml(compact.into_bytes())
 }
 
@@ -7844,6 +7900,7 @@ fn compact_changed_paragraphs(
     base: &Snapshot,
     projected: &Snapshot,
     snapshot_budget: Option<usize>,
+    block_readback: &mut super::BlockReadback,
 ) -> Result<Snapshot> {
     if base.paragraphs.len() != projected.paragraphs.len() || inherits_xml_space(projected) {
         return Ok(projected.clone());
@@ -7881,6 +7938,7 @@ fn compact_changed_paragraphs(
                 resource: "changed paragraph compaction plan",
                 source,
             })?;
+        block_readback.record(candidate, compact.as_bytes());
         replacements.push((start, end, compact.into_bytes()));
     }
     if replacements.is_empty() {

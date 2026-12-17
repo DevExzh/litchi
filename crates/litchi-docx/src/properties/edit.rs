@@ -33,7 +33,7 @@
 
 mod layout;
 
-pub use layout::TableLayoutUpdate;
+pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
 
 use std::borrow::Cow;
 
@@ -467,6 +467,23 @@ fn measured(number: i64, sign: Sign) -> Result<String, Refusal> {
         return Err(Refusal::InvalidPropertyValue);
     }
     Ok(number.to_string())
+}
+
+fn direction_plan(direction: TextDirection, strict: bool) -> Result<Plan, Refusal> {
+    if strict
+        && matches!(
+            direction,
+            TextDirection::BtLr
+                | TextDirection::LrTb
+                | TextDirection::LrTbV
+                | TextDirection::TbLrV
+                | TextDirection::TbRl
+                | TextDirection::TbRlV
+        )
+    {
+        return Err(Refusal::TransitionalValue);
+    }
+    Ok(single_value(Kind::Exact, direction.as_str().to_owned()))
 }
 
 fn single_value(kind: Kind, token: String) -> Plan {
@@ -1294,22 +1311,7 @@ fn paragraph_changes(
         "textDirection",
         &current.text_direction,
         &target.text_direction,
-        |direction| {
-            if strict
-                && matches!(
-                    direction,
-                    TextDirection::BtLr
-                        | TextDirection::LrTb
-                        | TextDirection::LrTbV
-                        | TextDirection::TbLrV
-                        | TextDirection::TbRl
-                        | TextDirection::TbRlV
-                )
-            {
-                return Err(Refusal::TransitionalValue);
-            }
-            Ok(single_value(Kind::Exact, direction.as_str().to_owned()))
-        },
+        |direction| direction_plan(*direction, strict),
     )?;
     field(
         &mut changes,
@@ -1585,22 +1587,96 @@ fn qualified(output: &mut Vec<u8>, prefix: &[u8], local: &[u8]) -> Result<(), Sp
     Ok(())
 }
 
+fn attribute_escape(character: char) -> Option<&'static [u8]> {
+    match character {
+        '&' => Some(b"&amp;"),
+        '<' => Some(b"&lt;"),
+        '>' => Some(b"&gt;"),
+        '"' => Some(b"&quot;"),
+        '\t' => Some(b"&#9;"),
+        '\n' => Some(b"&#10;"),
+        '\r' => Some(b"&#13;"),
+        _ => None,
+    }
+}
+
+impl Run {
+    /// Whether the font and language tags written on a new run fit the
+    /// default template's XML token limit. Check the serialized tags because
+    /// the visible block reader can see a shorter spelling of the values.
+    #[must_use]
+    pub fn fits_replay_tokens(&self) -> bool {
+        let Ok(changes) = run_changes(&Self::default(), self) else {
+            return false;
+        };
+        let limit = xml_minifier::audit::Limits::default().max_token_bytes();
+        let mut tag = Vec::new();
+        for change in changes {
+            if matches!(change.local, "rFonts" | "lang")
+                && let Some(plan) = change.plan
+            {
+                tag.clear();
+                if serialize(&mut tag, b"w", b"w", change.local, &plan).is_err()
+                    || tag.len() > limit
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Check whether a direct property value fits in one XML attribute when
+/// replayed on the default DOCX template.
+///
+/// # Errors
+/// Returns [`crate::Error::BlockReadLimit`] if the escaped UTF-8 value
+/// exceeds the block reader's per-attribute byte limit.
+pub fn validate_attribute_size(value: &str) -> crate::Result<()> {
+    validate_block_attribute(
+        value,
+        Some(crate::template::default_document_xml().as_bytes()),
+    )
+}
+
+fn validate_block_attribute(value: &str, destination: Option<&[u8]>) -> crate::Result<()> {
+    use crate::document::MAX_BLOCK_ATTRIBUTE_BYTES;
+    // The longest escape is &quot;, six bytes for one byte of input.
+    if value.len() <= MAX_BLOCK_ATTRIBUTE_BYTES / 6 {
+        return Ok(());
+    }
+    // A compatibility reader re-escapes the decoded value. It spells a
+    // tab as &#x9; and leaves > literal. Only the representation consumed
+    // by this destination counts toward its reader limit.
+    let projected = destination.is_some_and(litchi_ooxml_common::mce::mentions_namespace);
+    let mut actual = 0_usize;
+    for c in value.chars() {
+        actual = actual.saturating_add(match c {
+            '\t' if projected => b"&#x9;".len(),
+            '>' if projected => 1,
+            _ => attribute_escape(c).map_or(c.len_utf8(), <[u8]>::len),
+        });
+    }
+    if actual > MAX_BLOCK_ATTRIBUTE_BYTES {
+        return Err(Error::BlockReadLimit {
+            resource: "attribute bytes",
+            actual,
+            maximum: MAX_BLOCK_ATTRIBUTE_BYTES,
+        });
+    }
+    Ok(())
+}
+
 /// Escape an attribute value so that it reads back, after attribute-value
 /// normalization, as exactly `value`.
 fn escape_attribute(output: &mut Vec<u8>, value: &str) {
     for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#9;"),
-            '\n' => output.extend_from_slice(b"&#10;"),
-            '\r' => output.extend_from_slice(b"&#13;"),
-            _ => {
-                let mut buffer = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
+        if let Some(escape) = attribute_escape(character) {
+            output.extend_from_slice(escape);
+        } else {
+            let mut buffer = [0u8; 4];
+            output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
         }
     }
 }

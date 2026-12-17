@@ -60,7 +60,7 @@ impl Docx {
             if replacements.is_empty() {
                 Ok(before.clone())
             } else {
-                super::super::review::splice(before, replacements, budget)
+                super::super::main_part::splice(before, replacements, budget)
             }
         })
     }

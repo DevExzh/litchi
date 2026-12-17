@@ -293,12 +293,40 @@ impl Package {
         let mut package = self.clone();
         package.publish_patch(patch)?;
         let changed = !patch.is_noop();
-        let package = if changed { package } else { self.clone() };
         Ok(crate::document::Commit::from_parts(
             package,
             patch.clone(),
             crate::document::Diagnostics::new(patch.operations().len(), changed),
         ))
+    }
+
+    pub(in crate::package) fn check_staged_stories(&self) -> crate::Result<()> {
+        if let Some(stories) = &self.pending_stories {
+            stories.as_ref().clone().validate(&self.opc)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this candidate retains story checks for the end of a group.
+    #[must_use]
+    pub const fn has_staged_stories(&self) -> bool {
+        self.pending_stories.is_some()
+    }
+
+    /// Finish a group of staged document edits. Returns the checked package
+    /// when the group had pending story checks, or `None` when the current
+    /// package already needs no further validation.
+    ///
+    /// # Errors
+    /// Returns the header or footer reader's error for an invalid final story.
+    pub fn finish_staged_stories(&self) -> crate::Result<Option<Self>> {
+        if self.pending_stories.is_none() {
+            return Ok(None);
+        }
+        self.check_staged_stories()?;
+        let mut checked = self.clone();
+        checked.pending_stories = None;
+        Ok(Some(checked))
     }
 
     // Internal publication engine for the remaining legacy/history adapters.
@@ -307,6 +335,16 @@ impl Package {
         &mut self,
         patch: &crate::document::Patch,
     ) -> Result<crate::document::Snapshot, crate::document::Error> {
+        let candidate = self.stage_document_patch(patch)?;
+        self.check_staged_stories()?;
+        self.pending_stories = None;
+        Ok(candidate)
+    }
+
+    pub(crate) fn stage_document_patch(
+        &mut self,
+        patch: &crate::document::Patch,
+    ) -> crate::document::Result<crate::document::Snapshot> {
         let source = self.document_patch_source(patch)?;
         self.validate_transfer_operations(patch.operations())?;
         let graph_transition = transfer_graph_transition(patch.operations())?;
@@ -339,14 +377,24 @@ impl Package {
             Some(proof) => MainReplacement::Proven(proof.clone()),
             None => MainReplacement::Copied(candidate.xml_bytes().to_vec()),
         };
-        self.edit_semantic_opc("apply", move |opc| {
+        let pending = self.pending_stories.clone();
+        self.pending_stories = self.edit_semantic_opc("apply", move |opc| {
+            let mut stories = pending;
             for (change, forward) in &graph_changes {
                 apply_graph_change(opc, change, *forward)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+                let affected =
+                    std::sync::Arc::make_mut(stories.get_or_insert_with(Default::default));
+                affected.record(change, *forward);
             }
             if let Some((graph, insert, expected_digest)) = graph_transition {
                 apply_transfer_graph(opc, &graph, insert)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
+                if insert {
+                    let affected =
+                        std::sync::Arc::make_mut(stories.get_or_insert_with(Default::default));
+                    affected.inserted(&graph.parts, &graph.main_relationships);
+                }
                 let actual = relationship_graph_digest_opc(opc)
                     .map_err(|error| Error::InvalidFormat(error.to_string()))?;
                 if actual != expected_digest.as_ref() {
@@ -361,7 +409,7 @@ impl Package {
                 MainReplacement::Proven(proof) => part.set_blob_verified(proof),
                 MainReplacement::Copied(bytes) => part.set_blob(bytes),
             }
-            Ok(())
+            Ok(stories.filter(|pending| !pending.is_empty()))
         })?;
         Ok(candidate)
     }

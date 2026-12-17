@@ -318,6 +318,9 @@ pub const MAX_NEW_TABLE_DIMENSION: usize = 4096;
 const DEFAULT_TABLE_WIDTH: u32 = 9360;
 
 impl NewTable {
+    /// Maximum UTF-8 byte length of a style identifier on a new table.
+    pub const MAX_STYLE_BYTES: usize = 253;
+
     /// A table of empty cells.
     ///
     /// # Errors
@@ -958,7 +961,7 @@ impl Edit {
             after: Arc::clone(after),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, located.start..located.end);
         Ok(self)
     }
 
@@ -1005,7 +1008,7 @@ impl Edit {
             xml: Arc::clone(xml),
         });
         self.replacement_text_bytes = replacement_text_bytes;
-        self.projected = candidate;
+        self.stage_splice(candidate, offset..offset);
         Ok(self)
     }
 
@@ -1042,7 +1045,7 @@ impl Edit {
             child,
             xml: Arc::clone(xml),
         });
-        self.projected = candidate;
+        self.stage_splice(candidate, start..end);
         Ok(self)
     }
 
@@ -1215,6 +1218,20 @@ impl Edit {
         &mut self,
         path: &ElementPath,
         update: &properties::TableLayoutUpdate,
+    ) -> Result<&mut Self> {
+        self.set_table_properties_at(
+            path,
+            &properties::TablePropertyUpdate {
+                layout: *update,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn set_table_properties_at(
+        &mut self,
+        path: &ElementPath,
+        update: &properties::TablePropertyUpdate,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("set_table_layout")?;
         let Some(after) = update.rewrite(&self.projected, path)? else {
@@ -2533,7 +2550,7 @@ impl Edit {
         open(&mut xml, prefix, "tblPr");
         xml.push(b'>');
         if let Some(style) = &table.style {
-            if style.is_empty() || style.len() > 253 {
+            if style.is_empty() || style.len() > NewTable::MAX_STYLE_BYTES {
                 return Err(refusal(Refusal::InvalidPropertyValue));
             }
             open(&mut xml, prefix, "tblStyle");

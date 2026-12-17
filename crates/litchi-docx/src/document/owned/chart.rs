@@ -383,6 +383,7 @@ impl Edit<Package> {
         let mut replaced = Vec::new();
         if current.as_slice() != xml.as_slice() {
             replaced.push(ReplacedPart {
+                story_splices: None,
                 name: chart,
                 before: current,
                 after: Arc::new(xml),
@@ -395,6 +396,7 @@ impl Edit<Package> {
                 .ok_or_else(|| crate::Error::PartNotFound(name.clone()))?;
             if before.as_slice() != bytes.as_slice() {
                 replaced.push(ReplacedPart {
+                    story_splices: None,
                     name,
                     before,
                     after: Arc::new(bytes),

@@ -294,8 +294,8 @@ impl Patch {
             check_source
         };
         check(&self.inner.source)?;
-        // Ordered retained endpoints are already validated by their leaf
-        // commits. Check every source guard, including a source promoted to
+        // Replay returns a validated transaction endpoint. Check every
+        // intermediate source guard, including a source promoted to
         // an eager unsigned owner; the last endpoint alone is insufficient.
         if self.inverse {
             for step in self.inner.steps.iter().rev() {
@@ -604,6 +604,12 @@ pub struct Edit {
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
     pub(crate) doc_replay: bool,
+    /// As with a coalesced run, report a final story failure at the
+    /// first item in the group requiring readback.
+    #[cfg(feature = "docx")]
+    story_first: Option<usize>,
+    #[cfg(feature = "docx")]
+    pub(crate) wire_item: Option<usize>,
     current: File,
     steps: Vec<Step>,
     limits: SemanticLimits,
@@ -706,6 +712,15 @@ impl File {
         options: EditOptions,
         f: impl FnOnce(&mut Edit) -> Result<T>,
     ) -> Result<Commit<T>> {
+        self.edit_group(options, true, f)
+    }
+
+    pub(crate) fn edit_group<T>(
+        &self,
+        options: EditOptions,
+        _atomic: bool,
+        f: impl FnOnce(&mut Edit) -> Result<T>,
+    ) -> Result<Commit<T>> {
         let limits = options.semantic_limits_value();
         let result = (|| {
             admit(self)?;
@@ -716,6 +731,10 @@ impl File {
                 // keeps the same signed disposition on that leaf, while the
                 // outer wrapper remains the immutable transaction endpoint.
                 current: transaction_owner(self),
+                #[cfg(feature = "docx")]
+                story_first: None,
+                #[cfg(feature = "docx")]
+                wire_item: None,
                 #[cfg(feature = "doc")]
                 doc_replay: false,
                 steps: Vec::new(),
@@ -727,6 +746,10 @@ impl File {
                 matched: None,
                 reported: Vec::new(),
             };
+            #[cfg(feature = "docx")]
+            if _atomic && let File::Docx(file) = &mut edit.current {
+                *file = file.begin_group();
+            }
             let value = f(&mut edit);
             if let Some(error) = edit.failure {
                 return Err(error);
@@ -752,6 +775,18 @@ impl File {
             let changed = changed(&edit.steps)?;
             if changed && self.is_signed() {
                 return Err(crate::Error::signed(self.format().ok_or_else(pending)?));
+            }
+            #[cfg(feature = "docx")]
+            if _atomic
+                && changed
+                && let File::Docx(file) = &mut edit.current
+            {
+                *file = file
+                    .finish_group()
+                    .map_err(|error| match edit.story_first {
+                        Some(index) => error.with_item(index),
+                        None => error,
+                    })?;
             }
             // Canonical no-op collapse: public replay uses these endpoints,
             // never the last step owner. Keep steps only as guarded history.
@@ -3357,6 +3392,8 @@ impl Edit {
         self.check()?;
         self.flush_pending()?;
         let savepoint = self.savepoint();
+        #[cfg(feature = "docx")]
+        let story_first = self.story_first;
         let reported = self.reported.len();
         let result = operation(self).and_then(|value| {
             self.check()?;
@@ -3371,6 +3408,10 @@ impl Edit {
         };
         if result.is_err() {
             self.rollback_to(savepoint);
+            #[cfg(feature = "docx")]
+            {
+                self.story_first = story_first;
+            }
         }
         result
     }
@@ -3716,6 +3757,23 @@ impl Edit {
     fn check(&self) -> Result<()> {
         self.failure.clone().map_or(Ok(()), Err)
     }
+    /// Retain a successful native step and its immutable candidate.
+    fn retain_step(&mut self, step: Step) {
+        #[cfg(feature = "docx")]
+        if let File::Docx(file) = &step.after
+            && let crate::format::docx::DocxOwner::Eager(package) = file.owner()
+        {
+            if package.has_staged_stories() {
+                self.story_first
+                    .get_or_insert(self.wire_item.unwrap_or(self.operations));
+            } else {
+                self.story_first = None;
+            }
+        }
+        self.current = step.after.clone();
+        self.steps.push(step);
+    }
+
     fn execute<T>(&mut self, operation: impl FnOnce(&File) -> Result<(Step, T)>) -> Result<T> {
         self.execute_steps(|file| {
             let (step, value) = operation(file)?;
@@ -3757,8 +3815,7 @@ impl Edit {
                 .try_reserve(steps.len())
                 .map_err(|source| Error::Allocation { source })?;
             for step in steps {
-                self.current = step.after.clone();
-                self.steps.push(step);
+                self.retain_step(step);
             }
             self.snapshot_bytes = bytes;
             self.operations += 1;
@@ -4195,9 +4252,12 @@ fn changed(steps: &[Step]) -> Result<bool> {
         (Leaf::Pptx(first), Leaf::Pptx(last)) => Ok(!first.source.same_content(&last.target)?),
         #[cfg(feature = "docx")]
         (Leaf::Docx(first_patch), Leaf::Docx(last_patch)) => {
-            // A template merge can change only a header or other story
-            // part: a package-graph change is a change.
-            Ok(first_patch.before() != last_patch.after()
+            // Story and metadata edits often share the exact main part.
+            // Its identity proves equality only for that part. The graph
+            // and metadata still participate in the transaction verdict.
+            let before = first_patch.before();
+            let after = last_patch.after();
+            Ok((!std::ptr::eq(before, after) && before != after)
                 || steps.iter().any(|step| match &step.leaf {
                     Leaf::Docx(patch) => patch.changed_graph(),
                     #[allow(unreachable_patterns)]

@@ -7,7 +7,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{CELL_ORDER, MARGIN_ORDER, TABLE_ORDER, TableLayoutUpdate};
+use super::{CELL_ORDER, MARGIN_ORDER, TABLE_ORDER, TablePropertyUpdate};
 use crate::document::{ElementPath, ElementStep, Snapshot};
 use crate::namespace::{
     NamespaceBindings, resolver_bindings, scan_word_element_ranges_with_context_until,
@@ -29,6 +29,8 @@ pub(super) struct Target {
     pub(super) range: std::ops::Range<usize>,
     pub(super) scope: NamespaceBindings,
     pub(super) cell: bool,
+    /// Requested widths whose typed values lost a fractional unit.
+    pub(super) rounded: Vec<&'static str>,
 }
 
 // The transaction addresses direct children. Navigation counts the outermost
@@ -80,12 +82,13 @@ fn scalar(
     resolver: &NamespaceResolver,
     namespace: &[u8],
     allowed: &[&[u8]],
+    local: &'static str,
+    rounded: &mut Vec<&'static str>,
 ) -> Result<()> {
     let mut seen = 0_u8;
     for attribute in tag.checked_attributes() {
-        let key = attribute
-            .map_err(|_| Unsupported("a layout attribute is malformed"))?
-            .key;
+        let attribute = attribute.map_err(|_| Unsupported("a layout attribute is malformed"))?;
+        let key = attribute.key;
         if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
             continue;
         }
@@ -108,6 +111,14 @@ fn scalar(
             return Err(Unsupported("a layout attribute is duplicated"));
         }
         seen |= bit;
+        if name.as_ref() == b"w" {
+            let raw = attribute
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+                .map_err(|_| MARKUP)?;
+            if !crate::properties::value::exact_table_measure(&raw) {
+                rounded.push(local);
+            }
+        }
     }
     Ok(())
 }
@@ -132,7 +143,7 @@ struct Order {
 }
 
 impl Order {
-    fn admit(&mut self, order: &[&str], local: &[u8]) -> Result<()> {
+    fn admit(&mut self, order: &[&'static str], local: &[u8]) -> Result<&'static str> {
         let index = super::super::rank(order, local).ok_or(Unsupported(
             "a layout property container has an unrecognized child",
         ))?;
@@ -142,7 +153,7 @@ impl Order {
             ));
         }
         self.next = index + 1;
-        Ok(())
+        Ok(order[index])
     }
 }
 
@@ -151,9 +162,11 @@ impl Order {
 pub(super) fn resolve(
     document: &Snapshot,
     path: &ElementPath,
-    update: &TableLayoutUpdate,
+    update: &TablePropertyUpdate,
 ) -> Result<Target> {
     use ElementStep::{Cell, Row, Table};
+    let layout = &update.layout;
+    let extended = update.has_table_properties() || update.text_direction.is_some();
     let (table, cell) = match path.steps() {
         [Table(table)] => (*table, None),
         [Table(table), Row(row), Cell(col)] => (*table, Some((*row, *col))),
@@ -178,6 +191,7 @@ pub(super) fn resolve(
     let mut scope = None;
     let mut owner_name = None;
     let mut owner_children = 0;
+    let mut rounded = Vec::new();
     let mut properties = Order::default();
     let mut margins = Order::default();
     let mut leading = false;
@@ -203,7 +217,28 @@ pub(super) fn resolve(
                 "the document exceeds the supported nesting depth",
             ));
         }
+        // A complex field can start in a previous paragraph and span a
+        // table. Without a single authoritative field story (including
+        // revision and compatibility branches), a prior marker leaves the
+        // owner ambiguous. Check skipped subtrees and aliases too.
+        if extended && at < range.start && tag.local_name().as_ref() == b"fldChar" {
+            return Err(Unsupported(
+                "a preceding field marker prevents establishing table ownership",
+            ));
+        }
         if parent == Site::Skip {
+            // The visible row and cell scans descend into wrappers. A
+            // namespace character reference can make a skipped descendant
+            // count there but not in the raw ordinal scan. Check even when
+            // the namespace was declared on a distant ancestor.
+            if extended
+                && at < range.start
+                && table_range.contains(&at)
+                && matches!(tag.local_name().as_ref(), b"tr" | b"tc")
+                && !word(reader.resolver().resolve_element(tag.name()).0, namespace)
+            {
+                return Err(ADDRESS);
+            }
             if !empty {
                 sites.push(Site::Skip);
             }
@@ -278,7 +313,7 @@ pub(super) fn resolve(
                 }
             },
             Site::Properties => {
-                properties.admit(
+                let local = properties.admit(
                     if cell.is_some() {
                         CELL_ORDER
                     } else {
@@ -287,50 +322,68 @@ pub(super) fn resolve(
                     name,
                 )?;
                 match name {
-                    b"tblpPr" if update.justification.is_some() => {
+                    b"tblpPr" if layout.justification.is_some() => {
                         return Err(Unsupported(
                             "a floating table cannot be aligned with the inline table alignment property",
                         ));
                     },
-                    b"tblCellMar" | b"tcMar" if update.has_padding() => Site::Margins,
-                    b"jc" if update.justification.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"val"])?;
-                        Site::Scalar
+                    b"tblCellMar" | b"tcMar" if layout.has_padding() => Site::Margins,
+                    _ => {
+                        let attrs: &[&[u8]] = match name {
+                            b"tblW" if update.width.is_some() => &[b"w", b"type"],
+                            b"tblCellSpacing" if update.cell_spacing.is_some() => &[b"w", b"type"],
+                            b"tblInd" if update.indent.is_some() => &[b"w", b"type"],
+                            b"tblStyleRowBandSize" if update.row_band_size.is_some() => &[b"val"],
+                            b"tblStyleColBandSize" if update.column_band_size.is_some() => {
+                                &[b"val"]
+                            },
+                            b"tblCaption" if update.caption.is_some() => &[b"val"],
+                            b"tblDescription" if update.description.is_some() => &[b"val"],
+                            b"textDirection" if update.text_direction.is_some() => &[b"val"],
+                            b"jc" if layout.justification.is_some() => &[b"val"],
+                            b"tblLayout" if layout.layout.is_some() => &[b"type"],
+                            b"vAlign" if layout.vertical_align.is_some() => &[b"val"],
+                            _ => &[],
+                        };
+                        if attrs.is_empty() {
+                            Site::Skip
+                        } else {
+                            scalar(&tag, resolver, namespace, attrs, local, &mut rounded)?;
+                            Site::Scalar
+                        }
                     },
-                    b"tblLayout" if update.layout.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"type"])?;
-                        Site::Scalar
-                    },
-                    b"vAlign" if update.vertical_align.is_some() => {
-                        scalar(&tag, resolver, namespace, &[b"val"])?;
-                        Site::Scalar
-                    },
-                    _ => Site::Skip,
                 }
             },
             Site::Margins => {
-                margins.admit(MARGIN_ORDER, name)?;
+                let local = margins.admit(MARGIN_ORDER, name)?;
                 let requested = match name {
-                    b"top" => update.top,
-                    b"bottom" => update.bottom,
+                    b"top" => layout.top,
+                    b"bottom" => layout.bottom,
                     b"left" | b"start" => {
                         if leading {
                             return Err(Unsupported("both left and start margins are present"));
                         }
                         leading = true;
-                        update.left
+                        layout.left
                     },
                     b"right" | b"end" => {
                         if trailing {
                             return Err(Unsupported("both right and end margins are present"));
                         }
                         trailing = true;
-                        update.right
+                        layout.right
                     },
                     _ => return Err(Unsupported("the cell margins have an unrecognized side")),
                 };
                 if requested.is_some() {
-                    scalar(&tag, resolver, namespace, &[b"w", b"type"])?;
+                    scalar(
+                        &tag,
+                        resolver,
+                        namespace,
+                        &[b"w", b"type"],
+                        local,
+                        &mut rounded,
+                    )?;
                     Site::Scalar
                 } else {
                     Site::Skip
@@ -368,5 +421,6 @@ pub(super) fn resolve(
         range,
         scope: scope.ok_or(ADDRESS)?,
         cell: cell.is_some(),
+        rounded,
     })
 }
