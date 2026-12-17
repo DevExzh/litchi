@@ -285,6 +285,78 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "calc.iterate": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateCount": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateDelta": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.fullPrecision": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent3": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent4": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent5": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent6": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.hlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.folHlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },

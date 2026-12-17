@@ -2740,6 +2740,13 @@ impl PatchAuthority {
 }
 
 impl Patch {
+    /// Fixed retained charge of one changed package part, excluding its
+    /// before and after payload buffers. Used for arithmetic replay estimates.
+    #[must_use]
+    pub const fn part_change_overhead(part_name: &str) -> usize {
+        size_of::<PartChange>().saturating_add(part_name.len())
+    }
+
     pub const VERSION: u16 = 1;
 
     #[must_use]
