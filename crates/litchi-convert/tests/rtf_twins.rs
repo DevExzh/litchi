@@ -156,3 +156,109 @@ fn word_saved_twins_preserve_their_stories_and_structure() {
     );
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+fn marked_run(bytes: &[u8]) -> litchi_docx::compose::RunProps {
+    use litchi_docx::compose::{Block, Inline};
+    let pkg = litchi_docx::Package::from_bytes(bytes).unwrap();
+    let (model, _) = litchi_docx::compose::read(&pkg).unwrap();
+    model
+        .body
+        .into_iter()
+        .find_map(|block| {
+            let Block::Paragraph(p) = block else {
+                return None;
+            };
+            p.inlines.into_iter().find_map(|item| match item {
+                Inline::Text { text, props } if text == "Marked" => Some(props),
+                _ => None,
+            })
+        })
+        .unwrap()
+}
+
+#[test]
+fn highlight_and_shading_remain_independent_through_both_word_adapters() {
+    use litchi_docx::compose::Highlight;
+    let input = br"{\rtf1\ansi{\colortbl;\red255\green255\blue0;\red12\green34\blue56;}Before {\highlight1\chcbpat2 Marked} after\par}";
+    let docx = converted(input, FileFormat::Docx);
+    let rtf = converted(&docx, FileFormat::Rtf);
+    let pkg = litchi_rtf::Package::from_bytes(&rtf).unwrap();
+    let mark = pkg
+        .raw()
+        .blocks()
+        .iter()
+        .find(|b| b.formatting.highlight_color.is_some())
+        .unwrap();
+    assert!(
+        mark.formatting
+            .character_shading
+            .unwrap()
+            .background_color
+            .is_some()
+    );
+    for bytes in [docx, converted(&rtf, FileFormat::Docx)] {
+        let props = marked_run(&bytes);
+        assert_eq!(props.highlight, Some(Highlight::Yellow));
+        assert_eq!(
+            props.shading.unwrap().fill,
+            Some(litchi_core::RGBColor::new(12, 34, 56))
+        );
+    }
+}
+
+#[test]
+fn off_palette_highlight_keeps_the_colour_and_reports_the_change_to_shading() {
+    use litchi_convert::{Category, Error, OnLoss, Reason};
+    let input =
+        br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;}Before {\highlight1 Marked} after\par}";
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let props = marked_run(&result.output);
+    assert!(props.highlight.is_none());
+    assert_eq!(
+        props.shading.unwrap().fill,
+        Some(litchi_core::RGBColor::new(10, 20, 30))
+    );
+    assert!(
+        result
+            .report
+            .findings_in(Category::CharacterFormatting)
+            .any(
+                |f| matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="RTF highlight1")
+            )
+    );
+    assert!(matches!(
+        convert(
+            input,
+            FileFormat::Docx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+#[test]
+fn paragraph_fill_survives_docx_and_rtf_without_coloring_the_run() {
+    use litchi_docx::compose::Block;
+    let input = br"{\rtf1\ansi{\colortbl;\red34\green56\blue78;}\pard\cbpat1 Marked\par}";
+    let docx = converted(input, FileFormat::Docx);
+    let rtf = converted(&docx, FileFormat::Rtf);
+    let pkg = litchi_rtf::Package::from_bytes(&rtf).unwrap();
+    assert!(
+        pkg.raw()
+            .blocks()
+            .iter()
+            .any(|b| b.paragraph.shading.background_color == Some(1))
+    );
+    for bytes in [docx, converted(&rtf, FileFormat::Docx)] {
+        let package = litchi_docx::Package::from_bytes(&bytes).unwrap();
+        let (model, _) = litchi_docx::compose::read(&package).unwrap();
+        let Block::Paragraph(p) = &model.body[0] else {
+            panic!("expected a paragraph")
+        };
+        assert_eq!(
+            p.props.shading.unwrap().fill,
+            Some(litchi_core::RGBColor::new(34, 56, 78))
+        );
+        assert!(marked_run(&bytes).shading.is_none());
+    }
+}

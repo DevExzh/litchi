@@ -649,7 +649,8 @@ fn run_control(name: &str) -> bool {
 pub(in crate::word) fn paragraph_control(name: &str) -> bool {
     matches!(
         name,
-        "s" | "ql"
+        "s" | "cbpat"
+            | "ql"
             | "qr"
             | "qc"
             | "qj"

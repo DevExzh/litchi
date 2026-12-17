@@ -1,5 +1,6 @@
 //! Emit the RTF resource tables before the stories that reference them.
 
+use super::format::highlight_color;
 use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
@@ -82,7 +83,7 @@ impl Resources {
             p.color.flatten(),
             p.underline_color,
             p.shading.and_then(|s| s.fill),
-            p.highlight.and_then(highlight),
+            p.highlight.and_then(highlight_color),
         ]
         .into_iter()
         .flatten()
@@ -98,10 +99,16 @@ impl Resources {
         let i = self.colors.len() + 1;
         self.colors.entry([c.r, c.g, c.b]).or_insert(i);
     }
+    fn paragraph(&mut self, p: &ParaProps) {
+        if let Some(color) = p.shading.and_then(|shade| shade.fill) {
+            self.color(color);
+        }
+    }
     fn blocks(&mut self, blocks: &[Block]) {
         for b in blocks {
             match b {
                 Block::Paragraph(p) => {
+                    self.paragraph(&p.props);
                     self.run(&p.mark);
                     for i in &p.inlines {
                         if let Some(p) = inline_props(i) {
@@ -147,16 +154,19 @@ impl Resources {
     fn collect(d: &Document, extra: &CompositionResources) -> Self {
         let mut r = Self::default();
         r.run(&d.defaults.run);
+        r.paragraph(&d.defaults.paragraph);
         for font in extra.font_faces.iter() {
             let index = r.fonts.len();
             r.fonts.entry(font.name().to_owned()).or_insert(index);
         }
         for s in &d.styles {
             r.run(&s.run);
+            r.paragraph(&s.paragraph);
         }
         for l in &d.numbering.definitions {
             for level in &l.levels {
                 r.run(&level.run);
+                r.paragraph(&level.paragraph);
             }
         }
         r.blocks(&d.body);
@@ -178,29 +188,6 @@ impl Resources {
     fn color_id(&self, c: RGBColor) -> usize {
         self.colors.get(&[c.r, c.g, c.b]).copied().unwrap_or(0)
     }
-}
-
-fn highlight(v: Highlight) -> Option<RGBColor> {
-    let (r, g, b) = match v {
-        Highlight::None => return None,
-        Highlight::Black => (0, 0, 0),
-        Highlight::Blue => (0, 0, 255),
-        Highlight::Cyan => (0, 255, 255),
-        Highlight::Green => (0, 255, 0),
-        Highlight::Magenta => (255, 0, 255),
-        Highlight::Red => (255, 0, 0),
-        Highlight::Yellow => (255, 255, 0),
-        Highlight::White => (255, 255, 255),
-        Highlight::DarkBlue => (0, 0, 128),
-        Highlight::DarkCyan => (0, 128, 128),
-        Highlight::DarkGreen => (0, 128, 0),
-        Highlight::DarkMagenta => (128, 0, 128),
-        Highlight::DarkRed => (128, 0, 0),
-        Highlight::DarkYellow => (128, 128, 0),
-        Highlight::DarkGray => (128, 128, 128),
-        Highlight::LightGray => (192, 192, 192),
-    };
-    Some(RGBColor::new(r, g, b))
 }
 
 struct Writer<'a, 'r, 'o> {
@@ -692,7 +679,7 @@ impl Writer<'_, '_, '_> {
             put!(
                 self,
                 "\\highlight{}",
-                highlight(c).map_or(0, |c| self.res.color_id(c))
+                highlight_color(c).map_or(0, |c| self.res.color_id(c))
             );
         }
         if let Some(v) = p.underline {
@@ -919,6 +906,16 @@ impl Writer<'_, '_, '_> {
             line_spacing,
             tabs
         );
+        if let Some(shading) = p.shading {
+            put!(
+                self,
+                "\\cbpat{}",
+                shading.fill.map_or(0, |color| self.res.color_id(color))
+            );
+            if shading.pattern == ShadingPattern(0) && shading.color.is_none() {
+                rest.shading = None;
+            }
+        }
         if rest != ParaProps::default() {
             self.loss(Category::ParagraphFormatting)?;
         }

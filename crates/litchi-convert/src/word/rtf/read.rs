@@ -1,7 +1,7 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
-use super::format::Styles;
+use super::format::{Styles, rgb};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::word::{
@@ -108,11 +108,7 @@ fn field(
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(
-            format,
-            raw.language_defaults().primary.map(|v| v.value()),
-            rec,
-        )?;
+        audit_run(format, raw, rec)?;
         styles.run(format, raw)
     } else {
         RunProps::default()
@@ -447,8 +443,8 @@ pub(super) fn lower(
     }
     doc.defaults.paragraph = default
         .paragraph()
-        .map(|p| styles.paragraph(&p.paragraph))
-        .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default()));
+        .map(|p| styles.paragraph(&p.paragraph, raw))
+        .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default(), raw));
     budget.charge(
         retained::run_heap(&doc.defaults.run) + retained::para_heap(&doc.defaults.paragraph),
     )?;
@@ -829,7 +825,7 @@ pub(super) fn lower(
                     start = stop;
                 }
                 if let Some(f) = next {
-                    audit_run(f, raw.language_defaults().primary.map(|v| v.value()), rec)?;
+                    audit_run(f, raw, rec)?;
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
@@ -966,7 +962,7 @@ pub(super) fn lower(
         };
         let mut paragraph = Paragraph {
             props: styles
-                .paragraph(&para.properties)
+                .paragraph(&para.properties, raw)
                 .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
@@ -1429,7 +1425,7 @@ fn resources(
             paragraph: s
                 .paragraph
                 .as_ref()
-                .map(|v| styles.paragraph(v))
+                .map(|v| styles.paragraph(v, source.raw()))
                 .unwrap_or_default(),
             table: None,
         };
@@ -1888,7 +1884,7 @@ fn section_props(
                 inlines.extend(items);
             }
             text_items(&mut inlines, &p.text[from..], &props, budget)?;
-            let props = styles.paragraph(&p.paragraph);
+            let props = styles.paragraph(&p.paragraph, raw);
             budget.charge(retained::para_heap(&props))?;
             budget.reserve(&mut blocks, 1)?;
             blocks.push(Block::Paragraph(Paragraph {
@@ -1913,15 +1909,6 @@ fn section_props(
         *slot = Some(blocks);
     }
     Ok(())
-}
-
-fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<litchi_core::RGBColor> {
-    let t = raw.color_table();
-    if t.is_automatic(id) {
-        return None;
-    }
-    let c = t.colors().get(usize::from(id))?;
-    Some(litchi_core::RGBColor::new(c.red, c.green, c.blue))
 }
 
 fn cell_border(b: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
@@ -2080,38 +2067,44 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             unsupported(rec, Category::Fonts)?;
         }
     }
-    let default_language = t.language_defaults().primary.map(|id| id.value());
-    let automatic = t.color_table().colors().is_empty() || t.color_table().is_automatic(0);
     for b in t.blocks() {
-        audit_run(&b.formatting, default_language, rec)?;
-        audit_paragraph(&b.paragraph, automatic, rec)?;
+        audit_run(&b.formatting, t, rec)?;
+        audit_paragraph(&b.paragraph, t, rec)?;
     }
     for note in source.notes() {
-        audit_run(&note.formatting, default_language, rec)?;
+        audit_run(&note.formatting, t, rec)?;
     }
     for section in source.sections() {
         for hf in &section.headers_footers {
             for p in &hf.paragraphs {
-                audit_run(&p.formatting, default_language, rec)?;
-                audit_paragraph(&p.paragraph, automatic, rec)?;
+                audit_run(&p.formatting, t, rec)?;
+                audit_paragraph(&p.paragraph, t, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
-        audit_run(&s.formatting, default_language, rec)?;
+        audit_run(&s.formatting, t, rec)?;
         if let Some(p) = &s.paragraph {
-            audit_paragraph(p, automatic, rec)?;
+            audit_paragraph(p, t, rec)?;
         }
     }
     Ok(())
 }
 macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
 
-fn audit_run(
-    f: &r::Formatting,
-    default_language: Option<u16>,
-    rec: &mut Recorder<'_>,
-) -> Result<()> {
+fn audit_run(f: &r::Formatting, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+    let default_language = raw.language_defaults().primary.map(|id| id.value());
+    if let Some(id) = f.highlight_color
+        && super::format::highlight(raw, id).is_none()
+    {
+        rec.degraded(
+            Category::CharacterFormatting,
+            Location::Document,
+            Reason::UnmappedSourceItem {
+                name: format!("RTF highlight{id}"),
+            },
+        )?;
+    }
     let base = r::Formatting::default();
     let unmapped_associated = r::AssociatedCharacterFormatting {
         bold: None,
@@ -2129,7 +2122,14 @@ fn audit_run(
         || (f.east_asian_language_no_proof.is_some()
             && f.east_asian_language_no_proof != f.east_asian_language)
         || f.underline == r::UnderlineStyle::Hairline
-        || (f.background_color.is_some() && f.highlight_color.is_some())
+        || f.character_shading.is_some_and(|s| {
+            s.amount.is_some_and(|n| n != 0)
+                || s.pattern.is_some()
+                || s.foreground_color.is_some()
+                || (f.background_color.is_some()
+                    && s.background_color.is_some()
+                    && f.background_color != s.background_color)
+        })
         || differs!(
             f,
             base,
@@ -2137,7 +2137,6 @@ fn audit_run(
             fit_text,
             emphasis_mark,
             character_border,
-            character_shading,
             character_grid,
             character_type,
             insert_rsid,
@@ -2149,11 +2148,18 @@ fn audit_run(
     }
     Ok(())
 }
-fn audit_paragraph(p: &r::Paragraph, automatic: bool, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_paragraph(p: &r::Paragraph, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
     let mut shading = p.shading;
-    if automatic && shading.background_color == Some(0) {
-        shading.background_color = None;
+    if let Some(id) = shading.background_color.take()
+        && id != 0
+        && usize::from(id) >= raw.color_table().colors().len()
+    {
+        rec.degraded(
+            Category::ParagraphFormatting,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?;
     }
     if shading != Default::default()
         || p.spacing_policy.list_before.is_some()
