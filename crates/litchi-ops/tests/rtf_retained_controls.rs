@@ -783,3 +783,49 @@ fn physical_line_breaks_do_not_separate_an_appended_tip_from_its_address() {
         }
     }
 }
+
+#[test]
+fn only_the_boundary_of_the_repeating_header_prefix_can_change() {
+    for mask in 0u8..8 {
+        let mut input = String::from(r"{\rtf1\ansi");
+        for index in 0..3 {
+            input.push_str(r"\trowd");
+            if mask & (1 << index) != 0 {
+                input.push_str(r"\trhdr");
+            }
+            input.push_str(r"\cellx2400\pard\intbl A\cell\row");
+        }
+        input.push_str(r"\pard End\par}");
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for index in 0..3 {
+            let path = format!("/body/tbl[1]/tr[{}]", index + 1);
+            let next = mask ^ (1 << index);
+            let result = file.set(
+                path.as_str(),
+                Props::new().with(Key::wire("header"), next & (1 << index) != 0),
+            );
+            if matches!(mask, 0 | 1 | 3 | 7) && matches!(next, 0 | 1 | 3 | 7) {
+                let after = open_bytes(result.unwrap().to_bytes().unwrap()).unwrap();
+                for row in 0..3 {
+                    check(
+                        &after,
+                        &format!("/body/tbl[1]/tr[{}]", row + 1),
+                        "header",
+                        if next & (1 << row) != 0 {
+                            "true"
+                        } else {
+                            "false"
+                        },
+                    );
+                }
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    litchi_ops::Code::UnsupportedCapability,
+                    "{mask} {index}"
+                );
+            }
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}

@@ -435,3 +435,24 @@ fn adding_tab_stops_preserves_the_standalone_bookmark_splice() {
         .unwrap();
     assert_eq!(bytes(mixed.commit().unwrap().package()), expected);
 }
+
+#[test]
+fn multiple_header_edits_cannot_move_a_header_past_an_ordinary_row() {
+    use litchi_rtf::edit::RowPatch;
+    let input = r"{\rtf1\ansi\trowd\trhdr\cellx2400\pard\intbl A\cell\row\trowd\cellx2400\pard\intbl B\cell\row\pard End\par}";
+    let doc = Package::parse(input).unwrap();
+    let mut edit = doc.edit();
+    for (row, header) in [(0, false), (1, true)] {
+        edit.set_row_layout(
+            0,
+            row,
+            RowPatch {
+                header: Some(header),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    assert!(matches!(edit.commit(), Err(Error::Refused(_))));
+    assert_eq!(bytes(&doc), input);
+}
