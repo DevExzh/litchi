@@ -1195,7 +1195,7 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
             Token::CloseBrace => {
                 destinations.pop();
             },
-            Token::Control(crate::lexer::ControlWord::Section)
+            Token::Control(ControlWord::Section)
                 if !destinations.last().copied().unwrap_or(false) =>
             {
                 out.push(span.clone())
