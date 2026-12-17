@@ -2069,7 +2069,18 @@ fn read_display_format_resolved(
             stored
         },
     };
-    let value = decode_display_payload(family, &entry.payload, budget, path)?;
+    let value = match decode_display_payload(family, &entry.payload, budget, path) {
+        // A custom format shares the ordinary cell kind but stores a UUID
+        // in its format entry. Probe only after a strict decoder fails.
+        Err(error @ DisplayReadError::Native(Error::InvalidSource { .. })) => {
+            match parse_custom_reference(&entry.payload, budget, path) {
+                Ok(Some(_)) => return Err(DisplayReadError::WrongFormatFamily),
+                Ok(None) | Err(Error::Refused(_)) => return Err(error),
+                Err(other) => return Err(other.into()),
+            }
+        },
+        other => other?,
+    };
     if explicit_flags == 0 {
         Ok(None)
     } else {

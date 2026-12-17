@@ -720,6 +720,22 @@ fn cached_formula_inputs_refuse_without_mutation() {
 }
 
 #[test]
+fn custom_number_format_is_a_different_family() {
+    let file = read("custom-number-native.numbers");
+    let original = file.to_bytes().expect("original");
+    for code in ["General", "0.00", "0%"] {
+        let error = file
+            .set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("numberFormat") => code },
+            )
+            .expect_err("custom format must be edited through the custom format API");
+        assert_eq!(error.code(), Code::UnsupportedType, "{code}");
+    }
+    assert_eq!(file.to_bytes().expect("preserved"), original);
+}
+
+#[test]
 fn sets_display_formats() {
     let file = read("basic.numbers");
     let edited = file
