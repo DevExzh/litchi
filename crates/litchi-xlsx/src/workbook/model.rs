@@ -2710,12 +2710,12 @@ fn read_runs(reader: &mut quick_xml::Reader<&[u8]>, consume_invalid: bool) -> Re
             },
             Event::Text(value) if valid && place == RunPlace::Text => text.push_str(
                 &value
-                    .decode()
+                    .xml10_content()
                     .map_err(|error| invalid(format!("string text: {error}")))?,
             ),
             Event::CData(value) if valid && place == RunPlace::Text => text.push_str(
                 &value
-                    .decode()
+                    .xml10_content()
                     .map_err(|error| invalid(format!("string text: {error}")))?,
             ),
             Event::GeneralRef(reference) if valid && place == RunPlace::Text => {

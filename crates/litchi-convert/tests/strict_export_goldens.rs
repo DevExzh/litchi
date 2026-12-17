@@ -448,11 +448,15 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
 fn native_strings_follow_xml_line_end_normalization() {
     let input = |end: &str| {
         let row = format!(
-            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Line{end}Break</t></is></c><c r="B1" t="str"><f>A1</f><v>Line{end}Break</v></c></row>"#
+            r#"<row r="1">
+                <c r="A1" t="inlineStr"><is><t>Line{end}Break</t></is></c>
+                <c r="B1" t="str"><f>A1</f><v>Line{end}Break</v></c>
+                <c r="C1" t="inlineStr"><is><r><rPr><b/></rPr><t>Line{end}Break</t></r><r><t>tail</t></r></is></c>
+            </row>"#
         );
         workbook("string", "", &row)
     };
-    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+    for target in [FileFormat::Xls, FileFormat::Xlsb, FileFormat::Ods] {
         let native = |end| {
             convert(&input(end), target, &Options::new())
                 .unwrap()

@@ -198,6 +198,40 @@ fn native_rich_text_runs_keep_fonts_and_explicit_vs_inherited_properties() {
     }
 }
 #[test]
+fn formatted_and_plain_cell_reads_agree_on_xml_line_endings() {
+    use litchi_xlsx::{Cell, SourceBackedWorkbook, Value};
+
+    let mut opc = Package::from_bytes(&native("excel-metadata.xlsx"))
+        .unwrap()
+        .into_plain_opc();
+    let part = opc
+        .get_part_mut(&litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap().replacen(
+        "<t>bold</t>",
+        "<t>B\r\nC<![CDATA[\rD]]>&#13;E_x000D_F</t>",
+        1,
+    );
+    part.set_blob(xml.into_bytes());
+    let book = Package::from_opc(opc).unwrap();
+    let sheet = book.workbook().sheet("Sheet1").unwrap().unwrap();
+    let rich = sheet.rich_text("A2").unwrap().unwrap();
+    assert_eq!(rich.runs()[1].text(), "B\nC\nD\rE\rF");
+    assert!(rich.runs()[1].font().unwrap().bold);
+    assert_eq!(
+        sheet.cell("A2").unwrap().stored(),
+        Some(&Cell::Value(Value::text(rich.text())))
+    );
+
+    let path = tempfile::NamedTempFile::with_suffix(".xlsx")
+        .unwrap()
+        .into_temp_path();
+    book.save(&path).unwrap();
+    let source = SourceBackedWorkbook::open(&path).unwrap();
+    let sheet = source.sheet("Sheet1").unwrap().unwrap();
+    assert_eq!(sheet.rich_text("A2").unwrap().unwrap(), rich);
+}
+#[test]
 fn native_merge_remove_create_and_inverse_keep_unrelated_package_parts() {
     let bytes = native("excel-values-formulas-chart.xlsx");
     let p = Package::from_bytes(&bytes).unwrap();
