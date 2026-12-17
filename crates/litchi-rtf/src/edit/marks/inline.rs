@@ -43,11 +43,12 @@ impl Source<'_> {
 
 impl super::super::Edit {
     /// Change the displayed size of an inline picture in twips. A missing
-    /// dimension retains its original control. Scaling and data are preserved.
+    /// dimension requires an existing positive goal. Grouped, scaled and
+    /// cropped pictures are unsupported.
     ///
     /// # Errors
     /// Returns an error for missing pictures, empty changes, dimensions outside
-    /// 1 through 31680 twips, inexact scaling, conflicts or finite limits.
+    /// 1 through 31680 twips, unsupported layout, conflicts or finite limits.
     pub fn set_picture_extent(
         &mut self,
         picture: usize,
@@ -66,32 +67,74 @@ impl super::super::Edit {
                 "an RTF body picture needs at least one dimension",
             ));
         }
-        let goal = |extent: i32, scale: Option<i32>| {
-            let scale = scale.unwrap_or(100);
-            if !(1..=31680).contains(&extent) {
-                return Err(Error::invalid_value(
-                    "RTF picture dimensions must be between 1 and 31680 twips",
-                ));
-            }
-            if scale <= 0 || (extent * 100) % scale != 0 {
-                return Err(Error::unsupported_source(
-                    "RTF picture extent must be exactly representable at its existing scale",
-                ));
-            }
-            Ok(extent * 100 / scale)
-        };
-        let width = width
-            .map(|value| goal(value, current.scale_x))
-            .transpose()?;
-        let height = height
-            .map(|value| goal(value, current.scale_y))
-            .transpose()?;
+        if width
+            .into_iter()
+            .chain(height)
+            .any(|n| !(1..=31680).contains(&n))
+        {
+            return Err(Error::invalid_value(
+                "RTF picture dimensions must be between 1 and 31680 twips",
+            ));
+        }
+        if width.or(current.goal_width).is_none_or(|n| n <= 0)
+            || height.or(current.goal_height).is_none_or(|n| n <= 0)
+        {
+            return Err(Error::unsupported_source(
+                "RTF picture edits require two positive display dimensions",
+            ));
+        }
         self.stage_mark(Mark::Picture {
             picture,
             width,
             height,
         })
     }
+}
+
+/// The direct goals only describe the displayed extent for a flat,
+/// unscaled, uncropped picture. Inspect the source before touching either
+/// axis: the picture reader can ignore controls inside child groups.
+fn check_picture_layout(source: &Source<'_>, group: &Group) -> Result<(), Error> {
+    let unsupported = || {
+        Error::unsupported_source(
+            "RTF picture edits require a flat picture with unique dimensions, 100% scale and no cropping",
+        )
+    };
+    let mut dimensions = [false; 4];
+    let range = group.open + 2..group.close;
+    for token in source.tokens.get(range).ok_or_else(unsupported)? {
+        let seen = match token {
+            Token::OpenBrace | Token::CloseBrace => return Err(unsupported()),
+            Token::Control(ControlWord::PictureWidth(_)) => &mut dimensions[0],
+            Token::Control(ControlWord::PictureHeight(_)) => &mut dimensions[1],
+            Token::Control(ControlWord::PictureGoalWidth(_)) => &mut dimensions[2],
+            Token::Control(ControlWord::PictureGoalHeight(_)) => &mut dimensions[3],
+            Token::Control(
+                ControlWord::PictureScaleX(100)
+                | ControlWord::PictureScaleY(100)
+                | ControlWord::PictureCropLeft(Some(0))
+                | ControlWord::PictureCropRight(Some(0))
+                | ControlWord::PictureCropTop(Some(0))
+                | ControlWord::PictureCropBottom(Some(0)),
+            ) => continue,
+            Token::Control(
+                ControlWord::PictureScaleX(_)
+                | ControlWord::PictureScaleY(_)
+                | ControlWord::PictureScaled(_)
+                | ControlWord::PictureCropLeft(_)
+                | ControlWord::PictureCropRight(_)
+                | ControlWord::PictureCropTop(_)
+                | ControlWord::PictureCropBottom(_)
+                | ControlWord::Unknown(..)
+                | ControlWord::Unicode(_),
+            ) => return Err(unsupported()),
+            _ => continue,
+        };
+        if std::mem::replace(seen, true) {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn picture_splices(
@@ -103,6 +146,7 @@ pub(super) fn picture_splices(
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
     let group = source.body_group(b"pict", package.pictures().len(), index)?;
+    check_picture_layout(source, group)?;
     for (name, extent) in [("picwgoal", width), ("pichgoal", height)] {
         if let Some(value) = extent {
             source.control_splice(

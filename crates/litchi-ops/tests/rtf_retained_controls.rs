@@ -829,3 +829,38 @@ fn only_the_boundary_of_the_repeating_header_prefix_can_change() {
         }
     }
 }
+
+#[test]
+fn both_axes_refuse_competing_picture_geometry() {
+    for extra in [
+        r"{\picwgoal1300}",
+        r"{\pichgoal500}",
+        r"{\b{\picscalex50}}",
+        r"{\picscaley50}",
+        r"{\piccropt0}",
+        r"{\*\vendor\picwgoal1440}",
+        r"{\picw21}",
+        r"{\pich19}",
+        r"\picwgoal1440",
+        r"\pichgoal720",
+        r"\picscalex80",
+        r"\picscaley200",
+        r"\picscalex80\piccropl120",
+        r"\piccropr120",
+        r"\piccropb120",
+        r"\piccropt-120",
+        r"\piccropl-120",
+    ] {
+        let input = source(1252, "").replace(r"\pichgoal720 ", &format!(r"\pichgoal720{extra} "));
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        for key in ["width", "height"] {
+            let result = file.set(PICTURE, Props::new().with(Key::wire(key), "2in"));
+            assert_eq!(
+                result.unwrap_err().code(),
+                litchi_ops::Code::UnsupportedCapability,
+                "{key} {extra}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+        }
+    }
+}

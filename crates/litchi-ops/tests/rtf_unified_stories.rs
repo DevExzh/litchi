@@ -730,14 +730,14 @@ fn table_layout_survives_text_edits_and_undo() {
 }
 
 #[test]
-fn picture_extent_preserves_scale_and_binary_bytes() {
+fn picture_extent_preserves_neutral_scale_and_binary_bytes() {
     let path = "/body/p[1]/picture[1]";
     let bytes =
-        br"{\rtf1\ansi\pard x{\pict\pngblip\picscalex200\picwgoal720\pichgoal300\bin4 }{\x}y\par}";
+        br"{\rtf1\ansi\pard x{\pict\pngblip\picscalex100\picscaley100\piccropl0\picwgoal720\pichgoal300\bin4 }{\x}y\par}";
     let file = open_bytes(bytes.to_vec()).unwrap();
     let edited = file.set(path,props!{litchi_ops::Key::wire("width") => "2in", litchi_ops::Key::wire("height") => "1in"}).unwrap();
     let exact = String::from_utf8_lossy(bytes)
-        .replace(r"\picwgoal720\pichgoal300", r"\picwgoal1440\pichgoal1440");
+        .replace(r"\picwgoal720\pichgoal300", r"\picwgoal2880\pichgoal1440");
     assert_eq!(edited.to_bytes().unwrap(), exact.as_bytes());
     let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
     assert_eq!(property(&reopened, path, "width").unwrap(), "5.08cm");
