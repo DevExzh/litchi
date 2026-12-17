@@ -1821,7 +1821,7 @@ impl SourceWorksheet {
 
     /// Traverse every stored cell in row-major order, including explicit
     /// blanks and stored cells covered by a merge. The whole worksheet is
-    /// checked before iteration starts. Simple sheets in an owned workbook
+    /// checked before iteration starts. Simple sheets in an unmanaged workbook
     /// can be traversed without retaining a grid for random access.
     ///
     /// # Errors
@@ -1829,7 +1829,7 @@ impl SourceWorksheet {
     /// As for [`Self::grid`].
     pub fn stored_cells(&self) -> Result<StoredCells<'_>> {
         let project =
-            self.owner.execution.is_none() && self.owner.package.is_unmanaged_owned_source();
+            self.owner.execution.is_none() && self.owner.package.execution_context().is_none();
         self.finish_result(self.read_cells(project))
             .map(|inner| StoredCells { inner, next: 0 })
     }
@@ -1871,42 +1871,60 @@ impl SourceWorksheet {
             return self.pin(store).map(CellRead::Grid);
         }
 
-        let data = part.data()?;
-        let mut grid = None;
-        if let Some(records) = raw::worksheet::scalar::read::Records::scan(data.as_bytes()) {
-            let strings = if records.needs_strings() {
-                self.owner.shared_strings()?.unwrap_or_default()
+        let owned = project && self.owner.package.is_unmanaged_owned_source();
+        let mut parsed = {
+            let temporary = if owned {
+                projection_xml(&part, self.owner.package.read_limits())
             } else {
-                &[]
+                None
             };
-            // Stale references require the normal repair and reporting path.
-            // Resolve the catalog at most once, never for an unstyled sheet.
-            if records.resolved(strings) {
-                if project
-                    && match records.max_style {
-                        Some(style) => style < self.owner.style_count()?,
-                        None => true,
-                    }
-                {
-                    if let Some(cells) = records.into_cells(strings) {
-                        return Ok(CellRead::Projected(Box::new(cells)));
-                    }
+            let cached;
+            let xml = if let Some(xml) = &temporary {
+                xml.as_slice()
+            } else {
+                cached = part.data()?;
+                cached.as_bytes()
+            };
+            let mut grid = None;
+            if let Some(records) = raw::worksheet::scalar::read::Records::scan(xml) {
+                let strings = if records.needs_strings() {
+                    self.owner.shared_strings()?.unwrap_or_default()
                 } else {
-                    grid = records.into_store(strings);
+                    &[]
+                };
+                // Stale references require the normal repair and reporting path.
+                // Resolve the catalog at most once, never for an unstyled sheet.
+                if records.resolved(strings) {
+                    // Positional reads historically validated dates before loading
+                    // styles. Keep that error order for sheets needing both.
+                    if project
+                        && (owned
+                            || records.max_style.is_none()
+                            || !records.needs_date_validation())
+                        && match records.max_style {
+                            Some(style) => style < self.owner.style_count()?,
+                            None => true,
+                        }
+                    {
+                        if let Some(cells) = records.into_cells(strings) {
+                            return Ok(CellRead::Projected(Box::new(cells)));
+                        }
+                    } else {
+                        grid = records.into_store(strings);
+                    }
                 }
             }
-        }
-        let mut parsed = match grid {
-            Some(grid) => grid,
-            // Records already checked the scalar grammar. Retrying its narrower
-            // subset would rescan the entire prefix on a late decline.
-            None => raw::worksheet::parse_with_repairs(
-                data.as_bytes(),
-                || self.owner.shared_strings(),
-                raw::worksheet::Repairs::Apply,
-            )?,
+            match grid {
+                Some(grid) => grid,
+                // Records already checked the scalar grammar. Retrying its narrower
+                // subset would rescan the entire prefix on a late decline.
+                None => raw::worksheet::parse_with_repairs(
+                    xml,
+                    || self.owner.shared_strings(),
+                    raw::worksheet::Repairs::Apply,
+                )?,
+            }
         };
-        drop(data);
         self.owner.repair_styles(&mut parsed)?;
         self.owner.execution_check()?;
         self.owner.package.source_version()?;
@@ -1997,6 +2015,24 @@ enum Selection<'a> {
         cells: Vec<raw::selected_worksheet::SelectedRecord>,
         shared_text: Option<Vec<(usize, Text)>>,
     },
+}
+
+// Large one-pass reads need no second copy of the values in the OPC cache.
+// Use this only for immutable, unmanaged bytes. On a failed stream retry the
+// ordinary part read so its archive errors retain their original identity.
+fn projection_xml(part: &PartView<'_>, limits: SourceLimits) -> Option<Vec<u8>> {
+    let declared = part.declared_uncompressed_size().ok()?;
+    if declared > limits.max_part_bytes() {
+        return None;
+    }
+    let size = usize::try_from(declared).ok()?;
+    if !(256 * 1024..=raw::web::MAX_XML_BYTES).contains(&size) {
+        return None;
+    }
+    let mut xml = Vec::new();
+    xml.try_reserve_exact(size).ok()?;
+    part.stream_to(&mut xml).ok()?;
+    Some(xml)
 }
 
 /// Copy every stored cell of a checked range out of a materialized store.

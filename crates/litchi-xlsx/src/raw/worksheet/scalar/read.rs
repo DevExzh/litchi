@@ -215,6 +215,10 @@ impl<'a> Records<'a> {
         })
     }
 
+    pub(crate) fn needs_date_validation(&self) -> bool {
+        !self.values.dates.is_empty()
+    }
+
     pub(crate) fn needs_strings(&self) -> bool {
         self.max_shared.is_some()
     }

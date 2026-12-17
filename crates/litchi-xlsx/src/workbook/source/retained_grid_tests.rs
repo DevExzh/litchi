@@ -955,3 +955,54 @@ fn owned_cell_iteration_projects_clean_sheets_and_retains_repaired_grids() {
         );
     }
 }
+
+#[test]
+fn positional_iteration_checks_the_source_before_each_projection() {
+    let (source, workbook) = open(&workbook_bytes(&[numeric_sheet("Data", 300, 4)], ""));
+    let sheet = workbook.sheet("Data").unwrap().unwrap();
+    for _ in 0..2 {
+        assert_eq!(sheet.stored_cells().unwrap().count(), 1200);
+        assert!(!sheet.store_resident());
+    }
+    source.changed();
+    assert!(matches!(
+        sheet.stored_cells(),
+        Err(Error::Package(OpcError::SourceChanged { .. }))
+    ));
+}
+
+#[test]
+fn large_owned_iteration_releases_xml_and_preserves_late_errors() {
+    let input = numeric_sheet("Data", 3000, 4);
+    let late = input.xml.replace(
+        r#"<c r="D3000"><v>300003</v></c>"#,
+        r#"<c r="D3000" t="e"><v>#N/A</v></c>"#,
+    );
+    for (xml, grid) in [(input.xml, false), (late, true)] {
+        let bytes = workbook_bytes(&[sheet("Data", xml)], "");
+        let package = litchi_opc::SourceBackedPackage::from_shared_vec(
+            Arc::new(bytes),
+            SourceLimits::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let book = SourceBackedWorkbook::from_source_backed_package(package).unwrap();
+        let sheet = book.sheet("Data").unwrap().unwrap();
+        let before = book.cache_diagnostics().retained_bytes;
+        let mut cells = sheet.stored_cells().unwrap();
+        assert_eq!(book.cache_diagnostics().retained_bytes, before);
+        assert_eq!(sheet.store_resident(), grid);
+        let last = cells.nth(11999).unwrap();
+        assert_eq!(
+            last.1.as_ref(),
+            sheet
+                .grid()
+                .unwrap()
+                .cells(litchi_sheet::Rect::ALL)
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+        );
+    }
+}
