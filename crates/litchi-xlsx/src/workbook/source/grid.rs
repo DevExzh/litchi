@@ -300,6 +300,13 @@ impl SourceWorksheet {
                     }
                 }
             },
+            Selection::Projected(projection, strings) => {
+                for (address, cell) in projection.selected(range, strings) {
+                    if !self.visit_one(&mut visit, address, &cell, &mut walk) {
+                        break;
+                    }
+                }
+            },
             Selection::Selected { cells, shared_text } => {
                 for record in cells {
                     let source_cell = match resolve_selected_record(record, shared_text.as_deref())

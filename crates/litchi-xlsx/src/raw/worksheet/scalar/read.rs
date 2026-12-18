@@ -4,8 +4,10 @@
 
 use super::{Address, Envelope, Outline, Scalar, Store, Stored, Text, Value, metadata, row, scan};
 use crate::cell::{Cell, Date, Number};
+use crate::error::{Result, allocation};
 use crate::formula::{Cache, Formula, Kind};
-use litchi_sheet::Row;
+use litchi_sheet::{Rect, Row};
+use std::sync::Arc;
 
 // The scanner bounds each lexical value to at most 32,767 bytes. Concatenate
 // them in visit order so records need lengths but no pointers or offsets.
@@ -22,12 +24,8 @@ enum Payload {
 
 #[derive(Default)]
 struct Values<'a> {
-    records: Vec<(Address, Payload)>,
-    text: String,
+    data: Data,
     dates: Vec<&'a str>,
-    // Keep the wide payloads separate so a number needs just its length.
-    shared: Vec<usize>,
-    formulas: Vec<(u16, u16)>,
 }
 
 fn append(text: &mut String, value: &str) -> Option<u16> {
@@ -42,61 +40,64 @@ impl<'a> Values<'a> {
         let payload = match value {
             Scalar::Empty { .. } => Payload::Empty,
             Scalar::Bool(b) => Payload::Bool(b),
-            Scalar::Number(n) => Payload::Number(append(&mut self.text, n)?),
-            Scalar::Text(t) => Payload::Text(append(&mut self.text, t)?),
+            Scalar::Number(n) => Payload::Number(append(&mut self.data.text, n)?),
+            Scalar::Text(t) => Payload::Text(append(&mut self.data.text, t)?),
             Scalar::Date(t) => {
                 self.dates.try_reserve(1).ok()?;
                 self.dates.push(t);
                 Payload::Date
             },
             Scalar::Shared(index) => {
-                self.shared.try_reserve(1).ok()?;
-                self.shared.push(index);
+                self.data.shared.try_reserve(1).ok()?;
+                self.data.shared.push(index);
                 Payload::Shared
             },
             Scalar::Formula { expression, cached } => {
-                self.formulas.try_reserve(1).ok()?;
-                self.formulas.push((
-                    append(&mut self.text, expression)?,
-                    append(&mut self.text, cached)?,
+                self.data.formulas.try_reserve(1).ok()?;
+                self.data.formulas.push((
+                    append(&mut self.data.text, expression)?,
+                    append(&mut self.data.text, cached)?,
                 ));
                 Payload::Formula
             },
         };
-        self.records.try_reserve(1).ok()?;
-        self.records.push((at, payload));
+        self.data.records.try_reserve(1).ok()?;
+        self.data.records.push((at, payload));
         Some(())
     }
 
-    fn resolve(self, strings: &[Text]) -> Option<Cells<'_>> {
-        // Dates are the only scalars still needing lexical validation. Do it
-        // after resolving dependencies, before publishing any cells.
-        let mut dates = Vec::new();
-        dates.try_reserve_exact(self.dates.len()).ok()?;
+    fn resolve(mut self) -> Option<Arc<Data>> {
+        // Validate dates after resolving dependencies and before publishing
+        // any cells. A declined scan drops the same buffers as a full read.
+        self.data.dates.try_reserve_exact(self.dates.len()).ok()?;
         for date in self.dates {
-            dates.push(Date::new(date).ok()?);
+            self.data.dates.push(Date::new(date).ok()?);
         }
-        Some(Cells {
-            records: self.records,
-            position: 0,
-            text: self.text,
-            offset: 0,
-            dates: dates.into_iter(),
-            shared: self.shared.into_iter(),
-            formulas: self.formulas.into_iter(),
-            strings,
-        })
+        Some(Arc::new(self.data))
     }
 }
 
-pub(crate) struct Cells<'a> {
+#[derive(Default)]
+struct Data {
     records: Vec<(Address, Payload)>,
-    position: usize,
     text: String,
-    offset: usize,
-    dates: std::vec::IntoIter<Date>,
-    shared: std::vec::IntoIter<usize>,
-    formulas: std::vec::IntoIter<(u16, u16)>,
+    dates: Vec<Date>,
+    shared: Vec<usize>,
+    formulas: Vec<(u16, u16)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Offsets {
+    text: usize,
+    date: usize,
+    shared: usize,
+    formula: usize,
+}
+
+pub(crate) struct Cells<'a> {
+    data: Arc<Data>,
+    next: usize,
+    offsets: Offsets,
     strings: &'a [Text],
 }
 
@@ -113,18 +114,37 @@ pub(crate) fn release_buffer<T>(buffer: &mut Vec<T>) {
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-impl Drop for Cells<'_> {
+impl Drop for Data {
     fn drop(&mut self) {
         release_buffer(&mut self.records);
         release_buffer(&mut std::mem::take(&mut self.text).into_bytes());
     }
 }
 
-impl Cells<'_> {
-    fn take_text(&mut self, len: u16) -> &str {
-        let start = self.offset;
-        self.offset += usize::from(len);
-        &self.text[start..self.offset]
+impl Offsets {
+    fn advance(&mut self, payload: Payload, data: &Data) {
+        match payload {
+            Payload::Empty | Payload::Bool(_) => (),
+            Payload::Number(n) | Payload::Text(n) => self.text += usize::from(n),
+            Payload::Date => self.date += 1,
+            Payload::Shared => self.shared += 1,
+            Payload::Formula => {
+                let (expression, cached) = data.formulas[self.formula];
+                self.text += usize::from(expression) + usize::from(cached);
+                self.formula += 1;
+            },
+        }
+    }
+}
+
+impl<'a> Cells<'a> {
+    fn new(data: Arc<Data>, strings: &'a [Text]) -> Self {
+        Self {
+            data,
+            next: 0,
+            offsets: Offsets::default(),
+            strings,
+        }
     }
 }
 
@@ -132,40 +152,31 @@ impl Iterator for Cells<'_> {
     type Item = (Address, Cell, Option<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let &(at, payload) = self.records.get(self.position)?;
-        self.position += 1;
+        let data = &self.data;
+        let &(at, payload) = data.records.get(self.next)?;
+        self.next += 1;
+        let start = self.offsets;
+        self.offsets.advance(payload, data);
+        let text = || &data.text[start.text..self.offsets.text];
         let mut shared = None;
         let cell = match payload {
             Payload::Empty => Cell::Empty,
             Payload::Bool(b) => Cell::Value(Value::Bool(b)),
-            Payload::Number(len) => {
-                Cell::Value(Value::Number(Number::from_validated(self.take_text(len))))
-            },
-            Payload::Text(len) => Cell::Value(Value::text(self.take_text(len))),
-            Payload::Date => Cell::Value(Value::Date(
-                self.dates
-                    .next()
-                    .expect("one validated date per date record"),
-            )),
+            Payload::Number(_) => Cell::Value(Value::Number(Number::from_validated(text()))),
+            Payload::Text(_) => Cell::Value(Value::text(text())),
+            Payload::Date => Cell::Value(Value::Date(data.dates[start.date].clone())),
             Payload::Shared => {
-                let index = self
-                    .shared
-                    .next()
-                    .expect("one index per shared string record");
+                let index = data.shared[start.shared];
                 shared = Some(index);
                 Cell::Value(Value::Text(self.strings[index].clone()))
             },
             Payload::Formula => {
-                let (expression, cached) = self
-                    .formulas
-                    .next()
-                    .expect("one length pair per formula record");
+                let (expression, cached) =
+                    text().split_at(usize::from(data.formulas[start.formula].0));
                 Cell::Formula(Formula::parsed(
-                    self.take_text(expression).to_owned(),
+                    expression.to_owned(),
                     Kind::Scalar,
-                    Some(Cache::stored(Value::Number(Number::from_validated(
-                        self.take_text(cached),
-                    )))),
+                    Some(Cache::stored(Value::Number(Number::from_validated(cached)))),
                 ))
             },
         };
@@ -173,11 +184,92 @@ impl Iterator for Cells<'_> {
     }
 }
 
-pub(crate) struct Records<'a> {
-    values: Values<'a>,
+struct Layout {
     styles: Vec<(u32, u32)>,
     rows: Vec<Row>,
-    layout: Store,
+    store: Store,
+}
+
+// Keep a starting position for each short run of records. A binary search
+// finds the address, then at most one run of payload lengths needs summing.
+const RECORDS_PER_RUN: usize = 64;
+
+pub(crate) struct Projection {
+    data: Arc<Data>,
+    offsets: Vec<Offsets>,
+    layout: Layout,
+    pub(crate) extent: Option<Rect>,
+}
+
+impl Projection {
+    pub(crate) fn weight_bytes(&self) -> usize {
+        let data = &self.data;
+        size_of::<Self>()
+            + size_of::<Data>()
+            + data.records.capacity() * size_of::<(Address, Payload)>()
+            + data.text.capacity()
+            + data.dates.capacity() * size_of::<Date>()
+            + data.dates.iter().map(|date| date.len()).sum::<usize>()
+            + data.shared.capacity() * size_of::<usize>()
+            + data.formulas.capacity() * size_of::<(u16, u16)>()
+            + self.offsets.capacity() * size_of::<Offsets>()
+            + self.layout.styles.capacity() * size_of::<(u32, u32)>()
+            + self.layout.rows.capacity() * size_of::<Row>()
+            + self.layout.store.weight_bytes()
+    }
+
+    pub(crate) fn cells<'s>(&self, strings: &'s [Text]) -> Cells<'s> {
+        Cells::new(Arc::clone(&self.data), strings)
+    }
+
+    pub(crate) fn covered(&self, at: Address) -> Option<Rect> {
+        self.layout.store.view(at).merge()
+    }
+
+    pub(crate) fn selected<'s>(
+        &'s self,
+        range: Rect,
+        strings: &'s [Text],
+    ) -> impl Iterator<Item = (Address, Cell)> + 's {
+        let mut cells = self.cells(strings);
+        let next = self
+            .data
+            .records
+            .partition_point(|(at, _)| *at < range.start());
+        if next < self.data.records.len() {
+            let run = next / RECORDS_PER_RUN;
+            cells.offsets = self.offsets[run];
+            for &(_, payload) in &self.data.records[run * RECORDS_PER_RUN..next] {
+                cells.offsets.advance(payload, &self.data);
+            }
+        }
+        cells.next = next;
+        std::iter::from_fn(move || {
+            while let Some(&(at, payload)) = cells.data.records.get(cells.next) {
+                let (end_row, end_column) = range.end();
+                if at.row().get() >= end_row
+                    || (at.row().get() + 1 == end_row && at.column().get() >= end_column)
+                {
+                    return None;
+                }
+                if range.contains(at) {
+                    return cells.next().map(|(at, cell, _)| (at, cell));
+                }
+                cells.offsets.advance(payload, &cells.data);
+                cells.next += 1;
+            }
+            None
+        })
+    }
+
+    pub(crate) fn store(&self, strings: &[Text]) -> Result<Store> {
+        self.layout.materialize(self.cells(strings))
+    }
+}
+
+pub(crate) struct Records<'a> {
+    values: Values<'a>,
+    layout: Layout,
     max_shared: Option<usize>,
     pub(crate) max_style: Option<u32>,
 }
@@ -260,7 +352,7 @@ impl<'a> Records<'a> {
                 }
                 if let Some(style) = style {
                     styles.try_reserve(1).ok()?;
-                    styles.push((u32::try_from(values.records.len()).ok()?, style));
+                    styles.push((u32::try_from(values.data.records.len()).ok()?, style));
                 }
                 values.push(address, scalar)
             },
@@ -272,9 +364,11 @@ impl<'a> Records<'a> {
         )?;
         Some(Self {
             values,
-            styles,
-            rows,
-            layout,
+            layout: Layout {
+                styles,
+                rows,
+                store: layout,
+            },
             max_shared,
             max_style,
         })
@@ -294,14 +388,48 @@ impl<'a> Records<'a> {
 
     pub(crate) fn into_cells(self, strings: &[Text]) -> Option<Cells<'_>> {
         self.resolved(strings).then_some(())?;
-        self.values.resolve(strings)
+        Some(Cells::new(self.values.resolve()?, strings))
+    }
+
+    pub(crate) fn into_projection(self, strings: &[Text]) -> Option<Projection> {
+        self.resolved(strings).then_some(())?;
+        let data = self.values.resolve()?;
+        let mut offsets = Vec::new();
+        offsets
+            .try_reserve_exact(data.records.len().div_ceil(RECORDS_PER_RUN))
+            .ok()?;
+        let mut pos = Offsets::default();
+        let mut extent: Option<Rect> = None;
+        for chunk in data.records.chunks(RECORDS_PER_RUN) {
+            offsets.push(pos);
+            for &(at, payload) in chunk {
+                let rect = Rect::single(at);
+                extent = Some(extent.map_or(rect, |old| old.union(rect)));
+                pos.advance(payload, &data);
+            }
+        }
+        Some(Projection {
+            data,
+            layout: self.layout,
+            offsets,
+            extent,
+        })
     }
 
     pub(crate) fn into_store(self, strings: &[Text]) -> Option<Store> {
         self.resolved(strings).then_some(())?;
+        self.layout
+            .materialize(Cells::new(self.values.resolve()?, strings))
+            .ok()
+    }
+}
+
+impl Layout {
+    fn materialize(&self, values: Cells<'_>) -> Result<Store> {
         let mut rows = Vec::new();
-        rows.try_reserve_exact(self.rows.len()).ok()?;
-        for row in self.rows {
+        rows.try_reserve_exact(self.rows.len())
+            .map_err(|e| allocation("worksheet rows", e))?;
+        for &row in &self.rows {
             rows.push(row::Stored::new(
                 row,
                 row::Properties {
@@ -313,10 +441,11 @@ impl<'a> Records<'a> {
                 },
             ));
         }
-        let values = self.values.resolve(strings)?;
-        let mut styles = self.styles.into_iter().peekable();
+        let mut styles = self.styles.iter().copied().peekable();
         let mut cells = Vec::new();
-        cells.try_reserve_exact(values.records.len()).ok()?;
+        cells
+            .try_reserve_exact(values.data.records.len())
+            .map_err(|e| allocation("worksheet cells", e))?;
         for (i, (address, cell, shared_string)) in values.enumerate() {
             let style = styles.next_if(|&(at, _)| at as usize == i).map(|(_, s)| s);
             cells.push(Stored {
@@ -334,12 +463,11 @@ impl<'a> Records<'a> {
         Store::from_unsorted(
             cells,
             rows,
-            self.layout.column_entries().into(),
-            self.layout.defaults().cloned(),
-            self.layout.merge_ranges().into(),
-            self.layout.extents().declared(),
+            self.store.column_entries().into(),
+            self.store.defaults().cloned(),
+            self.store.merge_ranges().into(),
+            self.store.extents().declared(),
         )
-        .ok()
     }
 }
 
@@ -347,7 +475,6 @@ impl<'a> Records<'a> {
 mod tests {
     use super::*;
     use crate::raw::worksheet::{Repairs, parse_with_repairs, scalar::RowIndex};
-    use litchi_sheet::Rect;
     use std::fmt::Write as _;
 
     fn mixed(extra: &str, producer: bool) -> String {
@@ -393,6 +520,35 @@ mod tests {
             assert_eq!(format!("{store:?}"), format!("{reference:?}"));
             assert!(RowIndex::build_checked(xml.as_bytes(), |_, _| true).is_none());
         }
+    }
+
+    #[test]
+    fn positional_seeks_across_runs_preserve_payloads_and_grid_metadata() {
+        let strings = [Text::from("zero"), Text::from("one")];
+        let xml = mixed("", true);
+        let snapshot = Records::scan(xml.as_bytes(), None)
+            .unwrap()
+            .into_projection(&strings)
+            .unwrap();
+        let grid =
+            parse_with_repairs(xml.as_bytes(), || Ok(Some(&strings)), Repairs::Apply).unwrap();
+        assert_eq!(snapshot.extent, grid.extents().stored());
+        for (at, cell) in grid.cells(Rect::ALL) {
+            let mut selected = snapshot.selected(Rect::single(at), &strings);
+            assert_eq!(selected.next(), Some((at, cell.clone())));
+            assert!(selected.next().is_none());
+            assert_eq!(snapshot.covered(at), grid.view(at).merge());
+        }
+        for area in ["B3:G94", "A8:A9", "H1:XFD100", "I100:XFD101", "A101:XFD101"] {
+            let range = Rect::from_a1(area).unwrap();
+            assert!(
+                snapshot
+                    .selected(range, &strings)
+                    .eq(grid.cells(range).map(|(at, c)| (at, c.clone())))
+            );
+        }
+        let promoted = snapshot.store(&strings).unwrap();
+        assert_eq!(format!("{promoted:?}"), format!("{grid:?}"));
     }
 
     #[test]

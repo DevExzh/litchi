@@ -203,11 +203,7 @@ impl SourceWorksheet {
     /// The parsed grid of this worksheet if it is resident: pinned by this
     /// handle or retained by the workbook (which pins it here).
     fn resident_grid(&self) -> Option<Grid> {
-        if let Some(grid) = self.grid.get() {
-            return Some(grid.clone());
-        }
-        let store = self.cached_grid(false)?;
-        let _publish_result = self.grid.set(Grid::new(store));
+        self.pin_cached_cells(false);
         self.grid.get().cloned()
     }
 
@@ -315,6 +311,9 @@ impl CellCursor {
         sheet.finish_result(Ok(()))?;
         if let Some(grid) = resident {
             return Ok(Stage::Complete { grid, next: 0 });
+        }
+        if sheet.projection.get().is_some() {
+            return self.complete();
         }
         if let Some(prefix) = sheet.cached_prefix() {
             return Ok(prefix_stage(prefix, None));
