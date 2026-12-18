@@ -313,6 +313,20 @@ pub enum CellDataFormatKind {
     PopUpMenu,
 }
 
+/// An implicit display family selected by the stored value in a native cell.
+/// The format key still has to resolve to a matching live table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InferredFormat {
+    /// A Boolean value without a checkbox control.
+    Boolean,
+    /// A date or date and time, possibly the saved result of a formula.
+    DateTime,
+    /// A duration, possibly the saved result of a formula.
+    Duration,
+    /// The saved string result of a formula.
+    FormulaText,
+}
+
 /// The table data list a BNC cell key indexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ListKind {
@@ -476,11 +490,21 @@ impl BncCell {
     /// version, contains an unknown field flag, or decodes a non-finite
     /// scalar.
     pub fn parse(data: &[u8], limits: &Limits) -> Result<Self> {
-        limits.check_input(data.len())?;
         let view = BncCellView::parse(data, limits)?;
+        Self::from_view(&view)
+    }
+
+    /// Copy an already parsed cell, including any unknown trailing bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the view's item limit is exceeded or a copy cannot
+    /// be allocated.
+    pub fn from_view(view: &BncCellView<'_>) -> Result<Self> {
         let mut prefix = [0; BNC_PREFIX_LEN];
-        prefix.copy_from_slice(&data[..BNC_PREFIX_LEN]);
-        limits.check_items(view.fields.iter().flatten().count())?;
+        prefix.copy_from_slice(view.prefix);
+        view.limits
+            .check_items(view.fields.iter().flatten().count())?;
         let mut fields = BTreeMap::new();
         for ((flag, _size), field_bytes) in FIELD_LAYOUT.iter().zip(view.fields.iter()) {
             if let Some(bytes) = field_bytes {
@@ -2095,6 +2119,47 @@ impl<'a> BncCellView<'a> {
     #[must_use]
     pub fn cached_scalar(&self) -> Option<CachedScalar> {
         self.cached_scalar
+    }
+
+    /// Recognize a value-selected format without an explicit user setting.
+    /// The active kind alone is insufficient. In particular a plain Boolean
+    /// and a checkbox both use kind 6, and a formula can store a string key.
+    #[must_use]
+    pub fn inferred_format(&self) -> Option<InferredFormat> {
+        if self.explicit_format_flags() != 0
+            || self.format_identifier().is_none_or(|key| key == 0)
+            || self.u32_field(FORMULA_FLAG) == Some(0)
+            || !self.tail.is_empty()
+        {
+            return None;
+        }
+        let meta = self.flags & FORMAT_METADATA_FLAGS;
+        let value = self.flags & (VALUE_FLAGS & !FORMULA_FLAG);
+        match (self.cell_type, self.cell_format_kind()?, value) {
+            (CELL_TYPE_BOOLEAN, CHECKBOX_CELL_FORMAT_KIND, NUMBER_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | CHECKBOX_FORMAT_IDENTIFIER_FLAG =>
+            {
+                let bits = u64::from_le_bytes(self.field(NUMBER_FLAG)?.try_into().ok()?);
+                (bits == 0 || bits == 1.0_f64.to_bits()).then_some(InferredFormat::Boolean)
+            },
+            (CELL_TYPE_DATE, DATE_TIME_CELL_FORMAT_KIND, DATE_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | DATE_TIME_FORMAT_IDENTIFIER_FLAG =>
+            {
+                Some(InferredFormat::DateTime)
+            },
+            (CELL_TYPE_DURATION, DURATION_CELL_FORMAT_KIND, NUMBER_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | DURATION_FORMAT_IDENTIFIER_FLAG =>
+            {
+                Some(InferredFormat::Duration)
+            },
+            (CELL_TYPE_TEXT, TEXT_CELL_FORMAT_KIND, STRING_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | TEXT_FORMAT_IDENTIFIER_FLAG
+                    && self.formula_text_key().is_some_and(|key| key != 0) =>
+            {
+                Some(InferredFormat::FormulaText)
+            },
+            _ => None,
+        }
     }
 
     /// Returns the native numeric representation when this cell is numeric.
@@ -4003,6 +4068,34 @@ mod tests {
         assert_eq!(view.opaque_tail(), b"opaque-tail");
         assert_eq!(view.opaque_tail().len(), cell.tail.len());
         assert_eq!(view.stored_value(), StoredValue::Number);
+    }
+
+    #[test]
+    fn inferred_boolean_requires_a_boolean_value_and_a_nonzero_key() {
+        let mut bytes = vec![5, 6, 0, 0, 0, 0, 0, 0];
+        let fields = NUMBER_FLAG | CELL_FORMAT_KIND_FLAG | CHECKBOX_FORMAT_IDENTIFIER_FLAG;
+        bytes.extend_from_slice(&fields.to_le_bytes());
+        bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&CHECKBOX_CELL_FORMAT_KIND.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(view.inferred_format(), Some(InferredFormat::Boolean));
+        assert_eq!(
+            BncCell::from_view(&view)
+                .unwrap()
+                .encode(&TEST_LIMITS)
+                .unwrap(),
+            bytes
+        );
+        for (offset, value) in [(1, 2), (6, 0x20), (20, 1), (24, 0)] {
+            let mut wrong = bytes.clone();
+            wrong[offset] = value;
+            let parsed = BncCellView::parse(&wrong, &TEST_LIMITS).unwrap();
+            assert_eq!(parsed.inferred_format(), None);
+        }
+        bytes[12..20].copy_from_slice(&2.0_f64.to_le_bytes());
+        let parsed = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(parsed.inferred_format(), None);
     }
 
     #[test]

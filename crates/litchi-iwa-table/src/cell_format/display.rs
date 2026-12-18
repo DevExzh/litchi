@@ -26,7 +26,9 @@ use litchi_iwa_protos::{
     numbers_table_cell_storage_codec as storage_codec,
     numbers_table_cell_text_format_codec as text_codec,
 };
-use litchi_numbers_wire::{BncCell, CellDataFormatKind, NumericCellType};
+use litchi_numbers_wire::{
+    BncCell, BncCellView, CellDataFormatKind, InferredFormat, NumericCellType,
+};
 
 use super::control as native;
 use super::{
@@ -1814,24 +1816,33 @@ fn read_display_format_resolved(
             .map_err(|_| Error::InvalidSource { path })?
             .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
-    let cell = BncCell::parse(
+    let view = BncCellView::parse(
         cell_source,
         &crate::cell_format::bnc_limits_for_source(cell_source),
     )
     .map_err(|_| Error::InvalidSource { path })?;
+    // A family-specific editor needs an explicit, writable representation.
+    // The unified reader also reports formats inferred from saved values.
+    let inferred = if requested.is_none() {
+        view.inferred_format()
+    } else {
+        None
+    };
+    let cell = BncCell::from_view(&view).map_err(|_| Error::InvalidSource { path })?;
     native::validate_bnc_format_metadata(cell_source, &cell, path)?;
     let format_identifier = cell.format_identifier();
     if cell.control_cell_spec_identifier().is_some() {
         return Err(DisplayReadError::WrongFormatFamily);
     }
     let explicit_flags = cell.explicit_format_flags();
-    let secondary_identifier =
-        if cell.cell_format_kind() == Some(litchi_numbers_wire::TEXT_CELL_FORMAT_KIND) {
-            Some(validate_text_cell_metadata(cell_source, &cell, path)?)
-                .and_then(|metadata| metadata.generic_identifier)
-        } else {
-            cell.secondary_format_identifier()
-        };
+    let secondary_identifier = if inferred.is_none()
+        && cell.cell_format_kind() == Some(litchi_numbers_wire::TEXT_CELL_FORMAT_KIND)
+    {
+        Some(validate_text_cell_metadata(cell_source, &cell, path)?)
+            .and_then(|metadata| metadata.generic_identifier)
+    } else {
+        cell.secondary_format_identifier()
+    };
     // Without a requested family, the cell's format kind selects the family
     // group; the decimal group's member is the stored format's discriminator,
     // checked below.
@@ -1846,6 +1857,7 @@ fn read_display_format_resolved(
         },
     };
     match (family, cell.cell_format_kind()) {
+        _ if inferred.is_some() => {},
         (
             DisplayFormatFamily::Number
             | DisplayFormatFamily::Percentage
@@ -2016,6 +2028,14 @@ fn read_display_format_resolved(
         .ok_or(Error::InvalidSource { path })?;
     if entry.ref_count == 0 || !entry.is_format {
         return Err(Error::InvalidSource { path }.into());
+    }
+    if inferred == Some(InferredFormat::Boolean) {
+        // A plain Boolean stores only FormatStructArchive.format_type = 1.
+        // Type 263 would require a separate checkbox control.
+        if entry.payload.as_slice() != [0x08, 0x01] {
+            return Err(Error::InvalidSource { path }.into());
+        }
+        return Ok(None);
     }
     if let Some(secondary_identifier) = secondary_identifier {
         let secondary_entry = format_facts

@@ -3100,6 +3100,98 @@ fn split_native_control_list_keeps_its_scalar_neighbors_readable() -> TestResult
 }
 
 #[test]
+fn inferred_boolean_is_distinct_from_a_checkbox() -> TestResult {
+    use litchi_numbers::cell::data_format::DataFormat;
+
+    let literals = include_bytes!("../../../test-data/iwork/numbers/cell-value-native.numbers");
+    let package = Package::from_bytes(literals)?;
+    let at = At::from_a1("B3")?;
+    assert_eq!(package.table_cell_control_format(0usize, 0usize, at)?, None);
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, at)?,
+        DataFormat::Automatic
+    );
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/literal-if.numbers");
+    let package = Package::from_bytes(source)?;
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, At::from_a1("B2")?)?,
+        DataFormat::Checkbox(Checkbox)
+    );
+    // C2, D3 and E3 carry text, decimal and Boolean results of IF.
+    for address in ["A1", "C2", "D3", "E3"] {
+        assert_eq!(
+            package.table_cell_data_format(0usize, 0usize, At::from_a1(address)?)?,
+            DataFormat::Automatic,
+            "{address}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn inferred_date_and_duration_formats_include_formula_results() -> TestResult {
+    use litchi_numbers::cell::data_format::DataFormat;
+
+    let chart = include_bytes!("../../../test-data/iwork/numbers/chart-arrangement-native.numbers");
+    let package = Package::from_bytes(chart)?;
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, At::from_a1("B1")?)?,
+        DataFormat::Automatic
+    );
+    let source = include_bytes!("../../../test-data/iwork/numbers/volatile-functions.numbers");
+    let package = Package::from_bytes(source)?;
+    for address in ["C26", "M2", "R2", "C2", "A1"] {
+        assert_eq!(
+            package.table_cell_data_format(0usize, 0usize, At::from_a1(address)?)?,
+            DataFormat::Automatic,
+            "{address}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn inferred_formats_require_the_correct_live_list_entry() -> TestResult {
+    use tst::table_data_list::ListType;
+
+    let literals = &include_bytes!("../../../test-data/iwork/numbers/literal-if.numbers")[..];
+    let temporal =
+        &include_bytes!("../../../test-data/iwork/numbers/volatile-functions.numbers")[..];
+    for (source, address, key, wrong_type) in [
+        (literals, "C2", 1, 263),
+        (literals, "E3", 4, 263),
+        (temporal, "M2", 3, 260),
+        (temporal, "C26", 5, 260),
+    ] {
+        for replace in [true, false] {
+            let invalid =
+                rewrite_split_list(source, FORMAT_MEMBER, 904_498, ListType::Format, |list| {
+                    let entry = list
+                        .entries
+                        .iter_mut()
+                        .find(|item| item.key == key)
+                        .ok_or_else(|| io::Error::other("missing display format"))?;
+                    if replace {
+                        entry.format = format_entry(key, entry.refcount, wrong_type).format;
+                    } else {
+                        entry.refcount = 0;
+                    }
+                    Ok(())
+                })?;
+            let package = Package::from_bytes(&invalid)?;
+            assert!(
+                package
+                    .table_cell_data_format(0usize, 0usize, At::from_a1(address)?)
+                    .is_err(),
+                "{address} accepted a mismatched or unreferenced entry"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn numbers_mixed_controls_keep_the_popup_and_each_scalar_format() -> TestResult {
     use litchi_numbers::cell::data_format::pop_up_menu::InitialSelection;
 

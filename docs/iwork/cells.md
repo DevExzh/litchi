@@ -131,7 +131,7 @@ from the shared layout even when their exact UI behavior is unresolved.
 | 15 | `008000` | 4 | Date and time format key. |
 | 16 | `010000` | 4 | Duration format key. |
 | 17 | `020000` | 4 | Text format key. |
-| 18 | `040000` | 4 | Checkbox format key. |
+| 18 | `040000` | 4 | [Boolean format key](formats.md#boolean-values-and-checkboxes), also used by checkboxes. |
 | 19 | `080000` | 4 | Comment key, `TST.DataStore#19`. |
 | 20 | `100000` | 4 | [Import warning word](tables.md#conversion-warnings), present on formulas flagged by a transpose. Preserve the value. |
 
@@ -147,6 +147,7 @@ format ID. Do not infer the display from the kind byte alone.
 | 3, date/time | `0008` | `789059045` encodes 2026-01-02 15:04:05 in the table's calendar representation. |
 | 4, duration | `0004` | `5400` seconds represents 90 minutes. |
 | 5, text | `0080` | A numeric-looking string stays in the string list. |
+| 6, Boolean | `0000` | A literal or formula result can carry format type 1 with no control. |
 | 6, checkbox | `0020` | A control key and a Boolean value are independent slots. |
 
 These are common shapes. A retained number format can add bit zero to

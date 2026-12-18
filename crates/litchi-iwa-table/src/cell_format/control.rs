@@ -23,7 +23,7 @@ use litchi_iwa_protos::{
     numbers_table_cell_text_format_codec as text_format_codec,
     package_metadata_codec::RewriteOptions as MetadataRewriteOptions,
 };
-use litchi_numbers_wire::{BncCell, BncCellView, CellDataFormatKind};
+use litchi_numbers_wire::{BncCell, BncCellView, CellDataFormatKind, InferredFormat};
 
 use super::pop_up_menu_native::NativePopUpError;
 use super::{
@@ -224,7 +224,7 @@ fn text_secondary_identifier_for_census_view(
     let valid_value = matches!(
         cell.stored_value(),
         litchi_numbers_wire::StoredValue::Empty | litchi_numbers_wire::StoredValue::Text(_)
-    );
+    ) || cell.inferred_format() == Some(InferredFormat::FormulaText);
     let valid_marker = match cell.explicit_format_flags() {
         0 | litchi_numbers_wire::EXPLICIT_TEXT_FORMAT => generic_identifier.is_none(),
         litchi_numbers_wire::EXPLICIT_CONVERTED_TEXT_FORMAT => {
@@ -289,7 +289,8 @@ fn validate_native_cell_metadata(
             let secondary = cell.secondary_format_identifier();
             let expected_marker =
                 litchi_numbers_wire::explicit_duration_format_flags(secondary.is_some());
-            if cell.explicit_format_flags() != expected_marker
+            if (cell.explicit_format_flags() != expected_marker
+                && cell.inferred_format() != Some(InferredFormat::Duration))
                 || secondary.is_some_and(|identifier| identifier == 0)
                 || cell.control_cell_spec_identifier().is_some()
                 || !cell.has_only_duration_format_metadata()

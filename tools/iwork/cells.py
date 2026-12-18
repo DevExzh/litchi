@@ -28,7 +28,7 @@ SLOTS = (
     "date_format_id",
     "duration_format_id",
     "text_format_id",
-    "checkbox_format_id",
+    "boolean_format_id",
     "comment_id",
     "import_warning_word",
 )

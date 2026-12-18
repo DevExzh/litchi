@@ -30,7 +30,7 @@ specification.
 | 3 | 15 | `0x0008` | Date and time |
 | 4 | 16 | `0x0004` | Duration |
 | 5 | 17 | `0x0080` | Text |
-| 6 | 18 | `0x0020` | Checkbox |
+| 6 | 18 | `0x0020` | Boolean, checkbox |
 
 A zero explicit marker can coexist with a populated format slot.
 An automatic number and an explicitly formatted number can share
@@ -50,6 +50,7 @@ the cell value type, family slot, entry key and interaction code.
 
 | Type | Interpretation | Related format fields |
 | --- | --- | --- |
+| 1 | Automatic Boolean | Type alone in the observed entries |
 | 256 | Number | 2, 4, 5 |
 | 257 | Currency | 2–6 |
 | 258 | Percentage | 2, 4, 5 |
@@ -78,6 +79,39 @@ codes are powers of two, with largest and smallest stored separately.
 | Unit | Weeks | Days | Hours | Minutes | Seconds | Milliseconds |
 | --- | --- | --- | --- | --- | --- | --- |
 | Code | 1 | 2 | 4 | 8 | 16 | 32 |
+
+### Boolean values and checkboxes
+
+The value kind, format family and display type are three separate
+numbers. In `literal-if.numbers` both B2 and E3 have kind 6, family 6
+and a binary64 value of 1. The two bits between the value and format
+words distinguish their roles.
+
+| Cell | v5 mask | Explicit bits | Additional word | Format key and payload |
+| --- | --- | --- | --- | --- |
+| B2 | `00041402` | `0020` | Bit 10 selects the checkbox control. | Key 3, `08 87 02` (type 263). |
+| E3 | `00041202` | `0000` | Bit 9 selects an IF formula. | Key 4, `08 01` (type 1). |
+
+In both cases bit 18 points to the Boolean format in the same list.
+The formula result has no control. A literal Boolean can also use type 1,
+as at B3 in `cell-value-native.numbers`, with neither bit 9 nor bit 10
+set. Keep the distinction when presenting interactive cells.
+
+```sh
+python3 -m tools.iwork cells test-data/iwork/numbers/literal-if.numbers --cell B2 --resolve
+python3 -m tools.iwork cells test-data/iwork/numbers/literal-if.numbers --cell E3 --resolve
+```
+
+### Automatic formats on calculated values
+
+An implicit setting can still have a format record. In
+`volatile-functions.numbers` M2 and R2 have date patterns, while C26
+has a duration entry. All three have a zero explicit marker. In
+`literal-if.numbers` C2 has a formula key, a string key for its saved
+result and a type 260 format. The formula and its display text have
+separate owners. Follow both keys even when the displayed result is empty.
+
+### Format fields
 
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |

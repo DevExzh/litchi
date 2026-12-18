@@ -23,7 +23,7 @@ LISTS = {
     "comment_id": (19, 10, 10),
     **{
         f"{kind}_format_id": (22, 2, 6)
-        for kind in ("number", "currency", "date", "duration", "text", "checkbox")
+        for kind in ("number", "currency", "date", "duration", "text", "boolean")
     },
 }
 ENTRY = "TST.TableDataList.ListEntry"

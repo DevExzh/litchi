@@ -1486,6 +1486,20 @@ class Reference(unittest.TestCase):
             self.assertEqual(entry.tag, diagnostic["entry"])
 
     @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_boolean_format_is_independent_of_the_control(self):
+        path = FIXTURES / "numbers/literal-if.numbers"
+        for address, display_type, control in (("B2", "263", True), ("E3", "1", False)):
+            (cell,) = self.rows("cells", path, "--resolve", "--cell", address)
+            slots = {slot["name"]: slot for slot in cell["slots"]}
+            self.assertEqual((cell["kind"], slots["format_kind"]["value"]), (6, 6))
+            self.assertEqual("control_id" in slots, control)
+            self.assertEqual("formula_id" in slots, not control)
+            boolean = slots["boolean_format_id"]
+            self.assertEqual(boolean["bit"], 18)
+            (entry,) = boolean["resolution"]["fields"]
+            self.assertEqual(entry["value"], display_type)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_controls_keep_decimal_text_and_menu_items_separate(self):
         path = FIXTURES / "numbers/tiled-controls.numbers"
         (cell,) = self.rows("cells", path, "--resolve", "--cell", "C260")
