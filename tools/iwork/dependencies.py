@@ -152,7 +152,7 @@ def _copies(items):
     return "match" if keys["inline"] == keys["tile"] else "conflict"
 
 
-def dependencies(records, app, owner=None, host=None):
+def dependencies(records, app, owner=None, host=None, *, selected_owners=None):
     """Compare each host's saved inputs without expanding any rectangles."""
     objects = object_index(records)
     ids, identities, retired, deps, reverse = owner_directory(
@@ -172,6 +172,8 @@ def dependencies(records, app, owner=None, host=None):
         host = host.upper()
     for key, item in deps.items():
         if owner is not None and key != owner:
+            continue
+        if selected_owners is not None and key not in selected_owners:
             continue
         if item is None:
             raise ValueError(f"duplicate dependency owner {key}")

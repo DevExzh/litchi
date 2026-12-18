@@ -609,6 +609,58 @@ while its store retains the advanced `next_formula_index`.
 | `TST.TableSize#2` | `num_columns` | Layout | Explicit column count for the extent. |
 | `TST.TableSize#3` | `num_rows` | Layout | Explicit row count for the extent. |
 
+### Check a merge against the calculation engine
+
+Use the owner map to resolve both the table grid and the merge owner.
+The merge owner has kind 5 in its type 4008 object and carries the
+grid's UUID in field 12. The index of each merge in the formula
+store supplies a **column** in the merge owner's coordinate space.
+Its row is zero. For example, index 0 is A1 even when the merged
+range starts at B11 on the visible table.
+
+| Package | Model | Grid number | Merge owner number | Host | Visible range |
+| --- | --- | --- | --- | --- | --- |
+| `numbers/table-merges-native.numbers` | 905051 | 2 | 7 | A1 | B11:C12 |
+| `pages/body-table-merges-native.pages` | 1733258 | 2 | 7 | A1 | C4:D4 |
+| `keynote/slide-table-merges-native.key` | 2653184 | 4 | 9 | A1 | B4:C5 |
+
+For the Numbers example, the pair spans bytes 7310 through 7387 in
+the decompressed `Index/CalculationEngine-905088.iwa`. Follow these
+links from merge owner object 905097.
+
+| Field on `TSCE.FormulaOwnerDependenciesArchive` | B11:C12 example |
+| --- | --- |
+| 4, 13 | Inline cell record and a link to cell tile 914556 (4009). Both store host A1 with no individual cell inputs. |
+| 5, 15 | Inline range record and a link to range tile 914557 (4010). Both point to grid 2. The tile uses origin (1, 10), width 2 and height 2. |
+| 14 | The grid UUID maps to a coordinate set containing host A1. In the reverse index at `TSCE.CalculationEngineArchive#7`, the same UUID maps to owner 7 and its A1 coordinate. |
+
+The two UUID indexes can both be empty, as in
+`keynote/slide-table-read-native.key`. Keep the range and cell
+dependencies separate from these optional indexes.
+
+In a Numbers table with four new merges, their indices 0 through 3
+correspond to hosts A1 through D1. The tracker formula count includes
+these four entries. Removing the last merge can drop both dependency
+tiles and the links to them in the owner's message header. The merge
+owner and its allocation cursor survive. Creating the first tiles also
+requires fresh package object identifiers covered by the
+[metadata watermark](package.md).
+
+```sh
+python3 -m tools.iwork merges test-data/iwork/numbers/table-merges-native.numbers --check
+python3 -m tools.iwork dependencies test-data/iwork/numbers/table-merges-native.numbers --owner 7 --host A1
+python3 -m tools.iwork merges test-data/iwork/pages/body-table-merges-native.pages --model 1733258 --check
+python3 -m tools.iwork merges test-data/iwork/keynote/slide-table-merges-native.key --json --check
+```
+
+`merges` reports the stored formula ranges, offsets, owner numbers
+and any missing or conflicting copies. `--check` makes inconsistencies
+fail the command. It covers the modern absolute-rectangle form and
+requires the document's calculation engine. It does not evaluate
+formulas or check legacy merge maps. Litchi's table merge transactions
+edit the model alone. A changed range can therefore disagree with the
+saved engine even when the model reopens with the intended extent.
+
 ## Header names
 
 The header-name manager, type 6366, indexes the tokens used in formulas

@@ -27,6 +27,7 @@ from tools.iwork import (
     inventory,
     links,
     lists,
+    merges,
     owners,
     registry,
     schema,
@@ -546,6 +547,99 @@ class FormulaDependencies(unittest.TestCase):
         self.assertEqual(single["inputs"], [{"owner": 103, "cell": "J1"}])
 
 
+@unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+class MergeFormulas(unittest.TestCase):
+    def test_model_formula_positions_and_host_ranges_in_all_three_apps(self):
+        for name, grid, owner, span, link_status in [
+            ("numbers/table-merges-native.numbers", 2, 7, "B11:C12", "match"),
+            ("pages/body-table-merges-native.pages", 2, 7, "C4:D4", "match"),
+            ("keynote/slide-table-merges-native.key", 4, 9, "B4:C5", "match"),
+            ("keynote/slide-table-read-native.key", 4, 9, "B4:C5", "absent"),
+        ]:
+            records = list(archive.read(FIXTURES / name))
+            tables = list(merges.merges(records, archive.application(records)))
+            self.assertFalse(any(item["issues"] for item in tables))
+            (item,) = [t for t in tables if t["formulas"]]
+            self.assertEqual((item["grid"], item["owner"]), (grid, owner))
+            self.assertEqual(item["uuid_links"], link_status)
+            self.assertEqual(item["next_index"], 1)
+            (entry,) = item["formulas"]
+            self.assertEqual((entry["host"], entry["range"]), ("A1", span))
+            self.assertIn(span, merges.describe_merges(item))
+            model = archive.object_index(records)[item["model"]]
+            start = entry["offset"] - model.offset
+            (pair,) = wire.tokens(model.payload[start : start + entry["length"]])
+            self.assertEqual(pair.tag, 3)
+            self.assertEqual(cells.singular(pair.value, {1: 0})[1].value, 0)
+
+    @staticmethod
+    def numbers():
+        return list(archive.read(FIXTURES / "numbers/table-merges-native.numbers"))
+
+    @staticmethod
+    def change(data, tag, rewrite):
+        (node,) = (t for t in wire.tokens(data) if t.tag == tag)
+        return data[: node.start] + rewrite(node.value) + data[node.end :]
+
+    def test_missing_or_disagreeing_calculation_copies(self):
+        for target, tag in [
+            (905088, 7),
+            (905097, 14),
+            (905097, 4),
+            (905097, 5),
+            (914556, 4),
+            (914557, 2),
+        ]:
+            records = self.numbers()
+            obj = archive.object_index(records)[target]
+            obj.payload = self.change(obj.payload, tag, lambda _: b"")
+            (result,) = merges.merges(records, "numbers")
+            self.assertTrue(result["issues"], (target, tag))
+            if tag in (7, 14):
+                self.assertEqual(result["uuid_links"], "conflict")
+        # Point just the range tile at a different live owner.
+        records = self.numbers()
+        tile = archive.object_index(records)[914557]
+        tile.payload = self.change(tile.payload, 1, lambda _: field(1, 7))
+        (item,) = merges.merges(records, "numbers")
+        self.assertTrue(any("conflicting" in issue for issue in item["issues"]))
+        with (
+            patch.object(cli, "read", return_value=records),
+            redirect_stderr(io.StringIO()),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cli.main(["merges", "sample", "--check"]), 1)
+            self.assertEqual(cli.main(["merges", "sample", "--json"]), 0)
+            self.assertEqual(cli.main(["merges", "sample", "--model", "0"]), 1)
+
+    def test_cursor_survives_last_unmerge_and_duplicate_indices_are_invalid(self):
+        def replace_store(transform):
+            records = self.numbers()
+            model = archive.object_index(records)[905051]
+            model.payload = self.change(
+                model.payload,
+                47,
+                lambda owner: field(
+                    47, self.change(owner, 2, lambda store: field(2, transform(store)))
+                ),
+            )
+            return list(merges.merges(records, "numbers"))
+
+        (empty,) = replace_store(lambda _: field(2, 1))
+        self.assertEqual((empty["next_index"], empty["formulas"]), (1, []))
+        self.assertIn("without a merge formula", " ".join(empty["issues"]))
+        with self.assertRaisesRegex(ValueError, "merge index"):
+            replace_store(lambda store: self.change(store, 2, lambda _: field(2, 0)))
+        with self.assertRaisesRegex(ValueError, "merge index"):
+            replace_store(
+                lambda store: self.change(store, 3, lambda entry: field(3, entry) * 2)
+            )
+        with self.assertRaisesRegex(ValueError, "outside"):
+            merges._axis(field(1, 3) + field(2, 2), 4)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            merges._axis(field(1, 2), 2)
+
+
 class HeaderNames(unittest.TestCase):
     def test_axis_requires_inverse_maps_in_either_encoding(self):
         first = field(1, 10) + field(2, 1)
@@ -822,6 +916,7 @@ class PackedCells(unittest.TestCase):
             self.assertNotEqual(result["status"], "found")
             self.assertNotIn("text", result)
 
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_native_formula_error_keeps_the_rejected_text_without_an_equals_sign(self):
         path = FIXTURES / "numbers" / "cross-table-errors.numbers"
         records = list(archive.read(path))

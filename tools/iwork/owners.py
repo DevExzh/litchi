@@ -164,7 +164,8 @@ def _entries(data):
             yield singular(token.value, {1: 0, 2: 2})
 
 
-def _coordinates(data, owner):
+def coordinate_intervals(data, owner):
+    """Yield owner, column and inclusive row bounds without expanding a set."""
     for column in _entries(data):
         number = required(column, 1)
         if number > 0xFFFFFFFF:
@@ -186,7 +187,7 @@ def _coordinates(data, owner):
 
 def _ranges(tag, data, owner):
     if tag != 7:
-        yield from _coordinates(data, owner)
+        yield from coordinate_intervals(data, owner)
         return
     # Geometry stores an extra owner level. A target may belong to a
     # different grid, even when it has the same A1 address.
@@ -194,7 +195,7 @@ def _ranges(tag, data, owner):
         target = required(entry, 1)
         if target > 0xFFFFFFFF:
             raise ValueError("invalid geometry owner")
-        yield from _coordinates(required(entry, 2), target)
+        yield from coordinate_intervals(required(entry, 2), target)
 
 
 def volatile_sets(record, owner):

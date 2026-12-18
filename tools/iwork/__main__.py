@@ -21,6 +21,7 @@ from .headers import header_names
 from .inventory import MALFORMED, Inventory, describe_row
 from .links import index_targets, references
 from .lists import LISTS, DataLists
+from .merges import describe_merges, merges
 from .owners import describe_owner, describe_volatile, engine_owners, table_owners
 from .registry import APPLICATIONS, lookup
 from .schema import WIRE_NAMES, Schema
@@ -92,6 +93,15 @@ def arguments(argv):
     edges.add_argument("--owner", type=int, help="internal host owner number")
     edges.add_argument("--host", help="calculation coordinate in A1 notation")
     edges.add_argument("--json", action="store_true", help="one JSON object per line")
+    merged = sub.add_parser(
+        "merges", help="compare merge formulas with the calculation engine"
+    )
+    merged.add_argument("source", type=Path)
+    merged.add_argument("--model", type=int, help="table model object ID")
+    merged.add_argument(
+        "--check", action="store_true", help="fail if stored copies disagree"
+    )
+    merged.add_argument("--json", action="store_true", help="one JSON object per line")
     headers = sub.add_parser(
         "headers", help="resolve table header names to cell addresses"
     )
@@ -541,6 +551,20 @@ def show_dependencies(args):
         raise ValueError("no saved dependencies match the selection")
 
 
+def show_merges(args):
+    records = list(read(args.source))
+    found = False
+    failures = 0
+    for item in merges(records, application(records), args.model):
+        found = True
+        failures += bool(item["issues"])
+        emit(args, item, describe_merges(item))
+    if not found:
+        raise ValueError("no modern merge owners match the selection")
+    if args.check and failures:
+        raise ValueError(f"tables with inconsistent merge records: {failures}")
+
+
 def show_headers(args):
     records = list(read(args.source))
     for item in header_names(records, application(records)):
@@ -572,6 +596,8 @@ def run(args):
         return show_owners(args)
     if args.command == "dependencies":
         return show_dependencies(args)
+    if args.command == "merges":
+        return show_merges(args)
     if args.command == "headers":
         return show_headers(args)
     if args.command == "list":
