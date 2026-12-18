@@ -144,8 +144,7 @@ the actual snapshot limit without an advance warning.
 ## XLSX worksheet layout
 
 Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
-of these write-only properties. A dump includes the explicit layout values
-for replay after the cell edits.
+of these write-only properties. A dump does not include them yet.
 
 | Property | Value |
 |---|---|
@@ -170,14 +169,6 @@ reference can vary in letter case when the change works in both directions
 one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
-
-Check `dump.warnings()` before replay. The dump skips ambiguous settings
-independently. It omits the entire protection policy when the sheet has
-editable ranges, password credentials or restrictions that replay cannot
-reconstruct. It warns about omitted zoom and pane settings, tab colours
-and filter criteria. When the batch item or snapshot limit would be
-exceeded, the dump omits optional layout commands together, including
-any protection switch.
 
 ## XLSX cell selection
 
