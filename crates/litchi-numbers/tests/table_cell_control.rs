@@ -1099,11 +1099,19 @@ fn rewrite_tile(
 
 fn rewrite_metadata_root(
     source: &[u8],
+    rewrite: impl FnMut(&mut tsp::PackageMetadata) -> TestResult,
+) -> TestResult<Vec<u8>> {
+    rewrite_metadata_object(source, METADATA_OBJECT_ID, rewrite)
+}
+
+fn rewrite_metadata_object(
+    source: &[u8],
+    object_identifier: u64,
     mut rewrite: impl FnMut(&mut tsp::PackageMetadata) -> TestResult,
 ) -> TestResult<Vec<u8>> {
     rewrite_member(source, METADATA_MEMBER, |archive| {
         let object = archive
-            .object_mut(METADATA_OBJECT_ID)
+            .object_mut(object_identifier)
             .ok_or_else(|| io::Error::other("metadata object is missing"))?;
         let message = object
             .messages
@@ -3139,10 +3147,7 @@ fn numbers_decimal_edits_stay_in_the_selected_tile() -> TestResult {
     let package = Package::from_bytes(source)?;
     let original = package.table_cell_data_format(0usize, 0usize, At::new(1, 0))?;
     let at = At::new(257, 0);
-    assert_eq!(
-        package.table_cell_number_format(0usize, 0usize, at)?,
-        None
-    );
+    assert_eq!(package.table_cell_number_format(0usize, 0usize, at)?, None);
     let new = Number::default().with_decimal_places(DecimalPlaces::fixed(3)?);
     let changed = package
         .edit_table_cell_number_format(0usize, 0usize, at)?
@@ -3190,7 +3195,7 @@ fn numbers_menu_reopens_in_a_sparse_second_tile() -> TestResult {
 
 #[test]
 fn numbers_controls_select_local_rows_in_distinct_tiles() -> TestResult {
-    let source = include_bytes!("../../../test-data/iwork/numbers/tiled-controls.numbers");
+    let source = tiled_controls_source();
     let package = Package::from_bytes(source)?;
     for row in [1, 257] {
         assert_eq!(
@@ -3215,6 +3220,270 @@ fn numbers_controls_select_local_rows_in_distinct_tiles() -> TestResult {
             DisplayFormat::Number(Number::default()),
         )),
     )?;
+    Ok(())
+}
+
+fn tiled_controls_source() -> &'static [u8] {
+    include_bytes!("../../../test-data/iwork/numbers/tiled-controls.numbers")
+}
+
+fn numeric_menu_bytes(source: &[u8]) -> TestResult<Vec<u8>> {
+    let tile = member_archive(source, "Index/Tables/Tile-905204.iwa")?;
+    let message = tile
+        .object(905_204)
+        .and_then(|object| {
+            object
+                .messages
+                .iter()
+                .find(|message| message.type_ == 6_002)
+        })
+        .ok_or_else(|| io::Error::other("second tile is missing"))?;
+    let cell = litchi_iwa_table::cell_format::pop_up_menu_native::tile_cell(&message.data, 3, 2)?;
+    Ok(cell.to_vec())
+}
+
+fn numeric_menu() -> TestResult<PopUpMenu> {
+    use litchi_numbers::cell::data_format::pop_up_menu::InitialSelection;
+
+    Ok(PopUpMenu::new(["Item 1", "Item 2", "Item 3"])?
+        .with_initial_selection(InitialSelection::FirstItem))
+}
+
+#[test]
+fn numbers_numeric_menu_keeps_both_formats_and_the_saved_value() -> TestResult {
+    let source = tiled_controls_source();
+    let package = Package::from_bytes(source)?;
+    let menu = numeric_menu()?;
+    let at = At::new(259, 2);
+    let control = CellControl::PopUpMenu(menu.clone());
+    assert_split_read_noop(source, at, control.clone())?;
+    assert_eq!(
+        package.table_cell_pop_up_menu_format(0usize, 0usize, at)?,
+        Some(menu)
+    );
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, at)?,
+        control.to_data_format()
+    );
+    // Changing or removing the menu must never discard the independent decimal.
+    for replacement in [
+        CellControl::PopUpMenu(PopUpMenu::new(["New option"])?),
+        CellControl::Checkbox(Checkbox),
+    ] {
+        assert!(
+            package
+                .edit_table_cell_control_format(0usize, 0usize, at)?
+                .set(replacement)
+                .commit()
+                .is_err()
+        );
+    }
+    assert!(
+        package
+            .edit_table_cell_control_format(0usize, 0usize, at)?
+            .clear()
+            .commit()
+            .is_err()
+    );
+    assert_eq!(package.exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numbers_numeric_menu_preserves_other_format_edits() -> TestResult {
+    use litchi_numbers::cell::data_format::number::DecimalPlaces;
+
+    let source = tiled_controls_source();
+    let package = Package::from_bytes(source)?;
+    let at = At::new(257, 0);
+    for row in [1, 257] {
+        assert_eq!(
+            package.table_cell_number_format(0usize, 0usize, At::new(row, 0))?,
+            None
+        );
+    }
+    let new = Number::default().with_decimal_places(DecimalPlaces::fixed(3)?);
+    let changed = package
+        .edit_table_cell_number_format(0usize, 0usize, at)?
+        .set(new)
+        .commit()?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    assert_eq!(
+        reopened.table_cell_number_format(0usize, 0usize, at)?,
+        Some(new)
+    );
+    assert_eq!(
+        reopened.table_cell_number_format(0usize, 0usize, At::new(1, 0))?,
+        None
+    );
+    assert_eq!(
+        reopened.table_cell_pop_up_menu_format(0usize, 0usize, At::new(259, 2))?,
+        Some(numeric_menu()?)
+    );
+    assert_eq!(
+        numeric_menu_bytes(&reopened.exact_bytes())?,
+        numeric_menu_bytes(source)?
+    );
+    let restored = reopened.apply_table_cell_number_format(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numbers_numeric_menu_survives_a_neighboring_stepper_edit() -> TestResult {
+    let source = tiled_controls_source();
+    let package = Package::from_bytes(source)?;
+    let at = At::new(257, 2);
+    let slider = package.table_cell_control_format(0usize, 0usize, At::new(1, 2))?;
+    let next = CellControl::Stepper(Stepper::new(
+        range(0.0, 7.0, 1.0),
+        DisplayFormat::Number(Number::default()),
+    ));
+    let changed = package
+        .edit_table_cell_control_format(0usize, 0usize, at)?
+        .set(next.clone())
+        .commit()?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    assert_eq!(
+        reopened.table_cell_control_format(0usize, 0usize, at)?,
+        Some(next)
+    );
+    assert_eq!(
+        reopened.table_cell_control_format(0usize, 0usize, At::new(1, 2))?,
+        slider
+    );
+    assert_eq!(
+        numeric_menu_bytes(&reopened.exact_bytes())?,
+        numeric_menu_bytes(source)?
+    );
+    assert_eq!(
+        reopened.table_cell_pop_up_menu_format(0usize, 0usize, At::new(259, 2))?,
+        Some(numeric_menu()?)
+    );
+    let restored = reopened.apply_table_cell_control_format(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numbers_numeric_menu_requires_live_typed_formats_and_a_popup() -> TestResult {
+    use tst::table_data_list::ListType;
+
+    let source = tiled_controls_source();
+    let menu = At::new(259, 2);
+    let number = At::new(1, 0);
+    for (key, replacement) in [(1, 260), (3, 256), (3, 0)] {
+        let invalid =
+            rewrite_split_list(source, FORMAT_MEMBER, 904_498, ListType::Format, |list| {
+                let entry = list
+                    .entries
+                    .iter_mut()
+                    .find(|entry| entry.key == key)
+                    .ok_or_else(|| io::Error::other("missing menu format"))?;
+                if replacement == 0 {
+                    entry.refcount = 0;
+                } else {
+                    entry.format = format_entry(key, 1, replacement).format;
+                }
+                Ok(())
+            })?;
+        let package = Package::from_bytes(&invalid)?;
+        assert!(
+            package
+                .table_cell_control_format(0usize, 0usize, menu)
+                .is_err()
+        );
+        assert!(
+            package
+                .table_cell_number_format(0usize, 0usize, number)
+                .is_err()
+        );
+    }
+    for replacement in [
+        control_entry(4, 1, 4, None),
+        control_entry(4, 1, 7, None),
+        control_entry(4, 1, 7, Some(905_204)),
+    ] {
+        let invalid = rewrite_split_list(
+            source,
+            CONTROL_MEMBER,
+            904_499,
+            ListType::ControlCellSpec,
+            |list| {
+                let entry = list
+                    .entries
+                    .iter_mut()
+                    .find(|entry| entry.key == 4)
+                    .ok_or_else(|| io::Error::other("missing menu control"))?;
+                *entry = replacement.clone();
+                Ok(())
+            },
+        )?;
+        let package = Package::from_bytes(&invalid)?;
+        assert!(
+            package
+                .table_cell_control_format(0usize, 0usize, menu)
+                .is_err()
+        );
+        assert!(
+            package
+                .table_cell_number_format(0usize, 0usize, number)
+                .is_err()
+        );
+    }
+    for (member, id, kind, key) in [
+        (FORMAT_MEMBER, 904_498, ListType::Format, 1),
+        (FORMAT_MEMBER, 904_498, ListType::Format, 3),
+        (CONTROL_MEMBER, 904_499, ListType::ControlCellSpec, 4),
+    ] {
+        let invalid = rewrite_split_list(source, member, id, kind, |list| {
+            let entry = list
+                .entries
+                .iter_mut()
+                .find(|entry| entry.key == key)
+                .ok_or_else(|| io::Error::other("missing list entry"))?;
+            entry.refcount += 1;
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&invalid)?;
+        assert!(
+            package
+                .table_cell_number_format(0usize, 0usize, number)
+                .is_err()
+        );
+        assert_eq!(package.exact_bytes(), invalid);
+    }
+    Ok(())
+}
+
+#[test]
+fn numbers_colocated_menu_requires_consistent_uuid_ownership() -> TestResult {
+    let source = tiled_controls_source();
+    for (owner, copies, valid) in [(904_499, 1, true), (904_499, 2, false), (904_498, 1, false)] {
+        let data = rewrite_metadata_object(source, 2, |metadata| {
+            let component = metadata
+                .components
+                .iter_mut()
+                .find(|component| component.identifier == owner)
+                .ok_or_else(|| io::Error::other("missing list component"))?;
+            for _ in 0..copies {
+                component.object_uuid_map_entries.push(uuid_entry(905_328));
+            }
+            Ok(())
+        })?;
+        let package = Package::from_bytes(&data)?;
+        let edit = package
+            .edit_table_cell_control_format(0usize, 0usize, At::new(257, 2))
+            .and_then(|edit| {
+                edit.set(CellControl::Stepper(Stepper::new(
+                    range(0.0, 7.0, 1.0),
+                    DisplayFormat::Number(Number::default()),
+                )))
+                .commit()
+            });
+        assert_eq!(edit.is_ok(), valid, "owner {owner}, entries {copies}");
+        assert_eq!(package.exact_bytes(), data);
+    }
     Ok(())
 }
 

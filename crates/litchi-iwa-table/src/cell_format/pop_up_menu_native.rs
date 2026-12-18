@@ -542,6 +542,14 @@ fn rewrite_native_popup_menu_transition(
     .map_err(|_| NativePopUpError::InvalidSource)?;
     let old_format = cell.format_identifier();
     let old_control = cell.control_cell_spec_identifier();
+    // A decimal retained beside a menu has two format keys. A text-only
+    // transition cannot release both safely.
+    if old_control.is_some()
+        && cell.cell_format_kind() == Some(litchi_numbers_wire::DECIMAL_CELL_FORMAT_KIND)
+        && cell.explicit_format_flags() == litchi_numbers_wire::EXPLICIT_TEXT_FORMAT
+    {
+        return Err(NativePopUpError::UnsupportedDependency);
+    }
     // A native cell naming an implicit Number entry (no control, no
     // explicit-format flag) gives that entry up when it becomes a Pop-Up
     // Menu, as the host's compatibility writer does.

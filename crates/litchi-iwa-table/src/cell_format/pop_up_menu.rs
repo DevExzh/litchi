@@ -14,14 +14,16 @@ use litchi_iwa_common::table::cell::data_format::{
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_protos::{
     numbers_table_cell_control_codec as control_codec,
+    numbers_table_cell_number_format_codec as number_codec,
     numbers_table_cell_pop_up_menu_codec as popup_codec,
     numbers_table_cell_storage_codec as storage_codec,
+    numbers_table_cell_text_format_codec as text_codec,
     package_metadata_codec::{
         AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
         RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
     },
 };
-use litchi_numbers_wire::BncCell;
+use litchi_numbers_wire::BncCellView;
 
 use super::{
     Error, LimitKind, Path, Refusal, Target, TransactionBudget, map_core_error,
@@ -964,7 +966,7 @@ fn read_non_popup_control<'source>(
     let cell_bytes = row
         .cell(target.position.column())
         .ok_or(Error::InvalidSource { path })?;
-    let cell = BncCell::parse(
+    let cell = BncCellView::parse(
         cell_bytes,
         &crate::cell_format::bnc_limits_for_source(cell_bytes),
     )
@@ -977,7 +979,7 @@ fn read_non_popup_control<'source>(
     if format_identifier.is_none() {
         return Err(Error::InvalidSource { path });
     }
-    if cell.cell_format_kind() == Some(5) {
+    if cell.cell_format_kind() == Some(5) || cell.decimal_menu_text_identifier().is_some() {
         return Ok(None);
     }
     // A Date and Time (3) or Duration (4) cell without a control spec holds
@@ -1525,7 +1527,7 @@ pub fn read_popup_with_policy<'source>(
     let cell_buffer = row
         .cell(target.position.column())
         .ok_or(Error::InvalidSource { path })?;
-    let cell = BncCell::parse(
+    let cell = BncCellView::parse(
         cell_buffer,
         &crate::cell_format::bnc_limits_for_source(cell_buffer),
     )
@@ -1535,7 +1537,8 @@ pub fn read_popup_with_policy<'source>(
     if format_id.is_none() && control_id.is_none() {
         return Ok(None);
     }
-    if cell.cell_format_kind() != Some(5) || control_id.is_none() {
+    let menu_text = cell.decimal_menu_text_identifier();
+    if (cell.cell_format_kind() != Some(5) && menu_text.is_none()) || control_id.is_none() {
         return Ok(None);
     }
     if format_id.is_none() {
@@ -1591,6 +1594,25 @@ pub fn read_popup_with_policy<'source>(
         .ok_or(Error::InvalidSource { path })?;
     if format_entry.ref_count == 0 || format_entry.format.is_none() {
         return Err(Error::InvalidSource { path });
+    }
+    if let Some(text_key) = menu_text {
+        if text_key == 0 || format_id == 0 || control_key == 0 || text_key == format_id {
+            return Err(Error::InvalidSource { path });
+        }
+        let number = format_entry
+            .format
+            .as_deref()
+            .ok_or(Error::InvalidSource { path })?;
+        let text = format_entries
+            .entries
+            .iter()
+            .find(|entry| entry.key == text_key && entry.ref_count > 0)
+            .and_then(|entry| entry.format.as_deref())
+            .ok_or(Error::InvalidSource { path })?;
+        number_codec::decode_number_format(number, number_codec::DecodeOptions::for_source(number))
+            .map_err(|_| Error::InvalidSource { path })?;
+        text_codec::decode_text_format(text, text_codec::DecodeOptions::for_source(text))
+            .map_err(|_| Error::InvalidSource { path })?;
     }
     let control_table_identifier = store
         .control_cell_spec_table()

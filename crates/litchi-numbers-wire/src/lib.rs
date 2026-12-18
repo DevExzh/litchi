@@ -2193,6 +2193,30 @@ impl<'a> BncCellView<'a> {
         }
     }
 
+    /// Numbers can apply a text menu without replacing a saved decimal. In
+    /// that layout the primary key still describes the decimal, and this
+    /// extra Text key describes the menu. Callers must also resolve the
+    /// control key to a pop-up and check both format entries before use.
+    #[must_use]
+    pub fn decimal_menu_text_identifier(&self) -> Option<u32> {
+        const FIELDS: u32 = DECIMAL_FLAG
+            | CONTROL_CELL_SPEC_FLAG
+            | CELL_FORMAT_KIND_FLAG
+            | CELL_FORMAT_IDENTIFIER_FLAG
+            | TEXT_FORMAT_IDENTIFIER_FLAG;
+        if self.cell_type == CELL_TYPE_NUMBER
+            && self.flags == FIELDS
+            && self.explicit_format_flags() == EXPLICIT_TEXT_FORMAT
+            && self.cell_format_kind() == Some(DECIMAL_CELL_FORMAT_KIND)
+            && matches!(self.cached_scalar, Some(CachedScalar::Number(_)))
+            && self.tail.is_empty()
+        {
+            self.u32_field(TEXT_FORMAT_IDENTIFIER_FLAG)
+        } else {
+            None
+        }
+    }
+
     /// Returns a secondary generic format identifier used by native Currency
     /// and Duration cells, when present.
     #[must_use]

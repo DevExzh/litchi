@@ -20,6 +20,7 @@ use litchi_iwa_protos::{
     numbers_table_cell_number_format_codec as number_format_codec,
     numbers_table_cell_pop_up_menu_codec as popup_codec,
     numbers_table_cell_storage_codec as storage_codec,
+    numbers_table_cell_text_format_codec as text_format_codec,
     package_metadata_codec::RewriteOptions as MetadataRewriteOptions,
 };
 use litchi_numbers_wire::{BncCell, BncCellView, CellDataFormatKind};
@@ -550,6 +551,7 @@ pub fn rewrite_scalar_control(
     .map_err(|_| Error::InvalidSource { path })?;
     let old_format = cell.format_identifier();
     let old_control = cell.control_cell_spec_identifier();
+    validate_bnc_format_metadata(cell_source, &cell, path)?;
     if old_format.is_none() && old_control.is_some()
         || old_format.is_some() != old_control.is_some() && cell.cell_format_kind() == Some(5)
     {
@@ -676,9 +678,20 @@ pub fn rewrite_scalar_control(
     }
     let metadata_facts = validate_metadata_ownership(source, &owned_components, budget, path)?;
     for (component_index, identifier) in popup_ownership {
-        metadata_facts
-            .require_current_uuid(component_index, identifier)
-            .map_err(|_| Error::InvalidSource { path })?;
+        // Numbers can store the model inside the separate control list
+        // component without assigning it a UUID. The typed reference and
+        // the list aggregate still have to identify that same object.
+        if component_index == control_component_index
+            && control_component_index != target.component_index
+        {
+            metadata_facts
+                .current_uuid_if_registered(component_index, identifier)
+                .map_err(|_| Error::InvalidSource { path })?;
+        } else {
+            metadata_facts
+                .require_current_uuid(component_index, identifier)
+                .map_err(|_| Error::InvalidSource { path })?;
+        }
     }
 
     let (desired_kind, desired_format_payload, desired_spec_payload) = match after {
@@ -1112,6 +1125,7 @@ impl storage_codec::StorageVisitor for TileReferenceCollector<'_> {
 struct BncReferenceCensus<'budget> {
     formats: Vec<(u32, usize)>,
     number_secondaries: Vec<u32>,
+    decimal_menus: Vec<(u32, u32)>,
     native_primary_formats: Vec<(u32, NativePrimaryFormatKind)>,
     controls: Vec<(u32, usize)>,
     state: BncCensusState,
@@ -1146,6 +1160,7 @@ impl<'budget> BncReferenceCensus<'budget> {
         Self {
             formats: Vec::new(),
             number_secondaries: Vec::new(),
+            decimal_menus: Vec::new(),
             native_primary_formats: Vec::new(),
             controls: Vec::new(),
             state: BncCensusState::Continue,
@@ -1348,7 +1363,29 @@ impl BncReferenceCensus<'_> {
         else {
             return Ok(false);
         };
-        if validate_bnc_format_metadata_kind(source, cell.cell_format_kind(), self.path).is_err() {
+        if let Some(text) = cell.decimal_menu_text_identifier() {
+            // The primary Number key and control are counted below. This
+            // extra Text key is live only for a resolved popup control.
+            let (Some(number), Some(control)) = (
+                cell.format_identifier(),
+                cell.control_cell_spec_identifier(),
+            ) else {
+                return Ok(false);
+            };
+            if text == 0 || number == 0 || control == 0 || text == number {
+                return Ok(false);
+            }
+            self.record_number_secondary(number)?;
+            if !Self::increment(&mut self.formats, text, self.budget, self.path)? {
+                return Ok(false);
+            }
+            if !self.decimal_menus.contains(&(text, control)) {
+                reserve_vec_slot(&mut self.decimal_menus, self.budget, self.path)?;
+                self.decimal_menus.push((text, control));
+            }
+        } else if validate_bnc_format_metadata_kind(source, cell.cell_format_kind(), self.path)
+            .is_err()
+        {
             return Ok(false);
         }
         let native_primary = match validate_native_cell_metadata(&cell, self.path) {
@@ -1428,6 +1465,56 @@ impl BncReferenceCensus<'_> {
         charge_control_decode_report(self.budget, report, self.path)?;
         if secondary.format_type() != number_format_codec::NATIVE_NUMBER_FORMAT_TYPE {
             return Err(Error::InvalidSource { path: self.path });
+        }
+        Ok(())
+    }
+
+    fn validate_decimal_menus(
+        &mut self,
+        source: &dyn TableSource,
+        formats: &[ListEntry],
+        controls: &[ListEntry],
+    ) -> Result<(), Error> {
+        let path = self.path;
+        for &(text, control) in &self.decimal_menus {
+            let entry = formats
+                .iter()
+                .find(|entry| entry.key == text && entry.is_format && entry.ref_count != 0)
+                .ok_or(Error::InvalidSource { path })?;
+            let (_, report) = text_format_codec::decode_text_format_with_report(
+                &entry.payload,
+                control_codec_options(entry.payload.len(), self.budget),
+            )
+            .map_err(|error| map_control_error(error, path))?;
+            charge_control_decode_report(self.budget, report, path)?;
+
+            let entry = controls
+                .iter()
+                .find(|entry| entry.key == control && !entry.is_format && entry.ref_count != 0)
+                .ok_or(Error::InvalidSource { path })?;
+            let (spec, report) = control_codec::decode_any_cell_spec_with_report(
+                &entry.payload,
+                control_codec_options(entry.payload.len(), self.budget),
+            )
+            .map_err(|error| map_control_error(error, path))?;
+            charge_control_decode_report(self.budget, report, path)?;
+            let control_codec::CellSpecSnapshot::Popup(spec) = spec else {
+                return Err(Error::InvalidSource { path });
+            };
+            let model = spec.popup_model();
+            if model.deprecated_type().is_some() || model.deprecated_is_external().unwrap_or(false)
+            {
+                return Err(Error::InvalidSource { path });
+            }
+            let object = resolved_object(source, model.identifier(), path)?;
+            let index = unique_message_index(object, 6_206, path)?;
+            let payload = &object.messages[index].data;
+            let (_, report) = popup_codec::decode_popup_menu_model_with_report(
+                payload,
+                self.budget.residual_popup_options(payload),
+            )
+            .map_err(|error| map_control_error(error, path))?;
+            charge_control_decode_report(self.budget, report, path)?;
         }
         Ok(())
     }
@@ -2665,15 +2752,53 @@ pub fn validate_format_refcounts(
     budget: &mut TransactionBudget,
     path: Path,
 ) -> Result<(), Error> {
+    validate_table_format_refcounts(source, tile_references, formats, None, budget, path)
+}
+
+pub(super) fn validate_table_format_refcounts(
+    source: &dyn TableSource,
+    tile_references: &[(u32, u64)],
+    formats: &[ListEntry],
+    control_list: Option<u64>,
+    budget: &mut TransactionBudget,
+    path: Path,
+) -> Result<(), Error> {
+    let mut census = count_references(source, tile_references, formats, budget, path)?;
+    if !census.decimal_menus.is_empty() {
+        let identifier = control_list.ok_or(Error::InvalidSource { path })?;
+        let object = resolved_object(source, identifier, path)?;
+        let message = unique_list_message(object, 12, census.budget, path)?;
+        let controls = list_facts(message.payload, census.budget, path)?;
+        check_counts(&census.controls, &controls.entries, path)?;
+        census.validate_decimal_menus(source, formats, &controls.entries)?;
+    }
+    Ok(())
+}
+
+fn resolved_object(
+    source: &dyn TableSource,
+    identifier: u64,
+    path: Path,
+) -> Result<&ArchiveObject, Error> {
+    let component_index = resolved_component_index(source, identifier, path)?;
+    let archive = source
+        .catalog()
+        .get_index(component_index)
+        .ok_or(Error::InvalidSource { path })?
+        .archive();
+    unique_object(archive, identifier, path)
+}
+
+fn count_references<'budget>(
+    source: &dyn TableSource,
+    tile_references: &[(u32, u64)],
+    formats: &[ListEntry],
+    budget: &'budget mut TransactionBudget,
+    path: Path,
+) -> Result<BncReferenceCensus<'budget>, Error> {
     let mut census = BncReferenceCensus::new(budget, path);
     for (_, tile_identifier) in tile_references {
-        let component_index = resolved_component_index(source, *tile_identifier, path)?;
-        let archive = source
-            .catalog()
-            .get_index(component_index)
-            .ok_or(Error::InvalidSource { path })?
-            .archive();
-        let tile = unique_object(archive, *tile_identifier, path)?;
+        let tile = resolved_object(source, *tile_identifier, path)?;
         let message_index = unique_message_index(tile, 6_002, path)?;
         let tile_payload = &tile.messages[message_index].data;
         let tile_options = census.residual_storage_options(tile_payload);
@@ -2682,9 +2807,13 @@ pub fn validate_format_refcounts(
         census.finish_tile(decoded)?;
     }
     census.validate_native_format_targets(formats)?;
-    for entry in formats {
-        let observed = census
-            .formats
+    check_counts(&census.formats, formats, path)?;
+    Ok(census)
+}
+
+fn check_counts(counts: &[(u32, usize)], entries: &[ListEntry], path: Path) -> Result<(), Error> {
+    for entry in entries {
+        let observed = counts
             .iter()
             .find(|(identifier, _)| *identifier == entry.key)
             .map_or(0, |(_, count)| *count);
@@ -2692,10 +2821,9 @@ pub fn validate_format_refcounts(
             return Err(Error::InvalidSource { path });
         }
     }
-    if census
-        .formats
+    if counts
         .iter()
-        .any(|(identifier, _)| !formats.iter().any(|entry| entry.key == *identifier))
+        .any(|(identifier, _)| !entries.iter().any(|entry| entry.key == *identifier))
     {
         return Err(Error::InvalidSource { path });
     }
@@ -3009,56 +3137,9 @@ fn validate_refcounts(
     budget: &mut TransactionBudget,
     path: Path,
 ) -> Result<(), Error> {
-    let mut census = BncReferenceCensus::new(budget, path);
-    for (_, tile_identifier) in tile_references {
-        let component_index = resolved_component_index(source, *tile_identifier, path)?;
-        let archive = source
-            .catalog()
-            .get_index(component_index)
-            .ok_or(Error::InvalidSource { path })?
-            .archive();
-        let tile = unique_object(archive, *tile_identifier, path)?;
-        let message_index = unique_message_index(tile, 6_002, path)?;
-        let tile_payload = &tile.messages[message_index].data;
-        let tile_options = census.residual_storage_options(tile_payload);
-        let decoded =
-            storage_codec::decode_tile_with_visitor(tile_payload, tile_options, &mut census);
-        census.finish_tile(decoded)?;
-    }
-    census.validate_native_format_targets(formats)?;
-
-    for entry in formats {
-        let observed = census
-            .formats
-            .iter()
-            .find(|(identifier, _)| *identifier == entry.key)
-            .map_or(0, |(_, count)| *count);
-        if observed != usize::try_from(entry.ref_count).unwrap_or(usize::MAX) {
-            return Err(Error::InvalidSource { path });
-        }
-    }
-    for entry in controls {
-        let observed = census
-            .controls
-            .iter()
-            .find(|(identifier, _)| *identifier == entry.key)
-            .map_or(0, |(_, count)| *count);
-        if observed != usize::try_from(entry.ref_count).unwrap_or(usize::MAX) {
-            return Err(Error::InvalidSource { path });
-        }
-    }
-    if census
-        .formats
-        .iter()
-        .any(|(identifier, _)| !formats.iter().any(|entry| entry.key == *identifier))
-        || census
-            .controls
-            .iter()
-            .any(|(identifier, _)| !controls.iter().any(|entry| entry.key == *identifier))
-    {
-        return Err(Error::InvalidSource { path });
-    }
-    Ok(())
+    let mut census = count_references(source, tile_references, formats, budget, path)?;
+    check_counts(&census.controls, controls, path)?;
+    census.validate_decimal_menus(source, formats, controls)
 }
 
 /// Current implementation delegates Pop-Up Menu graph transitions to the

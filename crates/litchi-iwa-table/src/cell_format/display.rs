@@ -1997,10 +1997,13 @@ fn read_display_format_resolved(
     {
         return Err(Error::InvalidSource { path }.into());
     }
-    native::validate_format_refcounts(
+    native::validate_table_format_refcounts(
         source,
         &tile_references,
         format_facts.entries.as_slice(),
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
         budget,
         path,
     )?;
@@ -2402,10 +2405,13 @@ fn rewrite_display_format(
     {
         return Err(Error::InvalidSource { path });
     }
-    native::validate_format_refcounts(
+    native::validate_table_format_refcounts(
         source,
         &tile_references,
         format_facts.entries.as_slice(),
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
         budget,
         path,
     )?;
@@ -2919,7 +2925,16 @@ fn resolve_custom_cell_graph(
         .entries
         .iter()
         .find(|entry| Some(entry.key) == format_identifier);
-    native::validate_format_refcounts(source, &tile_references, &facts.entries, budget, path)?;
+    native::validate_table_format_refcounts(
+        source,
+        &tile_references,
+        &facts.entries,
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
+        budget,
+        path,
+    )?;
     if let Some(identifier) = format_identifier {
         let entry = facts
             .entries
