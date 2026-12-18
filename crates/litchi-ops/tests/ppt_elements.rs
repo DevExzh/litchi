@@ -1525,25 +1525,34 @@ fn rotated_table_edits_are_refused_without_changing_the_deck() {
 }
 
 #[test]
-fn rotated_table_cells_are_refused_without_changing_the_deck() {
-    let mut data = fixture("ole/ppt/table-options.ppt");
-    // Replace each cell's fill flags with a 90 degree rotation (16.16).
-    let first = [0xbf, 1, 0x18, 0, 0x18, 0];
-    let rotation = [4, 0, 0, 0, 90, 0];
-    let mut at = 0;
-    while let Some(found) = data[at..].windows(6).position(|w| w == first) {
-        data[at + found..at + found + 6].copy_from_slice(&rotation);
-        at += found + 6;
-    }
-    assert!(at > 0);
-    each_owner(&data, |source| {
-        let table = "/slide[1]/table[1]";
-        for kind in ["tr", "col"] {
-            let err = source.add(table, NewNode::wire(kind)).err().unwrap();
-            assert_eq!(err.code(), Code::UnsupportedCapability);
+fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
+    let source = fixture("ole/ppt/table-options.ppt");
+    let table = "/slide[1]/table[1]";
+    // Replace each cell's fill flags with a rotation (16.16 degrees).
+    let flags = [0xbf, 1, 0x18, 0, 0x18, 0];
+    for degrees in [90, -90, 360, -360, 720] {
+        let mut data = source.clone();
+        let mut at = 0;
+        while let Some(found) = data[at..].windows(6).position(|w| w == flags) {
+            data[at + found..at + found + 2].copy_from_slice(&[4, 0]);
+            data[at + found + 2..at + found + 6]
+                .copy_from_slice(&(degrees << 16_i32).to_le_bytes());
+            at += found + 6;
         }
-        let err = source.remove("/slide[1]/table[1]/tr[1]").err().unwrap();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
-        assert_eq!(source.to_bytes().unwrap(), data);
-    });
+        assert!(at > 0);
+        each_owner(&data, |source| {
+            let added = source.add(table, NewNode::wire("tr"));
+            let removed = source.remove("/slide[1]/table[1]/tr[1]");
+            if degrees % 360 == 0 {
+                assert!(added.is_ok() && removed.is_ok(), "{degrees}");
+            } else {
+                for err in [added.err().unwrap(), removed.err().unwrap()] {
+                    assert_eq!(err.code(), Code::UnsupportedCapability);
+                }
+                let err = source.add(table, NewNode::wire("col")).err().unwrap();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(source.to_bytes().unwrap(), data);
+            }
+        });
+    }
 }
