@@ -6,6 +6,7 @@
 //! reference run as an inline insertion, so one commit publishes both, as
 //! comments do. Removal strips the note and every run holding its reference.
 
+mod cascade;
 mod format;
 mod guard;
 pub use format::NoteFormat;
@@ -251,16 +252,16 @@ impl Edit<Package> {
         } else {
             text
         };
-        if target.rich {
-            // An equal write on an otherwise non-replaceable note is safe
-            // only after proving the physical note identity.
-            if part_scan::note_matches(&xml[target.note], text)? {
-                return Ok(self);
-            }
+        let equal = !target.other_controls
+            && if target.rich {
+                part_scan::note_matches(&xml[target.note.clone()], text)?
+            } else {
+                target.text == text
+            };
+        if target.rich && !equal {
             return Err(guard::complex());
         }
-        let equal = target.text == text && !target.other_controls;
-        let source = if text.is_empty() {
+        let source = if text.is_empty() && !equal {
             0
         } else {
             self.replacement_source(&target, equal)?

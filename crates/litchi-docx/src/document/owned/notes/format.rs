@@ -1,11 +1,11 @@
 //! Direct note text formatting. Run boundaries, references, paragraph marks,
 //! and all unselected run properties survive a formatting-only change.
 
+use super::cascade::{RunStyles, Selection};
 use super::guard::{Target, complex};
-use super::{Edit, Error, NoteKind, Package, Result, invalid_value, part_scan};
+use super::{Edit, Error, NoteKind, Package, Result, invalid_value};
 use crate::UnderlineStyle;
 use crate::properties::{self, Color, HalfPoints, Run};
-use crate::styles::{Type, catalog::Catalog};
 
 /// Direct formatting to apply to every text run of a single note.
 /// Omitted fields keep each run's existing properties.
@@ -45,10 +45,8 @@ impl NoteFormat {
         Ok(())
     }
 
-    fn apply(&self, run: &mut Run, selection: &Selection, text: &str) {
-        let scripts = selection.cs == Some(true)
-            || selection.rtl == Some(true)
-            || text.chars().any(complex_character);
+    fn apply(&self, run: &mut Run, selection: &Selection, text: &str) -> Result<()> {
+        let scripts = selection.cs || selection.rtl || text.chars().any(complex_character);
         if let Some(bold) = self.bold
             && (run.bold != Some(bold) || scripts)
         {
@@ -84,15 +82,7 @@ impl NoteFormat {
         if let Some(font) = &self.font {
             let slots = run.fonts.get_or_insert_default();
             let latin = slots.ascii.as_ref().or(slots.h_ansi.as_ref());
-            if scripts
-                || latin != Some(font)
-                || (text.chars().any(|c| east_asian_font(c, selection.hint))
-                    && (slots.east_asia.as_ref() != Some(font) || slots.east_asia_theme.is_some()))
-                || (!text.is_ascii() && slots.h_ansi.as_ref() != Some(font))
-                || (text.chars().any(|c| c.is_ascii()) && slots.ascii.as_ref() != Some(font))
-                || slots.ascii_theme.is_some()
-                || slots.h_ansi_theme.is_some()
-            {
+            if latin != Some(font) || !selection.matches_font(text, font)? {
                 slots.ascii = Some(font.clone());
                 slots.h_ansi = Some(font.clone());
                 slots.east_asia = Some(font.clone());
@@ -103,6 +93,7 @@ impl NoteFormat {
                 slots.complex_script_theme = None;
             }
         }
+        Ok(())
     }
 }
 
@@ -125,7 +116,7 @@ impl Edit<Package> {
         if target.rich || target.runs.is_empty() {
             return Err(complex());
         }
-        let styles = RunStyles::new(self.style_catalog()?)?;
+        let styles = RunStyles::load(self, false)?;
         let mut output = Vec::new();
         let mut cursor = 0;
         for run in &target.runs {
@@ -134,14 +125,8 @@ impl Edit<Package> {
             let bindings = run.bindings.as_deref().ok_or_else(complex)?;
             let current = properties::parse_run(bytes, bindings)?;
             let mut changed = current.clone();
-            let mut direct = Selection::default();
-            direct.inherit(&current);
-            let selected = styles.resolve(
-                current.style.as_deref(),
-                run.paragraph_style.as_deref(),
-                direct,
-            )?;
-            format.apply(&mut changed, &selected, text);
+            let selected = styles.for_run(&current, run.paragraph_style.as_deref())?;
+            format.apply(&mut changed, &selected, text)?;
             if let Some(spliced) = properties::splice_run(bytes, &current, &changed, bindings)
                 .map_err(|e| match e {
                     properties::SpliceError::Refused(reason) => Error::Refused {
@@ -165,156 +150,6 @@ impl Edit<Package> {
     }
 }
 
-/// Properties that affect whether ordinary formatting will be visible.
-#[derive(Default)]
-struct Selection {
-    cs: Option<bool>,
-    rtl: Option<bool>,
-    hidden: bool,
-    hint: Option<properties::FontHint>,
-}
-
-impl Selection {
-    fn inherit(&mut self, props: &Run) {
-        self.cs = self.cs.or(props.complex_script);
-        self.rtl = self.rtl.or(props.right_to_left);
-        self.hint = self
-            .hint
-            .or_else(|| props.fonts.as_ref().and_then(|fonts| fonts.hint));
-        // A style-level vanish is a toggle. Do not assume a run is
-        // visible when more than one level can affect the toggle.
-        self.hidden |= props.vanish == Some(true);
-    }
-}
-
-struct RunStyles {
-    catalog: Option<Catalog>,
-    defaults: Selection,
-}
-
-impl RunStyles {
-    fn new(catalog: Option<Catalog>) -> Result<Self> {
-        let mut defaults = Selection::default();
-        if let Some(styles) = &catalog {
-            let tree = part_scan::scan_kept(styles.xml(), 4, |name| name == b"docDefaults")?;
-            if let Some(mark) = tree
-                .child(0, b"docDefaults")
-                .and_then(|at| tree.child(at, b"rPrDefault"))
-                .and_then(|at| tree.child(at, b"rPr"))
-            {
-                let flag = |key: &[u8]| {
-                    tree.child(mark, key)
-                        .and_then(|index| part_scan::on_off(tree.elements[index].attribute(b"val")))
-                };
-                defaults.cs = flag(b"cs");
-                defaults.rtl = flag(b"rtl");
-                defaults.hidden = flag(b"vanish") == Some(true);
-                defaults.hint = tree
-                    .child(mark, b"rFonts")
-                    .and_then(|at| tree.elements[at].attribute(b"hint"))
-                    .and_then(properties::FontHint::from_xml);
-            }
-        }
-        Ok(Self { catalog, defaults })
-    }
-
-    fn resolve(
-        &self,
-        character: Option<&str>,
-        paragraph: Option<&str>,
-        mut selected: Selection,
-    ) -> Result<Selection> {
-        if let Some(catalog) = &self.catalog {
-            for (id, kind) in [(character, Type::Character), (paragraph, Type::Paragraph)] {
-                let mut next = id.and_then(|key| catalog.get(key)).or_else(|| {
-                    catalog
-                        .entries()
-                        .iter()
-                        .find(|entry| entry.is_default() && entry.kind() == Some(kind))
-                });
-                let mut depth = 0;
-                while let Some(entry) = next {
-                    depth += 1;
-                    if depth > 128 {
-                        return Err(complex());
-                    }
-                    let properties = catalog.run_properties(entry)?;
-                    if properties
-                        .invalid_properties()
-                        .any(|k| matches!(k, "cs" | "rtl" | "vanish"))
-                    {
-                        return Err(complex());
-                    }
-                    selected.inherit(&properties);
-                    next = entry.based_on().and_then(|key| catalog.get(key));
-                }
-            }
-        }
-        selected.cs = selected.cs.or(self.defaults.cs);
-        selected.rtl = selected.rtl.or(self.defaults.rtl);
-        selected.hint = selected.hint.or(self.defaults.hint);
-        selected.hidden |= self.defaults.hidden;
-        Ok(selected)
-    }
-}
-
-impl Edit<Package> {
-    /// Choose the earliest visible source. Unstyled insertions inherit the
-    /// first paragraph. Visibility must also account for staged style edits.
-    pub(super) fn replacement_source(&self, target: &Target, equal: bool) -> Result<usize> {
-        let styles = self
-            .related_part(super::super::styles::styles_relationship(self.is_strict()?))?
-            .map(|(name, _)| self.part_payload(&name)?.ok_or_else(complex))
-            .transpose()?;
-        // XML names cannot contain references. The absence of this local
-        // name rules out inherited hiding without indexing the styles part.
-        let catalog = match styles {
-            Some(xml)
-                if std::str::from_utf8(&xml)
-                    .map_err(|_| complex())?
-                    .contains("vanish") =>
-            {
-                Some(Catalog::from_xml(xml)?)
-            },
-            _ => None,
-        };
-        let styles = RunStyles::new(catalog)?;
-        if target.runs.is_empty() {
-            if styles
-                .resolve(None, target.first_style.as_deref(), Selection::default())?
-                .hidden
-            {
-                return Err(complex());
-            }
-            return Ok(0);
-        }
-        for (index, run) in target.runs.iter().enumerate() {
-            let hidden = match run.hidden {
-                Some(hidden) => hidden,
-                None => {
-                    styles
-                        .resolve(
-                            run.character_style.as_deref(),
-                            run.paragraph_style.as_deref(),
-                            Selection::default(),
-                        )?
-                        .hidden
-                },
-            };
-            if equal {
-                // A match with the flattened text cannot prove equality
-                // if any of its characters are invisible.
-                if hidden {
-                    return Err(complex());
-                }
-            } else if !hidden {
-                return Ok(index);
-            }
-        }
-        if equal { Ok(0) } else { Err(complex()) }
-    }
-}
-
 // ECMA-376 §17.3.2.7 and §17.3.2.30 allow cs and rtl to force the
 // complex-script properties for the entire run. Without an override, only
 // text in complex-script ranges needs the extra bold, italic and size slots.
@@ -325,12 +160,97 @@ fn complex_character(c: char) -> bool {
         0x10800..=0x11fff | 0x1e800..=0x1eeff)
 }
 
-// Word's eastAsia font slot also covers ambiguous punctuation when the
-// run requests an East Asian hint ([MS-OI29500] 2.1.88).
-fn east_asian_font(c: char, hint: Option<properties::FontHint>) -> bool {
-    let value = u32::from(c);
-    matches!(value,0x1100..=0x11ff | 0x2f00..=0x9fff | 0xa000..=0xa4cf |
-        0xac00..=0xd7af | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xffef | 0x20000..=0x323af)
-        || (hint == Some(properties::FontHint::EastAsia)
-            && matches!(value,0xa0..=0x04ff | 0x1e00..=0x1eff | 0x2000..=0x27bf | 0x2e80..=0x2eff | 0xe000..=0xf8ff))
+impl Selection {
+    /// Compare only slots used by this run. A script override wins over
+    /// character classification. Keep complex-script counterparts in sync
+    /// for mixed text even when the producer omitted the script flag.
+    fn matches_font(&self, text: &str, font: &str) -> Result<bool> {
+        let slots = &self.fonts;
+        let cs =
+            slots.complex_script.as_deref() == Some(font) && slots.complex_script_theme.is_none();
+        if self.cs || self.rtl {
+            return Ok(cs);
+        }
+        let ascii = slots.ascii.as_deref() == Some(font) && slots.ascii_theme.is_none();
+        let ansi = slots.h_ansi.as_deref() == Some(font) && slots.h_ansi_theme.is_none();
+        let east = slots.east_asia.as_deref() == Some(font) && slots.east_asia_theme.is_none();
+        let times = slots.east_asia.as_deref() == Some("Times New Roman")
+            && slots.east_asia_theme.is_none()
+            && ascii
+            && ansi;
+        for c in text.chars() {
+            if !cs && complex_character(c) {
+                return Ok(false);
+            }
+            if times || (ascii && ansi && east) {
+                continue;
+            }
+            let matches = match u32::from(c) {
+                0..=0x7f | 0x590..=0x7bf | 0xfb1d..=0xfdff | 0xfe70..=0xfefe => ascii,
+                _ if east == ansi => ansi,
+                value if self.east_asian_font(value)? => east,
+                _ => ansi,
+            };
+            if !matches {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    // [MS-OI29500] 2.1.88. Word classifies UTF-16 surrogate pairs in
+    // the East Asian slot. Unlisted ranges use the high ANSI slot.
+    fn east_asian_font(&self, value: u32) -> Result<bool> {
+        if matches!(value,0x1100..=0x11ff | 0x2f00..=0x2fdf | 0x2ff0..=0x319f |
+            0x3200..=0x4dbf | 0x4e00..=0x9faf | 0xa000..=0xa4cf | 0xac00..=0xd7af |
+            0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xffef | 0x10000..)
+        {
+            return Ok(true);
+        }
+        if self.fonts.hint != Some(properties::FontHint::EastAsia) {
+            return Ok(false);
+        }
+        match value {
+            0xa1
+            | 0xa4
+            | 0xa7..=0xa8
+            | 0xaa
+            | 0xad
+            | 0xaf..=0xb4
+            | 0xb6..=0xba
+            | 0xbc..=0xbf
+            | 0xd7
+            | 0xf7
+            | 0x2b0..=0x3cf
+            | 0x400..=0x4ff
+            | 0x2000..=0x27bf
+            | 0x2e80..=0x2eff
+            | 0xe000..=0xf8ff
+            | 0xfb00..=0xfb1c => Ok(true),
+            0xe0..=0xe1
+            | 0xe8..=0xea
+            | 0xec..=0xed
+            | 0xf2..=0xf3
+            | 0xf9..=0xfa
+            | 0xfc
+            | 0x100..=0x2af
+            | 0x1e00..=0x1eff => {
+                let language = self.east_language.as_deref().ok_or_else(complex)?;
+                if language
+                    .split('-')
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("zh"))
+                {
+                    Ok(true)
+                } else if (0x100..=0x2af).contains(&value) {
+                    // The installed font's Chinese5 or GB2312 charset can
+                    // override the language. Neither slot is safe to assume.
+                    Err(complex())
+                } else {
+                    Ok(false)
+                }
+            },
+            _ => Ok(false),
+        }
+    }
 }

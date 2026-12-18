@@ -614,8 +614,10 @@ impl RunText {
                 self.run.push('\t');
             } else if let Some(character) = crate::paragraph::word_control_character(local.as_ref())
             {
-                self.other_controls |= !matches!(local.as_ref(), b"tab" | b"br")
-                    || !element.attributes_raw().trim_ascii().is_empty();
+                // The physical note index checks break attributes with its
+                // live namespace resolver. A carriage return is a distinct
+                // control even when it projects to the same line feed.
+                self.other_controls |= local.as_ref() == b"cr";
                 self.run.push(character);
             }
         }

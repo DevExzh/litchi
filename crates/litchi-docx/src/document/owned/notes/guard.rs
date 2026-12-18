@@ -98,7 +98,8 @@ pub(super) struct TextRun {
     pub characters: Range<usize>,
     pub paragraph_style: Option<Arc<str>>,
     pub character_style: Option<Arc<str>>,
-    pub hidden: Option<bool>,
+    pub vanish: Option<bool>,
+    pub web_hidden: Option<bool>,
 }
 
 #[derive(Default)]
@@ -109,6 +110,7 @@ pub(super) struct Target {
     pub paragraph: Option<Range<usize>>,
     pub close: Option<usize>,
     pub rich: bool,
+    pub visibility: bool,
     pub other_controls: bool,
     pub first_style: Option<Arc<str>>,
 }
@@ -128,6 +130,9 @@ fn property_bit(name: &[u8]) -> u16 {
         b"cs" => 1024,
         b"vanish" => 2048,
         b"rStyle" => 4096,
+        b"webHidden" => 8192,
+        b"specVanish" => 16384,
+        b"lang" => 32768,
         _ => 0,
     }
 }
@@ -230,18 +235,22 @@ impl Scan {
                     return Err(complex());
                 }
                 self.seen |= bit;
-                if name == b"vanish" || name == b"rStyle" {
+                if matches!(name, b"vanish" | b"webHidden" | b"rStyle") {
                     let value = crate::namespace::word_attribute_value(
                         tag,
                         b"val",
                         tag.decoder(),
                         resolver,
                     )?;
-                    if name == b"vanish" {
-                        self.run.hidden =
-                            Some(part_scan::on_off(value.as_deref()).ok_or_else(complex)?);
-                    } else {
+                    if name == b"rStyle" {
                         self.run.character_style = Some(Arc::from(value.ok_or_else(complex)?));
+                    } else {
+                        let on = Some(part_scan::on_off(value.as_deref()).ok_or_else(complex)?);
+                        if name == b"vanish" {
+                            self.run.vanish = on;
+                        } else {
+                            self.run.web_hidden = on;
+                        }
                     }
                 }
             },
@@ -258,7 +267,7 @@ impl Scan {
             return Ok(());
         };
         if self.marker {
-            if !text.chars().all(|ch| matches!(ch, ' ' | '\t')) {
+            if !text.chars().all(|ch| matches!(ch, ' ' | '\t' | '\u{a0}')) {
                 return Err(complex());
             }
         } else if !text.is_empty() {
@@ -273,6 +282,58 @@ impl Scan {
     }
 }
 
+/// A line feed denotes an ordinary text-wrapping break, with no clearing.
+/// Declarations affect name resolution but are never control properties.
+fn plain_control(
+    tag: &BytesStart<'_>,
+    resolver: &quick_xml::name::NamespaceResolver,
+) -> Result<bool> {
+    let mut seen = 0u8;
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| complex())?;
+        if attr.key.as_ref() == b"xmlns" || attr.key.as_ref().starts_with(b"xmlns:") {
+            continue;
+        }
+        let (namespace, key) = resolver.resolve_attribute(attr.key);
+        if !crate::namespace::is_wordprocessing_namespace(&namespace) {
+            continue;
+        }
+        let (bit, default) = match (tag.local_name().as_ref(), key.as_ref()) {
+            (b"br", b"type") => (1, "textWrapping"),
+            (b"br", b"clear") => (2, "none"),
+            _ => return Ok(false),
+        };
+        if seen & bit != 0 {
+            return Err(complex());
+        }
+        seen |= bit;
+        let value = attr
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+            .map_err(|_| complex())?;
+        if value != default {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl Scan {
+    // Preserve property extensions as a unit. Never interpret a foreign
+    // descendant as a Word property or allow it to supply run content.
+    fn metadata(&self, depth: usize, uri: &[u8], name: &[u8], formatting: bool) -> bool {
+        const W14: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordml";
+        const W15: &[u8] = b"http://schemas.microsoft.com/office/word/2012/wordml";
+        if self.paragraph_properties && depth == 4 {
+            return name == b"extLst" || (uri == W15 && name == b"collapsed");
+        }
+        self.in_properties
+            && depth == 5
+            && uri == W14
+            && (matches!(name, b"ligatures" | b"glow" | b"shadow")
+                || (!formatting && name == b"textFill"))
+    }
+}
+
 impl Target {
     /// Resolve and index only the selected direct note. Walk the rest of
     /// the part for duplicate identities (including hidden branches) and
@@ -282,6 +343,7 @@ impl Target {
         let mut reader = NsReader::from_reader(xml);
         let mut scan = Scan::default();
         let mut selected = false;
+        let mut opaque = None;
         let mut depth = 0usize;
         let mut nodes = 0usize;
         let mut namespace = None;
@@ -290,7 +352,7 @@ impl Target {
             let start = offset(reader.buffer_position())?;
             let event = reader.read_event().map_err(|_| complex())?;
             let end = offset(reader.buffer_position())?;
-            if selected && !scan.target.rich && depth >= 3 {
+            if selected && !scan.target.rich && depth >= 3 && opaque.is_none() {
                 scan.content(&event, end)?;
             }
             let empty = matches!(event, Event::Empty(_));
@@ -319,7 +381,8 @@ impl Target {
                         );
                     }
                     let same = |binding: ResolveResult<'_>| matches!(binding,ResolveResult::Bound(Namespace(uri)) if Some(uri)==namespace);
-                    if tag.attributes_raw().contains(&b'&') || (selected && property_bit(name) != 0)
+                    if tag.attributes_raw().contains(&b'&')
+                        || (selected && word && property_bit(name) != 0)
                     {
                         for attr in tag.checked_attributes() {
                             let attr = attr.map_err(|_| complex())?;
@@ -329,6 +392,7 @@ impl Target {
                                     return Err(complex());
                                 }
                             } else if selected
+                                && word
                                 && property_bit(name) != 0
                                 && !same(resolver.resolve_attribute(attr.key).0)
                             {
@@ -336,7 +400,25 @@ impl Target {
                             }
                         }
                     }
-                    if name == kind.local_name().as_bytes() && word {
+                    if opaque.is_some() {
+                        if word
+                            || !matches!(resolved, ResolveResult::Bound(_))
+                            || matches!(
+                                name,
+                                b"AlternateContent"
+                                    | b"r"
+                                    | b"t"
+                                    | b"tab"
+                                    | b"br"
+                                    | b"cr"
+                                    | b"ptab"
+                                    | b"noBreakHyphen"
+                                    | b"softHyphen"
+                            )
+                        {
+                            return Err(complex());
+                        }
+                    } else if name == kind.local_name().as_bytes() && word {
                         let (identity, ty) = crate::footnote::note_metadata(&tag, |key| {
                             crate::namespace::is_wordprocessing_namespace(
                                 &resolver.resolve_attribute(key).0,
@@ -354,14 +436,24 @@ impl Target {
                             selected = !empty;
                         }
                     } else if selected {
-                        // These property extensions are metadata. Keep their
-                        // original bytes inside the paragraph or retained run.
-                        let extension = matches!(resolved,ResolveResult::Bound(Namespace(uri))
-                            if !word && ((scan.paragraph_properties && name==b"extLst" && empty)
-                                || (scan.in_properties && uri==b"http://schemas.microsoft.com/office/word/2010/wordml"
-                                    && matches!(name,b"glow"|b"srgbClr"|b"schemeClr"|b"alpha"))));
-                        if !extension && !same(resolved) {
-                            return Err(complex());
+                        if !same(resolved.clone()) {
+                            let ResolveResult::Bound(Namespace(uri)) = resolved else {
+                                return Err(complex());
+                            };
+                            if word || !scan.metadata(depth, uri, name, details) {
+                                return Err(complex());
+                            }
+                            if !empty {
+                                opaque = Some(depth);
+                                depth += 1;
+                            }
+                            continue;
+                        }
+                        if matches!(name, b"vanish" | b"webHidden" | b"specVanish") {
+                            scan.target.visibility = true;
+                        }
+                        if matches!(name, b"br" | b"tab") && !tag.attributes_raw().is_empty() {
+                            scan.target.other_controls |= !plain_control(&tag, resolver)?;
                         }
                         // Once an unsupported wrapper is seen, its nested
                         // content cannot contribute direct replacement spans.
@@ -386,6 +478,12 @@ impl Target {
                 Event::End(tag) => {
                     depth = depth.checked_sub(1).ok_or_else(complex)?;
                     if !selected {
+                        continue;
+                    }
+                    if let Some(root) = opaque {
+                        if root == depth {
+                            opaque = None;
+                        }
                         continue;
                     }
                     match (depth, tag.local_name().as_ref()) {
