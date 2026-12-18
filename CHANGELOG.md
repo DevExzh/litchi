@@ -696,7 +696,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
 - iWork line endpoints respect the saved path scale and rotation. Pages and Keynote keep paragraph breaks and literal cell punctuation during text extraction.
 - Numbers preserves existing formula errors during unrelated edits, resolves sparse cells and controls by their row within a tile and keeps embedded line breaks in CSV output.
-- Numbers opens tables with rejected formulas stored in separate text objects and keeps the rejected input as error text.
+- Numbers opens tables with rejected formulas stored in separate text objects. Cell queries return the rejected input as error text and preserve valid cross-table formulas.
 - Numbers can edit tables whose metadata locators share a prefix with another archive member.
 - iWork table merges use the native range encoding for single rows and columns. Removing the final merge preserves the owner identity and next formula index.
 - Replacing plain text with a number in Numbers now selects the numeric format and keeps an explicit Text setting for later use. Cell comments work beyond the last stored column of a wide row.
