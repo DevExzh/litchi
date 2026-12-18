@@ -63,8 +63,7 @@ pub(super) enum Value {
     Body(OnceLock<Blocks>),
     /// A paragraph and the container entry it was read from.
     Paragraph { block: Block, paragraph: Paragraph },
-    /// A table, as a container entry; its `litchi_docx::Table` is built on
-    /// use, because the leaf value carries an inline cache of 17 KiB.
+    /// A table as a container entry. Its leaf view is built on use.
     Table(Block),
     /// A block content control, as a container entry.
     Sdt(Block),
@@ -77,7 +76,7 @@ pub(super) enum Value {
     Object(Arc<super::equation::ObjectMath>),
     /// A body-level section break, as a container entry.
     Section(Block),
-    /// A table row, shared: the leaf value carries an inline cell cache.
+    /// A table row and its shared cell cache.
     Row(Arc<Row>),
     /// A table cell.
     Cell(Cell),
