@@ -1665,7 +1665,7 @@ mod tests {
             let xml = format!(
                 r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
             ).into_bytes();
-            let expected = crate::Error::from(scan(&xml).unwrap_err());
+            let expected = scan(&xml).unwrap_err();
             let actual = document_blocks(Arc::new(xml), RawPositions::Preserved).unwrap_err();
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
