@@ -13,8 +13,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 #[cfg(any(feature = "doc", feature = "docx"))]
 use litchi_markdown::escape;
 #[cfg(any(feature = "doc", feature = "docx"))]
+use std::cell::Cell;
+#[cfg(any(feature = "doc", all(test, feature = "docx")))]
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     hash::{BuildHasher as _, RandomState},
     rc::Rc,
@@ -23,17 +25,17 @@ use std::{
 /// An image of a paragraph or table cell.
 #[cfg(any(feature = "doc", feature = "docx"))]
 #[derive(Clone, Debug)]
-pub(super) struct EmbeddedImage {
+pub(super) struct EmbeddedImage<T = std::rc::Rc<String>> {
     /// The alternative text.
     pub(super) alt: String,
     /// The title, when the source names the image.
     pub(super) title: Option<String>,
     /// The `data:` URI, or `None` for the alternative-text placeholder.
-    data_uri: Option<Rc<String>>,
+    data_uri: Option<T>,
 }
 
 #[cfg(any(feature = "doc", feature = "docx"))]
-impl EmbeddedImage {
+impl<T> EmbeddedImage<T> {
     /// The alternative-text placeholder of an image whose bytes are not
     /// available.
     pub(super) fn placeholder(alt: String) -> Self {
@@ -43,7 +45,10 @@ impl EmbeddedImage {
             data_uri: None,
         }
     }
+}
 
+#[cfg(any(feature = "doc", all(test, feature = "docx")))]
+impl EmbeddedImage {
     /// Whether the image is its alternative-text placeholder.
     #[cfg(test)]
     pub(super) fn is_placeholder(&self) -> bool {
@@ -52,6 +57,13 @@ impl EmbeddedImage {
 
     /// Append the image's Markdown to `output`.
     pub(super) fn write(&self, output: &mut String) {
+        self.write_to(output, |output, uri| output.push_str(uri));
+    }
+}
+
+#[cfg(any(feature = "doc", feature = "docx"))]
+impl<T> EmbeddedImage<T> {
+    fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
         output.push_str("![");
         output.push_str(&escape::text(&self.alt));
         output.push(']');
@@ -59,7 +71,7 @@ impl EmbeddedImage {
             return;
         };
         output.push_str("(<");
-        output.push_str(data_uri);
+        write(output, data_uri);
         output.push('>');
         if let Some(title) = &self.title {
             output.push_str(" \"");
@@ -68,10 +80,12 @@ impl EmbeddedImage {
         }
         output.push(')');
     }
+}
 
+#[cfg(feature = "doc")]
+impl EmbeddedImage {
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
-    #[cfg(feature = "doc")]
     pub(super) fn write_html(&self, output: &mut String) {
         let Some(data_uri) = &self.data_uri else {
             output.push_str("![");
@@ -103,7 +117,9 @@ pub(super) struct ImageBudget {
     remaining: Cell<u64>,
     /// The `data:` URIs already encoded, by the length and two keyed
     /// hashes of their source bytes.
+    #[cfg(any(test, feature = "doc"))]
     uris: RefCell<HashMap<(usize, u64, u64), Rc<String>>>,
+    #[cfg(any(test, feature = "doc"))]
     hashers: (RandomState, RandomState),
 }
 
@@ -119,7 +135,9 @@ impl ImageBudget {
     pub(super) fn with_limit(limit: u64) -> Self {
         Self {
             remaining: Cell::new(limit),
+            #[cfg(any(test, feature = "doc"))]
             uris: RefCell::new(HashMap::new()),
+            #[cfg(any(test, feature = "doc"))]
             hashers: (RandomState::new(), RandomState::new()),
         }
     }
@@ -141,6 +159,7 @@ impl ImageBudget {
     /// adding a file header; it spends what it inflates). Bytes stored once
     /// and referenced again are loaded and encoded once. The image is its
     /// placeholder when `load` gives nothing or the budget is spent.
+    #[cfg(any(test, feature = "doc"))]
     pub(super) fn image<'s>(
         &self,
         alt: String,
@@ -196,18 +215,55 @@ fn data_uri_len(mime: &str, len: usize) -> u64 {
 }
 
 /// A base64 `data:` URI of `bytes`, of MIME type `mime`.
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", all(test, feature = "docx")))]
 fn data_uri(mime: &str, bytes: &[u8]) -> String {
     let mut uri = String::with_capacity(
         mime.len()
             .saturating_add(13)
             .saturating_add(bytes.len().div_ceil(3).saturating_mul(4)),
     );
+    write_data_uri(&mut uri, mime, bytes);
+    uri
+}
+
+#[cfg(any(feature = "doc", feature = "docx"))]
+fn write_data_uri(uri: &mut String, mime: &str, bytes: &[u8]) {
     uri.push_str("data:");
     uri.push_str(mime);
     uri.push_str(";base64,");
-    BASE64.encode_string(bytes, &mut uri);
-    uri
+    BASE64.encode_string(bytes, uri);
+}
+
+/// A DOCX image already lives in the package. Charge its complete URI
+/// during projection and encode directly into the final output on demand.
+#[cfg(feature = "docx")]
+pub(super) type PackageImage<'p> = EmbeddedImage<(&'static str, std::borrow::Cow<'p, [u8]>)>;
+
+#[cfg(feature = "docx")]
+impl<'p> PackageImage<'p> {
+    pub(super) fn new(
+        budget: &ImageBudget,
+        alt: String,
+        title: Option<String>,
+        mime: &'static str,
+        bytes: std::borrow::Cow<'p, [u8]>,
+    ) -> Self {
+        let len = data_uri_len(mime, bytes.len());
+        if !usize::try_from(len).is_ok_and(|size| budget.spend(size)) {
+            return Self::placeholder(alt);
+        }
+        Self {
+            alt,
+            title,
+            data_uri: Some((mime, bytes)),
+        }
+    }
+
+    pub(super) fn write(&self, output: &mut String) {
+        self.write_to(output, |output, (mime, bytes)| {
+            write_data_uri(output, mime, bytes)
+        });
+    }
 }
 
 /// Escape `text` for a double-quoted HTML attribute value.
@@ -429,6 +485,30 @@ mod tests {
         assert_eq!(symbol("SYMBOL 130 \\j"), None);
         assert_eq!(symbol("SYMBOL"), None);
         assert_eq!(symbol("PAGE"), None);
+    }
+
+    #[cfg(feature = "docx")]
+    #[test]
+    fn package_images_charge_each_occurrence_before_rendering() {
+        let budget = ImageBudget::with_limit(26);
+        let image = || {
+            super::PackageImage::new(
+                &budget,
+                "alt".to_owned(),
+                Some("title".to_owned()),
+                "image/png",
+                Cow::Borrowed(b"abc"),
+            )
+        };
+        let first = image();
+        let second = image();
+        let mut output = String::from("prefix ");
+        second.write(&mut output);
+        first.write(&mut output);
+        assert_eq!(
+            output,
+            r#"prefix ![alt]![alt](<data:image/png;base64,YWJj> "title")"#
+        );
     }
 
     #[test]

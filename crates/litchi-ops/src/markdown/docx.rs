@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use litchi_markdown::{MarkdownOptions, escape};
 
-use super::inline::{EmbeddedImage, ImageBudget, NoteKey};
+use super::inline::{ImageBudget, NoteKey, PackageImage};
 use super::writer::MarkdownWriter;
 use super::{allocation, invariant, unrepresentable};
 use crate::view::document::{DocumentElement, Paragraph};
@@ -22,9 +22,9 @@ pub(super) struct Link {
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum RunProjection {
+pub(super) enum RunProjection<'p> {
     Ordinary,
-    Images(Vec<EmbeddedImage>),
+    Images(Vec<PackageImage<'p>>),
     Note(NoteKey),
     /// A run whose text the writer builds piece by piece: it holds a page
     /// or column break, a symbol or a positional tab.
@@ -47,8 +47,8 @@ pub(super) enum RunPiece {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ParagraphProjection {
-    pub(super) runs: Vec<RunProjection>,
+pub(super) struct ParagraphProjection<'p> {
+    pub(super) runs: Vec<RunProjection<'p>>,
     pub(super) links: Vec<Link>,
     /// The paragraph's inline equations (`m:oMath` children beside its
     /// runs or inside a hyperlink).
@@ -65,7 +65,7 @@ pub(super) struct Equation {
     pub(super) omml: String,
 }
 
-impl ParagraphProjection {
+impl ParagraphProjection<'_> {
     pub(super) fn has_non_text_content(&self) -> bool {
         !self.links.is_empty()
             || !self.equations.is_empty()
@@ -76,29 +76,32 @@ impl ParagraphProjection {
     }
 }
 
-pub(super) struct Bundle {
-    pub(super) paragraphs: Vec<Option<ParagraphProjection>>,
+pub(super) struct Bundle<'p> {
+    pub(super) paragraphs: Vec<Option<ParagraphProjection<'p>>>,
     /// The paragraphs of each referenced note, in reference order, with
     /// their projections.
-    notes: Vec<(NoteKey, Vec<(litchi_docx::Paragraph, ParagraphProjection)>)>,
+    notes: Vec<(
+        NoteKey,
+        Vec<(litchi_docx::Paragraph, ParagraphProjection<'p>)>,
+    )>,
 }
 
 /// The package a paragraph's runs resolve their images and links in.
 #[derive(Clone, Copy)]
-struct PackageContext<'p> {
+struct PackageContext<'p, 'b> {
     relationships: &'p litchi_opc::rel::Relationships,
     opc: &'p litchi_opc::OpcPackage,
-    images: &'p ImageBudget,
+    images: &'b ImageBudget,
 }
 
-impl Bundle {
+impl<'p> Bundle<'p> {
     #[allow(
         unreachable_patterns,
         reason = "DOCX is the only paragraph variant in a docx-only feature build"
     )]
     pub(super) fn build(
         elements: &[DocumentElement],
-        document: &litchi_docx::Document,
+        document: &'p litchi_docx::Document,
     ) -> Result<Self> {
         let opc = document.opc_package();
         let main_part = opc.main_document_part()?;
@@ -241,10 +244,10 @@ fn missing_note(key: NoteKey) -> Error {
     )
 }
 
-fn project_paragraph(
+fn project_paragraph<'p>(
     paragraph: &litchi_docx::Paragraph,
-    package: &PackageContext<'_>,
-) -> Result<ParagraphProjection> {
+    package: &PackageContext<'p, '_>,
+) -> Result<ParagraphProjection<'p>> {
     let inlines = paragraph.inlines_with_relationships(package.relationships)?;
     let mut projection = ParagraphProjection {
         runs: Vec::new(),
@@ -267,12 +270,12 @@ fn project_paragraph(
 /// Project paragraph children in order, the children of wrappers among
 /// them. Inside a tracked deletion (`deleted`), runs are projected as
 /// deleted.
-fn project_inlines(
+fn project_inlines<'p>(
     inlines: Vec<litchi_docx::Inline>,
     deleted: bool,
-    package: &PackageContext<'_>,
+    package: &PackageContext<'p, '_>,
     fields: &mut FieldScan,
-    projection: &mut ParagraphProjection,
+    projection: &mut ParagraphProjection<'p>,
 ) -> Result<()> {
     use litchi_docx::InlineKind;
 
@@ -409,7 +412,7 @@ fn project_inlines(
 
 /// Refuse a link around a note reference or a page or column break, which
 /// Markdown cannot place inside link text.
-fn check_link_runs(runs: &[RunProjection]) -> Result<()> {
+fn check_link_runs(runs: &[RunProjection<'_>]) -> Result<()> {
     for run in runs {
         match run {
             RunProjection::Note(_) => {
@@ -471,7 +474,7 @@ impl FieldScan {
     /// result shows as the runs that hold it. A field that begins in another paragraph is
     /// read no further than its result: a `HYPERLINK` field crossing a
     /// paragraph mark is refused.
-    fn apply(self, projection: &mut ParagraphProjection) -> Result<()> {
+    fn apply(self, projection: &mut ParagraphProjection<'_>) -> Result<()> {
         let Self {
             marks,
             shown,
@@ -640,7 +643,7 @@ impl FieldScan {
 
 /// Put `text` where the `ordinal`-th end mark of run `run` stands.
 fn place_field_text(
-    projection: &mut ParagraphProjection,
+    projection: &mut ParagraphProjection<'_>,
     ends: &mut HashMap<usize, Vec<RunPiece>>,
     run: usize,
     ordinal: usize,
@@ -800,12 +803,12 @@ fn refused_child(kind: litchi_docx::InlineKind) -> Error {
     })
 }
 
-fn project_run(
+fn project_run<'p>(
     run: &litchi_docx::Run,
-    package: &PackageContext<'_>,
+    package: &PackageContext<'p, '_>,
     fields: &mut FieldScan,
     run_index: usize,
-) -> Result<RunProjection> {
+) -> Result<RunProjection<'p>> {
     let PackageContext {
         relationships,
         opc,
@@ -884,12 +887,12 @@ fn project_run(
             litchi_docx::RunContent::Image(image) => {
                 let bytes = image.data(opc, relationships)?;
                 let format = image.format(opc, relationships)?;
-                images.push(budget.image(
+                images.push(PackageImage::new(
+                    budget,
                     image.description().to_owned(),
                     (!image.name().is_empty()).then(|| image.name().to_owned()),
                     format.mime_type(),
-                    &bytes,
-                    |_, bytes| Some(Cow::Borrowed(bytes)),
+                    bytes,
                 ));
             },
             litchi_docx::RunContent::EmbeddedObject(object) => {
@@ -904,19 +907,19 @@ fn project_run(
                         })
                         .ok()
                         .map(|(bytes, format)| {
-                            budget.image(
+                            PackageImage::new(
+                                budget,
                                 preview.description().to_owned(),
                                 (!preview.name().is_empty()).then(|| preview.name().to_owned()),
                                 format.mime_type(),
-                                &bytes,
-                                |_, bytes| Some(Cow::Borrowed(bytes)),
+                                bytes,
                             )
                         })
                 });
                 // An object whose preview cannot be resolved degrades to an
                 // alt-text placeholder rather than failing the export.
                 images.push(resolved.unwrap_or_else(|| {
-                    EmbeddedImage::placeholder(
+                    PackageImage::placeholder(
                         preview
                             .map(|preview| preview.description().to_owned())
                             .filter(|alt| !alt.is_empty())
@@ -1026,10 +1029,10 @@ fn project_run(
 /// The image `image` shows, or its alternative-text placeholder when its
 /// bytes cannot be read (a linked or missing part) or the export's image
 /// budget is spent.
-fn resolved_image(
+fn resolved_image<'p>(
     image: &litchi_docx::image::InlineImage,
-    package: &PackageContext<'_>,
-) -> EmbeddedImage {
+    package: &PackageContext<'p, '_>,
+) -> PackageImage<'p> {
     let alt = image.description().to_owned();
     let read = image
         .data(package.opc, package.relationships)
@@ -1039,14 +1042,14 @@ fn resolved_image(
                 .map(|format| (bytes, format))
         });
     match read {
-        Ok((bytes, format)) => package.images.image(
+        Ok((bytes, format)) => PackageImage::new(
+            package.images,
             alt,
             (!image.name().is_empty()).then(|| image.name().to_owned()),
             format.mime_type(),
-            &bytes,
-            |_, bytes| Some(Cow::Borrowed(bytes)),
+            bytes,
         ),
-        Err(_) => EmbeddedImage::placeholder(alt),
+        Err(_) => PackageImage::placeholder(alt),
     }
 }
 

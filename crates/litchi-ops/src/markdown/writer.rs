@@ -1073,7 +1073,7 @@ impl MarkdownWriter {
         para: &Paragraph,
         resolved_list: Option<&ListItemInfo>,
         explicit_heading_level: Option<u8>,
-        #[cfg(feature = "docx")] projection: Option<&ParagraphProjection>,
+        #[cfg(feature = "docx")] projection: Option<&ParagraphProjection<'_>>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<(&RtfContext, usize)>,
     ) -> Result<()> {
@@ -1414,7 +1414,7 @@ impl MarkdownWriter {
     fn write_docx_projected_runs(
         &mut self,
         runs: &[Run],
-        projection: &ParagraphProjection,
+        projection: &ParagraphProjection<'_>,
     ) -> Result<()> {
         if runs.len() != projection.runs.len() {
             return Err(invariant(
