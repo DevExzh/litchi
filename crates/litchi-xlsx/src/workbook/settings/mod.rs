@@ -16,8 +16,8 @@ use crate::{DateSystem, EditOptions, Package, Result};
 mod calculation;
 mod guard;
 mod layout;
-pub(crate) use layout::check_title_rename;
 pub use layout::{LayoutIndex, LayoutReplay, SheetLayout};
+pub(crate) use layout::{check_title_rename, is_print_title};
 pub mod theme;
 pub use calculation::Calculation;
 

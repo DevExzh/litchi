@@ -272,6 +272,26 @@ pub fn rewrite<F>(
 where
     F: Fn(&str, &str) -> bool,
 {
+    rewrite_with_qualifiers(content, renames, sheet_titles, false, equivalent)
+}
+
+/// Rewrite worksheet dependencies as in [`rewrite`], optionally recognizing
+/// non-ASCII letters in unquoted formula qualifiers. When enabled, the
+/// entire UTF-8 token is passed to the owning format's identity check.
+///
+/// # Errors
+///
+/// Returns the same XML, resource and unsupported-carrier errors as [`rewrite`].
+pub fn rewrite_with_qualifiers<F>(
+    content: &[u8],
+    renames: &[Rename<'_>],
+    sheet_titles: &[&str],
+    unicode: bool,
+    equivalent: F,
+) -> Result<Option<Vec<u8>>>
+where
+    F: Fn(&str, &str) -> bool,
+{
     if renames.is_empty() {
         return Ok(None);
     }
@@ -351,6 +371,7 @@ where
                         end: event_end,
                     },
                     renames,
+                    unicode,
                     &equivalent,
                     &mut replacements,
                 )?;
@@ -407,6 +428,7 @@ where
                         end: event_end,
                     },
                     renames,
+                    unicode,
                     &equivalent,
                     &mut replacements,
                 )?;
@@ -423,6 +445,7 @@ where
                         event_end,
                         renames,
                         sheet_titles,
+                        unicode,
                         &equivalent,
                         &mut replacements,
                     )?;
@@ -471,6 +494,7 @@ where
                     event_start,
                     renames,
                     sheet_titles,
+                    unicode,
                     &equivalent,
                     &mut replacements,
                 )?;
@@ -2540,6 +2564,7 @@ fn attribute_replacement(
     alternate: bool,
     span: Span,
     renames: &[Rename<'_>],
+    unicode: bool,
     equivalent: &impl Fn(&str, &str) -> bool,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
@@ -2584,7 +2609,7 @@ fn attribute_replacement(
         }
         let suspicious_formula = formula_like(element_local) || formula_like(local);
         if known_formula || suspicious_formula {
-            let result = rename_formula_sheets(&value, renames, equivalent);
+            let result = rename_formula_sheets(&value, renames, unicode, equivalent);
             if known_formula {
                 if let Some(text) = result.text {
                     ensure_direct(alternate)?;
@@ -2619,6 +2644,7 @@ fn finish_frame(
     inner_end: usize,
     renames: &[Rename<'_>],
     sheet_titles: &[&str],
+    unicode: bool,
     equivalent: &impl Fn(&str, &str) -> bool,
     replacements: &mut Vec<Replacement>,
 ) -> Result<()> {
@@ -2627,11 +2653,11 @@ fn finish_frame(
     }
     let (text, matched) = match frame.mode {
         Mode::Formula => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, renames, unicode, equivalent);
             (result.text, result.matched)
         },
         Mode::Suspicious => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, renames, unicode, equivalent);
             if result.matched {
                 return Err(unsupported(frame.alternate));
             }
@@ -2649,7 +2675,7 @@ fn finish_frame(
             (direct, matched)
         },
         Mode::NamedRangeTitle => {
-            let result = rename_formula_sheets(&frame.text, renames, equivalent);
+            let result = rename_formula_sheets(&frame.text, renames, unicode, equivalent);
             (result.text, result.matched)
         },
         Mode::Other => (None, false),
@@ -2703,6 +2729,7 @@ struct FormulaRenameResult {
 fn rename_formula_sheets(
     formula: &str,
     renames: &[Rename<'_>],
+    unicode: bool,
     equivalent: &impl Fn(&str, &str) -> bool,
 ) -> FormulaRenameResult {
     if formula.is_empty() || renames.is_empty() {
@@ -2725,8 +2752,8 @@ fn rename_formula_sheets(
 
         let candidate = if bytes[index] == b'\'' {
             quoted_sheet_prefix_end(bytes, index).map(|end| (end, true))
-        } else if is_prefix_start(bytes, index) {
-            unquoted_sheet_prefix_end(bytes, index).map(|end| (end, false))
+        } else if is_prefix_start(bytes, index, unicode) {
+            unquoted_sheet_prefix_end(bytes, index, unicode).map(|end| (end, false))
         } else {
             None
         };
@@ -2783,22 +2810,26 @@ fn quoted_sheet_prefix_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-fn unquoted_sheet_prefix_end(bytes: &[u8], start: usize) -> Option<usize> {
+fn unquoted_sheet_prefix_end(bytes: &[u8], start: usize, unicode: bool) -> Option<usize> {
     let mut index = start;
-    while bytes.get(index).is_some_and(|byte| is_prefix_byte(*byte)) {
+    while bytes
+        .get(index)
+        .is_some_and(|byte| is_prefix_byte(*byte, unicode))
+    {
         index += 1;
     }
     (index != start && bytes.get(index) == Some(&b'!')).then_some(index + 1)
 }
 
-fn is_prefix_start(bytes: &[u8], start: usize) -> bool {
-    is_prefix_byte(bytes[start]) && (start == 0 || !is_prefix_byte(bytes[start - 1]))
+fn is_prefix_start(bytes: &[u8], start: usize, unicode: bool) -> bool {
+    is_prefix_byte(bytes[start], unicode)
+        && (start == 0 || !is_prefix_byte(bytes[start - 1], unicode))
 }
 
-fn is_prefix_byte(byte: u8) -> bool {
+fn is_prefix_byte(byte: u8, unicode: bool) -> bool {
     // Keep UTF-8 qualifiers intact. Matching just the ASCII suffix could
     // redirect a reference to a different worksheet.
-    !byte.is_ascii()
+    (unicode && !byte.is_ascii())
         || byte.is_ascii_alphanumeric()
         || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
 }

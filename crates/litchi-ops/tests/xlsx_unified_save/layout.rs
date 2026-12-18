@@ -814,3 +814,25 @@ fn dump_warns_about_alternate_views_and_sheet_sorting() {
     let saved = replay(&file, &["sorting"]);
     assert!(text(&saved, GRID).contains("autoFilter"));
 }
+
+#[test]
+fn unquoted_unicode_dependencies_are_checked_before_rename() {
+    let cell = "<sheetData><row r='1'><c r='A1'><f>δ!B1</f></c></row></sheetData>";
+    for names in [
+        "",
+        "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>δ!$1:$2</definedName></definedNames>",
+    ] {
+        let bytes = modify(&blank_with(cell, names), |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book.replace("Sheet1", "Δ");
+        });
+        let file = open_bytes_owner(bytes, false);
+        let rename = |name: &'static str| file.set(TAB, Props::new().with(Key::wire("name"), name));
+        assert!(rename("A\rB").is_err());
+        if !names.is_empty() {
+            let renamed = rename("Other").unwrap().to_bytes().unwrap();
+            assert!(text(&renamed, BOOK).contains("Other!$1:$2"));
+            assert!(text(&renamed, GRID).contains("Other!B1"));
+        }
+    }
+}

@@ -5155,6 +5155,16 @@ impl Edit {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        // Print-title formulas accept bare Unicode identifiers. Use the
+        // same grammar for their dependencies and for safety preflight,
+        // without expanding the rewrite scope of unrelated catalog edits.
+        let unicode_qualifiers = !reference_renames.is_empty()
+            && (reference_renames
+                .iter()
+                .any(|r| !crate::sheet::referenceable(r.after))
+                || base.inner.defined_names.iter().any(|entry| {
+                    crate::workbook::settings::is_print_title(entry).unwrap_or(false)
+                }));
         let sheet_titles = if effective_renames.is_empty() {
             Vec::new()
         } else {
@@ -5199,6 +5209,7 @@ impl Edit {
                         content,
                         &reference_renames,
                         raw::reference_edit::Context {
+                            unicode_qualifiers,
                             sheet: &sheet.name,
                             position: *position,
                             part: &part_name,
@@ -5213,6 +5224,7 @@ impl Edit {
                     created_sheet.graph.part.blob(),
                     &reference_renames,
                     raw::reference_edit::Context {
+                        unicode_qualifiers,
                         sheet: &sheet.name,
                         position: *position,
                         part: &part_name,
@@ -5368,6 +5380,7 @@ impl Edit {
                     &before,
                     &reference_renames,
                     raw::reference_edit::Context {
+                        unicode_qualifiers,
                         sheet: &sheet.name,
                         position: *position,
                         part: base.inner.workbook_uri.as_str(),

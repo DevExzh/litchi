@@ -19,6 +19,7 @@ pub(crate) struct Context<'a> {
     pub(crate) sheet: &'a str,
     pub(crate) position: usize,
     pub(crate) part: &'a str,
+    pub(crate) unicode_qualifiers: bool,
     pub(crate) sheet_titles: &'a [&'a str],
 }
 
@@ -32,17 +33,23 @@ pub(crate) fn rewrite(
     // expressions. The scanner also checks unrelated app-property titles
     // against the catalog, so only enforce this for a source being renamed.
     let unsafe_reference = Cell::new(false);
-    let result = sheet_name::rewrite(content, renames, context.sheet_titles, |name, source| {
-        let matches = crate::sheet::equivalent(name, source);
-        if matches
-            && let Some(rename) = renames.iter().find(|r| r.before == source)
-            && (!crate::sheet::same_reference(name, source)
-                || !crate::sheet::referenceable(rename.after))
-        {
-            unsafe_reference.set(true);
-        }
-        matches
-    })
+    let result = sheet_name::rewrite_with_qualifiers(
+        content,
+        renames,
+        context.sheet_titles,
+        context.unicode_qualifiers,
+        |name, source| {
+            let matches = crate::sheet::equivalent(name, source);
+            if matches
+                && let Some(rename) = renames.iter().find(|r| r.before == source)
+                && (!crate::sheet::same_reference(name, source)
+                    || !crate::sheet::referenceable(rename.after))
+            {
+                unsafe_reference.set(true);
+            }
+            matches
+        },
+    )
     .map_err(|error| map_error(error, context))?;
     if unsafe_reference.get() {
         return Err(ambiguous_identity());
@@ -93,6 +100,7 @@ mod tests {
             sheet: "Data",
             position: 0,
             part,
+            unicode_qualifiers: false,
             sheet_titles: &["Data"],
         }
     }

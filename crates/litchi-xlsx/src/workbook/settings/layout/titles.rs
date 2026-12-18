@@ -136,6 +136,13 @@ fn check_identity(sheet: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn is_print_title(entry: &crate::raw::DefinedName) -> Result<bool> {
+    Ok(entry.name.eq_ignore_ascii_case(NAME)
+        || (crate::sheet::contains_escape(&entry.name)
+            && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
+                .eq_ignore_ascii_case(NAME)))
+}
+
 /// In addition to checking individual references during the rewrite,
 /// verify that both simple title bands survived in their original scope.
 pub(crate) fn check_title_rename(
@@ -150,11 +157,7 @@ pub(crate) fn check_title_rename(
         .iter()
         .filter(|n| n.local_sheet_id == Some(index as u32))
     {
-        let is_title = entry.name.eq_ignore_ascii_case(NAME)
-            || (crate::sheet::contains_escape(&entry.name)
-                && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
-                    .eq_ignore_ascii_case(NAME));
-        if !is_title {
+        if !is_print_title(entry)? {
             continue;
         }
         check_identity(after)?;
