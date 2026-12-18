@@ -445,6 +445,17 @@ impl<'c> Parser<'c> {
     fn lane_body(&mut self, content: &'c str, entry: lane::Entry) -> Result<Option<usize>> {
         let bytes = content.as_bytes();
         let name = entry.name(bytes)?;
+        // Formula children always decline the value-only lane. Avoid walking
+        // a long numeric prefix when the last rows contain a shared formula.
+        if self.repairs == super::Repairs::Apply && name == b"sheetData" {
+            let body = &bytes[entry.position..];
+            let start = body.len().saturating_sub(4096);
+            if let Some(offset) = memchr::memmem::find(&body[start..], b"<f ")
+                && memchr::memmem::find(&body[..start + offset], b"</sheetData>").is_none()
+            {
+                return Ok(None);
+            }
+        }
         let Some(summary) = lane::recognize(bytes, entry.position, name) else {
             return Ok(None);
         };
