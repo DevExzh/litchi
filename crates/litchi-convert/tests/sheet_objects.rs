@@ -1898,3 +1898,53 @@ fn blank_alternates_suppress_ordinary_print_text_and_block_strict_export() {
         assert_eq!(std::fs::read(&output).unwrap(), b"unchanged");
     }
 }
+
+#[test]
+fn nondefault_header_layout_switches_are_reported_independently() {
+    use litchi_convert::{Error, Location, OnLoss};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+
+    for scale in [false, true] {
+        for align in [false, true] {
+            let mut book = Builder::new();
+            let sheet = book.add_worksheet("Print").unwrap();
+            let mut flags = litchi_xls::HeaderFooter::default();
+            flags.set_scale_with_doc(scale);
+            flags.set_align_margins(align);
+            book.set_page_setup(
+                sheet,
+                PageSetupOptions {
+                    footer: "&LPrint".into(),
+                    left_margin_inches: 2.0,
+                    header_footer: Some(flags),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let bytes = book.build().unwrap().to_bytes().unwrap();
+            let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+            let output = open(&result.output);
+            assert!(xml(&output, "/xl/worksheets/sheet1.xml").contains("&amp;LPrint"));
+            for (name, retained) in [
+                ("HeaderFooter.scaleWithDoc", scale),
+                ("HeaderFooter.alignWithMargins", align),
+            ] {
+                let count = result.report.findings_in(Category::HeadersFooters).filter(|f|
+                    f.location == Location::Sheet{sheet:0} && matches!(&f.reason,Reason::UnmappedSourceItem{name:field} if field==name)).count();
+                assert_eq!(count, usize::from(!retained), "{name}");
+            }
+            let strict = convert(
+                &bytes,
+                FileFormat::Xlsx,
+                &Options::new().on_loss(OnLoss::Fail),
+            );
+            if scale && align {
+                assert!(strict.is_ok(), "{strict:?}");
+            } else {
+                assert!(
+                    matches!(strict, Err(Error::LossRefused{finding}) if finding.category==Category::HeadersFooters)
+                );
+            }
+        }
+    }
+}

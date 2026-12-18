@@ -1364,11 +1364,14 @@ fn read_sheet(
         if let Some(extra) = setup.header_footer() {
             // An enabled alternate with empty text suppresses the ordinary
             // header and footer. Dropping the switch restores both.
-            for (enabled, field) in [
+            // The two layout switches default to true in SpreadsheetML.
+            for (omitted, field) in [
                 (extra.diff_first(), "HeaderFooter.differentFirst"),
                 (extra.diff_odd_even(), "HeaderFooter.differentOddEven"),
+                (!extra.scale_with_doc(), "HeaderFooter.scaleWithDoc"),
+                (!extra.align_margins(), "HeaderFooter.alignWithMargins"),
             ] {
-                if enabled {
+                if omitted {
                     recorder.unmapped(Category::HeadersFooters, location, field)?;
                 }
             }
