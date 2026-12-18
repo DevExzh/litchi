@@ -1545,6 +1545,36 @@ fn native_if_reuses_a_string_added_in_the_same_batch() -> TestResult {
 }
 
 #[test]
+fn native_if_replaced_in_the_same_batch_as_its_condition_is_refused() -> TestResult {
+    let source = Package::open(fixture_path().with_file_name("literal-if.numbers"))?;
+    let before = exact_bytes(&source);
+    for host in ["C2", "D2", "E2", "C3", "D3", "E3"] {
+        for input in [Input::number(5.0)?, Input::text("x")?, Input::boolean(true)] {
+            let result = source
+                .edit_table_cells(0usize, 0usize)?
+                .set_a1("B2", Input::boolean(false))?
+                .set_a1(host, input)?
+                .commit();
+            assert!(
+                matches!(
+                    result,
+                    Err(CellError::Refused(
+                        litchi_numbers::table::cells::Refusal::UnsupportedDependency {
+                            kind: DependencyKind::FormulaCache,
+                            ..
+                        }
+                    ))
+                ),
+                "{host}: {:?}",
+                result.err()
+            );
+        }
+        assert_eq!(exact_bytes(&source), before);
+    }
+    Ok(())
+}
+
+#[test]
 fn authored_if_preserves_lazy_branches_and_recomputes_literal_text() -> TestResult {
     use litchi_numbers::table::FormulaCachedValue;
     let source = Package::open(fixture_path())?;

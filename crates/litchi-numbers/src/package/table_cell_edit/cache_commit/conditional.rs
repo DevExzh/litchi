@@ -99,6 +99,18 @@ pub(super) fn prepare<'a>(
         if (saved.owner, saved.row, saved.column) != (payload.owner, host.row, host.column) {
             return Err(Error::InvalidSource { path });
         }
+        budget.reserve(budget::Usage {
+            lookups: 1,
+            transaction_work: as_u64(binary_search_work(changes.len())),
+            ..budget::Usage::default()
+        })?;
+        // The batch replaces this IF cell, so its cached result is not kept.
+        if changes
+            .binary_search_by_key(&At::new(host.row, host.column), Change::position)
+            .is_ok()
+        {
+            continue;
+        }
         let context = FormulaContext::new(
             payload.owner,
             host.row,
