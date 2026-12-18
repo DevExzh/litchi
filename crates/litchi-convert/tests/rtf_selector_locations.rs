@@ -649,6 +649,23 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
         r#"\trowd\cellx2000\pard\intbl A\cell\row\pard{\field{\*\fldinst PAGE}{\fldrslt 1}}\par\cf99 X\par\cf98 Y\par}"#,
         Some("99=Main0,98=Main1"),
     ),
+    // Row and cell shading outside a row definition stays with its paragraph.
+    (
+        "cell-shading-in-body",
+        r#"First\par \clcbpat65535 T\par}"#,
+        Some("65535=Main1"),
+    ),
+    (
+        "cell-shading-in-field",
+        r#"A{\field{\*\fldinst PAGE}{\fldrslt \clcbpat65535 T}}B\par}"#,
+        Some("65535=Main0"),
+    ),
+    // A row definition that no row uses belongs to no table.
+    (
+        "unused-row-definition",
+        r#"\trowd\clcbpat99\cellx2000\pard Body\par\cf98 Next\par}"#,
+        Some("99=Document,98=Main1"),
+    ),
     // Spaces between groups leave the paragraph count uncertain.
     (
         "space-after-table",

@@ -133,6 +133,8 @@ struct MainStory {
     row_table: Option<usize>,
     cell_cursor: usize,
     table_border: bool,
+    // A row definition is open until a main-story paragraph ends.
+    row_definition: bool,
 }
 
 #[derive(Default)]
@@ -377,6 +379,7 @@ impl MainStory {
     fn body_paragraph(&mut self, deleted: bool) {
         // Definitions of a row that never started have no table.
         self.emit(|m| &mut m.table, |_| Location::Document);
+        self.row_definition = false;
         if std::mem::take(&mut self.finished_rows) {
             // This mark closes the table instead of ending a paragraph.
             self.row_cells = false;
@@ -608,6 +611,7 @@ impl Tracker {
             SourceToken::Word { name, argument } => {
                 match name {
                     "intbl" => self.state.in_table = true,
+                    "trowd" => self.main.row_definition = true,
                     "itap" => {
                         self.state.nesting = argument.and_then(|n| n.parse().ok()).unwrap_or(0);
                     },
@@ -658,10 +662,13 @@ impl Tracker {
                         )
                     {
                         // Row and nested-table definitions name no single cell.
+                        let definition =
+                            matches!(name, "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat")
+                                || name == "brdrcf" && self.main.table_border;
                         let table = self.state.aside
                             || self.state.dest == Destination::NestedTableProperties
-                            || matches!(name, "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat")
-                            || name == "brdrcf" && self.main.table_border;
+                            || definition
+                                && (self.main.row_definition || self.owner() != Owner::Body);
                         self.main
                             .add(category, reason, table.then_some(Owner::Table));
                         return Ok(());
