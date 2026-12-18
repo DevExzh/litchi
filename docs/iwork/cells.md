@@ -73,6 +73,19 @@ and remain within that buffer. Empty columns between two records consume
 offset words but no cell bytes. Some narrow arrays have 255 words even
 for a two-column table. A wide array may end after its last stored column.
 
+In `test-data/iwork/numbers/wide-text.numbers` each row belongs to
+the same 264-column table. The offset vectors in field 7 have different
+lengths. Columns after each vector are empty within the declared width.
+Count populated words across the entire vector before looking up a
+missing cell. A populated word beyond the table width is invalid.
+
+| Row | Field 7 bytes | Offset words | Last stored cell | Field 6 bytes |
+| --- | --- | --- | --- | --- |
+| 1 | 512 | 256 | IV1 | 48 |
+| 2 | 520 | 260 | IZ2 | 120 |
+| 3 | 522 | 261 | JA3 | 72 |
+| 4 | 528 | 264 | JD4 | 24 |
+
 For example, the words `0000 ffff 0006` in a wide row represent A at byte
 0, B absent and C at byte 24. The six bytes on disk are
 `00 00 ff ff 06 00`. A record with kind zero and style slots is different

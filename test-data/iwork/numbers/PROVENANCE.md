@@ -6,6 +6,7 @@
 - `text-formula-with-number.numbers` contains a string-valued formula in a Number-formatted range and dates calculated from formulas, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `mixed-controls.numbers` contains a checkbox, slider, stepper, star rating and pop-up menu, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `tiled-controls.numbers` contains controls and numbers in two row tiles, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
+- `wide-text.numbers` contains automatic and explicit Text cells in a 264-column table, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `volatile-functions.numbers` contains formulas with time, random, locale, name and geometry dependencies, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `deleted-column-formulas.iwa` contains a formula list after a column deletion, authored for this project with Numbers 14.4 on macOS. The license is the repository’s.
 - `footer-rows.iwa` contains a table model with a footer, authored for this project with Numbers 14.4 on macOS. The license is the repository’s.
