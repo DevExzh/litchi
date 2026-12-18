@@ -3152,6 +3152,352 @@ fn inferred_date_and_duration_formats_include_formula_results() -> TestResult {
 }
 
 #[test]
+fn assigning_numbers_to_text_uses_the_active_numeric_key_on_both_sides_of_column_256() -> TestResult
+{
+    use litchi_numbers::cell::data_format::DataFormat;
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/wide-text.numbers");
+    let package = Package::from_bytes(source)?;
+    let mut edit = package.edit_table_cells(0usize, 0usize)?;
+    let assignments = [
+        ("HD3", 212.125, true),
+        ("IW2", 257.125, false),
+        ("JA3", 261.125, false),
+        ("JD4", 264.125, true),
+    ];
+    for (address, value, _) in assignments {
+        edit = edit.set_a1(address, Input::number(value)?)?;
+    }
+    let changed = edit.commit()?;
+    let bytes = changed.package().exact_bytes();
+    let reopened = Package::from_bytes(&bytes)?;
+    let archive = member_archive(&bytes, TILE_MEMBER)?;
+    let tile = archive
+        .object(904_481)
+        .ok_or("missing tile")?
+        .messages
+        .first()
+        .ok_or("missing tile data")?;
+    for (address, value, explicit) in assignments {
+        let at = At::from_a1(address)?;
+        let data = litchi_iwa_table::cell_format::pop_up_menu_native::tile_cell(
+            &tile.data,
+            at.row(),
+            at.column(),
+        )?;
+        let cell = BncCell::parse(data, &litchi_numbers_wire::Limits::DEFAULT)?;
+        assert_eq!(cell.cell_format_kind(), Some(1), "{address}");
+        assert_eq!(cell.format_identifier(), Some(2));
+        assert_eq!(
+            cell.explicit_format_flags(),
+            if explicit { 0x80 } else { 0 }
+        );
+        assert_eq!(
+            &data[8..12],
+            &(if explicit { 0x23001u32 } else { 0x3001 }).to_le_bytes()
+        );
+        if explicit {
+            assert_eq!(&data[36..], &1u32.to_le_bytes());
+        }
+        assert_eq!(
+            reopened.table_cell_data_format(0usize, 0usize, at)?,
+            DataFormat::Automatic
+        );
+        let table = reopened.sheets()[0]
+            .tables()
+            .next()
+            .ok_or("missing table")?;
+        assert!(
+            matches!(table.get(at), Some(litchi_numbers::cell::Value::Number(number)) if number.get() == value)
+        );
+    }
+    let formats = split_list_entries(&bytes, FORMAT_MEMBER, 904_498, ListType::Format)?;
+    assert_eq!(
+        formats
+            .iter()
+            .map(|e| (e.key, e.refcount))
+            .collect::<Vec<_>>(),
+        [(1, 6), (2, 6)]
+    );
+    assert!(
+        reopened
+            .table_cell_number_format(0usize, 0usize, At::from_a1("IV2")?)?
+            .is_some()
+    );
+    let restored = reopened.apply_table_cells(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_restores_retained_text_on_replacement_and_clear() -> TestResult {
+    use litchi_numbers::cell::data_format::DataFormat;
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/wide-text.numbers");
+    let package = Package::from_bytes(source)?;
+    let first = package
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("HD3", Input::number(212.125)?)?
+        .set_a1("JD4", Input::number(264.125)?)?
+        .commit()?;
+    let prior = first.package().exact_bytes();
+    let edited = Package::from_bytes(&prior)?;
+    // Both settings stay live when the decimal becomes active. A
+    // subsequent string or blank can use the original Text setting.
+    let changed = edited
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("HD3", Input::text("restored")?)?
+        .clear_a1("JD4")?
+        .set_a1("IW2", Input::number(257.125)?)?
+        .commit()?;
+    let bytes = changed.package().exact_bytes();
+    let reopened = Package::from_bytes(&bytes)?;
+    let archive = member_archive(&bytes, TILE_MEMBER)?;
+    let tile = archive
+        .object(904_481)
+        .and_then(|object| object.messages.first())
+        .ok_or("missing tile")?;
+    for (address, mask) in [("HD3", 0x21008u32), ("JD4", 0x21000u32)] {
+        let at = At::from_a1(address)?;
+        assert_eq!(
+            reopened.table_cell_data_format(0usize, 0usize, at)?,
+            package.table_cell_data_format(0usize, 0usize, at)?
+        );
+        let data = litchi_iwa_table::cell_format::pop_up_menu_native::tile_cell(
+            &tile.data,
+            at.row(),
+            at.column(),
+        )?;
+        let cell = BncCell::parse(data, &litchi_numbers_wire::Limits::DEFAULT)?;
+        assert_eq!(&data[8..12], &mask.to_le_bytes());
+        assert_eq!(cell.cell_format_kind(), Some(5));
+        assert_eq!(cell.format_identifier(), Some(1));
+        assert_eq!(cell.explicit_format_flags(), 0x80);
+    }
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, At::from_a1("IW2")?)?,
+        DataFormat::Automatic
+    );
+    let formats = split_list_entries(&bytes, FORMAT_MEMBER, 904_498, ListType::Format)?;
+    assert_eq!(
+        formats
+            .iter()
+            .map(|entry| (entry.key, entry.refcount))
+            .collect::<Vec<_>>(),
+        [(1, 7), (2, 3)]
+    );
+    let restored = reopened.apply_table_cells(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), prior);
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_reuses_or_appends_number_and_releases_the_last_text_key() -> TestResult {
+    use litchi_numbers::cell::data_format::DataFormat;
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let basic = &include_bytes!("../../../test-data/iwork/numbers/basic.numbers")[..];
+    let text_only =
+        &include_bytes!("../../../test-data/iwork/numbers/audio-playback-native.numbers")[..];
+    for (source, expected) in [(basic, 2), (text_only, 1)] {
+        let package = Package::from_bytes(source)?;
+        let changed = package
+            .edit_table_cells(0usize, 0usize)?
+            .set_a1("B2", Input::number(42.5)?)?
+            .commit()?;
+        let bytes = changed.package().exact_bytes();
+        let reopened = Package::from_bytes(&bytes)?;
+        assert_eq!(
+            reopened.table_cell_data_format(0usize, 0usize, At::from_a1("B2")?)?,
+            DataFormat::Automatic
+        );
+        let formats = split_list_entries(&bytes, FORMAT_MEMBER, 904_498, ListType::Format)?;
+        assert_eq!(
+            formats
+                .iter()
+                .map(|e| (e.key, e.refcount))
+                .collect::<Vec<_>>(),
+            [(2, expected)]
+        );
+        let restored = reopened.apply_table_cells(&changed.patch().inverse())?;
+        assert_eq!(restored.package().exact_bytes(), source);
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_releases_the_last_automatic_number_on_clear() -> TestResult {
+    use litchi_numbers::cell::data_format::{DataFormat, Text};
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/audio-playback-native.numbers");
+    let package = Package::from_bytes(source)?;
+    let at = At::from_a1("B2")?;
+    let explicit = package
+        .edit_table_cell_text_format(0usize, 0usize, at)?
+        .set(Text)
+        .commit()?;
+    let decimal = explicit
+        .package()
+        .edit_table_cells(0usize, 0usize)?
+        .set(at, Input::number(34.5)?)?
+        .commit()?;
+    let prior = decimal.package().exact_bytes();
+    let formats = split_list_entries(&prior, FORMAT_MEMBER, 904_498, ListType::Format)?;
+    assert_eq!(formats.len(), 2);
+    let cleared = decimal
+        .package()
+        .edit_table_cells(0usize, 0usize)?
+        .clear_a1("B2")?
+        .commit()?;
+    let bytes = cleared.package().exact_bytes();
+    let reopened = Package::from_bytes(&bytes)?;
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, at)?,
+        DataFormat::Text(Text)
+    );
+    let after = split_list_entries(&bytes, FORMAT_MEMBER, 904_498, ListType::Format)?;
+    assert_eq!(after.as_slice(), &formats[..1]);
+    assert_eq!(
+        reopened
+            .apply_table_cells(&cleared.patch().inverse())?
+            .package()
+            .exact_bytes(),
+        prior
+    );
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_transfers_a_reference_without_rewriting_the_list() -> TestResult {
+    use litchi_numbers::cell::data_format::{DataFormat, Text};
+    use litchi_numbers::table::cells::Input;
+
+    let package = Package::from_bytes(include_bytes!(
+        "../../../test-data/iwork/numbers/wide-text.numbers"
+    ))?;
+    let first = package
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("HD3", Input::number(212.125)?)?
+        .commit()?;
+    let old = first.package().exact_bytes();
+    let swapped = first
+        .package()
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("HD3", Input::text("back")?)?
+        .set_a1("JD4", Input::number(264.125)?)?
+        .commit()?;
+    let bytes = swapped.package().exact_bytes();
+    let reopened = Package::from_bytes(&bytes)?;
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, At::from_a1("HD3")?)?,
+        DataFormat::Text(Text)
+    );
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, At::from_a1("JD4")?)?,
+        DataFormat::Automatic
+    );
+    let before = member_archive(&old, FORMAT_MEMBER)?;
+    let after = member_archive(&bytes, FORMAT_MEMBER)?;
+    assert_eq!(
+        before
+            .object(904_498)
+            .ok_or("missing format list")?
+            .messages[0]
+            .data,
+        after.object(904_498).ok_or("missing format list")?.messages[0].data
+    );
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_counts_control_keys_and_untouched_row_strips() -> TestResult {
+    use litchi_numbers::cell::data_format::{DataFormat, Text};
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let base = Package::from_bytes(tiled_controls_source())?;
+    let at = At::from_a1("B257")?;
+    let seed = base
+        .edit_table_cells(0usize, 0usize)?
+        .set(at, Input::text("sample")?)?
+        .commit()?;
+    let explicit = seed
+        .package()
+        .edit_table_cell_text_format(0usize, 0usize, at)?
+        .set(Text)
+        .commit()?;
+    let prior = explicit.package().exact_bytes();
+    let changed = explicit
+        .package()
+        .edit_table_cells(0usize, 0usize)?
+        .set(at, Input::number(103.25)?)?
+        .commit()?;
+    let bytes = changed.package().exact_bytes();
+    let reopened = Package::from_bytes(&bytes)?;
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, at)?,
+        DataFormat::Automatic
+    );
+    for address in ["A2", "B2", "C2", "A258", "B258", "C258", "C260"] {
+        let other = At::from_a1(address)?;
+        assert_eq!(
+            reopened.table_cell_data_format(0usize, 0usize, other)?,
+            base.table_cell_data_format(0usize, 0usize, other)?,
+            "{address}"
+        );
+    }
+    let entries = split_list_entries(&bytes, FORMAT_MEMBER, 904_498, ListType::Format)?;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.key, entry.refcount))
+            .collect::<Vec<_>>(),
+        [(1, 6), (2, 2), (3, 2)]
+    );
+    assert_eq!(
+        reopened
+            .apply_table_cells(&changed.patch().inverse())?
+            .package()
+            .exact_bytes(),
+        prior
+    );
+    Ok(())
+}
+
+#[test]
+fn numeric_assignment_rejects_inconsistent_source_format_counts() -> TestResult {
+    use litchi_numbers::table::cells::Input;
+    use tst::table_data_list::ListType;
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/wide-text.numbers");
+    for key in [1, 2] {
+        let invalid =
+            rewrite_split_list(source, FORMAT_MEMBER, 904_498, ListType::Format, |list| {
+                list.entries
+                    .iter_mut()
+                    .find(|entry| entry.key == key)
+                    .ok_or("missing key")?
+                    .refcount += 1;
+                Ok(())
+            })?;
+        let package = Package::from_bytes(&invalid)?;
+        let edit = package
+            .edit_table_cells(0usize, 0usize)?
+            .set_a1("IW2", Input::number(257.125)?)?;
+        assert!(edit.commit().is_err());
+        assert_eq!(package.exact_bytes(), invalid);
+    }
+    Ok(())
+}
+
+#[test]
 fn native_decimal_with_retained_text_uses_its_number_key() -> TestResult {
     use litchi_numbers::cell::data_format::{DataFormat, number::DecimalPlaces};
 

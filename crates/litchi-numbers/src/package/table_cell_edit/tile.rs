@@ -70,6 +70,15 @@ pub(crate) enum ScalarInput {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BncChange {
     Set(ScalarInput),
+    /// The list owner has accounted for the active Number key and the
+    /// release or retention of a literal's former Text key.
+    NumberFromText {
+        value: FiniteF64,
+        number_key: u32,
+    },
+    /// Resume the explicit Text setting of a decimal after the list
+    /// owner has released its automatic Number reference.
+    RestoreText(Option<u32>),
     Clear,
     /// Clear value/reference fields while retaining an explicit empty BNC
     /// slot. Formula removal uses this so the public stored-empty state is
@@ -244,8 +253,8 @@ pub(crate) enum CellValue {
 }
 
 /// Reference-bearing BNC fields which a higher transaction layer must
-/// refcount or reject.  Style/format/comment fields are intentionally not
-/// rewritten and remain in the original BNC bytes.
+/// refcount or reject. Format-list changes are planned separately for
+/// numeric assignments to Text cells. Styles are preserved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CellReferences {
     pub(crate) string: Option<u32>,
@@ -1053,7 +1062,7 @@ pub(crate) fn scan_formula_cells(
         limits.max_cells,
         limits.max_output_bytes,
     );
-    let mut count = FormulaScanVisitor::new(columns, limits.max_rows, None);
+    let mut count = SlotScanVisitor::new(columns, limits.max_rows, None);
     let (tile, first) = storage::decode_tile_with_visitor(source, first_options, &mut count)
         .map_err(|_| TileError::InvalidSource)?;
     count.ensure_complete()?;
@@ -1141,7 +1150,7 @@ pub(crate) fn scan_formula_cells(
         });
     }
     let (second, collected_work, collected_rows, collected_slots) = {
-        let mut collect = FormulaScanVisitor::new(columns, limits.max_rows, Some(&mut cells));
+        let mut collect = SlotScanVisitor::new(columns, limits.max_rows, Some(&mut cells));
         let (_, second) = storage::decode_tile_with_visitor(source, second_options, &mut collect)
             .map_err(|_| TileError::InvalidSource)?;
         collect.ensure_complete()?;
@@ -1193,10 +1202,43 @@ pub(crate) fn scan_formula_cells(
     })
 }
 
-struct FormulaScanVisitor<'cells> {
+type SlotCallback<'a> = dyn FnMut(u32, u32, &BncCellView<'_>) -> Result<()> + 'a;
+
+/// Visit each occupied slot once, using the formula reader's checks for
+/// modern tiles, sparse rows, wide offsets and populated-cell counts.
+pub(super) fn visit_cells(
+    source: &[u8],
+    columns: u32,
+    rows: usize,
+    options: storage::DecodeOptions,
+    mut visit: impl FnMut(u32, u32, &BncCellView<'_>) -> Result<()>,
+) -> Result<TileReport> {
+    let mut visitor = SlotScanVisitor::new(columns, rows, None);
+    visitor.visit = Some(&mut visit);
+    let (tile, report) = storage::decode_tile_with_visitor(source, options, &mut visitor)
+        .map_err(|_| TileError::InvalidSource)?;
+    if tile.storage_version() != Some(BNC_STORAGE_VERSION) || tile.last_saved_in_bnc() != Some(true)
+    {
+        return Err(TileError::InvalidSource);
+    }
+    visitor.ensure_complete()?;
+    Ok(TileReport {
+        wire_bytes: u64_from_usize(report.source_bytes())?,
+        wire_fields: u64_from_usize(report.fields())?,
+        wire_work: u64_from_usize(report.work_bytes())?
+            .checked_add(visitor.work)
+            .ok_or(TileError::InvalidSource)?,
+        rows_read: visitor.rows,
+        cell_slots_scanned: visitor.slots,
+        ..TileReport::default()
+    })
+}
+
+struct SlotScanVisitor<'cells> {
     columns: u32,
     max_rows: usize,
     cells: Option<&'cells mut Vec<ScannedFormulaCell>>,
+    visit: Option<&'cells mut SlotCallback<'cells>>,
     formulas: usize,
     rows: u64,
     slots: u64,
@@ -1205,7 +1247,7 @@ struct FormulaScanVisitor<'cells> {
     previous_row: Option<u32>,
 }
 
-impl<'cells> FormulaScanVisitor<'cells> {
+impl<'cells> SlotScanVisitor<'cells> {
     const fn new(
         columns: u32,
         max_rows: usize,
@@ -1215,6 +1257,7 @@ impl<'cells> FormulaScanVisitor<'cells> {
             columns,
             max_rows,
             cells,
+            visit: None,
             formulas: 0,
             rows: 0,
             slots: 0,
@@ -1233,22 +1276,22 @@ impl<'cells> FormulaScanVisitor<'cells> {
     }
 }
 
-impl storage::StorageVisitor for FormulaScanVisitor<'_> {
+impl storage::StorageVisitor for SlotScanVisitor<'_> {
     fn visit_tile_row(
         &mut self,
         row: storage::TileRowInfoSnapshot<'_>,
     ) -> core::result::Result<(), storage::DecodeError> {
-        if let Err(_error) = scan_formula_row(row, self.columns, self) {
+        if let Err(_error) = scan_slot_row(row, self.columns, self) {
             self.failed = true;
         }
         Ok(())
     }
 }
 
-fn scan_formula_row(
+fn scan_slot_row(
     row: storage::TileRowInfoSnapshot<'_>,
     columns: u32,
-    visitor: &mut FormulaScanVisitor<'_>,
+    visitor: &mut SlotScanVisitor<'_>,
 ) -> Result<()> {
     let row_index = row.tile_row_index();
     if usize::try_from(row_index).map_or(true, |value| value >= visitor.max_rows)
@@ -1299,7 +1342,7 @@ fn scan_formula_row(
             return Err(TileError::InvalidSource);
         }
         if let Some((prior_column, prior_start)) = previous {
-            scan_formula_cell(
+            scan_slot(
                 row.tile_row_index(),
                 prior_column,
                 &storage_buffer[prior_start..start],
@@ -1310,7 +1353,7 @@ fn scan_formula_row(
         previous = Some((column, start));
     }
     if let Some((column, start)) = previous {
-        scan_formula_cell(
+        scan_slot(
             row.tile_row_index(),
             column,
             &storage_buffer[start..],
@@ -1323,11 +1366,11 @@ fn scan_formula_row(
     Ok(())
 }
 
-fn scan_formula_cell(
+fn scan_slot(
     row: u32,
     column: usize,
     bytes: &[u8],
-    visitor: &mut FormulaScanVisitor<'_>,
+    visitor: &mut SlotScanVisitor<'_>,
 ) -> Result<()> {
     visitor.work = visitor
         .work
@@ -1335,6 +1378,13 @@ fn scan_formula_cell(
         .ok_or(TileError::InvalidSource)?;
     let view = BncCellView::parse(bytes, &crate::cell::wire::limits_for_source(bytes))
         .map_err(|_| TileError::InvalidSource)?;
+    if let Some(visit) = &mut visitor.visit {
+        return visit(
+            row,
+            u32::try_from(column).map_err(|_| TileError::InvalidSource)?,
+            &view,
+        );
+    }
     let StoredValue::Formula(identifier) = view.stored_value() else {
         return Ok(());
     };
@@ -2862,14 +2912,15 @@ fn planned_transition(
         ..CellReferences::default()
     };
     let after = match change {
-        BncChange::Clear | BncChange::FormulaClear => {
+        BncChange::Clear | BncChange::FormulaClear | BncChange::RestoreText(None) => {
             if output_len.is_some() {
                 CellValue::Empty
             } else {
                 CellValue::Missing
             }
         },
-        BncChange::Set(ScalarInput::String(identifier)) => {
+        BncChange::Set(ScalarInput::String(identifier))
+        | BncChange::RestoreText(Some(identifier)) => {
             after_references.string = Some(identifier);
             CellValue::Text(identifier)
         },
@@ -2877,7 +2928,9 @@ fn planned_transition(
             after_references.rich_text = Some(identifier);
             CellValue::RichText(identifier)
         },
-        BncChange::Set(ScalarInput::Number(_)) => CellValue::Number,
+        BncChange::Set(ScalarInput::Number(_)) | BncChange::NumberFromText { .. } => {
+            CellValue::Number
+        },
         BncChange::Set(ScalarInput::Boolean(_)) => CellValue::Boolean,
         BncChange::Set(ScalarInput::Date(_)) => CellValue::Date,
         BncChange::Set(ScalarInput::Duration(_)) => CellValue::Duration,
@@ -3117,9 +3170,13 @@ fn plan_cell_mutation(
     let limits = bnc_limits(source, max_output_bytes)?;
     let view = BncCellView::parse(source, &limits).map_err(map_bnc_error)?;
     let plan = match change {
+        BncChange::RestoreText(string) => view.plan_restore_text(string),
         BncChange::Clear => view.plan_clear_value(false),
         BncChange::FormulaClear => view.plan_clear_value(true),
         BncChange::Set(input) => view.plan_scalar_rewrite(input.as_wire()),
+        BncChange::NumberFromText { value, number_key } => {
+            view.plan_number_from_text(value, number_key)
+        },
         BncChange::FormulaSet { identifier, cache } => {
             view.plan_formula_rewrite(identifier, cache.map(ScalarInput::as_wire))
         },
@@ -3159,6 +3216,9 @@ fn mutate_cell(
 ) -> Result<CellMutation> {
     let Some(previous) = previous else {
         return match change {
+            BncChange::NumberFromText { .. } | BncChange::RestoreText(_) => {
+                Err(TileError::InvalidSource)
+            },
             BncChange::Clear | BncChange::FormulaClear | BncChange::CommentClear { .. } => {
                 Ok(CellMutation::Unchanged)
             },
@@ -3206,6 +3266,14 @@ fn mutate_cell(
         },
         BncChange::Set(input) => view
             .rewrite_scalar(input.as_wire(), &limits)
+            .map(CellMutation::Replace)
+            .map_err(map_bnc_error),
+        BncChange::RestoreText(string) => view
+            .restore_text(string, &limits)
+            .map(CellMutation::Replace)
+            .map_err(map_bnc_error),
+        BncChange::NumberFromText { value, number_key } => view
+            .rewrite_number_from_text(value, number_key, &limits)
             .map(CellMutation::Replace)
             .map_err(map_bnc_error),
         BncChange::FormulaSet { identifier, cache } => match cache {
@@ -3409,7 +3477,9 @@ pub(crate) fn bnc_change_is_noop(cell: Option<&[u8]>, change: BncChange) -> Resu
         .map_err(|_| TileError::InvalidSource)?;
     Ok(match change {
         BncChange::Clear => matches!(view.stored_value(), StoredValue::Empty),
-        BncChange::FormulaClear => false,
+        BncChange::FormulaClear | BncChange::NumberFromText { .. } | BncChange::RestoreText(_) => {
+            false
+        },
         BncChange::Set(input) => view.scalar_equals(input.as_wire()),
         BncChange::FormulaSet { identifier, cache } => match cache {
             Some(cache) => view
@@ -3981,7 +4051,7 @@ fn usize_from_u64(value: u64) -> Result<usize> {
     })
 }
 
-const fn varint_len(mut value: u64) -> usize {
+pub(super) const fn varint_len(mut value: u64) -> usize {
     let mut bytes = 1usize;
     while value >= 0x80 {
         bytes += 1;

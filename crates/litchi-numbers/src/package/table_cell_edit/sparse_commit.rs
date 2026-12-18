@@ -83,6 +83,7 @@ pub(super) fn commit_sparse_scalar_tiles(
     target: &resolve::Target,
     mut budget: budget::TransactionBudget,
     changes: Vec<crate::table::cells::Change>,
+    format_plan: Option<super::number_format::Plan>,
     requested: usize,
 ) -> Result<Commit, Error> {
     if changes
@@ -252,7 +253,7 @@ pub(super) fn commit_sparse_scalar_tiles(
     let tile_template = message_payload(source, template_route, path)?;
     let component_capacity = changes
         .len()
-        .checked_add(5)
+        .checked_add(5 + usize::from(format_plan.is_some()))
         .ok_or(Error::InvalidSource { path })?;
     let mut edits = Vec::new();
     edits
@@ -298,11 +299,15 @@ pub(super) fn commit_sparse_scalar_tiles(
                 kind: LimitKind::RetainedElements,
                 amount: end - start,
             })?;
-        for change in &changes[start..end] {
+        for (index, change) in changes[start..end].iter().enumerate() {
+            let assignment = format_plan
+                .as_ref()
+                .map(|plan| plan.assignments[start + index])
+                .unwrap_or_default();
             tile_changes.push(tile::TileChange {
                 row: change.position().row() % target.storage.tile_size,
                 column: change.position().column(),
-                change: scalar_change(change, None, None, path)?,
+                change: scalar_change(change, assignment, None, None, path)?,
             });
         }
         let tile_limits = sparse_tile_limits(source, target, &tile_changes, remaining, path)?;
@@ -508,6 +513,19 @@ pub(super) fn commit_sparse_scalar_tiles(
         component_capacity,
         path,
     )?;
+    if let Some(replacement) = format_plan.and_then(|plan| plan.replacement) {
+        if replacement.references.is_some() {
+            return Err(Error::Verification { path });
+        }
+        push_message(
+            &mut edits,
+            replacement.route,
+            replacement.payload,
+            None,
+            component_capacity,
+            path,
+        )?;
+    }
     normalize_edits(&mut edits, path)?;
 
     let previews =

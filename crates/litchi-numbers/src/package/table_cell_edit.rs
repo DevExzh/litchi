@@ -7,6 +7,7 @@ mod formula_author;
 mod lists;
 mod locality;
 mod metadata;
+mod number_format;
 mod resolve;
 mod rewrite;
 mod rich;
@@ -557,7 +558,7 @@ impl Package {
         let mut apply_envelope = locality_remaining;
         preflight_usage(locality_plan_usage, apply_envelope, patch.path())?;
         apply_envelope.locality_bytes = apply_envelope.locality_bytes.min(locality_byte_bound);
-        let target = budget.with_apply_authorization(apply_envelope, || {
+        let target = budget.with_authorization(apply_envelope, || {
             let locality_report = verify_evidence_locality_with_report(
                 self,
                 target_package,
@@ -655,27 +656,8 @@ fn commit_plan(plan: Plan<'_>) -> Result<Commit, Error> {
         TableSelector::index(table_position),
     )?;
     let requested = changes.len();
-    let mut changed_count = 0usize;
-    let mut changed_owned_value_bytes = 0usize;
-    for change in &changes {
-        if !semantic_change_is_noop(selected.table, change) {
-            changed_count = changed_count.checked_add(1).ok_or(Error::Limit {
-                kind: crate::package::table_cells::LimitKind::Updates,
-                observed: u64::MAX,
-                maximum: u64::MAX - 1,
-                path,
-            })?;
-            changed_owned_value_bytes = changed_owned_value_bytes
-                .checked_add(change.input_ref().map_or(0, Input::owned_bytes))
-                .ok_or(Error::Limit {
-                    kind: crate::package::table_cells::LimitKind::OwnedValueBytes,
-                    observed: u64::MAX,
-                    maximum: u64::MAX - 1,
-                    path,
-                })?;
-        }
-    }
-    if changed_count == 0 {
+    let may_switch_format = retain_effective_changes(&mut changes, selected.table);
+    if changes.is_empty() {
         let source_bytes = source.state.source.clone();
         let patch = Patch::from_exact(path, requested, 0, source_bytes.clone(), source_bytes);
         return Ok(Commit::new(
@@ -684,15 +666,16 @@ fn commit_plan(plan: Plan<'_>) -> Result<Commit, Error> {
             Diagnostics::unchanged(requested),
         ));
     }
-    // The staged vector already owns every validated change. Retain the
-    // effective scalar subset in that allocation instead of copying changed
-    // values into a second vector; this keeps text/formula ownership attached
-    // to the original batch while preserving its sorted order.
-    retain_effective_changes(&mut changes, selected.table);
-    if changes.len() != changed_count {
-        return Err(Error::Verification { path });
-    }
-
+    let changed_owned_value_bytes = changes.iter().try_fold(0usize, |bytes, change| {
+        bytes
+            .checked_add(change.input_ref().map_or(0, Input::owned_bytes))
+            .ok_or(Error::Limit {
+                kind: crate::package::table_cells::LimitKind::OwnedValueBytes,
+                observed: u64::MAX,
+                maximum: u64::MAX - 1,
+                path,
+            })
+    })?;
     commit_existing_scalar_tiles(
         source,
         selected.table,
@@ -700,33 +683,34 @@ fn commit_plan(plan: Plan<'_>) -> Result<Commit, Error> {
         sheet_position,
         table_position,
         changes,
+        may_switch_format,
         changed_owned_value_bytes,
         staging_usage,
         requested,
     )
 }
 
+/// Keep the staged values in their original allocation and order. Reuse
+/// the no-op lookup to decide whether the format list needs inspection.
 fn retain_effective_changes(
     changes: &mut Vec<crate::table::cells::Change>,
     table: &crate::table::Table,
-) {
-    changes.retain(|change| !semantic_change_is_noop(table, change));
-}
-
-fn semantic_change_is_noop(
-    table: &crate::table::Table,
-    change: &crate::table::cells::Change,
 ) -> bool {
-    match change.input_ref() {
-        Some(input) => match table.view(change.position()) {
-            View::Stored(value) => input.matches_value(value),
-            View::Missing | View::Covered => false,
-        },
-        None => matches!(
-            table.view(change.position()),
-            View::Missing | View::Stored(crate::cell::Value::Empty)
-        ),
-    }
+    let mut may_switch_format = false;
+    changes.retain(|change| {
+        let stored = table.view(change.position());
+        match (change.input_ref(), stored) {
+            (Some(Input::Number(_)), View::Stored(crate::cell::Value::Text(_)))
+            | (None | Some(Input::Text(_)), View::Stored(crate::cell::Value::Number(_))) => {
+                may_switch_format = true;
+                true
+            },
+            (Some(input), View::Stored(value)) => !input.matches_value(value),
+            (None, View::Missing | View::Stored(crate::cell::Value::Empty)) => false,
+            _ => true,
+        }
+    });
+    may_switch_format
 }
 
 fn commit_existing_scalar_tiles(
@@ -736,6 +720,7 @@ fn commit_existing_scalar_tiles(
     sheet_position: usize,
     table_position: usize,
     changes: Vec<crate::table::cells::Change>,
+    may_switch_format: bool,
     owned_value_bytes: usize,
     staging_usage: crate::table::cells::StagingUsage,
     requested: usize,
@@ -1727,6 +1712,11 @@ fn commit_existing_scalar_tiles(
         budget.release_retained(usize_u64(registry_elements), usize_u64(registry_bytes))?;
         prepared
     };
+    let format_plan = if may_switch_format {
+        number_format::prepare(source, &target, &changes, &mut budget)?
+    } else {
+        None
+    };
     if changes.iter().any(|change| {
         let tile_id = change.position().row() / target.storage.tile_size;
         target
@@ -1751,6 +1741,7 @@ fn commit_existing_scalar_tiles(
             &target,
             budget,
             changes,
+            format_plan,
             requested,
         );
     }
@@ -1969,7 +1960,12 @@ fn commit_existing_scalar_tiles(
     };
     let prepared_capacity = rich_prepared
         .owned_transition_count
-        .checked_add(formula_list_binding_capacity)
+        .checked_add(usize::from(
+            format_plan
+                .as_ref()
+                .is_some_and(|plan| plan.replacement.is_some()),
+        ))
+        .and_then(|count| count.checked_add(formula_list_binding_capacity))
         .and_then(|count| count.checked_add(formula_metadata_binding_capacity))
         .and_then(|count| count.checked_add(usize::from(prepared_package_metadata.is_some())))
         .and_then(|count| count.checked_add(changes.len()))
@@ -1992,6 +1988,10 @@ fn commit_existing_scalar_tiles(
             amount: changes.len(),
         })?;
     require_exact_capacity(&prepared, prepared_capacity, path)?;
+    let assignments = format_plan.map(|plan| {
+        prepared.extend(plan.replacement);
+        plan.assignments
+    });
     let mut releases: Vec<(u32, u32)> = Vec::new();
     reserve_retained_vec::<(u32, u32)>(&mut budget, string_slots, path)?;
     releases
@@ -2099,6 +2099,10 @@ fn commit_existing_scalar_tiles(
                     Some(change) => change,
                     None => scalar_change(
                         change,
+                        assignments
+                            .as_ref()
+                            .map(|values| values[change_index])
+                            .unwrap_or_default(),
                         string_keys.get(change_index).copied().flatten(),
                         rich_prepared.keys.get(change_index).copied().flatten(),
                         path,
@@ -2238,6 +2242,9 @@ fn commit_existing_scalar_tiles(
                 .ok_or(Error::InvalidSource { path })?;
         }
         start = end;
+    }
+    if let Some(assignments) = assignments {
+        number_format::release_assignments(assignments, &mut budget)?;
     }
 
     final_rows.sort_unstable_by_key(|row| row.row);
@@ -5981,10 +5988,27 @@ fn rich_archive_reference_delta(
 
 fn scalar_change(
     change: &crate::table::cells::Change,
+    assignment: number_format::Assignment,
     string_key: Option<u32>,
     rich_key: Option<u32>,
     path: crate::package::table_cells::Path,
 ) -> Result<tile::BncChange, Error> {
+    use number_format::Assignment;
+    match (assignment, change.input_ref()) {
+        (Assignment::Number(number_key), Some(Input::Number(value))) => {
+            return Ok(tile::BncChange::NumberFromText {
+                value: *value,
+                number_key,
+            });
+        },
+        (Assignment::RestoreText, None) => return Ok(tile::BncChange::RestoreText(None)),
+        (Assignment::RestoreText, Some(Input::Text(_))) if rich_key.is_none() => {
+            let key = string_key.ok_or(Error::InvalidSource { path })?;
+            return Ok(tile::BncChange::RestoreText(Some(key)));
+        },
+        (Assignment::Keep, _) => {},
+        _ => return Err(Error::Verification { path }),
+    }
     Ok(match change.input_ref() {
         Some(Input::Formula { .. }) => {
             return Err(Error::Refused(
@@ -6702,7 +6726,7 @@ mod tests {
         ));
         let capacity = changes.capacity();
 
-        super::retain_effective_changes(&mut changes, table);
+        assert!(!super::retain_effective_changes(&mut changes, table));
 
         assert_eq!(changes.capacity(), capacity);
         assert_eq!(changes.len(), 1);

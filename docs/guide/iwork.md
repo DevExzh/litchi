@@ -221,6 +221,15 @@ The reader treats the active text result as automatic. An explicitly
 formatted date result reports its date format. Reading a calculated
 result does not make it editable as a literal.
 
+When a number replaces plain text, Numbers can keep an explicit
+Text format for later use. In a table with a separate, unsegmented
+modern format list and standard Text and Number entries, Litchi
+[selects the numeric key](../iwork/formats.md#replacing-a-string-with-a-decimal)
+and retains an explicit Text key. It creates the default Number entry
+if needed. Clearing that decimal or replacing it with plain text
+restores the retained Text setting. For shared, segmented or
+nonstandard formats, a value edit alone leaves the format keys in place.
+
 Use `litchi::numbers::Package::table_cell_control_format()` to read a
 Numbers control and `Package::table_cell_pop_up_menu_format()` for its
 menu. A menu can coexist with a saved decimal. Replacing or clearing
