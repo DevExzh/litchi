@@ -1184,6 +1184,83 @@ fn clear_absent_and_native_none_are_exact_noops_and_edit_debug_is_redacted() -> 
 }
 
 #[test]
+fn native_slide_effects_keep_their_names_and_independent_timings() -> TestResult<()> {
+    let source = include_bytes!("../../../test-data/iwork/keynote/slide-transitions.iwa");
+    let stream = SnappyStream::decompress(source, Default::default())?;
+    let archive = Archive::parse(stream.as_bytes(), Default::default())?;
+    let requested = [
+        Effect::None,
+        Effect::MagicMove,
+        Effect::Shimmer,
+        Effect::Sparkle,
+        Effect::Swing,
+        Effect::ObjectCube,
+        Effect::ObjectFlip,
+        Effect::ObjectPop,
+        Effect::ObjectPush,
+        Effect::ObjectRevolve,
+        Effect::ObjectZoom,
+        Effect::Perspective,
+        Effect::Clothesline,
+        Effect::Confetti,
+        Effect::Dissolve,
+        Effect::Drop,
+        Effect::Droplet,
+        Effect::FadeThroughColor,
+        Effect::Grid,
+        Effect::Iris,
+        Effect::MoveIn,
+        Effect::Push,
+        Effect::Reveal,
+        Effect::Switch,
+        Effect::Wipe,
+        Effect::Blinds,
+        Effect::ColorPlanes,
+        Effect::Cube,
+        Effect::Doorway,
+        Effect::Fall,
+        Effect::Flip,
+        Effect::Flop,
+        Effect::Mosaic,
+        Effect::PageFlip,
+        Effect::Pivot,
+        Effect::Reflection,
+        Effect::RevolvingDoor,
+        Effect::Scale,
+        Effect::Swap,
+        Effect::Swoosh,
+        Effect::Twirl,
+        Effect::Twist,
+        Effect::FadeAndMove,
+    ];
+    assert_eq!(archive.objects.len(), requested.len());
+    for (index, (object, expected)) in archive.objects.iter().zip(requested).enumerate() {
+        let [message] = object.messages.as_slice() else {
+            panic!("expected one slide per archive object");
+        };
+        assert_eq!(message.type_, SLIDE_MESSAGE_TYPE);
+        let data = &message.data;
+        let snapshot = decode_slide_transition(data, TransitionDecodeOptions::new(data.len(), 4))?;
+        let animation = snapshot.settings.animation.expect("saved animation");
+        let identifier = animation.effect.expect("slide transition identifier");
+        assert_eq!(Effect::from_identifier(identifier)?, expected);
+        assert_eq!(expected.identifier(), identifier);
+        let duration = [1.5, 1.75, 2.0, 1.25][index % 4];
+        // Keynote widens the single-precision delay into a double.
+        let delay = [0.35_f32, 0.70, 0.0][index % 3];
+        assert_eq!(animation.duration, Some(duration));
+        assert_eq!(animation.delay, Some(f64::from(delay)));
+        assert_eq!(animation.is_automatic, Some(index % 2 == 1));
+        assert_eq!(
+            animation.color.is_some(),
+            expected == Effect::FadeThroughColor
+        );
+        assert_eq!(animation.direction, None);
+    }
+    Ok(())
+}
+
+#[test]
 fn slide_and_object_effects_use_distinct_native_identifiers() -> TestResult<()> {
     for (initial, native, next, replacement) in [
         (

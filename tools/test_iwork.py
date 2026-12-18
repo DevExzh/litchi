@@ -21,6 +21,7 @@ from tools.iwork import (
     cells,
     diagnostics,
     headers,
+    inventory,
     links,
     lists,
     owners,
@@ -656,6 +657,48 @@ class Reference(unittest.TestCase):
 
     def rows(self, *args):
         return [json.loads(line) for line in self.invoke(*args, "--json").splitlines()]
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_native_fields_have_examples_in_the_saved_objects(self):
+        # Only an application save can establish the Native label. Exercise
+        # source-built packages separately so they cannot supply an example.
+        source_built = {
+            "keynote/multi-slide.key",
+            "pages/source-built-hidden-axes-before.pages",
+            "pages/source-built-hidden-axes-legacy.pages",
+            "pages/source-built-table-stylesheet-before.pages",
+        }
+        native = inventory.Inventory(self.catalog)
+        built = inventory.Inventory(self.catalog)
+        for root in ("numbers", "pages", "keynote", "directory"):
+            for path in sorted((FIXTURES / root).rglob("*")):
+                if path.suffix in (".pages", ".numbers", ".key"):
+                    records = list(archive.read(path))
+                    app = archive.application(records)
+                    self.assertIsNotNone(app, path)
+                elif path.suffix == ".iwa" and path.parent == FIXTURES / root:
+                    # Detached objects lack a document root.
+                    records = list(archive.read(path))
+                    app = root
+                else:
+                    continue
+                name = path.relative_to(FIXTURES).as_posix()
+                target = built if name in source_built else native
+                target.add(records, app)
+        for catalog in (native, built):
+            malformed = [
+                row
+                for row in catalog.rows()
+                if row.get("reason") in inventory.MALFORMED
+            ]
+            self.assertFalse(malformed, malformed)
+        missing = sorted(
+            f"{owner}#{tag} {field.name}"
+            for owner, message in self.catalog.messages.items()
+            for tag, field in message.fields.items()
+            if field.basis == "Native" and (owner, tag) not in native.fields
+        )
+        self.assertEqual(missing, [])
 
     def test_declarations_include_nested_fields_extensions_and_enums(self):
         def counts(node):
