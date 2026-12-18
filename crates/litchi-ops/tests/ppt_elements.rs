@@ -252,6 +252,28 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
+fn scaled_powerpoint_table_keeps_its_grid_and_fill() {
+    use litchi_ops::Key;
+    let table = "/slide[11]/table[1]";
+    let first = "/slide[11]/table[1]/tr[1]/tc[1]";
+    let source = eager(&fixture(TABLES));
+    let fill = prop(&source, first, "fill").unwrap();
+    let add = source
+        .add(table, NewNode::wire("col").prop(Key::wire("text"), "Added"))
+        .unwrap();
+    let wider = reopen(&add.file);
+    assert_eq!(prop(&wider, first, "fill"), Some(fill.clone()));
+    assert_eq!(
+        prop(&wider, "/slide[11]/table[1]/tr[1]/tc[2]", "fill"),
+        Some(fill)
+    );
+    assert_eq!(text(&wider, "/slide[11]/table[1]/tr[5]/tc[2]"), "Added");
+    let smaller = reopen(&wider.remove("/slide[11]/table[1]/tr[1]").unwrap());
+    assert_eq!(prop(&smaller, table, "rows").as_deref(), Some("4"));
+    assert_eq!(text(&smaller, "/slide[11]/table[1]/tr[4]/tc[2]"), "Added");
+}
+
+#[test]
 fn table_insertions_seed_cells_and_round_trip_at_each_position() {
     use litchi_ops::{Key, Placement};
     let table = "/slide[1]/table[1]";
