@@ -726,3 +726,256 @@ fn relative_character_style_effects_cannot_be_overridden_reliably() {
         }
     }
 }
+
+fn span(paragraph: usize, start: u32, end: u32) -> TextTarget {
+    TextTarget::BodySpan {
+        paragraph: Position::new(paragraph),
+        start,
+        end,
+    }
+}
+
+#[test]
+fn pending_effects_follow_the_original_text_through_structure_and_run_changes() {
+    use litchi_doc::body_text::{CharacterEffect as E, CharacterProperty};
+    use litchi_doc::writer::StyleDefinition;
+
+    #[derive(Debug, Clone, Copy)]
+    enum Change {
+        Move,
+        Insert,
+        Remove,
+        Prefix,
+        ParagraphText,
+        Split,
+        Merge,
+    }
+
+    for (effect, opcode) in [
+        (E::Caps, 0x083bu16),
+        (E::SmallCaps, 0x083a),
+        (E::Strike, 0x0837),
+        (E::DoubleStrike, 0x2a53),
+        (E::Outline, 0x0838),
+        (E::Shadow, 0x0839),
+        (E::Vanish, 0x083c),
+    ] {
+        let mut builder = Builder::new();
+        let [lo, hi] = opcode.to_le_bytes();
+        let enabled = builder
+            .add_style(
+                StyleDefinition::new(litchi_doc::StyleKind::Character, "Enabled")
+                    .with_base_style(10)
+                    .with_property_sets(vec![vec![lo, hi, 1]]),
+            )
+            .unwrap();
+        for text in ["first", "alpha", "bravo", "omega"] {
+            builder.add_paragraph(text).unwrap();
+        }
+        let off = CharacterValue::Effect(effect, false);
+        let (source, _) = commit(&builder.build().unwrap(), |edit| {
+            for i in 0..4 {
+                edit.stage_explicit_run_effect(span(i, 0, 5), off).unwrap();
+            }
+        });
+        for change in [
+            Change::Move,
+            Change::Insert,
+            Change::Remove,
+            Change::Prefix,
+            Change::ParagraphText,
+            Change::Split,
+            Change::Merge,
+        ] {
+            let prefix = matches!(change, Change::Prefix | Change::ParagraphText);
+            let target = span(1, u32::from(prefix), 5);
+            for conflict in [false, true] {
+                let mut edit = source.edit().unwrap();
+                edit.stage_explicit_run_effect(target, off).unwrap();
+                assert_eq!(edit.changes().unwrap().len(), 0);
+                if conflict {
+                    let affected = if matches!(change, Change::Split) {
+                        span(1, 2, 5)
+                    } else {
+                        target
+                    };
+                    edit.set_character_value(affected, CharacterValue::Style(enabled))
+                        .unwrap();
+                }
+                let position = match change {
+                    Change::Move => {
+                        edit.move_paragraph(Position::new(1), Position::new(2))
+                            .unwrap();
+                        2
+                    },
+                    Change::Insert => {
+                        edit.insert_paragraph(Position::new(0), "added").unwrap();
+                        2
+                    },
+                    Change::Remove => {
+                        edit.remove_paragraph(Position::new(0)).unwrap();
+                        0
+                    },
+                    Change::Prefix => {
+                        edit.replace_text(span(1, 0, 1), "prefix😀").unwrap();
+                        1
+                    },
+                    Change::ParagraphText => {
+                        edit.replace_paragraph(Position::new(1), "prefix😀lpha")
+                            .unwrap();
+                        1
+                    },
+                    Change::Split | Change::Merge => {
+                        edit.set_character_property(span(1, 2, 5), CharacterProperty::Bold, true)
+                            .unwrap();
+                        if matches!(change, Change::Merge) {
+                            edit.set_character_property(
+                                span(1, 0, 2),
+                                CharacterProperty::Bold,
+                                true,
+                            )
+                            .unwrap();
+                        }
+                        1
+                    },
+                };
+                if position != 1 || prefix {
+                    // The same coordinates now name unrelated text.
+                    edit.stage_explicit_run_effect(target, CharacterValue::Effect(effect, true))
+                        .unwrap();
+                }
+                let result = edit.commit();
+                if conflict {
+                    assert_eq!(
+                        refusal(result.unwrap_err()),
+                        Refusal::FormattingDependency,
+                        "{effect:?} {change:?}"
+                    );
+                    continue;
+                }
+                let saved = result.unwrap_or_else(|e| panic!("{effect:?} {change:?} {e:?}"));
+                let doc = reopen(saved.package());
+                let p = doc
+                    .body_paragraph(Position::new(position))
+                    .unwrap()
+                    .unwrap();
+                let runs = p.runs().unwrap();
+                let mut checked = String::new();
+                for run in &runs {
+                    if effect.value(run.properties()) == Some(false) {
+                        checked.push_str(run.text().unwrap());
+                    }
+                }
+                if prefix {
+                    assert!(checked.ends_with("lpha"));
+                } else {
+                    assert_eq!(checked, "alpha");
+                }
+                if matches!(change, Change::Split) {
+                    assert_eq!(runs.len(), 2);
+                    assert_eq!(runs[1].bold(), Some(true));
+                } else if matches!(change, Change::Merge) {
+                    assert_eq!(runs.len(), 1);
+                    assert_eq!(runs[0].bold(), Some(true));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_overlapping_replacement_cannot_reuse_an_effect_request() {
+    use litchi_doc::body_text::CharacterEffect;
+    let source = build(&["alpha", "other"]);
+    let mut edit = source.edit().unwrap();
+    let target = span(0, 0, 5);
+    edit.stage_explicit_run_effect(target, CharacterValue::Effect(CharacterEffect::Caps, false))
+        .unwrap();
+    edit.replace_text(target, "bravo").unwrap();
+    assert_eq!(
+        refusal(edit.commit().unwrap_err()),
+        Refusal::FormattingDependency
+    );
+}
+
+#[test]
+fn equal_effect_requests_allow_unrelated_splits_in_both_replay_modes() {
+    use litchi_doc::body_text::{CharacterEffect as E, CharacterProperty};
+
+    let text = build(&["ab😀cd"]);
+    let whole = span(0, 0, 6);
+    for effect in [
+        E::Caps,
+        E::SmallCaps,
+        E::Strike,
+        E::DoubleStrike,
+        E::Outline,
+        E::Shadow,
+        E::Vanish,
+    ] {
+        for enabled in [false, true] {
+            let value = CharacterValue::Effect(effect, enabled);
+            let (source, _) = commit(&text, |edit| {
+                edit.stage_explicit_run_effect(whole, value).unwrap();
+            });
+            let split = |edit: &mut litchi_doc::Edit<'static>| {
+                edit.set_character_property(span(0, 4, 6), CharacterProperty::Bold, true)
+                    .unwrap();
+            };
+            let (expected, _) = commit(&source, split);
+            for explicit in [false, true] {
+                let (result, _) = commit(&source, |edit| {
+                    if explicit {
+                        edit.stage_explicit_run_effect(whole, value).unwrap();
+                    } else {
+                        edit.stage_character_value(whole, value).unwrap();
+                    }
+                    assert_eq!(edit.changes().unwrap().len(), 0);
+                    split(edit);
+                });
+                assert_eq!(result.to_bytes().unwrap(), expected.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn effect_ranges_follow_field_insertions_and_removals_in_the_same_paragraph() {
+    use litchi_doc::body_text::{CharacterEffect, HyperlinkInsert};
+
+    let source = build(&["lead tail"]);
+    let effect = CharacterValue::Effect(CharacterEffect::Caps, true);
+    let first = Position::new(0);
+    let (linked, _) = commit(&source, |edit| {
+        edit.stage_character_value(span(0, 5, 9), effect).unwrap();
+        edit.insert_hyperlink(
+            first,
+            0,
+            &HyperlinkInsert {
+                instruction: r#"HYPERLINK "https://example.invalid""#.to_owned(),
+                text: "link 😀".to_owned(),
+            },
+        )
+        .unwrap();
+    });
+    let doc = reopen(&linked);
+    let end = u32::try_from(
+        doc.body_paragraph_text(first)
+            .unwrap()
+            .unwrap()
+            .encode_utf16()
+            .count(),
+    )
+    .unwrap();
+    let (removed, _) = commit(&linked, |edit| {
+        edit.stage_character_value(span(0, end - 4, end), effect)
+            .unwrap();
+        edit.remove_field(0).unwrap();
+    });
+    let p = reopen(&removed).body_paragraph(first).unwrap().unwrap();
+    let runs = p.runs().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].text().unwrap(), "lead ");
+    assert_eq!(runs[1].text().unwrap(), "tail");
+    assert_eq!(runs[1].all_caps(), Some(true));
+}
