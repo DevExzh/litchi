@@ -1362,6 +1362,16 @@ fn read_sheet(
         model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
         model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
         if let Some(extra) = setup.header_footer() {
+            // An enabled alternate with empty text suppresses the ordinary
+            // header and footer. Dropping the switch restores both.
+            for (enabled, field) in [
+                (extra.diff_first(), "HeaderFooter.differentFirst"),
+                (extra.diff_odd_even(), "HeaderFooter.differentOddEven"),
+            ] {
+                if enabled {
+                    recorder.unmapped(Category::HeadersFooters, location, field)?;
+                }
+            }
             for (text, field) in [
                 (extra.even_header(), "HeaderFooter.evenHeader"),
                 (extra.even_footer(), "HeaderFooter.evenFooter"),

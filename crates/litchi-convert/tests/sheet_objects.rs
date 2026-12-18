@@ -1846,3 +1846,55 @@ fn alternate_footers_and_printer_options_are_not_silently_discarded() {
         Err(Error::LossRefused{finding}) if finding.category == Category::HeadersFooters)
     );
 }
+
+#[test]
+fn blank_alternates_suppress_ordinary_print_text_and_block_strict_export() {
+    use litchi_convert::{Error, Location, OnLoss, convert_file};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("print.xls");
+    let output = dir.path().join("print.xlsx");
+    for (first, name) in [
+        (true, "HeaderFooter.differentFirst"),
+        (false, "HeaderFooter.differentOddEven"),
+    ] {
+        let mut book = Builder::new();
+        let sheet = book.add_worksheet("Print").unwrap();
+        let mut alternate = litchi_xls::HeaderFooter::default();
+        if first {
+            alternate.set_first(String::new(), String::new()).unwrap();
+        } else {
+            alternate.set_even(String::new(), String::new()).unwrap();
+        }
+        book.set_page_setup(
+            sheet,
+            PageSetupOptions {
+                header: "&LSection".into(),
+                footer: "&CPrint".into(),
+                header_footer: Some(alternate),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bytes = book.build().unwrap().to_bytes().unwrap();
+        std::fs::write(&input, &bytes).unwrap();
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let sheet_xml = open(&result.output);
+        let text = xml(&sheet_xml, "/xl/worksheets/sheet1.xml");
+        assert!(text.contains("&amp;CPrint") && text.contains("&amp;LSection"));
+        let finding = result
+            .report
+            .findings_in(Category::HeadersFooters)
+            .next()
+            .unwrap();
+        assert_eq!(finding.location, Location::Sheet { sheet: 0 });
+        assert!(matches!(&finding.reason, Reason::UnmappedSourceItem{name: n} if n == name));
+        std::fs::write(&output, b"unchanged").unwrap();
+        assert!(
+            matches!(convert_file(&input,&output,&Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused{finding: refused}) if refused.as_ref() == finding)
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"unchanged");
+    }
+}
