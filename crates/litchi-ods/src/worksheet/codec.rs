@@ -39,7 +39,7 @@ enum Kind {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum NamespaceKind {
     Office,
     Table,

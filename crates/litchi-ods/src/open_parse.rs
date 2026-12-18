@@ -120,7 +120,11 @@ impl<'a> OpenParse<'a> {
         let mut locate = LocateHandler::default();
         let mut named = NamesHandler::default();
         let mut worksheet = WorksheetHandler::new();
-        let mut tokens = DEFER_CELLS.then(|| replay::Tokens::new(content_xml));
+        let mut tokens = if DEFER_CELLS && names_error.is_none() {
+            replay::Tokens::new(content_xml)
+        } else {
+            None
+        };
         let mut validate_error = None;
 
         loop {
@@ -447,10 +451,12 @@ mod tests {
     }
 
     #[test]
-    fn package_projection_matches_the_source_reader_across_blocks_and_fallbacks() {
-        let cell = r#"<t:table-cell o:value-type="string"><p:p>Text held until structural validation has succeeded. é&amp;<![CDATA[文]]>&#33;</p:p ></t:table-cell>"#;
+    fn package_projection_matches_the_source_reader_on_repeated_tokens_and_fallbacks() {
+        let cell = r#"<t:table-cell o:value-type="string"><p:p>A long paragraph keeps the repeated text and character references within the replay budget even for separate XML events. é&amp;<![CDATA[文]]>&#33;</p:p ></t:table-cell>"#;
         for cells in [
             cell.repeat(1200),
+            format!("{}{}", "<t:table-column/>".repeat(5000), cell),
+            format!("{cell}{}", cell.replace('é', "ü")),
             format!(r#"{cell}<t:table-cell xmlns:o="urn:other" o:value="2"/>{cell}"#),
             format!(r#"{cell}<!--{}-->{cell}"#, "x".repeat(300)),
             format!(
