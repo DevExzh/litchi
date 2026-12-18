@@ -114,6 +114,26 @@ body in page order. A floating table has no `/body/tbl[N]` path. Use
 `Package::page_drawables()` for the zero-based page number and contents
 of each object, or `Package::page_text_blocks()` for text alone.
 
+The Pages text view and `query("drawing")` include these objects in page
+order. The path `/drawing[N]` counts them from one across all pages. The
+read-only properties `page`, `type` and `text` give the one-based page,
+the kind (`textbox`, `shape` or `table`) and the visible text. A table also
+has `name`, `rows` and `columns`. An inline object stays with its body
+anchor and has no page drawing path.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let file = litchi::open("../../test-data/iwork/pages/floating-table.pages")?;
+    let table = file.get("/drawing[2]")?;
+    assert_eq!(
+        table.view().text()?.as_deref(),
+        Some("TINY_A1\tTINY_B1\nTINY_A2\tTINY_B2")
+    );
+    assert_eq!(file.query("drawing[type=table]")?.count(), 1);
+    Ok(())
+}
+```
+
 ```rust
 use litchi::pages::{Package, drawable::PageDrawable};
 

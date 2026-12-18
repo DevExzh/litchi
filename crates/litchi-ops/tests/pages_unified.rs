@@ -344,6 +344,65 @@ fn page_layout_exports_floating_text_without_a_body() {
 }
 
 #[test]
+fn text_view_and_read_only_paths_include_page_drawings() {
+    use litchi_ops::view::Mode;
+
+    let file = read("pages/floating-text.pages");
+    let before = file.to_bytes().unwrap();
+    let view = file.view(Mode::Text).unwrap();
+    assert_eq!(view, "TEXT_BOX_rot30\nSHAPE_rot30\n");
+    for (index, kind, expected) in [
+        (1, "textbox", "TEXT_BOX_rot30"),
+        (2, "shape", "SHAPE_rot30"),
+    ] {
+        let path = format!("/drawing[{index}]");
+        assert_eq!(text(&file, &path).as_deref(), Some(expected));
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some(kind));
+        assert_eq!(prop(&file, &path, "page").as_deref(), Some("1"));
+        assert_eq!(prop(&file, &path, "text").as_deref(), Some(expected));
+        assert!(file.view(Mode::Annotated).unwrap().contains(&path));
+    }
+    assert_eq!(file.query("drawing[page=1]").unwrap().count(), 2);
+    assert_eq!(file.query("drawing[type=textbox]").unwrap().count(), 1);
+    assert_eq!(file.query("drawing[page=2]").unwrap().count(), 0);
+    assert!(file.get("/body").is_err());
+    assert!(file.get("/drawing[3]").is_err());
+    assert!(
+        file.set(
+            "/drawing[1]",
+            props! { litchi_ops::Key::wire("text") => "x" }
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn a_page_table_has_a_drawing_path_and_no_body_cell_paths() {
+    use litchi_ops::view::Mode;
+
+    let file = read("pages/floating-table.pages");
+    let path = "/drawing[2]";
+    let table = "TINY_A1\tTINY_B1\nTINY_A2\tTINY_B2";
+    assert_eq!(text(&file, path).as_deref(), Some(table));
+    assert_eq!(prop(&file, path, "type").as_deref(), Some("table"));
+    assert_eq!(
+        prop(&file, path, "name").as_deref(),
+        Some("TinyFloatingTable")
+    );
+    assert_eq!(prop(&file, path, "rows").as_deref(), Some("2"));
+    assert_eq!(prop(&file, path, "columns").as_deref(), Some("2"));
+    assert_eq!(prop(&file, "/drawing[1]", "rows"), None);
+    assert_eq!(file.query("drawing[type=table]").unwrap().count(), 1);
+    assert_eq!(file.query("tc").unwrap().count(), 0);
+    assert!(file.get("/body/tbl[1]").is_err());
+    assert_eq!(
+        file.view(Mode::Text).unwrap(),
+        format!("LAYOUT_TABLE_PAGE_MARKER\n{table}\n")
+    );
+}
+
+#[test]
 fn page_layout_keeps_stored_body_content_out_of_reads_and_edits() {
     let package =
         litchi_pages::Package::open(fixture("pages/body-table-cells-native.pages")).unwrap();
@@ -1738,6 +1797,7 @@ fn inline_text_boxes_are_read_at_the_body_anchor() {
     let commit = edit.commit().unwrap();
     let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
     assert!(file.text().unwrap().contains("Inline text"));
+    assert_eq!(file.query("drawing").unwrap().count(), 0);
     #[cfg(feature = "markdown")]
     assert!(
         litchi_ops::markdown::ToMarkdown::to_markdown(&file)

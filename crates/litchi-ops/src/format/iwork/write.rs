@@ -193,7 +193,7 @@ pub(crate) fn resolve<'f, F: Flavor>(
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::<F>::new(file), query.clone())?;
         #[cfg(feature = "pages")]
-        super::pages::check_note_query(file, walk.plan())?;
+        super::pages::check_query(file, walk.plan())?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(refusal(
                 Code::InvalidSelector,

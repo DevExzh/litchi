@@ -1303,7 +1303,7 @@ pub(crate) fn query<'f, 'q>(
         #[cfg(feature = "pages")]
         FileFormat::Pages => {
             let walk = crate::query::run(Nav::new(file), selector)?;
-            pages::check_note_query(file, walk.plan())?;
+            pages::check_query(file, walk.plan())?;
             Walks::Pages(walk)
         },
         #[cfg(feature = "keynote")]

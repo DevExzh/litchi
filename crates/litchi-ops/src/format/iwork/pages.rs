@@ -50,7 +50,7 @@ use crate::value::ValueType;
 
 kinds! {
     /// The element kinds of a Pages document.
-    Kind: &crate::path::vocabulary::WORD, root Document {
+    Kind: &crate::path::vocabulary::PAGES, root Document {
         Document => "document",
         Body => "body",
         Paragraph => "p",
@@ -65,6 +65,7 @@ kinds! {
         Endnotes => "endnotes",
         Endnote => "endnote",
         Chart => "chart",
+        Drawing => "drawing",
     }
 }
 
@@ -75,6 +76,15 @@ const DOCUMENT_PROPS: &[PropSpec] = &[
 ];
 
 const BODY_PROPS: &[PropSpec] = &[PropSpec::new("paragraphCount", ValueType::Int)];
+
+const DRAWING_PROPS: &[PropSpec] = &[
+    PropSpec::new("page", ValueType::Int),
+    PropSpec::new("type", ValueType::Text),
+    PropSpec::new("text", ValueType::Text),
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("rows", ValueType::Int),
+    PropSpec::new("columns", ValueType::Int),
+];
 
 /// A property `set` writes and `add` accepts.
 const fn addable(name: &'static str, ty: ValueType) -> PropSpec {
@@ -250,7 +260,13 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "document",
             &["document"],
             &[],
-            &[Kind::Body, Kind::Section, Kind::Footnotes, Kind::Endnotes],
+            &[
+                Kind::Body,
+                Kind::Section,
+                Kind::Footnotes,
+                Kind::Endnotes,
+                Kind::Drawing,
+            ],
             &["/"],
             DOCUMENT_PROPS,
         ),
@@ -370,6 +386,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             &["/body/chart[N]"],
             CHART_PROPS,
+        ),
+        element(
+            Kind::Drawing,
+            "drawing",
+            &["drawing"],
+            &[Kind::Document],
+            &[],
+            &["/drawing[N]"],
+            DRAWING_PROPS,
         ),
     ],
     gaps: &GAPS,
@@ -567,7 +592,18 @@ pub(super) fn check_note_placement(file: &Iwork) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_note_query(file: &Iwork, plan: &crate::query::Plan<'_>) -> Result<()> {
+pub(super) fn check_query(file: &Iwork, plan: &crate::query::Plan<'_>) -> Result<()> {
+    if plan.format() != FileFormat::Pages {
+        return Ok(());
+    }
+    const DRAWINGS: u128 = 1 << Kind::Drawing as u8;
+    if plan
+        .compounds
+        .iter()
+        .any(|entry| !entry.any && entry.kinds & DRAWINGS != 0)
+    {
+        check_drawings(file)?;
+    }
     const REGIONS: u128 = (1 << Kind::Header as u8) | (1 << Kind::Footer as u8);
     if plan
         .compounds
@@ -580,11 +616,10 @@ pub(super) fn check_note_query(file: &Iwork, plan: &crate::query::Plan<'_>) -> R
         | (1 << Kind::Footnote as u8)
         | (1 << Kind::Endnotes as u8)
         | (1 << Kind::Endnote as u8);
-    if plan.format() == FileFormat::Pages
-        && plan
-            .compounds
-            .iter()
-            .any(|compound| !compound.any && compound.kinds & NOTES != 0)
+    if plan
+        .compounds
+        .iter()
+        .any(|compound| !compound.any && compound.kinds & NOTES != 0)
     {
         check_note_placement(file)?;
     }
@@ -626,6 +661,7 @@ pub(crate) fn build_full(package: &Package) -> Result<(super::Tree, Box<[super::
 fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[super::Part]>)> {
     let mut tree = TreeBuilder::new(SPEC.elements, Pages::SINGLETONS);
     if !body_is_enabled(package)? {
+        build_drawings(package, &mut tree)?;
         tree.root()
             .prop("sectionCount", count(0))
             .prop("paragraphCount", count(0))
@@ -725,6 +761,7 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
             entry.text(note.text.as_ref()).leaf([index, 0, 0, 0]).done();
         }
     }
+    build_drawings(package, &mut tree)?;
     tree.root()
         .prop("sectionCount", count(sections.len()))
         .prop("paragraphCount", count(paragraphs))
@@ -760,6 +797,80 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
         }
     }
     Ok((tree.build(), parts.into_boxed_slice()))
+}
+
+/// A focused drawing read must report errors in the page lists even when
+/// an unrelated body read can still succeed.
+pub(super) fn check_drawings(file: &Iwork) -> Result<()> {
+    if let Some(package) = file.pages() {
+        package
+            .page_drawables()
+            .map_err(|e| failure(LeafError::Pages(e)))?;
+    }
+    Ok(())
+}
+
+/// Page objects are independent of the flowing body. Keep a single sequence
+/// across pages so an empty page costs nothing and an object never gets a
+/// writable paragraph or body table address.
+fn build_drawings(package: &Package, tree: &mut TreeBuilder<Kind>) -> Result<()> {
+    use litchi_pages::drawable::PageDrawable;
+
+    let Some(drawings) = super::optional_read(
+        package
+            .page_drawables()
+            .map_err(|e| failure(LeafError::Pages(e))),
+    )?
+    else {
+        return Ok(());
+    };
+    let mut remaining = litchi_core::text_output::DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize;
+    let limit = || {
+        crate::Error::new(
+            Code::LimitExceeded,
+            "Pages drawings exceed the text output limit",
+        )
+        .with_format(FileFormat::Pages)
+    };
+    for (page, drawing) in drawings {
+        let page_number = page.get().checked_add(1).ok_or_else(|| {
+            crate::Error::new(
+                Code::LimitExceeded,
+                "Pages page number exceeds the index limit",
+            )
+            .with_format(FileFormat::Pages)
+        })?;
+        let mut entry = tree
+            .push(ROOT, Kind::Drawing)
+            .prop("page", count(page_number));
+        let (kind, value) = match drawing {
+            PageDrawable::TextBox(value) => ("textbox", value.clone()),
+            PageDrawable::Shape(value) => ("shape", value.clone()),
+            PageDrawable::Table { cells, .. } => {
+                let table = cells.table();
+                entry = entry
+                    .prop("name", text(Some(table.name())))
+                    .label(Some(table.name()))
+                    .prop("rows", count(table.row_count() as usize))
+                    .prop("columns", count(table.column_count() as usize));
+                ("table", table.display_text(remaining).ok_or_else(limit)?)
+            },
+            _ => {
+                return Err(crate::Error::new(
+                    Code::UnsupportedCapability,
+                    "this Pages drawing has no text projection",
+                )
+                .with_format(FileFormat::Pages));
+            },
+        };
+        remaining = remaining.checked_sub(value.len()).ok_or_else(limit)?;
+        entry
+            .prop("type", text(Some(kind)))
+            .prop("text", text(Some(&value)))
+            .text(value)
+            .done();
+    }
+    Ok(())
 }
 
 /// The body tables: a stand-in per table holding its name; returns the

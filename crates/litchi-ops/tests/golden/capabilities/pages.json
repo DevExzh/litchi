@@ -190,6 +190,10 @@
         {
           "element": "endnotes",
           "pathSegment": "endnotes"
+        },
+        {
+          "element": "drawing",
+          "pathSegment": "drawing"
         }
       ],
       "properties": {
@@ -828,6 +832,68 @@
           "type": "font-size",
           "add": false,
           "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "pages",
+      "element": "drawing",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/drawing[N]"
+        ]
+      },
+      "properties": {
+        "page": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rows": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columns": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         }
       },
