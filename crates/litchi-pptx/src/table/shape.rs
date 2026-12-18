@@ -2801,8 +2801,8 @@ fn public_cell_text_and_table_switches_keep_their_lexical_projection() {
         .replace(" &#49; ", "&#49;");
     let valid = Table::from_xml(unpadded.as_bytes()).unwrap();
     assert!(valid.properties().unwrap().unwrap().first_row);
-    assert_eq!(
-        table.cell(0, 0).unwrap().unwrap().text().unwrap(),
-        "foreign shownhidden"
-    );
+    let cell = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(cell.text().unwrap(), "foreign\nshownhidden");
+    let display = cell.display_text_body().unwrap().unwrap();
+    assert_eq!(display.body.text(), "shown");
 }
