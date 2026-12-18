@@ -45,7 +45,7 @@ python3 -m tools.iwork cells "$src-resaved.numbers" --model 904538 --cell B2
 | `TN.DocumentArchive#6` | `theme` | Native | Spreadsheet theme link, type 12009. |
 | `TN.DocumentArchive#7` | `uistate` | Layout | Inline view state. Also look for a separate view-state root. |
 | `TN.DocumentArchive#8` | `super` | Native | Embedded application document. Its field 4 leads to the shared calculation engine. |
-| `TN.DocumentArchive#9` | `custom_format_list` | Native | Direct custom format collection. Look for an inherited collection as well. |
+| `TN.DocumentArchive#9` | `custom_format_list` | Layout | Direct custom format collection. Look for an inherited collection as well. |
 | `TN.DocumentArchive#10` | `printer_id` | Layout | Printer identifier for physical output. |
 | `TN.DocumentArchive#11` | `paper_id` | Native | Paper identifier. The string `na-letter` accompanies a 612 by 792 point page. |
 | `TN.DocumentArchive#12` | `page_size` | Native | Sheet paper dimensions in points before orientation and margins. |

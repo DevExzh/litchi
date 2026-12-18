@@ -133,7 +133,7 @@ codes are powers of two, with largest and smallest stored separately.
 
 Modern Numbers documents reach type `222` through
 `TN.DocumentArchive#8 → TSA.DocumentArchive#12`. A direct
-`TN.DocumentArchive#9` route also exists. Match both UUID words
+`TN.DocumentArchive#9` route is also declared. Match both UUID words
 against the registry's field 1 and select field 2 at the **same
 position**. Check that the two lists have equal lengths and that
 the match is unique. A local format key cannot index this registry.
@@ -148,15 +148,15 @@ the match is unique. A local format key cannot index this registry.
 | `TSK.CustomFormatArchive#1` | `name` | Native | Format name as presented in the document, for example Native Label. |
 | `TSK.CustomFormatArchive#2` | `format_type_pre_bnc` | Native | Compatibility type discriminator. Modern custom number, text and date entries also set field 5. |
 | `TSK.CustomFormatArchive#3` | `default_format` | Native | Default pattern and cached formatting parameters. |
-| `TSK.CustomFormatArchive#4` | `conditions` | Native | Additional conditional forms of this pattern, each with its own formatting parameters. |
+| `TSK.CustomFormatArchive#4` | `conditions` | Layout | Additional conditional forms of this pattern, each with its own formatting parameters. |
 | `TSK.CustomFormatArchive#5` | `format_type` | Native | Current custom type. Compare it with the referring format's type before substitution. |
 
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
-| `TSK.CustomFormatArchive.Condition#1` | `condition_type` | Native | Predicate discriminator for choosing the alternate pattern. |
+| `TSK.CustomFormatArchive.Condition#1` | `condition_type` | Layout | Predicate discriminator for choosing the alternate pattern. |
 | `TSK.CustomFormatArchive.Condition#2` | `condition_value` | Layout | Older threshold value. Preserve it independently of the double in field 4. |
-| `TSK.CustomFormatArchive.Condition#3` | `condition_format` | Native | Format to apply when this condition matches. |
-| `TSK.CustomFormatArchive.Condition#4` | `condition_value_dbl` | Native | Numeric comparison value in double precision. |
+| `TSK.CustomFormatArchive.Condition#3` | `condition_format` | Layout | Format to apply when this condition matches. |
+| `TSK.CustomFormatArchive.Condition#4` | `condition_value_dbl` | Layout | Numeric comparison value in double precision. |
 
 ### Worked text example
 
