@@ -26,11 +26,12 @@ pub(super) fn observed_text(file: &File) -> litchi_ops::Result<String> {
         lines.retain(|line| !line.is_empty());
         lines.join("\n")
     };
-    // The standalone generator must also compile against the older API.
+    // Numbers plain text keeps lowercase booleans and intervening zero
+    // duration units. The standalone generator also targets the older API.
     #[cfg(test)]
     assert_eq!(
         file.text()?,
-        project(|cell| cell.display_text().to_string())
+        project(|cell| cell.display_value().to_string())
     );
     Ok(project(|cell| cell.value().as_text()))
 }

@@ -71,8 +71,8 @@ fn stored_results_determine_plain_text_stream_and_byte_limits() -> TestResult {
 fn empty_cached_text_suppresses_the_expression_but_a_missing_cache_keeps_it() -> TestResult {
     use litchi_numbers::table::FormulaCachedValue;
 
-    let mut table = TableBuilder::new("Results", Dimensions::new(1, 5));
-    for column in 0..5 {
+    let mut table = TableBuilder::new("Results", Dimensions::new(1, 7));
+    for column in 0..7 {
         table
             .set(At::new(0, column), Value::Formula("=A2".to_owned()))
             .unwrap();
@@ -82,13 +82,16 @@ fn empty_cached_text_suppresses_the_expression_but_a_missing_cache_keeps_it() ->
         (1, FormulaCachedValue::Boolean(false)),
         (2, FormulaCachedValue::date(120.0)?),
         (3, FormulaCachedValue::duration(90.0)?),
+        (4, FormulaCachedValue::duration(60.0)?),
+        (5, FormulaCachedValue::duration(86_400.123)?),
     ] {
         table.set_formula_cache(At::new(0, column), cache)?;
     }
     let mut sheet = SheetBuilder::new("Summary", 0);
     assert!(sheet.push_table(table.finish()?).is_ok());
     let book = Workbook::from_sheets(vec![sheet.finish()])?;
-    let expected = "Summary\nResults\nfalse\n2001-01-01 00:02:00\n1m 30s\n=A2";
+    let expected =
+        "Summary\nResults\nfalse\n2001-01-01 00:02:00\n1m 30s\n1m 0s\n24h 0m 0.123s\n=A2";
     assert_eq!(book.plain_text()?, expected);
     assert_eq!(book.text_len(), expected.len());
     Ok(())
