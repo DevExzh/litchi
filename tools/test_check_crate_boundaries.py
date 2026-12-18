@@ -19491,6 +19491,20 @@ fn rewrite_movie_title_operation(
                 destination.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
             writer = root / boundaries.IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE
             original = writer.read_text(encoding="utf-8")
+            audit = boundaries.audit_iwa_numbers_wire_table_merge_writer_source_topology
+            self.assertEqual(audit(root), [])
+            writer.write_text(
+                original + "\nfn clear() { let action = RootAction::Remove; }\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(any("preserve the empty owner" in item for item in audit(root)))
+
+            writer.write_text(
+                original.replace("replacement_next", "discarded_cursor"),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("owner lifecycle" in item for item in audit(root)))
+
             writer.write_text(
                 original.replace("gather_source", "gather_source_removed")
                 + "\nuse litchi_pages::Package;\n",

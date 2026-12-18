@@ -19423,9 +19423,10 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
             "same_region_set",
         ),
         "owner lifecycle": (
-            ("RemoveOwner", "RootAction::Remove"),
             ("ReplaceOwner", "RootAction::Replace"),
             ("AppendOwner", "RootAction::Append"),
+            ("rewrite_store",),
+            ("replacement_next",),
             ("next_index",),
         ),
         "bounded output": (
@@ -19449,6 +19450,12 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
                 f"Numbers wire table-merge writer is missing {label} marker: "
                 f"{writer_path}"
             )
+
+    # Removing the last formula preserves the native owner and its index cursor.
+    if _table_merge_transaction_has_marker(code, ("RemoveOwner", "RootAction::Remove")):
+        violations.append(
+            f"Numbers wire table-merge writer must preserve the empty owner: {writer_path}"
+        )
 
     if owner_absolute.is_file():
         owner_source = _mask_rust_cfg_test_items(
