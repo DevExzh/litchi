@@ -621,6 +621,31 @@ are the lower-case month names. A1, A2 and A3 store the strings
 `Region`, `North` and `South`. Scanning only the string list misses
 all four month names.
 
+To assign a physical address to a fragment, follow the calculation
+engine's tag 14 to the manager. Follow each tag 4 reference to a tile.
+In each tile entry, tag 3 groups uses by table UUID, then column UUID,
+then row UUID. Match the table against both the manager's tag 3 entry
+and the table model's tag 1. Follow tag 46 of that model to its base
+UID map, type 6267.
+
+1. Find the column UUID in the vector at tag 1. Read the same slot in
+   tag 2 to get the zero-based column. The entry at that column in
+   tag 3 must point back to the original slot.
+2. Do the same with tags 4, 5 and 6 for the row.
+3. Check that at least one axis is in the corresponding leading header
+   band and in the manager's list of header rows or columns. Skip deleted
+   tables. A retained use can outlive an axis, and pivot names can use
+   identities absent from the grid. Keep the UUIDs in these cases.
+
+A single fragment can have several uses. In a Numbers table where
+B1 and F1 both contain `1`, their shared name has precedent (2, 1).
+Changing B1 to `-999.5` leaves F1 at that precedent. The new name
+gets its own entry with precedent (11, 1) and one use at B1. Clearing
+G1 removes its use of `0` while A8 keeps the same name and precedent
+(6, 1). The manager and the axis map stay unchanged in this example.
+An edit to one header therefore needs to account for other uses of
+the same name.
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TST.HeaderNameMgrArchive#1` | `owner_uid` | Native | Persistent UUID of the owner of the header-name index. |

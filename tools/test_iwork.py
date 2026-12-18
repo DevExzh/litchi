@@ -20,6 +20,7 @@ from tools.iwork import (
     archive,
     cells,
     diagnostics,
+    headers,
     links,
     lists,
     owners,
@@ -337,6 +338,140 @@ class CalculationOwners(unittest.TestCase):
         )
         grid, hidden = owners.table_owners(legacy, "pages")
         self.assertEqual((grid["status"], hidden["status"]), ("found", "unmapped"))
+
+
+class HeaderNames(unittest.TestCase):
+    def test_axis_requires_inverse_maps_in_either_encoding(self):
+        first = field(1, 10) + field(2, 1)
+        second = field(1, 20) + field(2, 1)
+        ids = field(1, first) + field(1, second)
+        columns = field(2, b"\x01\x00") + field(3, 1) + field(3, 0)
+        self.assertEqual(
+            headers._axis(ids + columns, 1, 2),
+            {
+                diagnostics.uuid_from_pair(first): 1,
+                diagnostics.uuid_from_pair(second): 0,
+            },
+        )
+        for body in [
+            ids + field(2, b"\x01\x00") + field(3, b"\x00\x01"),
+            ids + field(2, b"\x00\x00") + field(3, b"\x00\x01"),
+            ids + field(2, b"\x02\x01") + field(3, b"\x00\x01"),
+            field(1, first) * 2 + columns,
+            ids + field(2, b"\x01\x80"),
+            ids,
+        ]:
+            with self.assertRaises(ValueError):
+                headers._axis(body, 1, 2)
+        with patch.object(headers, "MAX_FIELDS", 1), self.assertRaises(ValueError):
+            headers._axis(ids + columns, 1, 2)
+
+    def test_preserves_presence_and_rejects_ambiguous_tiles(self):
+        root = record(1, 1, field(8, field(4, ref(2))))
+        engine = record(2, 4000, field(14, ref(3)))
+        manager = record(3, 6366, field(4, ref(4)))
+        precedent = field(2, b"\x0d\x01\x00\x02\x00")
+        entry = field(1, b"one") + precedent
+        empty = field(1, b"two") + precedent + field(3, b"")
+        tile = record(4, 6365, field(3, entry) + field(3, empty))
+        records = [root, engine, manager, tile]
+        first, second = headers.header_names(records, "numbers")
+        self.assertEqual(first["precedent"], {"packed": 0x20001})
+        self.assertEqual(first["offset"], 100)
+        self.assertIsNone(first["uses"])
+        self.assertEqual(second["uses"], [])
+        for broken in [
+            records[1:],
+            records[:-1],
+            records + [tile],
+            [root, engine, record(3, 6366, manager.payload * 2), tile],
+            [root, engine, manager, record(4, 6001, tile.payload)],
+        ]:
+            with self.assertRaises(ValueError):
+                list(headers.header_names(broken, "numbers"))
+
+    def test_retired_and_non_header_uses_keep_their_identities(self):
+        def uid(i):
+            return field(1, i) + field(2, 0)
+
+        owner, col, row = uid(1), uid(2), uid(3)
+        uuid = diagnostics.uuid_from_pair(owner)
+        model = record(
+            5,
+            6001,
+            field(1, uuid.hex.encode())
+            + field(6, 1)
+            + field(7, 1)
+            + field(9, 1)
+            + field(46, ref(6)),
+        )
+        axes = record(
+            6,
+            6267,
+            field(1, col)
+            + field(2, 0)
+            + field(3, 0)
+            + field(4, row)
+            + field(5, 0)
+            + field(6, 0),
+        )
+        column = field(1, col) + field(2, row)
+        use = field(1, field(1, owner) + field(2, field(1, column)))
+
+        def resolve(extra, more=()):
+            manager = record(3, 6366, field(3, field(1, owner) + extra))
+            objects = archive.object_index([model, axes, *more])
+            tables = headers._tables(manager, objects)
+            (item,) = headers._uses(use, tables)
+            return item
+
+        header = field(5, row)
+        found = resolve(header)
+        self.assertEqual(found["cell"], "A1")
+        self.assertEqual(resolve(b"")["status"], "outside current headers")
+        for item in [
+            resolve(header + field(3, 1)),
+            resolve(header, [record(7, 6001, model.payload)]),
+        ]:
+            self.assertNotIn("cell", item)
+            self.assertEqual(item["table_uuid"], str(uuid))
+            self.assertEqual(item["row_uuid"], found["row_uuid"])
+            self.assertEqual(item["column_uuid"], found["column_uuid"])
+        with patch.object(headers, "MAX_FIELDS", 1), self.assertRaises(ValueError):
+            headers._uses(use * 2, {})
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_native_headers_resolve_shared_names_and_keep_pivot_ids(self):
+        def names(path):
+            records = list(archive.read(FIXTURES / "numbers" / path))
+            return {t["fragment"]: t for t in headers.header_names(records, "numbers")}
+
+        mixed = names("mixed-controls.numbers")
+        self.assertEqual(mixed["0"]["uses"], [])
+        self.assertEqual([s["cell"] for s in mixed["2"]["uses"]], ["F1", "C1"])
+        self.assertEqual(mixed["choice"]["uses"][0]["cell"], "F1")
+        pivot = names("pivot-all-summary-functions-native.numbers")
+        for key in ("columns", "rows"):
+            (site,) = pivot[key]["uses"]
+            self.assertEqual(site["status"], "missing axis identity")
+            self.assertEqual(site["model"], 906406)
+            self.assertNotIn("cell", site)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_cli_month_name_uses_the_table_map_without_protoc(self):
+        out = io.StringIO()
+        source = str(FIXTURES / "numbers/chart-arrangement-native.numbers")
+        with (
+            patch.object(schema.Schema, "load", side_effect=AssertionError),
+            redirect_stdout(out),
+        ):
+            self.assertEqual(
+                cli.main(["headers", source, "--find", "ApR", "--json"]), 0
+            )
+        item = json.loads(out.getvalue())
+        self.assertEqual(item["fragment"], "april")
+        self.assertEqual(item["precedent"], {"column": 3, "row": 1})
+        self.assertEqual(item["uses"][0]["cell"], "B1")
 
 
 class PackedCells(unittest.TestCase):

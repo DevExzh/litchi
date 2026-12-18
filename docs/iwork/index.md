@@ -155,19 +155,28 @@ python3 -m tools.iwork cells test-data/iwork/keynote/slide-table-read-native.key
 python3 -m tools.iwork cells test-data/iwork/numbers/tiled-controls.numbers --cell C260 --resolve
 python3 -m tools.iwork owners test-data/iwork/pages/floating-table.pages
 python3 -m tools.iwork owners test-data/iwork/numbers/volatile-highlight-native.numbers --volatile
+python3 -m tools.iwork headers test-data/iwork/numbers/chart-arrangement-native.numbers --find april --json
 python3 -m tools.iwork inventory test-data/iwork/numbers/basic.numbers test-data/iwork/pages/basic.pages --check
 python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/directory/pages/basic.pages --type 11006
 ```
 
-`list`, `owners` and plain `cells` need only Python and `python-snappy`.
-`owners` also needs the document root and its calculation engine. With
-`--volatile` it shows the [volatile formula sets](formulas.md#volatile-formula-sets)
+`list`, `headers`, `owners` and plain `cells` need only Python and `python-snappy`.
+`headers` and `owners` require the document root and its calculation engine. With
+`--volatile`, `owners` shows the [volatile formula sets](formulas.md#volatile-formula-sets)
 for each resolved owner. The read commands
 accept a ZIP, a package directory with `Index.zip` or `Index/`, or a single
 `.iwa` stream. For a detached component, `--app numbers`, `--app pages`
 or `--app keynote` selects the application registry in `list`, `inspect`,
 `links`, `inventory` and `diff`. Use `--json` for one JSON object per line. Text and asset
 metadata in diagnostic output can be private.
+
+`headers` resolves [header names](tables.md#header-names) through the
+base table's row and column UUIDs. In the example, `april` has name
+precedent (3, 1) and one use at B1. Each use shows the model object
+number and cell address when available. `!?` marks an unresolved use.
+JSON retains all three UUIDs and the reason in `status`. A null `uses`
+means that the field was absent. An empty array means it was present
+with no listed uses.
 
 `cells --resolve` follows table-local keys and reports offsets within the
 owning member. For a pop-up menu it previews up to 32 typed items in wire

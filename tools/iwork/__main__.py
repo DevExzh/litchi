@@ -15,6 +15,7 @@ from pathlib import Path
 from .archive import Record, application, read
 from .cells import cells, tile_map, unpack_cell
 from .diagnostics import describe_diagnostic, table_diagnostics
+from .headers import header_names
 from .inventory import MALFORMED, Inventory, describe_row
 from .links import index_targets, references
 from .lists import LISTS, DataLists
@@ -73,6 +74,14 @@ def arguments(argv):
         help="include volatile coordinate sets by owner",
     )
     owners.add_argument("--json", action="store_true", help="one JSON object per line")
+    headers = sub.add_parser(
+        "headers", help="resolve table header names to cell addresses"
+    )
+    headers.add_argument("source", type=Path)
+    headers.add_argument(
+        "--find", help="case-insensitive substring of a header fragment"
+    )
+    headers.add_argument("--json", action="store_true", help="one JSON object per line")
     grid = sub.add_parser(
         "cells", help="show packed table records and their optional slots"
     )
@@ -496,6 +505,28 @@ def show_owners(args):
         raise ValueError("no table models match the selection")
 
 
+def show_headers(args):
+    records = list(read(args.source))
+    for item in header_names(records, application(records)):
+        if args.find and args.find.casefold() not in item["fragment"].casefold():
+            continue
+        if item["uses"] is None:
+            label = "uses absent"
+        else:
+            uses = [
+                f"{row['model']}!{row['cell']}"
+                if "cell" in row
+                else f"{row.get('model', row['table_uuid'])}!? ({row['status']})"
+                for row in item["uses"]
+            ]
+            label = ", ".join(uses) if uses else "no uses"
+        emit(
+            args,
+            item,
+            f"{item['tile']}/6365 @{item['offset']} {item['fragment']!r} {item['precedent']} → {label}",
+        )
+
+
 def run(args):
     if args.command == "decode":
         return decode(args)
@@ -503,6 +534,8 @@ def run(args):
         return grid(args)
     if args.command == "owners":
         return show_owners(args)
+    if args.command == "headers":
+        return show_headers(args)
     if args.command == "list":
         schema = None
     else:

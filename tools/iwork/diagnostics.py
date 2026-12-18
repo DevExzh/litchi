@@ -17,7 +17,8 @@ def _message(fields, tag):
     return fields[tag].value if tag in fields else b""
 
 
-def tracker(objects, app):
+def calculation_engine(objects, app):
+    """Follow the document's shared link to the saved calculation engine."""
     root = objects.get(1)
     if app not in ROOTS or not root or root.type_id != ROOTS[app][0]:
         return b""
@@ -28,8 +29,12 @@ def tracker(objects, app):
         return b""
     engine = objects.get(reference(shared[4].value))
     if engine and engine.type_id == 4000:
-        return _message(singular(engine.payload, {2: 2}), 2)
+        return engine.payload
     return b""
+
+
+def tracker(objects, app):
+    return _message(singular(calculation_engine(objects, app), {2: 2}), 2)
 
 
 def uuid_from_pair(data):
