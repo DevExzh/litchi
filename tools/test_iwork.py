@@ -1,0 +1,1409 @@
+"""Exercise iWork field lookup and binary inspection without installed Apple apps."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import struct
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.iwork import __main__ as cli
+from tools.iwork import (
+    archive,
+    cells,
+    diagnostics,
+    links,
+    lists,
+    owners,
+    registry,
+    schema,
+    wire,
+)
+
+FIXTURES = schema.ROOT / "test-data/iwork"
+HAVE_PROTO = (
+    shutil.which("protoc") and find_spec("google") and find_spec("google.protobuf")
+)
+HAVE_SNAPPY = find_spec("snappy")
+
+
+def uint(n):
+    data = bytearray()
+    while n > 127:
+        data.append(128 | (n & 127))
+        n >>= 7
+    return bytes(data) + bytes([n])
+
+
+def field(tag, value):
+    if isinstance(value, int):
+        return uint(tag << 3) + uint(value)
+    return uint((tag << 3) | 2) + uint(len(value)) + value
+
+
+def ref(identifier):
+    return field(1, identifier)
+
+
+def record(identifier, kind, data, index=0):
+    return archive.Record("Document.iwa", identifier, kind, 0, b"", 100, data, index)
+
+
+def section(header, payload=b""):
+    return uint(len(header)) + header + payload
+
+
+def info(kind, length, extra=b""):
+    return field(2, field(1, kind) + field(3, length) + extra)
+
+
+def frame(payload):
+    import snappy
+
+    data = snappy.compress(payload)
+    return b"\0" + len(data).to_bytes(3, "little") + data
+
+
+def packaged(*entries):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as writer:
+        for name, value in entries:
+            writer.writestr(name, value)
+    return data.getvalue()
+
+
+class Envelope(unittest.TestCase):
+    def test_asset_length_keeps_zero_distinct_from_absence(self):
+        payload = field(4, field(1, 3)) + field(4, field(1, 4) + field(18, 0))
+        entries = dict(links.asset_entries(record(2, 11006, payload)))
+        self.assertIsNone(entries[3]["materialized_length"])
+        self.assertEqual(entries[4]["materialized_length"], 0)
+        bad = field(4, field(1, 5) + field(18, 0) + field(18, 1))
+        with self.assertRaisesRegex(ValueError, "duplicate materialized length"):
+            dict(links.asset_entries(record(2, 11006, bad)))
+
+    def test_limits_and_unknown_wires(self):
+        maximum = (1 << 64) - 1
+        self.assertEqual(wire.varint(b"_" + uint(maximum), 1), (maximum, 11))
+        for invalid in (
+            b"\0",
+            uint(1 << 32),
+            b"\x08\x80",
+            b"\x08" + uint(maximum + 1),
+            b"\x09\x01",
+            b"\x12\x02a",
+            b"\x0b",
+            b"\x1dabc",
+        ):
+            with self.subTest(data=invalid), self.assertRaises(ValueError):
+                list(wire.tokens(invalid))
+        with patch.object(wire, "MAX_FIELDS", 1), self.assertRaises(ValueError):
+            list(wire.tokens(ref(1) * 2))
+
+    def test_header_offsets_and_difference_base(self):
+        header = ref(0) + info(6001, 2) + info(0, 3, field(7, 0))
+        header += info(0, 1, field(7, 0) + field(9, b""))
+        first = section(header, b"abcdef")
+        data = first + section(info(888, 0))
+        records = list(archive.records("part", data))
+        self.assertEqual([r.identifier for r in records], [0, 0, 0, None])
+        self.assertEqual([r.index for r in records], [0, 1, 2, 0])
+        self.assertEqual([r.type_id for r in records], [6001, 0, 0, 888])
+        self.assertEqual([r.schema_type for r in records], [6001, 6001, 0, 888])
+        self.assertEqual([r.payload for r in records], [b"ab", b"cde", b"f", b""])
+        for r in records:
+            self.assertEqual(data[r.offset : r.offset + len(r.payload)], r.payload)
+            self.assertEqual(
+                data[r.header_offset : r.header_offset + len(r.header)], r.header
+            )
+
+    def test_ambiguous_and_incomplete_headers(self):
+        for data in (
+            section(ref(1)),
+            section(ref(1) + ref(2) + info(1, 0)),
+            section(field(2, 2)),
+            section(field(2, ref(2))),
+            section(info(2, 0, ref(3))),
+            section(info(2, 1)),
+            section(info(1 << 32, 0)),
+            section(info(2, 0, field(7, b""))),
+        ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                list(archive.records("part", data))
+
+    def test_application_requires_an_unambiguous_root(self):
+        keynote = record(1, 1, field(2, ref(4)))
+        numbers = record(1, 1, field(8, b""))
+        self.assertEqual(archive.application([keynote]), "keynote")
+        self.assertEqual(archive.application([numbers]), "numbers")
+        self.assertIsNone(archive.application([record(2, 1, numbers.payload)]))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            archive.application([numbers, keynote])
+        self.assertIsNone(registry.lookup(1, None))
+        self.assertEqual(registry.lookup(1, "numbers"), "TN.DocumentArchive")
+        self.assertEqual(registry.lookup(1, "keynote"), "KN.DocumentArchive")
+
+    def test_reject_mixed_nested_and_linked_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "Index"
+            index.mkdir()
+            (index / "linked.iwa").symlink_to(root / "missing")
+            with self.assertRaises(ValueError):
+                list(archive.members(root))
+            (root / "Index.zip").write_bytes(b"")
+            with self.assertRaises(ValueError):
+                list(archive.members(root))
+            entry = "Index/part.iwa", b""
+            inner = "Index.zip", packaged(entry)
+            for blob in (
+                packaged(entry, inner),
+                packaged(("Index.zip", packaged(inner))),
+            ):
+                with self.assertRaises(ValueError):
+                    list(archive.zip_members(io.BytesIO(blob)))
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for IWA frames")
+    def test_multi_frame_input_and_size_limit(self):
+        plain = section(ref(4) + info(6001, 3), b"abc")
+        data = frame(plain[:3]) + frame(plain[3:])
+        self.assertEqual(archive.unpack(data, len(plain)), plain)
+        for invalid, limit in (
+            (data, len(plain) - 1),
+            (data[:-1], 200),
+            (b"\1" + data[1:], 200),
+        ):
+            with self.assertRaises(ValueError):
+                archive.unpack(invalid, limit)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "part.iwa").write_bytes(data)
+            inner = packaged(("Index/part.iwa", data))
+            (root / "Index.zip").write_bytes(inner)
+            (root / "outer.pages").write_bytes(packaged(("Index.zip", inner)))
+            for source in (
+                root,
+                root / "part.iwa",
+                root / "Index.zip",
+                root / "outer.pages",
+            ):
+                with self.subTest(source=source):
+                    (item,) = archive.read(source)
+                    self.assertEqual(
+                        (item.identifier, item.type_id, item.payload), (4, 6001, b"abc")
+                    )
+
+
+class CalculationOwners(unittest.TestCase):
+    def test_volatile_ranges_preserve_owners_wire_order_and_absence(self):
+        def trace(body):
+            return owners.volatile_sets(record(500, 4008, field(6, body)), 6)
+
+        self.assertIsNone(owners.volatile_sets(record(500, 4008, b""), 6))
+        self.assertEqual(trace(b""), [])
+        # Numbers groups C2:C4, C6 and C8 under column two.
+        random = bytes.fromhex(
+            "12 14 0a 12 08 02 12 0e 0a 04 08 01 10 03 0a 02 08 05 0a 02 08 07"
+        )
+        geometry = field(7, field(1, field(1, 12) + field(2, random[2:])))
+        first, empty, second = trace(geometry + field(1, b"") + random)
+        self.assertEqual((first["kind"], first["offset"]), ("geometry", 102))
+        self.assertEqual(
+            (empty["kind"], empty["length"], empty["ranges"]), ("time", 0, [])
+        )
+        self.assertEqual(second["kind"], "random")
+        self.assertEqual(second["offset"], 102 + len(geometry) + 2)
+        for group, owner in [(first, 12), (second, 6)]:
+            self.assertEqual(group["count"], 3)
+            self.assertEqual(
+                group["ranges"],
+                [{"owner": owner, "range": span} for span in ("C2:C4", "C6", "C8")],
+            )
+
+    def test_volatile_ranges_do_not_expand_or_accept_invalid_bounds(self):
+        def group(rows):
+            column = field(1, 0) + field(2, rows)
+            return field(2, field(1, column))
+
+        def trace(body):
+            return owners.volatile_sets(record(500, 4008, field(6, body)), 0)
+
+        large = field(1, field(1, 0) + field(2, 0x7FFF_FFFF))
+        (item,) = trace(group(large))
+        self.assertEqual(item["ranges"], [{"owner": 0, "range": "A1:A2147483648"}])
+        (many,) = trace(group(b"".join(field(1, field(1, i * 2)) for i in range(40))))
+        self.assertEqual((many["count"], len(many["ranges"])), (40, 32))
+        self.assertIn("+8 more", owners.describe_volatile([many]))
+        for malformed in [
+            group(large) * 2,
+            group(field(1, 2)),
+            group(field(1, field(1, 9) + field(2, 8))),
+            group(field(1, field(1, 0xFFFF_FFFF))),
+            field(7, field(1, field(2, b""))),
+        ]:
+            with self.assertRaises(ValueError):
+                trace(malformed)
+
+    def test_links_require_both_owner_numbers_and_uuids(self):
+        raw = bytes(range(16))
+        low, high = struct.unpack("<QQ", raw)
+        pair = field(1, low) + field(2, high)
+        cf = b"".join(
+            field(i, word) for i, word in enumerate(struct.unpack("<4I", raw), 2)
+        )
+        key = field(1, field(1, 0) + field(2, cf))
+        app = record(1, 1, field(8, field(4, ref(2))))
+        dependency = record(3, 4008, field(1, pair) + field(2, 0) + field(11, ref(4)))
+        table = record(4, 6000, field(2, ref(5)))
+        model = record(5, 6001, field(1, raw.hex().encode()))
+
+        direct = field(6, ref(3))
+
+        def status(
+            directory=key,
+            refs=direct,
+            target=dependency,
+            drawable=table,
+            more=(),
+        ):
+            tracker = field(3, directory) + refs
+            engine = record(2, 4000, field(2, tracker))
+            records = [app, engine, target, drawable, model, *more]
+            (item,) = owners.table_owners(records, "numbers", 5)
+            return item["status"]
+
+        self.assertEqual(status(), "found")
+        self.assertEqual(status(key + key), "ambiguous owner map")
+        self.assertEqual(status(key + field(2, 0)), "unregistered")
+        self.assertEqual(status(key + field(2, b"\x00")), "unregistered")
+        self.assertEqual(status(refs=b""), "no dependency record")
+        self.assertEqual(status(more=[dependency]), "no dependency record")
+        self.assertEqual(
+            status(more=[record(9, 6001, model.payload)]), "ambiguous table identity"
+        )
+        wrong = record(3, 4008, field(1, pair) + field(2, 1))
+        self.assertEqual(status(target=wrong), "conflicting dependency")
+        self.assertEqual(
+            status(drawable=record(4, 6000, field(2, ref(7)))),
+            "missing or conflicting drawable",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate dependency"):
+            status(refs=field(6, ref(3)) * 2)
+        self.assertIsNone(owners.uuid_from_words(field(1, raw)))
+        self.assertIsNone(owners.uuid_from_words(field(2, 0)))
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_owners_across_applications_and_pivot_views(self):
+        for name in (
+            "pages/floating-table.pages",
+            "keynote/slide-table-read-native.key",
+            "numbers/volatile-highlight-native.numbers",
+        ):
+            records = list(archive.read(FIXTURES / name))
+            rows = list(owners.table_owners(records, archive.application(records)))
+            self.assertEqual(len(rows), 7)
+            grid, styles, *others = rows
+            self.assertTrue(all(i["status"] == "found" for i in rows))
+            self.assertEqual({i["base"] for i in [styles, *others]}, {grid["uuid"]})
+        self.assertEqual(
+            (grid["owner"], grid["object"], grid["drawable"]), (6, 904993, 904712)
+        )
+        self.assertEqual(
+            (styles["owner"], styles["object"], styles["path"]), (9, 904990, [39])
+        )
+        pivot = list(
+            archive.read(
+                FIXTURES / "numbers/pivot-all-summary-functions-native.numbers"
+            )
+        )
+        grids = {
+            i["model"]: i
+            for i in owners.table_owners(pivot, "numbers")
+            if i["role"] == "grid"
+        }
+        self.assertEqual(grids[906378]["base"], grids[906406]["uuid"])
+        self.assertEqual(grids[906378]["status"], "found")
+        self.assertNotIn("drawable", grids[906378])
+        legacy = list(
+            archive.read(FIXTURES / "pages/source-built-hidden-axes-legacy.pages")
+        )
+        grid, hidden = owners.table_owners(legacy, "pages")
+        self.assertEqual((grid["status"], hidden["status"]), ("found", "unmapped"))
+
+
+class PackedCells(unittest.TestCase):
+    def test_decode_worked_tile_cell_without_schema_compiler(self):
+        page = (schema.GUIDE / "cells.md").read_text(encoding="utf-8")
+        data = " ".join(re.findall(r"^\+\d+  ([\da-f ]+)$", page, re.MULTILINE))
+        out = io.StringIO()
+        with (
+            patch.object(schema.Schema, "load", side_effect=AssertionError),
+            redirect_stdout(out),
+        ):
+            self.assertEqual(cli.main(["decode", "tile-cell", data, "--json"]), 0)
+        row = json.loads(out.getvalue())
+        self.assertEqual(row["flags"], "0x00083201")
+        self.assertEqual(
+            [(v["offset"], v["value"]) for v in row["slots"]],
+            [(12, "13.5"), (28, 1), (32, 1), (36, 2), (40, 2)],
+        )
+
+    def test_decimal_fidelity_and_truncation(self):
+        coefficient = 10**34 - 1
+        decimal = ((1 << 127) | (6175 << 113) | coefficient).to_bytes(16, "little")
+        data = struct.pack("<BB4xHI", 5, 2, 4, 1 | 32) + decimal + struct.pack("<I", 7)
+        result = cells.unpack_cell(data)
+        self.assertEqual(result["explicit"], "0x0004")
+        number, style = result["slots"]
+        self.assertEqual(number["value"], "-" + "9" * 33 + ".9")
+        self.assertEqual((style["offset"], style["value"]), (28, 7))
+        self.assertIn("outside finite", cells.decimal_value(b"\xff" * 16))
+        self.assertIn("opaque", cells.unpack_cell(b"\6unknown"))
+        for end in (0, 4, 12, 27, 31):
+            with self.assertRaises(ValueError):
+                cells.unpack_cell(data[:end])
+
+    def test_transposed_formula_warning_is_a_separate_word(self):
+        data = bytes.fromhex(
+            "050200000000000001321000 05000000000000000000000000004030"
+            "06000000 01000000 02000000 01000000"
+        )
+        slots = cells.unpack_cell(data)["slots"]
+        self.assertEqual([s["value"] for s in slots], ["5", 6, 1, 2, 1])
+        self.assertEqual(
+            slots[-1],
+            {
+                "bit": 20,
+                "name": "import_warning_word",
+                "offset": 40,
+                "value": 1,
+                "raw": "01000000",
+            },
+        )
+        with self.assertRaises(ValueError):
+            cells.unpack_cell(data[:-1])
+
+    def test_legacy_physical_slot_order(self):
+        data = struct.pack("<BB2xI4xII", 4, 3, (1 << 4) | (1 << 9), 7, 8)
+        first, second = cells.unpack_cell(data)["slots"]
+        self.assertEqual((first["name"], first["value"]), ("rich_text_id", 7))
+        self.assertEqual((second["name"], second["value"]), ("string_id", 8))
+
+    def test_sparse_wide_marker_and_absolute_addresses(self):
+        blank = bytes([5]) + bytes(11)
+        marker = bytes.fromhex("f09fa4a0")
+        offsets = struct.pack("<HH", 0, 0xFFFF) + b"\xff\xff" * 254 + b"\3\0"
+        row = field(1, 2) + field(2, 2) + field(3, marker) + field(4, marker)
+        row += field(6, blank * 2) + field(7, offsets) + field(8, 1)
+        tile = record(7, 6002, field(5, row))
+        store = field(3, field(1, field(1, 4) + field(2, ref(7))) + field(2, 256))
+        tree = field(9, field(1, field(1, 512) + field(2, 4)))
+        summary = record(8, 6316, field(2, store + tree))
+        owners = cells.tile_map([summary])
+        a, b = cells.cells(tile, owners, "both")
+        self.assertEqual(
+            (a["model_type"], a["cell"], b["cell"]), (6316, "A515", "IW515")
+        )
+        self.assertTrue(b["legacy_marker"])
+        self.assertEqual(b["offset"] - a["offset"], 12)
+        self.assertEqual(a["offset"], tile.offset + tile.payload.index(blank * 2))
+        plain = record(10, 6001, field(4, store))
+        self.assertEqual(cells.tile_map([plain])[7], (10, 1024, 6001))
+        for maps in ({}, cells.tile_map([plain, summary])):
+            self.assertIsNone(next(cells.cells(tile, maps))["cell"])
+
+    def test_reject_bad_offsets_counts_and_width_flags(self):
+        for data in (b"\1", b"\1\0", b"\0\0\0\0", b"\xff\xff", b"\0\0\x03\0"):
+            with self.assertRaises(ValueError):
+                list(cells.spans(bytes(12), data, True))
+        root = field(1, 0) + field(2, 1)
+        for body in (
+            field(6, b""),
+            field(7, b""),
+            field(8, 2),
+            field(6, b"") + field(7, b""),
+        ):
+            with self.assertRaises(ValueError):
+                list(cells.cells(record(7, 6002, field(5, root + body)), {}))
+
+    def test_list_segments_and_ambiguous_owners(self):
+        model = record(1, 6001, field(4, field(4, ref(8))))
+        owner = record(8, 6005, field(1, 1) + field(4, ref(9)))
+        item = field(3, field(1, 7) + field(2, 1) + field(3, b"one"))
+        prefix = field(1, 1) + field(2, field(1, 7) + field(2, 1))
+        segment = record(9, 6201, prefix + item)
+        slot = {"name": "string_id", "value": 7}
+
+        def resolve(*entries):
+            return lists.DataLists([model, owner, *entries], None).resolve(1, slot)
+
+        self.assertEqual(resolve()["status"], "missing or ambiguous segment")
+        self.assertEqual(resolve(segment)["text"], "one")
+        self.assertEqual(resolve(segment)["entry_owner"], 9)
+        self.assertEqual(
+            resolve(segment, model)["status"], "missing or ambiguous owner"
+        )
+        self.assertEqual(resolve(segment, owner)["status"], "missing or ambiguous list")
+        segment.payload += item
+        self.assertEqual(resolve(segment)["status"], "ambiguous key")
+        segment.payload = prefix + field(3, field(1, 8))
+        self.assertEqual(resolve(segment)["status"], "key outside segment")
+
+    def test_rich_text_ranges_count_utf16_code_units(self):
+        model = record(1, 6001, field(4, field(17, ref(8))))
+        entry = field(3, field(1, 7) + field(2, 1) + field(9, ref(6)))
+        owner = record(8, 6005, field(1, 8) + entry)
+        rich = record(6, 6218, field(1, ref(5)) + field(2, field(1, 2) + field(2, 2)))
+        body = record(5, 2001, field(3, "🌱".encode()) + field(3, "e\u0301x".encode()))
+        catalog = lists.DataLists([model, owner, rich, body], None)
+        result = catalog.resolve(1, {"name": "rich_text_id", "value": 7})
+        self.assertEqual(result["text"], "e\u0301")
+
+    def test_only_rooted_table_errors_propagate_a_cause(self):
+        app = record(1, 1, field(8, field(4, ref(2))))
+        engine = record(2, 4000, field(2, field(6, ref(3)) + field(6, ref(4))))
+        where = field(1, field(2, 1) + field(3, 6))
+        origin = field(3, field(1, field(2, 3) + field(3, 11)) + field(2, 6))
+        simple = field(1, where + field(2, 2) + origin)
+        enhanced = field(2, where + field(2, field(1, 13)) + origin)
+        warning = field(2, where + origin + field(4, field(1, 107)))
+        problem = (
+            field(2, 6) + field(10, enhanced + warning + simple * 2) + field(11, ref(5))
+        )
+        table = record(3, 4008, field(1, field(1, 1) + field(2, 2)) + problem)
+        extra = record(4, 4008, field(1, field(1, 2) + field(2, 1)) + problem)
+        drawable = record(5, 6000, field(2, ref(6)))
+        model = record(6, 6001, field(1, b"01000000-0000-0000-0200-000000000000"))
+        objects = {
+            r.identifier: r for r in (app, engine, table, extra, drawable, model)
+        }
+        result = diagnostics.table_diagnostics(objects, "numbers")
+        self.assertEqual(list(result), [(6, "B7")])
+        error, warn, one, two = result[6, "B7"]
+        self.assertEqual(error["error"], 13)
+        self.assertEqual(warn["warnings"], [107])
+        self.assertNotIn("cause", warn)
+        for item in (error, one, two):
+            self.assertEqual(item["cause"], {"owner": 6, "cell": "D12"})
+            self.assertEqual(item["object"], 3)
+        self.assertEqual(two["offset"] - one["offset"], len(simple))
+        del objects[1]
+        self.assertFalse(diagnostics.table_diagnostics(objects, "numbers"))
+
+
+@unittest.skipUnless(HAVE_PROTO, "install protoc and protobuf for schema lookup")
+class Reference(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.descriptors = schema.compile_descriptors()
+        with patch.object(schema, "compile_descriptors", return_value=cls.descriptors):
+            cls.catalog = schema.Schema.load()
+
+    def invoke(self, *args, expected=0):
+        output = io.StringIO()
+        error = io.StringIO()
+        with (
+            patch.object(schema.Schema, "load", return_value=self.catalog),
+            redirect_stdout(output),
+            redirect_stderr(error),
+        ):
+            status = cli.main(list(map(str, args)))
+        self.assertEqual(status, expected, error.getvalue())
+        return error.getvalue() if expected else output.getvalue()
+
+    def rows(self, *args):
+        return [json.loads(line) for line in self.invoke(*args, "--json").splitlines()]
+
+    def test_declarations_include_nested_fields_extensions_and_enums(self):
+        def counts(node):
+            total = len(node.extension) + len(getattr(node, "field", ()))
+            enums = len(node.enum_type)
+            for child in getattr(node, "message_type", ()) or getattr(
+                node, "nested_type", ()
+            ):
+                inner, kinds = counts(child)
+                total += inner
+                enums += kinds
+            return total, enums
+
+        fields, enums = zip(*(counts(file) for file in self.descriptors.file))
+        self.assertEqual(
+            sum(fields), sum(len(m.fields) for m in self.catalog.messages.values())
+        )
+        self.assertEqual(sum(enums), len(self.catalog.enums))
+        ext = self.catalog.messages["TSP.DataAttributes"].fields[100]
+        self.assertEqual(ext.extension, "TSD.ImageDataAttributes.image_data_attributes")
+        self.assertIn("Formula function 168 SUM", self.invoke("search", "168"))
+        address = "TSCH.ChartArchive#1"
+        for query in (address, "." + address.lower(), "TSCH.ChartArchive.chart_type"):
+            self.assertEqual(
+                self.invoke("search", query).splitlines(),
+                ["TSCH.ChartArchive#1 chart_type (TSCH.ChartType)"],
+            )
+        self.assertEqual(self.invoke("search", address + "99999"), "")
+        self.assertEqual(self.catalog.resolve("10024"), "TSWP.DropCapStyleArchive")
+        self.assertIn("ambiguous", self.invoke("schema", "1", expected=1))
+        self.assertIn(
+            "TN.DocumentArchive", self.invoke("schema", "1", "--app", "numbers")
+        )
+        self.assertIn(
+            "KN.DocumentArchive", self.invoke("schema", "1", "--app", "keynote")
+        )
+        self.assertIn(
+            "unknown schema", self.invoke("schema", "1", "--app", "pages", expected=1)
+        )
+        self.assertIn(
+            "no field", self.invoke("schema", "TST.TileRowInfo#9999", expected=1)
+        )
+        result = json.loads(self.invoke("schema", ".TST.TileRowInfo#8", "--json"))
+        (item,) = result["fields"]
+        self.assertEqual((item["name"], item["basis"]), ("has_wide_offsets", "Native"))
+        self.assertEqual(item["key_hex"], "40")
+        self.assertEqual(schema.key_bytes(18, 2), "92 01")
+        for message in self.catalog.messages.values():
+            for field in message.fields.values():
+                entry = field.describe()
+                key, end = wire.varint(bytes.fromhex(entry["key_hex"]), 0)
+                self.assertEqual(divmod(key, 8), (field.number, entry["wire"]))
+                self.assertEqual(end, len(entry["key_hex"].split()))
+                self.assertEqual("alternate_key_hex" in entry, field.packable)
+        self.assertTrue(item["meaning"])
+        self.assertRegex(item["source"], r"\.proto:\d+$")
+
+    def test_property_changes_link_masks_and_only_known_stored_fields(self):
+        messages = self.catalog.messages
+        mapped = 0
+        missing = set()
+        for name, message in messages.items():
+            if not name.endswith("PropertyChangeSetArchive"):
+                continue
+            for tag, item in message.fields.items():
+                if item.name == "super" or item.name.endswith("_undefined"):
+                    continue
+                with self.subTest(group=name, operation=item.name):
+                    mask = message.fields[tag + 1]
+                    self.assertEqual(mask.name, item.name + "_undefined")
+                    self.assertEqual(mask.type, "bool")
+                    self.assertEqual(mask.related, [f"{name}#{tag}"])
+                    self.assertEqual(item.related[0], f"{name}#{tag + 1}")
+                    self.assertEqual(item.basis, "Layout")
+                    if len(item.related) == 1:
+                        missing.add(item.name)
+                        continue
+                    target, number = item.related[1].split("#")
+                    self.assertIn(
+                        f"{name}#{tag}", messages[target].fields[int(number)].related
+                    )
+                    mapped += 1
+        self.assertEqual(mapped, 670)
+        self.assertEqual(
+            missing,
+            {
+                "font_size_delta",
+                "list_classic_text_indent_array",
+                "type",
+                "header_row_verticals_visible",
+                "header_col_horizontals_visible",
+                "footer_verticals_visible",
+            },
+        )
+        for group, tag, target in [
+            ("TSWPSOS.CharacterStyle", 9, "TSWP.CharacterStylePropertiesArchive#1"),
+            (
+                "TSCHSOS.ChartSeriesStyle",
+                23,
+                "TSCH.Generated.ChartSeriesStyleArchive#7",
+            ),
+            (
+                "TSCHSOS.ChartSeriesNonStyle",
+                33,
+                "TSCH.Generated.ChartSeriesNonStyleArchive#2",
+            ),
+            ("TSTSOS.TableStyle", 51, "TST.TableStylePropertiesArchive#36"),
+            (
+                "KNSOS.MotionBackgroundStyle",
+                41,
+                "KN.MotionBackgroundStylePropertiesArchive#16",
+            ),
+        ]:
+            key = f"{group}PropertyChangeSetArchive#{tag}"
+            item = json.loads(self.invoke("schema", key, "--json"))["fields"][0]
+            self.assertIn(target, item["related"])
+            self.assertIn(target, self.invoke("schema", key))
+        self.assertEqual(
+            messages["TST.TableStylePropertiesArchive"].fields[36].basis, "Native"
+        )
+
+    def test_chart_keys_depend_on_the_property_owner_and_role(self):
+        messages = self.catalog.messages
+        axis = "TSCH.Generated.ChartAxisGenericPropertyMapArchive"
+        choices = messages[axis].fields[13].related
+        self.assertEqual(
+            choices,
+            [
+                "TSCH.Generated.ChartAxisStyleArchive#12",
+                "TSCH.Generated.ChartAxisStyleArchive#13",
+            ],
+        )
+        associations = {}
+        keys = 0
+        for name, message in messages.items():
+            if not name.endswith("GenericPropertyMapArchive"):
+                continue
+            for tag, key in message.fields.items():
+                keys += 1
+                self.assertTrue(key.related, key.name)
+                for address in key.related:
+                    self.assertNotIn(address, associations)
+                    associations[address] = key.name
+                    target, number = address.split("#")
+                    item = messages[target].fields[int(number)]
+                    self.assertIn(f"{name}#{tag}", item.related)
+                    self.assertEqual((item.type, item.label), (key.type, key.label))
+        self.assertEqual((keys, len(associations)), (189, 366))
+        self.assertEqual(
+            associations["TSCH.Generated.ChartStyleArchive#2"],
+            "tschchartinfo3dlightingpackage",
+        )
+        self.assertEqual(
+            associations["TSCH.Generated.ChartAxisNonStyleArchive#2"],
+            "tschchartaxis1_0numberformat",
+        )
+
+    def test_legacy_chart_fields_preserve_format_boundaries(self):
+        messages = self.catalog.messages
+        converted = set()
+        pairs = 0
+        for name, message in messages.items():
+            if not name.startswith("TSCH.PreUFF."):
+                continue
+            for tag, old in message.fields.items():
+                for address in old.related:
+                    target, number = address.split("#")
+                    current = messages[target].fields[int(number)]
+                    self.assertIn(f"{name}#{tag}", current.related)
+                    self.assertEqual(
+                        old.name.replace("_", ""), current.name.replace("_", "")
+                    )
+                    pairs += 1
+                    if current.type != old.type:
+                        self.assertIn("Convert", old.meaning)
+                        converted.add((name, tag))
+        self.assertEqual(pairs, 261)
+        self.assertEqual(
+            converted,
+            {
+                ("TSCH.PreUFF.ChartAxisNonStyleArchive", 13),
+                ("TSCH.PreUFF.ChartSeriesNonStyleArchive", 10),
+                ("TSCH.PreUFF.ChartSeriesNonStyleArchive", 52),
+                ("TSCH.PreUFF.ChartSeriesNonStyleArchive", 90),
+            },
+        )
+        self.assertFalse(
+            messages["TSCH.PreUFF.ChartNonStyleArchive"].fields[320].related
+        )
+
+    def test_false_reset_and_undefined_have_distinct_encodings(self):
+        name = "TSWPSOS.CharacterStylePropertyChangeSetArchive"
+        for encoded, expected in [
+            (
+                "4a 06 0a 04 08 00 10 00",
+                [("value#1[0]", "false"), ("unset#2[0]", "false")],
+            ),
+            (
+                "4a 06 0a 04 08 00 10 01",
+                [("value#1[0]", "false"), ("unset#2[0]", "true")],
+            ),
+            ("50 01", [("bold_undefined#10[0]", "true")]),
+        ]:
+            observed = wire.leaves(self.catalog, name, bytes.fromhex(encoded), 0)
+            self.assertEqual(
+                [(v.path.split(".")[-1], v.value) for v in observed], expected
+            )
+
+    def test_inventory_includes_nested_and_packed_fields_once_per_wire_occurrence(self):
+        body = field(1, 11) + field(2, 2) + field(3, field(1, 1) + field(2, 6))
+        header = ref(77) + info(6005, len(body), field(5, uint(300) + uint(20)))
+        header += info(0, 2, field(7, 0))
+        data = section(header, body + field(2, 3))
+        records = list(archive.records("Table.iwa", data))
+        with patch.object(cli, "read", return_value=records):
+            summary, *rows = self.rows("inventory", "table.iwa", "--check", "--fields")
+        self.assertEqual(summary["records"], 2)
+        self.assertEqual(summary["headers"], 1)
+        self.assertEqual(summary["decoded"], 2)
+        self.assertEqual(summary["issues"], 0)
+        self.assertEqual(summary["unique_fields"], len(rows))
+        self.assertEqual(sum(summary["basis"].values()), len(rows))
+        counts = {(row["owner"], row["tag"]): row["count"] for row in rows}
+        self.assertEqual(counts["TST.TableDataList", 2], 2)
+        self.assertEqual(counts["TST.TableDataList.ListEntry", 1], 1)
+        self.assertEqual(counts["TSP.MessageInfo", 5], 1)
+
+    def test_inventory_preserves_unknowns_and_reports_incompatible_data(self):
+        records = [
+            record(42, 6005, field(1, 65535) + field(90, 1) * 2),
+            record(43, 2001, field(3, b"\xff") + field(3, 4)),
+            record(44, 99991, b"\x80"),
+        ]
+        with patch.object(cli, "read", return_value=records):
+            summary, *rows = self.rows("inventory", "sample.iwa")
+            self.assertIn(
+                "incompatible",
+                self.invoke("inventory", "sample.iwa", "--check", expected=1),
+            )
+        issues = {row["reason"]: row for row in rows}
+        self.assertEqual(summary["decoded"], 2)
+        self.assertEqual(issues["unknown_enum"]["observed"], 65535)
+        self.assertEqual(issues["unknown_type"]["observed"], 99991)
+        self.assertEqual(issues["missing_required"]["tag"], 2)
+        self.assertEqual(issues["unknown_tag"]["count"], 2)
+        self.assertEqual(issues["wrong_wire"]["observed"], 0)
+        self.assertEqual(issues["invalid_utf8"]["first"]["offset"], 100)
+        with patch.object(cli, "read", return_value=records[-1:]):
+            self.invoke("inventory", "detached.iwa", "--check")
+
+    def test_inventory_rejects_broken_packing_and_bounds_distinct_issues(self):
+        with patch.object(
+            cli, "read", return_value=[record(9, 6316, field(26, b"\x00"))]
+        ):
+            self.assertIn(
+                "need 8 bytes", self.invoke("inventory", "bad.iwa", expected=1)
+            )
+        with (
+            patch.object(
+                cli,
+                "read",
+                return_value=[record(9, 2001, field(99, 1) + field(100, 1))],
+            ),
+            patch("tools.iwork.inventory.MAX_ISSUES", 1),
+        ):
+            self.assertIn(
+                "too many distinct", self.invoke("inventory", "many.iwa", expected=1)
+            )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for package inventory")
+    def test_inventory_separates_app_specific_roots_across_inputs(self):
+        summary, *rows = self.rows(
+            "inventory",
+            FIXTURES / "numbers/basic.numbers",
+            FIXTURES / "keynote/basic.key",
+            FIXTURES / "pages/basic.pages",
+            "--fields",
+            "--check",
+        )
+        self.assertEqual(summary["inputs"], {"numbers": 1, "pages": 1, "keynote": 1})
+        owners = {row["owner"] for row in rows if row["kind"] == "field"}
+        self.assertTrue(
+            {"KN.DocumentArchive", "TN.DocumentArchive", "TP.DocumentArchive"} <= owners
+        )
+
+    def test_note_must_match_name_and_number_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            guide = Path(tmp) / "note.md"
+            for name in ("has_wide_offsets", "wrong_name"):
+                guide.write_text(
+                    f"| `TST.TileRowInfo#8` | `{name}` | Native | flag |",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
+                    self.catalog.annotate(guide)
+
+    def test_nested_offsets_duplicate_fields_and_unexpected_types(self):
+        payload = field(2, field(5, uint(300) + uint(42)) + field(5, 2))
+        first, second, third = wire.leaves(self.catalog, "TSP.ArchiveInfo", payload, 50)
+        self.assertEqual((first.offset, first.size, first.value), (54, 2, "300"))
+        self.assertEqual((second.offset, second.size, second.value), (56, 1, "42"))
+        self.assertTrue(second.path.endswith(".object_references#5[0]+2"))
+        self.assertTrue(third.path.endswith(".object_references#5[1]"))
+        node = "TSCE.ASTNodeArrayArchive.ASTNodeArchive"
+        payload = (
+            ref(65535)
+            + field(2, 168)
+            + field(6, b"\xff")
+            + field(3, b"x")
+            + field(999, 2)
+        )
+        enum, func, string, mistyped, unknown = wire.leaves(
+            self.catalog, node, payload, 0
+        )
+        self.assertEqual(enum.value, "65535 (unrecognized)")
+        self.assertEqual(func.value, "168 (SUM)")
+        self.assertIn("invalid UTF-8", string.value)
+        self.assertIn("unexpected wire 2", mistyped.value)
+        self.assertTrue(unknown.path.endswith(".unknown#999[0]"))
+        with self.assertRaises(ValueError):
+            list(wire.leaves(self.catalog, "TSP.MessageInfo", field(5, b"\x80"), 0))
+
+    def test_compare_preserves_encoding_and_unknown_fields(self):
+        def diff(a, b):
+            left = ("TSP.Reference", a, 100)
+            right = ("TSP.Reference", b, 200)
+            return list(cli.changes(self.catalog, left, right, 8))
+
+        a, b = ref(7), field(8, 2)
+        self.assertFalse(diff(a, a))
+        self.assertEqual(diff(a + b, b + a)[0][0], "encoding")
+        self.assertIn("unknown#8", diff(a, a + b)[0][0])
+        ((_, before, after),) = diff(a, b"\x08\x87\x00")
+        self.assertEqual(before.value, after.value)
+        self.assertEqual((before.size, after.size), (2, 3))
+
+    def test_keynote_transition_examples_keep_inner_and_outer_field_numbers(self):
+        chapter = (schema.GUIDE / "keynote.md").read_text(encoding="utf-8")
+        prefix = "python3 -m tools.iwork decode KN.TransitionArchive "
+        (example,) = [
+            line[len(prefix) :].strip("'")
+            for line in chapter.splitlines()
+            if line.startswith(prefix)
+        ]
+        rows = self.rows("decode", "KN.TransitionArchive", example)
+        self.assertEqual(rows[1]["value"], '"apple:magic-move-implied-motion-path"')
+        rtl, fade, timing, text = rows[-4:]
+        self.assertIn(
+            "animationAttributes#8[0].writing_direction_is_rtl#16", rtl["path"]
+        )
+        self.assertIn("attributes#2[0].custom_text_delivery_type#16", text["path"])
+        self.assertEqual(
+            (rtl["offset"], rtl["value"], fade["value"]), (80, "false", "true")
+        )
+        self.assertEqual((text["offset"], text["value"].split()[0]), (87, "1"))
+        self.assertIn("EaseInEaseOut", timing["value"])
+        for data, value in [
+            ("60 00", "false"),
+            ("60 01", "true"),
+            ("4d 33 33 53 40", "3.299999952316284"),
+            ("95 01 00 00 80 3f", "1.0"),
+        ]:
+            (setting,) = self.rows("decode", "KN.TransitionAttributesArchive", data)
+            self.assertEqual(setting["value"], value)
+        self.assertEqual(self.rows("decode", "KN.TransitionAttributesArchive", ""), [])
+
+    def test_worked_payloads_identify_style_references_textures_and_formula_nodes(self):
+        for page, name, values in [
+            ("keynote", "KN.SlideArchive", ["1221397", "1221395"]),
+            (
+                "charts",
+                "TSD.FillArchive",
+                ['"Rich Metal"', "1 (fillPropertyTypeArea)", "0"],
+            ),
+            (
+                "formulas",
+                "TSCE.ASTNodeArrayArchive.ASTNodeArchive",
+                ["31 (UNKNOWN_FUNCTION_NODE)", '"TEXT"', "2"],
+            ),
+            (
+                "formulas",
+                "TSCE.VolatileDependenciesExpandedArchive",
+                ["2", "1", "3", "5", "7"],
+            ),
+        ]:
+            with self.subTest(page=page, message=name):
+                chapter = (schema.GUIDE / (page + ".md")).read_text(encoding="utf-8")
+                pattern = rf"^python3 -m tools\.iwork decode {re.escape(name)} '([0-9a-f ]+)'$"
+                (raw,) = re.findall(pattern, chapter, re.MULTILINE)
+                self.assertEqual(
+                    [v["value"] for v in self.rows("decode", name, raw)], values
+                )
+
+    def test_chart_row_and_optional_string_examples(self):
+        def examples(chapter):
+            page = (schema.GUIDE / chapter).read_text(encoding="utf-8")
+            return [
+                bytes.fromhex(value)
+                for value in re.findall(r"`((?:[\da-f]{2} )+[\da-f]{2})`", page)
+            ]
+
+        previous, current = examples("chart-compatibility.md")
+        old_name = "TSCH.PreUFF.ChartGridArchive.ValueRow"
+        (direct,) = wire.leaves(self.catalog, old_name, previous, 0)
+        (wrapped,) = wire.leaves(self.catalog, "TSCH.GridRow", current, 0)
+        self.assertEqual((direct.value, wrapped.value), ("1.0", "1.0"))
+        self.assertEqual((direct.offset, wrapped.offset), (0, 2))
+        self.assertTrue(wrapped.path.endswith(".value#1[0].numeric_value#1[0]"))
+
+        data = b"".join(examples("package-records.md"))
+        values = list(wire.leaves(self.catalog, "TSP.LargeStringArraySegment", data, 0))
+        self.assertEqual([item.value for item in values], ["{}", '""', '"A"'])
+        self.assertTrue(values[0].path.endswith(".elements#2[0]"))
+        self.assertTrue(values[1].path.endswith(".elements#2[1].element#1[0]"))
+
+    def test_decode_uses_the_declared_type_and_application(self):
+        (row,) = self.rows("decode", 1, "0a 02 08 01", "--app", "numbers")
+        self.assertEqual(row["path"], "TN.DocumentArchive.sheets#1[0].identifier#1[0]")
+        self.assertEqual((row["offset"], row["value"]), (2, "1"))
+        self.assertIn("ambiguous", self.invoke("decode", 1, "0801", expected=1))
+        self.assertIn(
+            "is an enum", self.invoke("decode", "TSCH.ChartType", "00", expected=1)
+        )
+        self.assertIn("unknown#99", self.invoke("decode", "TSP.Reference", "980601"))
+        self.assertIn("hex", self.invoke("decode", "TSP.Reference", "xyz", expected=1))
+        self.assertIn(
+            "truncated", self.invoke("decode", "TSP.Reference", "08", expected=1)
+        )
+        self.assertIn("need", self.invoke("decode", "tile-cell", "0502", expected=1))
+
+    @unittest.skipUnless(find_spec("markdown"), "install Markdown to export HTML")
+    def test_standalone_reference_and_chapter_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reference.html"
+            self.invoke("html", path)
+            result = path.read_text(encoding="utf-8")
+            self.invoke("html", path, expected=1)
+            self.assertEqual(result, path.read_text(encoding="utf-8"))
+        data = result.split('id="catalog">', 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("<", data)
+        reference = json.loads(data)
+        self.assertEqual(
+            [item["name"] for item in reference["types"]], self.catalog.names()
+        )
+        chapters = reference["chapters"]
+        # Deep links to a field require a table row in the rendered chapter.
+        # A malformed Markdown separator leaves valid annotations inside prose.
+        annotated = [
+            (field.chapter, f"{name}#{tag}")
+            for name, message in self.catalog.messages.items()
+            for tag, field in message.fields.items()
+            if field.chapter
+        ]
+        rendered = [
+            (key, address)
+            for key, chapter in chapters.items()
+            for address in re.findall(
+                r"<tr>\s*<td><code>([\w.]+#\d+)</code></td>\s*"
+                r"<td><code>\w+</code></td>\s*<td>(?:Native|Layout)</td>",
+                chapter["body"],
+            )
+        ]
+        self.assertCountEqual(annotated, rendered)
+        for key, chapter in chapters.items():
+            if key != "index":
+                self.assertIn(f'href="{key}.md"', chapters["index"]["body"])
+            for url in re.findall(r'href="([^"]+)"', chapter["body"]):
+                dest, _, anchor = url.partition("#")
+                target = dest.removesuffix(".md") or key
+                with self.subTest(source=key, url=url):
+                    self.assertIn(target, chapters)
+                    if anchor:
+                        self.assertIn(f'id="{anchor}"', chapters[target]["body"])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy to compare saves")
+    def test_diff_repeated_messages_and_selection(self):
+        def stream(*values):
+            payloads = [ref(i) for i in values]
+            header = ref(1) + b"".join(info(99991, len(p)) for p in payloads)
+            return frame(section(header, b"".join(payloads)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            before = Path(tmp) / "a.iwa"
+            after = Path(tmp) / "b.iwa"
+            before.write_bytes(stream(7, 9))
+            after.write_bytes(stream(7, 10, 13))
+            changed, added = self.rows("diff", before, after)
+            self.assertEqual(changed["occurrence"], 1)
+            self.assertEqual(changed["before"]["value"], "9")
+            self.assertEqual(changed["after"]["value"], "10")
+            self.assertEqual((added["change"], added["occurrence"]), ("added", 2))
+            self.assertEqual(self.rows("diff", after, before)[-1]["change"], "removed")
+            header = self.rows("inspect", after, "--header", "--find", ".type#1")
+            self.assertEqual(len(header), 3)
+            self.assertIn(
+                "no messages", self.invoke("list", before, "--type", "1", expected=1)
+            )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_pages_view_state_and_text(self):
+        pages = FIXTURES / "pages/basic.pages"
+        self.assertIn(
+            "pages document root",
+            self.invoke("list", pages, "--app", "numbers", expected=1),
+        )
+        links = self.rows("links", pages, "--type", "10147")
+        self.assertEqual([r["target_type"] for r in links], [10131, 10133])
+        self.assertTrue(all(r["declared"] for r in links))
+        (text,) = self.rows("inspect", pages, "--type", "2001", "--find", ".text#")
+        self.assertEqual(text["path"], "TSWP.StorageArchive.text#3[0]")
+        self.assertTrue(
+            json.loads(text["value"]).startswith("Litchi native Pages fixture\n")
+        )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_document_resource_locators_do_not_become_zip_paths(self):
+        for source, target, name, locator in [
+            (
+                "pages/audio-playback-native-resaved.pages",
+                9,
+                "tile_paper_medgray.jpg",
+                "ginger/00b_theme/tile_paper_medgray",
+            ),
+            (
+                "numbers/audio-playback-native-resaved.numbers",
+                8,
+                "tile_paper_medgray.jpeg",
+                "ginger/00_theme/tile_paper_medgray",
+            ),
+        ]:
+            args = ["links", FIXTURES / source, "--kind", "data", "--target", target]
+            refs = self.rows(*args)
+            self.assertTrue(refs)
+            for item in refs:
+                self.assertEqual(item["filename"], "")
+                self.assertIsNone(item["materialized_length"])
+                self.assertEqual(item["document_resource_locator"], locator)
+                self.assertEqual(item["preferred_filename"], name)
+            self.assertIn(f"locator {locator!r}", self.invoke(*args))
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_keynote_materialized_data_lengths_use_uncompressed_bytes(self):
+        for name in ("basic.key", "pie-third-wedge-native.key"):
+            path = FIXTURES / "keynote" / name
+            records = archive.read(path)
+            entries = {
+                item["filename"]: item["materialized_length"]
+                for r in records
+                if r.type_id == 11006
+                for _, item in links.asset_entries(r)
+                if item["materialized_length"] is not None
+            }
+            with zipfile.ZipFile(path) as package:
+                resources = {
+                    info.filename.removeprefix("Data/"): info.file_size
+                    for info in package.infolist()
+                    if info.filename.startswith("Data/")
+                }
+            self.assertTrue(entries)
+            self.assertEqual(entries, resources)
+        for link in self.rows("links", path, "--kind", "data"):
+            if link["status"] == "found" and link["materialized_length"] is not None:
+                self.assertEqual(link["materialized_length"], entries[link["filename"]])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_pivot_source_types_match_body_columns(self):
+        path = FIXTURES / "numbers/pivot-all-summary-functions-native.numbers"
+        types = self.rows(
+            "inspect", path, "--object", 906378, "--find", "pivot_value_types"
+        )
+        kinds = [int(i["value"]) for i in types]
+        self.assertEqual(kinds, [3, 3, 2])
+        rows = self.rows("cells", path, "--model", 906378)
+        self.assertEqual(len(rows), 39)
+        for item in rows:
+            self.assertEqual(item["kind"], kinds[item["column"]] if item["row"] else 3)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_keynote_sparse_wedge_index_is_not_the_entry_ordinal(self):
+        path = FIXTURES / "keynote/pie-third-wedge-native.key"
+        size, index, obj = self.rows(
+            "inspect", path, "--object", 2652612, "--find", "series_non_styles#19"
+        )
+        self.assertEqual((size["value"], index["value"]), ("3", "2"))
+        self.assertIn("entries#2[0].index#1", index["path"])
+        (target,) = self.rows(
+            "links", path, "--object", 2652612, "--find", "series_non_styles#19"
+        )
+        self.assertEqual(
+            (target["target"], target["target_type"]), (int(obj["value"]), 5029)
+        )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_field_descriptions_can_cover_multiple_links(self):
+        path = FIXTURES / "numbers/basic.numbers"
+        header = self.rows(
+            "inspect",
+            path,
+            "--object",
+            904538,
+            "--header",
+            "--find",
+            "field_infos#4[3]",
+        )
+        self.assertEqual(
+            [i["value"].split()[0] for i in header],
+            ["70", "3", "0", "904725", "904701"],
+        )
+        columns, rows = self.rows(
+            "links", path, "--object", 904538, "--find", ".filter_set#8"
+        )
+        self.assertIn("column_hidden_state_extent", columns["path"])
+        self.assertIn("row_hidden_state_extent", rows["path"])
+        for part, edge in zip(header[3:], [columns, rows]):
+            self.assertEqual(
+                (edge["target"], edge["target_type"]), (int(part["value"]), 6220)
+            )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_time_dependence_can_come_from_a_conditional_style(self):
+        path = FIXTURES / "numbers/volatile-highlight-native.numbers"
+        rows = self.rows("cells", path, "--resolve")
+        self.assertEqual([i["cell"] for i in rows], ["A2", "A3", "A4"])
+        for row in rows:
+            slots = {i["name"]: i for i in row["slots"]}
+            self.assertNotIn("formula_id", slots)
+            self.assertEqual(
+                slots["conditional_style_id"]["resolution"]["target"], 906613
+            )
+        rule = self.rows(
+            "inspect", path, "--object", 906613, "--find", "AST_function_node_index"
+        )
+        self.assertIn("154 (TODAY)", [f["value"] for f in rule])
+        time = self.rows(
+            "inspect", path, "--object", 904990, "--find", "volatile_time_cells"
+        )
+        self.assertEqual([t["value"] for t in time], ["0", "1", "3"])
+        rows = self.rows("owners", path, "--volatile")
+        styles = next(row for row in rows if row["role"] == "conditional styles")
+        self.assertEqual(
+            styles["volatile"][0]["ranges"], [{"owner": 9, "range": "A2:A4"}]
+        )
+        self.assertIn("9!A2:A4", self.invoke("owners", path, "--volatile"))
+        self.assertTrue(all("volatile" not in row for row in self.rows("owners", path)))
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_volatile_trigger_sets_are_distinct_from_cell_dependencies(self):
+        path = FIXTURES / "numbers/volatile-functions.numbers"
+        rows = self.rows("owners", path, "--volatile", "--model", 904538)
+        grid = next(row for row in rows if row["role"] == "grid")
+        self.assertEqual((grid["owner"], grid["object"]), (6, 904993))
+        expected = {
+            1: ["C29", "H29", "M2", "M29", "R2", "R29"],
+            2: ["C2", "H2"],
+            3: ["C17", "H17", "R17"],
+            4: ["R11"],
+            5: [],
+            7: ["C11", "C14", "H11", "H14", "M8", "M11", "M14", "R8"],
+        }
+        self.assertEqual([v["tag"] for v in grid["volatile"]], list(expected))
+        for group in grid["volatile"]:
+            self.assertEqual(
+                group["ranges"],
+                [{"owner": 6, "range": a} for a in expected[group["tag"]]],
+            )
+        for cell, function in [
+            ("C2", "RAND"),
+            ("R11", "INDIRECT"),
+            ("M14", "REFERENCE.NAME"),
+        ]:
+            text = self.invoke("cells", path, "--resolve", "--cell", cell)
+            self.assertIn(f"({function})", text)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_pages_finds_a_versioned_only_component(self):
+        path = FIXTURES / "pages/chart-grid-replaced-native.pages"
+        directory = self.rows("inspect", path, "--type", 11006)
+
+        def values(pattern):
+            return [
+                item["value"] for item in directory if re.search(pattern, item["path"])
+            ]
+
+        self.assertNotIn("129", values(r"\.components#3\[\d+\]\.identifier#1"))
+        self.assertEqual(
+            values(r"\.versioned_external_references#18.*component_identifier#1"),
+            ["129"],
+        )
+        self.assertEqual(values(r"\.versioned_components#11.*identifier#1\["), ["129"])
+        self.assertEqual(
+            values(r"\.versioned_components#11.*component_read_version#14"),
+            ["2", "0", "0"],
+        )
+        (target,) = self.rows("list", path, "--object", 129)
+        self.assertEqual(target["type"], 213)
+        self.assertEqual(target["member"], "Index/AnnotationAuthorStorage.iwa")
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_slide_style_counts_a_nested_fill_once(self):
+        path = FIXTURES / "keynote/chart-grid-replaced-native.key"
+        fields = self.rows("inspect", path, "--object", 118)
+        count = next(
+            int(i["value"]) for i in fields if ".override_count#10" in i["path"]
+        )
+        properties = [
+            i["path"].split(".slide_properties#11[0].")[1].split(".")[0]
+            for i in fields
+            if ".slide_properties#11[0]." in i["path"]
+        ]
+        self.assertGreater(len(properties), count)
+        self.assertEqual(
+            set(properties),
+            {
+                "fill#1[0]",
+                "titlePlaceholderVisibility#4[0]",
+                "bodyPlaceholderVisibility#5[0]",
+            },
+        )
+        self.assertEqual(count, len(set(properties)))
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_keynote_drop_cap_references_not_in_header(self):
+        links = self.rows("links", FIXTURES / "keynote/basic.key", "--type", "10024")
+        self.assertEqual(len(links), 7)
+        for link in links:
+            self.assertEqual(link["name"], "TSWP.DropCapStyleArchive")
+            self.assertEqual((link["target_type"], link["status"]), (401, "found"))
+            self.assertFalse(link["declared"])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_cell_formula_and_error_have_separate_storage(self):
+        path = FIXTURES / "numbers/cell-value-native.numbers"
+        (item,) = self.rows("cells", path, "--resolve", "--cell", "B7")
+        (slot,) = item["slots"]
+        self.assertEqual((item["kind"], slot["name"]), (8, "formula_id"))
+        self.assertIn("DIVISION_NODE", slot["resolution"]["fields"][-1]["value"])
+        first, second = item["diagnostics"]
+        self.assertEqual((first["flavor"], second["error"]), (1, 5))
+        records = {r.identifier: r for r in archive.read(path)}
+        for diagnostic in (first, second):
+            owner = records[diagnostic["object"]]
+            self.assertEqual(owner.type_id, 4008)
+            self.assertEqual(owner.member, diagnostic["member"])
+            start = diagnostic["offset"] - owner.offset
+            (entry,) = wire.tokens(owner.payload[start : start + diagnostic["size"]])
+            self.assertEqual(entry.tag, diagnostic["entry"])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_controls_keep_decimal_text_and_menu_items_separate(self):
+        path = FIXTURES / "numbers/tiled-controls.numbers"
+        (cell,) = self.rows("cells", path, "--resolve", "--cell", "C260")
+        self.assertEqual((cell["row"], cell["column"], cell["size"]), (3, 2, 44))
+        self.assertEqual((cell["kind"], cell["explicit"]), (2, "0x0080"))
+        number, control, family, numeric, text = cell["slots"]
+        self.assertEqual([s["offset"] for s in cell["slots"]], [12, 28, 32, 36, 40])
+        self.assertEqual((number["value"], family["value"]), ("2", 1))
+        self.assertEqual(
+            [
+                (s["resolution"]["fields"][0]["value"], s["resolution"]["refcount"])
+                for s in (numeric, text)
+            ],
+            [("256", 5), ("260", 1)],
+        )
+        spec = control["resolution"]
+        self.assertEqual((spec["list_type"], spec["interaction"]), (12, "pop-up menu"))
+        menu = spec["menu"]
+        self.assertEqual([i["kind"] for i in menu["items"]], [1, 5, 5, 5])
+        self.assertEqual(
+            [i.get("text") for i in menu["items"]], [None, "Item 1", "Item 2", "Item 3"]
+        )
+        (link,) = self.rows("links", path, "--object", spec["list"])
+        self.assertEqual((link["target"], link["target_type"]), (menu["target"], 6206))
+        self.assertEqual(link["target_name"], "TST.PopUpMenuModel")
+        self.assertTrue(link["declared"])
+        values = self.rows("inspect", path, "--type", 6206, "--find", "cell_value_type")
+        self.assertEqual([v["value"].split()[0] for v in values], ["1", "5", "5", "5"])
+        summary, *issues = self.rows("inventory", path, "--check")
+        self.assertEqual(summary["inputs"], {"numbers": 1})
+        self.assertEqual(
+            {(i["reason"], i["observed"]) for i in issues},
+            {("unknown_type", 219), ("unknown_type", 6283)},
+        )
+        markers = [i for i in self.rows("links", path, "--type", 12026) if "role" in i]
+        self.assertEqual(
+            {i["role"] for i in markers},
+            {"document selection marker", "control selection marker"},
+        )
+        self.assertTrue(
+            all(i["target_size"] == 0 and i["target_name"] is None for i in markers)
+        )
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_control_codes_and_displayed_choice(self):
+        cells = self.rows(
+            "cells", FIXTURES / "numbers/mixed-controls.numbers", "--resolve"
+        )
+        controls = {
+            cell["cell"]: slot["resolution"]["interaction"]
+            for cell in cells
+            for slot in cell["slots"]
+            if slot["name"] == "control_id"
+        }
+        self.assertEqual(
+            controls,
+            {
+                "B1": "checkbox",
+                "C1": "slider",
+                "D1": "stepper",
+                "E1": "rating",
+                "F1": "pop-up menu",
+            },
+        )
+        (cell,) = self.rows(
+            "cells",
+            FIXTURES / "numbers/tiled-popup.numbers",
+            "--resolve",
+            "--cell",
+            "C260",
+        )
+        string, control, family, text = cell["slots"]
+        self.assertEqual((cell["kind"], family["value"], text["offset"]), (3, 5, 24))
+        self.assertEqual(string["resolution"]["text"], "Choice B")
+        self.assertEqual(control["resolution"]["menu"]["items"][1]["text"], "Choice B")
+
+    def test_menu_resolution_is_bounded_and_requires_one_model(self):
+        model = record(1, 6001, field(4, field(21, ref(8))))
+        spec = field(1, 7) + field(6, ref(6))
+        entry = field(3, field(1, 7) + field(2, 1) + field(12, spec))
+        owner = record(8, 6005, field(1, 12) + entry)
+
+        def resolve(*models):
+            catalog = lists.DataLists([model, owner, *models], self.catalog)
+            return catalog.resolve(1, {"name": "control_id", "value": 7})["menu"]
+
+        popup = record(6, 6206, field(2, field(1, 1)) * (lists.MAX_PREVIEW + 1))
+        answer = resolve(popup)
+        self.assertTrue(answer["truncated"])
+        self.assertEqual(len(answer["items"]), lists.MAX_PREVIEW)
+        self.assertEqual(resolve()["status"], "missing or ambiguous menu")
+        self.assertEqual(resolve(popup, popup)["status"], "missing or ambiguous menu")
+        self.assertEqual(
+            resolve(record(6, 6002, b""))["status"], "unexpected menu type"
+        )
+        with self.assertRaisesRegex(ValueError, "invalid menu item"):
+            resolve(record(6, 6206, field(2, 1)))
+
+    def test_selection_roles_require_position_and_empty_payload(self):
+        path = field(24, b"".join(field(1, ref(i)) for i in range(2, 8)))
+        owner = record(1, 12026, path)
+
+        def roles(first, prior, last):
+            records = [
+                owner,
+                record(2, 219, first),
+                record(6, prior, b""),
+                record(7, 6283, last),
+            ]
+            targets = links.index_targets(records, "numbers")
+            return [
+                link["role"]
+                for link in links.references(
+                    self.catalog, owner, "TN.UIStateArchive", targets, 16
+                )
+                if "role" in link
+            ]
+
+        self.assertEqual(
+            roles(b"", 6030, b""),
+            ["document selection marker", "control selection marker"],
+        )
+        self.assertEqual(roles(field(1, 1), 6000, b""), [])
+        self.assertEqual(roles(b"", 6030, field(1, 1)), ["document selection marker"])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_custom_text_list(self):
+        path = FIXTURES / "numbers/custom-text-native.numbers"
+        (item,) = self.rows("cells", path, "--resolve", "--cell", "b2")
+        text, kind, style = item["slots"]
+        self.assertEqual(text["resolution"]["text"], "Orchid")
+        self.assertEqual((kind["name"], kind["value"]), ("format_kind", 5))
+        self.assertEqual((style["name"], style["offset"]), ("text_format_id", 20))
+        self.assertIn("custom_uid#41", style["resolution"]["fields"][1]["path"])
+
+
+if __name__ == "__main__":
+    unittest.main()
