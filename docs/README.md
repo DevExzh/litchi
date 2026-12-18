@@ -38,4 +38,5 @@ The API reference is on [docs.rs](https://docs.rs/litchi).
 
 ## Format support
 
+- [iWork file format](iwork/index.md) describes Apple packages and field layouts, with tools for offline lookup.
 - [Feature matrices](FEATURE_MATRIX.md): what each format reads and writes.

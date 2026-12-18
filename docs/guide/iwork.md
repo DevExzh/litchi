@@ -3,7 +3,9 @@
 With the `pages`, `keynote` and `numbers` features (or `iwork` for all
 three), Pages, Keynote and Numbers files open through `litchi::open` as
 `File::Pages`, `File::Keynote` and `File::Numbers`. Building these features
-needs the `protoc` compiler; see [Cargo features](../features.md#system-requirements).
+needs the `protoc` compiler. See [Cargo features](../features.md#system-requirements).
+For the stored layout and offline lookup by message or field number, see
+the [iWork file format reference](../iwork/index.md).
 
 Both forms of an iWork file open the same way: the single-file package and
 the package directory that the apps write. A package opened from a directory
@@ -57,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let keynote = litchi::open("../../test-data/iwork/keynote/slide-table-read-native.key")?;
     let texts = keynote.presentation()?.slide_texts()?;
-    assert!(texts[0].contains("Café 北京\t12.5\ttrue\t13.5"));
+    assert!(texts[0].contains("Café 北京\t12.5\tTRUE\t13.5"));
     for slide in keynote.presentation()?.slides()? {
         println!("{:?}: notes {:?}", slide.title()?, slide.notes());
     }
@@ -92,6 +94,12 @@ Editing one paragraph preserves the surrounding separators. Supply a
 single paragraph as its replacement. To enter multiple paragraphs in one
 edit, set the enclosing text instead.
 
+In Pages, `Package::edit_section_text_style()` takes spans relative
+to the selected section in UTF-16 code units. In `L🪴R` the plant
+occupies `1..3`. Either endpoint at 2 splits the character and produces
+`InvalidSpan`. Where several styles overlap, the last edit to each
+property wins. Setting a new color keeps an earlier bold setting.
+
 ## Table text and formulas
 
 Pages page-layout documents can keep a disabled text body in the file.
@@ -100,12 +108,39 @@ edits to them. To inspect the stored sections directly, check
 `litchi::pages::Package::body_is_enabled()` before interpreting
 `Package::sections()` as flowing text.
 
+Page-positioned text boxes, shapes with text and tables remain visible in
+plain text and Markdown even when the body is disabled. They follow the
+body in page order. A floating table has no `/body/tbl[N]` path. Use
+`Package::page_drawables()` for the zero-based page number and contents
+of each object, or `Package::page_text_blocks()` for text alone.
+
+```rust
+use litchi::pages::{Package, drawable::PageDrawable};
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let pages = Package::open("../../test-data/iwork/pages/floating-table.pages")?;
+    let (page, object) = &pages.page_drawables()?[1];
+    assert_eq!(page.get(), 0);
+    let PageDrawable::Table { cells, .. } = object else {
+        panic!("Expected a table");
+    };
+    assert_eq!(cells.table().name(), "TinyFloatingTable");
+    assert_eq!(cells.table().cell_count(), 4);
+    Ok(())
+}
+```
+
 `File::text()` and `File::text_to()` include populated cells from Pages body
 tables and Keynote slide tables. Plain text separates values with tabs and
 rows with line feeds. Use the table or worksheet view when the positions of
 empty cells matter. In Pages, text boxes and shapes with their own text
 appear at their body anchors. For edits, the native section text still
 contains the original object markers.
+
+Pages body tables and Keynote slide tables can be omitted from text
+and Markdown when their cell lists share segments with another table
+or have more than eight segment references in total. A missing table
+in extracted text alone does not establish that the original is empty.
 
 Whole-file text and Markdown show a formula's saved result when available,
 including a saved empty string. Otherwise they show the expression. You can
@@ -125,6 +160,12 @@ the same formula and that the edit leaves it untouched. If an input changes
 and the writer cannot refresh a dependent formula's saved result, the edit
 is refused. A formula with no saved result can remain unevaluated when no
 other affected formula needs its value.
+
+For example, changing the checkbox in `B2` can refresh the saved text of
+`=IF(B2,"ready","wait")` without rewriting the formula. This works for
+a condition referring to one cell in the same table and two literal
+branches of the same kind (text, number or Boolean). The writer checks
+the previous result before replacing it. Supply a Boolean for a checkbox.
 
 Dates use `YYYY-MM-DD` with the time if the cell stores a nonzero time of
 day. Durations use hours, minutes and seconds. These projections preserve
@@ -150,6 +191,13 @@ decimal value that matches the stored number's shortest spelling
 or its exact decimal expansion. For example, `=1.15`
 and `=123456789012345.125` are accepted. The edit rejects
 `=9007199254740993` because it would reopen as `=9007199254740992`.
+
+Use `litchi::numbers::Package::table_cell_control_format()` to read a
+Numbers control and `Package::table_cell_pop_up_menu_format()` for its
+menu. A menu can coexist with a saved decimal. Replacing or clearing
+that control is refused to preserve the value. For a sparse table,
+`CellNotFound` means the selected position has no stored cell. An existing
+cell with no control returns `Ok(None)`.
 
 ```rust
 use litchi::markdown::ToMarkdown;
