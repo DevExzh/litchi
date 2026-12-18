@@ -255,7 +255,7 @@ fn blip_entry(png: &[u8], offset: u32) -> Result<(Vec<u8>, Node)> {
     builder
         .write(&mut blip, litchi_odraw::image::Limits::default())
         .map_err(|error| Error::Corrupted(format!("equation preview: {error}")))?;
-    let uid = litchi_odraw::image::write::digest(png);
+    let uid = builder.uid();
     let size = u32::try_from(blip.len())
         .map_err(|_error| Error::ResourceLimit("an equation preview exceeds 4 GiB".into()))?;
     let mut payload = Vec::with_capacity(36);
