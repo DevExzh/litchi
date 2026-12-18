@@ -1082,6 +1082,7 @@ fn inert_merge_owner(source: &[u8]) -> bool {
     let Some(next_index) = store_fields.next() else {
         return false;
     };
+    // An unmerge retains the next index, even when the store has no pairs.
     next_index.number() == 2
         && next_index.wire_type() == 0
         && next_index.validate_canonical_key().is_ok()
@@ -1089,7 +1090,7 @@ fn inert_merge_owner(source: &[u8]) -> bool {
             |(value, consumed)| {
                 consumed == next_index.payload().len()
                     && litchi_iwa_common::varint::encoded_len(value) == consumed
-                    && value == 0
+                    && u32::try_from(value).is_ok()
             },
         )
         && store_fields.next().is_none()
@@ -5696,6 +5697,27 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn empty_merge_store_accepts_an_advanced_index_but_no_formulas() {
+        let owner = |store: &[u8]| {
+            let mut bytes = vec![10, 8, 16, 1, 24, 2, 32, 3, 40, 4, 18];
+            bytes.push(u8::try_from(store.len()).expect("small store"));
+            bytes.extend_from_slice(store);
+            bytes
+        };
+        assert!(inert_merge_owner(&owner(&[16, 1])));
+        assert!(inert_merge_owner(&owner(&[16, 255, 255, 255, 255, 15])));
+        for malformed in [
+            &[16, 128, 128, 128, 128, 16][..],
+            &[16, 129, 0],
+            &[16, 1, 16, 1],
+            &[16, 1, 26, 0],
+            &[],
+        ] {
+            assert!(!inert_merge_owner(&owner(malformed)));
+        }
+    }
 
     #[test]
     fn native_error_coordinates_require_both_lists_and_an_unmodified_host() {

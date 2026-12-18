@@ -317,28 +317,8 @@ fn rewrite(
         new_pairs.push(pair);
     }
 
-    if regions.is_empty() {
-        // Host behavior removes the owner only when an existing non-empty set
-        // is actually reduced to empty. The equal-set fast path above keeps an
-        // empty owner/store byte-for-byte intact.
-        if current_regions.is_empty() {
-            return Err(decoder.failure(invalid(
-                "table merge empty-set transition reached an invalid source state",
-            )));
-        }
-        let data = match rewrite_root(
-            source,
-            &mut decoder,
-            &parsed.root,
-            RootAction::Remove,
-            limits.wire.max_output_bytes(),
-        ) {
-            Ok(data) => data,
-            Err(error) => return Err(decoder.failure(error)),
-        };
-        return finish_candidate(data, current_regions, regions, decoder, limits);
-    }
-
+    // Removing the last pair leaves the native owner and its next formula
+    // index intact. A subsequent merge must not reuse a retired index.
     let mut store_payload = None;
     if let Some(owner) = owner {
         let existing_store = owner.store.as_ref();
@@ -673,7 +653,6 @@ fn gather_store<'source>(
 
 #[derive(Debug, Clone, Copy)]
 enum RootAction<'payload> {
-    Remove,
     Replace(&'payload [u8]),
     Append(&'payload [u8]),
 }
@@ -707,7 +686,6 @@ fn emit_root_pass(
         }
         seen_owner = true;
         match action {
-            RootAction::Remove => Ok(()),
             RootAction::Replace(payload) => sink.with_key(field.key(), payload),
             RootAction::Append(_) => sink.raw(field.raw()),
         }
@@ -1536,7 +1514,7 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_set_is_exact_noop_and_last_remove_drops_owner() {
+    fn unchanged_set_is_exact_noop_and_last_remove_keeps_owner_and_store() {
         let first = Region::new(1, 2, 2, 3).expect("region");
         let source = model_with_owner(first);
         let reordered =
@@ -1552,7 +1530,14 @@ mod tests {
                 .regions
                 .is_empty()
         );
-        assert!(!removed.data.windows(2).any(|window| window == [0xf8, 0x02]));
+        let mut expected = model_without_owner();
+        let mut store = varint_field(2, 1);
+        store.extend(bytes_field(100, &[0x91, 0x92]));
+        let mut owner = bytes_field(1, &cfuuid(TABLE_WORDS));
+        owner.extend(bytes_field(2, &store));
+        owner.extend(bytes_field(100, &[0x81]));
+        expected.extend(bytes_field(TABLE_MODEL_MERGE_OWNER_FIELD, &owner));
+        assert_eq!(removed.data, expected);
     }
 
     #[test]
