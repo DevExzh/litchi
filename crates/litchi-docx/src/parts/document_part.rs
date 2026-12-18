@@ -911,12 +911,19 @@ enum RootPhase {
 /// source, so every returned range addresses the visible XML and unmodeled
 /// body children can remain lossless instead of being silently discarded.
 pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, NamespaceBindings)>> {
+    scan_body_ranges(xml, &mut false)
+}
+
+fn scan_body_ranges(
+    xml: &[u8],
+    possible_chunk: &mut bool,
+) -> Result<Vec<(usize, u32, u32, NamespaceBindings)>> {
     const PARAGRAPH: usize = 0;
     const TABLE: usize = 1;
     const ALT: usize = 2;
     const UNKNOWN: usize = 3;
     const CONTENT_CONTROL: usize = 4;
-    const MAX_DEPTH: usize = 256;
+    const MAX_DEPTH: usize = crate::alt::MAX_XML_DEPTH;
     const MAX_NODES: usize = 1_000_000;
 
     fn block(
@@ -979,7 +986,9 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
             crate::Error::InvalidFormat("document XML offset does not fit usize".into())
         })?;
 
-        if matches!(event, Event::Start(_) | Event::Empty(_)) {
+        if let Event::Start(element) | Event::Empty(element) = &event {
+            // Include nested anchors, even outside the direct body children.
+            *possible_chunk |= element.name().as_ref().ends_with(b"altChunk");
             nodes = nodes.checked_add(1).ok_or_else(|| {
                 crate::Error::InvalidFormat("document XML element counter overflow".into())
             })?;
@@ -1189,9 +1198,30 @@ pub(crate) fn document_blocks(
 ) -> Result<Vec<crate::Block>> {
     use crate::Block;
 
-    let mut alts = scan(xml.as_slice())?;
+    // A successful body scan already checked the same XML, namespaces and
+    // depth as the alternative-format reader. With no possible anchor its
+    // offset list is empty. Preserve the original scan's error precedence
+    // on malformed input and enforce its byte limit before walking the body.
+    let mut possible_chunk = false;
+    let (mut alts, ranges) = if xml.len() > crate::alt::MAX_XML_BYTES {
+        (scan(&xml)?, body_block_ranges(&xml)?)
+    } else {
+        let ranges = scan_body_ranges(&xml, &mut possible_chunk);
+        let alts = if possible_chunk || ranges.is_err() {
+            scan(&xml)?
+        } else {
+            Default::default()
+        };
+        (alts, ranges?)
+    };
     let mut elements = Vec::new();
-    for (target, start, length, namespaces) in body_block_ranges(xml.as_slice())? {
+    elements
+        .try_reserve_exact(ranges.len())
+        .map_err(|source| crate::Error::Allocation {
+            resource: "document block views",
+            source,
+        })?;
+    for (target, start, length, namespaces) in ranges {
         reserve_document_value(&mut elements, "document block views")?;
         let block_source = Arc::clone(&xml);
         elements.push(if target == 0 {
@@ -1608,6 +1638,22 @@ mod tests {
                 .to_string(),
             xml.to_vec(),
         )
+    }
+
+    #[test]
+    fn block_scan_keeps_nested_anchor_errors_and_their_precedence() {
+        for body in [
+            "<w:tbl><w:tr><w:tc><w:altChunk/></w:tc></w:tr></w:tbl>",
+            "<w:p/><w:altChunk/>",
+            "<w:p></w:r>",
+        ] {
+            let xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+            ).into_bytes();
+            let expected = crate::Error::from(scan(&xml).unwrap_err());
+            let actual = document_blocks(Arc::new(xml), RawPositions::Preserved).unwrap_err();
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        }
     }
 
     #[test]
