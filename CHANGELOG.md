@@ -10,8 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- The [iWork file format reference](docs/iwork/index.md) describes package layouts, numbered fields and native examples. The offline tools inspect packages, compare saves and export a searchable HTML reference.
+- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. The offline tools inspect packages, resolve header names, compare saves and export a searchable reference with byte offsets and commands for the included examples.
 - Pages exposes text boxes, text-bearing shapes and tables positioned on pages through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even in page-layout documents with the body disabled.
+- Pages text views include floating text and tables. Read-only `/drawing[N]` paths also expose page numbers and table dimensions.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
 - Markdown export supports Numbers worksheets and PPTX tables. Pages, Keynote and PowerPoint tables retain blank cells and empty grids. Merged cells use HTML row and column spans.
 - Pages Markdown export keeps footnote and endnote references in the body and places their definitions at the end.
