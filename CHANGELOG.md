@@ -676,8 +676,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master font, bullet colour and text direction. Conversion reports identify omitted layout, printer and text settings before strict exports write a file.
-- RTF and DOCX conversions keep highlights, character shading and paragraph fills separate.
+- Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint slide overrides of master fonts, bullet colours, text directions and baselines. Strict exports stop before writing when layout or print settings would be lost, including intentionally blank alternate headers and footers.
+- RTF and DOCX conversions keep highlights, character shading and paragraph fills separate, respect mid-line colour changes and leave disabled shading unpainted.
 - In packaged ODT files, a single `replace_paragraph_at` call or a batch of these replacements preserves surrounding XML, including scripts, sections and date fields. Mixed transactions can still lose markup such as hyperlinks when they rebuild the body from the paragraph model. Replacement checks the XML encoding and refuses documents that use character references in namespace declarations for ODF paragraphs, lists, tables, note citations or the text body, even in excluded or removed subtrees.
 - Editing paragraphs in a flat ODT file with a UTF-8 byte order mark now preserves multibyte text without panicking. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
 - Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.
