@@ -2971,13 +2971,22 @@ impl CellRecord {
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn parse(record_type: u16, data: &[u8], encoding: &Encoding) -> Result<Self> {
         match record_type {
-            0x0201 => Self::parse_blank(data),                    // Blank
-            0x0203 => Self::parse_number(data),                   // Number
             0x0204 | 0x00d6 => Self::parse_label(data, encoding), // Label
-            0x0205 => Self::parse_bool_err(data),                 // BoolErr
-            0x027E => Self::parse_rk(data),                       // RK
-            0x00FD => Self::parse_label_sst(data),                // LabelSst
             0x0006 => Self::parse_formula(data),                  // Formula
+            _ => Self::parse_fixed(record_type, data),
+        }
+    }
+
+    /// Keep the small, fixed-width payloads visible to the worksheet loop
+    /// without pulling in the string and formula decoders.
+    #[inline]
+    pub(crate) fn parse_fixed(record_type: u16, data: &[u8]) -> Result<Self> {
+        match record_type {
+            0x0201 => Self::parse_blank(data),
+            0x0203 => Self::parse_number(data),
+            0x0205 => Self::parse_bool_err(data),
+            0x027E => Self::parse_rk(data),
+            0x00FD => Self::parse_label_sst(data),
             _ => Err(Error::InvalidRecord {
                 record_type,
                 message: "Unknown cell record type".to_string(),

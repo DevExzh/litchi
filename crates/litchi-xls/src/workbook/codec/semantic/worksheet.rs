@@ -789,13 +789,31 @@ impl<R: Read + Seek> Reader<R> {
                         dimensions = Some(parsed_dimensions);
                     }
                 }
-                // Cell records
-                0x0201 | // Blank
-                0x0203 | // Number
+                // Fixed-width cells have no formula companions or inline text.
+                // Store them here so their fields need not pass through the
+                // pending formula and defect handling below.
+                0x0201 | 0x0203 | 0x0205 | 0x027E | 0x00FD => {
+                    let cell = CellRecord::parse_fixed(record.kind().get(), record.payload())?;
+                    formatting.check_cell_xf(
+                        cell_record_xf(&cell),
+                        u32::from(cell.row()),
+                        tolerance,
+                    );
+                    add_cell(
+                        store,
+                        &mut worksheet,
+                        cell,
+                        |record| Cell::from_owned_record(
+                            record,
+                            Some(&decode_strings),
+                            None,
+                            Some(&formatting),
+                        ),
+                        &mut duplicate_cells,
+                        tracking_limit,
+                    )?;
+                }
                 0x0204 | 0x00d6 | // Label, RString
-                0x0205 | // BoolErr
-                0x027E | // RK
-                0x00FD | // LabelSst
                 0x0006   // Formula
                 => {
                     let preserve_formula_defect = compatibility_profile
