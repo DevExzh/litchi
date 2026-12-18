@@ -364,7 +364,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Iterating over large XLSX worksheets opened from files or bytes uses less memory for simple values and cached numeric formulas. Sheets ending in an error, a string result or a known missing shared string skip redundant parsing.
+- Large XLSX worksheets with simple values and cached numeric formulas use less memory during iteration. Repeated traversals reuse checked cells, and lookups after iteration on file-backed worksheets preserve the original read limits.
   XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
