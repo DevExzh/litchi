@@ -11,9 +11,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. The offline tools inspect packages, resolve header names, compare saves and export a searchable reference with byte offsets and commands for the included examples.
-- Pages exposes text boxes, text-bearing shapes and tables positioned on pages through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even in page-layout documents with the body disabled.
-- Pages text views include floating text and tables. Read-only `/drawing[N]` paths also expose page numbers and table dimensions.
+- Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
+- Numbers recognizes automatic display formats on saved formula results and distinguishes the active format from a retained Text or Number setting.
 - Markdown export supports Numbers worksheets and PPTX tables. Pages, Keynote and PowerPoint tables retain blank cells and empty grids. Merged cells use HTML row and column spans.
 - Pages Markdown export keeps footnote and endnote references in the body and places their definitions at the end.
 - Pages and Keynote cells expose their formula expressions through the read-only `formula` property.
@@ -695,6 +695,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
 - iWork line endpoints respect the saved path scale and rotation. Pages and Keynote keep paragraph breaks and literal cell punctuation during text extraction.
 - Numbers preserves existing formula errors during unrelated edits, resolves sparse cells and controls by their row within a tile and keeps embedded line breaks in CSV output.
+- Replacing plain text with a number in Numbers now selects the numeric format and keeps an explicit Text setting for later use. Cell comments work beyond the last stored column of a wide row.
+- Creating a table in an iWork document now gives it the row storage needed for its own size, including tables that span more than 256 rows.
 - iWork formula cells retain a saved error even when the app omits its message.
 - Word table cells keep paragraph breaks and inherited XML prefixes. PowerPoint XML text keeps adjacent styled runs together and preserves explicit breaks. PPTX table cells retain spaces and empty paragraphs.
 - DOCX text streaming includes text boxes in their anchor paragraphs. XLSX and XLSB plain text shows saved formula errors in both eager and source-backed reads.
