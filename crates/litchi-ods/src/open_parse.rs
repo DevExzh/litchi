@@ -126,6 +126,7 @@ impl<'a> OpenParse<'a> {
             None
         };
         let mut validate_error = None;
+        let mut admitted = false;
 
         loop {
             let pos_before = reader.buffer_position();
@@ -180,7 +181,8 @@ impl<'a> OpenParse<'a> {
             let worksheet_namespace = crate::worksheet::codec::namespace_kind(&namespace);
             let pos_after = reader.buffer_position();
             let is_eof = matches!(event, Event::Eof);
-            if validate_error.is_none()
+            if !admitted
+                && validate_error.is_none()
                 && let Err(error) = validate.on_event(validate_office, &event)
             {
                 // Content validation ran to completion before the later
@@ -215,6 +217,19 @@ impl<'a> OpenParse<'a> {
                 )
             {
                 locate_error = Some(error);
+            }
+            // A definition can allocate a name, a range and a formula.
+            // Validate the unread suffix once before entering the first
+            // catalog. Keep the semantic reader at the original position.
+            if DEFER_CELLS
+                && !admitted
+                && names_error.is_none()
+                && is_table
+                && let Event::Start(tag) = &event
+                && tag.local_name().as_ref() == b"named-expressions"
+            {
+                crate::authoring::validate_remaining(reader.clone(), &validate)?;
+                admitted = true;
             }
             if names_error.is_none()
                 && let Err(error) = named.on_event(
@@ -676,6 +691,20 @@ mod tests {
         let fused = fused(&xml).expect_err("fused parse must fail");
         assert_eq!(fused.to_string(), format!("Invalid format: {DISAGREE}"));
         assert_equivalent("disagreement-beats-names", &xml);
+    }
+
+    #[test]
+    fn structural_errors_after_names_win_over_catalog_errors() {
+        let entries =
+            r#"<t:named-range t:name="A" t:cell-range-address="A.A1:A.B1"/>"#.repeat(1000);
+        for tail in ["", "<o:body/>", "<unexpected></other>", "&bad;"] {
+            let xml = format!(
+                r#"<o:document-content xmlns:o="{OFFICE}" xmlns:t="{TABLE}"><o:body><o:spreadsheet><t:named-expressions>{entries}</t:named-expressions>{tail}"#
+            );
+            let expected = crate::authoring::validate_content_xml(&xml).unwrap_err();
+            let error = OpenParse::run_package(&xml).err().unwrap();
+            assert_eq!(error.to_string(), expected.to_string());
+        }
     }
 
     #[test]

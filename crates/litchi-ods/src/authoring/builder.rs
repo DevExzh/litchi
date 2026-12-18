@@ -436,11 +436,21 @@ pub(crate) fn validate_content_xml(xml: &str) -> Result<()> {
     let xml_limits = content_limits()?;
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
-    let mut depth = 0usize;
-    let mut root_closed = false;
-    let mut body_open = false;
-    let mut body_seen = false;
-    let mut spreadsheet_seen = false;
+    validate_remaining(reader, &ValidateHandler::default())
+}
+
+/// Continue structural admission at an already checked event boundary.
+pub(crate) fn validate_remaining(
+    mut reader: ResolvedReader<'_>,
+    state: &ValidateHandler,
+) -> Result<()> {
+    let ValidateHandler {
+        mut depth,
+        mut root_closed,
+        mut body_open,
+        mut body_seen,
+        mut spreadsheet_seen,
+    } = *state;
 
     loop {
         let (namespace, event) = reader.read_resolved_event().map_err(|error| {
