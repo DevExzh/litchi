@@ -329,7 +329,9 @@ line break in a word-processing paragraph. A Markdown reader may display it
 as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
 a line feed. Both styles separate paragraphs with a blank line and use
 `<br>` for line breaks inside table cells, including multiline spreadsheet
-values. DOCX cell paragraphs are separated by `<br>` in both table styles.
+values. In every format, a vertical tab, U+2028 or a carriage return
+without a following line feed in a table cell also becomes `<br>`.
+DOCX cell paragraphs are separated by `<br>` in both table styles.
 Separate DOC and RTF cell paragraphs use a space in a pipe table
 and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
 headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.

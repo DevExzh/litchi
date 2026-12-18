@@ -1466,6 +1466,7 @@ impl<'a> SemanticTextParser<'a> {
             self.phase = SemanticRootPhase::Prolog;
         }
         if let Some(tables) = self.tables.as_deref_mut()
+            && tables::may_be_table_element(event)
             && self.foreign_text_depth.is_none()
             && is_drawingml_namespace(&namespace)
         {

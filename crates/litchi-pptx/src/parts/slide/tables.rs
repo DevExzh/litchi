@@ -112,6 +112,24 @@ impl TextTable {
     }
 }
 
+/// A cheap superset test on the raw qualified name, so most events skip
+/// namespace resolution and local-name splitting. A local name is a suffix
+/// of the qualified name; testing the last byte first rejects most names
+/// with one comparison.
+pub(super) fn may_be_table_element(event: &Event<'_>) -> bool {
+    let name = match event {
+        Event::Start(e) | Event::Empty(e) => e.name().into_inner(),
+        Event::End(e) => e.name().into_inner(),
+        _ => return false,
+    };
+    match name.last() {
+        Some(b'l') => name.ends_with(b"tbl"),
+        Some(b'r') => name.ends_with(b"tr"),
+        Some(b'c') => name.ends_with(b"tc"),
+        _ => false,
+    }
+}
+
 /// Optional metadata for the text reader. No second XML scan or copy of
 /// the decoded text is needed. Malformed tables retain their flat text.
 #[derive(Default)]
