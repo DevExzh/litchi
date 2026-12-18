@@ -406,6 +406,14 @@ fn strict_exports_use_the_original_bytes_or_refuse_unverified_displays() {
 
 #[test]
 fn native_strings_and_formula_caches_keep_their_excel_spelling() {
+    fn stored(bytes: &[u8]) -> litchi_xlsx::Cell {
+        let package = litchi_xlsx::Package::from_bytes(bytes).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        sheet.cell("A1").unwrap().stored().unwrap().clone()
+    }
+
+    let recording = std::env::var("LITCHI_BLESS").as_deref() == Ok("1");
+    let mut hashes = String::from("kind\tvalue\txls\txlsb\n");
     let mut count = 0;
     for line in include_str!("goldens/native_string_hashes.tsv")
         .lines()
@@ -429,19 +437,34 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
             _ => panic!("unknown control type {kind}"),
         };
         let source = workbook("string", "", &row);
+        let original = stored(&source);
+        hashes.push_str(kind);
+        hashes.push('\t');
+        hashes.push_str(literal);
         for (format, expected) in [(FileFormat::Xls, xls), (FileFormat::Xlsb, xlsb)] {
             let native = convert(&source, format, &Options::new()).unwrap().output;
-            for verify in [true, false] {
-                let actual = outcome(&native, FileFormat::Xlsx, verify);
-                assert_eq!(
-                    actual, expected,
-                    "{format:?} {kind} {literal}, verify={verify}"
-                );
-                count += 1;
+            let export = |verify| {
+                let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+                convert(&native, FileFormat::Xlsx, &opts).unwrap().output
+            };
+            let output = export(true);
+            assert_eq!(stored(&output), original, "{format:?} {kind} {literal}");
+            let actual = fingerprint(&output);
+            assert_eq!(fingerprint(&export(false)), actual);
+            if !recording {
+                assert_eq!(actual, expected, "{format:?} {kind} {literal}");
             }
+            hashes.push('\t');
+            hashes.push_str(&actual);
+            count += 2;
         }
+        hashes.push('\n');
     }
     assert_eq!(count, 64);
+    if recording {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::write(dir.join("tests/goldens/native_string_hashes.tsv"), hashes).unwrap();
+    }
 }
 
 #[test]
