@@ -39,8 +39,19 @@ impl Edit<Package> {
                 incoming += 1;
             }
         };
+        let leaf = name.rsplit('/').next().ok_or_else(complex)?;
         let mut existing = |owner, rels: &litchi_opc::Relationships| -> Result<()> {
             for rel in rels.iter().filter(|rel| !rel.is_external()) {
+                // Resolving a relative directory cannot change a literal
+                // final segment. Resolve escaped and indirect paths in full.
+                if !kind.matches_relationship(rel.reltype())
+                    && let Some(last) = rel.target_path().rsplit('/').next()
+                    && !matches!(last, "" | "." | "..")
+                    && !last.contains('%')
+                    && !last.eq_ignore_ascii_case(leaf)
+                {
+                    continue;
+                }
                 match rel.target_partname() {
                     Ok(target) => count(owner, rel.reltype(), target.as_str()),
                     // An invalid notes URI can still alias this part in
@@ -267,7 +278,10 @@ impl Scan {
             return Ok(());
         };
         if self.marker {
-            if !text.chars().all(|ch| matches!(ch, ' ' | '\t' | '\u{a0}')) {
+            if !text
+                .chars()
+                .all(|ch| matches!(ch, ' ' | '\t' | '\n' | '\u{a0}'))
+            {
                 return Err(complex());
             }
         } else if !text.is_empty() {
@@ -323,14 +337,30 @@ impl Scan {
     fn metadata(&self, depth: usize, uri: &[u8], name: &[u8], formatting: bool) -> bool {
         const W14: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordml";
         const W15: &[u8] = b"http://schemas.microsoft.com/office/word/2012/wordml";
+        if uri == b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+            || matches!(
+                name,
+                b"r" | b"t"
+                    | b"rPr"
+                    | b"pPr"
+                    | b"pStyle"
+                    | b"tab"
+                    | b"br"
+                    | b"ptab"
+                    | b"cr"
+                    | b"noBreakHyphen"
+                    | b"softHyphen"
+            )
+        {
+            return false;
+        }
         if self.paragraph_properties && depth == 4 {
-            return name == b"extLst" || (uri == W15 && name == b"collapsed");
+            return !formatting || name == b"extLst" || (uri == W15 && name == b"collapsed");
         }
         self.in_properties
             && depth == 5
-            && uri == W14
-            && (matches!(name, b"ligatures" | b"glow" | b"shadow")
-                || (!formatting && name == b"textFill"))
+            && ((!formatting && property_bit(name) == 0)
+                || (uri == W14 && matches!(name, b"ligatures" | b"glow" | b"shadow")))
     }
 }
 

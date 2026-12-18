@@ -88,7 +88,9 @@ fn visibility_markup(xml: &[u8]) -> Result<bool> {
     // XML local names cannot use character references. A negative result
     // avoids parsing a style catalog for an ordinary text assignment.
     let text = std::str::from_utf8(xml).map_err(|_| complex())?;
-    Ok(text.contains("anish") || text.contains("webHidden") || text.contains("AlternateContent"))
+    // This also examines every Choice and Fallback. Projecting a branch
+    // cannot introduce a name that occurs in none of its source elements.
+    Ok(text.contains("anish") || text.contains("webHidden"))
 }
 
 impl RunStyles {
