@@ -1506,3 +1506,20 @@ fn slide_animation_records_keep_legacy_effects_timing_and_builds_distinct() {
         },
     );
 }
+
+#[test]
+fn rotated_table_edits_are_refused_without_changing_the_deck() {
+    let mut data = fixture("ole/ppt/table-options.ppt");
+    // Replace the group's explicit zero rotation with 90 degrees (16.16).
+    let opt = [0x13, 0, 0x0b, 0xf0, 6, 0, 0, 0, 4, 0, 0, 0, 0, 0];
+    let offset = data.windows(opt.len()).position(|w| w == opt).unwrap();
+    data[offset + 10..offset + 14].copy_from_slice(&(90i32 << 16).to_le_bytes());
+    each_owner(&data, |source| {
+        let table = "/slide[1]/table[1]";
+        for kind in ["tr", "col"] {
+            let err = source.add(table, NewNode::wire(kind)).err().unwrap();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+        }
+        assert_eq!(source.to_bytes().unwrap(), data);
+    });
+}

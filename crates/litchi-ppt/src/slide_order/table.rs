@@ -56,6 +56,8 @@ fn invalid() -> Error {
     })
 }
 
+// Covered cells count towards the logical grid, dividers towards the drawing.
+const MAX_SLOTS: usize = 1023;
 const DRAWING: u16 = RecordType::PPDrawing as u16;
 const DG: u16 = 0xf002;
 const GROUP: u16 = 0xf003;
@@ -67,6 +69,15 @@ const TEXT: u16 = 0xf00d;
 
 fn unique<'a>(record: &'a [u8], path: &[u16]) -> Result<&'a [u8]> {
     blank::find_nested(record, path)?.ok_or_else(unsupported)
+}
+
+fn options(opt: &[u8]) -> Result<&[[u8; 6]]> {
+    let count = usize::from(wire::record_instance(opt)?);
+    wire::payload(opt)?
+        .as_chunks::<6>()
+        .0
+        .get(..count)
+        .ok_or_else(unsupported)
 }
 
 fn coordinates(input: &[u8]) -> Result<[i32; 4]> {
@@ -126,20 +137,30 @@ impl<'a> Grid<'a> {
         let count = table
             .rows()
             .checked_mul(table.columns())
-            .filter(|n| (1..1024).contains(n))
+            .filter(|n| (1..=MAX_SLOTS).contains(n))
             .ok_or_else(unsupported)?;
         let mut children = wire::children(group)?;
         let header = children.next().transpose()?.ok_or_else(unsupported)?;
         let fields = wire::child_list(header)?;
         let (bounds, shape, properties, anchor) = match fields.as_slice() {
             [b, s, p, a] => (b, s, p, a),
-            [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => (b, s, p, a),
+            [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => {
+                // The group and its children must share axis directions.
+                // A producer may store an explicit zero rotation.
+                if options(opt)?.iter().any(|entry| {
+                    u16::from_le_bytes([entry[0], entry[1]]) & 0x3fff == 4 && entry[2..] != [0; 4]
+                }) {
+                    return Err(unsupported());
+                }
+                (b, s, p, a)
+            },
             _ => return Err(unsupported()),
         };
         if wire::record_type(header)? != SHAPE
             || wire::record_type(bounds)? != 0xf009
             || wire::record_type(shape)? != FSP
             || shape.len() != 16
+            // Group and anchor only. In particular, neither flip flag may be set.
             || word(shape, 12)? != 0x201
             || wire::record_type(properties)? != 0xf122
             || wire::record_instance(properties)? != 2
@@ -305,32 +326,27 @@ fn band(sizes: &mut Vec<i32>, pos: Position, insert: bool, size: Option<i32>) ->
     Ok(())
 }
 
-// Inherit the adjacent cell's simple formatting, never its text identity,
-// picture references, interaction records or complex properties.
-fn styled_cell(cell: Vec<u8>, neighbor: &[u8]) -> Result<Vec<u8>> {
-    let Some(opt) = blank::find_nested(neighbor, &[0xf00b])? else {
-        return Ok(cell);
-    };
-    let count = usize::from(wire::record_instance(opt)?);
-    let mut style = Vec::new();
-    for entry in wire::payload(opt)?.chunks_exact(6).take(count) {
-        let id = u16::from_le_bytes([entry[0], entry[1]]);
-        if matches!(id,0x81..=0x88 | 0xbf | 0x180..=0x184 | 0x1bf | 0x1c0..=0x1c3 | 0x1cb..=0x1ce | 0x1ff)
-        {
-            style.extend_from_slice(entry);
+// Inherit scalar formatting only. A picture or a complex shade array
+// cannot be represented by copying just the fixed property entries.
+fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) -> Result<()> {
+    style.clear();
+    if let Some(opt) = blank::find_nested(neighbor, &[0xf00b])? {
+        for entry in options(opt)? {
+            let id = u16::from_le_bytes([entry[0], entry[1]]);
+            if (0x180..=0x1bf).contains(&(id & 0x3fff))
+                && (id & 0xc000 != 0
+                    || matches!(id, 0x186..=0x188 | 0x197)
+                    || (id == 0x180 && !matches!(word(entry, 2)?, 0 | 4..=9)))
+            {
+                return Err(unsupported());
+            }
+            if matches!(id, 0x81..=0x88 | 0xbf | 0x180..=0x1bf | 0x1c0..=0x1c3 | 0x1cb..=0x1ce | 0x1ff)
+            {
+                style.extend_from_slice(entry);
+            }
         }
     }
-    if style.is_empty() {
-        return Ok(cell);
-    }
-    let properties = wire::encode(0xf00b, 3, (style.len() / 6) as u16, &style)?;
-    let mut fields = wire::child_list(&cell)?;
-    for field in &mut fields {
-        if wire::record_type(field)? == 0xf00b {
-            *field = &properties;
-        }
-    }
-    Ok(wire::rebuild(&cell, &fields.concat())?)
+    Ok(())
 }
 
 /// Reject dependencies on a disappearing cell, including hidden text in
@@ -623,8 +639,18 @@ fn rewrite(
     let xs = edges(i32::from(grid.left), &grid.widths)?;
     let ys = edges(i32::from(grid.top), &grid.heights)?;
     let (cols, rows) = (grid.widths.len(), grid.heights.len());
+    if rows * cols > MAX_SLOTS {
+        return Err(unsupported());
+    }
     let added = inserted.map_or(0, |(row, _)| if row { cols } else { rows });
     let delta = (parts.len() + added) as i32 - old_count as i32;
+    if ids
+        .len()
+        .checked_add_signed(delta as isize)
+        .is_none_or(|n| n >= 1024)
+    {
+        return Err(unsupported());
+    }
     let (updated, mut next) =
         blank::resize_drawing(document, u32::from(wire::record_instance(fdg)?), ids, delta)?;
     let mut payload = grid.header(xs[cols], ys[rows])?;
@@ -643,6 +669,7 @@ fn rewrite(
         if texts.len() > added {
             return Err(invalid());
         }
+        let mut style = Vec::new();
         for i in 0..added {
             let (c, r) = if row { (i, at) } else { (at, i) };
             let text = texts
@@ -657,14 +684,16 @@ fn rewrite(
             } else {
                 text.encode_utf16().count() * 2
             })?;
-            let cell = crate::writer::table::inserted_cell(
+            let neighbor = r.min(table.rows() - 1) * table.columns() + c.min(table.columns() - 1);
+            inherit_style(grid.cells[neighbor], &mut style)?;
+            crate::writer::table::append_inserted_cell(
+                &mut payload,
                 allocate()?,
                 text,
                 bounds([c, r, c + 1, r + 1]),
+                &style,
             )
             .map_err(|_| unsupported())?;
-            let neighbor = r.min(table.rows() - 1) * table.columns() + c.min(table.columns() - 1);
-            payload.extend(styled_cell(cell, grid.cells[neighbor])?);
             starts[0][c] = true;
             starts[1][r] = true;
         }

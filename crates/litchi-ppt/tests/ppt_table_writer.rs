@@ -270,3 +270,67 @@ fn removing_a_row_preserves_distinct_borders_at_the_join() {
     let hidden = Package::from_bytes(unrelated.commit().unwrap().patch().after()).unwrap();
     assert_eq!(drawing(&hidden), bytes);
 }
+
+#[test]
+fn inserted_cells_allow_slide_duplication_and_retain_the_gradient() {
+    use litchi_ppt::{
+        Package, RecordType,
+        package::edit::{Position, Target},
+        slide_order::TableChange::*,
+    };
+    let p = Position::new;
+    let target = Target::new(p(0), p(0));
+    for bytes in [
+        &include_bytes!("../../../test-data/ole/ppt/table-options.ppt")[..],
+        &include_bytes!("../../../test-data/ole/ppt/table-gradient.ppt")[..],
+    ] {
+        let source = Package::from_bytes(bytes).unwrap();
+        for change in [InsertRow(p(1)), InsertColumn(p(1))] {
+            let mut edit = source.edit().unwrap();
+            edit.change_table(target, change).unwrap();
+            let after = Package::from_bytes(edit.commit().unwrap().patch().after()).unwrap();
+            let mut edit = after.edit().unwrap();
+            edit.duplicate_slide(p(0), p(1)).unwrap();
+            let copied = Package::from_bytes(edit.commit().unwrap().patch().after()).unwrap();
+            let presentation = copied.presentation().unwrap();
+            let slide = presentation.slide_at(1).unwrap().unwrap();
+            let grid = slide.shapes().unwrap()[0].as_table().unwrap();
+            assert_eq!(grid.rows() * grid.columns(), 20);
+            let angle = [0x8b, 1, 0, 0, 0xa6, 0xff];
+            if bytes.windows(6).any(|v| v == angle) {
+                let drawing = slide.record().find_child(RecordType::PPDrawing).unwrap();
+                assert_eq!(
+                    drawing
+                        .data
+                        .as_slice()
+                        .windows(6)
+                        .filter(|v| *v == angle)
+                        .count(),
+                    20
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn insertion_checks_the_resulting_grid_even_when_few_shapes_are_needed() {
+    use litchi_ppt::{
+        package::edit::{Position, Target},
+        slide_order::TableChange::*,
+    };
+    let p = Position::new;
+    let target = Target::new(p(0), p(0));
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = Table::new(32, 31).unwrap();
+    table.merge_cells(0, 0, 31, 30).unwrap();
+    writer.add_table(slide, 0, 0, table).unwrap();
+    let source = writer.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    assert!(edit.change_table(target, InsertColumn(p(31))).is_err());
+    assert_eq!(edit.operation_count(), 0);
+    edit.change_table(target, InsertRow(p(32))).unwrap();
+    edit.change_table(target, RemoveRow(p(32))).unwrap();
+    edit.commit().unwrap();
+}

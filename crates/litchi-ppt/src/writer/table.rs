@@ -717,22 +717,55 @@ impl CellBorderSide {
 #[cfg(test)]
 mod tests;
 
-/// One plain cell for insertion into a native table.
-pub(crate) fn inserted_cell(
+/// Append a new rectangle with its primary options before its child
+/// anchor, as required by the OfficeArtSpContainer record order.
+pub(crate) fn append_inserted_cell(
+    out: &mut Vec<u8>,
     id: u32,
     text: &str,
     [left, top, right, bottom]: [i32; 4],
-) -> Result<Vec<u8>, Error> {
-    build_cell_container(
-        id,
-        text,
-        None,
+    style: &[u8],
+) -> Result<(), Error> {
+    use litchi_odraw::write::Header;
+
+    let default = EscherProperty::new(0x01ff, 0x0008_0000);
+    let opts = if style.is_empty() {
+        default.as_bytes()
+    } else {
+        style
+    };
+    let body = build_client_textbox(text, CELL_TEXT_TYPE)?;
+    // FSP (16), FOPT header (8), ChildAnchor (24), plus options and text.
+    let len = (48 + opts.len() + body.len()) as u32;
+    out.extend_from_slice(Header::new(15, 0, record_type::SP_CONTAINER, len).as_bytes());
+    out.extend_from_slice(Header::new(2, shape_type::RECTANGLE, record_type::SP, 8).as_bytes());
+    out.extend_from_slice(
+        EscherSpData::with_flags(
+            id,
+            ShapeFlags::CHILD | ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT,
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(
+        Header::new(
+            3,
+            (opts.len() / 6) as u16,
+            record_type::OPT,
+            opts.len() as u32,
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(opts);
+    out.extend_from_slice(Header::new(0, 0, RECORD_TYPE_CHILD_ANCHOR, 16).as_bytes());
+    out.extend_from_slice(
         ChildAnchor {
             left,
             top,
             right,
             bottom,
-        },
-        CellStyle::default(),
-    )
+        }
+        .as_bytes(),
+    );
+    out.extend(body);
+    Ok(())
 }
