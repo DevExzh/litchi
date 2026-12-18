@@ -8,8 +8,7 @@
 
 mod cascade;
 mod format;
-mod guard;
-use cascade::{Styles, Visibility};
+mod runs;
 pub use format::NoteFormat;
 
 use litchi_core::Position;
@@ -78,7 +77,7 @@ impl NoteKind {
         }
     }
 
-    pub(crate) fn relationship(self, strict: bool) -> &'static str {
+    fn relationship(self, strict: bool) -> &'static str {
         match (self, strict) {
             (Self::Footnote, false) => litchi_opc::constants::relationship_type::FOOTNOTES,
             (Self::Endnote, false) => litchi_opc::constants::relationship_type::ENDNOTES,
@@ -89,10 +88,6 @@ impl NoteKind {
                 "http://purl.oclc.org/ooxml/officeDocument/relationships/endnotes"
             },
         }
-    }
-
-    pub(crate) fn matches_relationship(self, ty: &str) -> bool {
-        ty == self.relationship(false) || ty == self.relationship(true)
     }
 
     const fn content_type(self) -> &'static str {
@@ -234,112 +229,74 @@ impl Edit<Package> {
 
     /// Replace the text of note `id` of `kind`, as OfficeCLI does: its
     /// first run that is not the reference mark holds `text` (keeping its
-    /// properties), and its other such runs are removed. A note that
-    /// already shows exactly `text` is left unchanged.
+    /// properties), and its other such runs are removed.
     ///
     /// # Errors
     ///
     /// Returns [`Refusal::BlockNotFound`] for an unknown note,
-    /// [`Refusal::ComplexContent`] for a note holding a field, a notes part
-    /// with another owner, content the replacement would keep beside the
-    /// new text or a hidden run that would hold it, and
+    /// [`Refusal::ComplexContent`] for a note holding a field, and
     /// [`Refusal::InvalidPropertyValue`] for text XML cannot carry.
     pub fn set_note_text(&mut self, kind: NoteKind, id: u32, text: &str) -> Result<&mut Self> {
-        let (name, xml) = self.note_target(kind)?;
-        let note = guard::Note::scan(&xml, kind, id, false)?;
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let mut styles = None;
-        let mut visibility = |direct: &[guard::Direct], paragraph: usize| -> Result<Visibility> {
-            if styles.is_none() {
-                let raw = self.note_styles()?;
-                styles = Some(Styles::load(
-                    raw.as_ref().filter(|raw| cascade::may_hide(raw)),
-                ));
-            }
-            let style = note
-                .paragraphs
-                .get(paragraph)
-                .and_then(|p| p.style.as_deref());
-            Ok(styles.as_ref().map_or(Visibility::Unknown, |styles| {
-                styles.visibility(direct, style)
-            }))
-        };
-        if note.projection().as_deref() == Some(normalized.as_str()) {
-            let mut visible = true;
-            for run in note
-                .runs
-                .iter()
-                .filter(|run| !run.mark && !run.text.is_empty())
-            {
-                visible &= visibility(&run.visibility, run.paragraph)? == Visibility::Visible;
-            }
-            if visible {
-                return Ok(self);
-            }
-        }
+        let (name, xml) = self.notes_part(kind)?;
+        // Down to the runs' children, where the reference mark is.
+        let tree = part_scan::scan(&xml, 4).map_err(Error::Document)?;
+        let note = find_note(&tree, kind, id).ok_or_else(not_found)?;
         // A field is refused rather than kept or dropped.
-        if note.field {
-            return Err(guard::complex());
-        }
-        let direct: Vec<&guard::Run> = note
-            .runs
-            .iter()
-            .filter(|run| run.direct && !run.kept())
-            .collect();
-        // Content left beside the new text, or a comment reference the
-        // replacement would drop, makes the result differ from `text`.
-        if note.keeps_content() || direct.iter().any(|run| run.comment) {
-            return Err(guard::complex());
-        }
-        if text.contains(['\u{fffe}', '\u{ffff}']) {
-            return Err(invalid_value());
+        let element = &tree.elements[note];
+        if part_scan::holds_any(&xml[element.start..element.end], part_scan::FIELD_MARKUP)
+            .map_err(Error::Document)?
+        {
+            return Err(Error::Refused {
+                position: 0,
+                reason: Refusal::ComplexContent,
+            });
         }
         let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
-        if let Some(first) = direct.first() {
-            // When every run resolves its visibility the same way, the new
-            // text shows exactly when the note's text did.
-            if !normalized.is_empty()
-                && !note.uniform()
-                && visibility(&first.visibility, first.paragraph)? != Visibility::Visible
+        let mut first_content = true;
+        let paragraphs: Vec<usize> = tree
+            .children(note)
+            .filter(|child| tree.elements[*child].is(b"p"))
+            .collect();
+        for paragraph in &paragraphs {
+            for run in tree
+                .children(*paragraph)
+                .filter(|child| tree.elements[*child].is(b"r"))
+                .collect::<Vec<_>>()
             {
-                return Err(guard::complex());
+                if tree.child(run, kind.mark().as_bytes()).is_some() {
+                    continue;
+                }
+                let element = &tree.elements[run];
+                if first_content {
+                    first_content = false;
+                    let properties = tree.child(run, b"rPr").map(|child| {
+                        let rpr = &tree.elements[child];
+                        xml[rpr.start..rpr.end].to_vec()
+                    });
+                    edits.push((
+                        element.start,
+                        element.end,
+                        text_run(&element.prefix, properties.as_deref(), text)?,
+                    ));
+                } else {
+                    edits.push((element.start, element.end, Vec::new()));
+                }
             }
-            let properties = first.properties.clone().map(|range| &xml[range]);
-            let mut replacement = text_run(&first.prefix, properties, text)?;
-            let open = &xml[first.range.start..first.open_end];
-            if first.declares && own_scope(open, &first.prefix, properties)? {
-                // The run declares a namespace its own name or its properties
-                // use: keep its start tag.
-                let generated = qualified(&first.prefix, "r").len() + 2;
-                let kept = open.strip_suffix(b"/>").map_or(open.to_vec(), |tag| {
-                    let mut tag = tag.to_vec();
-                    tag.push(b'>');
-                    tag
-                });
-                replacement.splice(..generated, kept);
-            }
-            edits.push((first.range.start, first.range.end, replacement));
-            for run in &direct[1..] {
-                edits.push((run.range.start, run.range.end, Vec::new()));
-            }
-        } else {
-            let paragraph = note.paragraphs.first().ok_or_else(not_found)?;
-            if !normalized.is_empty()
-                && visibility(&[guard::Direct::default()], 0)? != Visibility::Visible
-            {
-                return Err(guard::complex());
-            }
-            let markup = text_run(&paragraph.prefix, None, text)?;
-            if paragraph.empty {
-                let mut replacement = xml[paragraph.start..paragraph.tag_end - 2].to_vec();
+        }
+        if first_content {
+            let paragraph = *paragraphs.first().ok_or_else(not_found)?;
+            let element = &tree.elements[paragraph];
+            let markup = text_run(&element.prefix, None, text)?;
+            if element.empty {
+                let mut replacement = xml[element.start..element.tag_end - 2].to_vec();
                 replacement.push(b'>');
                 replacement.extend_from_slice(&markup);
                 replacement.extend_from_slice(
-                    format!("</{}>", qualified(&paragraph.prefix, "p")).as_bytes(),
+                    format!("</{}>", qualified(&element.prefix, "p")).as_bytes(),
                 );
-                edits.push((paragraph.start, paragraph.tag_end, replacement));
+                edits.push((element.start, element.end, replacement));
             } else {
-                edits.push((paragraph.close, paragraph.close, markup));
+                edits.push((element.close, element.close, markup));
             }
         }
         edits.sort_by_key(|(start, end, _)| (*start, *end != *start));
@@ -351,12 +308,6 @@ impl Edit<Package> {
             cursor = end;
         }
         output.extend_from_slice(&xml[cursor..]);
-        let end = output.len() - (xml.len() - note.range.end);
-        if part_scan::note_text(&output[note.range.start..end]).map_err(Error::Document)?
-            != normalized
-        {
-            return Err(guard::complex());
-        }
         if output != xml.as_slice() {
             self.replace_part(&name, output)?;
         }
@@ -463,65 +414,5 @@ const fn not_found() -> Error {
     Error::Refused {
         position: 0,
         reason: Refusal::BlockNotFound,
-    }
-}
-
-/// Whether the start tag `open` of a run with name prefix `prefix` declares
-/// a namespace that the run's name or its `properties` use, which a
-/// generated start tag would leave undeclared.
-fn own_scope(open: &[u8], prefix: &[u8], properties: Option<&[u8]>) -> Result<bool> {
-    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-    use quick_xml::events::Event;
-    let element = |event: Event<'_>| match event {
-        Event::Start(tag) | Event::Empty(tag) => Some(tag.into_owned()),
-        _ => None,
-    };
-    let mut reader = quick_xml::Reader::from_reader(open);
-    let tag = loop {
-        let event = reader.read_event().map_err(|_| guard::complex())?;
-        if matches!(event, Event::Eof) {
-            return Err(guard::complex());
-        }
-        if let Some(tag) = element(event) {
-            break tag;
-        }
-    };
-    let mut declared: Vec<Option<Vec<u8>>> = Vec::new();
-    for attr in tag.checked_attributes() {
-        let key = attr.map_err(|_| guard::complex())?.key;
-        if key.as_ref() == b"xmlns" {
-            declared.push(None);
-        } else if let Some(name) = key.as_ref().strip_prefix(b"xmlns:") {
-            declared.push(Some(name.to_vec()));
-        }
-    }
-    let used = |prefix: Option<&[u8]>| declared.iter().any(|d| d.as_deref() == prefix);
-    if used((!prefix.is_empty()).then_some(prefix)) {
-        return Ok(true);
-    }
-    let Some(properties) = properties else {
-        return Ok(false);
-    };
-    let mut reader = quick_xml::Reader::from_reader(properties);
-    loop {
-        let event = reader.read_event().map_err(|_| guard::complex())?;
-        if matches!(event, Event::Eof) {
-            return Ok(false);
-        }
-        let Some(tag) = element(event) else {
-            continue;
-        };
-        if used(tag.name().prefix().map(|p| p.into_inner())) {
-            return Ok(true);
-        }
-        for attr in tag.checked_attributes() {
-            let key = attr.map_err(|_| guard::complex())?.key;
-            if let Some(p) = key.prefix()
-                && p.as_ref() != b"xmlns"
-                && used(Some(p.into_inner()))
-            {
-                return Ok(true);
-            }
-        }
     }
 }

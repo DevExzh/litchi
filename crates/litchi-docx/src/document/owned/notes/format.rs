@@ -2,12 +2,14 @@
 //! and all unselected run properties survive a formatting-only change.
 
 use super::cascade::{Selection, Styles};
-use super::guard::{Note, complex};
-use super::{Edit, Error, NoteKind, Package, Result, invalid_value};
+use super::runs::{Note, complex};
+use super::{
+    Edit, Error, NoteKind, Package, Result, find_note, invalid_value, not_found, part_scan,
+};
 use crate::UnderlineStyle;
 use crate::properties::{self, Color, HalfPoints, Run};
 
-/// Direct formatting to apply to every text run of a single note.
+/// Direct formatting to apply to the runs of a single note.
 /// Omitted fields keep each run's existing properties.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -43,6 +45,33 @@ impl NoteFormat {
             return Err(invalid_value());
         }
         Ok(())
+    }
+
+    /// Whether the change to `run` depends on the scripts and font slots its
+    /// styles select: only a value the run already states directly may
+    /// still need its complex-script or other font slots.
+    fn depends_on_scripts(&self, run: &Run) -> bool {
+        self.bold.is_some_and(|bold| run.bold == Some(bold))
+            || self.italic.is_some_and(|italic| run.italic == Some(italic))
+            || self.size.is_some_and(|size| run.size == Some(size))
+            || self.font.as_ref().is_some_and(|font| {
+                run.fonts.as_ref().is_some_and(|slots| {
+                    slots.ascii.as_ref().or(slots.h_ansi.as_ref()) == Some(font)
+                })
+            })
+    }
+
+    /// Whether the change writes the run property element `name`.
+    fn writes(&self, name: &[u8]) -> bool {
+        match name {
+            b"b" | b"bCs" => self.bold.is_some(),
+            b"i" | b"iCs" => self.italic.is_some(),
+            b"sz" | b"szCs" => self.size.is_some(),
+            b"color" => self.color.is_some(),
+            b"u" => self.underline.is_some(),
+            b"rFonts" => self.font.is_some(),
+            _ => false,
+        }
     }
 
     fn apply(&self, run: &mut Run, selection: &Selection, text: &str) -> Result<()> {
@@ -98,12 +127,17 @@ impl NoteFormat {
 }
 
 impl Edit<Package> {
-    /// Apply direct formatting to the text of a footnote or endnote.
-    /// Reference marks and empty runs are left alone.
+    /// Apply direct formatting to every run of a footnote or endnote that
+    /// holds text, including empty text, and to every run of the note's
+    /// own paragraphs, so the run a later text replacement keeps carries
+    /// it too. The reference mark's run is left alone.
     ///
     /// # Errors
-    /// Returns a typed refusal for an ambiguous part or note, an unsupported
-    /// run structure, a note without text, or an inexact property splice.
+    /// Returns [`Refusal::BlockNotFound`](crate::Refusal) for an unknown
+    /// note and a typed refusal for a run outside WordprocessingML, a
+    /// compatibility block in a run's properties that may select another
+    /// value, script or font slots the styles do not settle, or an inexact
+    /// property splice.
     pub fn format_note(
         &mut self,
         kind: NoteKind,
@@ -111,34 +145,41 @@ impl Edit<Package> {
         format: &NoteFormat,
     ) -> Result<&mut Self> {
         format.validate()?;
-        let (name, xml) = self.note_target(kind)?;
-        let note = Note::scan(&xml, kind, id, true)?;
-        // The note text is its direct runs' text alone, as for replacement.
-        if note.field || note.keeps_content() {
-            return Err(complex());
-        }
-        let runs: Vec<_> = note
-            .runs
-            .iter()
-            .filter(|run| run.direct && !run.mark && !run.text.is_empty())
-            .collect();
-        if runs.is_empty() || runs.iter().any(|run| run.revision) {
-            return Err(complex());
-        }
-        let styles = Styles::load(self.note_styles()?.as_ref());
+        let (name, xml) = self.notes_part(kind)?;
+        // The note the text replacement resolves.
+        let tree = part_scan::scan(&xml, 1).map_err(Error::Document)?;
+        let start = find_note(&tree, kind, id)
+            .map(|note| tree.elements[note].start)
+            .ok_or_else(not_found)?;
+        let note = Note::scan(&xml, kind, start)?;
+        let mut styles = None;
         let mut output = Vec::new();
         let mut cursor = 0;
-        for run in runs {
+        for run in note.targets() {
+            // A compatibility block in the run's properties may hold a
+            // value a consumer selects instead of the one written here.
+            if !run.word || run.alternatives.iter().any(|name| format.writes(name)) {
+                return Err(complex());
+            }
             let bytes = &xml[run.range.clone()];
-            let bindings = run.bindings.as_deref().ok_or_else(complex)?;
+            let bindings = &run.bindings;
             let current = properties::parse_run(bytes, bindings)?;
-            let paragraph = note
-                .paragraphs
-                .get(run.paragraph)
-                .and_then(|paragraph| paragraph.style.as_deref());
+            let selections = if format.depends_on_scripts(&current) {
+                if !run.alternatives.is_empty() {
+                    return Err(complex());
+                }
+                let paragraph = note.paragraph_style(run)?;
+                let styles = match &styles {
+                    Some(styles) => styles,
+                    None => styles.insert(Styles::load(self.note_styles()?.as_ref())),
+                };
+                styles.selections(&current, paragraph)?
+            } else {
+                vec![Selection::default()]
+            };
             // Every reading of the styles must call for the same change.
             let mut changed = None;
-            for selected in styles.selections(&current, paragraph)? {
+            for selected in selections {
                 let mut candidate = current.clone();
                 format.apply(&mut candidate, &selected, &run.text)?;
                 if changed

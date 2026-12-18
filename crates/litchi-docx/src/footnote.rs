@@ -185,16 +185,14 @@ impl Note {
         self.note_type
     }
 
-    /// The note's text: the text of its runs' `w:t` elements, with a tab
-    /// for each tab, a line feed for each break and the hyphen characters
-    /// for hyphen controls, concatenated, without the run holding the
-    /// reference mark.
+    /// The note's text as OfficeCLI reads it: the text of its runs' `w:t`
+    /// elements, concatenated, without the run holding the reference mark.
     ///
     /// # Errors
     ///
     /// Returns an error for XML that is not well-formed.
     pub fn run_text(&self) -> Result<String> {
-        crate::part_scan::note_text(self.xml_bytes())
+        crate::part_scan::run_text(self.xml_bytes(), &[b"footnoteRef", b"endnoteRef"])
     }
 
     /// Get the XML bytes of this note.
@@ -398,8 +396,7 @@ impl Note {
                 let end_index = start_index
                     .checked_add(length as usize)
                     .ok_or_else(|| Error::InvalidFormat("Word note range overflow".to_string()))?;
-                let (id, note_type) =
-                    parse_note_metadata(&source[start_index..end_index], &namespaces)?;
+                let (id, note_type) = parse_note_metadata(&source[start_index..end_index])?;
                 if let Some(id) = id
                     && id > 0
                     && note_type.is_normal()
@@ -420,13 +417,7 @@ impl Note {
     }
 }
 
-/// The note's Word `id` and `type`. Namespace declarations and attributes
-/// bound to another namespace are not note metadata, even when their local
-/// name is `id` or `type`.
-fn parse_note_metadata(
-    xml_bytes: &[u8],
-    namespaces: &[(Option<Vec<u8>>, Vec<u8>)],
-) -> Result<(Option<u32>, NoteType)> {
+fn parse_note_metadata(xml_bytes: &[u8]) -> Result<(Option<u32>, NoteType)> {
     let mut reader = Reader::from_reader(xml_bytes);
     let element = loop {
         match reader.read_event() {
@@ -445,23 +436,7 @@ fn parse_note_metadata(
     let mut note_type = NoteType::Normal;
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
-        let key = attribute.key;
-        if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
-            continue;
-        }
-        if let Some(prefix) = key.prefix()
-            && !namespaces
-                .iter()
-                .rev()
-                .find(|(declared, _)| declared.as_deref() == Some(prefix.as_ref()))
-                .is_some_and(|(_, namespace)| {
-                    namespace == crate::namespace::WORDPROCESSINGML_NAMESPACE
-                        || namespace == crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE
-                })
-        {
-            continue;
-        }
-        match key.local_name().as_ref() {
+        match attribute.key.local_name().as_ref() {
             b"id" => {
                 id = atoi_simd::parse::<u32, false, false>(attribute.value.as_ref()).ok();
             },

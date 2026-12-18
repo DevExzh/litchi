@@ -547,29 +547,6 @@ pub(crate) const FIELD_MARKUP: &[&[u8]] = &[b"fldChar", b"instrText", b"fldSimpl
 /// hold an element named in `skip` and alternate-content fallbacks: the text
 /// OfficeCLI reads from a header, footer or note.
 pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
-    collect_run_text(xml, skip, false)
-}
-
-/// A note's text as its runs show it: [`run_text`] of the runs that do not
-/// hold the reference mark, with character data sections, and with tabs,
-/// breaks and hyphen controls as the characters a text set writes or reads
-/// for them.
-pub(crate) fn note_text(xml: &[u8]) -> Result<String> {
-    collect_run_text(xml, &[b"footnoteRef", b"endnoteRef"], true)
-}
-
-/// The character a run control stands for in a note's text.
-pub(crate) fn control_character(local: &[u8]) -> Option<char> {
-    match local {
-        b"tab" | b"ptab" => Some('\t'),
-        b"br" | b"cr" => Some('\n'),
-        b"noBreakHyphen" => Some('\u{2011}'),
-        b"softHyphen" => Some('\u{ad}'),
-        _ => None,
-    }
-}
-
-fn collect_run_text(xml: &[u8], skip: &[&[u8]], controls: bool) -> Result<String> {
     let mut reader = Reader::from_reader(xml);
     let mut text = String::new();
     let mut run = String::new();
@@ -581,14 +558,6 @@ fn collect_run_text(xml: &[u8], skip: &[&[u8]], controls: bool) -> Result<String
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
-        if controls
-            && in_run > 0
-            && fallback == 0
-            && let Event::Start(element) | Event::Empty(element) = &event
-            && let Some(character) = control_character(element.local_name().as_ref())
-        {
-            run.push(character);
-        }
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback += 1,
@@ -619,12 +588,6 @@ fn collect_run_text(xml: &[u8], skip: &[&[u8]], controls: bool) -> Result<String
             },
             Event::Text(content) if in_text => {
                 let decoded = content
-                    .xml10_content()
-                    .map_err(|error| Error::Xml(error.to_string()))?;
-                run.push_str(&decoded);
-            },
-            Event::CData(data) if controls && in_text => {
-                let decoded = data
                     .xml10_content()
                     .map_err(|error| Error::Xml(error.to_string()))?;
                 run.push_str(&decoded);

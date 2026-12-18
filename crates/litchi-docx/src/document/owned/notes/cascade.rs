@@ -1,9 +1,9 @@
-//! Resolve the style properties that decide a note run's visibility and
-//! font slots. A styles part holding compatibility blocks is resolved under
+//! Resolve the style properties that decide a note run's script and font
+//! slots. A styles part holding a compatibility block is resolved under
 //! every reading a consumer may select, and a result counts only when all
 //! readings agree.
 
-use super::guard::{Direct, MARKUP_COMPATIBILITY, complex};
+use super::runs::{MARKUP_COMPATIBILITY, complex};
 use super::{Edit, Package, Result, part_scan};
 use crate::properties::{self, Run};
 use crate::styles::{Type, catalog::Catalog};
@@ -15,29 +15,16 @@ pub(super) struct Selection {
     pub rtl: bool,
     pub fonts: properties::Fonts,
     pub east_language: Option<String>,
-    vanish: bool,
-    web_hidden: bool,
-    ambiguous: bool,
 }
 
 impl Selection {
-    fn apply(&mut self, run: &Run, style: bool) -> Result<()> {
-        if run.invalid_properties().any(|name| {
-            matches!(
-                name,
-                "vanish" | "webHidden" | "specVanish" | "cs" | "rtl" | "rFonts" | "lang"
-            )
-        }) {
+    fn apply(&mut self, run: &Run) -> Result<()> {
+        if run
+            .invalid_properties()
+            .any(|name| matches!(name, "cs" | "rtl" | "rFonts" | "lang"))
+        {
             return Err(complex());
         }
-        if let Some(value) = run.vanish {
-            // ECMA-376 §17.7.3. In a style, false leaves the inherited
-            // value alone. Direct formatting is absolute.
-            self.vanish = if style { self.vanish ^ value } else { value };
-        }
-        // specVanish applies to paragraph marks only.
-        // Writer also suppresses webHidden content in printed output.
-        self.web_hidden = run.web_hidden.unwrap_or(self.web_hidden);
         self.cs = run.complex_script.unwrap_or(self.cs);
         self.rtl = run.right_to_left.unwrap_or(self.rtl);
         if let Some(fonts) = &run.fonts {
@@ -70,22 +57,6 @@ impl Selection {
         }
         Ok(())
     }
-
-    fn hidden(&self, vanish: Option<bool>, web_hidden: Option<bool>) -> Result<bool> {
-        if vanish.is_none() && self.ambiguous {
-            return Err(complex());
-        }
-        Ok(vanish.unwrap_or(self.vanish) || web_hidden.unwrap_or(self.web_hidden))
-    }
-}
-
-/// Whether a run shows, as every reading of the styles and the run's own
-/// properties decides it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Visibility {
-    Visible,
-    Hidden,
-    Unknown,
 }
 
 /// The styles of one reading of the styles part.
@@ -119,10 +90,8 @@ fn validate_style_names(xml: &[u8]) -> Result<()> {
                     b"rPrDefault" => 2,
                     b"rPr" => 4,
                     b"basedOn" => 8,
-                    b"vanish" => 16,
-                    b"webHidden" => 32,
-                    b"cs" => 64,
-                    b"rtl" => 128,
+                    b"cs" => 16,
+                    b"rtl" => 32,
                     _ => 0,
                 };
                 let scope = reader.resolver();
@@ -209,7 +178,7 @@ impl Reading {
                 "r",
                 &catalog.xml()[element.start..element.end],
             );
-            defaults.apply(&properties::parse_run(&xml, &tree.bindings(mark))?, false)?;
+            defaults.apply(&properties::parse_run(&xml, &tree.bindings(mark))?)?;
         }
         Ok(Self {
             catalog: Some(catalog),
@@ -240,17 +209,8 @@ impl Reading {
                     .map(|key| catalog.get(key).ok_or_else(complex))
                     .transpose()?;
             }
-            let mut previous = false;
             for entry in chain.into_iter().rev() {
-                let properties = catalog.run_properties(entry)?;
-                // Some renderers replace rather than toggle a second value
-                // within a basedOn chain. A direct override settles either
-                // interpretation. Otherwise the source cannot be proved.
-                if let Some(value) = properties.vanish {
-                    selected.ambiguous |= previous;
-                    previous |= value;
-                }
-                selected.apply(&properties, true)?;
+                selected.apply(&catalog.run_properties(entry)?)?;
             }
         }
         Ok(selected)
@@ -273,32 +233,6 @@ impl Styles {
         Self { readings }
     }
 
-    /// The visibility of a run with `direct` properties in a paragraph of
-    /// `paragraph` style. An unresolvable reading leaves it unknown.
-    pub(super) fn visibility(&self, direct: &[Direct], paragraph: Option<&str>) -> Visibility {
-        let mut seen = None;
-        for reading in &self.readings {
-            let Ok(reading) = reading else {
-                return Visibility::Unknown;
-            };
-            for variant in direct {
-                let hidden = reading
-                    .resolve(variant.style.as_deref(), paragraph)
-                    .and_then(|selected| selected.hidden(variant.vanish, variant.web_hidden));
-                match (hidden, seen) {
-                    (Err(_), _) => return Visibility::Unknown,
-                    (Ok(hidden), Some(before)) if hidden != before => return Visibility::Unknown,
-                    (Ok(hidden), _) => seen = Some(hidden),
-                }
-            }
-        }
-        match seen {
-            Some(false) => Visibility::Visible,
-            Some(true) => Visibility::Hidden,
-            None => Visibility::Unknown,
-        }
-    }
-
     /// The script and font selection of a run under each reading.
     pub(super) fn selections(
         &self,
@@ -310,20 +244,11 @@ impl Styles {
             .map(|reading| {
                 let reading = reading.as_ref().map_err(|_| complex())?;
                 let mut selected = reading.resolve(direct.style.as_deref(), paragraph)?;
-                selected.apply(direct, false)?;
+                selected.apply(direct)?;
                 Ok(selected)
             })
             .collect()
     }
-}
-
-/// Whether a styles part may name a visibility property. An element name
-/// cannot be written with character references, so a part without these
-/// bytes holds no such element; any other part is resolved in full.
-pub(super) fn may_hide(xml: &[u8]) -> bool {
-    std::str::from_utf8(xml).map_or(true, |text| {
-        text.contains("vanish") || text.contains("webHidden")
-    })
 }
 
 /// One payload per reading of the part's compatibility blocks: as the
@@ -491,6 +416,11 @@ fn readings(raw: &Arc<Vec<u8>>) -> Result<Vec<Arc<Vec<u8>>>> {
     }
     if blocks.is_empty() {
         return Ok(vec![Arc::clone(raw)]);
+    }
+    // A consumer selects each block's branch on its own, so several blocks
+    // have more readings than the uniform ones below.
+    if blocks.len() > 1 {
+        return Err(complex());
     }
     let most = blocks
         .iter()
