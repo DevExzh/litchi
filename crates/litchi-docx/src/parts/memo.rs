@@ -28,7 +28,7 @@
 use super::document_part::{ParagraphIndexCacheKey, ParagraphIndexRoute};
 use crate::error::Result;
 use litchi_core::SourceVersion;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// Fixed modeled cost of one retained entry beyond its value's payload.
 pub(crate) const MEMO_ENTRY_OVERHEAD_BYTES: usize = 128;
@@ -161,6 +161,15 @@ impl<V: MemoValue> GenerationMemo<V> {
         Ok(value)
     }
 
+    /// A non-pinning hint to a materialized owner. The recipient must still
+    /// check the identity of the raw XML before using this value.
+    pub(super) fn weak_value(&self) -> Option<Weak<V>> {
+        self.lock_state()
+            .entry
+            .as_ref()
+            .map(|entry| Arc::downgrade(&entry.value))
+    }
+
     /// Return the value for the payload allocation `raw`, building it on a
     /// miss.
     pub(crate) fn get_or_build<F>(
@@ -264,12 +273,24 @@ impl RawPositions {
 
 /// The MCE-visible main-document payload of one raw generation.
 pub(crate) struct VisiblePayload {
+    /// Only source-backed projections can be reused on materialization.
+    source: Weak<Vec<u8>>,
     /// The projection, or `None` when it is the raw allocation itself.
     projected: Option<Arc<Vec<u8>>>,
     positions: RawPositions,
 }
 
 impl VisiblePayload {
+    pub(crate) fn project_source(raw: &Arc<Vec<u8>>) -> Result<Self> {
+        let mut payload = Self::project(raw)?;
+        payload.source = Arc::downgrade(raw);
+        Ok(payload)
+    }
+
+    pub(super) fn matches_source(&self, raw: &Arc<Vec<u8>>) -> bool {
+        self.source.ptr_eq(&Arc::downgrade(raw))
+    }
+
     /// Select markup-compatibility branches for a main-document payload with
     /// the visible main-document profile.
     ///
@@ -278,9 +299,11 @@ impl VisiblePayload {
     /// kept for the position verdict, and its errors are the projection's
     /// own.
     pub(crate) fn project(raw: &[u8]) -> Result<Self> {
+        static PROFILE: std::sync::LazyLock<litchi_ooxml_common::mce::Capabilities> =
+            std::sync::LazyLock::new(super::document_part::visible_document_capabilities);
         let output = litchi_ooxml_common::mce::process_markup_compatibility(
             raw,
-            &super::document_part::visible_document_capabilities(),
+            &PROFILE,
             &litchi_ooxml_common::mce::Limits::default(),
         )?;
         let preserved = (output.report.alternate_content_count == 0
@@ -289,10 +312,12 @@ impl VisiblePayload {
                 && super::document_part::holds_run_alternate_content(raw));
         Ok(match output.xml {
             std::borrow::Cow::Borrowed(_) => Self {
+                source: Weak::new(),
                 projected: None,
                 positions: RawPositions::Preserved,
             },
             std::borrow::Cow::Owned(xml) => Self {
+                source: Weak::new(),
                 projected: Some(Arc::new(xml)),
                 positions: if preserved {
                     RawPositions::Preserved

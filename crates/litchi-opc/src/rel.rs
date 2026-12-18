@@ -490,16 +490,20 @@ impl Relationships {
         target_mode: TargetMode,
         source_admitted_id: bool,
     ) -> Result<&Relationship> {
-        if self.rels.contains_key(&r_id) {
-            return Err(OpcError::DuplicateRelationshipId(r_id));
+        // Only a full map needs a separate duplicate check. Refuse a
+        // duplicate before reserving, which invalidates the source capture.
+        if self.rels.len() == self.rels.capacity() {
+            if self.rels.contains_key(&r_id) {
+                return Err(OpcError::DuplicateRelationshipId(r_id));
+            }
+            self.try_reserve(1)?;
         }
-        self.try_reserve(1)?;
-        self.invalidate_source_capture();
-        let base_uri = self.base_uri.clone();
-        let source_uri = self.source_uri.clone();
         match self.rels.entry(r_id) {
             Entry::Occupied(entry) => Err(OpcError::DuplicateRelationshipId(entry.key().clone())),
             Entry::Vacant(entry) => {
+                self.source_capture = None;
+                let base_uri = self.base_uri.clone();
+                let source_uri = self.source_uri.clone();
                 let id = entry.key().clone();
                 let mut relationship = Relationship::new_with_source(
                     id,
@@ -991,6 +995,7 @@ mod tests {
                 TargetMode::Internal,
             )
             .unwrap();
+        relationships.set_source_capture(Arc::new(PreservedRelationshipsXml::Empty));
         assert!(matches!(
             relationships.try_add_relationship(
                 "urn:second".to_string(),
@@ -1000,6 +1005,7 @@ mod tests {
             ),
             Err(OpcError::DuplicateRelationshipId(id)) if id == "rId1"
         ));
+        assert!(relationships.source_capture().is_some());
         assert_eq!(relationships.get("rId1").unwrap().target_ref(), "first.xml");
     }
 
