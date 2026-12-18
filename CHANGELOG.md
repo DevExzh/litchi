@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI, Rust and Python APIs can export Excel workbooks to ODS when conversion and ODS support are enabled.
 - Python conversion reports identify worksheet objects by sheet and source index. They expose XLSB validation warnings and PivotTable losses, including rule counts and cache limits.
 - XLSB workbook nodes expose the leftmost tab through `firstSheet` and the calculation mode through `calc.mode`.
-- Excel conversions preserve supported font changes in shared and inline strings. XLSX and XLSB exchange mapped pronunciation guides and their cell-specific visibility. The conversion report flags omitted readings.
+- Excel conversions preserve supported font changes in shared and inline strings, including bold and italic runs when converting between XLSB and either XLS or XLSX. XLSX and XLSB exchange mapped pronunciation guides and their cell-specific visibility. The conversion report flags omitted readings.
 - Numbers formula cells expose the typed saved result through `cachedValue`. Selectors that match `text` keep using the stored expression or numeric seconds.
 - Keynote exports text from nested shapes and slide tables. Pages exports body tables, text boxes, footnotes, headers and footers to plain text, streamed text and Markdown. Pages Markdown preserves merged cells. Python’s `Document.tables()` exposes readable Pages tables in body order.
 - Keynote and Pages omit tables from these projections when their cell lists share segments with another table or use more than eight segment references in total. When no table qualifies, the reader skips the table catalog and cell data. Empty tables stay empty, and surrounding text and other readable tables keep their order. Both formats validate text references and report exhausted resource limits.
@@ -382,10 +382,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- iWork table text uses saved formula results when present and formats dates and durations in readable units. Pages and Keynote keep table text in document and slide order.
-- Numbers can refresh literal text, numeric and Boolean results of `IF` after a condition changes. Edits that cannot keep a dependent result accurate are refused.
 - Reading all cells in large XLSX workbooks uses less memory for explicitly addressed rows with simple values and cached numeric formulas. XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
+- iWork table text uses saved formula results when present and formats dates and durations in readable units. Pages and Keynote keep table text in document and slide order.
+- Numbers can refresh literal text, numeric and Boolean results of `IF` after a condition changes. Edits that cannot keep a dependent result accurate are refused.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
   ODT and FODT filters and format iterators reuse each node's style and decode formatting groups only as needed. Reading the style name skips both groups. JSON serialization reuses preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
 - DOCX Markdown export reuses namespace bindings for hyperlinks and releases images as it writes. Word conversion uses a compact XML index for DOCX input and output verification.
@@ -716,7 +716,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Direct exports from Excel 4.0 and 5.0/95 report omitted charts, defined names and formulas reduced to cached results. Strict conversion refuses these losses.
 - XLSX exports report unresolved shared formulas even when a damaged group has a usable cached result.
 - The Python extension builds directly with Cargo on macOS.
-- XLSX reads normalize raw XML line endings in simple shared strings, formatted text and CDATA. Encoded carriage returns stay intact. Text edits preserve carriage returns and literal spreadsheet escapes. Cache refresh handles escaped control characters and simple arithmetic exported by Numbers as single-cell array formulas.
+- XLSX cell queries and text exports normalize raw XML line endings in simple shared strings, formatted text and CDATA. Encoded carriage returns stay intact. Text edits preserve carriage returns and literal spreadsheet escapes. Cache refresh handles escaped control characters and simple arithmetic exported by Numbers as single-cell array formulas.
 - Spreadsheet formulas keep their saved results when array calculations or inputs to `SUM` cannot be evaluated. This includes formulas that read secondary values from an XLSX spill range or what-if table. `SUM` counts booleans and numeric text supplied directly and ignores them in referenced cells.
 - Spreadsheet `IF` propagates errors in the condition and recognizes `TRUE` and `FALSE` in text regardless of case.
 - Excel refresh preserves saved results for unresolved names and unavailable functions. It handles Unicode formula text, blank references, nested subtotals and single-cell arrays exported by Numbers. A small cell read limit also bounds memory use for large range references.
