@@ -29,7 +29,8 @@ const MAX_RUNS: u32 = 32_767;
 const MAX_OFFICE_COUNT: u64 = 2_147_483_647;
 const MAX_PREALLOCATED_STRINGS: usize = 4_096;
 
-/// The MCE stream provides decoded text before XML line-end handling.
+/// The MCE stream and the simple shared string reader supply literal
+/// text before XML line-end handling.
 /// Normalize literal text events only. A numeric reference or an encoded
 /// SpreadsheetML carriage return must survive the later decoding steps.
 pub(crate) fn xml_text(text: &str) -> Result<Cow<'_, str>> {
@@ -871,16 +872,27 @@ impl<'r> Parser<'r> {
                 let Ok(text) = std::str::from_utf8(literal) else {
                     break;
                 };
-                if text.contains("_x") || text.contains("&#") || text.contains('>') {
+                if text.contains("_x") {
                     break;
                 }
-                // Only the five XML predefined entities are accepted.
-                let Ok(text) =
-                    quick_xml::escape::unescape_with(text, quick_xml::escape::resolve_xml_entity)
-                else {
-                    break;
-                };
-                Text::from(text.as_ref())
+                if memchr::memchr3(b'\r', b'&', b'>', literal).is_none() {
+                    Text::from(text)
+                } else {
+                    if text.contains("&#") || text.contains('>') {
+                        break;
+                    }
+                    let Ok(text) = xml_text(text) else {
+                        break;
+                    };
+                    // Only the five XML predefined entities are accepted.
+                    let Ok(text) = quick_xml::escape::unescape_with(
+                        &text,
+                        quick_xml::escape::resolve_xml_entity,
+                    ) else {
+                        break;
+                    };
+                    Text::from(text.as_ref())
+                }
             } else if literal
                 .iter()
                 .all(|&b| (b' '..=b'~').contains(&b) && !matches!(b, b'&' | b'_' | b'>'))
@@ -1309,7 +1321,13 @@ mod tests {
     #[test]
     fn large_simple_tables_observe_decoding_and_per_item_limits() {
         let prefix = "<si><t>A_B &amp; 東京 &lt; C</t></si>".repeat(1000);
-        for last in ["&quot;last&apos;", "_x0041_", "&#65;", "bad &unknown;"] {
+        for last in [
+            "&quot;last&apos;",
+            "a\r\nb\rc",
+            "_x0041_",
+            "&#65;",
+            "bad &unknown;",
+        ] {
             let xml = format!(
                 r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{prefix}<si><t>{last}</t></si></sst>"#
             );
@@ -1547,6 +1565,24 @@ mod tests {
             .iter()
             .map(|(index, text)| (*index, text.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn simple_shared_strings_normalize_only_literal_carriage_returns() {
+        for (text, expected) in [
+            ("A\r\nB\rC\nD", "A\nB\nC\nD"),
+            ("東京\r&amp;\r\nZ", "東京\n&\nZ"),
+            ("&#13;\r\n_x000D_", "\r\n\r"),
+        ] {
+            let xml = item_table(&format!(r#"<t xml:space="preserve">{text}</t>"#));
+            let mut report = ToleranceReport::default();
+            let repaired = parse_repairing(xml.as_bytes(), &mut report).unwrap();
+            assert_eq!(repaired[0].as_str(), expected);
+            assert!(report.is_clean());
+            assert_eq!(repaired, parse(xml.as_bytes()).unwrap());
+            let selected = streaming_default(xml.as_bytes(), &[0]).unwrap();
+            assert_eq!(streaming_entries(&selected), [(0, expected)]);
+        }
     }
 
     #[test]
