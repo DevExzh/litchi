@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .archive import Record, application, read
 from .cells import cells, tile_map, unpack_cell
+from .charts import chart_fonts, describe_font
 from .dependencies import dependencies, describe_dependency
 from .diagnostics import describe_diagnostic, table_diagnostics
 from .examples import native_examples
@@ -115,6 +116,12 @@ def arguments(argv):
         "--find", help="case-insensitive substring of a header fragment"
     )
     headers.add_argument("--json", action="store_true", help="one JSON object per line")
+    fonts = sub.add_parser(
+        "chart-fonts", help="trace chart labels to paragraph styles and point sizes"
+    )
+    fonts.add_argument("source", type=Path)
+    fonts.add_argument("--chart", type=int, help="chart drawable object ID")
+    fonts.add_argument("--json", action="store_true", help="one JSON object per line")
     grid = sub.add_parser(
         "cells", help="show packed table records and their optional slots"
     )
@@ -592,6 +599,15 @@ def show_headers(args):
         )
 
 
+def show_chart_fonts(args):
+    found = False
+    for item in chart_fonts(list(read(args.source)), args.chart):
+        found = True
+        emit(args, item, describe_font(item))
+    if not found:
+        raise ValueError("no chart paragraph slots match the selection")
+
+
 def export_html(args, catalog):
     if catalog is None:
         schema = Schema.load()
@@ -620,6 +636,8 @@ def run(args, catalog=None):
         return show_merges(args)
     if args.command == "headers":
         return show_headers(args)
+    if args.command == "chart-fonts":
+        return show_chart_fonts(args)
     if args.command == "list":
         schema = None
     else:

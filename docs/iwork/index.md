@@ -253,8 +253,11 @@ python3 -m tools.iwork inventory test-data/iwork/numbers/wide-text.numbers test-
 python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/directory/pages/basic.pages --type 11006
 ```
 
-`list`, `headers`, `owners`, `dependencies`, `merges` and plain `cells` need only
-the Python standard library. `headers`, `owners`, `dependencies` and `merges` require
+`list`, `chart-fonts`, `headers`, `owners`, `dependencies`, `merges` and
+plain `cells` need only the Python standard library. Use
+[`chart-fonts`](charts.md#trace-a-chart-label-to-its-font) to follow each
+label style to its point size and byte offset.
+`headers`, `owners`, `dependencies` and `merges` require
 the document root and its engine. `owners --engine` lists the full
 [owner map](formulas.md#owner-kinds-and-base-identities). `dependencies`
 compares inline and tiled [cell and range inputs](formulas.md#trace-a-saved-precedent).

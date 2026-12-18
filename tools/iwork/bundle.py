@@ -20,6 +20,7 @@ MODULES = (
     "archive",
     "blocks",
     "cells",
+    "charts",
     "dependencies",
     "diagnostics",
     "examples",

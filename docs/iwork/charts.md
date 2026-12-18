@@ -288,6 +288,57 @@ Treating its C1 as a source grid address would select a different cell.
 | `TSCH.ChartUIState#8` | `is_valid_multi_data_set_index` | Native | Whether field 7 carries a valid choice. |
 | `TSCH.ChartUIState#10022` | `upgraded_from_model` | Layout | Marks state moved here from the chart model. |
 
+## Trace a chart label to its font
+
+A chart can have several point sizes even when it has just one visible
+title. To trace the title, start with the chart's own list of paragraph
+styles. A theme preset has a separate list. In the Numbers example below,
+the chart's title and summary label select the same slot.
+
+```sh
+python3 -m tools.iwork chart-fonts test-data/iwork/numbers/chart-arrangement-native.numbers --chart 905656 --json
+```
+
+1. Read extension 10000 of chart drawable 905656. Follow field 9 of the
+   embedded chart to style 904201 (type 5022).
+2. Read field 20 in the style's extension 10000. In the decompressed
+   `Index/DocumentStylesheet.iwa`, the key `a0 01` precedes the byte
+   `0d` at offset 26647. The value 13 selects the fourteenth entry of
+   the chart's repeated field 20. Find that entry at offset 6637 in
+   `Index/CalculationEngine.iwa`. Its bytes are `a2 01 04 08 a2 98 37`.
+   Here `a2 01` is a length-delimited field, `04` is the length and
+   `08` starts field 1 of the reference. The varint `a2 98 37` at
+   offset 6641 identifies paragraph style 904226 (type 2022).
+3. Enter field 11 of the paragraph style and read
+   [character property 3](text.md#character-properties). Starting one
+   byte before offset 28755 in the decompressed
+   `Index/DocumentStylesheet.iwa`, the bytes are `1d 00 00 40 41`.
+   The key `1d` gives tag 3 and wire type 5. The following four bytes
+   encode 12 points as a little-endian float.
+
+The same chart uses slot 19 for an axis label default. At offset 30981
+the four bytes `00 00 00 42` encode 32 points. A single font size
+cannot describe the whole chart.
+
+The command emits one row per zero-based slot in field 20. Keep repeated
+references in place. Each role gives the style group, its position,
+the referenced style, and the source style and tag of the index. Private
+series positions come from explicit sparse indices in field 18. A row
+with no roles has no matching index in the chart, legend, axis or series
+styles examined here. A role can describe a hidden label, an unused
+series style or a different chart family.
+
+For each property, follow `TSS.StyleArchive#3` until a value is present
+or the parent chain ends. The JSON `sources` map records the object
+that supplied each value. The pairs of `_member` and `_offset` fields
+locate the first value byte in the decompressed member. The `index`
+pair identifies the role's slot number, `reference` identifies the
+paragraph style ID and `size` identifies the float. Absent properties stay
+absent. A false `bold` or `italic` flag overrides an inherited true
+value. A true `font_name_null` clears an inherited font name and
+produces `"name": null`. The command reports stored settings without
+choosing a display font or applying a rich-text run override.
+
 ## Presets and style overlays
 
 Look up the preset and the current styles separately. The same style

@@ -24,6 +24,7 @@ from tools.iwork import (
     archive,
     bundle,
     cells,
+    charts,
     dependencies,
     diagnostics,
     examples,
@@ -808,6 +809,149 @@ class HeaderNames(unittest.TestCase):
         self.assertEqual(item["uses"][0]["cell"], "B1")
 
 
+class ChartFonts(unittest.TestCase):
+    @staticmethod
+    def paragraph(identifier, properties, parent=b""):
+        return record(identifier, 2022, field(1, parent) + field(11, properties))
+
+    @staticmethod
+    def chart(data=b""):
+        return record(50, 5021, field(10000, data + field(20, ref(70))))
+
+    def test_source_offsets_and_indices_in_three_native_documents(self):
+        for path, identifier, count, unique, title in [
+            ("numbers/chart-arrangement-native.numbers", 905656, 30, 30, 12),
+            ("pages/chart-arrangement-native.pages", 1732728, 30, 29, 12),
+            ("keynote/chart-titles-native-resaved.key", 2652672, 25, 25, 50),
+        ]:
+            records = list(archive.read(FIXTURES / path))
+            objects = archive.object_index(records)
+            rows = list(charts.chart_fonts(records, identifier))
+            self.assertEqual([x["slot"] for x in rows], list(range(count)))
+            self.assertEqual(len({x["style"] for x in rows}), unique)
+            self.assertEqual(rows[13]["size_pt"], title)
+            self.assertIn("title", [x["property"] for x in rows[13]["roles"]])
+            for row in rows:
+                chart = objects[identifier]
+                self.assertEqual(row["reference_member"], chart.member)
+                pos = row["reference_offset"] - chart.offset
+                self.assertEqual(wire.varint(chart.payload, pos)[0], row["style"])
+                for role in row["roles"]:
+                    source = objects[role["source"]]
+                    self.assertEqual(role["index_member"], source.member)
+                    pos = role["index_offset"] - source.offset
+                    self.assertEqual(wire.varint(source.payload, pos)[0], row["slot"])
+                supplier = objects[row["sources"]["size_pt"]]
+                self.assertEqual(row["size_member"], supplier.member)
+                start = row["size_offset"] - supplier.offset
+                self.assertEqual(
+                    supplier.payload[start - 1 : start + 4],
+                    b"\x1d" + struct.pack("<f", row["size_pt"]),
+                )
+
+    def test_repeated_slots_and_mixed_sizes_without_schema_compiler(self):
+        source = str(FIXTURES / "numbers/chart-font-size-two-sheet.numbers")
+        out = io.StringIO()
+        with (
+            patch.object(schema.Schema, "load", side_effect=AssertionError),
+            redirect_stdout(out),
+        ):
+            self.assertEqual(
+                cli.main(["chart-fonts", source, "--chart", "50", "--json"]), 0
+            )
+        rows = list(map(json.loads, out.getvalue().splitlines()))
+        self.assertEqual(len(rows), 30)
+        self.assertEqual({(r["style"], r["size_pt"]) for r in rows}, {(92, 13)})
+        self.assertNotIn("bold", rows[0])
+        records = list(
+            archive.read(FIXTURES / "numbers/chart-arrangement-native.numbers")
+        )
+        rows = list(charts.chart_fonts(records))
+        self.assertEqual(
+            sorted(r["size_pt"] for r in rows), [10] * 10 + [12] * 17 + [30] * 2 + [32]
+        )
+        self.assertEqual((rows[13]["style"], rows[13]["size_offset"]), (904226, 28755))
+        self.assertIs(rows[13]["bold"], False)
+        self.assertIn("chart[0].title", charts.describe_font(rows[13]))
+
+    def test_parent_fields_explicit_defaults_and_sparse_series(self):
+        private = field(1, 3) + field(2, field(1, 2) + field(2, ref(40)))
+        style = record(40, 5028, field(1, field(3, ref(41))))
+        parent = record(41, 5028, field(10000, field(19, 0)))
+        base = self.paragraph(
+            71, field(5, b"Family") + field(1, 1) + b"\x1d" + struct.pack("<f", 12.5)
+        )
+        leaf = self.paragraph(70, field(4, 1) + field(1, 0), field(3, ref(71)))
+        (row,) = charts.chart_fonts(
+            [self.chart(field(18, private)), style, parent, base, leaf]
+        )
+        self.assertEqual(row["sources"], {"name": 70, "bold": 70, "size_pt": 71})
+        self.assertIsNone(row["name"])
+        self.assertIs(row["bold"], False)
+        self.assertEqual(row["size_pt"], 12.5)
+        self.assertNotIn("italic", row)
+        (role,) = row["roles"]
+        self.assertEqual(
+            (role["group"], role["position"], role["property"]),
+            ("private_series", 2, "bar_label"),
+        )
+        self.assertEqual((role["style"], role["source"]), (40, 41))
+
+    def test_absent_or_conflicting_properties(self):
+        (row,) = charts.chart_fonts([self.chart(), self.paragraph(70, b"")])
+        self.assertEqual(row["sources"], {})
+        self.assertNotIn("size_pt", row)
+        self.assertIn("size absent", charts.describe_font(row))
+        for invalid in [
+            field(3, 1),
+            field(1, 2),
+            field(2, 0) * 2,
+            field(4, 1) + field(5, b"Name"),
+            field(4, 0),
+            field(5, b"\xff"),
+            *[
+                b"\x1d" + struct.pack("<f", size)
+                for size in [float("nan"), float("inf"), -1, 0]
+            ],
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                list(charts.chart_fonts([self.chart(), self.paragraph(70, invalid)]))
+
+    def test_unresolved_styles_indices_and_amplification(self):
+        valid = self.paragraph(70, b"")
+        entry = field(2, field(1, 1) + field(2, ref(40)))
+        for records in [
+            [self.chart()],
+            [self.chart(), valid, valid],
+            [self.chart(), record(70, 5022, b"")],
+            [self.chart(), self.paragraph(70, b"", field(3, ref(70)))],
+            [
+                self.chart(field(9, ref(40))),
+                record(40, 5022, field(10000, field(20, 1))),
+                valid,
+            ],
+            [self.chart(field(18, field(1, 1) + entry)), record(40, 5028, b""), valid],
+            [
+                self.chart(field(18, field(1, 2) + entry * 2)),
+                record(40, 5028, b""),
+                valid,
+            ],
+        ]:
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                list(charts.chart_fonts(records))
+        repeated = self.chart(field(20, ref(70)))
+        with (
+            patch.object(charts, "MAX_FIELDS", 1),
+            self.assertRaisesRegex(ValueError, "too many"),
+        ):
+            list(charts.chart_fonts([repeated, valid]))
+        with (
+            patch.object(charts, "MAX_BYTES", len(repeated.member) * 2 + 3),
+            self.assertRaisesRegex(ValueError, "too much"),
+        ):
+            list(charts.chart_fonts([repeated, self.paragraph(70, field(5, b"AB"))]))
+
+
 class PackedCells(unittest.TestCase):
     def test_decode_worked_tile_cell_without_schema_compiler(self):
         page = (schema.GUIDE / "cells.md").read_text(encoding="utf-8")
@@ -1065,6 +1209,10 @@ class Reference(unittest.TestCase):
             )
             self.assertIn("decimal@+12=42.5", result)
             self.assertIn("text_format_id@+36=1 [secondary]", result)
+            fonts = invoke(
+                "chart-fonts", FIXTURES / "numbers/chart-arrangement-native.numbers"
+            )
+            self.assertIn("905656[13] → 904226 12.0 pt from 904226 @28755", fonts)
             page = Path(directory) / "reference.html"
             invoke("html", page)
             self.assertEqual(page.read_text(encoding="utf-8"), self.catalog.html())
