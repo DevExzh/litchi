@@ -465,7 +465,7 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn footnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(&xml, || Arc::clone(&xml), b"footnote")
+        Self::extract_notes(xml, b"footnote")
     }
 
     /// The endnotes of an endnotes part payload, in part order, without
@@ -475,19 +475,15 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn endnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(&xml, || Arc::clone(&xml), b"endnote")
+        Self::extract_notes(xml, b"endnote")
     }
 
     /// Extract notes from a part (generic for footnotes and endnotes).
     fn extract_notes_from_part(part: &dyn Part, note_tag: &[u8]) -> Result<Vec<Note>> {
-        Self::extract_notes(part.blob(), || part.blob_arc(), note_tag)
+        Self::extract_notes(part.blob_arc(), note_tag)
     }
 
-    fn extract_notes(
-        blob: &[u8],
-        shared: impl FnOnce() -> Arc<Vec<u8>>,
-        note_tag: &[u8],
-    ) -> Result<Vec<Note>> {
+    fn extract_notes(xml: Arc<Vec<u8>>, note_tag: &[u8]) -> Result<Vec<Note>> {
         // `w16du:dateUtc` is a Word 2023 tracked-change attribute and is
         // commonly protected by `mc:Ignorable` in a notes part.  Use the
         // DOCX profile here rather than the format-generic baseline, which
@@ -497,14 +493,19 @@ impl Note {
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
         let source = match litchi_ooxml_common::mce::process_markup_compatibility(
-            blob,
+            &xml,
             &capabilities,
             &litchi_ooxml_common::mce::Limits::default(),
         )?
         .xml
         {
-            std::borrow::Cow::Borrowed(_) => shared(),
-            std::borrow::Cow::Owned(value) => Arc::new(value),
+            std::borrow::Cow::Borrowed(_) => xml,
+            std::borrow::Cow::Owned(value) => {
+                // Let the range catalog reuse the space of a discarded
+                // source payload, even while the projected bytes are live.
+                drop(xml);
+                Arc::new(value)
+            },
         };
         let mut notes = Vec::new();
         scan_word_element_ranges_with_context(
@@ -542,6 +543,9 @@ fn parse_note_metadata(
     namespaces: &NamespaceBindings,
 ) -> Result<(Option<u32>, NoteType)> {
     let mut reader = Reader::from_reader(xml_bytes);
+    // The range scanner already matched this end tag. This reader
+    // consumes just the start tag and needs no stack of owned names.
+    reader.config_mut().check_end_names = false;
     let element = loop {
         match reader.read_event() {
             Ok(Event::Start(element) | Event::Empty(element)) => break element,
