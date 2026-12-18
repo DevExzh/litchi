@@ -96,22 +96,37 @@ impl Projection {
 // XML entities and SpreadsheetML's escaped controls both expand the
 // inline value. Count their bytes without allocating a second string.
 fn encoded_len(text: &str) -> usize {
-    let mut len = text.len();
-    for (at, byte) in text.bytes().enumerate() {
-        len += match byte {
-            b'&' => 4,
-            b'<' | b'>' => 3,
-            b'"' | b'\'' => 5,
-            b'\t' | b'\n' | b'\r' => 0,
-            0..=31 => 6,
-            b'_' if text.as_bytes().get(at..at + 7).is_some_and(|s| {
-                s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
-            }) =>
-            {
-                6
-            },
-            _ => 0,
-        };
+    let bytes = text.as_bytes();
+    let mut len = bytes.len();
+    // Skip whole blocks without markup, controls or underscores. Escapes
+    // that start in a block may still read the following bytes.
+    const BLOCK: usize = 64;
+    for (index, block) in bytes.chunks(BLOCK).enumerate() {
+        if block.len() == BLOCK
+            && !block
+                .iter()
+                .fold(false, |any, &b| any | (b <= b'>') | (b == b'_'))
+        {
+            continue;
+        }
+        let base = index * BLOCK;
+        for (offset, &byte) in block.iter().enumerate() {
+            let at = base + offset;
+            len += match byte {
+                b'&' => 4,
+                b'<' | b'>' => 3,
+                b'"' | b'\'' => 5,
+                b'\t' | b'\n' | b'\r' => 0,
+                0..=31 => 6,
+                b'_' if bytes.get(at..at + 7).is_some_and(|s| {
+                    s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
+                }) =>
+                {
+                    6
+                },
+                _ => 0,
+            };
+        }
     }
     len
 }
@@ -478,10 +493,13 @@ impl<'a> Bound<'a> {
             self.generic(0, 0, ALLOWANCE);
             return;
         };
-        let text: usize = props
-            .iter()
-            .map(|(k, v)| k.as_str().len() + text_len(v))
-            .sum();
+        // Cell commands measure their own values.
+        let text = || -> usize {
+            props
+                .iter()
+                .map(|(k, v)| k.as_str().len() + text_len(v))
+                .sum()
+        };
         match item.path.as_deref().map(|path| (path, sheet_step(path))) {
             Some((_, Some((sheet, step)))) if step.starts_with('/') => {
                 if let Some((cells, row)) = address(&step[1..]) {
@@ -491,12 +509,14 @@ impl<'a> Bound<'a> {
                 self.close_run();
                 if step.starts_with("/row[") {
                     // Row attributes patch only the worksheet.
+                    let text = text();
                     let (before, after) = self.sheet(sheet, 64 + text);
                     let ends = self.grow(64 + text);
                     self.add(ends + before + after + SHEET_PART + size_of::<Change>() + 1024);
                     return;
                 }
                 // Column widths and other worksheet settings.
+                let text = text();
                 self.generic(sheet, 256 + 2 * text, 256 + 2 * text);
             },
             Some((_, Some((sheet, "")))) => {
@@ -506,7 +526,7 @@ impl<'a> Bound<'a> {
             Some(("/", _)) => {
                 self.close_run();
                 // Workbook settings, application properties and dirty flags.
-                let growth = 256 + 2 * text;
+                let growth = 256 + 2 * text();
                 let patch = self.workbook(growth);
                 let ends = self.grow(growth);
                 self.add(ends + patch + APP_CREATION + ALLOWANCE);
@@ -531,6 +551,7 @@ impl<'a> Bound<'a> {
                     .as_deref()
                     .and_then(sheet_step)
                     .map_or(0, |(sheet, _)| sheet);
+                let text = text();
                 self.generic(sheet, 512 + 2 * text, ALLOWANCE + 4 * text);
             },
         }
@@ -774,6 +795,14 @@ mod tests {
             replay(price - 1).is_err(),
             "overestimate {price}, charged {actual}"
         );
+    }
+
+    #[test]
+    fn encoded_lengths_count_escapes_across_blocks() {
+        for n in 0..140 {
+            let value = format!("{}_x0001_&<\u{1}\"{}", "A".repeat(n), "\u{fc}".repeat(40));
+            assert_eq!(encoded_len(&value), value.len() + 6 + 4 + 3 + 6 + 5);
+        }
     }
 
     #[test]
