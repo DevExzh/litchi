@@ -1108,3 +1108,27 @@ fn wrap_flags_only_report_masked_departures_from_office_defaults() {
         );
     }
 }
+
+#[test]
+fn print_master_shapes_have_distinct_source_locations() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
+    let source = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let result = convert(source, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let opc = pkg.opc().unwrap();
+    assert!(xml(opc, "/ppt/notesMasters/notesMaster1.xml").contains("<p:notesMaster"));
+    assert!(xml(opc, "/ppt/handoutMasters/handoutMaster1.xml").contains("<p:handoutMaster"));
+    let locations: Vec<_>=result.report.findings_in(Category::ParagraphFormatting)
+        .filter(|f|matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="TextPFRun.wrapFlags"))
+        .map(|f|f.location).collect();
+    for container in [ShapeContainer::NotesMaster, ShapeContainer::HandoutMaster] {
+        for index in [0, 3] {
+            let location = Location::Shape { container, index };
+            assert_eq!(
+                locations.iter().filter(|&&l| l == location).count(),
+                1,
+                "{locations:?}"
+            );
+        }
+    }
+}

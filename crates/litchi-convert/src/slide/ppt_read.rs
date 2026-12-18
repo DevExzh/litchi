@@ -253,7 +253,9 @@ fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {
 enum Host {
     Slide(usize),
     Master(usize),
-    PrintMaster,
+    Layout(usize),
+    NotesMaster,
+    HandoutMaster,
 }
 
 impl Host {
@@ -261,7 +263,9 @@ impl Host {
         match self {
             Self::Slide(index) => ShapeContainer::Slide(index),
             Self::Master(index) => ShapeContainer::Master(index),
-            Self::PrintMaster => ShapeContainer::Document,
+            Self::Layout(index) => ShapeContainer::Layout(index),
+            Self::NotesMaster => ShapeContainer::NotesMaster,
+            Self::HandoutMaster => ShapeContainer::HandoutMaster,
         }
     }
 
@@ -269,7 +273,9 @@ impl Host {
         match self {
             Self::Slide(slide) => Location::Slide { slide },
             Self::Master(index) => Location::Master { index },
-            Self::PrintMaster => Location::Document,
+            Self::Layout(index) => Location::Layout { index },
+            Self::NotesMaster => Location::NotesMaster,
+            Self::HandoutMaster => Location::HandoutMaster,
         }
     }
 }
@@ -610,7 +616,7 @@ impl Reader<'_, '_, '_> {
         // Each title master can provide a distinct title layout on the same main master.
         let mut title_masters = HashMap::new();
         let mut layout_for_role = HashMap::new();
-        for title in inventory.title() {
+        for (index, title) in inventory.title().iter().enumerate() {
             let based_on = title.based_on().master_id();
             let master = master_ids
                 .iter()
@@ -625,11 +631,11 @@ impl Reader<'_, '_, '_> {
                 layout,
                 master_headers[master].0.as_ref(),
                 self.recorder,
-                Location::Layout { index: layout },
+                Location::Layout { index },
             )?;
             let (shapes, fields) = self.drawing(
                 record,
-                Host::Master(master),
+                Host::Layout(index),
                 &[],
                 super::headers::Context {
                     saved: self.saved,
@@ -637,7 +643,7 @@ impl Reader<'_, '_, '_> {
                     number: None,
                 },
             )?;
-            let background = self.background(record, Host::Master(master))?;
+            let background = self.background(record, Host::Layout(index))?;
             deck.masters[master].layouts.push(Layout {
                 name: Some(role_name(LayoutRole::Title).to_owned()),
                 role: LayoutRole::Title,
@@ -652,21 +658,23 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::MastersLayouts, 1);
         }
 
-        for (record, dest) in [
+        for (record, dest, host) in [
             (
                 inventory.notes().map(litchi_ppt::master::Notes::record),
                 &mut deck.notes_master,
+                Host::NotesMaster,
             ),
             (
                 inventory.handout().map(litchi_ppt::master::Handout::record),
                 &mut deck.handout_master,
+                Host::HandoutMaster,
             ),
         ] {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
                 let (mut shapes, _) = self.drawing(
                     record,
-                    Host::PrintMaster,
+                    host,
                     &[],
                     super::headers::Context {
                         saved: self.saved,
@@ -684,7 +692,7 @@ impl Reader<'_, '_, '_> {
                 }
                 *dest = Some(super::model::PrintMaster {
                     shapes,
-                    background: self.background(record, Host::PrintMaster)?,
+                    background: self.background(record, host)?,
                     theme: Theme {
                         colors: theme_colors(&self.scheme),
                         ..deck.theme.clone()
@@ -694,7 +702,7 @@ impl Reader<'_, '_, '_> {
                         modern_print,
                         print_defaults.as_ref(),
                         &source_limits,
-                        Location::Document,
+                        host.location(),
                         self.recorder,
                     )?,
                 });

@@ -233,6 +233,10 @@ pub enum ShapeContainer {
     Master(usize),
     /// A slide layout, by zero-based layout index.
     Layout(usize),
+    /// The notes master.
+    NotesMaster,
+    /// The handout master.
+    HandoutMaster,
     /// The notes page of a slide, by zero-based slide index.
     NotesPage(usize),
 }
@@ -362,6 +366,10 @@ pub enum Location {
         /// The layout index.
         index: usize,
     },
+    /// The notes master.
+    NotesMaster,
+    /// The handout master.
+    HandoutMaster,
     /// The notes page of a slide.
     NotesPage {
         /// The slide index.
