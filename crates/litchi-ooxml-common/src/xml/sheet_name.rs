@@ -2796,7 +2796,11 @@ fn is_prefix_start(bytes: &[u8], start: usize) -> bool {
 }
 
 fn is_prefix_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
+    // Keep UTF-8 qualifiers intact. Matching just the ASCII suffix could
+    // redirect a reference to a different worksheet.
+    !byte.is_ascii()
+        || byte.is_ascii_alphanumeric()
+        || matches!(byte, b'_' | b'.' | b':' | b'$' | b'[' | b']')
 }
 
 fn rewrite_sheet_prefix(

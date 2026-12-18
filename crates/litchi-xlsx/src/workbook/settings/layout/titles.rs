@@ -88,9 +88,7 @@ fn parse(mut formula: &str, sheet: &str) -> Result<SheetLayout> {
     let mut result = SheetLayout::default();
     loop {
         let (name, rest) = qualifier(formula)?;
-        // Formula references preserve non-ASCII spelling. Catalog lookup
-        // also folds and normalizes Unicode, which can change the target.
-        if !name.eq_ignore_ascii_case(sheet) {
+        if !crate::sheet::same_reference(&name, sheet) {
             return Err(ambiguous());
         }
         let (band, tail) = rest
@@ -129,27 +127,17 @@ pub(super) struct Table {
     insertion: Option<(Range<usize>, String)>,
 }
 
-fn escape_in(value: &str) -> bool {
-    value.as_bytes().windows(7).any(|s| {
-        s[0] == b'_'
-            && matches!(s[1], b'x' | b'X')
-            && s[2..6].iter().all(u8::is_ascii_hexdigit)
-            && s[6] == b'_'
-    })
-}
-
 fn check_identity(sheet: &str) -> Result<()> {
     // Literal carriage returns become line feeds in formula text. A
     // SpreadsheetML escape can also change identity across a rename.
-    if sheet.contains('\r') || escape_in(sheet) {
+    if !crate::sheet::referenceable(sheet) {
         return Err(ambiguous());
     }
     Ok(())
 }
 
-/// The general dependency writer matches sheet names using catalog rules.
-/// Verify scoped print titles against their actual formula spelling before
-/// publishing a rename. A sheet without titles needs no such restriction.
+/// In addition to checking individual references during the rewrite,
+/// verify that both simple title bands survived in their original scope.
 pub(crate) fn check_title_rename(
     names: &[crate::raw::DefinedName],
     index: usize,
@@ -163,27 +151,13 @@ pub(crate) fn check_title_rename(
         .filter(|n| n.local_sheet_id == Some(index as u32))
     {
         let is_title = entry.name.eq_ignore_ascii_case(NAME)
-            || (escape_in(&entry.name)
+            || (crate::sheet::contains_escape(&entry.name)
                 && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
                     .eq_ignore_ascii_case(NAME));
         if !is_title {
             continue;
         }
         check_identity(after)?;
-        // The title writer emits simple bands. For other expressions,
-        // refuse a qualifier matched only by Unicode folding, without
-        // changing admission of unrelated formulas.
-        let mut rest = entry.reference.as_str();
-        while let Ok((spelling, band)) = qualifier(rest) {
-            if !spelling.eq_ignore_ascii_case(before) && crate::sheet::equivalent(&spelling, before)
-            {
-                return Err(ambiguous());
-            }
-            let Some((_, next)) = band.split_once(',') else {
-                break;
-            };
-            rest = next;
-        }
         if let Ok(original) = parse(&entry.reference, before) {
             let changed = catalog
                 .defined_names

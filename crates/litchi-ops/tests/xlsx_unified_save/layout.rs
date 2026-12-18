@@ -599,7 +599,7 @@ fn unusable_title_identities_are_atomic_in_either_order() {
 }
 
 #[test]
-fn formula_qualifiers_only_fold_ascii() {
+fn formula_qualifiers_accept_only_reversible_case_changes() {
     for (sheet, qualifier, accepted) in [
         ("Data", "data", true),
         ("ß", "ß", true),
@@ -607,7 +607,12 @@ fn formula_qualifiers_only_fold_ascii() {
         ("ß", "SS", false),
         ("é", "e\u{301}", false),
         ("Σ", "ς", false),
-        ("É", "é", false),
+        ("É", "é", true),
+        ("Café", "CAFÉ", true),
+        ("Δ", "δ", true),
+        ("Σ", "σ", true),
+        ("Årsrapport", "årsrapport", true),
+        ("Отчет", "ОТЧЕТ", true),
     ] {
         let names = format!(
             "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>'{qualifier}'!$1:$2</definedName></definedNames>"
@@ -717,4 +722,52 @@ fn dump_warns_for_conditional_tabs_and_unrepresented_view_options() {
     let file = open_bytes_owner(blank_with(&body, ""), false);
     let sheet = text(&replay(&file, &["tab colour", "pane", "filter"]), GRID);
     assert!(!sheet.contains("tabColor") && !sheet.contains("autoFilter"));
+}
+
+#[test]
+fn rename_checks_each_reference_in_complex_expressions() {
+    for (sheet, formula) in [
+        ("ß", "('SS'!$1:$2)"),
+        ("ß", "'ß'!$A:$B,('SS'!$1:$3)"),
+        ("ß", "OFFSET('SS'!$A$1,0,0,2,16384)"),
+        ("é", "(e\u{301}!$1:$2)"),
+        ("_x005F_x000A_", "'_x000A_'!$1:$2"),
+        ("_x0061_", "a!$1:$2"),
+    ] {
+        let names = format!(
+            "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>{formula}</definedName></definedNames>"
+        );
+        let bytes = modify(&blank_with("<sheetData/>", &names), |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book.replace("Sheet1", sheet);
+        });
+        for eager in [false, true] {
+            let file = open_bytes_owner(bytes.clone(), eager);
+            let original = file.to_bytes().unwrap();
+            assert!(
+                file.set(TAB, Props::new().with(Key::wire("name"), "O'Neil, Δ!"))
+                    .is_err(),
+                "{formula}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn unsafe_rename_checks_dependencies_without_local_titles() {
+    let cell = "<sheetData><row r='1'><c r='A1'><f>Sheet1!B1</f></c></row></sheetData>";
+    let names = "<definedNames><definedName name='Cost'>Sheet1!$B$1</definedName></definedNames>";
+    for (sheet, names) in [(cell, ""), ("<sheetData/>", names)] {
+        for eager in [false, true] {
+            let file = open_bytes_owner(blank_with(sheet, names), eager);
+            let rename =
+                |name: &'static str| file.set(TAB, Props::new().with(Key::wire("name"), name));
+            for name in ["A\rB", "_x0061_", "_x005F_x000A_"] {
+                assert!(rename(name).is_err());
+            }
+            let control = rename("Other").unwrap().to_bytes().unwrap();
+            assert!(text(&control, if names.is_empty() { GRID } else { BOOK }).contains("Other!"));
+        }
+    }
 }

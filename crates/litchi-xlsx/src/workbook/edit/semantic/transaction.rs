@@ -5144,6 +5144,11 @@ impl Edit {
                 let before = base.inner.sheets.get(*position).ok_or_else(|| {
                     invalid("renamed sheet disappeared during reference planning")
                 })?;
+                // An escaped source can have dependencies under a different
+                // spelling, which the lexical reference scan would miss.
+                if !crate::sheet::referenceable(&before.name) {
+                    return Err(raw::reference_edit::ambiguous_identity());
+                }
                 Ok(raw::reference_edit::Rename {
                     before: &before.name,
                     after: after.as_str(),
