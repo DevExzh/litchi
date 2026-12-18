@@ -458,14 +458,14 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         (Kind::Ruby, Part::Ruby(i)) => {
             let rubies = parts.rubies.get()?;
             let ruby = rubies.annotations().get(i as usize)?;
-            let properties = || rubies.style(ruby.style_name()?)?.properties.as_ref();
+            let properties = || rubies.properties(ruby.style_name());
             Some(match index {
                 0 => Value::Text(Cow::Borrowed(ruby.base())),
                 1 => Value::Text(Cow::Borrowed(ruby.text())),
                 2 => Value::Text(Cow::Borrowed(ruby.style_name()?)),
                 3 => Value::Text(Cow::Borrowed(ruby.text_style_name()?)),
-                4 => Value::Token(properties()?.position?.as_str()),
-                5 => Value::Token(properties()?.alignment?.as_str()),
+                4 => Value::Token(properties().position?.as_str()),
+                5 => Value::Token(properties().alignment?.as_str()),
                 _ => return None,
             })
         },

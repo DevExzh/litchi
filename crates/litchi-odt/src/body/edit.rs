@@ -1835,6 +1835,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let prefixes = body.prefixes();
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
+    let ruby_changed = !splices.is_empty();
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -1928,6 +1929,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         {
             return Err(invalid("ODT body edits compiled to overlapping splices"));
         }
+    }
+    if ruby_changed {
+        ruby::validate_output(content, &splices)?;
     }
     let package = document.transaction_package();
     let mut publications = Vec::new();

@@ -1,6 +1,5 @@
 //! Ruby annotations in content order, including those inside spans and links.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::{
@@ -14,8 +13,8 @@ use crate::ruby_family::{self, Alignment, Position, Properties, Style};
 #[derive(Debug, Default)]
 pub struct Rubies {
     annotations: Vec<Annotation>,
-    styles: BTreeMap<String, Style>,
-    ranges: Vec<Range<usize>>,
+    styles: ruby_family::BodyStyles,
+    ranges: Vec<(Range<usize>, bool)>,
 }
 
 impl Rubies {
@@ -33,12 +32,7 @@ impl Rubies {
         if ranges.len() != annotations.len() {
             return Err(invalid("inconsistent ODT ruby annotation ranges"));
         }
-        let mut styles = BTreeMap::new();
-        for xml in [body.styles, content] {
-            for style in ruby_family::parse_ruby_styles(xml)?.styles {
-                styles.insert(style.name.clone(), style);
-            }
-        }
+        let styles = ruby_family::BodyStyles::read(body.styles, content)?;
         Ok(Self {
             annotations,
             styles,
@@ -55,14 +49,21 @@ impl Rubies {
     /// The style named by a ruby annotation. Automatic styles take precedence.
     #[must_use]
     pub fn style(&self, name: &str) -> Option<&Style> {
-        self.styles.get(name)
+        self.styles.style(name)
+    }
+
+    /// Effective properties of a body ruby, including parent and default styles.
+    #[must_use]
+    pub fn properties(&self, name: Option<&str>) -> Properties {
+        self.styles.resolve(name).0
     }
 }
 
 /// Changes to a ruby annotation. Omitted fields keep their source values.
 #[derive(Default, Debug, Clone)]
 pub struct RubyUpdate {
-    /// Replace the base with plain text. Equal text keeps its inline markup.
+    /// Replace plain text, spans and whitespace controls. Equal text keeps all markup.
+    /// Other content in the base prevents replacement.
     pub base: Option<String>,
     /// The pronunciation.
     pub text: Option<String>,
@@ -94,7 +95,7 @@ impl BodyEdits {
             .annotations
             .get(index)
             .ok_or_else(|| invalid("ODT ruby annotation does not exist"))?;
-        let range = rubies.ranges[index].clone();
+        let (range, plain_base) = rubies.ranges[index].clone();
         let mut name = update
             .style
             .as_ref()
@@ -110,18 +111,22 @@ impl BodyEdits {
         if text_style != old.text_style_name()
             && let Some(name) = text_style
         {
-            let character = body
-                .automatic_style(name)
-                .or_else(|| body.common_style(name));
-            if character.and_then(|style| style.family()).as_deref() != Some("text") {
+            if !rubies.styles.character.contains(name) {
                 return Err(invalid("unknown ODT ruby character style"));
             }
         }
-        let current = style.and_then(|s| s.properties.clone()).unwrap_or_default();
+        let (current, opaque) = rubies.styles.resolve(name);
         let properties = Properties {
             position: update.position.or(current.position),
             alignment: update.alignment.or(current.alignment),
         };
+        if (name != old.style_name() || current != properties)
+            && (opaque || rubies.styles.resolve(old.style_name()).1)
+        {
+            return Err(unsupported(
+                "the ruby style contains properties that cannot be reproduced",
+            ));
+        }
         let mut derived = None;
         if current != properties {
             let mut number = self.styles.counter;
@@ -164,28 +169,47 @@ impl BodyEdits {
         let mut edits = Vec::new();
         let offset = range.start + start;
         if text.is_some() || text_style != old.text_style_name() {
-            let reading = text.unwrap_or(old.text());
-            xml::check_text(reading, "ruby text")?;
             let raw = &original[start + text_range.start..start + text_range.end];
             let close = xml::tag_end(raw.as_bytes(), 0)
                 .ok_or_else(|| invalid("missing ODT ruby text tag"))?;
-            let mut bytes = open_form(&normalize_tag(&raw[..close]));
+            let mut bytes = normalize_tag(&raw[..close]);
             if let Some(style) = text_style {
                 ruby_family::validate_style_name(style, "ruby text style")?;
             }
             if text_style != old.text_style_name() {
-                set_style(&mut bytes, body, text_style);
+                set_style(&mut bytes, raw, text_style)?;
             }
-            let closing = end_tag(&bytes);
-            bytes.push_str(&litchi_core::xml::escape_xml(reading).replace('\r', "&#13;"));
-            bytes.push_str(&closing);
+            let mut end = offset + text_range.start + close;
+            if let Some(reading) = text {
+                xml::check_text(reading, "ruby text")?;
+                bytes = open_form(&bytes);
+                let closing = end_tag(&bytes);
+                // Ruby text is character data only. Keep whitespace even in
+                // otherwise empty readings and across XML line normalization.
+                for ch in reading.chars() {
+                    match ch {
+                        ' ' => bytes.push_str("&#32;"),
+                        '\t' => bytes.push_str("&#9;"),
+                        '\n' => bytes.push_str("&#10;"),
+                        '\r' => bytes.push_str("&#13;"),
+                        _ => xml::escape_into(&mut bytes, ch.encode_utf8(&mut [0; 4])),
+                    }
+                }
+                bytes.push_str(&closing);
+                end = offset + text_range.end;
+            }
             edits.push(Splice {
-                range: offset + text_range.start..offset + text_range.end,
+                range: offset + text_range.start..end,
+                start_tag: text.is_none() && !bytes.ends_with("/>"),
                 bytes,
-                start_tag: false,
             });
         }
         if let Some(base) = base {
+            if !plain_base {
+                return Err(unsupported(
+                    "replacing the ruby base would remove embedded content",
+                ));
+            }
             xml::check_text(base, "ruby base")?;
             let mut bytes = format!(r#"<text:ruby-base xmlns:text="{}">"#, Ns::Text.uri());
             for (i, part) in base.split('\r').enumerate() {
@@ -203,7 +227,10 @@ impl BodyEdits {
         }
         if name != old.style_name() {
             let mut bytes = normalize_tag(&original[..start]);
-            set_style(&mut bytes, body, name);
+            if let Some(name) = name {
+                ruby_family::validate_style_name(name, "ruby style")?;
+            }
+            set_style(&mut bytes, original, name)?;
             edits.push(Splice {
                 range: range.start..offset,
                 bytes,
@@ -221,22 +248,79 @@ impl BodyEdits {
     }
 }
 
-fn set_style(bytes: &mut String, body: Body<'_>, name: Option<&str>) {
+/// Escaping and whitespace controls can exceed the reader's limits even
+/// for short inputs. Check all changes together, including nested bases.
+pub(super) fn validate_output(source: &str, splices: &[Splice]) -> Result<()> {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    let too_large = || {
+        litchi_core::Error::Refused(Refusal::new(
+            RefusalKind::InvalidValue,
+            "odt.body.set_ruby",
+            "encoded ruby content exceeds ODT reader limits",
+        ))
+    };
+    let len = splices.iter().fold(source.len(), |len, change| {
+        len.saturating_sub(change.range.len())
+            .saturating_add(change.bytes.len())
+    });
+    if len > ruby_family::MAX_XML {
+        return Err(too_large());
+    }
+    let mut xml = String::with_capacity(len);
+    let mut offset = 0;
+    for change in splices {
+        xml.push_str(&source[offset..change.range.start]);
+        xml.push_str(&change.bytes);
+        offset = change.range.end;
+    }
+    xml.push_str(&source[offset..]);
+    ruby_family::ranges(&xml).map_err(|_| too_large())?;
+    crate::ruby::parse_rubies(&xml).map_err(|_| too_large())?;
+    Ok(())
+}
+
+fn unsupported(message: &'static str) -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(
+        RefusalKind::UnsupportedContent,
+        "odt.body.set_ruby",
+        message,
+    ))
+}
+
+fn set_style(bytes: &mut String, source: &str, name: Option<&str>) -> Result<()> {
     // The validated ruby start tag allows only namespace declarations
     // and a text:style-name reference.
     let attribute = xml::attributes(bytes).find_map(|(key, _)| {
         (!key.starts_with("xmlns:") && key.ends_with(":style-name")).then(|| key.to_owned())
     });
     if let Some(key) = attribute
-        && let Some((span, _)) = xml::attribute_span(bytes, &key)
+        && let Some((span, value)) = xml::attribute_span(bytes, &key)
     {
-        bytes.replace_range(span.start - 1..span.end, "");
+        if let Some(name) = name {
+            bytes.replace_range(value, name);
+        } else {
+            bytes.replace_range(span.start - 1..span.end, "");
+        }
+    } else if let Some(name) = name {
+        // The validated element prefix is bound to the text namespace.
+        // A default namespace never applies to an attribute. In that case
+        // choose a local binding that cannot shadow a descendant's prefix.
+        let attr = match xml::tag_name(bytes).split_once(':') {
+            Some((prefix, _)) => format!(r#" {prefix}:style-name="{name}""#),
+            None => {
+                let prefix = (0..16)
+                    .map(|i| format!("rubyText{i}"))
+                    .find(|p| !source.contains(p))
+                    .ok_or_else(|| unsupported("no available ruby text prefix"))?;
+                format!(
+                    r#" xmlns:{prefix}="{}" {prefix}:style-name="{name}""#,
+                    Ns::Text.uri()
+                )
+            },
+        };
+        let end = bytes.len() - if bytes.ends_with("/>") { 2 } else { 1 };
+        bytes.insert_str(end, &attr);
     }
-    if let Some(name) = name {
-        let prefix = xml::tag_name(bytes)
-            .split_once(':')
-            .map_or(body.prefixes().prefix(Ns::Text), |(prefix, _)| prefix);
-        let attr = format!(r#" {prefix}:style-name="{name}""#);
-        bytes.insert_str(bytes.len() - 1, &attr);
-    }
+    Ok(())
 }

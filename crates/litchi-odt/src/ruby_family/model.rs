@@ -314,6 +314,7 @@ pub(super) struct Span {
 
 /// Parsed annotation plus its lossless source span.
 pub(super) struct Entry {
+    pub(super) plain_base: bool,
     pub(super) value: Annotation,
     pub(super) span: Span,
 }

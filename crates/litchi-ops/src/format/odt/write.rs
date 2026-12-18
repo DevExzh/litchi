@@ -748,7 +748,7 @@ fn set_parts(
                     limits.max_staged_bytes(),
                 )?;
                 edit.set_ruby(Position::new(index as usize), &update)
-                    .map_err(staging_error)?;
+                    .map_err(text_error)?;
                 operations += props.iter().len();
             },
             (Kind::Tab, Some(Part::Tab(paragraph, index))) => {

@@ -24,7 +24,7 @@ fn name(value: &[u8]) -> Result<String> {
         .map_err(|_error| bad("invalid UTF-8 XML name"))
 }
 type Attrs = Vec<(Ns, String, String)>;
-fn attributes(reader: &NsReader<&[u8]>, start: &BytesStart<'_>) -> Result<Attrs> {
+pub(super) fn attributes(reader: &NsReader<&[u8]>, start: &BytesStart<'_>) -> Result<Attrs> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for attribute in start.attributes().with_checks(true) {
@@ -259,6 +259,7 @@ pub fn parse_ruby_styles(xml: &str) -> Result<Styles> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActiveRuby {
+    plain_base: bool,
     depth: usize,
     start: usize,
     style_name: Option<String>,
@@ -299,6 +300,19 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| bad(format!("invalid ruby XML: {error}")))?;
         let namespace = ns(&resolved);
+        if let Some(ruby) = active.last_mut().filter(|ruby| ruby.base_depth.is_some()) {
+            match &event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    ruby.plain_base &= namespace == Ns::Text
+                        && matches!(
+                            tag.local_name().as_ref(),
+                            b"span" | b"s" | b"tab" | b"line-break"
+                        );
+                },
+                Event::Comment(_) => ruby.plain_base = false,
+                _ => {},
+            }
+        }
         match event {
             Event::Start(ref start) => {
                 if stack.len() >= MAX_DEPTH {
@@ -325,6 +339,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                         return Err(bad("too many ruby annotations"));
                     }
                     active.push(ActiveRuby {
+                        plain_base: true,
                         depth,
                         start: begin,
                         style_name: only_style_ref(&reader, start, "ruby style reference")?,
@@ -500,6 +515,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                         ruby.text_style_name,
                     )?;
                     entries.push(Entry {
+                        plain_base: ruby.plain_base,
                         value,
                         span: Span {
                             start: ruby.start,
