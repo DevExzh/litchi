@@ -242,10 +242,10 @@ only the intended cell's key.
 `TST.DataStore#12` points to a list of type 5. Interpret its entries
 using the cell's error key. Two payload forms have distinct layouts.
 
-| Entry field | Basis | Meaning |
+| Field on `TST.TableDataList.ListEntry` | Basis | Meaning |
 | --- | --- | --- |
-| `TST.TableDataList.ListEntry#4` | Native | A local `TSP.Reference` to `TSWP.StorageArchive` (2001). Read repeated `TSWP.StorageArchive#3` directly. The rich-text payload wrapper used by type 8 is absent. |
-| `TST.TableDataList.ListEntry#3` | Layout | An inline UTF-8 error string supported by the reader. |
+| 4 | Native | A local `TSP.Reference` to `TSWP.StorageArchive` (2001). Read repeated `TSWP.StorageArchive#3` directly. The rich-text payload wrapper used by type 8 is absent. |
+| 3 | Layout | An inline UTF-8 error string supported by the reader. |
 
 Treat entries containing both fields as ambiguous. Preserve any rejected
 expression exactly, including whether a leading equals sign is present.
