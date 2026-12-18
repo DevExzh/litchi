@@ -7,7 +7,6 @@ use crate::cell::{Cell, Date, Number};
 use crate::error::{Result, allocation};
 use crate::formula::{Cache, Formula, Kind};
 use litchi_sheet::{Rect, Row};
-use std::sync::Arc;
 
 // The scanner bounds each lexical value to at most 32,767 bytes. Concatenate
 // them in visit order so records need lengths but no pointers or offsets.
@@ -66,14 +65,14 @@ impl<'a> Values<'a> {
         Some(())
     }
 
-    fn resolve(mut self) -> Option<Arc<Data>> {
+    fn resolve(mut self) -> Option<Data> {
         // Validate dates after resolving dependencies and before publishing
         // any cells. A declined scan drops the same buffers as a full read.
         self.data.dates.try_reserve_exact(self.dates.len()).ok()?;
         for date in self.dates {
             self.data.dates.push(Date::new(date).ok()?);
         }
-        Some(Arc::new(self.data))
+        Some(self.data)
     }
 }
 
@@ -95,7 +94,7 @@ struct Offsets {
 }
 
 pub(crate) struct Cells<'a> {
-    data: Arc<Data>,
+    data: &'a Data,
     next: usize,
     offsets: Offsets,
     strings: &'a [Text],
@@ -138,7 +137,7 @@ impl Offsets {
 }
 
 impl<'a> Cells<'a> {
-    fn new(data: Arc<Data>, strings: &'a [Text]) -> Self {
+    fn new(data: &'a Data, strings: &'a [Text]) -> Self {
         Self {
             data,
             next: 0,
@@ -152,7 +151,7 @@ impl Iterator for Cells<'_> {
     type Item = (Address, Cell, Option<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let data = &self.data;
+        let data = self.data;
         let &(at, payload) = data.records.get(self.next)?;
         self.next += 1;
         let start = self.offsets;
@@ -195,17 +194,53 @@ struct Layout {
 const RECORDS_PER_RUN: usize = 64;
 
 pub(crate) struct Projection {
-    data: Arc<Data>,
+    pub(crate) snapshot: Snapshot,
     offsets: Vec<Offsets>,
-    layout: Layout,
     pub(crate) extent: Option<Rect>,
+}
+
+pub(crate) struct Snapshot {
+    data: Data,
+    layout: Layout,
+}
+
+impl Snapshot {
+    pub(crate) fn cells<'s>(&'s self, strings: &'s [Text]) -> Cells<'s> {
+        Cells::new(&self.data, strings)
+    }
+
+    pub(crate) fn store(&self, strings: &[Text]) -> Result<Store> {
+        self.layout.materialize(self.cells(strings))
+    }
+
+    pub(crate) fn indexed(self) -> Option<Projection> {
+        let data = &self.data;
+        let mut offsets = Vec::new();
+        offsets
+            .try_reserve_exact(data.records.len().div_ceil(RECORDS_PER_RUN))
+            .ok()?;
+        let mut pos = Offsets::default();
+        let mut extent: Option<Rect> = None;
+        for chunk in data.records.chunks(RECORDS_PER_RUN) {
+            offsets.push(pos);
+            for &(at, payload) in chunk {
+                let rect = Rect::single(at);
+                extent = Some(extent.map_or(rect, |old| old.union(rect)));
+                pos.advance(payload, data);
+            }
+        }
+        Some(Projection {
+            snapshot: self,
+            offsets,
+            extent,
+        })
+    }
 }
 
 impl Projection {
     pub(crate) fn weight_bytes(&self) -> usize {
-        let data = &self.data;
+        let data = &self.snapshot.data;
         size_of::<Self>()
-            + size_of::<Data>()
             + data.records.capacity() * size_of::<(Address, Payload)>()
             + data.text.capacity()
             + data.dates.capacity() * size_of::<Date>()
@@ -213,17 +248,13 @@ impl Projection {
             + data.shared.capacity() * size_of::<usize>()
             + data.formulas.capacity() * size_of::<(u16, u16)>()
             + self.offsets.capacity() * size_of::<Offsets>()
-            + self.layout.styles.capacity() * size_of::<(u32, u32)>()
-            + self.layout.rows.capacity() * size_of::<Row>()
-            + self.layout.store.weight_bytes()
-    }
-
-    pub(crate) fn cells<'s>(&self, strings: &'s [Text]) -> Cells<'s> {
-        Cells::new(Arc::clone(&self.data), strings)
+            + self.snapshot.layout.styles.capacity() * size_of::<(u32, u32)>()
+            + self.snapshot.layout.rows.capacity() * size_of::<Row>()
+            + self.snapshot.layout.store.weight_bytes()
     }
 
     pub(crate) fn covered(&self, at: Address) -> Option<Rect> {
-        self.layout.store.view(at).merge()
+        self.snapshot.layout.store.view(at).merge()
     }
 
     pub(crate) fn selected<'s>(
@@ -231,16 +262,17 @@ impl Projection {
         range: Rect,
         strings: &'s [Text],
     ) -> impl Iterator<Item = (Address, Cell)> + 's {
-        let mut cells = self.cells(strings);
+        let mut cells = self.snapshot.cells(strings);
         let next = self
+            .snapshot
             .data
             .records
             .partition_point(|(at, _)| *at < range.start());
-        if next < self.data.records.len() {
+        if next < self.snapshot.data.records.len() {
             let run = next / RECORDS_PER_RUN;
             cells.offsets = self.offsets[run];
-            for &(_, payload) in &self.data.records[run * RECORDS_PER_RUN..next] {
-                cells.offsets.advance(payload, &self.data);
+            for &(_, payload) in &self.snapshot.data.records[run * RECORDS_PER_RUN..next] {
+                cells.offsets.advance(payload, &self.snapshot.data);
             }
         }
         cells.next = next;
@@ -255,15 +287,11 @@ impl Projection {
                 if range.contains(at) {
                     return cells.next().map(|(at, cell, _)| (at, cell));
                 }
-                cells.offsets.advance(payload, &cells.data);
+                cells.offsets.advance(payload, cells.data);
                 cells.next += 1;
             }
             None
         })
-    }
-
-    pub(crate) fn store(&self, strings: &[Text]) -> Result<Store> {
-        self.layout.materialize(self.cells(strings))
     }
 }
 
@@ -386,41 +414,16 @@ impl<'a> Records<'a> {
         self.max_shared.is_none_or(|index| index < strings.len())
     }
 
-    pub(crate) fn into_cells(self, strings: &[Text]) -> Option<Cells<'_>> {
+    pub(crate) fn into_snapshot(self, strings: &[Text]) -> Option<Snapshot> {
         self.resolved(strings).then_some(())?;
-        Some(Cells::new(self.values.resolve()?, strings))
-    }
-
-    pub(crate) fn into_projection(self, strings: &[Text]) -> Option<Projection> {
-        self.resolved(strings).then_some(())?;
-        let data = self.values.resolve()?;
-        let mut offsets = Vec::new();
-        offsets
-            .try_reserve_exact(data.records.len().div_ceil(RECORDS_PER_RUN))
-            .ok()?;
-        let mut pos = Offsets::default();
-        let mut extent: Option<Rect> = None;
-        for chunk in data.records.chunks(RECORDS_PER_RUN) {
-            offsets.push(pos);
-            for &(at, payload) in chunk {
-                let rect = Rect::single(at);
-                extent = Some(extent.map_or(rect, |old| old.union(rect)));
-                pos.advance(payload, &data);
-            }
-        }
-        Some(Projection {
-            data,
+        Some(Snapshot {
+            data: self.values.resolve()?,
             layout: self.layout,
-            offsets,
-            extent,
         })
     }
 
     pub(crate) fn into_store(self, strings: &[Text]) -> Option<Store> {
-        self.resolved(strings).then_some(())?;
-        self.layout
-            .materialize(Cells::new(self.values.resolve()?, strings))
-            .ok()
+        self.into_snapshot(strings)?.store(strings).ok()
     }
 }
 
@@ -507,7 +510,11 @@ mod tests {
             let scan = Records::scan(xml.as_bytes(), None).unwrap();
             assert_eq!(scan.max_style, Some(2));
             assert!(!scan.resolved(&strings[..1]));
-            let cells: Vec<_> = scan.into_cells(&strings).unwrap().collect();
+            let cells: Vec<_> = scan
+                .into_snapshot(&strings)
+                .unwrap()
+                .cells(&strings)
+                .collect();
             assert!(
                 reference
                     .cells(Rect::ALL)
@@ -528,7 +535,9 @@ mod tests {
         let xml = mixed("", true);
         let snapshot = Records::scan(xml.as_bytes(), None)
             .unwrap()
-            .into_projection(&strings)
+            .into_snapshot(&strings)
+            .unwrap()
+            .indexed()
             .unwrap();
         let grid =
             parse_with_repairs(xml.as_bytes(), || Ok(Some(&strings)), Repairs::Apply).unwrap();
@@ -547,7 +556,7 @@ mod tests {
                     .eq(grid.cells(range).map(|(at, c)| (at, c.clone())))
             );
         }
-        let promoted = snapshot.store(&strings).unwrap();
+        let promoted = snapshot.snapshot.store(&strings).unwrap();
         assert_eq!(format!("{promoted:?}"), format!("{grid:?}"));
     }
 
@@ -556,18 +565,19 @@ mod tests {
         let xml = mixed("", false);
         let read = || Records::scan(xml.as_bytes(), None).unwrap();
         let strings = [Text::from("zero"), Text::from("one")];
-        assert!(read().into_cells(&strings[..1]).is_none());
+        assert!(read().into_snapshot(&strings[..1]).is_none());
         let mut invalid = xml.clone();
         let start = invalid.rfind("2024-02-29").unwrap();
         invalid.replace_range(start..start + 10, "2023-02-29");
         assert!(
             Records::scan(invalid.as_bytes(), None)
                 .unwrap()
-                .into_cells(&strings)
+                .into_snapshot(&strings)
                 .is_none()
         );
 
-        let mut cells = read().into_cells(&strings).unwrap();
+        let snapshot = read().into_snapshot(&strings).unwrap();
+        let mut cells = snapshot.cells(&strings);
         let first = cells.next().unwrap();
         assert_eq!(first.2, Some(1));
         assert_eq!(

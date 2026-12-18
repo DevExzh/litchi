@@ -44,7 +44,7 @@ use crate::error::{Error, Result, allocation, invalid};
 use crate::leniency::ToleranceReport;
 use crate::raw;
 use crate::raw::selected_worksheet::SelectedPayload;
-use crate::raw::worksheet::scalar::read::{Projection, Records};
+use crate::raw::worksheet::scalar::read::{Projection, Records, Snapshot};
 
 mod styles;
 mod tables;
@@ -476,7 +476,14 @@ pub struct SourceWorksheet {
 #[derive(Default)]
 struct Pins {
     grid: OnceLock<Grid>,
-    projection: OnceLock<Arc<Projection>>,
+    projection: OnceLock<ProjectionPin>,
+}
+
+enum ProjectionPin {
+    // Immutable byte input already used selected streaming for point reads.
+    // Reuse traversals on this handle without changing that limit policy.
+    Owned(Box<Snapshot>),
+    Positional(Arc<Projection>),
 }
 
 impl std::fmt::Debug for SourceBackedWorkbook {
@@ -1278,8 +1285,18 @@ impl SourceWorksheet {
         self.pins.get()?.grid.get()
     }
 
-    fn projection(&self) -> Option<&Arc<Projection>> {
-        self.pins.get()?.projection.get()
+    fn projection(&self) -> Option<&Projection> {
+        match self.pins.get()?.projection.get()? {
+            ProjectionPin::Positional(indexed) => Some(indexed),
+            ProjectionPin::Owned(_) => None,
+        }
+    }
+
+    fn snapshot(&self) -> Option<&Snapshot> {
+        match self.pins.get()?.projection.get()? {
+            ProjectionPin::Positional(indexed) => Some(&indexed.snapshot),
+            ProjectionPin::Owned(snapshot) => Some(snapshot),
+        }
     }
 
     /// Developer-facing sheet name.
@@ -1915,7 +1932,7 @@ impl SourceWorksheet {
     }
 
     fn resident_cells(&self, project: bool, record_miss: bool) -> Result<Option<CellRead<'_>>> {
-        if !project || self.projection().is_none() {
+        if !project || self.snapshot().is_none() {
             self.pin_cached_cells(record_miss);
         }
         if let Some(grid) = self.grid_ref() {
@@ -1923,7 +1940,7 @@ impl SourceWorksheet {
                 .resident_store(grid)
                 .map(|store| Some(CellRead::Grid(store)));
         }
-        if project && let Some(snapshot) = self.projection() {
+        if project && let Some(snapshot) = self.snapshot() {
             return Ok(Some(CellRead::Projected(Box::new(
                 snapshot.cells(self.projection_strings()),
             ))));
@@ -1950,7 +1967,7 @@ impl SourceWorksheet {
         if let Some(cells) = self.resident_cells(project, false)? {
             return Ok(cells);
         }
-        let mut parsed = if let Some(snapshot) = self.projection() {
+        let mut parsed = if let Some(snapshot) = self.snapshot() {
             snapshot.store(self.projection_strings())?
         } else {
             let owned = project && self.owner.package.is_unmanaged_owned_source();
@@ -2044,34 +2061,40 @@ impl SourceWorksheet {
 
     /// Positional reads historically pinned a full grid even for a partial
     /// traversal. Retain the checked records in its place, under the same
-    /// build lock and publication fences. An owned byte traversal was
-    /// already one-pass and must not populate the workbook's grid cache.
+    /// build lock and publication fences. For owned bytes, keep the
+    /// snapshot local to the handle for repeat traversals and grid builds.
     fn project_records<'a>(
         &'a self,
         records: Records<'_>,
         strings: &'a [Text],
         owned: bool,
     ) -> Result<Option<CellRead<'a>>> {
-        if owned {
-            return Ok(records
-                .into_cells(strings)
-                .map(|cells| CellRead::Projected(Box::new(cells))));
-        }
-        let Some(snapshot) = records.into_projection(strings) else {
+        let Some(snapshot) = records.into_snapshot(strings) else {
             return Ok(None);
         };
-        let weight = snapshot.weight_bytes();
-        self.owner.execution_check()?;
-        self.owner.package.source_version()?;
-        let snapshot = self.owner.values().publish(
-            self.data.position,
-            values::Cached::Projection(Arc::new(snapshot)),
-            weight,
-        );
-        let values::Cached::Projection(snapshot) = snapshot else {
-            return Err(invalid("worksheet cache did not publish the projection"));
+        let pin = if owned {
+            ProjectionPin::Owned(Box::new(snapshot))
+        } else {
+            let Some(indexed) = snapshot.indexed() else {
+                return Ok(None);
+            };
+            let weight = indexed.weight_bytes();
+            self.owner.execution_check()?;
+            self.owner.package.source_version()?;
+            let published = self.owner.values().publish(
+                self.data.position,
+                values::Cached::Projection(Arc::new(indexed)),
+                weight,
+            );
+            let values::Cached::Projection(indexed) = published else {
+                return Err(invalid("worksheet cache did not publish the projection"));
+            };
+            ProjectionPin::Positional(indexed)
         };
-        let snapshot = self.pins().projection.get_or_init(|| snapshot);
+        let _pinned = self.pins().projection.set(pin);
+        let snapshot = self
+            .snapshot()
+            .ok_or_else(|| invalid("worksheet snapshot was not pinned"))?;
         Ok(Some(CellRead::Projected(Box::new(snapshot.cells(strings)))))
     }
 
@@ -2105,7 +2128,10 @@ impl SourceWorksheet {
                 let _pinned = self.pins().grid.set(Grid::new(store));
             },
             Some(values::Cached::Projection(snapshot)) => {
-                let _pinned = self.pins().projection.set(snapshot);
+                let _pinned = self
+                    .pins()
+                    .projection
+                    .set(ProjectionPin::Positional(snapshot));
             },
             _ => (),
         }

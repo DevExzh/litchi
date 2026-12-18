@@ -1010,7 +1010,13 @@ fn large_owned_iteration_releases_xml_and_preserves_late_errors() {
         let mut cells = sheet.stored_cells().unwrap();
         assert_eq!(book.cache_diagnostics().retained_bytes, before);
         assert_eq!(sheet.store_resident(), grid);
-        let last = cells.nth(11999).unwrap();
+        assert_eq!(sheet.snapshot().is_some(), !grid);
+        let first = cells.next().unwrap();
+        let mut repeat = sheet.stored_cells().unwrap();
+        assert_eq!(repeat.next().unwrap(), first);
+        let last = cells.nth(11998).unwrap();
+        assert_eq!(repeat.last().unwrap(), last);
+        assert_eq!(book.cache_diagnostics().retained_bytes, before);
         assert_eq!(
             last.1.as_ref(),
             sheet
