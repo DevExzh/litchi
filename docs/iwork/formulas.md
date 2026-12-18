@@ -737,7 +737,7 @@ Keep ordinary links between cells separate from these triggers.
 | `TSCE.VolatileDependenciesExpandedArchive#2` | `volatile_random_cells` | Native | Random-value dependencies including `RAND` and `RANDBETWEEN`. |
 | `TSCE.VolatileDependenciesExpandedArchive#3` | `volatile_locale_cells` | Native | Locale dependencies. Examples include `DAYNAME`, `MONTHNAME` and `DOLLAR`. |
 | `TSCE.VolatileDependenciesExpandedArchive#4` | `volatile_sheet_table_name_cells` | Native | Name-sensitive cells. Even `INDIRECT("C2")` can appear here without an explicit table name. |
-| `TSCE.VolatileDependenciesExpandedArchive#5` | `volatile_remote_data_cells` | Layout | Cells depending on remote data. |
+| `TSCE.VolatileDependenciesExpandedArchive#5` | `volatile_remote_data_cells` | Native | Set of cells depending on remote data. A present zero-length submessage encodes an empty set. |
 | `TSCE.VolatileDependenciesExpandedArchive#7` | `volatile_geometry_cell_refs` | Native | Geometry dependencies grouped by internal owner ID. Examples include `ROWS`, `COLUMNS` and `OFFSET`. |
 
 Tags 1 through 5 each store a `TSCE.CellCoordSetArchive`. Its repeated
@@ -972,8 +972,8 @@ meaning from the same numbers on the column axis.
 
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
-| `TSCE.SpanningDependenciesArchive#4` | `total_range_for_deleted_table` | Layout | Saved outer bounds for a deleted table. |
-| `TSCE.SpanningDependenciesArchive#5` | `body_range_for_deleted_table` | Layout | Saved body bounds for a deleted table. |
+| `TSCE.SpanningDependenciesArchive#4` | `total_range_for_deleted_table` | Native | Outer range for a deleted table. Both corners can hold the extreme coordinate pair shown below. |
+| `TSCE.SpanningDependenciesArchive#5` | `body_range_for_deleted_table` | Native | Body range for a deleted table. The same extreme coordinate pair occurs here. |
 
 These two ranges can both contain the same four extreme coordinates.
 For example, the earlier spanning records in the calculation engine of

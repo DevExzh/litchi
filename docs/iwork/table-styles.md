@@ -83,7 +83,7 @@ a category, a footer or a pivot is present.
 
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
-| `TST.TableStylePresetArchive#1` | `index` | Native | Optional preset position. |
+| `TST.TableStylePresetArchive#1` | `index` | Layout | Optional preset position. |
 | `TST.TableStylePresetArchive#2` | `image` | Layout | Image reference for the preset preview. |
 | `TST.TableStylePresetArchive#3` | `style_network` | Native | Link to the preset's network of region styles (6247). |
 

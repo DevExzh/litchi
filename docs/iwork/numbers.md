@@ -139,13 +139,13 @@ blank and a sheet without a saved selection can contain data.
 | `TN.UIStateArchive#2` | `selected_info` | Layout | Direct selected drawable link. |
 | `TN.UIStateArchive#3` | `sheet_uistate_dictionary_entry` | Layout | Per-sheet view entries keyed by a sheet reference. |
 | `TN.UIStateArchive#4` | `table_selection` | Layout | Embedded table selection. Also inspect the selection path. |
-| `TN.UIStateArchive#5` | `editing_sheet_index` | Native | Sheet index used during editing. |
+| `TN.UIStateArchive#5` | `editing_sheet_index` | Layout | Index of the sheet used for editing. Preserve the difference between zero and an absent index. |
 | `TN.UIStateArchive#6` | `document_mode` | Native | Stored application mode. Preserve unfamiliar values. |
 | `TN.UIStateArchive#7` | `edit_mode_sheet_uistate_dictionary_entry` | Layout | Editor-specific per-sheet entries. |
 | `TN.UIStateArchive#8` | `table_editing_mode` | Layout | Table editor mode. |
 | `TN.UIStateArchive#9` | `form_focused_record_index` | Layout | Record with focus in a form. |
 | `TN.UIStateArchive#10` | `form_focused_field_index` | Layout | Field with focus in a form. |
-| `TN.UIStateArchive#11` | `in_chart_mode` | Native | Whether the editor is in chart mode. |
+| `TN.UIStateArchive#11` | `in_chart_mode` | Layout | Chart-editing mode flag. |
 | `TN.UIStateArchive#12` | `chart_selection` | Layout | Active chart selection. |
 | `TN.UIStateArchive#13` | `sheet_selection` | Layout | Direct sheet selection link. |
 | `TN.UIStateArchive#14` | `inspector_pane_visible` | Native | Visibility of the inspector pane. |

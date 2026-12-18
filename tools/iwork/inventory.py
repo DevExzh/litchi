@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .observations import Observations, describe_observations
 from .registry import lookup
 from .wire import MAX_FIELDS, element, scalar, signed, tokens
 
@@ -17,7 +18,7 @@ MALFORMED = frozenset({"wrong_wire", "invalid_utf8", "missing_required"})
 class Inventory:
     """A corpus summary without retaining any payloads or extracted strings."""
 
-    def __init__(self, schema, *, collect_examples=False):
+    def __init__(self, schema, *, collect_examples=False, observations=False):
         self.schema = schema
         self.required = {
             name: {
@@ -40,6 +41,7 @@ class Inventory:
         self.examples = {}
         self.collect_examples = collect_examples
         self.field_examples = {}
+        self.observations = Observations() if observations else None
 
     def add(self, records, app):
         self.packages[app or "detached"] += 1
@@ -55,7 +57,11 @@ class Inventory:
             if not record.index:
                 self.headers += 1
                 self._walk(
-                    "TSP.ArchiveInfo", record.header, record.header_offset, location
+                    "TSP.ArchiveInfo",
+                    record.header,
+                    record.header_offset,
+                    location,
+                    app=app,
                 )
             name = lookup(record.schema_type, app)
             if name is None:
@@ -74,6 +80,7 @@ class Inventory:
                 record.offset,
                 location,
                 partial=record.base_type is not None,
+                app=app,
             )
             self.decoded += 1
 
@@ -85,9 +92,14 @@ class Inventory:
             self.examples[key] = dict(location, offset=offset)
         self.issues[key] += 1
 
-    def _walk(self, root, data, offset, location, partial=False):
+    def _walk(self, root, data, offset, location, partial=False, app=None):
         remaining = MAX_FIELDS
         budget = 256 << 20
+        # Deltas only describe selected changes. Their other fields cannot
+        # contribute evidence of omission, even on embedded messages.
+        stats = self.observations if not partial else None
+        app = app or "detached"
+        counts = stats.by_app[app] if stats else None
 
         def check_enum(field, scalar, name, start):
             number = signed(scalar, 32)
@@ -101,6 +113,9 @@ class Inventory:
                 raise ValueError("inventory traversal limit exceeded")
             message = self.schema.messages[name]
             missing = self.required[name].copy()
+            if stats:
+                stats.messages[app][name] += 1
+                present = set()
             for token in tokens(body):
                 remaining -= 1
                 if remaining < 0:
@@ -112,9 +127,22 @@ class Inventory:
                     self._issue(location, start, "unknown_tag", name, tag, wire)
                     continue
                 missing.discard(tag)
+                if counts is not None:
+                    observed = counts[name, tag]
+                    if tag not in present:
+                        observed.present += 1
+                        present.add(tag)
                 if wire != field.wire and not (wire == 2 and field.packable):
+                    if counts is not None:
+                        observed.wrong_wire += 1
                     self._issue(location, start, "wrong_wire", name, tag, wire)
                     continue
+                if counts is not None:
+                    observed.occurrences += 1
+                    if wire == 2 and field.packable:
+                        observed.packed += 1
+                    else:
+                        observed.observe(field, value, self.enums)
                 if (
                     self.collect_examples
                     and field.basis == "Native"
@@ -141,6 +169,8 @@ class Inventory:
                         if remaining < 0:
                             raise ValueError("too many packed elements")
                         number, end = element(value, cursor, field.wire)
+                        if counts is not None:
+                            observed.observe(field, number, self.enums)
                         if field.kind == "enum":
                             check_enum(
                                 field,
@@ -195,7 +225,7 @@ class Inventory:
         if include_fields:
             for (name, tag), count in sorted(self.fields.items()):
                 field = self.schema.messages[name].fields[tag]
-                yield {
+                row = {
                     "kind": "field",
                     "owner": name,
                     "tag": tag,
@@ -204,6 +234,11 @@ class Inventory:
                     "basis": field.basis,
                     "count": count,
                 }
+                if self.observations:
+                    row["observations"] = self.observations.describe(
+                        self.schema, name, tag
+                    )
+                yield row
 
 
 def describe_row(row):
@@ -221,7 +256,11 @@ def describe_row(row):
     if row["tag"] is not None:
         path += f"#{row['tag']}"
     if row["kind"] == "field":
-        return f"{row['count']:>8}  {row['basis']}  {path}  {row['type']} {row['name']}"
+        label = (
+            f"{row['count']:>8}  {row['basis']}  {path}  {row['type']} {row['name']}"
+        )
+        samples = describe_observations(row.get("observations", {}))
+        return "\n          ".join([label, *samples])
     where = row["first"]
     value = row["observed"]
     detail = f" ({value})" if value is not None else ""

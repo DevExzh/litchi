@@ -115,7 +115,8 @@ Choose a result or press Enter to open the first match. The export
 refuses to overwrite an existing file.
 
 With `--examples`, the export reads the fixture packages and detached
-objects under `test-data/iwork`. Open **Saved example** on a Native field
+objects under `test-data/iwork` that come from application saves. Open
+**Saved example** on a Native field
 to see its original key bytes, the source member, the object identifier
 and the byte span in the decompressed stream. Scalar fields show the
 encoded value and its interpretation. Length-delimited fields show the
@@ -123,6 +124,14 @@ key and length only. Run the displayed command in the checkout to inspect
 the contents. For example, `KN.TransitionAttributesArchive#9` shows
 `4d 33 33 53 40` for the twist amount. Omit `--examples` to build the
 reference without reading any fixture.
+
+The bars show how often the field appears in messages of its containing
+type in each app's examples. For example, `TST.TileRowInfo#8` can be
+absent or explicitly false. Both forms use byte offsets. A true value
+selects units of four bytes. Open **Observed enum values** on an enum
+field to see the numbers, labels and counts. These are examples of
+stored values. A field's absence from an app's examples says nothing
+about that app's ability to read it.
 
 The type ID index groups the supported registry entries by number.
 An app name on this page indicates which registry resolves the type.
@@ -170,6 +179,7 @@ python3 -m tools.iwork dependencies test-data/iwork/numbers/chart-data-native.nu
 python3 -m tools.iwork merges test-data/iwork/keynote/slide-table-merges-native.key --check
 python3 -m tools.iwork headers test-data/iwork/numbers/chart-arrangement-native.numbers --find april --json
 python3 -m tools.iwork inventory test-data/iwork/numbers/basic.numbers test-data/iwork/pages/basic.pages --check
+python3 -m tools.iwork inventory test-data/iwork/numbers/wide-text.numbers test-data/iwork/pages/basic.pages --observations --json
 python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/directory/pages/basic.pages --type 11006
 ```
 
@@ -213,7 +223,24 @@ it holds many elements. The basis counts refer to distinct declared
 fields. They describe the reference, independent of which app created
 the input. `--fields` lists these fields with their occurrence counts.
 
-An observation gives the first one-based input number, member, object,
+`--observations` includes those rows and breaks them down by app.
+Each row's `observations` object describes the messages containing that
+field in the schema. Incremental payloads contribute to the ordinary
+wire counts. They are excluded from these per-app summaries because
+unchanged fields may be omitted. For detached input without an app
+registry, the group is `detached`.
+
+| Counter | Unit |
+| --- | --- |
+| `messages`, `present`, `omitted` | Complete containing messages. A repeated tag makes the field present once per message. |
+| `occurrences`, `packed` | Tags with a compatible wire type and the subset encoded as packed sequences. |
+| `items` | Individual values, including each element of a packed sequence. A zero-length packed sequence has no items. |
+| `empty` | Strings, bytes or submessages of length zero. |
+| `false`, `true`, `zero` | Stored Boolean values or the number of numeric zeros. Implicit defaults are excluded. |
+| `codes`, `unknown_codes` | Counts by declared enum number and a separate total for unknown numbers. |
+| `wrong_wire` | Tags seen with an incompatible wire type. They count as present but supply no items. |
+
+A diagnostic gives the first one-based input number, member, object,
 zero-based message index and byte offset in the decompressed member.
 Unknown types, tags and enum values remain visible. The observed number
 is the type ID for an unknown payload, the wire code for an unknown or

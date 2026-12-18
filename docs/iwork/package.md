@@ -289,7 +289,7 @@ adding wide rows must also consider version metadata.
 | `TSP.ComponentInfo#5` | `document_write_version` | Native | Document write-version vector associated with this component. |
 | `TSP.ComponentInfo#6` | `external_references` | Native | Cross-component edges, including weak links. |
 | `TSP.ComponentInfo#7` | `data_references` | Native | Resource consumption grouped by data ID and referring object. |
-| `TSP.ComponentInfo#10` | `is_stored_outside_object_archive` | Layout | Marks storage outside the ordinary object archive. Avoid assuming the usual IWA locator rule for this case. |
+| `TSP.ComponentInfo#10` | `is_stored_outside_object_archive` | Native | Marks storage outside the ordinary object archive. Component records can encode the default false explicitly. |
 | `TSP.ComponentInfo#11` | `object_uuid_map_entries` | Native | Mapping from local object IDs to UUIDs, including stylesheet entries. |
 | `TSP.ComponentInfo#12` | `save_token` | Native | Component save token. Unchanged components can retain an older token than their package. |
 | `TSP.ComponentInfo#13` | `feature_infos` | Native | Named feature constraints with individual read and write versions. |

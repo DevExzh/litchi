@@ -12,6 +12,7 @@ from .schema import ROOT
 SOURCE_BUILT = frozenset(
     {
         "keynote/multi-slide.key",
+        "numbers/chart-font-size-two-sheet.numbers",
         "pages/source-built-hidden-axes-before.pages",
         "pages/source-built-hidden-axes-legacy.pages",
         "pages/source-built-table-stylesheet-before.pages",
@@ -44,7 +45,7 @@ def native_files(root):
 def native_examples(schema):
     """Index the first occurrence of each native field in the included examples."""
     sources = []
-    catalog = Inventory(schema, collect_examples=True)
+    catalog = Inventory(schema, collect_examples=True, observations=True)
     for path, app in native_files(ROOT / "test-data/iwork"):
         records = list(read(path))
         app = app or application(records)
@@ -71,6 +72,7 @@ def native_examples(schema):
         command.extend(["--depth", "32", "--find", f".{field.name}#{tag}["])
         examples[f"{owner}#{tag}"] = {
             **first,
+            "observations": catalog.observations.describe(schema, owner, tag),
             "source": source,
             "command": shlex.join(command),
         }

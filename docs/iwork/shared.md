@@ -33,15 +33,15 @@ actual document root to identify the file family.
 | `TSA.DocumentArchive#5` | `view_state` | Native | Bridge to the application's editor state via type 210. Can be absent. |
 | `TSA.DocumentArchive#6` | `function_browser_state` | Native | Formula browser state reference (601). |
 | `TSA.DocumentArchive#7` | `tables_custom_format_list` | Layout | Earlier table-specific custom format directory. |
-| `TSA.DocumentArchive#8` | `needs_media_compatibility_upgrade` | Layout | Flag requesting an upgrade for media compatibility. |
+| `TSA.DocumentArchive#8` | `needs_media_compatibility_upgrade` | Native | Media compatibility upgrade request. A regular save can record false explicitly. |
 | `TSA.DocumentArchive#9` | `template_identifier` | Native | Template identifier. It may describe the starting template even after content has changed. |
 | `TSA.DocumentArchive#10` | `shortcut_controller` | Layout | Reference to the shortcut controller. |
 | `TSA.DocumentArchive#11` | `annotation_cache_deprecated` | Layout | Earlier annotation cache reference. |
 | `TSA.DocumentArchive#12` | `custom_format_list` | Native | Custom format directory (222), including the identities used by table format lists. |
 | `TSA.DocumentArchive#13` | `annotation_cache_deprecated_2` | Layout | Additional deprecated annotation cache. |
-| `TSA.DocumentArchive#14` | `collaborative_media_compatibility_upgrade_did_fail` | Layout | Flag recording a failed collaborative media compatibility upgrade. |
-| `TSA.DocumentArchive#15` | `can_use_hevc` | Layout | Permission to use HEVC in the document. It cannot establish the codec of a particular resource. |
-| `TSA.DocumentArchive#16` | `is_content_source` | Layout | Content-source flag. The activation rules are unresolved. |
+| `TSA.DocumentArchive#14` | `collaborative_media_compatibility_upgrade_did_fail` | Native | Failure flag for collaborative media upgrades. The saved examples explicitly store false. |
+| `TSA.DocumentArchive#15` | `can_use_hevc` | Native | Document HEVC capability flag. An explicit false value does not establish the codec of a particular resource. |
+| `TSA.DocumentArchive#16` | `is_content_source` | Native | Content source flag. The saved examples contain explicit false values. The activation rules remain unresolved. |
 
 The locale determines presentation conventions, while individual
 formats can contain their own locale or formatting symbols. Keep the
@@ -53,18 +53,24 @@ the characters used to display decimal and grouping separators.
 | `TSK.DocumentArchive#4` | `locale_identifier` | Native | Locale identifier used by the document, for example en_US. |
 | `TSK.DocumentArchive#8` | `activity_log_entries` | Layout | Activity log references. |
 | `TSK.DocumentArchive#9` | `creation_locale_identifier` | Native | Locale saved at creation. |
-| `TSK.DocumentArchive#10` | `prevent_image_conversion_on_open` | Layout | Prevent conversion of images when opening the document. |
+| `TSK.DocumentArchive#10` | `prevent_image_conversion_on_open` | Native | The saved documents explicitly set this flag to prevent conversion of images on open. |
 | `TSK.DocumentArchive#11` | `has_floating_locale` | Layout | Floating locale flag. |
 | `TSK.DocumentArchive#12` | `has_user_defined_locale` | Native | Whether the locale was explicitly chosen for the document. |
 | `TSK.DocumentArchive#14` | `collaboration_operation_history` | Layout | Collaboration history reference. |
-| `TSK.DocumentArchive#15` | `should_measure_negatively_tracked_text_correctly` | Layout | Measurement behavior for negatively tracked text. |
-| `TSK.DocumentArchive#16` | `use_optimized_text_vertical_alignment` | Layout | Selects the optimized vertical alignment calculation for text. |
+| `TSK.DocumentArchive#15` | `should_measure_negatively_tracked_text_correctly` | Native | Text measurement compatibility flag for negative tracking. Both Boolean values occur in Pages. |
+| `TSK.DocumentArchive#16` | `use_optimized_text_vertical_alignment` | Native | Optimized vertical alignment flag for text. Both Boolean values occur in Pages. |
 | `TSK.DocumentArchive#17` | `formatting_symbols` | Native | Embedded snapshot of formatting symbols. |
-| `TSK.DocumentArchive#18` | `should_allow_ligatures_in_minimally_tracked_text` | Layout | Whether minimal tracking permits ligatures. |
+| `TSK.DocumentArchive#18` | `should_allow_ligatures_in_minimally_tracked_text` | Native | Ligature compatibility flag for small tracking adjustments. Both Boolean values occur in Pages. |
 | `TSK.DocumentArchive#199` | `activity_stream` | Layout | Activity stream reference. |
 
 The [author registry](comments.md) is at field 7 of this same
 `TSK.DocumentArchive`.
+
+In the Pages examples, `basic.pages` has all three text compatibility
+flags (15, 16 and 18) set to true. `chart-grid-authored-native.pages`,
+saved in Pages after creation by Litchi, stores explicit false values
+for all three. Preserve the individual settings. Their values alone
+do not determine how far a line of text will extend.
 
 ### Function browser
 

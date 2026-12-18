@@ -64,6 +64,11 @@ def arguments(argv):
         "--fields", action="store_true", help="include each recognized field"
     )
     inventory.add_argument(
+        "--observations",
+        action="store_true",
+        help="show per-app presence, empty values and enum counts for each field",
+    )
+    inventory.add_argument(
         "--json", action="store_true", help="one JSON object per line"
     )
     inventory.add_argument(
@@ -615,12 +620,12 @@ def run(args):
         with args.output.open("x", encoding="utf-8") as output:
             output.write(page)
     elif args.command == "inventory":
-        catalog = Inventory(schema)
+        catalog = Inventory(schema, observations=args.observations)
         for path in args.sources:
             app, records = load_records(path, args)
             catalog.add(records, app)
             del records
-        for row in catalog.rows(args.fields):
+        for row in catalog.rows(args.fields or args.observations):
             emit(args, row, describe_row(row))
         if args.check and any(key[0] in MALFORMED for key in catalog.issues):
             raise ValueError("inventory found incompatible fields")

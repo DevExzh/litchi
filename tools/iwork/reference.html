@@ -81,6 +81,14 @@ td .badge {margin:0 5px 4px 0}
   gap:9px 20px; border-radius:8px; background:var(--side); font-size:13px}
 .sample .note {margin:0 0 2px}
 .sample .inspect {grid-column:1/-1}
+.sample .observations {grid-column:1/-1; border-top:1px solid var(--line); padding-top:9px}
+.observation {display:grid; grid-template-columns:75px 72px minmax(0,1fr);
+  gap:6px 10px; align-items:start; margin-top:6px; font-variant-numeric:tabular-nums}
+.coverage {margin-top:7px; height:6px; overflow:hidden; background:#d9e2e0; border-radius:3px}
+.coverage span {display:block; height:100%; background:var(--teal)}
+.observation details {margin:2px 0}
+.observation li {font:12px/1.65 var(--mono)}
+.observation ul {list-style:none; padding:0; margin:4px 0}
 .sample code {display:block; white-space:pre-wrap; word-break:break-word; padding:6px 8px}
 .sample .command {-webkit-user-select:all; user-select:all; background:#203739; color:#e5f5eb; font-size:12px}
 .field-list {table-layout:fixed}
@@ -113,6 +121,8 @@ hr {border:0; border-top:1px solid var(--line); margin:32px 0}
 }
 @media(max-width:680px) {
  .sample {grid-template-columns:minmax(0,1fr)}
+ .observation {grid-template-columns:75px minmax(0,1fr); gap:2px 8px}
+ .observation .values {grid-column:1/-1}
  aside {position:relative; width:100%; height:333px; border-bottom:1px solid var(--line)}
  main {margin-left:0; padding:23px 18px 70px}
  #stats {margin:5px 0 10px}
@@ -317,6 +327,46 @@ function search() {
   nav.scrollTop = 0;
   selectCurrent();
 }
+function observedValues(parent, observations) {
+  const format = value => value.toLocaleString("en");
+  const overview = el("div",undefined,"observations");
+  overview.append(el("div","Field presence in complete messages from saved examples","note"));
+  for (const [app, counts] of Object.entries(observations)) {
+    const line = el("div",undefined,"observation");
+    const bar = el("div",undefined,"coverage");
+    bar.setAttribute("aria-hidden","true");
+    const fill = el("span");
+    fill.style.width = 100*counts.present/counts.messages+"%";
+    bar.append(fill);
+    const values = el("div",undefined,"values");
+    const text = [format(counts.present)+" of "+format(counts.messages)+" present",
+      format(counts.omitted)+" omitted"];
+    if (counts.present) {
+      if (counts.occurrences !== counts.present || "packed" in counts) {
+        text.push(format(counts.occurrences)+" tags");
+      }
+      if ("packed" in counts) text.push(format(counts.packed)+" packed");
+      if (counts.items !== counts.occurrences) text.push(format(counts.items)+" values");
+      for (const key of ["empty","false","true","zero","unknown_codes","wrong_wire"]) {
+        if (key in counts) text.push(format(counts[key])+" "+key.replace("_"," "));
+      }
+    }
+    values.append(el("div",text.join(" · ")));
+    if (counts.codes?.length) {
+      const list = el("ul");
+      for (const code of counts.codes) {
+        list.append(el("li",code.number+" "+code.name+" × "+format(code.count)));
+      }
+      const details = el("details");
+      details.append(el("summary","Observed enum values ("+counts.codes.length+")"),list);
+      values.append(details);
+    }
+    line.append(el("b",app[0].toUpperCase()+app.slice(1)),bar,values);
+    overview.append(line);
+  }
+  parent.append(overview);
+}
+
 function addExample(body, cell, sample, number, selected) {
   const button = el("button","Saved example","sample-toggle");
   const row = body.insertRow();
@@ -344,7 +394,11 @@ function addExample(body, cell, sample, number, selected) {
   source.append(el("div",kind+object+" · "+span,"note"),el("div",sample.source,"mono"));
   if (!sample.source.endsWith("/"+sample.member)) source.append(el("div",sample.member,"mono"));
   inspect.append(el("div","Inspect in the checkout","note"),el("code",sample.command,"command"));
-  content.append(bytes, source, inspect);
+  content.append(bytes, source);
+  if (sample.observations && Object.keys(sample.observations).length) {
+    observedValues(content, sample.observations);
+  }
+  content.append(inspect);
   slot.append(content);
 }
 function message(t, mark) {

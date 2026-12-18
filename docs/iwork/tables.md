@@ -57,7 +57,7 @@ More than one table can start at A1 and use string key 1.
 | `TST.TableModelArchive#28` | `preset_index` | Layout | Style preset selection index, distinct from the preset object reference at tag 48. |
 | `TST.TableModelArchive#29` | `repeating_header_rows_enabled` | Native | Repeat row headers when the table spans layout regions. |
 | `TST.TableModelArchive#30` | `table_name_style` | Native | Text style used for the displayed table name. |
-| `TST.TableModelArchive#31` | `style_apply_clears_all` | Layout | Whether applying a style clears existing overrides. |
+| `TST.TableModelArchive#31` | `style_apply_clears_all` | Native | Flag for clearing overrides when applying a style. The saved tables explicitly store false. |
 | `TST.TableModelArchive#32` | `repeating_header_columns_enabled` | Native | Repeat column headers. Independent of the column freeze flag. |
 | `TST.TableModelArchive#33` | `table_name_height` | Native | Table-name area height in layout units. This can be zero while the name is enabled. |
 | `TST.TableModelArchive#34` | `hidden_state_formula_owner_for_columns` | Native | Reference to a hidden-state formula owner for columns. |
@@ -517,7 +517,7 @@ reasons intact.
 | `TST.FilterSetArchive#2` | `is_enabled` | Native | Filter-set enable flag. Retaining rules does not imply an active filter. |
 | `TST.FilterSetArchive#3` | `filter_rules_prepivot` | Layout | Older rules from before the pivot representation. |
 | `TST.FilterSetArchive#4` | `needs_formula_rewrite_for_import` | Native | Indicates that formulas require rewriting on import. |
-| `TST.FilterSetArchive#5` | `filter_offsets` | Layout | Offsets associated with filter rules. |
+| `TST.FilterSetArchive#5` | `filter_offsets` | Native | Repeated filter offsets. A single unpacked zero occurs even in tables without active filters. |
 | `TST.FilterSetArchive#6` | `filter_enabled` | Layout | Filter enablement information separate from the set flag. |
 | `TST.FilterSetArchive#7` | `filter_rules` | Layout | Individual filter rules in the current representation. |
 

@@ -1003,6 +1003,19 @@ class Reference(unittest.TestCase):
             if field.basis == "Native"
         }
         self.assertEqual(set(actual), wanted)
+        self.assertIn(
+            "numbers/chart-font-size-two-sheet.numbers", examples.SOURCE_BUILT
+        )
+        self.assertFalse(
+            any(
+                sample["source"].removeprefix("test-data/iwork/")
+                in examples.SOURCE_BUILT
+                for sample in actual.values()
+            )
+        )
+        offsets = actual["TST.TileRowInfo#8"]["observations"]
+        self.assertGreater(offsets["numbers"]["true"], 0)
+        self.assertGreater(offsets["pages"]["false"], 0)
         for address in (
             "KN.TransitionAttributesArchive#9",
             "TST.TileRowInfo#8",
@@ -1296,6 +1309,89 @@ class Reference(unittest.TestCase):
         self.assertEqual(counts["TST.TableDataList", 2], 2)
         self.assertEqual(counts["TST.TableDataList.ListEntry", 1], 1)
         self.assertEqual(counts["TSP.MessageInfo", 5], 1)
+
+    def test_observations_separate_omission_empty_values_and_partial_updates(self):
+        stats = inventory.Inventory(self.catalog, observations=True)
+        stats.add(
+            [
+                record(2, 2001, field(3, b"") + field(3, b"hidden text")),
+                record(3, 2001, b""),
+            ],
+            "pages",
+        )
+        stats.add([record(4, 2001, b"")], "numbers")
+        delta = record(5, 0, field(3, b"ignored partial update"))
+        delta.base_type = 2001
+        stats.add([delta], "pages")
+        item = next(
+            row
+            for row in stats.rows(True)
+            if row.get("owner") == "TSWP.StorageArchive"
+            and row.get("tag") == 3
+            and row["kind"] == "field"
+        )
+        self.assertEqual(item["count"], 3)
+        self.assertEqual(
+            item["observations"]["pages"],
+            {
+                "messages": 2,
+                "present": 1,
+                "omitted": 1,
+                "occurrences": 2,
+                "items": 2,
+                "empty": 1,
+            },
+        )
+        self.assertEqual(item["observations"]["numbers"]["omitted"], 1)
+        self.assertNotIn("hidden text", str(item))
+
+    def test_observations_keep_zero_values_and_count_packed_items(self):
+        stats = inventory.Inventory(self.catalog, observations=True)
+        # Use both encodings, an empty packed field, and an unknown enum number.
+        name = "TSCE.SpanningDependenciesArchive"
+        data = field(2, 1) + field(2, bytes([0, 1, 98])) + field(2, b"")
+        data += field(1, 0) + field(1, bytes([2, 3]))
+        stats._walk(name, data, 0, {}, app="keynote")
+        samples = stats.observations.describe(self.catalog, name, 2)["keynote"]
+        self.assertEqual(
+            (samples["present"], samples["occurrences"], samples["packed"]), (1, 3, 2)
+        )
+        self.assertEqual(samples["items"], 4)
+        self.assertEqual(samples["unknown_codes"], 1)
+        self.assertEqual(
+            [(r["name"], r["count"]) for r in samples["codes"]],
+            [("DEFAULT", 1), ("INCLUDE_HEADERS", 2)],
+        )
+        columns = stats.observations.describe(self.catalog, name, 1)["keynote"]
+        self.assertEqual((columns["zero"], columns["items"]), (1, 3))
+
+    def test_observations_report_false_values_by_application(self):
+        records = [
+            record(
+                77, 6002, field(5, field(8, 0)) + field(5, b"") + field(5, field(8, 1))
+            )
+        ]
+        with patch.object(cli, "read", return_value=records):
+            args = ["inventory", "input.iwa", "--app", "numbers", "--observations"]
+            rows = self.rows(*args)
+            text = self.invoke(*args)
+        row = next(row for row in rows if row.get("name") == "has_wide_offsets")
+        sample = row["observations"]["numbers"]
+        self.assertEqual(
+            (sample["false"], sample["true"], sample["omitted"]), (1, 1, 1)
+        )
+        self.assertIn("numbers 2/3 present", text)
+        self.assertIn("1 false", text)
+
+    def test_observations_count_signed_zero_and_preserve_wrong_wire_presence(self):
+        name = "KN.TransitionAttributesArchive"
+        data = b"\x4d" + struct.pack("<f", -0.0)
+        stats = inventory.Inventory(self.catalog, observations=True)
+        for body in (data, b"", field(9, 1)):
+            stats._walk(name, body, 0, {}, app="keynote")
+        sample = stats.observations.describe(self.catalog, name, 9)["keynote"]
+        self.assertEqual((sample["zero"], sample["wrong_wire"]), (1, 1))
+        self.assertEqual((sample["present"], sample["omitted"]), (2, 1))
 
     def test_inventory_preserves_unknowns_and_reports_incompatible_data(self):
         records = [
