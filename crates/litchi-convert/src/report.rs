@@ -375,7 +375,8 @@ pub enum Location {
         /// The slide index.
         slide: usize,
     },
-    /// A shape, by index in its container's shape tree.
+    /// A shape, by index in its container's shape tree. Binary PowerPoint
+    /// drawings count groups and their children in preorder.
     Shape {
         /// The container.
         container: ShapeContainer,

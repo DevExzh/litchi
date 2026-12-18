@@ -1216,8 +1216,11 @@ impl Reader<'_, '_, '_> {
         };
         self.compact_paths = super::geometry::dense(&parsed);
         let mut shapes = Vec::with_capacity(parsed.len());
-        for (index, shape) in parsed.iter().enumerate() {
-            if let Some(converted) = self.shape(shape, host, index, outline, 0, context)? {
+        // Number the source drawing in preorder. Group and table children
+        // share the containing slide or master's index space.
+        let mut next = 0;
+        for shape in &parsed {
+            if let Some(converted) = self.shape(shape, host, &mut next, outline, 0, context)? {
                 shapes.push(converted);
             }
         }
@@ -1258,7 +1261,7 @@ impl Reader<'_, '_, '_> {
                 };
                 for shape in &shapes {
                     if shape.flags().contains(odraw::Flags::BACKGROUND) {
-                        let fill = self.fill(shape, host)?;
+                        let fill = self.fill(shape, host.location())?;
                         if !matches!(fill, Fill::Inherit) {
                             self.recorder.converted(Category::Backgrounds, 1);
                             return Ok(Some(fill));
@@ -1278,15 +1281,16 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         host: Host,
-        index: usize,
+        next: &mut usize,
         outline: &[litchi_ppt::OutlineTextBody],
         depth: usize,
         context: super::headers::Context<'_>,
     ) -> Result<Option<Shape>> {
         let location = Location::Shape {
             container: host.container(),
-            index,
+            index: *next,
         };
+        *next += 1;
         if depth > 32 {
             self.recorder
                 .dropped(Category::Shapes, location, Reason::UnreadableSource)?;
@@ -1354,7 +1358,8 @@ impl Reader<'_, '_, '_> {
             Kind::Group | Kind::Table => {
                 let bounds = shape.group_bounds().copied();
                 if kind == Kind::Table {
-                    if let Some(table) = self.table(shape, host, outline, context)? {
+                    if let Some(table) = self.table(shape, host, *next, outline, context)? {
+                        *next += shape.children().len();
                         let mut table_shape = Shape::new(shape.id(), ShapeKind::Table(table));
                         table_shape.xfrm = xfrm;
                         table_shape.name = name;
@@ -1363,9 +1368,9 @@ impl Reader<'_, '_, '_> {
                     }
                 }
                 let mut children = Vec::new();
-                for (child_index, child) in shape.children().iter().enumerate() {
+                for child in shape.children() {
                     if let Some(converted) =
-                        self.shape(child, host, child_index, outline, depth + 1, context)?
+                        self.shape(child, host, next, outline, depth + 1, context)?
                     {
                         children.push(converted);
                     }
@@ -1451,7 +1456,7 @@ impl Reader<'_, '_, '_> {
             converted.fill = if matches!(converted.kind, ShapeKind::Picture { .. }) {
                 Fill::None
             } else {
-                self.fill(shape, host)?
+                self.fill(shape, location)?
             };
             converted.line = self.line(shape, spt);
             converted.text = self.text(shape, outline, location, context)?;
@@ -1784,7 +1789,7 @@ impl Reader<'_, '_, '_> {
         Ok(Some(Geometry::Preset { preset, adjust }))
     }
 
-    fn fill(&mut self, shape: &odraw::Shape<'_>, _host: Host) -> Result<Fill> {
+    fn fill(&mut self, shape: &odraw::Shape<'_>, location: Location) -> Result<Fill> {
         let props = shape.props();
         let spt = shape.native_kind().raw();
         // Placeholders take the master's unfilled, unlined default.
@@ -1816,13 +1821,7 @@ impl Reader<'_, '_, '_> {
                     .get_int(Id::FillBlip)
                     .and_then(|value| u32::try_from(value).ok());
                 match blip {
-                    Some(blip) => match self.image(
-                        blip,
-                        Location::Shape {
-                            container: _host.container(),
-                            index: 0,
-                        },
-                    )? {
+                    Some(blip) => match self.image(blip, location)? {
                         Some(image) => Fill::Picture(image),
                         None => Fill::Solid { color, alpha },
                     },
@@ -2258,6 +2257,7 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         host: Host,
+        first_child: usize,
         outline: &[litchi_ppt::OutlineTextBody],
         context: super::headers::Context<'_>,
     ) -> Result<Option<Table>> {
@@ -2266,8 +2266,7 @@ impl Reader<'_, '_, '_> {
             top: i64,
             right: i64,
             bottom: i64,
-            text: TextBody,
-            fill: Fill,
+            index: usize,
         }
         let mut cells = Vec::new();
         let mut lines = Vec::new();
@@ -2281,28 +2280,15 @@ impl Reader<'_, '_, '_> {
                 i64::from(anchor.right()),
                 i64::from(anchor.bottom()),
             );
-            let location = Location::Shape {
-                container: host.container(),
-                index,
-            };
             if child.kind() == Kind::Line {
                 lines.push((bounds, self.line(child, 20)));
             } else {
-                let text = self
-                    .text(child, outline, location, context)?
-                    .map(|mut text| {
-                        text.props = body_props(child.props());
-                        text
-                    })
-                    .unwrap_or_default();
-                let fill = self.fill(child, host)?;
                 cells.push(CellShape {
                     left: bounds.0,
                     top: bounds.1,
                     right: bounds.2,
                     bottom: bounds.3,
-                    text,
-                    fill,
+                    index,
                 });
             }
         }
@@ -2327,7 +2313,22 @@ impl Reader<'_, '_, '_> {
         let columns = xs.len() - 1;
         let rows = ys.len() - 1;
         let mut grid: Vec<Vec<Option<Cell>>> = vec![vec![None; columns]; rows];
+        // Wait until the grid has been accepted. Otherwise the fallback
+        // group traversal would report the same child properties twice.
         for cell in cells {
+            let child = &shape.children()[cell.index];
+            let location = Location::Shape {
+                container: host.container(),
+                index: first_child + cell.index,
+            };
+            let text = self
+                .text(child, outline, location, context)?
+                .map(|mut text| {
+                    text.props = body_props(child.props());
+                    text
+                })
+                .unwrap_or_default();
+            let fill = self.fill(child, location)?;
             let (Some(column), Some(row)) = (
                 xs.iter().position(|x| *x == cell.left),
                 ys.iter().position(|y| *y == cell.top),
@@ -2368,8 +2369,8 @@ impl Reader<'_, '_, '_> {
                 }
             }
             grid[row][column] = Some(Cell {
-                text: cell.text,
-                fill: Some(cell.fill),
+                text,
+                fill: Some(fill),
                 grid_span: u32::try_from(span_columns).unwrap_or(1),
                 row_span: u32::try_from(span_rows).unwrap_or(1),
                 borders: [None, None, None, None],

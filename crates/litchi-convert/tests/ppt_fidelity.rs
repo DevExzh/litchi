@@ -1247,3 +1247,33 @@ fn slide_absolute_bullet_size_survives_both_formats() {
         assert!(slide.contains(r#"<a:buSzPts val="1500"/>"#), "{slide}");
     }
 }
+
+#[test]
+fn sibling_groups_do_not_restart_the_slide_shape_indices() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
+    let source = include_bytes!("../../../test-data/poi/test-data/slideshow/42485.ppt");
+    let result = convert(source, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    assert_eq!(
+        xml(output.opc().unwrap(), "/ppt/slides/slide1.xml")
+            .matches("<p:grpSp>")
+            .count(),
+        2
+    );
+    let indices: Vec<_> = result
+        .report
+        .findings_in(Category::ParagraphFormatting)
+        .filter_map(|finding| match (&finding.location, &finding.reason) {
+            (
+                Location::Shape {
+                    container: ShapeContainer::Slide(0),
+                    index,
+                },
+                Reason::UnmappedSourceItem { name },
+            ) if name == "TextPFRun.wrapFlags" => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(indices.len(), 9);
+    assert!(indices.windows(2).all(|w| w[0] < w[1]), "{indices:?}");
+}
