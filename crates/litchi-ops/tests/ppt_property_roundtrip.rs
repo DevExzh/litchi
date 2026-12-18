@@ -357,28 +357,34 @@ fn picture_adjustments_preserve_the_other_axis_and_the_image() {
 }
 
 #[test]
-fn importer_incompatible_labels_are_read_only() {
-    for (name, path, key) in [
-        (ELEMENTS, "/slide[1]/table[1]", "name"),
-        (ELEMENTS, "/slide[1]/table[1]", "alt"),
-        (AUDIO, "/slide[1]/audio[1]", "name"),
-        (AUDIO, "/slide[1]/media[1]", "name"),
-        (VIDEO, "/slide[1]/video[1]", "name"),
+fn table_and_media_frame_names_use_the_same_drawing_property() {
+    for (name, path) in [
+        (ELEMENTS, "/slide[1]/table[1]"),
+        (AUDIO, "/slide[1]/audio[1]"),
+        (AUDIO, "/slide[1]/media[1]"),
+        (VIDEO, "/slide[1]/video[1]"),
     ] {
-        let file = open(name);
-        let bytes = file.to_bytes().unwrap();
-        assert_eq!(
-            file.set(
-                path,
-                wire_entries(&["x=20pt", &format!("{key}=Entries")][..])
-            )
-            .unwrap_err()
-            .code(),
-            Code::UnsupportedProperty
-        );
-        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let source = open(name);
+        let mut expected = props(&source, path);
+        expected.insert("name".into(), "Entries".into());
+        let file = set(&source, path, &["name=Entries"]);
+        assert_eq!(props(&file, path), expected);
+        same(&file, path, &["name=Entries"]);
     }
+    let file = open(ELEMENTS);
+    let bytes = file.to_bytes().unwrap();
+    assert_eq!(
+        file.set(
+            "/slide[1]/table[1]",
+            wire_entries(&["name=Entries", "alt=Discard"][..])
+        )
+        .unwrap_err()
+        .code(),
+        Code::UnsupportedProperty
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
 #[test]
 fn root_refusals_are_described_in_capabilities() {
     let report =
