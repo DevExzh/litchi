@@ -245,14 +245,11 @@ impl Worksheet {
         Ok(())
     }
 
-    pub(crate) fn append_scalar(&mut self, record: &crate::records::CellRecord) -> bool {
+    pub(crate) fn append_scalar(&mut self, value: crate::cell::Scalar) -> bool {
         if self.source_bound || self.cells.len() < 2048 {
             return false;
         }
         let Some(strings) = &self.shared_strings else {
-            return false;
-        };
-        let Some(value) = crate::cell::Scalar::from_record(record, &self.formatting) else {
             return false;
         };
         if !self.cells.append_scalar(value, strings) {
