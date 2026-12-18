@@ -89,6 +89,10 @@ const SHARED_STRINGS: &str = r#"<sst xmlns="http://schemas.openxmlformats.org/sp
 const STYLES: &str = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2"><xf/><xf numFmtId="2"/></cellXfs><dxfs count="1"><dxf><font><b/></font></dxf></dxfs></styleSheet>"#;
 
 fn workbook_bytes(sheets: &[Sheet], defined_names: &str) -> Vec<u8> {
+    workbook_with_strings(sheets, defined_names, SHARED_STRINGS)
+}
+
+fn workbook_with_strings(sheets: &[Sheet], defined_names: &str, strings: &str) -> Vec<u8> {
     let mut overrides = String::new();
     let mut entries = String::new();
     let mut relationships = String::new();
@@ -169,7 +173,7 @@ fn workbook_bytes(sheets: &[Sheet], defined_names: &str) -> Vec<u8> {
         }
     }
     writer
-        .write_stored("xl/sharedStrings.xml", SHARED_STRINGS.as_bytes())
+        .write_stored("xl/sharedStrings.xml", strings.as_bytes())
         .unwrap();
     writer
         .write_stored("xl/styles.xml", STYLES.as_bytes())
@@ -957,14 +961,28 @@ fn owned_cell_iteration_projects_clean_sheets_and_retains_repaired_grids() {
 }
 
 #[test]
-fn positional_iteration_checks_the_source_before_each_projection() {
+fn positional_iteration_reuses_checked_records_and_still_checks_the_source() {
     let (source, workbook) = open(&workbook_bytes(&[numeric_sheet("Data", 300, 4)], ""));
     let sheet = workbook.sheet("Data").unwrap().unwrap();
     for _ in 0..2 {
         assert_eq!(sheet.stored_cells().unwrap().count(), 1200);
-        assert!(!sheet.store_resident());
+        assert!(sheet.projection.get().is_some());
+        assert!(sheet.grid.get().is_none());
     }
+    assert_eq!(workbook.semantic_cache_diagnostics().builds, 1);
     source.changed();
+    assert!(matches!(
+        sheet.cell("A1"),
+        Err(Error::Package(OpcError::SourceChanged { .. }))
+    ));
+    assert!(matches!(
+        sheet.cells("A1:B2"),
+        Err(Error::Package(OpcError::SourceChanged { .. }))
+    ));
+    assert!(matches!(
+        sheet.stored_extent(),
+        Err(Error::Package(OpcError::SourceChanged { .. }))
+    ));
     assert!(matches!(
         sheet.stored_cells(),
         Err(Error::Package(OpcError::SourceChanged { .. }))
@@ -1004,5 +1022,99 @@ fn large_owned_iteration_releases_xml_and_preserves_late_errors() {
                 .unwrap()
                 .1
         );
+    }
+}
+
+#[test]
+fn positional_lookups_preserve_the_shared_string_event_policy_across_sheets() {
+    use std::fmt::Write as _;
+    let mut table = format!(r#"<sst xmlns="{SML}" count="200000" uniqueCount="200000">"#);
+    for i in 0..200_000 {
+        write!(table, "<si><t>team{i}</t></si>").unwrap();
+    }
+    table.push_str("</sst>");
+    let sheets = [("First", 0), ("Second", 199_999)].map(|(name, index)| {
+        let mut input = numeric_sheet(name, 300, 4);
+        input.xml = input.xml.replace(
+            r#"<c r="A1"><v>100</v></c>"#,
+            &format!(r#"<c r="A1" t="s"><v>{index}</v></c>"#),
+        );
+        input
+    });
+    let bytes = workbook_with_strings(&sheets, "", &table);
+    let (source, book) = open(&bytes);
+    let first = book.sheet("First").unwrap().unwrap();
+    let mut partial = first.stored_cells().unwrap();
+    let expected = Cell::Value(Value::text("team0"));
+    assert_eq!(partial.next().unwrap().1.as_ref(), &expected);
+    let second = book.sheet("Second").unwrap().unwrap();
+    assert_eq!(second.stored_cells().unwrap().count(), 1200);
+    let reads = source.reads();
+    assert_eq!(first.cell("A1").unwrap().stored(), Some(&expected));
+    assert_eq!(partial.count(), 1199);
+    for (name, expected) in [
+        ("First", expected),
+        ("Second", Cell::Value(Value::text("team199999"))),
+    ] {
+        let sheet = book.sheet(name).unwrap().unwrap();
+        assert_eq!(sheet.cells("A1:A1").unwrap()[0].cell, expected);
+        assert_eq!(sheet.cell("A1").unwrap().stored(), Some(&expected));
+        assert_eq!(
+            sheet.stored_extent().unwrap(),
+            Some(crate::Rect::from_a1("A1:D300").unwrap())
+        );
+        assert_eq!(sheet.stored_cells().unwrap().count(), 1200);
+        assert!(sheet.grid.get().is_none());
+        let mut cursor = sheet.cell_cursor().unwrap();
+        assert!(cursor.next().unwrap().is_ok());
+        assert!(cursor.is_complete());
+        let grid = sheet.grid().unwrap();
+        assert_eq!(grid.cell("A1").unwrap().stored(), Some(&expected));
+    }
+    assert_eq!(source.reads(), reads);
+    assert_eq!(book.semantic_cache_diagnostics().retained_entries, 2);
+}
+
+#[test]
+fn positional_iteration_preserves_the_attribute_policy_even_without_cache_space() {
+    let _limit = limit_retained_weight(1);
+    let zeros = "0".repeat(4 * 1024 * 1024 + 16);
+    for (row, cell) in [
+        (format!(r#" spans="{zeros}1:1""#), String::new()),
+        (String::new(), format!(r#" s="{zeros}""#)),
+    ] {
+        let input = sheet(
+            "Data",
+            format!(
+                r#"<worksheet xmlns="{SML}"><sheetData><row r="1"{row}><c r="A1"{cell}><v>5</v></c></row></sheetData></worksheet>"#
+            ),
+        );
+        let (source, book) = open(&workbook_bytes(&[input], ""));
+        let sheet = book.sheet("Data").unwrap().unwrap();
+        let expected = sheet.stored_cells().unwrap().next().unwrap().1.into_owned();
+        assert!(sheet.projection.get().is_some());
+        assert_eq!(book.semantic_cache_diagnostics().retained_entries, 0);
+        let reads = source.reads();
+        assert_eq!(sheet.cell("A1").unwrap().stored(), Some(&expected));
+        assert_eq!(sheet.cells("A1:B2").unwrap()[0].cell, expected);
+        assert_eq!(
+            sheet.stored_extent().unwrap(),
+            Some(crate::Rect::from_a1("A1").unwrap())
+        );
+        assert_eq!(sheet.stored_cells().unwrap().count(), 1);
+        assert_eq!(
+            sheet
+                .visit_cells("A1:B2", |_, c| {
+                    assert_eq!(c, &expected);
+                    Ok(())
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            sheet.grid().unwrap().cell("A1").unwrap().stored(),
+            Some(&expected)
+        );
+        assert_eq!(source.reads(), reads);
     }
 }
