@@ -255,7 +255,7 @@ fn text_secondary_identifier_for_census_view(
 fn validate_native_cell_metadata(
     cell: &BncCellView<'_>,
     path: Path,
-) -> Result<Option<(u32, NativePrimaryFormatKind)>, Error> {
+) -> Result<Option<(u32, NativeFormatKind)>, Error> {
     match cell.cell_format_kind() {
         Some(litchi_numbers_wire::CURRENCY_CELL_FORMAT_KIND) => {
             let primary = cell
@@ -279,7 +279,7 @@ fn validate_native_cell_metadata(
                     crate::cell_format::Refusal::UnsupportedDependency { path },
                 ));
             }
-            Ok(Some((primary, NativePrimaryFormatKind::Currency)))
+            Ok(Some((primary, NativeFormatKind::Currency)))
         },
         Some(litchi_numbers_wire::DURATION_CELL_FORMAT_KIND) => {
             let primary = cell
@@ -300,7 +300,7 @@ fn validate_native_cell_metadata(
                     crate::cell_format::Refusal::UnsupportedDependency { path },
                 ));
             }
-            Ok(Some((primary, NativePrimaryFormatKind::Duration)))
+            Ok(Some((primary, NativeFormatKind::Duration)))
         },
         _ => Ok(None),
     }
@@ -1125,9 +1125,9 @@ impl storage_codec::StorageVisitor for TileReferenceCollector<'_> {
 
 struct BncReferenceCensus<'budget> {
     formats: Vec<(u32, usize)>,
-    number_secondaries: Vec<u32>,
+    number_formats: Vec<u32>,
     decimal_menus: Vec<(u32, u32)>,
-    native_primary_formats: Vec<(u32, NativePrimaryFormatKind)>,
+    typed_formats: Vec<(u32, NativeFormatKind)>,
     controls: Vec<(u32, usize)>,
     state: BncCensusState,
     budget: &'budget mut TransactionBudget,
@@ -1151,18 +1151,19 @@ enum BncCensusState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NativePrimaryFormatKind {
+enum NativeFormatKind {
     Currency,
     Duration,
+    Text,
 }
 
 impl<'budget> BncReferenceCensus<'budget> {
     fn new(budget: &'budget mut TransactionBudget, path: Path) -> Self {
         Self {
             formats: Vec::new(),
-            number_secondaries: Vec::new(),
+            number_formats: Vec::new(),
             decimal_menus: Vec::new(),
-            native_primary_formats: Vec::new(),
+            typed_formats: Vec::new(),
             controls: Vec::new(),
             state: BncCensusState::Continue,
             budget,
@@ -1240,25 +1241,25 @@ impl<'budget> BncReferenceCensus<'budget> {
         Ok(true)
     }
 
-    fn record_number_secondary(&mut self, identifier: u32) -> Result<(), Error> {
-        if self.number_secondaries.contains(&identifier) {
+    fn record_number_format(&mut self, identifier: u32) -> Result<(), Error> {
+        if self.number_formats.contains(&identifier) {
             return Ok(());
         }
-        reserve_vec_slot(&mut self.number_secondaries, self.budget, self.path)?;
-        self.number_secondaries.push(identifier);
+        reserve_vec_slot(&mut self.number_formats, self.budget, self.path)?;
+        self.number_formats.push(identifier);
         Ok(())
     }
 
-    fn record_native_primary_format(
+    fn record_typed_format(
         &mut self,
         identifier: u32,
-        kind: NativePrimaryFormatKind,
+        kind: NativeFormatKind,
     ) -> Result<(), Error> {
-        if self.native_primary_formats.contains(&(identifier, kind)) {
+        if self.typed_formats.contains(&(identifier, kind)) {
             return Ok(());
         }
-        reserve_vec_slot(&mut self.native_primary_formats, self.budget, self.path)?;
-        self.native_primary_formats.push((identifier, kind));
+        reserve_vec_slot(&mut self.typed_formats, self.budget, self.path)?;
+        self.typed_formats.push((identifier, kind));
         Ok(())
     }
 }
@@ -1364,6 +1365,24 @@ impl BncReferenceCensus<'_> {
         else {
             return Ok(false);
         };
+        // In a switched cell the active family owns one key and the
+        // inactive marker retains the other. These two exact layouts
+        // contain neither a control nor any additional format slots.
+        let pair = match (cell.format_identifier(), cell.inferred_format()) {
+            (Some(number), Some(InferredFormat::NumberWithText(text)))
+            | (Some(text), Some(InferredFormat::FormulaTextWithNumber(number))) => {
+                Some((number, text))
+            },
+            _ => None,
+        };
+        if let Some((number, text)) = pair {
+            self.record_number_format(number)?;
+            self.record_typed_format(text, NativeFormatKind::Text)?;
+            return Ok(
+                Self::increment(&mut self.formats, number, self.budget, self.path)?
+                    && Self::increment(&mut self.formats, text, self.budget, self.path)?,
+            );
+        }
         if let Some(text) = cell.decimal_menu_text_identifier() {
             // The primary Number key and control are counted below. This
             // extra Text key is live only for a resolved popup control.
@@ -1376,7 +1395,7 @@ impl BncReferenceCensus<'_> {
             if text == 0 || number == 0 || control == 0 || text == number {
                 return Ok(false);
             }
-            self.record_number_secondary(number)?;
+            self.record_number_format(number)?;
             if !Self::increment(&mut self.formats, text, self.budget, self.path)? {
                 return Ok(false);
             }
@@ -1408,7 +1427,7 @@ impl BncReferenceCensus<'_> {
             }
         }
         if let Some(identifier) = cell.secondary_format_identifier() {
-            self.record_number_secondary(identifier)?;
+            self.record_number_format(identifier)?;
             if !Self::increment(&mut self.formats, identifier, self.budget, self.path)? {
                 return Ok(false);
             }
@@ -1426,14 +1445,14 @@ impl BncReferenceCensus<'_> {
                 return Ok(false);
             };
             if let Some(identifier) = identifier {
-                self.record_number_secondary(identifier)?;
+                self.record_number_format(identifier)?;
                 if !Self::increment(&mut self.formats, identifier, self.budget, self.path)? {
                     return Ok(false);
                 }
             }
         }
         if let Some((identifier, kind)) = native_primary {
-            self.record_native_primary_format(identifier, kind)?;
+            self.record_typed_format(identifier, kind)?;
         }
         if let Some(identifier) = control {
             if !Self::increment(&mut self.controls, identifier, self.budget, self.path)? {
@@ -1521,30 +1540,28 @@ impl BncReferenceCensus<'_> {
     }
 
     fn validate_native_format_targets(&mut self, formats: &[ListEntry]) -> Result<(), Error> {
-        // Converted Text cells and native Currency/Duration cells carry a
-        // second edge in the shared generic identifier slot. Refcount
-        // equality alone cannot prove that the target entry is the required
-        // live native Number format; validate every distinct target after the
-        // complete tile walk, including targets owned by nonselected cells.
-        for index in 0..self.number_secondaries.len() {
-            let identifier = self.number_secondaries[index];
+        // Text and native Currency/Duration cells can retain a Number
+        // edge. A decimal with a retained Text key uses the same Number
+        // slot as its primary. Check each distinct key after the complete
+        // tile walk, including the keys of unselected cells.
+        for index in 0..self.number_formats.len() {
+            let identifier = self.number_formats[index];
             self.validate_number_format_target(formats, identifier)?;
         }
-        // Currency and Duration primaries are family-specific strict payloads
-        // as well. A refcount match must not make a Number/Fraction payload
-        // usable as an unselected native Currency/Duration entry.
-        for index in 0..self.native_primary_formats.len() {
-            let (identifier, kind) = self.native_primary_formats[index];
-            self.validate_native_primary_format_target(formats, identifier, kind)?;
+        // Currency, Duration and retained Text entries also need a strict
+        // payload check even when the edit selects a different cell.
+        for index in 0..self.typed_formats.len() {
+            let (identifier, kind) = self.typed_formats[index];
+            self.validate_typed_format_target(formats, identifier, kind)?;
         }
         Ok(())
     }
 
-    fn validate_native_primary_format_target(
+    fn validate_typed_format_target(
         &mut self,
         formats: &[ListEntry],
         identifier: u32,
-        kind: NativePrimaryFormatKind,
+        kind: NativeFormatKind,
     ) -> Result<(), Error> {
         let entry = formats
             .iter()
@@ -1554,7 +1571,16 @@ impl BncReferenceCensus<'_> {
             return Err(Error::InvalidSource { path: self.path });
         }
         let format_type = match kind {
-            NativePrimaryFormatKind::Currency => {
+            NativeFormatKind::Text => {
+                let (format, report) = text_format_codec::decode_text_format_with_report(
+                    &entry.payload,
+                    control_codec_options(entry.payload.len(), self.budget),
+                )
+                .map_err(|error| map_control_error(error, self.path))?;
+                charge_control_decode_report(self.budget, report, self.path)?;
+                format.format_type()
+            },
+            NativeFormatKind::Currency => {
                 let (primary, report) = currency_format_codec::decode_currency_format_with_report(
                     &entry.payload,
                     control_codec_options(entry.payload.len(), self.budget),
@@ -1563,7 +1589,7 @@ impl BncReferenceCensus<'_> {
                 charge_control_decode_report(self.budget, report, self.path)?;
                 primary.format_type()
             },
-            NativePrimaryFormatKind::Duration => {
+            NativeFormatKind::Duration => {
                 let (primary, report) = duration_format_codec::decode_duration_format_with_report(
                     &entry.payload,
                     control_codec_options(entry.payload.len(), self.budget),
@@ -1574,8 +1600,9 @@ impl BncReferenceCensus<'_> {
             },
         };
         let expected = match kind {
-            NativePrimaryFormatKind::Currency => currency_format_codec::NATIVE_CURRENCY_FORMAT_TYPE,
-            NativePrimaryFormatKind::Duration => duration_format_codec::NATIVE_DURATION_FORMAT_TYPE,
+            NativeFormatKind::Text => text_format_codec::NATIVE_TEXT_FORMAT_TYPE,
+            NativeFormatKind::Currency => currency_format_codec::NATIVE_CURRENCY_FORMAT_TYPE,
+            NativeFormatKind::Duration => duration_format_codec::NATIVE_DURATION_FORMAT_TYPE,
         };
         if format_type != expected {
             return Err(Error::InvalidSource { path: self.path });

@@ -3152,17 +3152,98 @@ fn inferred_date_and_duration_formats_include_formula_results() -> TestResult {
 }
 
 #[test]
+fn native_decimal_with_retained_text_uses_its_number_key() -> TestResult {
+    use litchi_numbers::cell::data_format::{DataFormat, number::DecimalPlaces};
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/value-after-text.numbers");
+    let package = Package::from_bytes(source)?;
+    let decimal = At::from_a1("A1")?;
+    let explicit = At::from_a1("B1")?;
+    let checkbox = At::from_a1("C1")?;
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, decimal)?,
+        DataFormat::Automatic
+    );
+    assert_eq!(
+        package.table_cell_control_format(0usize, 0usize, decimal)?,
+        None
+    );
+    assert!(matches!(
+        package.table_cell_data_format(0usize, 0usize, explicit)?,
+        DataFormat::Number(_)
+    ));
+    assert_eq!(
+        package.table_cell_data_format(0usize, 0usize, checkbox)?,
+        DataFormat::Checkbox(Checkbox)
+    );
+
+    // The decimal and its neighbor share one Number key. Detaching the
+    // neighbor must keep both live edges of the original decimal.
+    let new = Number::default().with_decimal_places(DecimalPlaces::fixed(3)?);
+    let changed = package
+        .edit_table_cell_number_format(0usize, 0usize, explicit)?
+        .set(new)
+        .commit()?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    assert_eq!(
+        reopened.table_cell_number_format(0usize, 0usize, explicit)?,
+        Some(new)
+    );
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, decimal)?,
+        DataFormat::Automatic
+    );
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, checkbox)?,
+        DataFormat::Checkbox(Checkbox)
+    );
+    let restored = reopened.apply_table_cell_number_format(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn string_formula_and_date_formulas_resolve_their_active_formats() -> TestResult {
+    use litchi_numbers::cell::data_format::DataFormat;
+
+    let source =
+        include_bytes!("../../../test-data/iwork/numbers/text-formula-with-number.numbers");
+    let package = Package::from_bytes(source)?;
+    let format = |position| package.table_cell_data_format(0usize, 0usize, position);
+    assert_eq!(format(At::from_a1("H6")?)?, DataFormat::Automatic);
+    assert!(matches!(format(At::from_a1("H2")?)?, DataFormat::Number(_)));
+    assert!(matches!(
+        format(At::from_a1("D2")?)?,
+        DataFormat::Currency(_)
+    ));
+    for row in 1..=5 {
+        assert!(matches!(format(At::new(row, 5))?, DataFormat::DateTime(_)));
+    }
+    Ok(())
+}
+
+#[test]
 fn inferred_formats_require_the_correct_live_list_entry() -> TestResult {
     use tst::table_data_list::ListType;
 
     let literals = &include_bytes!("../../../test-data/iwork/numbers/literal-if.numbers")[..];
     let temporal =
         &include_bytes!("../../../test-data/iwork/numbers/volatile-functions.numbers")[..];
+    let switched = &include_bytes!("../../../test-data/iwork/numbers/value-after-text.numbers")[..];
+    let formulas =
+        &include_bytes!("../../../test-data/iwork/numbers/text-formula-with-number.numbers")[..];
     for (source, address, key, wrong_type) in [
         (literals, "C2", 1, 263),
         (literals, "E3", 4, 263),
         (temporal, "M2", 3, 260),
         (temporal, "C26", 5, 260),
+        (switched, "A1", 1, 256),
+        (switched, "A1", 2, 260),
+        (switched, "B1", 1, 256),
+        (formulas, "H6", 1, 256),
+        (formulas, "H6", 2, 260),
+        (formulas, "F2", 3, 260),
+        (formulas, "D2", 2, 260),
     ] {
         for replace in [true, false] {
             let invalid =

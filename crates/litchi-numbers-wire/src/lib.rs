@@ -325,6 +325,12 @@ pub enum InferredFormat {
     Duration,
     /// The saved string result of a formula.
     FormulaText,
+    /// A decimal whose previous explicit Text format is still referenced.
+    /// The enclosed key is the retained Text entry.
+    NumberWithText(u32),
+    /// A formula string paired with an explicit Number entry.
+    /// The enclosed key is the retained Number entry.
+    FormulaTextWithNumber(u32),
 }
 
 /// The table data list a BNC cell key indexes.
@@ -2121,17 +2127,40 @@ impl<'a> BncCellView<'a> {
         self.cached_scalar
     }
 
-    /// Recognize a value-selected format without an explicit user setting.
+    /// Recognize a value-selected format without an explicit setting for
+    /// the active family. A different family can have its own marker and
+    /// key when a value changes type or a formula produces a text result.
     /// The active kind alone is insufficient. In particular a plain Boolean
     /// and a checkbox both use kind 6, and a formula can store a string key.
     #[must_use]
     pub fn inferred_format(&self) -> Option<InferredFormat> {
-        if self.explicit_format_flags() != 0
-            || self.format_identifier().is_none_or(|key| key == 0)
-            || self.u32_field(FORMULA_FLAG) == Some(0)
-            || !self.tail.is_empty()
-        {
+        let primary = self.format_identifier().filter(|key| *key != 0)?;
+        if self.u32_field(FORMULA_FLAG) == Some(0) || !self.tail.is_empty() {
             return None;
+        }
+        match self.explicit_format_flags() {
+            EXPLICIT_TEXT_FORMAT => {
+                let text = self.decimal_text_key(0)?;
+                return (text != 0 && text != primary)
+                    .then_some(InferredFormat::NumberWithText(text));
+            },
+            EXPLICIT_DECIMAL_FORMAT
+                if self.cell_type == CELL_TYPE_TEXT
+                    && self.cell_format_kind() == Some(TEXT_CELL_FORMAT_KIND)
+                    && self.flags
+                        == STRING_FLAG
+                            | FORMULA_FLAG
+                            | CELL_FORMAT_KIND_FLAG
+                            | CELL_FORMAT_IDENTIFIER_FLAG
+                            | TEXT_FORMAT_IDENTIFIER_FLAG
+                    && self.formula_text_key().is_some_and(|key| key != 0) =>
+            {
+                let number = self.u32_field(CELL_FORMAT_IDENTIFIER_FLAG)?;
+                return (number != 0 && number != primary)
+                    .then_some(InferredFormat::FormulaTextWithNumber(number));
+            },
+            0 => {},
+            _ => return None,
         }
         let meta = self.flags & FORMAT_METADATA_FLAGS;
         let value = self.flags & (VALUE_FLAGS & !FORMULA_FLAG);
@@ -2160,6 +2189,23 @@ impl<'a> BncCellView<'a> {
             },
             _ => None,
         }
+    }
+
+    /// A stored date result with its own explicit Date and Time format.
+    /// Display readers can resolve the entry without treating the formula
+    /// as an editable date literal.
+    #[must_use]
+    pub fn has_explicit_date_formula_result(&self) -> bool {
+        self.cell_type == CELL_TYPE_DATE
+            && self.flags & VALUE_FLAGS == DATE_FLAG | FORMULA_FLAG
+            && self.flags & FORMAT_METADATA_FLAGS
+                == CELL_FORMAT_KIND_FLAG | DATE_TIME_FORMAT_IDENTIFIER_FLAG
+            && self.explicit_format_flags() == EXPLICIT_DATE_TIME_FORMAT
+            && self.cell_format_kind() == Some(DATE_TIME_CELL_FORMAT_KIND)
+            && self.format_identifier().is_some_and(|key| key != 0)
+            && self.u32_field(FORMULA_FLAG).is_some_and(|key| key != 0)
+            && matches!(self.cached_scalar, Some(CachedScalar::Date(_)))
+            && self.tail.is_empty()
     }
 
     /// Returns the native numeric representation when this cell is numeric.
@@ -2264,13 +2310,16 @@ impl<'a> BncCellView<'a> {
     /// control key to a pop-up and check both format entries before use.
     #[must_use]
     pub fn decimal_menu_text_identifier(&self) -> Option<u32> {
+        self.decimal_text_key(CONTROL_CELL_SPEC_FLAG)
+    }
+
+    fn decimal_text_key(&self, extra_flags: u32) -> Option<u32> {
         const FIELDS: u32 = DECIMAL_FLAG
-            | CONTROL_CELL_SPEC_FLAG
             | CELL_FORMAT_KIND_FLAG
             | CELL_FORMAT_IDENTIFIER_FLAG
             | TEXT_FORMAT_IDENTIFIER_FLAG;
         if self.cell_type == CELL_TYPE_NUMBER
-            && self.flags == FIELDS
+            && self.flags == FIELDS | extra_flags
             && self.explicit_format_flags() == EXPLICIT_TEXT_FORMAT
             && self.cell_format_kind() == Some(DECIMAL_CELL_FORMAT_KIND)
             && matches!(self.cached_scalar, Some(CachedScalar::Number(_)))
@@ -4068,6 +4117,35 @@ mod tests {
         assert_eq!(view.opaque_tail(), b"opaque-tail");
         assert_eq!(view.opaque_tail().len(), cell.tail.len());
         assert_eq!(view.stored_value(), StoredValue::Number);
+    }
+
+    #[test]
+    fn retained_text_and_number_keys_require_exact_markers_and_distinct_live_keys() {
+        // Numbers v5 decimal 42.5 with explicit Text, and the string result
+        // of IF with an explicit Number key. Both use Number 2 and Text 1.
+        let decimal = [
+            5, 2, 0, 0, 0, 0, 0x80, 0, 1, 0x30, 2, 0, 0xa9, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0x3e, 0x30, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0,
+        ];
+        let formula = [
+            5, 3, 0, 0, 0, 0, 1, 0, 8, 0x32, 2, 0, 20, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0,
+            0, 1, 0, 0, 0,
+        ];
+        for (source, expected) in [
+            (decimal.as_slice(), InferredFormat::NumberWithText(1)),
+            (formula.as_slice(), InferredFormat::FormulaTextWithNumber(2)),
+        ] {
+            let view = BncCellView::parse(source, &TEST_LIMITS).unwrap();
+            assert_eq!(view.inferred_format(), Some(expected));
+            assert_eq!(view.decimal_menu_text_identifier(), None);
+            let end = source.len();
+            for (index, value) in [(6, 0), (6, 0x81), (end - 8, 0), (end - 4, 0), (end - 8, 1)] {
+                let mut bad = source.to_vec();
+                bad[index] = value;
+                let parsed = BncCellView::parse(&bad, &TEST_LIMITS).unwrap();
+                assert_eq!(parsed.inferred_format(), None);
+            }
+        }
     }
 
     #[test]

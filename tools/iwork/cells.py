@@ -116,11 +116,28 @@ def unpack_cell(data: bytes) -> dict:
             }
         )
     result["slots"] = slots
+    if version == 5 and flags & (1 << 12):
+        identify_format_slots(slots)
     if unknown:
         result["unknown_flags"] = f"0x{unknown:08x}"
     if cursor < len(data):
         result["tail"] = blob(data[cursor:])
     return result
+
+
+def identify_format_slots(slots: list[dict]) -> None:
+    """Label the family selector's primary key independently of list resolution."""
+    fields = {slot["bit"]: slot for slot in slots if 12 <= slot["bit"] <= 18}
+    family = fields[12]["value"]
+    primary = 12 + family
+    if family not in range(1, 7) or primary not in fields:
+        return
+    fields[primary]["format_role"] = "primary"
+    # Decimal cells can retain Text. Currency, Duration and Text can
+    # each retain a generic Number entry. Leave other pairings unclassified.
+    secondary = {1: 17, 2: 13, 4: 13, 5: 13}.get(family)
+    if secondary in fields and len(fields) == 3:
+        fields[secondary]["format_role"] = "secondary"
 
 
 def singular(data: bytes, layout: dict[int, int]) -> dict[int, Token]:

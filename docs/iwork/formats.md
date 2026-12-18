@@ -111,6 +111,37 @@ has a duration entry. All three have a zero explicit marker. In
 result and a type 260 format. The formula and its display text have
 separate owners. Follow both keys even when the displayed result is empty.
 
+### Number and Text keys in one cell
+
+In a version 5 cell, read the active family in slot 12 separately
+from the explicit settings at bytes 6–7. Two cells can point to the
+same kinds of entries in opposite roles. Both examples below store
+Number key 2 (type 256) and Text key 1 (type 260).
+
+| Native example | Mask | Marker | Contents starting at byte 12 |
+| --- | --- | --- | --- |
+| `value-after-text.numbers` A1 | `0x00023001` | `0x0080` | Decimal 42.5 at +12, family 1 at +28, Number 2 at +32, Text 1 at +36 |
+| `text-formula-with-number.numbers` H6 | `0x00023208` | `0x0001` | String 20 at +12, formula 11 at +16, family 5 at +20, Number 2 at +24, Text 1 at +28 |
+
+In A1 a number has replaced the string in a Text-formatted cell.
+The decimal is active and the Text key is still live. B1 shares the
+Number key with A1, so key 2 has two references and key 1 has one.
+In H6 the IF formula returns `zero` in a Number-formatted range.
+The string is active and the Number key is still live. The formula
+and the string belong to different lists. Each format key contributes
+one reference even when the matching family is inactive.
+
+The inspector marks the keys `primary` and `secondary` using the
+selector. These labels describe the slots. Use `--resolve` to check
+the target entries. Neither cell has bit 10 set. A decimal with a
+[text menu](cells.md#numeric-value-with-a-text-menu) has an additional
+control key and a different mask.
+
+```sh
+python3 -m tools.iwork cells test-data/iwork/numbers/value-after-text.numbers --cell A1 --resolve
+python3 -m tools.iwork cells test-data/iwork/numbers/text-formula-with-number.numbers --cell H6 --resolve
+```
+
 ### Format fields
 
 | Message and tag | Name | Basis | Meaning |

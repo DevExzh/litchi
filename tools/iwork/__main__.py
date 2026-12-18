@@ -405,6 +405,8 @@ def menu_summary(menu):
 
 def slot_summary(slot):
     label = f"{slot['name']}@+{slot['offset']}={slot['value']}"
+    if "format_role" in slot:
+        label += f" [{slot['format_role']}]"
     if "resolution" not in slot:
         return label
     result = slot["resolution"]

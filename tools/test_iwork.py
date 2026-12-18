@@ -1486,6 +1486,28 @@ class Reference(unittest.TestCase):
             self.assertEqual(entry.tag, diagnostic["entry"])
 
     @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
+    def test_numbers_active_format_comes_from_the_selector(self):
+        for name, address, marker, primary in [
+            ("value-after-text", "A1", "0x0080", "number_format_id"),
+            ("text-formula-with-number", "H6", "0x0001", "text_format_id"),
+            ("tiled-controls", "C260", "0x0080", "number_format_id"),
+        ]:
+            path = FIXTURES / f"numbers/{name}.numbers"
+            (cell,) = self.rows("cells", path, "--resolve", "--cell", address)
+            self.assertEqual(cell["explicit"], marker)
+            slots = {s["name"]: s for s in cell["slots"] if "format_role" in s}
+            self.assertEqual(set(slots), {"number_format_id", "text_format_id"})
+            for key, expected in [
+                ("number_format_id", "256"),
+                ("text_format_id", "260"),
+            ]:
+                slot = slots[key]
+                self.assertEqual(
+                    slot["format_role"], "primary" if key == primary else "secondary"
+                )
+                self.assertEqual(slot["resolution"]["fields"][0]["value"], expected)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_boolean_format_is_independent_of_the_control(self):
         path = FIXTURES / "numbers/literal-if.numbers"
         for address, display_type, control in (("B2", "263", True), ("E3", "1", False)):

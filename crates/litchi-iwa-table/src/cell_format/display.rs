@@ -1829,7 +1829,12 @@ fn read_display_format_resolved(
         None
     };
     let cell = BncCell::from_view(&view).map_err(|_| Error::InvalidSource { path })?;
-    native::validate_bnc_format_metadata(cell_source, &cell, path)?;
+    // An explicit Text key can survive a numeric assignment. The exact
+    // value/marker/field combination is checked by the borrowed view and
+    // both entries are validated in the table-wide census below.
+    if !matches!(inferred, Some(InferredFormat::NumberWithText(_))) {
+        native::validate_bnc_format_metadata(cell_source, &cell, path)?;
+    }
     let format_identifier = cell.format_identifier();
     if cell.control_cell_spec_identifier().is_some() {
         return Err(DisplayReadError::WrongFormatFamily);
@@ -1883,7 +1888,8 @@ fn read_display_format_resolved(
             if secondary_identifier.is_some()
                 || !cell.has_only_date_time_format_metadata()
                 || explicit_flags != litchi_numbers_wire::EXPLICIT_DATE_TIME_FORMAT
-                || !cell.is_date_time_format_compatible()
+                || !(cell.is_date_time_format_compatible()
+                    || requested.is_none() && view.has_explicit_date_formula_result())
             {
                 return Err(DisplayReadError::WrongFormatFamily);
             }
@@ -2099,7 +2105,7 @@ fn read_display_format_resolved(
         },
         other => other?,
     };
-    if explicit_flags == 0 {
+    if explicit_flags == 0 || inferred.is_some() {
         Ok(None)
     } else {
         Ok(Some(value))

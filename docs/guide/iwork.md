@@ -212,6 +212,15 @@ or its exact decimal expansion. For example, `=1.15`
 and `=123456789012345.125` are accepted. The edit rejects
 `=9007199254740993` because it would reopen as `=9007199254740992`.
 
+Use `litchi::numbers::Package::table_cell_data_format()` to read the
+display format or control of a stored cell. `DataFormat::Automatic`
+means Numbers selects the display from the value. The cell can still
+have [one or more stored format keys](../iwork/formats.md#number-and-text-keys-in-one-cell).
+For example, a formula returning text can keep an explicit Number key.
+The reader treats the active text result as automatic. An explicitly
+formatted date result reports its date format. Reading a calculated
+result does not make it editable as a literal.
+
 Use `litchi::numbers::Package::table_cell_control_format()` to read a
 Numbers control and `Package::table_cell_pop_up_menu_format()` for its
 menu. A menu can coexist with a saved decimal. Replacing or clearing
