@@ -2529,10 +2529,8 @@ fn inspect_relationship_element(
             mode
         },
     };
-    if relationship_type
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
-        || target.chars().any(char::is_control)
+    if invalid_relationship_uri(&relationship_type, true)
+        || invalid_relationship_uri(&target, false)
     {
         return Err(OpcError::InvalidRelationshipsManifest(
             "relationship Type or Target is not a valid URI reference".to_string(),
@@ -2554,6 +2552,33 @@ fn inspect_relationship_element(
         target_mode,
     });
     Ok(InspectedRelationship::Stored)
+}
+
+/// Both fields reject controls. Only the relationship type also rejects
+/// whitespace. ASCII space is the only ASCII whitespace outside the controls.
+fn invalid_relationship_uri(value: &str, reject_spaces: bool) -> bool {
+    if value.is_ascii() {
+        let first_allowed = if reject_spaces { b'!' } else { b' ' };
+        value
+            .bytes()
+            .any(|byte| byte < first_allowed || byte == 0x7f)
+    } else {
+        value
+            .chars()
+            .any(|ch| ch.is_control() || (reject_spaces && ch.is_whitespace()))
+    }
+}
+
+#[test]
+fn relationship_uri_character_checks_match_unicode_rules() {
+    for ch in (char::from(0)..=char::from(127)).chain(['é', '\u{85}', '\u{a0}', '\u{2028}']) {
+        let value = format!("urn:example{ch}tail");
+        assert_eq!(invalid_relationship_uri(&value, false), ch.is_control());
+        assert_eq!(
+            invalid_relationship_uri(&value, true),
+            ch.is_control() || ch.is_whitespace()
+        );
+    }
 }
 
 fn required_relationship_attribute(value: Option<String>, name: &str) -> Result<String> {
