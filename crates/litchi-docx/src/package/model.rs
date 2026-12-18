@@ -637,6 +637,10 @@ fn ensure_word_font_settings(
 }
 
 impl Package {
+    pub(crate) fn reuse_projection_from(&self, source: &ParagraphIndexCache) {
+        self.paragraph_index_cache.reuse_projection_from(source);
+    }
+
     /// Get an owned, read-only projection of the current main document.
     ///
     /// The projection retains its physical snapshot and may outlive this
