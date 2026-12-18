@@ -1109,7 +1109,16 @@ fn read_non_popup_control<'source>(
                     .get(control_resolved.object_index)
             })
             .ok_or(Error::InvalidSource { path })?;
-        validate_control_list_metadata(object, message_index, &entries.entries, false, path)?;
+        // A separate Numbers control list can carry the exact aggregate
+        // of menu objects without per-entry paths. This affects scalar
+        // cells too when they share their list with a pop-up.
+        validate_control_list_metadata(
+            object,
+            message_index,
+            &entries.entries,
+            control_resolved.component_index != target.component_index,
+            path,
+        )?;
         for entry in &entries.entries {
             let spec = entry
                 .cell_spec

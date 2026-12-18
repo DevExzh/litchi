@@ -3067,6 +3067,67 @@ fn assert_split_read_noop(source: &[u8], position: At, expected_before: CellCont
 }
 
 #[test]
+fn split_native_control_list_keeps_its_scalar_neighbors_readable() -> TestResult {
+    let source = split_native_compatible_popup_fixture()?;
+    for (row, expected) in (0..).zip(controls()?) {
+        assert_split_read_noop(&source, At::new(row, 0), expected)?;
+    }
+    let missing = rewrite_control_info(&source, |info| {
+        info.object_references.clear();
+        Ok(())
+    })?;
+    let extra = rewrite_control_info(&source, |info| {
+        info.object_references.push(CONTROL_MODEL_ID);
+        Ok(())
+    })?;
+    for invalid in [missing, extra] {
+        let package = Package::from_bytes(&invalid)?;
+        assert!(
+            package
+                .table_cell_control_format(0usize, 0usize, At::new(0, 0))
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn numbers_mixed_controls_keep_the_popup_and_each_scalar_format() -> TestResult {
+    use litchi_numbers::cell::data_format::pop_up_menu::InitialSelection;
+
+    let source = include_bytes!("../../../test-data/iwork/numbers/mixed-controls.numbers");
+    let package = Package::from_bytes(source)?;
+    let expected = [
+        CellControl::Checkbox(Checkbox),
+        CellControl::Slider(Slider::new(
+            range(0.0, 2.0, 1.0),
+            DisplayFormat::Number(Number::default()),
+        )),
+        CellControl::Stepper(Stepper::new(
+            range(0.0, 3.0, 1.0),
+            DisplayFormat::Number(Number::default()),
+        )),
+        CellControl::StarRating(StarRating),
+        CellControl::PopUpMenu(
+            PopUpMenu::new(["Choice 2"])?.with_initial_selection(InitialSelection::FirstItem),
+        ),
+    ];
+    assert_eq!(
+        package.table_cell_control_format(0usize, 0usize, At::new(0, 0))?,
+        None
+    );
+    for (column, control) in (1..).zip(expected) {
+        let at = At::new(0, column);
+        assert_eq!(
+            package.table_cell_data_format(0usize, 0usize, at)?,
+            control.to_data_format()
+        );
+        assert_split_read_noop(source, at, control)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn split_components_read_noop_and_popup_transition_remains_atomic() -> TestResult {
     let source = split_component_fixture()?;
     let package = Package::from_bytes(&source)?;
