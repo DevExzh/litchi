@@ -967,6 +967,18 @@ impl Reader<'_, '_, '_> {
             });
             self.recorder.converted(Category::SlideShows, 1);
         }
+        for (index, (styles, master)) in self.master_text.iter().zip(&mut deck.masters).enumerate()
+        {
+            if styles.apply_resets(master) {
+                self.recorder.degraded(
+                    Category::CharacterFormatting,
+                    Location::Master { index },
+                    Reason::UnmappedSourceItem {
+                        name: "TxMasterStyleAtom.baselineInheritance".into(),
+                    },
+                )?;
+            }
+        }
         // Keep slide-specific losses first. Shared master settings may
         // affect many levels and slides, so report each field once per master.
         for (index, category, name) in master_text_losses {
@@ -1117,6 +1129,7 @@ impl Reader<'_, '_, '_> {
                 run.color = value(character, "font.color").and_then(|raw| self.text_color(raw));
                 let index = level.explicit_level.map_or(ordinal, usize::from);
                 levels[index] = Level {
+                    baseline_reset: false,
                     para,
                     run,
                     bullet,
@@ -2056,7 +2069,7 @@ impl Reader<'_, '_, '_> {
     }
 
     fn paragraphs(
-        &self,
+        &mut self,
         kind: usize,
         text: &str,
         runs: &[litchi_ppt::text_run::TextRun],

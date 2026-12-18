@@ -1028,7 +1028,7 @@ fn explicit_slide_baseline_and_strike_resets_cancel_master_values() {
         ]
         .concat();
         let bytes = with_text_fields(src, &[(4727, &style), (master_at, &value.to_le_bytes())]);
-        let (pkg, _) = reopen(&bytes);
+        let (pkg, report) = reopen(&bytes);
         let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide2.xml");
         assert!(slide.contains(attribute), "{attribute}: {slide}");
         let deck = litchi_pptx::authoring::read(&pkg).unwrap();
@@ -1036,7 +1036,14 @@ fn explicit_slide_baseline_and_strike_resets_cancel_master_values() {
         if mask == 0x100 {
             assert_eq!(run.strike, Some(true));
         } else {
-            assert_eq!(run.baseline, Some(30_000));
+            assert_eq!(run.baseline, Some(0));
+            assert!(report.findings_in(Category::CharacterFormatting).any(|f| matches!(
+                &f.reason, litchi_convert::Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.baselineInheritance"
+            )));
+            // The preceding slide has no reset. Its text retains the raised baseline.
+            assert!(
+                xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml").contains("baseline=\"30000\"")
+            );
         }
     }
 }

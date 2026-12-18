@@ -92,6 +92,7 @@ pub(super) struct Level {
     pub run: RunProps,
     pub bullet: BulletStyle,
     pub offset: Option<i64>,
+    pub baseline_reset: bool,
 }
 
 fn inherit_run(child: &mut RunProps, parent: &RunProps) {
@@ -147,6 +148,47 @@ impl MasterText {
         }
     }
 
+    // LibreOffice imports a nonzero master baseline as a reduced font size
+    // even for explicit zero on a slide. Retain the effective baseline on
+    // every inheriting run so a conflicting level can be neutralised later.
+    fn resolve_baseline(&mut self, kind: usize, depth: usize, paragraph: &mut Paragraph) {
+        let Some(levels) = self.kinds.get_mut(kind) else {
+            return;
+        };
+        let index = depth.min(levels.len().saturating_sub(1));
+        let Some(level) = levels.get_mut(index) else {
+            return;
+        };
+        let Some(baseline) = level.run.baseline.filter(|&v| v != 0) else {
+            return;
+        };
+        for run in paragraph
+            .runs
+            .iter_mut()
+            .map(|r| &mut r.props)
+            .chain(&mut paragraph.end_props)
+        {
+            level.baseline_reset |= *run.baseline.get_or_insert(baseline) == 0;
+        }
+    }
+
+    pub(super) fn apply_resets(&self, master: &mut super::Master) -> bool {
+        let mut changed = false;
+        for (kind, style) in [
+            (0, &mut master.title_style),
+            (1, &mut master.body_style),
+            (4, &mut master.other_style),
+        ] {
+            for (level, (_, run)) in self.kinds[kind].iter().zip(&mut style.levels) {
+                if level.baseline_reset {
+                    run.baseline = Some(0);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     fn level(&self, kind: usize, depth: usize) -> Option<&Level> {
         let levels = self.kinds.get(kind)?;
         levels.get(depth).or_else(|| levels.last())
@@ -162,20 +204,22 @@ pub(super) fn nondefault_wrap(mask: u32, flags: u16) -> bool {
 
 impl Reader<'_, '_, '_> {
     pub(super) fn resolve_paragraph(
-        &self,
+        &mut self,
         kind: usize,
         direct: Option<&ParagraphRunFormatting>,
         paragraph: &mut Paragraph,
     ) -> bool {
-        let master = self.active_master.and_then(|idx| self.master_text.get(idx));
+        let master = self
+            .active_master
+            .and_then(|idx| self.master_text.get_mut(idx));
         let depth = usize::from(paragraph.props.level);
         let base_kind = match kind {
             6 => 0,
             5 | 7 | 8 => 1,
             _ => kind,
         };
-        let base = master.and_then(|m| m.level(base_kind, depth));
         let special = master
+            .as_ref()
             .filter(|_| kind != base_kind)
             .and_then(|m| m.level(kind, depth));
         let mut bullet = direct.map(BulletStyle::direct).unwrap_or_default();
@@ -193,6 +237,13 @@ impl Reader<'_, '_, '_> {
                 inherit_run(mark, &level.run);
             }
         }
+        if let Some(master) = master {
+            master.resolve_baseline(base_kind, depth, paragraph);
+        }
+        let base = self
+            .active_master
+            .and_then(|idx| self.master_text.get(idx))
+            .and_then(|m| m.level(base_kind, depth));
         if offset.is_some() || paragraph.props.margin_left.is_some() {
             let margin = paragraph
                 .props
