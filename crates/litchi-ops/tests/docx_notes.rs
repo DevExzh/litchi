@@ -332,6 +332,8 @@ fn only_plain_notes_are_admitted() {
             plain.replace(run, &format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/><w:proofErr w:type="spellStart"/>{run}<w:bookmarkEnd w:id="2"/>"#)),
             plain.replace(run, r#"<w:r><w:rPr><w:rPrChange w:id="4"><w:rPr/></w:rPrChange></w:rPr><w:t>Original</w:t></w:r>"#),
             plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:q="urn:foreign" q:val="0"/><x:ext xmlns:x="urn:x"/></w:rPr><w:t>Original</w:t></w:r>"#),
+            plain.replace(&format!("<w:r><w:{kind}Ref/></w:r>"), &format!("<w:r><w:rPr><w:rStyle w:val=\"Mark\"/><w:vertAlign w:val=\"superscript\"/></w:rPr><w:{kind}Ref/></w:r>")),
+            plain.replace(run, &format!(r#"<w:pPr><w:pStyle w:val="Note"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:pBdr><w:top w:val="single"/></w:pBdr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs><w:rPr><w:ins w:id="5"/><w:b/></w:rPr><w:pPrChange w:id="6"><w:pPr><w:jc w:val="left"/></w:pPr></w:pPrChange></w:pPr>{run}"#)),
         ];
         // Each refused note keeps a readable run, so only the structure
         // decides.
@@ -358,6 +360,32 @@ fn only_plain_notes_are_admitted() {
             plain.replace("w:id=\"12\"", "w:id=\"7\""),
             plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:id=\"12\""),
             plain.replace(&format!("<w:{kind} w:id=\"12\">"), &format!("<w:{kind} w:id=\"&#55;\">")),
+            plain.replace(&format!("<w:{kind} w:id=\"12\">"), &format!("<w:{kind} w:id=\"12\" xmlns:type=\"separator\">")),
+            // Readers matching attributes by local name, or finding notes
+            // below the root, select another physical note.
+            plain
+                .replace("xmlns:mc=", "xmlns:x=\"urn:x\" xmlns:mc=")
+                .replace(&format!("<w:{kind} w:id=\"7\">"), &format!("<w:sectPrHolder><w:{kind} w:id=\"7\"><w:p><w:r><w:t>Shadow</w:t></w:r></w:p></w:{kind}></w:sectPrHolder><w:{kind} w:id=\"7\" x:type=\"separator\">")),
+            plain
+                .replace("xmlns:mc=", "xmlns:x=\"urn:x\" xmlns:mc=")
+                .replace(&format!("<w:{kind} w:id=\"12\">"), &format!("<w:{kind} w:id=\"12\" x:type=\"separator\">")),
+            // Compatibility markup elsewhere in the part.
+            plain.replace(&format!("<w:{kind} w:id=\"12\">"), &format!("<mc:AlternateContent><mc:Choice Requires=\"w\"><w:{kind} w:id=\"20\"><w:p/></w:{kind}></mc:Choice></mc:AlternateContent><w:{kind} w:id=\"12\">")),
+            // Namespace declarations written with references.
+            plain.replace(run, &format!("{run}<w:r><w:rPr><z:sz xmlns:z=\"{}&#110;\" z:val=\"18\"/></w:rPr><w:t>Last</w:t></w:r>", &W[..W.len() - 1])),
+            plain.replace(&format!("xmlns:mc=\"{MC}\""), &format!("xmlns:mc=\"{}&#54;\"", &MC[..MC.len() - 1])),
+            // The reference mark's run holds anything besides the mark.
+            plain.replace(&format!("<w:{kind}Ref/>"), &format!("<w:{kind}Ref/><w:t>Marked</w:t>")),
+            plain.replace(&format!("<w:{kind}Ref/>"), &format!("<w:t>Marked</w:t><w:{kind}Ref/>")),
+            plain.replace(&format!("<w:{kind}Ref/>"), &format!("<w:{kind}Ref/><w:tab/>")),
+            plain.replace(&format!("<w:{kind}Ref/>"), &format!("<w:{kind}Ref/><![CDATA[Marked]]>")),
+            plain.replace(&format!("<w:{kind}Ref/>"), &format!("<w:{kind}Ref/><w:{kind}Ref/>")),
+            // Content inside property containers.
+            plain.replace(run, "<w:r><w:rPr><w:r><w:t>Marked</w:t></w:r></w:rPr><w:t>Original</w:t></w:r>"),
+            plain.replace(run, "<w:r><w:rPr>Marked</w:rPr><w:t>Original</w:t></w:r>"),
+            plain.replace(run, &format!("<w:pPr><w:fldSimple w:instr=\"PAGE\">{run}</w:fldSimple></w:pPr>{run}")),
+            plain.replace(run, &format!("<w:pPr><w:rPr><w:t>Marked</w:t></w:rPr></w:pPr>{run}")),
+            plain.replace(run, &format!("<w:pPr><w:sectPr/></w:pPr>{run}")),
         ];
         let cases = accepted
             .into_iter()
@@ -389,12 +417,11 @@ fn only_plain_notes_are_admitted() {
                         let error = result
                             .err()
                             .unwrap_or_else(|| panic!("{kind} {index} {key} {eager}"));
-                        assert!(
-                            matches!(
-                                error.code(),
-                                litchi_ops::Code::UnsupportedCapability
-                                    | litchi_ops::Code::PathNotFound
-                            ),
+                        // The selector resolves, so the refusal names the
+                        // reason rather than a missing note.
+                        assert_eq!(
+                            error.code(),
+                            litchi_ops::Code::UnsupportedCapability,
                             "{kind} {index} {key}: {error:?}"
                         );
                     }

@@ -1834,7 +1834,8 @@ fn note_format_error(source: litchi_docx::document::Error) -> Error {
     let reason = match &source {
         litchi_docx::document::Error::Refused { reason, .. } => match reason {
             Refusal::AmbiguousCompositeSelector => {
-                "the note's identifier is repeated in its part or does not match the note list"
+                "the note's identifier is repeated in its part, a note element declares a \
+                 namespace, or the note is not the element the note list selects"
             },
             Refusal::StoryReference => {
                 "the notes part is also referenced from outside the main document"
@@ -1842,7 +1843,8 @@ fn note_format_error(source: litchi_docx::document::Error) -> Error {
             Refusal::ComplexContent => {
                 "note formatting admits only plain runs of text, tabs and breaks; this note \
                  holds fields, links, content controls, tracked changes, ruby, drawings, \
-                 nested runs, compatibility markup or another structure"
+                 nested runs, text beside its reference mark, or another structure, or its \
+                 part holds compatibility markup or escaped namespace declarations"
             },
             Refusal::ComplexRun => "the note has no run besides its reference mark",
             Refusal::DuplicateProperty => "a run of the note repeats a property this change writes",

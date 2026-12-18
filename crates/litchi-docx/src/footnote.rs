@@ -178,6 +178,18 @@ impl Note {
         self.id
     }
 
+    /// The note element's byte offset in `xml`, when the note was read from
+    /// that very payload rather than from a copy rewritten by markup
+    /// compatibility processing.
+    pub(crate) fn offset_in(&self, xml: &Arc<Vec<u8>>) -> Option<u32> {
+        match &self.xml_data {
+            NoteXmlData::Shared { slice, .. } if Arc::ptr_eq(&slice.arc(), xml) => {
+                Some(slice.start())
+            },
+            _ => None,
+        }
+    }
+
     /// Get the note type.
     #[inline]
     #[must_use]
