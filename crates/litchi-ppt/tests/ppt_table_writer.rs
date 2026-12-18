@@ -221,3 +221,52 @@ fn edits_keep_merged_cells_and_dividers_at_grid_edges() {
     assert_eq!(grid.cell(1, 0), Some("Tall"));
     assert_eq!(grid.cell(2, 2), Some("Wide"));
 }
+
+#[test]
+fn removing_a_row_preserves_distinct_borders_at_the_join() {
+    use litchi_ppt::{
+        Package, RecordType,
+        package::edit::{Position, Target},
+        slide_order::TableChange,
+        writer::table::{CellBorder, CellBorderSide},
+    };
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = Table::new(3, 1).unwrap();
+    for (row, side, color) in [
+        (0, CellBorderSide::Bottom, 0x774422),
+        (2, CellBorderSide::Top, 0x226699),
+    ] {
+        table
+            .set_cell_border(row, 0, side, CellBorder { color, width_pt: 2 })
+            .unwrap();
+    }
+    writer.add_table(slide, 12, 24, table).unwrap();
+    let source = writer.build().unwrap();
+    let p = Position::new;
+    let mut edit = source.edit().unwrap();
+    edit.change_table(Target::new(p(0), p(0)), TableChange::RemoveRow(p(1)))
+        .unwrap();
+    let deck = Package::from_bytes(edit.commit().unwrap().patch().after()).unwrap();
+    let drawing = |deck: &Package| {
+        deck.presentation()
+            .unwrap()
+            .slide_at(0)
+            .unwrap()
+            .unwrap()
+            .record()
+            .find_child(RecordType::PPDrawing)
+            .unwrap()
+            .data
+            .as_slice()
+            .to_vec()
+    };
+    let bytes = drawing(&deck);
+    for color in [0x774422u32, 0x226699] {
+        assert!(bytes.windows(4).any(|v| v == color.to_le_bytes()));
+    }
+    let mut unrelated = deck.edit().unwrap();
+    unrelated.set_slide_hidden(p(0), true).unwrap();
+    let hidden = Package::from_bytes(unrelated.commit().unwrap().patch().after()).unwrap();
+    assert_eq!(drawing(&hidden), bytes);
+}

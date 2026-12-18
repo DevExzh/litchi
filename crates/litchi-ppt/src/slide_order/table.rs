@@ -554,14 +554,17 @@ fn rewrite(
             };
             let end = sizes.len();
             let at = pos.get();
+            // If the default would overflow the short slide anchor,
+            // keep the native neighboring size for blank insertions.
             let size = size.or_else(|| {
-                texts.map(|_| {
-                    if row {
-                        sizes[0]
-                    } else {
-                        table.width() / end as i32
-                    }
-                })
+                let seeds = texts?;
+                let (default, edge) = if row {
+                    (sizes[0], table.top() + table.height())
+                } else {
+                    (table.width() / end as i32, table.left() + table.width())
+                };
+                (!seeds.iter().all(|s| s.is_empty()) || edge + default <= i32::from(i16::MAX))
+                    .then_some(default)
             });
             band(sizes, pos, insert, size)?;
             if insert {
@@ -599,10 +602,12 @@ fn rewrite(
                     }
                     part.rect[axis] -= usize::from(lo > at);
                     part.rect[axis + 2] -= usize::from(hi > at);
-                    // A removed segment vanishes. Adjacent dividers may
-                    // now coincide, so retain just one at the join.
+                    // Collapse only identical dividers at the join. Distinct
+                    // line styles keep their original stacking order.
                     if (lo == at && hi == at + 1)
-                        || (lo == hi && (at..=at + 1).contains(&lo) && !borders.insert(part.rect))
+                        || (lo == hi
+                            && (at..=at + 1).contains(&lo)
+                            && !borders.insert((part.rect, unique(part.shape, &[0xf00b])?)))
                     {
                         if !line {
                             removable(part.shape, false)?;
