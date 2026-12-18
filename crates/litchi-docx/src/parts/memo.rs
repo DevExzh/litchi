@@ -299,9 +299,11 @@ impl VisiblePayload {
     /// kept for the position verdict, and its errors are the projection's
     /// own.
     pub(crate) fn project(raw: &[u8]) -> Result<Self> {
+        static PROFILE: std::sync::LazyLock<litchi_ooxml_common::mce::Capabilities> =
+            std::sync::LazyLock::new(super::document_part::visible_document_capabilities);
         let output = litchi_ooxml_common::mce::process_markup_compatibility(
             raw,
-            &super::document_part::visible_document_capabilities(),
+            &PROFILE,
             &litchi_ooxml_common::mce::Limits::default(),
         )?;
         let preserved = (output.report.alternate_content_count == 0

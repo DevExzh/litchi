@@ -2414,7 +2414,6 @@ fn inspect_relationship_element(
         )?;
         let value = attribute
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .map(|value| value.into_owned())
             .map_err(|error| {
                 OpcError::InvalidRelationshipsManifest(format!(
                     "invalid Relationship attribute value: {error}"
@@ -2426,7 +2425,7 @@ fn inspect_relationship_element(
             limits.max_xml_attribute_bytes() as u64,
         )?;
         match attribute.key.as_ref() {
-            b"Id" => id_attribute = Some(value),
+            b"Id" => id_attribute = Some(value.into_owned()),
             b"Type" => type_attribute = Some(value),
             b"Target" => target_attribute = Some(value),
             b"TargetMode" => target_mode_attribute = Some(value),
@@ -2550,8 +2549,8 @@ fn inspect_relationship_element(
         base_uri: base_uri.to_string(),
         source_uri: source_uri.map(str::to_string),
         r_id: id,
-        reltype: relationship_type,
-        target_ref: target,
+        reltype: relationship_type.into_owned(),
+        target_ref: target.into_owned(),
         target_mode,
     });
     Ok(InspectedRelationship::Stored)
