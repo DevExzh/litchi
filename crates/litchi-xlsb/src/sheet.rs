@@ -364,6 +364,12 @@ impl Worksheet {
         self.cells.get(&(row, col))
     }
 
+    /// Borrow stored cells in row-major order. Cloning the iterator saves a
+    /// position for a second pass without copying cells or seeking by key.
+    pub(crate) fn ordered_cells(&self) -> impl Iterator<Item = &Cell> + Clone {
+        self.cells.values()
+    }
+
     /// Add a merged cell range
     pub fn add_merged_cell(&mut self, merged: MergedCell) {
         self.merged_cells.push(merged);
