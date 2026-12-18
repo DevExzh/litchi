@@ -607,3 +607,36 @@ fn invalid_selectors_use_the_native_footnote_and_endnote_ordinals() {
         ]
     );
 }
+
+#[test]
+fn explicit_paragraph_mark_colours_survive_group_and_plain_resets() {
+    use litchi_convert::OnLoss;
+    use litchi_docx::compose::Block;
+    for body in [
+        r"A\cf3 B\par C\plain D\par",
+        r"\cf3 A{\plain B}C\par",
+        r"\cf3 A\plain B\cf3 C\par",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\colortbl;\red255\green255\blue0;\red34\green68\blue136;\red255\green0\blue0;}}{body}}}"
+        );
+        let result = convert(
+            input.as_bytes(),
+            FileFormat::Docx,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let package = litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let (doc, _) = litchi_docx::compose::read(&package).unwrap();
+        let Block::Paragraph(first) = &doc.body[0] else {
+            panic!()
+        };
+        assert_eq!(
+            first.mark.color.flatten(),
+            Some(litchi_core::RGBColor::new(255, 0, 0))
+        );
+        if let Some(Block::Paragraph(second)) = doc.body.get(1) {
+            assert_eq!(second.mark.color.flatten(), None);
+        }
+    }
+}

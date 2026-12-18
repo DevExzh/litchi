@@ -408,8 +408,10 @@ impl Rendering {
             return;
         }
         // The pre-write limit bounds an eligible document to 1024 blocks.
-        if self.capture_source && self.rtf.marks.len() <= 1024 {
+        if self.capture_source {
             self.defaults.implicit_asian_size |= scope.mark.font.is_some() && !scope.explicit_size;
+        }
+        if (self.capture_source || !self.binary) && self.rtf.marks.len() <= 1024 {
             self.rtf.marks.push(scope.mark);
         }
         if !scope.mark.ordinary()
@@ -446,6 +448,34 @@ impl Rendering {
 }
 
 impl Rendering {
+    /// Retain explicit colours on DOCX paragraph marks. A final text run
+    /// can belong to a nested group whose colour ends before the mark.
+    /// Only map marks when the body and source paragraphs align exactly.
+    pub(in crate::word) fn apply_mark_colors(
+        &self,
+        doc: &mut super::Document,
+        raw: &litchi_rtf::raw::Tree<'_>,
+    ) {
+        use crate::word::model::Block;
+        let marks = &self.rtf.marks;
+        if marks.len() != doc.body.len()
+            || marks.len() > 1024
+            || doc.body.iter().any(|b| !matches!(b, Block::Paragraph(_)))
+        {
+            return;
+        }
+        let table = raw.color_table();
+        for (block, mark) in doc.body.iter_mut().zip(marks) {
+            if let Block::Paragraph(p) = block
+                && let Some(index) = mark.color.and_then(|n| u16::try_from(n).ok())
+                && !table.is_automatic(index)
+                && let Some(c) = table.get(index)
+            {
+                p.mark.color = Some(Some(litchi_core::RGBColor::new(c.red, c.green, c.blue)));
+            }
+        }
+    }
+
     /// Recover the source mark before the target writer's paragraph
     /// conventions can alter it. A section reset clears the active gutter.
     pub(in crate::word) fn resolve_source(
@@ -491,7 +521,7 @@ impl Rendering {
             }
             let table = raw.color_table();
             r.color = Some(mark.color.and_then(|idx| {
-                let idx = idx as u16;
+                let idx = u16::try_from(idx).ok()?;
                 let c = table.get(idx)?;
                 (!table.is_automatic(idx))
                     .then(|| litchi_core::RGBColor::new(c.red, c.green, c.blue))

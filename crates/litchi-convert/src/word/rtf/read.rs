@@ -34,6 +34,8 @@ pub(in crate::word) fn read_model(
     rendering.finish(&mut doc.0, rec)?;
     if resolve_source {
         rendering.resolve_source(&mut doc.0, source.raw(), rec)?;
+    } else if target == FileFormat::Docx {
+        rendering.apply_mark_colors(&mut doc.0, source.raw());
     }
     bridge::count(&doc.0, rec);
     Ok((doc, rendering.defaults))
