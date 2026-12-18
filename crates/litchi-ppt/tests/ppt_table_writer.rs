@@ -148,3 +148,76 @@ fn custom_cell_dimensions_round_trip_to_bounds() {
     assert_eq!((read_table.left(), read_table.top()), (576, 288));
     assert_eq!((read_table.width(), read_table.height()), (1600, 640));
 }
+
+#[test]
+fn edits_keep_merged_cells_and_dividers_at_grid_edges() {
+    use litchi_ppt::{
+        Package,
+        package::edit::{Position, Target},
+        slide_order::TableChange::*,
+        writer::table::{CellBorder, CellBorderSide},
+    };
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = Table::new(3, 3).unwrap();
+    table.merge_cells(0, 0, 2, 1).unwrap();
+    table.merge_cells(2, 1, 1, 2).unwrap();
+    table.set_cell_text(0, 0, "Tall").unwrap();
+    table.set_cell_text(2, 1, "Wide").unwrap();
+    table.set_cell_fill_rgb(0, 0, 0x123456).unwrap();
+    table
+        .set_cell_border(
+            0,
+            0,
+            CellBorderSide::Right,
+            CellBorder {
+                color: 0x336699,
+                width_pt: 2,
+            },
+        )
+        .unwrap();
+    writer.add_table(slide, 32, 24, table).unwrap();
+    let source = writer.build().unwrap();
+    let p = Position::new;
+    let target = Target::new(p(0), p(0));
+    let mut edit = source.edit().unwrap();
+    for change in [InsertRow(p(1)), InsertColumn(p(2))] {
+        assert!(matches!(
+            edit.change_table(target, change),
+            Err(litchi_ppt::package::edit::Error::Native(
+                litchi_ppt::slide_order::Error::Refused(_)
+            ))
+        ));
+        assert_eq!(edit.operation_count(), 0);
+    }
+    edit.insert_table_row(target, p(0), Some(200), &["Top"])
+        .unwrap();
+    edit.insert_table_column(target, p(1), Some(400), "New")
+        .unwrap();
+    let bytes = edit.commit().unwrap().patch().after().to_vec();
+    let deck = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(deck.to_bytes().unwrap(), bytes);
+    let presentation = deck.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    let grid = slide.shapes().unwrap()[0].as_table().unwrap();
+    assert_eq!(grid.column_widths(), [800, 400, 800, 800]);
+    assert_eq!(grid.row_heights(), [200, 320, 320, 320]);
+    assert_eq!(grid.cell_span(1, 0), Some((1, 2)));
+    assert_eq!(grid.cell_span(3, 2), Some((2, 1)));
+    assert_eq!(grid.cell(0, 0), Some("Top"));
+    assert_eq!(grid.cell(3, 1), Some("New"));
+    let id = grid.cell_shape_id(1, 0);
+    let mut edit = deck.edit().unwrap();
+    edit.change_table(target, RemoveRow(p(1))).unwrap();
+    edit.change_table(target, RemoveColumn(p(3))).unwrap();
+    let after = edit.commit().unwrap();
+    let mut reader = reopen(after.patch().after().to_vec());
+    let presentation = reader.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let grid = slides[0].shapes().unwrap()[0].as_table().unwrap();
+    assert_eq!((grid.width(), grid.height()), (2000, 840));
+    assert_eq!(grid.cell_shape_id(1, 0), id);
+    assert_eq!(grid.cell_span(1, 0), Some((1, 1)));
+    assert_eq!(grid.cell(1, 0), Some("Tall"));
+    assert_eq!(grid.cell(2, 2), Some("Wide"));
+}

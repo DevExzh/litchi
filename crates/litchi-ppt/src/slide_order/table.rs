@@ -38,7 +38,14 @@ pub enum TableChange {
 fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "table",
-        reason: "table structure needs an unscaled rectangular grid of independent cell shapes without divider lines or dependent records",
+        reason: "table edits require a rectangular grid with identifiable edges and no dependent records",
+    })
+}
+
+fn split_merge() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "table",
+        reason: "the edit would split a merged cell or hide a grid edge",
     })
 }
 
@@ -74,8 +81,8 @@ fn coordinates(input: &[u8]) -> Result<[i32; 4]> {
     ])
 }
 
-fn edges(sizes: &[i32]) -> Result<Vec<i32>> {
-    let mut edges = vec![0i32];
+fn edges(start: i32, sizes: &[i32]) -> Result<Vec<i32>> {
+    let mut edges = vec![start];
     for &size in sizes {
         if size <= 0 {
             return Err(unsupported());
@@ -89,11 +96,24 @@ fn edges(sizes: &[i32]) -> Result<Vec<i32>> {
     Ok(edges)
 }
 
-/// The first child owns the group box, the row-size array and the slide
-/// anchor. An independent line shape or a displaced cell is not a grid slot.
+// Index the physical shapes by grid edges. A merge has only one shape,
+// and borders can be independent lines running along several cells.
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    shape: &'a [u8],
+    rect: [usize; 4],
+    duplicate: bool,
+}
+
+impl Part<'_> {
+    fn line(&self) -> bool {
+        self.rect[0] == self.rect[2] || self.rect[1] == self.rect[3]
+    }
+}
+
 struct Grid<'a> {
     header: &'a [u8],
-    cells: Vec<&'a [u8]>,
+    parts: Vec<Part<'a>>,
     widths: Vec<i32>,
     heights: Vec<i32>,
     left: i16,
@@ -110,8 +130,10 @@ impl<'a> Grid<'a> {
         let mut children = wire::children(group)?;
         let header = children.next().transpose()?.ok_or_else(unsupported)?;
         let fields = wire::child_list(header)?;
-        let [bounds, shape, properties, anchor] = fields.as_slice() else {
-            return Err(unsupported());
+        let (bounds, shape, properties, anchor) = match fields.as_slice() {
+            [b, s, p, a] => (b, s, p, a),
+            [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => (b, s, p, a),
+            _ => return Err(unsupported()),
         };
         if wire::record_type(header)? != SHAPE
             || wire::record_type(bounds)? != 0xf009
@@ -125,11 +147,12 @@ impl<'a> Grid<'a> {
         {
             return Err(unsupported());
         }
-        let [x, y, width, height] = coordinates(wire::payload(bounds)?)?;
+        let [x, y, right, bottom] = coordinates(wire::payload(bounds)?)?;
         let short = |n: usize| i16::from_le_bytes([anchor[n], anchor[n + 1]]);
         let (top, left) = (short(8), short(10));
-        if (x, y) != (0, 0)
-            || width != i32::from(short(12)) - i32::from(left)
+        let width = right.checked_sub(x).ok_or_else(unsupported)?;
+        let height = bottom.checked_sub(y).ok_or_else(unsupported)?;
+        if width != i32::from(short(12)) - i32::from(left)
             || height != i32::from(short(14)) - i32::from(top)
         {
             return Err(unsupported());
@@ -137,71 +160,89 @@ impl<'a> Grid<'a> {
         let data = wire::payload(properties)?;
         let rows = table.rows();
         if data.len() != 18 + 4 * rows
-            || data[..8] != [0x9f, 3, 1, 0, 0, 0, 0xa0, 0x83]
+            || data[..7] != [0x9f, 3, 1, 0, 0, 0, 0xa0]
+            || !matches!(data[7], 0x83 | 0xc3)
             || word(data, 8)? as usize != data.len() - 12
             || data[12..14] != (rows as u16).to_le_bytes()
-            || data[14..16] != data[12..14]
+            || u16::from_le_bytes([data[14], data[15]]) < rows as u16
             || data[16..18] != [4, 0]
         {
             return Err(unsupported());
         }
-        let heights = data[18..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|v| i32::from_le_bytes(*v))
-            .collect::<Vec<_>>();
-        let mut widths = Vec::with_capacity(table.columns());
-        let mut cells = Vec::with_capacity(count);
-        let ys = edges(&heights)?;
-        let mut left_edge = 0;
-        for (i, child) in children.enumerate() {
+        // The slide anchor and the group can have different origins. The
+        // last cell ends at the group bound in child coordinates.
+        let sizes = |mut sizes: Vec<i32>, total: i32| -> Result<Vec<i32>> {
+            sizes.pop().ok_or_else(unsupported)?;
+            let last = sizes
+                .iter()
+                .try_fold(total, |a, &n| a.checked_sub(n))
+                .ok_or_else(unsupported)?;
+            sizes.push(last);
+            Ok(sizes)
+        };
+        let widths = sizes(table.column_widths(), width)?;
+        let heights = sizes(table.row_heights(), height)?;
+        let xs = edges(x, &widths)?;
+        let ys = edges(y, &heights)?;
+        let mut parts = Vec::new();
+        let mut occupied = vec![false; count];
+        for child in children {
             let child = child?;
-            if i >= count || wire::record_type(child)? != SHAPE {
-                return Err(unsupported());
-            }
-            super::order::cell(child)?;
-            let (row, col) = (i / table.columns(), i % table.columns());
-            let id = wire::shape_id_of(child)?.ok_or_else(unsupported)?;
-            if table.cell_shape_id(row, col) != Some(id)
-                || table.cell_span(row, col) != Some((1, 1))
-            {
+            if wire::record_type(child)? != SHAPE || wire::record_version(child)? != 15 {
                 return Err(unsupported());
             }
             let sp = unique(child, &[FSP])?;
-            if sp.len() != 16 || wire::record_instance(sp)? != 1 || word(sp, 12)? != 0xa02 {
+            if sp.len() != 16 || word(sp, 12)? != 0xa02 {
                 return Err(unsupported());
-            }
-            for field in wire::children(child)? {
-                let field = field?;
-                if !matches!(wire::record_type(field)?, FSP | ANCHOR | TEXT | 0xf00b) {
-                    return Err(unsupported());
-                }
             }
             let [x1, y1, x2, y2] = coordinates(wire::payload(unique(child, &[ANCHOR])?)?)?;
-            if x1 != left_edge || x2 <= x1 || x2 > width || y1 != ys[row] || y2 != ys[row + 1] {
+            let edge = |axis: &[i32], value| axis.binary_search(&value).map_err(|_| unsupported());
+            let rect = [
+                edge(&xs, x1)?,
+                edge(&ys, y1)?,
+                edge(&xs, x2)?,
+                edge(&ys, y2)?,
+            ];
+            let [c, r, end, bottom] = rect;
+            let part = Part {
+                shape: child,
+                rect,
+                duplicate: false,
+            };
+            if c > end || r > bottom || (c == end && r == bottom) {
                 return Err(unsupported());
             }
-            if row == 0 {
-                widths.push(x2 - x1);
-            } else if widths[col] != x2 - x1 {
-                return Err(unsupported());
-            }
-            left_edge = x2;
-            if col + 1 == table.columns() {
-                if x2 != width {
+            if part.line() {
+                let fields = wire::child_list(child)?;
+                if wire::record_instance(sp)? != 20
+                    || !matches!(fields.as_slice(),[f,opt,a] if wire::record_type(f)?==FSP && wire::record_type(opt)?==0xf00b && wire::record_type(a)?==ANCHOR)
+                {
                     return Err(unsupported());
                 }
-                left_edge = 0;
+            } else {
+                super::order::cell(child)?;
+                if wire::record_instance(sp)? != 1
+                    || table.cell_shape_id(r, c) != Some(word(sp, 8)?)
+                    || table.cell_span(r, c) != Some((end - c, bottom - r))
+                {
+                    return Err(unsupported());
+                }
+                for row in r..bottom {
+                    for col in c..end {
+                        if std::mem::replace(&mut occupied[row * table.columns() + col], true) {
+                            return Err(unsupported());
+                        }
+                    }
+                }
             }
-            cells.push(child);
+            parts.push(part);
         }
-        if cells.len() != count || ys[rows] != height {
+        if occupied.contains(&false) {
             return Err(unsupported());
         }
         Ok(Self {
             header,
-            cells,
+            parts,
             widths,
             heights,
             left,
@@ -209,12 +250,12 @@ impl<'a> Grid<'a> {
         })
     }
 
-    fn header(&self, width: i32, height: i32) -> Result<Vec<u8>> {
-        let right = i16::try_from(i32::from(self.left) + width).map_err(|_| invalid())?;
-        let bottom = i16::try_from(i32::from(self.top) + height).map_err(|_| invalid())?;
-        let mut bounds = [0u8; 16];
-        bounds[8..12].copy_from_slice(&width.to_le_bytes());
-        bounds[12..].copy_from_slice(&height.to_le_bytes());
+    fn header(&self, right: i32, bottom: i32) -> Result<Vec<u8>> {
+        let right = i16::try_from(right).map_err(|_| invalid())?;
+        let bottom = i16::try_from(bottom).map_err(|_| invalid())?;
+        let bounds = [self.left, self.top, right, bottom]
+            .map(|v| i32::from(v).to_le_bytes())
+            .concat();
         let anchor = [self.top, self.left, right, bottom]
             .map(i16::to_le_bytes)
             .concat();
@@ -232,10 +273,10 @@ impl<'a> Grid<'a> {
     }
 }
 
-fn band(sizes: &mut Vec<i32>, pos: Position, insert: bool) -> Result<()> {
+fn band(sizes: &mut Vec<i32>, pos: Position, insert: bool, size: Option<i32>) -> Result<()> {
     let index = pos.get();
     if insert && index <= sizes.len() && sizes.len() < crate::writer::MAX_TABLE_DIMENSION {
-        sizes.insert(index, sizes[index.min(sizes.len() - 1)]);
+        sizes.insert(index, size.unwrap_or(sizes[index.min(sizes.len() - 1)]));
     } else if !insert && index < sizes.len() && sizes.len() > 1 {
         sizes.remove(index);
     } else {
@@ -261,6 +302,7 @@ fn removable(cell: &[u8], merge: bool) -> Result<()> {
             RecordType::TextHeaderAtom
             | RecordType::TextBytesAtom
             | RecordType::TextCharsAtom
+            | RecordType::TextRulerAtom
             | RecordType::StyleTextPropAtom => {},
             _ => return Err(unsupported()),
         }
@@ -269,7 +311,13 @@ fn removable(cell: &[u8], merge: bool) -> Result<()> {
 }
 
 impl Transaction {
-    pub(crate) fn change_table(&mut self, target: Target, change: TableChange) -> Result<()> {
+    pub(crate) fn change_table(
+        &mut self,
+        target: Target,
+        change: TableChange,
+        size: Option<i32>,
+        texts: Option<&[&str]>,
+    ) -> Result<()> {
         let position = target.slide();
         self.require_position(position)?;
         let pid = self.document.slides()?[position.get()].persist_id();
@@ -353,7 +401,15 @@ impl Transaction {
         self.stage_records(Some(position), true, |view| {
             let record = view.slide.ok_or_else(unsupported)?.bytes;
             let document = view.document.ok_or_else(unsupported)?;
-            rewrite(record, document, table, &refs.shape_ids, change)
+            rewrite(
+                record,
+                document,
+                table,
+                &refs.shape_ids,
+                change,
+                size,
+                texts,
+            )
         })?;
         if grows {
             blank::validate(&self.working)?;
@@ -368,6 +424,8 @@ fn rewrite(
     table: &TableShape,
     ids: &BTreeSet<u32>,
     change: TableChange,
+    size: Option<i32>,
+    texts: Option<&[&str]>,
 ) -> Result<Replacement> {
     use TableChange::*;
     let dg = unique(slide, &[DRAWING, DG])?;
@@ -395,98 +453,177 @@ fn rewrite(
     }
     let (start, original) = selected.ok_or_else(unsupported)?;
     let mut grid = Grid::read(original, table)?;
-    let mut rows = (0..table.rows()).map(Some).collect::<Vec<_>>();
-    let mut cols = (0..table.columns()).map(Some).collect::<Vec<_>>();
-    let mut merge = None;
+    let old_count = grid.parts.len();
+    let mut live = ids.clone();
+    let mut parts = Vec::new();
+    let mut inserted = None;
     match change {
-        InsertRow(pos) => {
-            band(&mut grid.heights, pos, true)?;
-            rows.insert(pos.get(), None);
-        },
-        InsertColumn(pos) => {
-            band(&mut grid.widths, pos, true)?;
-            cols.insert(pos.get(), None);
-        },
-        RemoveRow(pos) => {
-            band(&mut grid.heights, pos, false)?;
-            rows.remove(pos.get());
-        },
-        RemoveColumn(pos) => {
-            band(&mut grid.widths, pos, false)?;
-            cols.remove(pos.get());
-        },
         Merge {
             row,
             column,
-            rows: height,
-            columns: width,
+            rows,
+            columns,
         } => {
             let (r, c) = (row.get(), column.get());
-            if height == 0
-                || width == 0
-                || height > rows.len().saturating_sub(r)
-                || width > cols.len().saturating_sub(c)
+            if rows == 0
+                || columns == 0
+                || rows > table.rows().saturating_sub(r)
+                || columns > table.columns().saturating_sub(c)
             {
                 return Err(invalid());
             }
-            if (width > 1 && height == rows.len()) || (height > 1 && width == cols.len()) {
-                return Err(unsupported());
-            }
-            merge = Some((r, c, height, width));
-        },
-    }
-    let covered = merge.map_or(0, |(_, _, h, w)| h * w - 1);
-    let delta = (rows.len() * cols.len() - covered) as i32 - grid.cells.len() as i32;
-    let (updated, mut next) =
-        blank::resize_drawing(document, u32::from(wire::record_instance(fdg)?), ids, delta)?;
-    let xs = edges(&grid.widths)?;
-    let ys = edges(&grid.heights)?;
-    let mut payload = grid.header(xs[cols.len()], ys[rows.len()])?;
-    let mut live = ids.clone();
-    for (i, cell) in grid.cells.iter().enumerate() {
-        let (r, c) = (i / table.columns(), i % table.columns());
-        let omitted = match change {
-            RemoveRow(pos) => pos.get() == r,
-            RemoveColumn(pos) => pos.get() == c,
-            _ => false,
-        };
-        if omitted {
-            removable(cell, false)?;
-            live.remove(&table.cell_shape_id(r, c).ok_or_else(unsupported)?);
-        }
-    }
-    for (r, old_row) in rows.iter().enumerate() {
-        for (c, old_col) in cols.iter().enumerate() {
-            let mut bounds = [xs[c], ys[r], xs[c + 1], ys[r + 1]];
-            if let (Some(row), Some(col)) = (old_row, old_col) {
-                let cell = grid.cells[row * table.columns() + col];
-                if let Some((top, left, height, width)) = merge
-                    && (top..top + height).contains(&r)
-                    && (left..left + width).contains(&c)
-                {
-                    if (top, left) != (r, c) {
-                        removable(cell, true)?;
-                        live.remove(&table.cell_shape_id(r, c).ok_or_else(unsupported)?);
-                        continue;
-                    }
-                    bounds[2] = xs[c + width];
-                    bounds[3] = ys[r + height];
-                }
-                payload.extend(blank::replace_nested(
-                    cell,
-                    &[ANCHOR],
-                    &bounds.map(i32::to_le_bytes).concat(),
-                )?);
-            } else {
-                let cell =
-                    crate::writer::table::empty_cell(next, bounds).map_err(|_| unsupported())?;
-                payload.extend(cell);
-                if !live.insert(next) {
+            for mut part in grid.parts.drain(..) {
+                let [x, y, right, bottom] = part.rect;
+                if right != x + 1 || bottom != y + 1 {
                     return Err(unsupported());
                 }
-                next += 1;
+                if (r..r + rows).contains(&y) && (c..c + columns).contains(&x) {
+                    if (x, y) != (c, r) {
+                        removable(part.shape, true)?;
+                        live.remove(&wire::shape_id_of(part.shape)?.ok_or_else(unsupported)?);
+                        continue;
+                    }
+                    part.rect = [c, r, c + columns, r + rows];
+                }
+                parts.push(part);
             }
+        },
+        InsertRow(pos) | InsertColumn(pos) | RemoveRow(pos) | RemoveColumn(pos) => {
+            let insert = matches!(change, InsertRow(_) | InsertColumn(_));
+            let row = matches!(change, InsertRow(_) | RemoveRow(_));
+            let axis = usize::from(row);
+            let sizes = if row {
+                &mut grid.heights
+            } else {
+                &mut grid.widths
+            };
+            let end = sizes.len();
+            let at = pos.get();
+            let size = size.or_else(|| {
+                texts.map(|_| {
+                    if row {
+                        sizes[0]
+                    } else {
+                        table.width() / end as i32
+                    }
+                })
+            });
+            band(sizes, pos, insert, size)?;
+            if insert {
+                inserted = Some((row, at));
+            }
+            let mut borders = BTreeSet::new();
+            for mut part in grid.parts.drain(..) {
+                let line = part.line();
+                let (lo, hi) = (part.rect[axis], part.rect[axis + 2]);
+                if insert {
+                    if !line && lo < at && at < hi {
+                        return Err(split_merge());
+                    }
+                    // Copy the divider at the cut. Lengthen the segments
+                    // bordering the band whose size the new band inherits.
+                    if lo == at && hi == at {
+                        parts.push(Part {
+                            duplicate: true,
+                            ..part
+                        });
+                    }
+                    part.rect[axis] += usize::from(lo > at || (lo == at && (!line || hi == at)));
+                    part.rect[axis + 2] +=
+                        usize::from(hi > at || lo == at || (at == end && hi == end));
+                } else {
+                    if !line
+                        && lo <= at
+                        && at < hi
+                        && hi - lo > 1
+                        && part.rect[3 - axis] - part.rect[1 - axis] > 1
+                    {
+                        return Err(split_merge());
+                    }
+                    part.rect[axis] -= usize::from(lo > at);
+                    part.rect[axis + 2] -= usize::from(hi > at);
+                    // A removed segment vanishes. Adjacent dividers may
+                    // now coincide, so retain just one at the join.
+                    if (lo == at && hi == at + 1) || (lo == hi && !borders.insert(part.rect)) {
+                        if !line {
+                            removable(part.shape, false)?;
+                        }
+                        live.remove(&wire::shape_id_of(part.shape)?.ok_or_else(unsupported)?);
+                        continue;
+                    }
+                }
+                parts.push(part);
+            }
+        },
+    }
+    let xs = edges(i32::from(grid.left), &grid.widths)?;
+    let ys = edges(i32::from(grid.top), &grid.heights)?;
+    let (cols, rows) = (grid.widths.len(), grid.heights.len());
+    let added = inserted.map_or(0, |(row, _)| if row { cols } else { rows });
+    let delta = (parts.len() + added) as i32 - old_count as i32;
+    let (updated, mut next) =
+        blank::resize_drawing(document, u32::from(wire::record_instance(fdg)?), ids, delta)?;
+    let mut payload = grid.header(xs[cols], ys[rows])?;
+    let mut starts = [vec![false; cols], vec![false; rows]];
+    let bounds = |[c, r, right, bottom]: [usize; 4]| [xs[c], ys[r], xs[right], ys[bottom]];
+    let mut allocate = || {
+        let id = next;
+        if !live.insert(id) {
+            return Err(unsupported());
         }
+        next += 1;
+        Ok(id)
+    };
+    if let Some((row, at)) = inserted {
+        let texts = texts.unwrap_or_default();
+        if texts.len() > added {
+            return Err(invalid());
+        }
+        for i in 0..added {
+            let (c, r) = if row { (i, at) } else { (at, i) };
+            let text = texts
+                .get(if row { i } else { 0 })
+                .copied()
+                .unwrap_or_default();
+            if text.contains('\0') {
+                return Err(invalid());
+            }
+            crate::text_edit::check_slide_text_bytes(if text.is_ascii() {
+                text.len()
+            } else {
+                text.encode_utf16().count() * 2
+            })?;
+            let cell = crate::writer::table::inserted_cell(
+                allocate()?,
+                text,
+                bounds([c, r, c + 1, r + 1]),
+            )
+            .map_err(|_| unsupported())?;
+            payload.extend(cell);
+            starts[0][c] = true;
+            starts[1][r] = true;
+        }
+    }
+    for part in parts {
+        if !part.line() {
+            starts[0][part.rect[0]] = true;
+            starts[1][part.rect[1]] = true;
+        }
+        let mut shape = blank::replace_nested(
+            part.shape,
+            &[ANCHOR],
+            &bounds(part.rect).map(i32::to_le_bytes).concat(),
+        )?;
+        if part.duplicate {
+            let mut sp = wire::payload(unique(&shape, &[FSP])?)?.to_vec();
+            sp[..4].copy_from_slice(&allocate()?.to_le_bytes());
+            shape = blank::replace_nested(&shape, &[FSP], &sp)?;
+        }
+        payload.extend(shape);
+    }
+    // Readers recover the logical grid from the distinct cell origins.
+    if starts.iter().any(|axis| axis.contains(&false)) {
+        return Err(split_merge());
     }
     let mut new_group = Vec::from(&group[8..start]);
     new_group.extend(wire::rebuild(original, &payload)?);
