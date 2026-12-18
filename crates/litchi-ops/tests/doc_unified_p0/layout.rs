@@ -1524,3 +1524,38 @@ fn replay_keeps_explicit_off_run_effects_and_groups_overrides() {
         );
     }
 }
+
+#[test]
+fn successive_replay_items_preserve_both_members_of_exclusive_pairs() {
+    use litchi_ops::BatchItem;
+    let run = "/body/p[1]/r[1]";
+    let set = |path: &'static str, props| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        item
+    };
+    for (first, second) in [("strike", "dstrike"), ("caps", "smallcaps")] {
+        for (on, off) in [(first, second), (second, first)] {
+            for enable_first in [true, false] {
+                let mut meta = BatchItem::new("meta");
+                meta.dump_version = Some(2);
+                let mut items = [
+                    meta,
+                    set("/body/p[1]", Props::new().with(Key::wire("text"), "sample")),
+                    set(run, Props::new().with(Key::wire(on), true)),
+                    set(run, Props::new().with(Key::wire(off), false)),
+                ];
+                if !enable_first {
+                    items.swap(2, 3);
+                }
+                let blank = create(litchi_core::FileFormat::Doc).unwrap();
+                let result = blank.batch(&items, BatchMode::Atomic).unwrap();
+                let back = reopen(result.file());
+                assert_eq!(prop(&back, run, on).as_deref(), Some("true"));
+                assert_eq!(prop(&back, run, off).as_deref(), Some("false"));
+                strict_doc_roundtrip(&back);
+            }
+        }
+    }
+}
