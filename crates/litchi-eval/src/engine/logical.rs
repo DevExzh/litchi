@@ -94,11 +94,6 @@ fn logical_aggregate(
                 },
                 CellValue::String(s) if direct && s.eq_ignore_ascii_case("TRUE") => true,
                 CellValue::String(s) if direct && s.eq_ignore_ascii_case("FALSE") => false,
-                // Text supplied directly must read as a logical value.
-                CellValue::String(_) if direct => {
-                    error.get_or_insert_with(|| CellValue::Error("#VALUE!".to_owned()));
-                    return Ok(());
-                },
                 CellValue::Empty | CellValue::String(_) => return Ok(()),
                 _ => to_bool(value),
             };
@@ -204,6 +199,24 @@ pub(crate) fn switch_branch<'a>(
 mod tests {
     use super::*;
     use crate::parser::Expr;
+
+    #[test]
+    fn direct_text_that_is_not_logical_is_skipped() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (formula, expected) in [
+            (r#"AND("1",1)"#, CellValue::Bool(true)),
+            (r#"OR("TRUE",0)"#, CellValue::Bool(true)),
+            (r#"AND("1")"#, CellValue::Error("#VALUE!".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
+        }
+    }
 
     fn bool_expr(b: bool) -> Expr {
         Expr::Literal(CellValue::Bool(b))

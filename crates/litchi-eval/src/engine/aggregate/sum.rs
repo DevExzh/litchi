@@ -203,7 +203,6 @@ mod tests {
             ("SUM(A1:A7)", float(10.0)),
             ("AND(TRUE,IF(TRUE,A7))", CellValue::Bool(true)),
             ("AND(IF(TRUE,A7))", value_error()),
-            (r#"AND(TRUE,"abc")"#, value_error()),
             (r#"OR(FALSE,"true")"#, CellValue::Bool(true)),
         ] {
             let expr = parse_expression("Sheet1", text).unwrap();

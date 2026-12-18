@@ -871,12 +871,7 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     if let Some(error) = error {
         return Ok(error);
     }
-    if periods < 2
-        || present_cost == 0.0
-        || future_income == 0.0
-        || finance_rate == -1.0
-        || reinvest_rate == -1.0
-    {
+    if periods < 2 || present_cost == 0.0 || finance_rate == -1.0 || reinvest_rate == -1.0 {
         return Ok(CellValue::Error("#DIV/0!".into()));
     }
     let result = (future_income / present_cost).powf(1.0 / (periods - 1) as f64) - 1.0;
@@ -1888,7 +1883,8 @@ mod tests {
     }
 
     #[test]
-    fn mirr_requires_a_positive_flow() {
+    fn mirr_without_a_positive_flow_is_minus_one() {
+        // Excel compounds no income, so the rate is -100%.
         use crate::parser::parse_expression;
         let engine = crate::engine::test_helpers::TestEngine::new();
         engine.add_range(
@@ -1903,7 +1899,7 @@ mod tests {
             let expr = parse_expression("Sheet1", formula).unwrap();
             assert_eq!(
                 evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
-                CellValue::Error("#DIV/0!".into()),
+                CellValue::Float(-1.0),
                 "{formula}"
             );
         }
