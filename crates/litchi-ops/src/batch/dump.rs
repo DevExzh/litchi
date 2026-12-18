@@ -1333,10 +1333,6 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     #[cfg(feature = "xlsx")]
     let workbook_start = out.items.len();
-    #[cfg(feature = "xlsx")]
-    let mut layouts = Vec::new();
-    #[cfg(feature = "xlsx")]
-    let mut layout_index = litchi_xlsx::workbook::settings::LayoutIndex::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1348,17 +1344,6 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             continue;
         }
         sheets += 1;
-        #[cfg(feature = "xlsx")]
-        let props = if let Some(node) = child.as_xlsx() {
-            let (tab, layout, protect) = node.dump_sheet(&mut layout_index, &mut out.warnings)?;
-            if !layout.is_empty() || protect {
-                layouts.push((sheets, layout, protect));
-            }
-            tab
-        } else {
-            out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?
-        };
-        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
@@ -1447,37 +1432,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 "dump skipped the XLSX palette because a new workbook has no theme",
             ));
         }
-        let mut seed = None;
         if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
             &mut out.items,
             workbook_start,
             &mut settings,
             calculation,
-            &mut seed,
         ) {
             out.warnings.push(warning);
         }
         out.set("/", settings);
-        let start = out.items.len();
-        if !layouts.is_empty() {
-            let extra = layouts
-                .iter()
-                .map(|(_, p, on)| usize::from(!p.is_empty()) + usize::from(*on))
-                .sum();
-            out.items.reserve_exact(extra);
-        }
-        for (index, props, protect) in layouts {
-            let path = format!("/sheet[{index}]");
-            out.set(&path, props);
-            if protect {
-                out.set(&path, Props::new().with(crate::Key::wire("protect"), true));
-            }
-        }
-        if let Some(warning) =
-            crate::format::xlsx::write::dump::plan_layout(&mut out.items, start, seed)
-        {
-            out.warnings.push(warning);
-        }
     }
     Ok(())
 }

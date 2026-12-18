@@ -30,7 +30,7 @@ fn text(bytes: &[u8], name: &str) -> String {
 }
 
 #[test]
-fn layout_preserves_parts_and_replays_in_both_owners() {
+fn layout_preserves_parts_in_both_owners() {
     let bytes = fixture();
     for eager in [false, true] {
         let file = open_bytes_owner(bytes.clone(), eager);
@@ -85,17 +85,6 @@ fn layout_preserves_parts_and_replays_in_both_owners() {
             reopened.set(TAB, layout()).unwrap().to_bytes().unwrap(),
             saved
         );
-        let dump = reopened.dump().unwrap();
-        assert_eq!(
-            dump.items().last().unwrap().props.as_ref().unwrap(),
-            &layout()
-        );
-        let replay = create(FileFormat::Xlsx)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .unwrap();
-        let round = open_bytes_owner(replay.file().to_bytes().unwrap(), !eager);
-        assert_eq!(round.dump().unwrap().items(), dump.items());
     }
 }
 
@@ -285,7 +274,7 @@ fn print_titles_refuse_ambiguous_names_and_non_scalar_formulas() {
 }
 
 #[test]
-fn a_second_sheets_titles_replay_without_changing_the_first() {
+fn a_second_sheets_titles_leave_the_first_unchanged() {
     use litchi_ops::{ElementKind, NewNode};
     let file = create(FileFormat::Xlsx)
         .unwrap()
@@ -302,12 +291,6 @@ fn a_second_sheets_titles_replay_without_changing_the_first() {
     let book = text(&bytes, BOOK);
     assert!(book.contains("localSheetId=\"1\""), "{book}");
     assert!(book.contains("&apos;Other&apos;!$A:$C"), "{book}");
-    let dump = edited.dump().unwrap();
-    let replay = create(FileFormat::Xlsx)
-        .unwrap()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap();
-    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
 
 fn blank_with(sheet: &str, names: &str) -> Vec<u8> {
@@ -320,32 +303,6 @@ fn blank_with(sheet: &str, names: &str) -> Vec<u8> {
             book.insert_str(book.find("</sheets>").unwrap() + 9, names);
         },
     )
-}
-
-fn replay(file: &File, expected_warnings: &[&str]) -> Vec<u8> {
-    let dump = file.dump().unwrap();
-    assert_eq!(
-        dump.warnings().len(),
-        expected_warnings.len(),
-        "{:?}",
-        dump.warnings()
-    );
-    for block in expected_warnings {
-        assert!(
-            dump.warnings()
-                .iter()
-                .any(|e| e.to_string().contains(block)),
-            "{block}: {:?}",
-            dump.warnings()
-        );
-    }
-    create(FileFormat::Xlsx)
-        .unwrap()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap()
-        .file()
-        .to_bytes()
-        .unwrap()
 }
 
 #[test]
@@ -370,23 +327,6 @@ fn restrictions_preserve_the_sheet_switch_and_dormant_verifiers() {
                     .set("/sheet[1]/A1", Props::new().with(Key::wire("value"), 5))
                     .unwrap();
             }
-            let warnings = if verifier.is_empty() {
-                &[][..]
-            } else {
-                &["protection"][..]
-            };
-            let xml = text(&replay(&edited, warnings), GRID);
-            assert_eq!(
-                xml.contains("sheetProtection"),
-                verifier.is_empty(),
-                "{xml}"
-            );
-            assert_eq!(xml.contains("sort=\"0\""), verifier.is_empty(), "{xml}");
-            assert_eq!(
-                xml.contains(" sheet=\"1\""),
-                enabled == " sheet='1'" && verifier.is_empty(),
-                "{xml}"
-            );
         }
     }
     let original = create(FileFormat::Xlsx).unwrap();
@@ -408,68 +348,23 @@ fn restrictions_preserve_the_sheet_switch_and_dormant_verifiers() {
 }
 
 #[test]
-fn protection_replay_never_reconstructs_only_part_of_the_policy() {
-    for attrs in [
-        "sheet='1' deleteRows='0' sort='0' formatColumns='0' objects='1'",
-        "sheet='1' password='ABC1' sort='0'",
-        "sheet='1' selectLockedCells='0'",
-    ] {
-        let bytes = blank_with(&format!("<sheetData/><sheetProtection {attrs}/>"), "");
-        for eager in [false, true] {
-            let sheet = text(
-                &replay(&open_bytes_owner(bytes.clone(), eager), &["protection"]),
-                GRID,
-            );
-            assert!(!sheet.contains("sheetProtection"), "{sheet}");
-        }
-    }
-    let file = open_bytes_owner(
-        blank_with("<sheetData/><sheetProtection sheet='1'/>", ""),
-        false,
-    );
-    assert!(text(&replay(&file, &[]), GRID).contains("sheet=\"1\""));
-}
-
-#[test]
-fn replay_isolates_views_protection_print_options_and_margins() {
-    let view = "<sheetView workbookViewId='0' showGridLines='0'/>";
-    let margin = "<pageMargins left='.25' right='.5' top='1' bottom='1' header='.2' footer='.3'/>";
-    for (views, warnings) in [
-        (format!("{view}<extLst/>"), vec!["print options"]),
-        (
-            format!("{view}<sheetView workbookViewId='1'/>"),
-            vec!["sheet view", "print options"],
-        ),
-    ] {
-        let sheet = format!(
-            "<sheetViews>{views}</sheetViews><sheetData><row r='1'><c r='A1'><v>3</v></c></row></sheetData><sheetProtection sort='0' sheet='1'/><printOptions gridLines='1'/>{margin}"
+fn view_extensions_survive_a_gridline_change() {
+    let sheet = "<sheetViews><sheetView workbookViewId='0' showGridLines='0'/><extLst/></sheetViews><sheetData/>";
+    for eager in [true, false] {
+        let file = open_bytes_owner(blank_with(sheet, ""), eager);
+        let changed = file
+            .set(TAB, Props::new().with(Key::wire("gridlines"), true))
+            .unwrap();
+        let xml = text(&changed.to_bytes().unwrap(), GRID);
+        assert!(
+            xml.contains("showGridLines='1'") && xml.contains("<extLst/>"),
+            "{xml}"
         );
-        for eager in [true, false] {
-            let f = open_bytes_owner(blank_with(&sheet, ""), eager);
-            let output = text(&replay(&f, &warnings), GRID);
-            assert_eq!(
-                output.contains("showGridLines=\"0\""),
-                warnings.len() == 1,
-                "{output}"
-            );
-            assert!(
-                output.contains("sort=\"0\"")
-                    && output.contains("left=\"0.25\"")
-                    && output.contains("sheet=\"1\""),
-                "{output}"
-            );
-            if warnings.len() == 1 {
-                let changed = f
-                    .set(TAB, Props::new().with(Key::wire("gridlines"), true))
-                    .unwrap();
-                assert!(text(&changed.to_bytes().unwrap(), GRID).contains("<extLst/>"));
-            }
-        }
     }
 }
 
 #[test]
-fn ambiguous_physical_titles_warn_instead_of_freezing_a_branch() {
+fn ambiguous_physical_titles_refuse_title_assignments() {
     let name =
         r#"<definedName name="_xlnm.Print_Titles" localSheetId="0">Sheet1!$1:$5</definedName>"#;
     let other = name.replace("$5", "$7");
@@ -494,15 +389,13 @@ fn ambiguous_physical_titles_warn_instead_of_freezing_a_branch() {
                 file.set(TAB, Props::new().with(Key::wire("printTitleRows"), "1:2"))
                     .is_err()
             );
-            let output = replay(&file, &["print titles"]);
-            assert!(!text(&output, BOOK).contains("Print_Titles"));
-            assert!(text(&output, GRID).contains("sort=\"1\""));
+            assert_eq!(file.to_bytes().unwrap(), bytes);
         }
     }
 }
 
 #[test]
-fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
+fn titles_require_one_exact_qualifier_and_a_usable_sheet_identity() {
     for name in [
         "RefName,Other",
         "RefName+Other",
@@ -522,7 +415,6 @@ fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
             file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "A:B"))
                 .is_err()
         );
-        assert!(!text(&replay(&file, &["print titles"]), BOOK).contains("Print_Titles"));
     }
     let bytes = modify(&blank_with("<sheetData/>", ""), |parts| {
         let book = parts.get_mut(BOOK).unwrap();
@@ -532,23 +424,6 @@ fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
     assert!(
         file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "A:B"))
             .is_err()
-    );
-    let escaped = modify(
-        &blank_with(
-            "<sheetData/>",
-            "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>'_x005F_x000A_'!$1:$2</definedName></definedNames>",
-        ),
-        |parts| {
-            let book = parts.get_mut(BOOK).unwrap();
-            *book = book.replace("Sheet1", "_x005F_x000A_");
-        },
-    );
-    assert!(
-        !text(
-            &replay(&open_bytes_owner(escaped, false), &["print titles"]),
-            BOOK
-        )
-        .contains("Print_Titles")
     );
 }
 
@@ -597,142 +472,6 @@ fn formula_qualifiers_accept_only_reversible_case_changes() {
             let file = open_bytes_owner(bytes.clone(), eager);
             let changed = file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "C:E"));
             assert_eq!(changed.is_ok(), accepted, "{sheet} {qualifier}");
-            let warnings = if accepted {
-                &[][..]
-            } else {
-                &["print titles"][..]
-            };
-            assert_eq!(
-                text(&replay(&file, warnings), BOOK).contains("Print_Titles"),
-                accepted
-            );
         }
     }
-}
-
-#[test]
-fn editable_ranges_prevent_partial_protection_replay() {
-    let ranges = r#"<protectedRanges><protectedRange name="Input" sqref="A1"/></protectedRanges>"#;
-    let extension = r#"<extLst><ext uri="{2CEEF56B-AD31-424D-93B8-A0C2F11007F4}"><x14:protectedRanges xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:protectedRange name="Input"><xm:sqref>A1</xm:sqref></x14:protectedRange></x14:protectedRanges></ext></extLst>"#;
-    for exceptions in [
-        ranges.to_owned(),
-        ranges.replace("sqref=", "password='CAFE' sqref="),
-        format!(
-            "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:future'><mc:Choice Requires='f'>{ranges}</mc:Choice><mc:Fallback/></mc:AlternateContent>"
-        ),
-        extension.to_owned(),
-    ] {
-        let body = format!(
-            "<sheetViews><sheetView workbookViewId='0' showGridLines='0'/></sheetViews><sheetData/><sheetProtection sheet='1' sort='0'/>{exceptions}"
-        );
-        for eager in [false, true] {
-            let file = open_bytes_owner(blank_with(&body, ""), eager);
-            let sheet = text(&replay(&file, &["protection"]), GRID);
-            assert!(!sheet.contains("sheetProtection"), "{sheet}");
-            assert!(sheet.contains("showGridLines=\"0\""));
-        }
-    }
-}
-
-#[test]
-fn closing_tag_text_does_not_change_the_eager_dump() {
-    for contents in [
-        "<!-- </sheetData> -->",
-        "<row r='1'><c r='A1' t='inlineStr'><is><t><![CDATA[</sheetData>]]></t></is></c></row>",
-    ] {
-        let data = blank_with(
-            &format!(
-                "<sheetViews><sheetView workbookViewId='0' showGridLines='0'/></sheetViews><sheetData>{contents}</sheetData><sheetProtection sheet='1'/><pageMargins left='.5' right='.5' top='1' bottom='1' header='.2' footer='.3'/>"
-            ),
-            "",
-        );
-        let eager = open_bytes_owner(data.clone(), true);
-        let source = open_bytes_owner(data, false);
-        assert_eq!(
-            eager.dump().unwrap().items(),
-            source.dump().unwrap().items()
-        );
-        let sheet = text(&replay(&eager, &[]), GRID);
-        assert!(
-            sheet.contains("showGridLines=\"0\"")
-                && sheet.contains("left=\"0.5\"")
-                && sheet.contains("sheetProtection")
-        );
-    }
-}
-
-#[test]
-fn coalesced_numeric_cells_keep_protection() {
-    use std::fmt::Write as _;
-    for count in [345, 400, 1000] {
-        let mut body = String::from("<sheetData>");
-        for i in 1..=count {
-            write!(body, "<row r='{i}'><c r='A{i}'><v>{i}</v></c></row>").unwrap();
-        }
-        body.push_str("</sheetData><sheetProtection sheet='1' sort='0'/>");
-        let file = open_bytes_owner(blank_with(&body, ""), false);
-        let sheet = text(&replay(&file, &[]), GRID);
-        assert!(sheet.contains("sheet=\"1\"") && sheet.contains("sort=\"0\""));
-    }
-}
-
-#[test]
-fn dump_warns_for_conditional_tabs_and_unrepresented_view_options() {
-    let alt = |body: &str| {
-        format!(
-            "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:future'><mc:Choice Requires='f'/><mc:Fallback>{body}</mc:Fallback></mc:AlternateContent>"
-        )
-    };
-    let view = "<sheetViews><sheetView workbookViewId='0' zoomScale='133'><pane ySplit='1' state='frozen' topLeftCell='A2'/></sheetView></sheetViews>";
-    let body = format!(
-        "{}{view}<sheetData/>{}",
-        alt("<sheetPr><tabColor rgb='FF112233'/></sheetPr>"),
-        alt("<autoFilter ref='A1:B8'/>")
-    );
-    let file = open_bytes_owner(blank_with(&body, ""), false);
-    let sheet = text(&replay(&file, &["tab colour", "pane", "filter"]), GRID);
-    assert!(!sheet.contains("tabColor") && !sheet.contains("autoFilter"));
-}
-
-#[test]
-fn unrelated_escaped_sheet_names_do_not_trigger_title_warnings() {
-    for block in [
-        "<workbookProtection lockStructure='1'/>",
-        "<bookViews><workbookView/><workbookView/></bookViews>",
-    ] {
-        let bytes = modify(&blank_with("<sheetData/>", ""), |parts| {
-            let book = parts.get_mut(BOOK).unwrap();
-            *book = book
-                .replace("Sheet1", "R&amp;D")
-                .replace("<sheets>", &format!("{block}<sheets>"));
-        });
-        let file = open_bytes_owner(bytes, false);
-        assert!(
-            file.dump()
-                .unwrap()
-                .warnings()
-                .iter()
-                .all(|w| !w.to_string().contains("print titles"))
-        );
-    }
-}
-
-#[test]
-fn dump_warns_about_alternate_views_and_sheet_sorting() {
-    for attr in [
-        "view='pageLayout'",
-        "zoomScaleNormal='150'",
-        "zoomScalePageLayoutView='175'",
-        "zoomScaleSheetLayoutView='110'",
-        "zoomScale='1&#48;0'",
-    ] {
-        let body =
-            format!("<sheetViews><sheetView workbookViewId='0' {attr}/></sheetViews><sheetData/>");
-        let file = open_bytes_owner(blank_with(&body, ""), false);
-        replay(&file, if attr.contains("&#") { &[] } else { &["zoom"] });
-    }
-    let body = "<sheetData/><autoFilter ref='A1:B5'/><sortState ref='A1:B5'><sortCondition ref='B1:B5'/></sortState>";
-    let file = open_bytes_owner(blank_with(body, ""), false);
-    let saved = replay(&file, &["sorting"]);
-    assert!(text(&saved, GRID).contains("autoFilter"));
 }

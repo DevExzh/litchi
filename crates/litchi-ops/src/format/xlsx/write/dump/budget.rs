@@ -3,7 +3,6 @@
 //! actual retained endpoints and native patches under the caller's limits.
 
 use super::{Item, Key, PropValue, Props, TextCell};
-use litchi_sheet::Cell;
 use litchi_xlsx::workbook::{Change, Patch};
 
 // Byte lengths of the three XML payloads in Package::new(). The first
@@ -24,18 +23,6 @@ pub(super) struct Projection {
     /// Number of copies of the early attributes in later workbook images.
     copies: usize,
     renamed: bool,
-    /// Retained state after the plan, to price trailing layout commands.
-    pub(super) layout: Option<Seed>,
-}
-
-/// The exact charge and retained sizes after a priced formatted-text plan.
-#[derive(Clone, Copy)]
-pub(crate) struct Seed {
-    charge: usize,
-    endpoint: usize,
-    sheet: usize,
-    styles: usize,
-    book: usize,
 }
 
 impl Projection {
@@ -96,37 +83,22 @@ impl Projection {
 // XML entities and SpreadsheetML's escaped controls both expand the
 // inline value. Count their bytes without allocating a second string.
 fn encoded_len(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let mut len = bytes.len();
-    // Skip whole blocks without markup, controls or underscores. Escapes
-    // that start in a block may still read the following bytes.
-    const BLOCK: usize = 64;
-    for (index, block) in bytes.chunks(BLOCK).enumerate() {
-        if block.len() == BLOCK
-            && !block
-                .iter()
-                .fold(false, |any, &b| any | (b <= b'>') | (b == b'_'))
-        {
-            continue;
-        }
-        let base = index * BLOCK;
-        for (offset, &byte) in block.iter().enumerate() {
-            let at = base + offset;
-            len += match byte {
-                b'&' => 4,
-                b'<' | b'>' => 3,
-                b'"' | b'\'' => 5,
-                b'\t' | b'\n' | b'\r' => 0,
-                0..=31 => 6,
-                b'_' if bytes.get(at..at + 7).is_some_and(|s| {
-                    s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
-                }) =>
-                {
-                    6
-                },
-                _ => 0,
-            };
-        }
+    let mut len = text.len();
+    for (at, byte) in text.bytes().enumerate() {
+        len += match byte {
+            b'&' => 4,
+            b'<' | b'>' => 3,
+            b'"' | b'\'' => 5,
+            b'\t' | b'\n' | b'\r' => 0,
+            0..=31 => 6,
+            b'_' if text.as_bytes().get(at..at + 7).is_some_and(|s| {
+                s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
+            }) =>
+            {
+                6
+            },
+            _ => 0,
+        };
     }
     len
 }
@@ -257,13 +229,6 @@ pub(super) fn project(
             fixed,
             copies: 2 * n,
             renamed,
-            layout: (added == 0).then_some(Seed {
-                charge,
-                endpoint: base + sheet.growth + sheet.styles + DIRTY,
-                sheet: SHEET + sheet.growth,
-                styles: sheet.styles,
-                book: book + DIRTY,
-            }),
         });
     }
     let endpoint = base + sheet.growth + sheet.styles + DIRTY;
@@ -294,6 +259,11 @@ fn trailing(
     settings: &Props<'_>,
     mode: Option<&str>,
 ) -> Projection {
+    // Fixed payloads of an empty new sheet, its catalog entry and the
+    // accompanying package changes. Names grow XML and catalog storage.
+    const ADD_SHEET: usize = 3521;
+    const SHEET_ENDPOINT: usize = 1177;
+    const APP_CREATION: usize = 2266;
     if added != 0 {
         charge = charge.saturating_add(2 * endpoint + ADD_SHEET + 4 * added);
         charge = charge.saturating_add(2 * (SHEET_ENDPOINT + 3 * added));
@@ -321,403 +291,6 @@ fn trailing(
         fixed: if has_workbook_patch { 0 } else { patch },
         copies: 0,
         renamed: false,
-        layout: None,
-    }
-}
-
-/// Whether replaying the whole plan might exceed `maximum`, priced in one
-/// pass without a replay. Only called when a dump has trailing worksheet
-/// layout commands. Endpoints, part images and stylesheet entries grow
-/// with the XML each command adds. Commands without a closer model are
-/// charged generous allowances so that the result stays an upper bound.
-pub(super) fn exceeds_limit(
-    items: &[Item],
-    start: usize,
-    seed: Option<Seed>,
-    maximum: usize,
-) -> bool {
-    let (mut bound, items) = if let Some(seed) = seed {
-        // The cell plan was already priced exactly.
-        let bound = Bound {
-            charge: seed.charge,
-            endpoint: seed.endpoint,
-            book: seed.book,
-            styles: seed.styles,
-            sheets: vec![seed.sheet],
-            dirty: true,
-            ..Bound::default()
-        };
-        (bound, &items[start..])
-    } else {
-        // The empty endpoint is the same for every dump.
-        static BLANK: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-        let Some(blank) = *BLANK.get_or_init(|| {
-            litchi_xlsx::Package::new()
-                .ok()
-                .map(|package| package.retained_bytes())
-        }) else {
-            return true;
-        };
-        let bound = Bound {
-            endpoint: blank,
-            book: BOOK,
-            sheets: vec![SHEET],
-            ..Bound::default()
-        };
-        (bound, items)
-    };
-    for (index, item) in items.iter().enumerate() {
-        bound.push(item, items.get(index + 1));
-        if bound.charge > maximum {
-            return true;
-        }
-    }
-    false
-}
-
-#[derive(Default)]
-struct Bound<'a> {
-    charge: usize,
-    /// Retained package endpoint after the last command.
-    endpoint: usize,
-    book: usize,
-    styles: usize,
-    sheets: Vec<usize>,
-    /// Distinct cell formatting, which shares one stylesheet entry, and
-    /// the last formatted cell, which commonly repeats it.
-    formats: std::collections::HashSet<u64>,
-    format: Option<&'a Props<'static>>,
-    dirty: bool,
-    /// Sheet, endpoint and sheet size at the start of a scalar run, and
-    /// the bytes staged in it.
-    run: Option<(usize, usize, usize, usize)>,
-    /// Sheet and row of the previous cell, which share a row element.
-    row: (usize, u32),
-}
-
-// Fixed payloads of an empty new sheet, its catalog entry and the
-// accompanying package changes. Names grow XML and catalog storage.
-const ADD_SHEET: usize = 3521;
-const SHEET_ENDPOINT: usize = 1177;
-const APP_CREATION: usize = 2266;
-// Owner images of a worksheet or workbook part patch, and the allowance
-// for commands without a closer model.
-const SHEET_OWNER: usize = 481;
-const BOOK_OWNER: usize = 1390;
-const ALLOWANCE: usize = 16384;
-
-fn text_len(value: &PropValue<'_>) -> usize {
-    match value {
-        PropValue::Text(text) => encoded_len(text),
-        PropValue::List(list) => list.iter().map(|t| encoded_len(t) + 16).sum(),
-        PropValue::Bool(_) => 5,
-        PropValue::Int(n) => n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 2,
-        // The shortest round trip of a double.
-        _ => 24,
-    }
-}
-
-fn sheet_step(path: &str) -> Option<(usize, &str)> {
-    let rest = path.strip_prefix("/sheet[")?;
-    let (number, rest) = rest.split_once(']')?;
-    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
-    Some((index, rest))
-}
-
-/// A single cell or rectangular range address, as `(cells, row)`.
-fn address(step: &str) -> Option<(usize, u32)> {
-    let (first, last) = step.split_once(':').unwrap_or((step, step));
-    let first = Cell::from_a1(first).ok()?;
-    let last = Cell::from_a1(last).ok()?;
-    let rows = last.row().get().checked_sub(first.row().get())? as usize + 1;
-    let cols = last.column().get().checked_sub(first.column().get())? as usize + 1;
-    Some((rows.saturating_mul(cols), first.row().get()))
-}
-
-fn scalar(item: &Item) -> bool {
-    item.props
-        .as_ref()
-        .is_some_and(|p| p.len() == 1 && p.get(Key::wire("value")).is_some())
-}
-
-fn format_keys<'p>(
-    props: &'p Props<'static>,
-) -> impl Iterator<Item = &'p (Key<'static>, PropValue<'static>)> + 'p {
-    props.as_slice().iter().filter(|(key, _)| {
-        !matches!(
-            key.as_str(),
-            "value" | "formula" | "merge" | "link" | "tooltip" | "display"
-        )
-    })
-}
-
-impl<'a> Bound<'a> {
-    fn sheet(&mut self, index: usize, growth: usize) -> (usize, usize) {
-        if index >= self.sheets.len() {
-            self.sheets.resize(index + 1, SHEET);
-        }
-        let before = self.sheets[index];
-        self.sheets[index] = before.saturating_add(growth);
-        (before, self.sheets[index])
-    }
-
-    /// Both endpoints of a command that adds `growth` retained bytes.
-    fn grow(&mut self, growth: usize) -> usize {
-        let before = self.endpoint;
-        self.endpoint = self.endpoint.saturating_add(growth);
-        before.saturating_add(self.endpoint)
-    }
-
-    fn workbook(&mut self, growth: usize) -> usize {
-        self.book = self.book.saturating_add(growth);
-        BOOK_OWNER.saturating_add(self.book.saturating_mul(4))
-    }
-
-    fn add(&mut self, charge: usize) {
-        self.charge = self.charge.saturating_add(charge);
-    }
-
-    fn close_run(&mut self) {
-        if let Some((index, endpoint, sheet, _)) = self.run.take() {
-            let (_, size) = self.sheet(index, 0);
-            self.add(endpoint + self.endpoint + sheet + size + SHEET_PART);
-        }
-    }
-
-    fn push(&mut self, item: &'a Item, next: Option<&Item>) {
-        if item.dump_version.is_some() {
-            return;
-        }
-        let Some(props) = item.props.as_ref() else {
-            self.close_run();
-            self.generic(0, 0, ALLOWANCE);
-            return;
-        };
-        // Cell commands measure their own values.
-        let text = || -> usize {
-            props
-                .iter()
-                .map(|(k, v)| k.as_str().len() + text_len(v))
-                .sum()
-        };
-        match item.path.as_deref().map(|path| (path, sheet_step(path))) {
-            Some((_, Some((sheet, step)))) if step.starts_with('/') => {
-                if let Some((cells, row)) = address(&step[1..]) {
-                    self.cell(item, next, sheet, step.len(), cells, row);
-                    return;
-                }
-                self.close_run();
-                if step.starts_with("/row[") {
-                    // Row attributes patch only the worksheet.
-                    let text = text();
-                    let (before, after) = self.sheet(sheet, 64 + text);
-                    let ends = self.grow(64 + text);
-                    self.add(ends + before + after + SHEET_PART + size_of::<Change>() + 1024);
-                    return;
-                }
-                // Column widths and other worksheet settings.
-                let text = text();
-                self.generic(sheet, 256 + 2 * text, 256 + 2 * text);
-            },
-            Some((_, Some((sheet, "")))) => {
-                self.close_run();
-                self.tab(sheet, props);
-            },
-            Some(("/", _)) => {
-                self.close_run();
-                // Workbook settings, application properties and dirty flags.
-                let growth = 256 + 2 * text();
-                let patch = self.workbook(growth);
-                let ends = self.grow(growth);
-                self.add(ends + patch + APP_CREATION + ALLOWANCE);
-            },
-            _ if item.parent.as_deref() == Some("/") && item.kind.as_deref() == Some("sheet") => {
-                self.close_run();
-                let name = props.get(Key::wire("name")).map_or(0, text_len);
-                self.sheets.push(SHEET);
-                let patch = self.workbook(64 + name);
-                let ends = self.grow(SHEET_ENDPOINT + SHEET + 128 + 4 * name);
-                self.add(ends + ADD_SHEET + 2 * SHEET_ENDPOINT + 10 * name + patch);
-                if props.len() > 1 {
-                    // Tab colour, filter or visibility patch the new sheet.
-                    self.tab(self.sheets.len() - 1, props);
-                }
-            },
-            _ => {
-                self.close_run();
-                // New parts such as drawings, comments or tables.
-                let sheet = item
-                    .parent
-                    .as_deref()
-                    .and_then(sheet_step)
-                    .map_or(0, |(sheet, _)| sheet);
-                let text = text();
-                self.generic(sheet, 512 + 2 * text, ALLOWANCE + 4 * text);
-            },
-        }
-    }
-
-    /// Unmodelled commands can touch the sheet, its owner, the workbook
-    /// and the stylesheet, with an allowance for other parts.
-    fn generic(&mut self, sheet: usize, growth: usize, parts: usize) {
-        let (_, size) = self.sheet(sheet, growth);
-        let patch = self.workbook(0);
-        let ends = self.grow(growth + parts);
-        self.add(ends + 4 * size + patch + 4 * (STYLES + self.styles) + 2 * parts + ALLOWANCE);
-    }
-
-    fn tab(&mut self, sheet: usize, props: &Props<'_>) {
-        let mut title = 0;
-        let mut book = 0;
-        let mut worksheet = false;
-        for (key, value) in props.iter() {
-            match key.as_str() {
-                "printTitleRows" | "printTitleCols" => title += text_len(value),
-                "name" => book += 3 * text_len(value),
-                _ => {
-                    worksheet = true;
-                    book += 64 + text_len(value);
-                },
-            }
-        }
-        let mut charge = size_of::<Change>();
-        let mut growth = book + 1024;
-        if title != 0 {
-            // A new local definition: its catalog entry and formula text,
-            // which repeats the sheet name.
-            let name = 128 + 2 * title + 4 * self.name_bound();
-            growth += name + size_of::<litchi_xlsx::raw::DefinedName>();
-            book += name;
-        }
-        if book != 0 {
-            charge += BOOK_PART + self.workbook(book);
-        }
-        if worksheet {
-            let (_, size) = self.sheet(sheet, 1024);
-            charge += SHEET_OWNER + 4 * size + ALLOWANCE;
-        }
-        let ends = self.grow(growth);
-        self.add(ends + charge);
-    }
-
-    /// Worksheet names are at most 31 characters of up to four bytes.
-    fn name_bound(&self) -> usize {
-        31 * 4 + 16
-    }
-
-    fn new_format(&mut self, props: &'a Props<'static>) -> bool {
-        use std::hash::{Hash, Hasher};
-
-        if self
-            .format
-            .replace(props)
-            .is_some_and(|last| format_keys(last).eq(format_keys(props)))
-        {
-            return false;
-        }
-        let mut format = std::hash::DefaultHasher::new();
-        for (key, value) in format_keys(props) {
-            key.as_str().hash(&mut format);
-            match value {
-                PropValue::Text(t) => t.hash(&mut format),
-                PropValue::Bool(b) => b.hash(&mut format),
-                PropValue::Int(n) => n.hash(&mut format),
-                PropValue::Number(n) => n.to_bits().hash(&mut format),
-                // Charge other values as distinct formats.
-                _ => return true,
-            }
-        }
-        self.formats.insert(format.finish())
-    }
-
-    fn cell(
-        &mut self,
-        item: &'a Item,
-        next: Option<&Item>,
-        sheet: usize,
-        address: usize,
-        cells: usize,
-        row: u32,
-    ) {
-        let props = item.props.as_ref().expect("cell properties");
-        let mut formatted = false;
-        let mut style = 0usize;
-        // Cell element with address and style, and the dimension reference.
-        let mut growth = r#"<c r="" s=""><v></v></c>"#.len() + 2 * address + 8;
-        let mut parts = 0;
-        for (key, value) in props.iter() {
-            let len = text_len(value);
-            match key.as_str() {
-                "value" if matches!(value, PropValue::Text(_)) => {
-                    growth += r#" t="inlineStr"><is><t xml:space="preserve"></t></is>"#.len() + len;
-                },
-                "value" => growth += len,
-                "formula" => growth += "<f></f>".len() + len,
-                "merge" => {
-                    growth +=
-                        r#"<mergeCells count=""><mergeCell ref=""/></mergeCells>"#.len() + 2 * len
-                },
-                // Hyperlinks have their own relationship and element.
-                "link" | "tooltip" | "display" => {
-                    growth += 256 + 2 * len;
-                    parts += ALLOWANCE;
-                },
-                // Everything else is a cell format.
-                _ => {
-                    formatted = true;
-                    style += 64 + key.as_str().len() + 2 * len;
-                },
-            }
-        }
-        if (sheet, row) != self.row {
-            growth += r#"<row r=""></row>"#.len() + 10;
-        }
-        let previous = std::mem::replace(&mut self.row, (sheet, row));
-        growth = growth.saturating_mul(cells.max(1));
-        if !self.dirty {
-            self.dirty = true;
-            growth += DIRTY;
-            let patch = BOOK_PART + 2 * (self.book + DIRTY);
-            self.book += DIRTY;
-            self.add(patch);
-        }
-        let mut charge = size_of::<Change>();
-        if formatted && self.new_format(props) {
-            self.styles = self.styles.saturating_add(style + 128);
-            growth += style + 128;
-            charge += STYLE_PART + 2 * (STYLES + self.styles);
-        }
-        if scalar(item) {
-            // Runs also close at the transaction's staged byte limit.
-            if self
-                .run
-                .is_some_and(|(run, _, _, staged)| run != sheet || staged > 4 << 20)
-                || previous.0 != sheet
-            {
-                self.close_run();
-            }
-            let (size, _) = self.sheet(sheet, growth);
-            let endpoint = self.endpoint;
-            let (_, _, _, staged) = self.run.get_or_insert((sheet, endpoint, size, 0));
-            *staged = staged.saturating_add(growth);
-            self.endpoint = self.endpoint.saturating_add(growth);
-            self.add(charge);
-            let continues = next.is_some_and(|n| {
-                scalar(n)
-                    && n.path
-                        .as_deref()
-                        .and_then(sheet_step)
-                        .is_some_and(|(s, _)| s == sheet)
-            });
-            if !continues {
-                self.close_run();
-            }
-            return;
-        }
-        self.close_run();
-        let (before, after) = self.sheet(sheet, growth);
-        let ends = self.grow(growth + parts);
-        self.add(ends + before + after + SHEET_PART + charge + 2 * parts);
     }
 }
 
@@ -798,14 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn encoded_lengths_count_escapes_across_blocks() {
-        for n in 0..140 {
-            let value = format!("{}_x0001_&<\u{1}\"{}", "A".repeat(n), "\u{fc}".repeat(40));
-            assert_eq!(encoded_len(&value), value.len() + 6 + 4 + 3 + 6 + 5);
-        }
-    }
-
-    #[test]
     fn standalone_charges_match_the_native_writer() {
         for name in ["Sheet1", "Sales"] {
             let cells = column(name);
@@ -865,15 +430,13 @@ mod tests {
             item.props = items[1].props.clone();
         }
         assert!(
-            super::super::plan_calculation(&mut uniform, 0, &mut settings, Props::new(), &mut None)
-                .is_none()
+            super::super::plan_calculation(&mut uniform, 0, &mut settings, Props::new()).is_none()
         );
         assert_eq!(uniform[1].path.as_deref(), Some("/sheet[1]/A1:A100"));
 
         let calc = Props::new().with(Key::wire("calc.iterate"), true);
         assert!(
-            super::super::plan_calculation(&mut items, 0, &mut settings, calc.clone(), &mut None)
-                .is_none()
+            super::super::plan_calculation(&mut items, 0, &mut settings, calc.clone()).is_none()
         );
         assert_eq!(items[0].props.as_ref(), Some(&calc));
     }
@@ -904,124 +467,6 @@ mod tests {
             let mut two = cells.clone();
             two.push(add);
             check_price(two, Props::new().with(Key::wire("firstSheet"), 1), calc);
-        }
-    }
-
-    fn estimate(items: &[Item]) -> usize {
-        let mut bound = Bound {
-            endpoint: litchi_xlsx::Package::new().unwrap().retained_bytes(),
-            book: BOOK,
-            sheets: vec![SHEET],
-            ..Bound::default()
-        };
-        for (index, item) in items.iter().enumerate() {
-            bound.push(item, items.get(index + 1));
-        }
-        bound.charge
-    }
-
-    fn add_sheet(name: String) -> Item {
-        let mut item = Item::new("add");
-        item.parent = Some("/".into());
-        item.kind = Some("sheet".into());
-        item.props = Some(Props::new().with(Key::wire("name"), name));
-        item
-    }
-
-    /// The single-pass price must cover the real replay, including the
-    /// trailing layout, and stay close to it on ordinary workbooks.
-    #[test]
-    fn layout_price_bounds_the_native_replay() {
-        let gridlines = || Props::new().with(Key::wire("gridlines"), false);
-        let mut cases: Vec<(Vec<Item>, f64)> = Vec::new();
-
-        let mut bold: Vec<Item> = (1..=1000)
-            .map(|i| {
-                set(
-                    format!("/sheet[1]/A{i}"),
-                    Props::new()
-                        .with(Key::wire("font.bold"), true)
-                        .with(Key::wire("value"), i64::from(i)),
-                )
-            })
-            .collect();
-        bold.push(set("/sheet[1]".into(), gridlines()));
-        cases.push((bold, 1.5));
-
-        let mut numbers: Vec<Item> = (1..=1000)
-            .map(|i| {
-                set(
-                    format!("/sheet[1]/A{i}"),
-                    Props::new().with(Key::wire("value"), i64::from(i)),
-                )
-            })
-            .collect();
-        numbers.push(set(
-            "/sheet[1]".into(),
-            Props::new().with(Key::wire("protection.sort"), false),
-        ));
-        numbers.push(set(
-            "/sheet[1]".into(),
-            Props::new().with(Key::wire("protect"), true),
-        ));
-        cases.push((numbers, 1.5));
-
-        let mut titles: Vec<Item> = (2..=150).map(|s| add_sheet(format!("Sheet{s}"))).collect();
-        for s in 1..=150 {
-            titles.push(set(
-                format!("/sheet[{s}]"),
-                Props::new().with(Key::wire("printTitleRows"), "1:2"),
-            ));
-        }
-        cases.push((titles, 1.7));
-
-        let mut text = vec![set(
-            "/sheet[1]".into(),
-            Props::new().with(Key::wire("name"), "Data"),
-        )];
-        for i in 1..=40 {
-            let mut props = Props::new();
-            if i % 3 == 0 {
-                props.push(Key::wire("font.italic"), true);
-            }
-            props.push(
-                Key::wire("value"),
-                "x<".repeat(if i == 1 { 500 } else { 10_000 }),
-            );
-            text.push(set(format!("/sheet[1]/A{i}"), props));
-        }
-        text.push(set("/sheet[1]".into(), gridlines()));
-        cases.push((text, 1.01));
-
-        let bytes =
-            include_bytes!("../../../../../../../test-data/ooxml/xlsx/sheet-state-show.xlsx");
-        let mut fixture = crate::open_bytes(bytes.to_vec())
-            .unwrap()
-            .dump()
-            .unwrap()
-            .into_items();
-        fixture.push(set("/sheet[1]".into(), gridlines()));
-        fixture.push(set(
-            "/sheet[1]".into(),
-            Props::new().with(Key::wire("protect"), true),
-        ));
-        cases.push((fixture, 3.0));
-
-        let blank = create(FileFormat::Xlsx).unwrap();
-        let limit = SemanticLimits::default().max_snapshot_bytes();
-        for (items, ratio) in cases {
-            let price = estimate(&items);
-            let actual = blank
-                .batch(&items, BatchMode::Atomic)
-                .unwrap()
-                .diagnostics()
-                .snapshot_bytes();
-            assert!(price >= actual, "underestimate {price}, charged {actual}");
-            assert!(
-                price as f64 <= ratio * actual as f64,
-                "estimate {price}, charged {actual}"
-            );
-            assert!(!exceeds_limit(&items, 0, None, limit));
         }
     }
 }

@@ -10,31 +10,6 @@ mod budget;
 
 type Item = BatchItem<'static>;
 
-/// Layout is optional. Keep every sheet switch with its restrictions and
-/// leave the original command plan intact when there is no replay budget.
-pub(crate) fn plan_layout(
-    items: &mut Vec<Item>,
-    start: usize,
-    seed: Option<budget::Seed>,
-) -> Option<Error> {
-    if items.len() == start {
-        return None;
-    }
-    let limits = SemanticLimits::default();
-    let reason = if items.len() > limits.max_operations() {
-        "batch item limit"
-    } else if budget::exceeds_limit(items, start, seed, limits.max_snapshot_bytes()) {
-        "replay snapshot limit"
-    } else {
-        return None;
-    };
-    items.truncate(start);
-    Some(Error::new(
-        Code::UnsupportedProperty,
-        format!("dump skipped worksheet layout and protection at the {reason}"),
-    ))
-}
-
 /// Share the final workbook command whenever one already exists. A
 /// standalone iteration or precision command always precedes growing cells.
 pub(crate) fn plan_calculation(
@@ -42,7 +17,6 @@ pub(crate) fn plan_calculation(
     start: usize,
     trailing: &mut Props<'static>,
     mut calculation: Props<'static>,
-    layout: &mut Option<budget::Seed>,
 ) -> Option<Error> {
     let limits = SemanticLimits::default();
     let limit = limits.max_operations();
@@ -67,9 +41,6 @@ pub(crate) fn plan_calculation(
     let room = items.len() + usize::from(needs_command) < limit;
     if let Some(cost) = budget::project(&items[start..], trailing, &calculation) {
         let available = limits.max_snapshot_bytes();
-        if !needs_command {
-            *layout = cost.layout;
-        }
         if cost.baseline > available {
             // This plan was already too large without the optional keys.
             // A shared range may rescue it even with no calculation settings.

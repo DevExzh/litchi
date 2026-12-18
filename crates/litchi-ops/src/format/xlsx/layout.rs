@@ -1,13 +1,12 @@
 //! XLSX-only layout assignments. The ordinary sheet read table stays unchanged.
 
 use super::Xlsx;
-use super::node::{Item, Node, SheetHandle};
 use super::spec::write_only;
 use super::write::Commit;
 use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::transaction::SemanticLimits;
 use crate::value::{Scalar, Tokens, ValueType};
-use crate::{Code, Error, Key, Props, Result};
+use crate::{Code, Error, Props, Result};
 use litchi_core::FileFormat;
 use litchi_xlsx::{page_margins::PageMargin, workbook::settings::SheetLayout};
 
@@ -137,133 +136,5 @@ impl Xlsx {
         )?;
         commit.check_settings_ownership = true;
         Ok(commit)
-    }
-}
-
-impl Node<'_> {
-    /// Only direct tab properties belong to the sheet creation command.
-    /// Resolve layout first so conditional values cannot leak from a view
-    /// that has already selected a compatibility branch.
-    pub(crate) fn dump_sheet(
-        &self,
-        index: &mut litchi_xlsx::workbook::settings::LayoutIndex,
-        warnings: &mut Vec<Error>,
-    ) -> Result<(Props<'static>, Props<'static>, bool)> {
-        let Item::Sheet(sheet) = self.item() else {
-            return Ok((Props::new(), Props::new(), false));
-        };
-        let mut tab = Props::with_capacity(1).with(
-            Key::wire("name"),
-            super::node::sheet_name(self.file(), sheet.position).to_owned(),
-        );
-        let mut props = Props::new();
-        if !sheet.handle.is_grid() {
-            return Ok((tab, props, false));
-        }
-        let replay = self.file().0.owner.finish(|| {
-            let mut replay = match &sheet.handle {
-                SheetHandle::Eager { sheet, .. } => sheet.layout_replay_with(index)?,
-                SheetHandle::Source { sheet } => sheet.layout_replay_with(index)?,
-            };
-            let read = |key| {
-                sheet
-                    .handle
-                    .sheet_settings(self.file(), sheet.position, Some(key))
-            };
-            if replay.has_tab_color && !replay.skipped_tab_color {
-                if let Some(color) = read("tabColor")?.color
-                    && let text = color.to_string()
-                    && ValueType::Color(crate::value::ColorContext::Spreadsheet)
-                        .coerce(&text)
-                        .is_ok()
-                {
-                    tab.push(Key::wire("tabColor"), text);
-                } else {
-                    replay.skipped_tab_color = true;
-                }
-            }
-            if replay.has_filter && !replay.skipped_filter {
-                if let Some(range) = read("autoFilter")?.filter {
-                    tab.push(Key::wire("autoFilter"), range);
-                } else {
-                    replay.skipped_filter = true;
-                }
-            }
-            Ok(replay)
-        })?;
-        for (skipped, block) in [
-            (replay.skipped_view, "sheet view"),
-            (
-                replay.skipped_view_options && !replay.skipped_view,
-                "sheet view mode, zoom or pane settings",
-            ),
-            (replay.skipped_tab_color, "sheet tab colour"),
-            (replay.skipped_filter, "sheet filter"),
-            (
-                replay.skipped_filter_options && !replay.skipped_filter,
-                "sheet filter criteria or sorting",
-            ),
-            (
-                replay.skipped_protection,
-                "sheet protection, including any credentials and restrictions",
-            ),
-            (replay.skipped_margins, "page margins"),
-            (replay.skipped_print_options, "print options"),
-            (replay.skipped_titles, "print titles"),
-        ] {
-            if skipped {
-                let number = self.sheet_position() + 1;
-                let message = format!(
-                    "dump skipped {block} on sheet {number} because it cannot be replayed exactly"
-                );
-                warnings.push(
-                    Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Xlsx),
-                );
-            }
-        }
-        let value = replay.layout;
-        if let Some(rtl) = value.right_to_left {
-            props.push(Key::wire("direction"), if rtl { "rtl" } else { "ltr" });
-        }
-        for (key, flag) in [
-            ("gridlines", value.gridlines),
-            ("headings", value.headings),
-            ("protection.formatCells", value.format_cells),
-            ("protection.insertRows", value.insert_rows),
-            ("protection.sort", value.sort),
-            ("protection.autoFilter", value.auto_filter),
-        ] {
-            if let Some(flag) = flag {
-                props.push(Key::wire(key), flag);
-            }
-        }
-        for (key, margin) in [
-            "margin.left",
-            "margin.right",
-            "margin.top",
-            "margin.bottom",
-            "margin.header",
-            "margin.footer",
-        ]
-        .into_iter()
-        .zip(value.margins)
-        {
-            if let Some(margin) = margin {
-                props.push(Key::wire(key), margin.inches());
-            }
-        }
-        if let Some((a, b)) = value.title_rows {
-            props.push(
-                Key::wire("printTitleRows"),
-                format!("{}:{}", a.get() + 1, b.get() + 1),
-            );
-        }
-        if let Some((a, b)) = value.title_columns {
-            props.push(
-                Key::wire("printTitleCols"),
-                format!("{}:{}", a.a1(), b.a1()),
-            );
-        }
-        Ok((tab, props, replay.enable_protection))
     }
 }

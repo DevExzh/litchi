@@ -16,7 +16,7 @@ use crate::{DateSystem, EditOptions, Package, Result};
 mod calculation;
 mod guard;
 mod layout;
-pub use layout::{LayoutIndex, LayoutReplay, SheetLayout};
+pub use layout::SheetLayout;
 pub mod theme;
 pub use calculation::Calculation;
 

@@ -174,36 +174,6 @@ impl Table {
     }
 }
 
-impl Table {
-    pub(super) fn for_replay(xml: &[u8], count: usize) -> Result<Self> {
-        // Every spelling of the built-in starts with _x (in either case)
-        // or uses an XML character reference. Unrelated names are common.
-        if !xml.contains(&b'&')
-            && memchr::memmem::find(xml, b"_x").is_none()
-            && memchr::memmem::find(xml, b"_X").is_none()
-        {
-            return Ok(Self::default());
-        }
-        // Ampersands and escape-like text in sheet names do not imply
-        // that a locked or ambiguous workbook has titles to omit.
-        if memchr::memmem::find(xml, b"definedName").is_none() {
-            return Ok(Self::default());
-        }
-        let table = resolve(xml, count)?;
-        if !table.spans.is_empty() {
-            guard::workbook(xml, count)?;
-        }
-        Ok(table)
-    }
-
-    pub(super) fn project(&self, xml: &[u8], index: usize, sheet: &str) -> Result<SheetLayout> {
-        if !self.spans.contains_key(&index) {
-            return Ok(SheetLayout::default());
-        }
-        self.existing(xml, index, sheet)
-    }
-}
-
 fn resolve(xml: &[u8], count: usize) -> Result<Table> {
     let mut table = Table::default();
     let mut identities = HashSet::new();
