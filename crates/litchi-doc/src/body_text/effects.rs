@@ -1,8 +1,7 @@
 //! Script-independent character effects on ordinary body runs.
 
 use super::{
-    Change, CharacterValueProperty, Edit, Error, Refusal, Result, SourceSpan, TextTarget,
-    properties,
+    CharacterValueProperty, Edit, Error, Refusal, Result, SourceSpan, TextTarget, properties,
 };
 use crate::parts::chp::{CharacterProperties, HighlightColor};
 use crate::parts::pap::ParagraphProperties;
@@ -175,6 +174,8 @@ impl Effects {
         let mut baseline = self;
         let mut current = self;
         let mut relief_enabled = false;
+        let mut switched = false;
+        let mut positions = [None; EFFECTS.len()];
         for sprm in Grpprl::parse(group)
             .map_err(|_malformed| dependency())?
             .iter()
@@ -190,8 +191,13 @@ impl Effects {
                         StyleKind::Character,
                         self,
                     )?;
+                    // Importers can preserve earlier direct effects across
+                    // a switch or ignore a second switch. An edit may remove
+                    // a masked modifier, but must not leave these ambiguities.
+                    current.ambiguous |=
+                        baseline.ambiguous || switched || positions.iter().any(Option::is_some);
+                    switched = true;
                     current.flags = baseline.flags;
-                    current.ambiguous |= baseline.ambiguous;
                 },
                 op::SPRM_C_F_RMARK | op::SPRM_C_F_RMARK_DEL if sheet.is_none() => {
                     return Err(Error::Refused(Refusal::TrackedText));
@@ -222,9 +228,11 @@ impl Effects {
                     if let Some(effect) = EFFECTS.into_iter().find(|e| e.opcodes()[0] == opcode) {
                         let index = effect as usize;
                         let value = operand()?;
-                        // Relative changes inside a style over an enabled
-                        // parent are not interpreted uniformly by readers.
-                        if sheet.is_none() && baseline.flags[index] && value >= 0x80 {
+                        positions[index] = Some(sprm.offset);
+                        // A style-relative operand in a style can be read
+                        // as a literal on even over a disabled parent. Keep
+                        // this ambiguity through descendants and switches.
+                        if sheet.is_none() && value >= 0x80 {
                             current.ambiguous = true;
                         }
                         // Some importers toggle relief on encountering its
@@ -249,6 +257,16 @@ impl Effects {
                         return Err(dependency());
                     }
                 },
+            }
+        }
+        // Writer treats the two members as one setting. A trailing off
+        // can cancel an enabled member, including one supplied by a style.
+        for (left, right) in PAIRS {
+            let (a, b) = (left as usize, right as usize);
+            if (current.flags[a] && positions[a] < positions[b])
+                || (current.flags[b] && positions[b] < positions[a])
+            {
+                current.ambiguous = true;
             }
         }
         if current.inserted == Some(true) || current.deleted == Some(true) {
@@ -366,7 +384,102 @@ fn requested(property: CharacterValueProperty, fragment: &[u8]) -> Result<u8> {
     }
 }
 
+const PAIRS: [(CharacterEffect, CharacterEffect); 3] = [
+    (CharacterEffect::Caps, CharacterEffect::SmallCaps),
+    (CharacterEffect::Strike, CharacterEffect::DoubleStrike),
+    (CharacterEffect::Emboss, CharacterEffect::Imprint),
+];
+
+/// Insert a literal off before a surviving enabled partner. Never cross
+/// a character-style switch or change the partner's operand. Use the same
+/// operation for checking the candidate and writing its CHPX.
+pub(crate) fn insert_character_fragment(
+    retained: &mut Vec<u8>,
+    fragment: &[u8],
+) -> crate::package::Result<()> {
+    let partner = match fragment {
+        &[lo, hi, 0] => {
+            let opcode = u16::from_le_bytes([lo, hi]);
+            PAIRS.into_iter().find_map(|(a, b)| {
+                if a.opcodes()[0] == opcode {
+                    Some(b.opcodes()[0])
+                } else if b.opcodes()[0] == opcode {
+                    Some(a.opcodes()[0])
+                } else {
+                    None
+                }
+            })
+        },
+        _ => None,
+    };
+    let mut before = None;
+    if let Some(other) = partner {
+        for sprm in Grpprl::parse(retained)?.iter() {
+            if sprm.opcode == op::SPRM_C_ISTD {
+                before = None;
+            } else if sprm.opcode == other {
+                before = (sprm.operand_byte() == Some(1)).then_some(sprm.offset);
+            }
+        }
+    }
+    if let Some(offset) = before {
+        retained.splice(offset..offset, fragment.iter().copied());
+    } else {
+        retained.extend_from_slice(fragment);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Request {
+    value: u8,
+    explicit_off: bool,
+}
+
+impl Request {
+    fn satisfied(self, direct: &[u8], property: CharacterValueProperty) -> Result<bool> {
+        if !self.explicit_off {
+            return Ok(true);
+        }
+        let mut literal = false;
+        for sprm in Grpprl::parse(direct)
+            .map_err(|_malformed| dependency())?
+            .iter()
+        {
+            if sprm.opcode == op::SPRM_C_ISTD {
+                literal = false;
+            } else if sprm.opcode == property.opcodes()[0] {
+                literal = sprm.operand_byte() == Some(0);
+            }
+        }
+        Ok(literal)
+    }
+}
+
 impl Edit {
+    pub(super) fn effect_request(
+        &self,
+        target: TextTarget,
+        property: CharacterValueProperty,
+        fragment: &[u8],
+        explicit: bool,
+    ) -> Result<Request> {
+        let previous = self.effect_requests.get(&(target, property));
+        let limit = self.source.transaction_limits.operations;
+        if previous.is_none() && self.effect_requests.len() >= limit {
+            return Err(Error::Refused(Refusal::OperationLimit {
+                observed: self.effect_requests.len().saturating_add(1),
+                limit,
+            }));
+        }
+        let value = requested(property, fragment)?;
+        Ok(Request {
+            value,
+            explicit_off: value == 0
+                && (explicit || previous.is_some_and(|request| request.explicit_off)),
+        })
+    }
+
     /// Validate the mapping and style cascade before staging. Return true
     /// when the effective setting is already present, including inheritance.
     pub(super) fn check_run_effect(
@@ -374,7 +487,7 @@ impl Edit {
         span: &SourceSpan,
         property: CharacterValueProperty,
         fragment: &mut Vec<u8>,
-        explicit: bool,
+        request: Request,
     ) -> Result<bool> {
         let TextTarget::BodySpan { paragraph, .. } = span.target else {
             return Err(dependency());
@@ -441,15 +554,12 @@ impl Edit {
             .map_err(Error::Invalid)?;
         let current = Effects::style(&sheet, style, StyleKind::Paragraph, Effects::default())?
             .apply(&direct, Some(&sheet))?;
-        let value = requested(property, fragment)?;
-        let opcodes = property.opcodes();
-        let mut updated = properties::grpprl_without(&direct, opcodes)?;
-        let equal = current.value(property)? == value
-            && (!explicit || value != 0 || updated.len() != direct.len());
-        if equal {
+        let value = request.value;
+        if current.value(property)? == value && request.satisfied(&direct, property)? {
             verify_group(&sheet, style, &direct, property, value)?;
             return Ok(true);
         }
+        let mut updated = properties::grpprl_without(&direct, property.opcodes())?;
         // A direct "on" over inherited relief can render as off. If the
         // style already supplies the requested effect, drop its override.
         if relief(property)
@@ -462,7 +572,7 @@ impl Edit {
         if updated.len().saturating_add(fragment.len()) > usize::from(u8::MAX) {
             return Err(Error::Refused(Refusal::CharacterFormattingCapacity));
         }
-        updated.extend_from_slice(fragment);
+        insert_character_fragment(&mut updated, fragment).map_err(Error::Invalid)?;
         verify_group(&sheet, style, &updated, property, value)?;
         Ok(false)
     }
@@ -470,34 +580,21 @@ impl Edit {
     /// Check the emitted FKPs against the effective style of each edited
     /// run, including style changes staged after the effect assignment.
     pub(super) fn verify_saved_effects(&self, bytes: &[u8]) -> Result<()> {
-        let mut final_values = std::collections::BTreeMap::new();
-        for change in &self.changes {
-            if let Change::CharacterValue {
-                target:
-                    TextTarget::BodySpan {
-                        paragraph,
-                        start,
-                        end,
-                    },
-                property:
-                    property @ (CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight),
-                after,
-                ..
-            } = change
-            {
-                final_values.insert(
-                    (*paragraph, *start, *end, *property),
-                    requested(*property, after)?,
-                );
-            }
-        }
-        if final_values.is_empty() {
+        if self.effect_requests.is_empty() {
             return Ok(());
         }
         let saved = self.reopen_editor(bytes.to_vec())?;
         let paragraphs = super::source_paragraphs(&saved)?;
         let sheet = saved.stylesheet().map_err(Error::Invalid)?;
-        for ((position, first, last, property), value) in final_values {
+        for (&(target, property), &request) in &self.effect_requests {
+            let TextTarget::BodySpan {
+                paragraph: position,
+                start: first,
+                end: last,
+            } = target
+            else {
+                return Err(dependency());
+            };
             let paragraph = paragraphs.get(position.get()).ok_or_else(dependency)?;
             let start = paragraph
                 .start_cp
@@ -520,7 +617,10 @@ impl Edit {
                 .map_err(Error::Invalid)?;
             let style = paragraph_style(&sheet, &papx)?;
             let direct = saved.character_grpprl_at(start).map_err(Error::Invalid)?;
-            verify_group(&sheet, style, &direct, property, value)?;
+            if !request.satisfied(&direct, property)? {
+                return Err(dependency());
+            }
+            verify_group(&sheet, style, &direct, property, request.value)?;
         }
         Ok(())
     }

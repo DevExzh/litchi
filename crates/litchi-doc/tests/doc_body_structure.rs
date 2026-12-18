@@ -647,3 +647,82 @@ fn a_character_style_switch_replaces_the_toggle_baseline() {
     assert_eq!(runs[0].all_caps(), Some(true));
     assert_eq!(runs[0].properties().style_index, Some(15));
 }
+
+#[test]
+fn explicit_off_survives_paragraph_style_changes_and_later_switches_are_checked() {
+    use litchi_doc::body_text::CharacterEffect;
+    let paragraph = Position::new(0);
+    let target = TextTarget::BodySpan {
+        paragraph,
+        start: 0,
+        end: 76,
+    };
+    let off = CharacterValue::Effect(CharacterEffect::Caps, false);
+    for group in [
+        &[0x3b, 8, 0x80][..],
+        &[0x3b, 8, 1, 0x30, 0x4a, 10, 0],
+        &[0x3b, 8, 0, 0x30, 0x4a, 10, 0],
+        &[0x3b, 8, 0],
+    ] {
+        let mut bytes = effect_document(group, None).to_bytes().unwrap();
+        // Replace Heading 1's bold toggle with caps on.
+        assert_eq!(&bytes[9978..9981], &[0x35, 8, 0x81]);
+        bytes[9978..9981].copy_from_slice(&[0x3b, 8, 1]);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit().unwrap();
+        edit.stage_explicit_run_effect(target, off).unwrap();
+        assert_eq!(
+            edit.changes().unwrap().len(),
+            usize::from(group != [0x3b, 8, 0])
+        );
+        edit.set_paragraph_style(paragraph, 1).unwrap();
+        let saved = edit.commit().unwrap();
+        let doc = reopen(saved.package());
+        let p = doc.body_paragraph(paragraph).unwrap().unwrap();
+        assert_eq!(p.runs().unwrap()[0].all_caps(), Some(false));
+
+        // A character style selected later masks even a literal off.
+        // The earlier request must still be verified if it changed no bytes.
+        let mut edit = saved.package().edit().unwrap();
+        edit.stage_explicit_run_effect(target, off).unwrap();
+        assert_eq!(edit.changes().unwrap().len(), 0);
+        edit.set_character_value(target, CharacterValue::Style(15))
+            .unwrap();
+        assert_eq!(
+            refusal(edit.commit().unwrap_err()),
+            Refusal::FormattingDependency
+        );
+    }
+}
+
+#[test]
+fn relative_character_style_effects_cannot_be_overridden_reliably() {
+    use litchi_doc::body_text::CharacterEffect as E;
+    for (opcode, effect) in [
+        (0x58, E::Emboss),
+        (0x54, E::Imprint),
+        (0x3b, E::Caps),
+        (0x37, E::Strike),
+    ] {
+        for relative in [0x80, 0x81] {
+            let mut bytes = effect_document(&[0x30, 0x4a, 15, 0, opcode, 8, 0x81], None)
+                .to_bytes()
+                .unwrap();
+            bytes[10288..10291].copy_from_slice(&[opcode, 8, relative]);
+            let package = Package::from_bytes(&bytes).unwrap();
+            let target = TextTarget::BodySpan {
+                paragraph: Position::new(0),
+                start: 0,
+                end: 76,
+            };
+            let mut edit = package.edit().unwrap();
+            for enabled in [false, true] {
+                let error = edit
+                    .set_character_value(target, CharacterValue::Effect(effect, enabled))
+                    .unwrap_err();
+                assert_eq!(refusal(error), Refusal::FormattingDependency);
+            }
+            assert!(!edit.commit().unwrap().diagnostics().changed());
+        }
+    }
+}

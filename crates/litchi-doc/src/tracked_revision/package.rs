@@ -1895,7 +1895,7 @@ impl RevisionEditor {
         // only after every transformation and coverage check succeeds.
         split_transform_chpx(&mut self.chpx, &intervals, |group| {
             let mut output = retain_sprms(group, opcodes)?;
-            output.extend_from_slice(fragment);
+            crate::body_text::insert_character_fragment(&mut output, fragment)?;
             if output.len() > 255 {
                 return Err(PackageError::UnsupportedStructure(
                     crate::package::UnsupportedStructure::CharacterFormattingCapacity,

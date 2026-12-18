@@ -24,6 +24,7 @@ mod effects;
 mod equations;
 use crate::parts::chp::HighlightColor;
 pub use effects::CharacterEffect;
+pub(crate) use effects::insert_character_fragment;
 mod properties;
 mod segments;
 
@@ -2083,6 +2084,8 @@ pub(crate) struct Edit {
     editor: RevisionEditor,
     signed: bool,
     changes: Vec<Change>,
+    // Includes equal requests, which have no reversible byte change.
+    effect_requests: BTreeMap<(TextTarget, CharacterValueProperty), effects::Request>,
     replacement_units: usize,
     auxiliary_changed: bool,
     auxiliary_operations: usize,
@@ -2110,6 +2113,7 @@ impl Edit {
             editor,
             signed,
             changes: Vec::new(),
+            effect_requests: BTreeMap::new(),
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
@@ -2876,30 +2880,30 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        let effect = matches!(
+        let request = if matches!(
             property,
             CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
-        );
-        if effect {
-            if self.check_run_effect(&span, property, &mut fragment, explicit)? {
+        ) {
+            let request = self.effect_request(target, property, &fragment, explicit)?;
+            if self.check_run_effect(&span, property, &mut fragment, request)? {
+                self.effect_requests.insert((target, property), request);
                 return Ok(());
             }
-        } else if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
-            return Err(Error::Refused(Refusal::TrackedText));
-        }
+            Some(request)
+        } else {
+            if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            None
+        };
         let before = self
             .editor
             .uniform_character_sprms(span.start_cp, span.end_cp, property.opcodes())
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
-        if before == fragment {
-            // An equal effective effect returned above. An identical
-            // modifier masked by a later style switch is insufficient.
-            return if effect {
-                Err(Error::Refused(Refusal::FormattingDependency))
-            } else {
-                Ok(())
-            };
+        // Identical effect bytes may still have to move past a style switch.
+        if request.is_none() && before == fragment {
+            return Ok(());
         }
         self.ensure_operation_capacity()?;
         if defer_pages {
@@ -2918,6 +2922,9 @@ impl Edit {
             )
         }
         .map_err(character_edit_error)?;
+        if let Some(request) = request {
+            self.effect_requests.insert((target, property), request);
+        }
         self.changes.push(Change::CharacterValue {
             target,
             property,
@@ -3634,6 +3641,7 @@ impl Edit {
         // Each object has its own bounded insertion. The following section
         // edits share their operation budget, as in a package transaction.
         self.changes.clear();
+        self.effect_requests.clear();
         self.replacement_units = 0;
         Ok(())
     }
@@ -8396,6 +8404,46 @@ mod tests {
             assert!(!paragraph.properties().keep_on_page);
         }
         assert_formatting_streams(&source, bytes, 13);
+    }
+
+    #[test]
+    fn replay_writes_the_enabled_member_of_a_pair_last() {
+        use super::{CharacterEffect as E, CharacterValue};
+
+        let target = TextTarget::BodySpan {
+            paragraph: Position::new(0),
+            start: 0,
+            end: 4,
+        };
+        for (left, right) in [
+            (E::Strike, E::DoubleStrike),
+            (E::Caps, E::SmallCaps),
+            (E::Emboss, E::Imprint),
+        ] {
+            for (on, off) in [(left, right), (right, left)] {
+                for order in [[(on, true), (off, false)], [(off, false), (on, true)]] {
+                    let source = Snapshot::from_bytes(doc(&["text"])).unwrap();
+                    let mut edit = source.edit().unwrap();
+                    for (effect, value) in order {
+                        edit.stage_explicit_run_effect(
+                            target,
+                            CharacterValue::Effect(effect, value),
+                        )
+                        .unwrap();
+                    }
+                    let commit = edit.commit().unwrap();
+                    let saved =
+                        RevisionEditor::open(commit.package().bytes().to_vec(), Limits::default())
+                            .unwrap();
+                    let direct = saved.character_grpprl_at(0).unwrap();
+                    let mut expected = off.opcodes()[0].to_le_bytes().to_vec();
+                    expected.push(0);
+                    expected.extend_from_slice(&on.opcodes()[0].to_le_bytes());
+                    expected.push(1);
+                    assert!(direct.ends_with(&expected), "{on:?} {off:?}: {direct:?}");
+                }
+            }
+        }
     }
 
     #[test]
