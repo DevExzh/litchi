@@ -812,6 +812,11 @@ fn project_run(
         images: budget,
     } = *package;
     let contents = run.contents()?;
+    // Ordinary text is read with its formatting by the writer. It has
+    // neither field marks nor breaks that need a separate text buffer.
+    if matches!(contents.as_slice(), [] | [litchi_docx::RunContent::Text(_)]) {
+        return Ok(RunProjection::Ordinary);
+    }
     let mut marks = Vec::new();
     // How many shown items the run holds so far, to place its field marks
     // among them.

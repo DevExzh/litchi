@@ -1483,7 +1483,7 @@ impl MarkdownWriter {
                                     paragraph_break = false;
                                 }
                                 if self.options.include_styles {
-                                    self.write_run_text(run, Some(text.clone()))?;
+                                    self.write_run_text(run, Some(text))?;
                                 } else {
                                     self.write_literal(text);
                                 }
@@ -1555,7 +1555,7 @@ impl MarkdownWriter {
         for (index, piece) in pieces {
             match piece {
                 Piece::Text(text) if self.options.include_styles => {
-                    self.write_run_text(run_at(index)?, Some(text))?;
+                    self.write_run_text(run_at(index)?, Some(&text))?;
                     continue;
                 },
                 Piece::Text(text) => {
@@ -1830,11 +1830,11 @@ impl MarkdownWriter {
                     if index > 0 {
                         self.paragraph_break();
                     }
-                    self.write_run_text(run, Some(part.to_owned()))?;
+                    self.write_run_text(run, Some(part))?;
                 }
                 return Ok(());
             }
-            return self.write_run_text(run, Some(shown.into_owned()));
+            return self.write_run_text(run, Some(&shown));
         }
         self.write_run_text(run, None)
     }
@@ -1845,18 +1845,17 @@ impl MarkdownWriter {
         irrefutable_let_patterns,
         reason = "the element enum collapses to a single variant when only one format feature is enabled"
     )]
-    fn write_run_text(&mut self, run: &Run, text: Option<String>) -> Result<()> {
-        let shown = |run: &Run, text: Option<String>| match text {
-            Some(text) => Ok(text),
-            None => displayed_run_text(run),
+    fn write_run_text(&mut self, run: &Run, text: Option<&str>) -> Result<()> {
+        use std::borrow::Cow;
+        let shown = || match text {
+            Some(text) => Ok(Cow::Borrowed(text)),
+            None => displayed_run_text(run).map(Cow::Owned),
         };
 
-        // OPTIMIZATION: Get text AND properties in a single XML parse
-        // This is 2x faster than calling text() then get_properties()
         #[cfg(feature = "docx")]
         let (text, bold, italic, strikethrough, vertical_pos) = if let Run::Docx(docx_run) = run {
             let (own, props) = docx_run.get_text_and_properties()?;
-            let text = text.unwrap_or(own);
+            let text = text.map_or(Cow::Owned(own), Cow::Borrowed);
             if text.is_empty() {
                 return Ok(());
             }
@@ -1869,7 +1868,7 @@ impl MarkdownWriter {
             )
         } else {
             // Fallback for non-OOXML runs (e.g., OLE format)
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1884,7 +1883,7 @@ impl MarkdownWriter {
 
         #[cfg(all(feature = "doc", not(feature = "docx")))]
         let (text, bold, italic, strikethrough, vertical_pos) = {
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1900,7 +1899,7 @@ impl MarkdownWriter {
         // For rtf, odf features (without doc/ooxml)
         #[cfg(not(any(feature = "doc", feature = "docx")))]
         let (text, bold, italic, strikethrough) = {
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
