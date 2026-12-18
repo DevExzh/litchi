@@ -16,7 +16,8 @@ enum Payload {
     Number(u16),
     Text(u16),
     Date,
-    Shared,
+    Shared(u16),
+    WideShared,
     Formula,
 }
 
@@ -31,7 +32,7 @@ struct Values<'a> {
     buffers: Buffers,
     dates: Vec<&'a str>,
     // Keep the wide payloads separate so a number needs just its length.
-    shared: Vec<usize>,
+    wide_shared: Vec<usize>,
     formulas: Vec<(u16, u16)>,
 }
 
@@ -54,10 +55,13 @@ impl<'a> Values<'a> {
                 self.dates.push(t);
                 Payload::Date
             },
-            Scalar::Shared(index) => {
-                self.shared.try_reserve(1).ok()?;
-                self.shared.push(index);
-                Payload::Shared
+            Scalar::Shared(index) => match u16::try_from(index) {
+                Ok(index) => Payload::Shared(index),
+                Err(_) => {
+                    self.wide_shared.try_reserve(1).ok()?;
+                    self.wide_shared.push(index);
+                    Payload::WideShared
+                },
             },
             Scalar::Formula { expression, cached } => {
                 self.formulas.try_reserve(1).ok()?;
@@ -86,7 +90,7 @@ impl<'a> Values<'a> {
             position: 0,
             offset: 0,
             dates: dates.into_iter(),
-            shared: self.shared.into_iter(),
+            wide_shared: self.wide_shared.into_iter(),
             formulas: self.formulas.into_iter(),
             strings,
         })
@@ -98,7 +102,7 @@ pub(crate) struct Cells<'a> {
     position: usize,
     offset: usize,
     dates: std::vec::IntoIter<Date>,
-    shared: std::vec::IntoIter<usize>,
+    wide_shared: std::vec::IntoIter<usize>,
     formulas: std::vec::IntoIter<(u16, u16)>,
     strings: &'a [Text],
 }
@@ -150,11 +154,16 @@ impl Iterator for Cells<'_> {
                     .next()
                     .expect("one validated date per date record"),
             )),
-            Payload::Shared => {
+            Payload::Shared(index) => {
+                let index = usize::from(index);
+                shared = Some(index);
+                Cell::Value(Value::Text(self.strings[index].clone()))
+            },
+            Payload::WideShared => {
                 let index = self
-                    .shared
+                    .wide_shared
                     .next()
-                    .expect("one index per shared string record");
+                    .expect("one index per wide shared string record");
                 shared = Some(index);
                 Cell::Value(Value::Text(self.strings[index].clone()))
             },

@@ -1872,7 +1872,7 @@ impl SourceWorksheet {
         }
 
         let temporary = if project {
-            projection_xml(&part, self.owner.package.read_limits())
+            projection_xml(&part, &self.owner)
         } else {
             None
         };
@@ -2030,13 +2030,26 @@ impl Drop for ProjectionXml {
 // Large one-pass reads need no second copy of the values in the OPC cache.
 // Use this only for immutable, unmanaged bytes. On a failed stream retry the
 // ordinary part read so its archive errors retain their original identity.
-fn projection_xml(part: &PartView<'_>, limits: SourceLimits) -> Option<ProjectionXml> {
+fn projection_xml(part: &PartView<'_>, owner: &SourceInner) -> Option<ProjectionXml> {
     let declared = part.declared_uncompressed_size().ok()?;
-    if declared > limits.max_part_bytes() {
+    if declared > owner.package.read_limits().max_part_bytes() {
         return None;
     }
     let size = usize::try_from(declared).ok()?;
     if !(256 * 1024..=raw::web::MAX_XML_BYTES).contains(&size) {
+        return None;
+    }
+    // When the shared string table is large relative to the sheet, favor
+    // part reuse on repeat reads. Check the sizes without loading the table.
+    if let Some(uri) = &owner.shared_strings_uri
+        && owner
+            .package
+            .part(uri)
+            .ok()?
+            .declared_uncompressed_size()
+            .ok()?
+            > declared / 2
+    {
         return None;
     }
     let mut xml = ProjectionXml(Vec::new());
