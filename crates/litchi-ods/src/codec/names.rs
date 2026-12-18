@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 const TABLE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
-const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEFINITIONS: usize = 262_144;
 
 #[derive(Debug, Clone)]

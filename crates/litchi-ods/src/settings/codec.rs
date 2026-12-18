@@ -362,6 +362,11 @@ impl LocateHandler {
                     CalculationMember::Unknown => self.opaque = true,
                     CalculationMember::Outside => {},
                 }
+                // Empty column declarations can dominate a sheet. After the
+                // checks above, only these two hosts have spans to record.
+                if !matches!(kind, Kind::Workbook | Kind::Calculation) {
+                    return Ok(());
+                }
                 let qname = qualified_name(element, kind)?;
                 let span = Span {
                     start: event_start,

@@ -182,7 +182,7 @@ impl Archive {
         // order, including the archive owners, before projecting cells.
         // Matches in text or attributes merely select the ordinary reader.
         const COLUMN_BUDGET: usize = 1024;
-        if xml.len() <= crate::settings::codec::MAX_XML_BYTES
+        if xml.len() <= crate::codec::names::MAX_CONTENT_BYTES
             && xml.contains("table-column")
             && xml.matches("table-column").take(COLUMN_BUDGET).count() == COLUMN_BUDGET
         {
