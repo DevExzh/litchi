@@ -8,17 +8,21 @@ import re
 import shlex
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
 
 from tools.iwork import __main__ as cli
 from tools.iwork import (
     archive,
+    bundle,
     cells,
     dependencies,
     diagnostics,
@@ -38,7 +42,6 @@ FIXTURES = schema.ROOT / "test-data/iwork"
 HAVE_PROTO = (
     shutil.which("protoc") and find_spec("google") and find_spec("google.protobuf")
 )
-HAVE_SNAPPY = find_spec("snappy")
 
 
 def uint(n):
@@ -72,9 +75,9 @@ def info(kind, length, extra=b""):
 
 
 def frame(payload):
-    import snappy
-
-    data = snappy.compress(payload)
+    # The synthetic records used here fit in a single short Snappy literal.
+    assert 0 < len(payload) <= 60
+    data = uint(len(payload)) + bytes([(len(payload) - 1) << 2]) + payload
     return b"\0" + len(data).to_bytes(3, "little") + data
 
 
@@ -87,6 +90,43 @@ def packaged(*entries):
 
 
 class Envelope(unittest.TestCase):
+    def test_an_unrelated_snappy_module_does_not_disable_the_decoder(self):
+        with patch.dict(sys.modules, {"snappy": ModuleType("snappy")}):
+            self.assertEqual(archive.unpack(frame(b"A"), 1), b"A")
+
+    def test_portable_decoder_handles_literals_and_overlapping_copies(self):
+        # Each of the three copy forms repeats the same two-byte pattern.
+        copies = bytes.fromhex("04 41 42 01 02 1e 02 00 0f 02 00 00 00")
+        # A two-byte literal length followed by a short copy at distance 256.
+        prefix = bytes(range(256)) + b"!"
+        large = bytes.fromhex("f4 00 01") + prefix + bytes.fromhex("21 00")
+        with patch.dict(sys.modules, {"snappy": None}):
+            for data, expected in [
+                (copies, b"AB" * 9),
+                (large, prefix + prefix[1:5]),
+                (b"", b""),
+            ]:
+                raw = uint(len(expected)) + data
+                stream = b"\0" + len(raw).to_bytes(3, "little") + raw
+                self.assertEqual(archive.unpack(stream, len(expected)), expected)
+
+    def test_portable_decoder_checks_copy_boundaries_and_declared_size(self):
+        with patch.dict(sys.modules, {"snappy": None}):
+            for data in (
+                "01 f4 00",  # truncated length
+                "02 04 41",  # truncated literal
+                "01 04 41 42",  # literal exceeds declared length
+                "02 00 41",  # short output
+                "01 02 01",  # missing high byte of copy offset
+                "05 00 41 01 00",  # zero offset
+                "05 00 41 01 02",  # before start
+                "04 00 41 01 01",  # copy exceeds declared length
+            ):
+                raw = bytes.fromhex(data)
+                stream = b"\0" + len(raw).to_bytes(3, "little") + raw
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    archive.unpack(stream, 10)
+
     def test_asset_length_keeps_zero_distinct_from_absence(self):
         payload = field(4, field(1, 3)) + field(4, field(1, 4) + field(18, 0))
         entries = dict(links.asset_entries(record(2, 11006, payload)))
@@ -177,7 +217,6 @@ class Envelope(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     list(archive.zip_members(io.BytesIO(blob)))
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for IWA frames")
     def test_multi_frame_input_and_size_limit(self):
         plain = section(ref(4) + info(6001, 3), b"abc")
         data = frame(plain[:3]) + frame(plain[3:])
@@ -306,7 +345,6 @@ class CalculationOwners(unittest.TestCase):
         self.assertIsNone(owners.uuid_from_words(field(1, raw)))
         self.assertIsNone(owners.uuid_from_words(field(2, 0)))
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_owners_across_applications_and_pivot_views(self):
         for name in (
             "pages/floating-table.pages",
@@ -379,7 +417,6 @@ class FormulaDependencies(unittest.TestCase):
         self.assertEqual(item["status"], "unregistered")
         self.assertNotIn("role", item)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_engine_owners_include_chart_and_pivot_bases(self):
         def rows(name):
             output = io.StringIO()
@@ -497,7 +534,6 @@ class FormulaDependencies(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(b"", b"\x0d\0\0\0\0")
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_chart_and_grid_precedents_with_physical_offsets(self):
         def inspect(name, owner, host):
             source = FIXTURES / "numbers" / (name + ".numbers")
@@ -547,7 +583,6 @@ class FormulaDependencies(unittest.TestCase):
         self.assertEqual(single["inputs"], [{"owner": 103, "cell": "J1"}])
 
 
-@unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
 class MergeFormulas(unittest.TestCase):
     def test_model_formula_positions_and_host_ranges_in_all_three_apps(self):
         for name, grid, owner, span, link_status in [
@@ -740,7 +775,6 @@ class HeaderNames(unittest.TestCase):
         with patch.object(headers, "MAX_FIELDS", 1), self.assertRaises(ValueError):
             headers._uses(use * 2, {})
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_native_headers_resolve_shared_names_and_keep_pivot_ids(self):
         def names(path):
             records = list(archive.read(FIXTURES / "numbers" / path))
@@ -757,7 +791,6 @@ class HeaderNames(unittest.TestCase):
             self.assertEqual(site["model"], 906406)
             self.assertNotIn("cell", site)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_cli_month_name_uses_the_table_map_without_protoc(self):
         out = io.StringIO()
         source = str(FIXTURES / "numbers/chart-arrangement-native.numbers")
@@ -916,7 +949,6 @@ class PackedCells(unittest.TestCase):
             self.assertNotEqual(result["status"], "found")
             self.assertNotIn("text", result)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_native_formula_error_keeps_the_rejected_text_without_an_equals_sign(self):
         path = FIXTURES / "numbers" / "cross-table-errors.numbers"
         records = list(archive.read(path))
@@ -993,7 +1025,49 @@ class Reference(unittest.TestCase):
     def rows(self, *args):
         return [json.loads(line) for line in self.invoke(*args, "--json").splitlines()]
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    @unittest.skipUnless(
+        find_spec("markdown"), "install Markdown to generate the reference"
+    )
+    def test_portable_inspector_reads_real_cells_and_restores_the_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory) / "iwork.pyz"
+            with patch.object(schema.Schema, "load", return_value=self.catalog):
+                self.assertEqual(bundle.main([str(tool)]), 0)
+                before = tool.read_bytes()
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(bundle.main([str(tool)]), 1)
+                self.assertEqual(tool.read_bytes(), before)
+            with zipfile.ZipFile(tool) as app:
+                content = json.loads(app.read("tools/iwork/catalog.json"))
+                self.assertFalse(content["examples"])
+                self.assertFalse(any("test-data" in name for name in app.namelist()))
+            restored = schema.Schema.from_catalog(content)
+            self.assertEqual(restored.functions, self.catalog.functions)
+            self.assertEqual(restored.enums, self.catalog.enums)
+            self.assertEqual(restored.messages, self.catalog.messages)
+
+            def invoke(*args):
+                return subprocess.check_output(
+                    [sys.executable, "-IS", tool, *args], cwd=directory, text=True
+                )
+
+            self.assertEqual(
+                invoke("schema", "1", "--app", "keynote"),
+                self.invoke("schema", "1", "--app", "keynote"),
+            )
+            result = invoke(
+                "cells",
+                FIXTURES / "numbers/value-after-text.numbers",
+                "--cell",
+                "A1",
+                "--resolve",
+            )
+            self.assertIn("decimal@+12=42.5", result)
+            self.assertIn("text_format_id@+36=1 [secondary]", result)
+            page = Path(directory) / "reference.html"
+            invoke("html", page)
+            self.assertEqual(page.read_text(encoding="utf-8"), self.catalog.html())
+
     def test_native_fields_have_examples_in_the_saved_objects(self):
         actual = examples.native_examples(self.catalog)
         wanted = {
@@ -1016,6 +1090,15 @@ class Reference(unittest.TestCase):
         offsets = actual["TST.TileRowInfo#8"]["observations"]
         self.assertGreater(offsets["numbers"]["true"], 0)
         self.assertGreater(offsets["pages"]["false"], 0)
+        for address, sample in actual.items():
+            if sample["wire"] == 2:
+                continue
+            owner, tag = address.rsplit("#", 1)
+            raw = bytes.fromhex(sample["hex"])
+            (decoded,) = wire.leaves(self.catalog, owner, raw, 0)
+            self.assertIn(f"#{tag}[0]", decoded.path)
+            self.assertEqual(decoded.size, sample["size"])
+            self.assertEqual(decoded.value, sample["value"])
         for address in (
             "KN.TransitionAttributesArchive#9",
             "TST.TileRowInfo#8",
@@ -1044,7 +1127,6 @@ class Reference(unittest.TestCase):
         self.assertAlmostEqual(float(twist["value"]), 3.3)
         self.assertTrue(actual["TSP.MessageInfo#1"]["header"])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_source_built_packages_have_well_formed_fields(self):
         paths = [FIXTURES / name for name in sorted(examples.SOURCE_BUILT)]
         self.invoke("inventory", "--check", *paths)
@@ -1435,7 +1517,6 @@ class Reference(unittest.TestCase):
                 "too many distinct", self.invoke("inventory", "many.iwa", expected=1)
             )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for package inventory")
     def test_inventory_separates_app_specific_roots_across_inputs(self):
         summary, *rows = self.rows(
             "inventory",
@@ -1641,7 +1722,6 @@ class Reference(unittest.TestCase):
                     if anchor:
                         self.assertIn(f'id="{anchor}"', chapters[target]["body"])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy to compare saves")
     def test_diff_repeated_messages_and_selection(self):
         def stream(*values):
             payloads = [ref(i) for i in values]
@@ -1665,7 +1745,6 @@ class Reference(unittest.TestCase):
                 "no messages", self.invoke("list", before, "--type", "1", expected=1)
             )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_pages_view_state_and_text(self):
         pages = FIXTURES / "pages/basic.pages"
         self.assertIn(
@@ -1681,7 +1760,6 @@ class Reference(unittest.TestCase):
             json.loads(text["value"]).startswith("Litchi native Pages fixture\n")
         )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_document_resource_locators_do_not_become_zip_paths(self):
         for source, target, name, locator in [
             (
@@ -1707,7 +1785,6 @@ class Reference(unittest.TestCase):
                 self.assertEqual(item["preferred_filename"], name)
             self.assertIn(f"locator {locator!r}", self.invoke(*args))
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_keynote_materialized_data_lengths_use_uncompressed_bytes(self):
         for name in ("basic.key", "pie-third-wedge-native.key"):
             path = FIXTURES / "keynote" / name
@@ -1731,7 +1808,6 @@ class Reference(unittest.TestCase):
             if link["status"] == "found" and link["materialized_length"] is not None:
                 self.assertEqual(link["materialized_length"], entries[link["filename"]])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_pivot_source_types_match_body_columns(self):
         path = FIXTURES / "numbers/pivot-all-summary-functions-native.numbers"
         types = self.rows(
@@ -1744,7 +1820,6 @@ class Reference(unittest.TestCase):
         for item in rows:
             self.assertEqual(item["kind"], kinds[item["column"]] if item["row"] else 3)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_keynote_sparse_wedge_index_is_not_the_entry_ordinal(self):
         path = FIXTURES / "keynote/pie-third-wedge-native.key"
         size, index, obj = self.rows(
@@ -1759,7 +1834,6 @@ class Reference(unittest.TestCase):
             (target["target"], target["target_type"]), (int(obj["value"]), 5029)
         )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_field_descriptions_can_cover_multiple_links(self):
         path = FIXTURES / "numbers/basic.numbers"
         header = self.rows(
@@ -1785,7 +1859,6 @@ class Reference(unittest.TestCase):
                 (edge["target"], edge["target_type"]), (int(part["value"]), 6220)
             )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_time_dependence_can_come_from_a_conditional_style(self):
         path = FIXTURES / "numbers/volatile-highlight-native.numbers"
         rows = self.rows("cells", path, "--resolve")
@@ -1812,7 +1885,6 @@ class Reference(unittest.TestCase):
         self.assertIn("9!A2:A4", self.invoke("owners", path, "--volatile"))
         self.assertTrue(all("volatile" not in row for row in self.rows("owners", path)))
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_volatile_trigger_sets_are_distinct_from_cell_dependencies(self):
         path = FIXTURES / "numbers/volatile-functions.numbers"
         rows = self.rows("owners", path, "--volatile", "--model", 904538)
@@ -1840,7 +1912,6 @@ class Reference(unittest.TestCase):
             text = self.invoke("cells", path, "--resolve", "--cell", cell)
             self.assertIn(f"({function})", text)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_pages_finds_a_versioned_only_component(self):
         path = FIXTURES / "pages/chart-grid-replaced-native.pages"
         directory = self.rows("inspect", path, "--type", 11006)
@@ -1864,7 +1935,6 @@ class Reference(unittest.TestCase):
         self.assertEqual(target["type"], 213)
         self.assertEqual(target["member"], "Index/AnnotationAuthorStorage.iwa")
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_slide_style_counts_a_nested_fill_once(self):
         path = FIXTURES / "keynote/chart-grid-replaced-native.key"
         fields = self.rows("inspect", path, "--object", 118)
@@ -1887,7 +1957,6 @@ class Reference(unittest.TestCase):
         )
         self.assertEqual(count, len(set(properties)))
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_keynote_drop_cap_references_not_in_header(self):
         links = self.rows("links", FIXTURES / "keynote/basic.key", "--type", "10024")
         self.assertEqual(len(links), 7)
@@ -1896,7 +1965,6 @@ class Reference(unittest.TestCase):
             self.assertEqual((link["target_type"], link["status"]), (401, "found"))
             self.assertFalse(link["declared"])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_cell_formula_and_error_have_separate_storage(self):
         path = FIXTURES / "numbers/cell-value-native.numbers"
         (item,) = self.rows("cells", path, "--resolve", "--cell", "B7")
@@ -1914,7 +1982,6 @@ class Reference(unittest.TestCase):
             (entry,) = wire.tokens(owner.payload[start : start + diagnostic["size"]])
             self.assertEqual(entry.tag, diagnostic["entry"])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_active_format_comes_from_the_selector(self):
         for name, address, marker, primary in [
             ("value-after-text", "A1", "0x0080", "number_format_id"),
@@ -1936,7 +2003,6 @@ class Reference(unittest.TestCase):
                 )
                 self.assertEqual(slot["resolution"]["fields"][0]["value"], expected)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_boolean_format_is_independent_of_the_control(self):
         path = FIXTURES / "numbers/literal-if.numbers"
         for address, display_type, control in (("B2", "263", True), ("E3", "1", False)):
@@ -1950,7 +2016,6 @@ class Reference(unittest.TestCase):
             (entry,) = boolean["resolution"]["fields"]
             self.assertEqual(entry["value"], display_type)
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_controls_keep_decimal_text_and_menu_items_separate(self):
         path = FIXTURES / "numbers/tiled-controls.numbers"
         (cell,) = self.rows("cells", path, "--resolve", "--cell", "C260")
@@ -1994,7 +2059,6 @@ class Reference(unittest.TestCase):
             all(i["target_size"] == 0 and i["target_name"] is None for i in markers)
         )
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_control_codes_and_displayed_choice(self):
         cells = self.rows(
             "cells", FIXTURES / "numbers/mixed-controls.numbers", "--resolve"
@@ -2076,7 +2140,6 @@ class Reference(unittest.TestCase):
         self.assertEqual(roles(field(1, 1), 6000, b""), [])
         self.assertEqual(roles(b"", 6030, field(1, 1)), ["document selection marker"])
 
-    @unittest.skipUnless(HAVE_SNAPPY, "install python-snappy for iWork packages")
     def test_numbers_custom_text_list(self):
         path = FIXTURES / "numbers/custom-text-native.numbers"
         (item,) = self.rows("cells", path, "--resolve", "--cell", "b2")

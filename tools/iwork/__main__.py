@@ -24,7 +24,7 @@ from .lists import LISTS, DataLists
 from .merges import describe_merges, merges
 from .owners import describe_owner, describe_volatile, engine_owners, table_owners
 from .registry import APPLICATIONS, lookup
-from .schema import WIRE_NAMES, Schema
+from .schema import WIRE_NAMES, Schema, render_html
 from .wire import Leaf, leaves
 
 
@@ -463,13 +463,13 @@ def cell_summary(row):
     return f"v{row['version']} {details} {slots}".rstrip()
 
 
-def decode(args):
+def decode(args, catalog):
     data = bytes.fromhex(args.hex)
     if args.layout == "tile-cell":
         row = unpack_cell(data)
         emit(args, row, cell_summary(row))
         return
-    schema = Schema.load()
+    schema = Schema.load(catalog)
     name = schema.resolve(args.layout, args.app)
     if name not in schema.messages:
         raise ValueError(f"expected a message, {name} is an enum")
@@ -477,10 +477,10 @@ def decode(args):
         display_leaf(args, leaf, {"name": name})
 
 
-def grid(args):
+def grid(args, catalog):
     records = list(read(args.source))
     owners = tile_map(records)
-    lists = DataLists(records, Schema.load()) if args.resolve else None
+    lists = DataLists(records, Schema.load(catalog)) if args.resolve else None
     diagnostics = (
         table_diagnostics(lists.objects, application(records)) if lists else {}
     )
@@ -592,11 +592,26 @@ def show_headers(args):
         )
 
 
-def run(args):
+def export_html(args, catalog):
+    if catalog is None:
+        schema = Schema.load()
+        page = schema.html(native_examples(schema) if args.examples else None)
+    else:
+        if args.examples and not catalog["examples"]:
+            raise ValueError("rebuild the portable inspector with --examples")
+        page = render_html(catalog if args.examples else {**catalog, "examples": {}})
+    # Refuse to overwrite a source document or previous reference.
+    with args.output.open("x", encoding="utf-8") as output:
+        output.write(page)
+
+
+def run(args, catalog=None):
+    if args.command == "html":
+        return export_html(args, catalog)
     if args.command == "decode":
-        return decode(args)
+        return decode(args, catalog)
     if args.command == "cells":
-        return grid(args)
+        return grid(args, catalog)
     if args.command == "owners":
         return show_owners(args)
     if args.command == "dependencies":
@@ -608,26 +623,21 @@ def run(args):
     if args.command == "list":
         schema = None
     else:
-        schema = Schema.load()
+        schema = Schema.load(catalog)
     if args.command == "schema":
         describe(schema, args)
     elif args.command == "search":
         for match in schema.search(args.term):
             print(match)
-    elif args.command == "html":
-        # Refuse to overwrite a source document or previous reference.
-        page = schema.html(native_examples(schema) if args.examples else None)
-        with args.output.open("x", encoding="utf-8") as output:
-            output.write(page)
     elif args.command == "inventory":
-        catalog = Inventory(schema, observations=args.observations)
+        inventory = Inventory(schema, observations=args.observations)
         for path in args.sources:
             app, records = load_records(path, args)
-            catalog.add(records, app)
+            inventory.add(records, app)
             del records
-        for row in catalog.rows(args.fields or args.observations):
+        for row in inventory.rows(args.fields or args.observations):
             emit(args, row, describe_row(row))
-        if args.check and any(key[0] in MALFORMED for key in catalog.issues):
+        if args.check and any(key[0] in MALFORMED for key in inventory.issues):
             raise ValueError("inventory found incompatible fields")
     else:
         app, selected, records = choose(args.source, args)
@@ -649,10 +659,10 @@ def run(args):
                 inspect(schema, args, selected)
 
 
-def main(argv=None):
+def main(argv=None, *, catalog=None):
     args = arguments(argv)
     try:
-        run(args)
+        run(args, catalog)
     except BrokenPipeError:
         return 0
     except (

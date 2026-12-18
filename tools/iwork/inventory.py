@@ -45,7 +45,7 @@ class Inventory:
 
     def add(self, records, app):
         self.packages[app or "detached"] += 1
-        file_number = self.packages.total()
+        file_number = sum(self.packages.values())
         for record in records:
             self.records += 1
             location = {
@@ -206,10 +206,10 @@ class Inventory:
             "records": self.records,
             "headers": self.headers,
             "decoded": self.decoded,
-            "occurrences": self.fields.total(),
+            "occurrences": sum(self.fields.values()),
             "unique_fields": len(self.fields),
             "basis": dict(basis),
-            "issues": self.issues.total(),
+            "issues": sum(self.issues.values()),
         }
         for key, count in sorted(self.issues.items()):
             reason, name, tag, detail = key

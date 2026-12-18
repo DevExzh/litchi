@@ -89,8 +89,9 @@ safe rewrite from a field's name.
 ## Offline lookup
 
 From the repository root, use Python 3.10 or later and a `protoc` installation
-with the standard protobuf includes. The archive commands use raw Snappy
-support. The HTML export additionally uses Python Markdown.
+with the standard protobuf includes. The archive commands use Python Snappy
+when available and can decode raw Snappy blocks with the standard library.
+The HTML export and portable inspector generator also use Python Markdown.
 
 ```sh
 python3 -m venv /tmp/litchi-iwork
@@ -119,11 +120,13 @@ objects under `test-data/iwork` that come from application saves. Open
 **Saved example** on a Native field
 to see its original key bytes, the source member, the object identifier
 and the byte span in the decompressed stream. Scalar fields show the
-encoded value and its interpretation. Length-delimited fields show the
-key and length only. Run the displayed command in the checkout to inspect
-the contents. For example, `KN.TransitionAttributesArchive#9` shows
-`4d 33 33 53 40` for the twist amount. Omit `--examples` to build the
-reference without reading any fixture.
+encoded value and its interpretation. For example,
+`KN.TransitionAttributesArchive#9` shows `4d 33 33 53 40` for the twist
+amount. The `decode` command on each scalar example runs from the folder
+containing the [portable inspector](#build-a-portable-inspector) without
+the original document. Length-delimited fields show the key and length
+only. Use the `inspect` command in the checkout to read the full contents.
+Omit `--examples` to build the reference without reading any fixture.
 
 The bars show how often the field appears in messages of its containing
 type in each app's examples. For example, `TST.TileRowInfo#8` can be
@@ -141,6 +144,28 @@ selects field 8 with wire type 0. The key `92 01` selects field 18
 with wire type 2. Lengths and values follow these bytes. Repeated
 scalars can occur in packed or unpacked form even when the declaration
 specifies one as the preferred encoding.
+
+## Build a portable inspector
+
+Run the generator from the checkout with the dependencies above. Choose
+a new output path. The generator refuses to overwrite an existing file.
+
+```sh
+python3 -m tools.iwork.bundle --examples /tmp/iwork.pyz
+python3 /tmp/iwork.pyz schema 'TST.TileRowInfo#8'
+python3 /tmp/iwork.pyz decode TP.DocumentArchive 'd0 02 01'
+python3 /tmp/iwork.pyz cells test-data/iwork/numbers/value-after-text.numbers --cell A1 --resolve
+```
+
+Copy the `.pyz` file to a machine with Python 3.9 or later. It includes
+the inspector, the schema and these chapters. It runs with the standard
+library. To use the commands in this guide, replace `python3 -m tools.iwork`
+with `python3 /tmp/iwork.pyz` and supply the path to your own document.
+
+The optional `--examples` flag adds the same field locations, counts and
+wire previews as the HTML export. It lets you run `html --examples`
+from the portable copy. The original documents stay in the checkout.
+Rebuild the inspector to pick up changes to the definitions.
 
 ## Decode a byte sequence
 
@@ -184,7 +209,7 @@ python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/di
 ```
 
 `list`, `headers`, `owners`, `dependencies`, `merges` and plain `cells` need only
-Python and `python-snappy`. `headers`, `owners`, `dependencies` and `merges` require
+the Python standard library. `headers`, `owners`, `dependencies` and `merges` require
 the document root and its engine. `owners --engine` lists the full
 [owner map](formulas.md#owner-kinds-and-base-identities). `dependencies`
 compares inline and tiled [cell and range inputs](formulas.md#trace-a-saved-precedent).

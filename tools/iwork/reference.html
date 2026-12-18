@@ -367,7 +367,7 @@ function observedValues(parent, observations) {
   parent.append(overview);
 }
 
-function addExample(body, cell, sample, number, selected) {
+function addExample(body, cell, sample, owner, number, selected) {
   const button = el("button","Saved example","sample-toggle");
   const row = body.insertRow();
   row.className = "sample-row";
@@ -399,6 +399,12 @@ function addExample(body, cell, sample, number, selected) {
     observedValues(content, sample.observations);
   }
   content.append(inspect);
+  if (sample.wire !== 2) {
+    const replay = el("div",undefined,"inspect");
+    const command = "python3 iwork.pyz decode "+owner+" '"+sample.hex+"'";
+    replay.append(el("div","Decode this field without the document","note"),el("code",command,"command"));
+    content.append(replay);
+  }
   slot.append(content);
 }
 function message(t, mark) {
@@ -463,7 +469,7 @@ function message(t, mark) {
           meaning.append(note);
         }
         const sample = examples[t.name+"#"+f.number];
-        if (sample) addExample(body,meaning,sample,f.number,String(f.number) === mark);
+        if (sample) addExample(body,meaning,sample,t.name,f.number,String(f.number) === mark);
       }
     } else main.append(el("p","This message has no declared fields."));
   }

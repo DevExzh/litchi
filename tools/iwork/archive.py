@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from .blocks import expand
 from .wire import take, tokens, varint
 
 MAX_BYTES = 64 << 20
@@ -35,7 +36,10 @@ class Record:
 
 
 def unpack(data: bytes, remaining: int) -> bytes:
-    import snappy
+    try:
+        from snappy import UncompressError, uncompress
+    except ImportError:
+        uncompress = None
 
     out = bytearray()
     pos = frames = 0
@@ -50,10 +54,13 @@ def unpack(data: bytes, remaining: int) -> bytes:
         size, width = varint(raw, 0)
         if width > 5 or size > remaining - len(out):
             raise ValueError("invalid or oversized Snappy block")
-        try:
-            chunk = snappy.uncompress(raw)
-        except snappy.UncompressError as exc:
-            raise ValueError("invalid Snappy block") from exc
+        if uncompress is None:
+            chunk = expand(raw, width, size)
+        else:
+            try:
+                chunk = uncompress(raw)
+            except UncompressError as exc:
+                raise ValueError("invalid Snappy block") from exc
         if len(chunk) != size:
             raise ValueError("Snappy block length mismatch")
         out.extend(chunk)

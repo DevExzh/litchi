@@ -6,7 +6,8 @@ import json
 import re
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
+from importlib.resources import files
 from pathlib import Path
 
 from .properties import annotate_properties
@@ -142,13 +143,38 @@ def function_names() -> dict[int, str]:
 
 
 class Schema:
-    def __init__(self):
+    def __init__(self, functions: dict[int, str] | None = None):
         self.messages: dict[str, Message] = {}
         self.enums: dict[str, Enum] = {}
-        self.functions = function_names()
+        self.functions = function_names() if functions is None else functions
 
     @classmethod
-    def load(cls) -> Schema:
+    def from_catalog(cls, catalog: dict) -> Schema:
+        """Restore the lookup tables from the same data used by the HTML view."""
+        result = cls(dict(catalog["functions"]))
+        keys = {item.name for item in fields(Field)}
+        for spec in catalog["types"]:
+            name = spec["name"]
+            if spec["kind"] == "enum":
+                result.enums[name] = Enum(
+                    spec["source"], [(n, symbol) for n, symbol in spec["values"]]
+                )
+                continue
+            message = Message(
+                spec["source"],
+                extensions=[(a, b) for a, b in spec["extensions"]],
+                ids=spec["ids"],
+            )
+            for entry in spec["fields"]:
+                item = Field(**{k: v for k, v in entry.items() if k in keys})
+                message.fields[item.number] = item
+            result.messages[name] = message
+        return result
+
+    @classmethod
+    def load(cls, catalog: dict | None = None) -> Schema:
+        if catalog is not None:
+            return cls.from_catalog(catalog)
         result = cls()
         descriptors = compile_descriptors()
         # Extensions can appear in a different file or scope from their target.
@@ -330,7 +356,7 @@ class Schema:
                     if needle in text.casefold():
                         yield f"{name}#{item.number} {item.name} ({item.type})"
 
-    def html(self, examples=None) -> str:
+    def catalog(self, examples=None) -> dict:
         from markdown import markdown
 
         # Only repository chapters supply HTML. Field examples are plain data.
@@ -340,16 +366,20 @@ class Schema:
             title = source.splitlines()[0].removeprefix("# ")
             body = markdown(source, extensions=["tables", "fenced_code", "toc"])
             chapters[page.stem] = {"title": title, "body": body}
-        content = {
+        return {
             "types": [self.describe(n) for n in self.names()],
             "chapters": chapters,
             "functions": list(self.functions.items()),
             "examples": examples or {},
         }
-        data = json.dumps(content, ensure_ascii=False, separators=(",", ":")).replace(
-            "<", r"\u003c"
-        )
-        template = (
-            Path(__file__).with_name("reference.html").read_text(encoding="utf-8")
-        )
-        return template.replace("<!-- iwork-schema -->", data)
+
+    def html(self, examples=None) -> str:
+        return render_html(self.catalog(examples))
+
+
+def render_html(content: dict) -> str:
+    data = json.dumps(content, ensure_ascii=False, separators=(",", ":")).replace(
+        "<", r"\u003c"
+    )
+    template = files(__package__).joinpath("reference.html").read_text(encoding="utf-8")
+    return template.replace("<!-- iwork-schema -->", data)
