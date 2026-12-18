@@ -330,7 +330,7 @@ fn placeholder_rename_only_changes_the_local_officeart_name() {
                 .find(|p| p.id() == Id::GroupName)
                 .unwrap()
                 .raw_opid(),
-            0xc380
+            if existing.is_some() { 0xc380 } else { 0x8380 }
         );
 
         let old = before.masters().unwrap();

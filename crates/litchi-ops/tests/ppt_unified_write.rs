@@ -1086,41 +1086,50 @@ fn placeholder_names_round_trip_through_both_paths_and_owners() {
 }
 
 #[test]
-fn equal_names_and_unrelated_edits_preserve_bytes_after_the_terminator() {
+fn existing_placeholder_names_and_bytes_after_the_terminator_survive() {
     use litchi_ops::Key;
     use litchi_ppt::package::edit::{Position, Target};
     use litchi_ppt::slide_order::DrawingChange;
+
     let mut bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt").to_vec();
     let mut raw: Vec<_> = "The Title\0"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
     let start = bytes.windows(raw.len()).position(|w| w == raw).unwrap();
-    // The reader stops at the first NUL, leaving the rest of wzName intact.
-    raw[6] = 0;
-    bytes[start..start + raw.len()].copy_from_slice(&raw);
-    let file = eager(&bytes);
-    assert_eq!(property(&file, FIRST, "name").as_deref(), Some("The"));
-    let same = file.set(FIRST, props! {Key::wire("name")=>"The"}).unwrap();
-    assert!(same.to_bytes().unwrap() == bytes);
-    let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
-    let mut edit = source.edit().unwrap();
-    let target = Target::new(Position::new(0), Position::new(0));
-    edit.set_drawing(target, None, &[DrawingChange::Name("The".into())])
-        .unwrap();
-    assert!(edit.commit().unwrap().patch().is_noop());
-    let edited = file
-        .set(FIRST, props! {Key::wire("alt")=>"Description"})
-        .unwrap();
-    let updated = edited.to_bytes().unwrap();
-    let package = litchi_ppt::Package::from_bytes(&updated).unwrap();
-    let reader = package.presentation().unwrap();
-    let slide = reader.slide_at(0).unwrap().unwrap();
-    let drawing = slide.officeart_drawing().unwrap().unwrap();
-    let name = drawing.shapes()[0]
-        .props()
-        .get_binary(litchi_ppt::odraw::prop::Id::GroupName);
-    assert_eq!(name, Some(raw.as_slice()));
+    for (separator, name) in [(0, "The"), (b'\t', "The\tTitle")] {
+        // The reader stops at NUL but retains a tab in an existing name.
+        raw[6] = separator;
+        bytes[start..start + raw.len()].copy_from_slice(&raw);
+        let file = eager(&bytes);
+        assert_eq!(property(&file, FIRST, "name").as_deref(), Some(name));
+        let same = file
+            .set("/slide[1]/placeholder[1]", props! {Key::wire("name")=>name})
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == bytes);
+
+        let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        let mut edit = source.edit().unwrap();
+        let target = Target::new(Position::new(0), Position::new(0));
+        edit.set_drawing(target, None, &[DrawingChange::Name(name.into())])
+            .unwrap();
+        let committed = edit.commit().unwrap();
+        assert!(committed.patch().is_noop());
+        assert!(committed.package().to_bytes().unwrap() == bytes);
+
+        let edited = file
+            .set(FIRST, props! {Key::wire("alt")=>"Description"})
+            .unwrap();
+        let updated = edited.to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&updated).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let stored = drawing.shapes()[0]
+            .props()
+            .get_binary(litchi_ppt::odraw::prop::Id::GroupName);
+        assert_eq!(stored, Some(raw.as_slice()));
+    }
 }
 
 #[test]

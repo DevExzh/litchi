@@ -19,8 +19,9 @@ use crate::text_edit::Target;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DrawingChange {
-    /// A shape's local name, including a placeholder's name. Accepts 1 to
-    /// 32767 UTF-16 units without control characters.
+    /// A shape's local name. Replacements require 1 to 32767 UTF-16 units
+    /// without NUL. Placeholder, table and media names also exclude other
+    /// control characters.
     Name(String),
     /// A nonempty Unicode description.
     Description(String),
@@ -87,13 +88,28 @@ impl Transaction {
         } else {
             crate::text_edit::native_shape_id(shape)
         };
+        let mut current_name = shape.name();
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
+                Name(text) if cell.is_none() => {
+                    if current_name != Some(text.as_str())
+                        && (matches!(shape, ShapeEnum::Placeholder(_) | ShapeEnum::Table(_))
+                            || shape.as_media_frame().is_some())
+                        && text.chars().any(char::is_control)
+                    {
+                        return Err(invalid(
+                            "a placeholder, table or media name cannot contain control characters",
+                        ));
+                    }
+                    current_name = Some(text);
+                    true
+                },
                 Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
                     return Err(unsupported("table descriptions are lost on import"));
                 },
-                Name(_) | Description(_) => cell.is_none(),
+                Name(_) => false,
+                Description(_) => cell.is_none(),
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
                 Hidden(_) => cell.is_none(),
@@ -326,25 +342,20 @@ impl Fields<'_> {
         self.set(id, (old & !mask) | (mask << 16) | if on { mask } else { 0 })
     }
     fn label(&mut self, id: Id, text: &str) -> Result<()> {
+        let old = self.0.get(&id.raw());
+        if id == Id::GroupName
+            && let Some(field) = old
+            && crate::odraw::utf16z_string(&field.data).as_deref() == Some(text)
+        {
+            // Preserve the original encoding, including bytes after the terminator.
+            return Ok(());
+        }
         if text.is_empty() || text.contains('\0') || text.encode_utf16().count() > 32767 {
             return Err(invalid("a label needs 1 to 32767 UTF-16 units without NUL"));
         }
-        let old = self.0.get(&id.raw());
-        if id == Id::GroupName {
-            if text.chars().any(char::is_control) {
-                return Err(invalid("a shape name cannot contain control characters"));
-            }
-            if let Some(field) = old
-                && crate::odraw::utf16z_string(&field.data).as_deref() == Some(text)
-            {
-                // Keep any padding after the terminator.
-                return Ok(());
-            }
-        }
-        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. PowerPoint
-        // sets it on new names. Keep the producer's bit on replacement.
+        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. Keep the
+        // producer's bit on replacement and leave it clear on insertion.
         let flags = match old {
-            None if id == Id::GroupName => 0xc000,
             None => 0x8000,
             Some(f) if f.flags & 0x8000 != 0 => f.flags,
             // A non-complex wzName of zero denotes an absent name.
