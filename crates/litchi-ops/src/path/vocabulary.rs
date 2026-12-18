@@ -800,6 +800,7 @@ pub(crate) static ODT: Vocabulary = Vocabulary {
         ("r", "r"),
         ("revision", "revision"),
         ("row", "tr"),
+        ("ruby", "ruby"),
         ("run", "r"),
         ("sdt", "sdt"),
         ("section", "section"),
@@ -866,6 +867,7 @@ pub(crate) static ODT: Vocabulary = Vocabulary {
         ElementRule::new("r"),
         ElementRule::new("revision")
             .ids(&[Identity::new("id", Exact), Identity::new("type", Ascii)]),
+        ElementRule::new("ruby"),
         ElementRule::new("sdt").ids(&[Identity::new("sdtId", Exact)]),
         ElementRule::new("section"),
         ElementRule::new("series"),

@@ -507,6 +507,9 @@ impl Package {
             None => self.physical_source()?.to_opc_package()?,
         };
         let result = crate::Package::from_opc_package(package);
+        if let Ok(owned) = &result {
+            owned.reuse_projection_from(&self.paragraph_index_cache);
+        }
         // The OPC conversion checks freshness through its final payload read,
         // but the owning DOCX constructor still performs graph/property
         // validation after that point. Re-check the original source before
@@ -673,7 +676,7 @@ impl Package {
                 self.paragraph_index_cache
                     .visible_payload_source(source_version, || {
                         let raw = self.main_data(main)?.into_arc()?;
-                        let payload = VisiblePayload::project(raw.as_slice())?;
+                        let payload = VisiblePayload::project_source(&raw)?;
                         loaded = Some(raw);
                         Ok(payload)
                     })?;

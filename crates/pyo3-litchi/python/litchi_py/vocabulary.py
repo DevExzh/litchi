@@ -96,6 +96,7 @@ class ElementKind(enum.Enum):
     Revision = "revision"
     Row = "row"
     Rowbreak = "rowbreak"
+    Ruby = "ruby"
     Run = "run"
     Sdt = "sdt"
     Section = "section"
@@ -193,6 +194,7 @@ ElementKindName: TypeAlias = Literal[
     "revision",
     "row",
     "rowbreak",
+    "ruby",
     "run",
     "sdt",
     "section",
@@ -321,6 +323,7 @@ NodeKindName: TypeAlias = Literal[
     "revision",
     "row",
     "rowbreak",
+    "ruby",
     "run",
     "sdt",
     "section",
@@ -416,6 +419,7 @@ PropertyKey: TypeAlias = Literal[
     "background",
     "bandedCols",
     "bandedRows",
+    "base",
     "basedOn",
     "basedOn.path",
     "baseline",
@@ -691,6 +695,7 @@ PropertyKey: TypeAlias = Literal[
     "headingFont",
     "headingFont.cs",
     "headingFont.ea",
+    "headings",
     "height",
     "height.atLeast",
     "height.exact",
@@ -889,6 +894,11 @@ PropertyKey: TypeAlias = Literal[
     "manual",
     "margin",
     "margin.bottom",
+    "margin.footer",
+    "margin.header",
+    "margin.left",
+    "margin.right",
+    "margin.top",
     "marginBottom",
     "marginFooter",
     "marginGutter",
@@ -1000,6 +1010,8 @@ PropertyKey: TypeAlias = Literal[
     "print.scaleToFitPaper",
     "print.what",
     "printArea",
+    "printTitleCols",
+    "printTitleRows",
     "priority",
     "progId",
     "progress",
@@ -1007,8 +1019,12 @@ PropertyKey: TypeAlias = Literal[
     "promptTitle",
     "protect",
     "protected",
+    "protection.autoFilter",
+    "protection.formatCells",
     "protection.hidden",
+    "protection.insertRows",
     "protection.locked",
+    "protection.sort",
     "qFormat",
     "quartileMethod",
     "queryCount",
@@ -1044,6 +1060,8 @@ PropertyKey: TypeAlias = Literal[
     "rowspan",
     "rtl",
     "rtlGutter",
+    "rubyAlign",
+    "rubyPosition",
     "runStart",
     "runs",
     "scatterStyle",
@@ -1219,6 +1237,7 @@ PropertyKey: TypeAlias = Literal[
     "template",
     "text",
     "textDirection",
+    "textStyle",
     "textrotation",
     "tgtFrame",
     "theme.color.accent1",
@@ -1365,6 +1384,7 @@ __all__ = [
     "RevisionProps",
     "RowProps",
     "RowbreakProps",
+    "RubyProps",
     "RunProps",
     "SdtProps",
     "SectionProps",
@@ -2594,6 +2614,9 @@ RowbreakProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Rowbreak``."""
+
+RubyProps = TypedDict("RubyProps", {}, total=False)
+"""The properties ``add`` takes for ``ElementKind.Ruby``."""
 
 RunProps = TypedDict(
     "RunProps",

@@ -138,6 +138,8 @@ element_kinds! {
     Row => "row",
     /// The `rowbreak` element (ods, xls, xlsb, xlsx).
     RowBreak => "rowbreak",
+    /// The `ruby` element (odm, odt, oth).
+    Ruby => "ruby",
     /// The `run` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Run => "run",
     /// The `sdt` element (docx).

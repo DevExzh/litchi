@@ -246,8 +246,9 @@ pub enum VMergeState {
 pub struct Table {
     /// The raw XML data for this table
     xml_data: XmlData,
-    /// Cached parsed rows (lazy initialization with thread-safe `OnceLock`)
-    cached_rows: OnceLock<SmallVec<[Row; 16]>>,
+    // Keep child storage out of the table and row values. Otherwise an
+    // unopened table reserves the inline cells of every inline row.
+    cached_rows: OnceLock<Vec<Row>>,
 }
 
 impl Clone for Table {
@@ -350,7 +351,7 @@ impl Table {
     ///
     /// Returns an error if the operation cannot be completed.
     pub fn column_count(&self) -> Result<usize> {
-        let rows = self.rows()?;
+        let rows = self.cached_rows()?;
         if let Some(first_row) = rows.first() {
             first_row.cell_count()
         } else {
@@ -369,19 +370,15 @@ impl Table {
     ///
     /// Returns an error if the operation cannot be completed.
     pub fn rows(&self) -> Result<SmallVec<[Row; 16]>> {
-        // Fast path: return cached rows if available
-        if let Some(rows) = self.cached_rows.get() {
-            return Ok(rows.clone());
-        }
-        // Slow path: parse and cache
-        let rows = self.parse_rows()?;
-        Ok(self.cached_rows.get_or_init(|| rows).clone())
+        Ok(self.cached_rows()?.iter().cloned().collect())
     }
 
-    /// Parse rows from XML (internal method).
-    fn parse_rows(&self) -> Result<SmallVec<[Row; 16]>> {
+    fn cached_rows(&self) -> Result<&[Row]> {
+        if let Some(rows) = self.cached_rows.get() {
+            return Ok(rows);
+        }
         let (source, base_offset) = self.xml_data.get_or_create_arc();
-        let mut rows = SmallVec::new();
+        let mut rows = Vec::new();
         scan_word_element_ranges_with_context(
             self.xml_bytes(),
             self.xml_data.namespace_bindings(),
@@ -396,7 +393,7 @@ impl Table {
                 Ok(())
             },
         )?;
-        Ok(rows)
+        Ok(self.cached_rows.get_or_init(|| rows))
     }
 
     /// The row at `index` (zero-based), or `None` past the last row.
@@ -478,8 +475,8 @@ impl Table {
 pub struct Row {
     /// The raw XML data for this row.
     xml_data: XmlData,
-    /// Cached parsed cells (lazy initialization with thread-safe `OnceLock`)
-    cached_cells: OnceLock<SmallVec<[Cell; 16]>>,
+    // Rows are often listed without ever reading their cells.
+    cached_cells: OnceLock<Vec<Cell>>,
 }
 
 impl Clone for Row {
@@ -609,13 +606,7 @@ impl Row {
     ///
     /// Returns an error if the operation cannot be completed.
     pub fn cells(&self) -> Result<SmallVec<[Cell; 16]>> {
-        // Fast path: return cached cells if available
-        if let Some(cells) = self.cached_cells.get() {
-            return Ok(cells.clone());
-        }
-        // Slow path: parse and cache
-        let cells = self.parse_cells()?;
-        Ok(self.cached_cells.get_or_init(|| cells).clone())
+        Ok(self.cached_cells()?.iter().cloned().collect())
     }
 
     /// The cell at `index` (zero-based), or `None` past the last cell. Reads
@@ -653,10 +644,12 @@ impl Row {
         Ok(found)
     }
 
-    /// Parse cells from XML (internal method).
-    fn parse_cells(&self) -> Result<SmallVec<[Cell; 16]>> {
+    fn cached_cells(&self) -> Result<&[Cell]> {
+        if let Some(cells) = self.cached_cells.get() {
+            return Ok(cells);
+        }
         let (source, base_offset) = self.xml_data.get_or_create_arc();
-        let mut cells = SmallVec::new();
+        let mut cells = Vec::new();
         scan_word_element_ranges_with_context(
             self.xml_bytes(),
             self.xml_data.namespace_bindings(),
@@ -671,7 +664,7 @@ impl Row {
                 Ok(())
             },
         )?;
-        Ok(cells)
+        Ok(self.cached_cells.get_or_init(|| cells))
     }
 }
 

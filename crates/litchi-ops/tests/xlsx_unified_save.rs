@@ -842,3 +842,6 @@ fn signed_encrypted_xlsx_capabilities_keep_output_protection() {
 
 #[path = "xlsx_unified_save/settings.rs"]
 mod settings;
+
+#[path = "xlsx_unified_save/layout.rs"]
+mod layout;

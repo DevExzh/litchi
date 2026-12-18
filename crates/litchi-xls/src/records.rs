@@ -2903,6 +2903,15 @@ pub(crate) struct MeasuredCell {
     pub(crate) xf_index: u16,
 }
 
+/// Fixed-width values the worksheet can store without a full `CellRecord`.
+#[derive(Clone, Copy)]
+pub(crate) enum ScalarValue {
+    Blank,
+    Number(f64),
+    Rk(f64),
+    Shared(u32),
+}
+
 #[derive(Debug, Clone)]
 pub enum BoolErrValue {
     Bool(bool),
@@ -2971,18 +2980,67 @@ impl CellRecord {
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn parse(record_type: u16, data: &[u8], encoding: &Encoding) -> Result<Self> {
         match record_type {
-            0x0201 => Self::parse_blank(data),                    // Blank
-            0x0203 => Self::parse_number(data),                   // Number
             0x0204 | 0x00d6 => Self::parse_label(data, encoding), // Label
-            0x0205 => Self::parse_bool_err(data),                 // BoolErr
-            0x027E => Self::parse_rk(data),                       // RK
-            0x00FD => Self::parse_label_sst(data),                // LabelSst
             0x0006 => Self::parse_formula(data),                  // Formula
-            _ => Err(Error::InvalidRecord {
-                record_type,
-                message: "Unknown cell record type".to_string(),
-            }),
+            0x0205 => Self::parse_bool_err(data),
+            _ => Self::parse_scalar(record_type, data).map(Self::from_scalar),
         }
+    }
+
+    fn from_scalar(
+        (MeasuredCell { row, col, xf_index }, value): (MeasuredCell, ScalarValue),
+    ) -> Self {
+        match value {
+            ScalarValue::Blank => Self::Blank { row, col, xf_index },
+            ScalarValue::Number(value) => Self::Number {
+                row,
+                col,
+                xf_index,
+                value,
+            },
+            ScalarValue::Rk(value) => Self::Rk {
+                row,
+                col,
+                xf_index,
+                value,
+            },
+            ScalarValue::Shared(sst_index) => Self::LabelSst {
+                row,
+                col,
+                xf_index,
+                sst_index,
+            },
+        }
+    }
+
+    /// The worksheet needs only the header and scalar payload, even when
+    /// the cell is later stored beside formulas or inline strings.
+    #[inline]
+    pub(crate) fn parse_scalar(
+        record_type: u16,
+        data: &[u8],
+    ) -> Result<(MeasuredCell, ScalarValue)> {
+        Ok(match record_type {
+            0x0201 => (Self::measure_fixed(data, 6)?, ScalarValue::Blank),
+            0x0203 => (
+                Self::measure_fixed(data, 14)?,
+                ScalarValue::Number(binary::read_f64_le_at(data, 6)?),
+            ),
+            0x027E => (
+                Self::measure_fixed(data, 10)?,
+                ScalarValue::Rk(utils::rk_to_f64(binary::read_u32_le_at(data, 6)?)),
+            ),
+            0x00FD => (
+                Self::measure_fixed(data, 10)?,
+                ScalarValue::Shared(binary::read_u32_le_at(data, 6)?),
+            ),
+            _ => {
+                return Err(Error::InvalidRecord {
+                    record_type,
+                    message: "Unknown cell record type".to_string(),
+                });
+            },
+        })
     }
 
     /// Run every check [`CellRecord::parse`] runs, without building the record.
@@ -3022,14 +3080,24 @@ impl CellRecord {
 
     /// Validates the complete packed range before yielding its cells.
     pub(crate) fn parse_mul_rk(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
+        Ok(Self::rk_cells(data)?.map(Self::from_scalar))
+    }
+
+    pub(crate) fn rk_cells(
+        data: &[u8],
+    ) -> Result<impl Iterator<Item = (MeasuredCell, ScalarValue)> + '_> {
         let (row, first_col, count) = Self::packed_cell_range(data, 6, "MulRk")?;
         let items = &data[4..4 + count * 6];
         Ok((first_col..).zip(items.as_chunks::<6>().0).map(
-            move |(col, &[xf_lo, xf_hi, a, b, c, d])| Self::Rk {
-                row,
-                col,
-                xf_index: u16::from_le_bytes([xf_lo, xf_hi]),
-                value: utils::rk_to_f64(u32::from_le_bytes([a, b, c, d])),
+            move |(col, &[xf_lo, xf_hi, a, b, c, d])| {
+                (
+                    MeasuredCell {
+                        row,
+                        col,
+                        xf_index: u16::from_le_bytes([xf_lo, xf_hi]),
+                    },
+                    ScalarValue::Rk(utils::rk_to_f64(u32::from_le_bytes([a, b, c, d]))),
+                )
             },
         ))
     }
@@ -3042,21 +3110,24 @@ impl CellRecord {
 
     pub(crate) fn parse_mul_blank(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
         let (row, first_col, formats) = Self::packed_blanks(data)?;
-        Ok(Self::blank_cells(row, first_col, formats))
+        Ok(Self::blank_cells(row, first_col, formats).map(Self::from_scalar))
     }
 
     pub(crate) fn blank_cells(
         row: u16,
         first_col: u16,
         formats: &[[u8; 2]],
-    ) -> impl Iterator<Item = Self> + '_ {
-        (first_col..)
-            .zip(formats)
-            .map(move |(col, &xf)| Self::Blank {
-                row,
-                col,
-                xf_index: u16::from_le_bytes(xf),
-            })
+    ) -> impl Iterator<Item = (MeasuredCell, ScalarValue)> + '_ {
+        (first_col..).zip(formats).map(move |(col, &xf)| {
+            (
+                MeasuredCell {
+                    row,
+                    col,
+                    xf_index: u16::from_le_bytes(xf),
+                },
+                ScalarValue::Blank,
+            )
+        })
     }
 
     /// Visits the validated cells in a `MulRk` record without constructing a
@@ -3150,7 +3221,10 @@ impl CellRecord {
     /// `LabelSst`: everything after it is an in-bounds read of a fixed field.
     /// Both the materializing parse and [`CellRecord::measure`] reach it, so
     /// neither can drift from the other in which payload lengths it refuses.
-    #[inline]
+    // Each caller knows the minimum length. Inline the check so the
+    // worksheet can read the three fields without copying a tuple back
+    // from a separate header parser.
+    #[inline(always)]
     fn cell_head(data: &[u8], expected: usize) -> Result<(u16, u16, u16)> {
         if data.len() < expected {
             return Err(Error::InvalidLength {
@@ -3201,23 +3275,6 @@ impl CellRecord {
         Ok(MeasuredCell { row, col, xf_index })
     }
 
-    fn parse_blank(data: &[u8]) -> Result<Self> {
-        let (row, col, xf_index) = Self::cell_head(data, 6)?;
-
-        Ok(CellRecord::Blank { row, col, xf_index })
-    }
-
-    fn parse_number(data: &[u8]) -> Result<Self> {
-        let (row, col, xf_index) = Self::cell_head(data, 14)?;
-
-        Ok(CellRecord::Number {
-            row,
-            col,
-            xf_index,
-            value: binary::read_f64_le_at(data, 6)?,
-        })
-    }
-
     fn parse_label(data: &[u8], _encoding: &Encoding) -> Result<Self> {
         let (row, col, xf_index) = Self::cell_head(data, 8)?;
         // An unpaired surrogate decodes to U+FFFD; the worksheet scan records
@@ -3245,30 +3302,6 @@ impl CellRecord {
             col,
             xf_index,
             value,
-        })
-    }
-
-    fn parse_rk(data: &[u8]) -> Result<Self> {
-        let (row, col, xf_index) = Self::cell_head(data, 10)?;
-        let rk_value = binary::read_u32_le_at(data, 6)?;
-        let value = utils::rk_to_f64(rk_value);
-
-        Ok(CellRecord::Rk {
-            row,
-            col,
-            xf_index,
-            value,
-        })
-    }
-
-    fn parse_label_sst(data: &[u8]) -> Result<Self> {
-        let (row, col, xf_index) = Self::cell_head(data, 10)?;
-
-        Ok(CellRecord::LabelSst {
-            row,
-            col,
-            xf_index,
-            sst_index: binary::read_u32_le_at(data, 6)?,
         })
     }
 

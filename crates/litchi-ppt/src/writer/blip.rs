@@ -16,9 +16,7 @@ use litchi_odraw::image::{Point, Rect};
 /// One moved native image registered with the presentation.
 #[derive(Debug, Clone)]
 pub struct PictureData {
-    data: Vec<u8>,
-    kind: Kind,
-    uid: Uid,
+    blip: BlipBuilder<'static>,
 }
 
 impl PictureData {
@@ -38,31 +36,31 @@ impl PictureData {
     ///
     /// Returns an error if the operation fails.
     pub fn with_kind(data: Vec<u8>, kind: Kind) -> io::Result<Self> {
-        let blip = make_blip(kind, &data)?;
+        let blip = if kind.is_meta() {
+            BlipBuilder::meta(kind, data, Rect::default(), Point::default())?
+        } else {
+            BlipBuilder::bitmap(kind, data)?.tag(0)
+        };
         blip.wire_len()?;
-        Ok(Self {
-            uid: blip.uid(),
-            data,
-            kind,
-        })
+        Ok(Self { blip })
     }
 
     /// Borrows the unchanged native file bytes.
     #[must_use]
     pub fn data(&self) -> &[u8] {
-        &self.data
+        self.blip.data()
     }
 
     /// Returns the native `OfficeArt` kind.
     #[must_use]
     pub const fn kind(&self) -> Kind {
-        self.kind
+        self.blip.kind()
     }
 
     /// Returns the specification-defined MD4 UID.
     #[must_use]
     pub const fn uid(&self) -> Uid {
-        self.uid
+        self.blip.uid()
     }
 }
 
@@ -121,7 +119,7 @@ impl Pictures {
     pub fn id_by_uid(&self, uid: Uid) -> Option<Id> {
         self.pictures
             .iter()
-            .position(|picture| picture.uid == uid)
+            .position(|picture| picture.uid() == uid)
             .and_then(|index| index.checked_add(1))
             .and_then(|index| u32::try_from(index).ok())
             .and_then(|raw| Id::new(raw).ok())
@@ -184,17 +182,9 @@ impl Pictures {
     pub(super) fn builder(&self) -> io::Result<StoreBuilder<'_>> {
         let mut builder = StoreBuilder::new();
         for picture in &self.pictures {
-            builder.add_delayed(make_blip(picture.kind, &picture.data)?)?;
+            builder.add_delayed(picture.blip.as_borrowed())?;
         }
         Ok(builder)
-    }
-}
-
-fn make_blip(kind: Kind, data: &[u8]) -> io::Result<BlipBuilder<'_>> {
-    if kind.is_meta() {
-        BlipBuilder::meta(kind, data, Rect::default(), Point::default())
-    } else {
-        BlipBuilder::bitmap(kind, data).map(|blip| blip.tag(0))
     }
 }
 

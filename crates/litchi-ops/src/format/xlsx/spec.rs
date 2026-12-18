@@ -197,7 +197,7 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
 /// Read-schema projection of the sheet write registry.
 pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
 
-const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
+pub(super) const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     let mut spec = PropSpec::new(name, ty);
     spec.access = ReadAccess {
         get: false,
@@ -1049,8 +1049,16 @@ pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array(
 /// [`SHEET_WRITE_TABLE`]. Keeping this merge
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
-const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 1];
+const fn sheet_capability_array()
+-> [PropSpec; SHEET_PROPS.len() + 1 + super::layout::TABLE.readable().len()] {
+    let extra = super::layout::TABLE.readable();
+    let mut props = [PropSpec::new("", ValueType::Text);
+        SHEET_PROPS.len() + 1 + super::layout::TABLE.readable().len()];
+    let mut j = 0;
+    while j < extra.len() {
+        props[SHEET_PROPS.len() + 1 + j] = extra[j];
+        j += 1;
+    }
     let mut index = 0;
     while index < SHEET_PROPS.len() {
         let mut prop = SHEET_PROPS[index];

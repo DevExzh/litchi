@@ -1482,6 +1482,30 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
             file,
         });
     }
+    if matches!(
+        spec.format,
+        FileFormat::Odt | FileFormat::Oth | FileFormat::Odm
+    ) {
+        use litchi_odf_common::constants::get_mime_type_from_extension;
+        use litchi_odf_common::core::{PackageWriter, StreamingArchiveLimits};
+
+        let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+        writer
+            .set_mimetype(get_mime_type_from_extension(spec.extension).unwrap())
+            .unwrap();
+        let content = concat!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">"#,
+            "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>",
+            "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text></office:body></office:document-content>",
+        );
+        writer.add_file("content.xml", content.as_bytes()).unwrap();
+        let file = open_bytes(writer.finish_to_bytes().unwrap()).unwrap();
+        assert_eq!(file.format(), Some(spec.format));
+        fixtures.push(Fixture {
+            label: "seed".to_owned(),
+            file,
+        });
+    }
     for relative in spec.fixtures {
         let bytes = std::fs::read(test_data().join(relative))
             .unwrap_or_else(|error| panic!("{}: fixture {relative}: {error}", spec.name));

@@ -372,7 +372,9 @@ impl Out {
                 let writable = self.capabilities.element(element).map(|element| Writable {
                     props: element
                         .properties()
-                        .filter(|property| property.write_gap().is_none())
+                        // Dumped keys come from reads, so write-only
+                        // properties never match.
+                        .filter(|property| property.get() && property.write_gap().is_none())
                         .map(|property| {
                             (
                                 property.name(),

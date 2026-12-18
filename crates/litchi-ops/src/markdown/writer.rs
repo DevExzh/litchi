@@ -688,24 +688,6 @@ impl MarkdownWriter {
         }
     }
 
-    fn paragraph_block(&self, para: &Paragraph) -> Result<ParagraphBlock> {
-        match para {
-            #[cfg(feature = "docx")]
-            Paragraph::Docx(paragraph) => Ok(paragraph
-                .style_id()?
-                .as_deref()
-                .map_or(ParagraphBlock::Normal, Self::block_from_style_id)),
-            #[cfg(feature = "doc")]
-            Paragraph::Doc(_) => Ok(ParagraphBlock::Normal),
-            #[cfg(feature = "rtf")]
-            Paragraph::Rtf(_) => Ok(ParagraphBlock::Normal),
-            #[cfg(feature = "odt")]
-            Paragraph::Odt(_) => Ok(ParagraphBlock::Normal),
-            #[cfg(feature = "pages")]
-            Paragraph::Pages(_) => Ok(ParagraphBlock::Normal),
-        }
-    }
-
     /// Reject inline images before taking a text-only block path.  This keeps
     /// the no-silent-loss contract true even for source paragraphs styled as
     /// code blocks.
@@ -749,29 +731,39 @@ impl MarkdownWriter {
         self.end_block();
     }
 
-    fn heading_level(&self, para: &Paragraph) -> Result<Option<u8>> {
-        let level = match para {
+    fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
+        let (block, level) = match para {
             #[cfg(feature = "doc")]
-            Paragraph::Doc(paragraph) => paragraph
-                .properties()
-                .outline_level
-                .and_then(|level| level.checked_add(1)),
+            Paragraph::Doc(paragraph) => (
+                ParagraphBlock::Normal,
+                paragraph
+                    .properties()
+                    .outline_level
+                    .and_then(|level| level.checked_add(1)),
+            ),
             #[cfg(feature = "docx")]
-            Paragraph::Docx(paragraph) => paragraph
-                .style_id()?
-                .as_deref()
-                .and_then(Self::heading_level_from_style_id),
+            Paragraph::Docx(paragraph) => {
+                let style = paragraph.style_id()?;
+                let id = style.as_deref();
+                (
+                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id),
+                    id.and_then(Self::heading_level_from_style_id),
+                )
+            },
             #[cfg(feature = "rtf")]
-            Paragraph::Rtf(paragraph) => paragraph
-                .properties
-                .outline_level
-                .and_then(|level| level.checked_add(1)),
+            Paragraph::Rtf(paragraph) => (
+                ParagraphBlock::Normal,
+                paragraph
+                    .properties
+                    .outline_level
+                    .and_then(|level| level.checked_add(1)),
+            ),
             #[cfg(feature = "odt")]
-            Paragraph::Odt(_) => None,
+            Paragraph::Odt(_) => (ParagraphBlock::Normal, None),
             #[cfg(feature = "pages")]
-            Paragraph::Pages(_) => None,
+            Paragraph::Pages(_) => (ParagraphBlock::Normal, None),
         };
-        Ok(level.filter(|level| (1..=6).contains(level)))
+        Ok((block, level.filter(|level| (1..=6).contains(level))))
     }
 
     fn reject_unresolved_list(&self, para: &Paragraph) -> Result<()> {
@@ -1083,7 +1075,7 @@ impl MarkdownWriter {
         para: &Paragraph,
         resolved_list: Option<&ListItemInfo>,
         explicit_heading_level: Option<u8>,
-        #[cfg(feature = "docx")] projection: Option<&ParagraphProjection>,
+        #[cfg(feature = "docx")] projection: Option<&ParagraphProjection<'_>>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<(&RtfContext, usize)>,
     ) -> Result<()> {
@@ -1110,7 +1102,7 @@ impl MarkdownWriter {
         }
         #[cfg(feature = "doc")]
         let paragraph_start = self.buffer.len();
-        let block = self.paragraph_block(para)?;
+        let (block, heading_level) = Self::paragraph_style(para)?;
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
             if projection.is_some_and(ParagraphProjection::has_non_text_content) {
@@ -1144,7 +1136,7 @@ impl MarkdownWriter {
         if block == ParagraphBlock::Quote {
             self.buffer.push_str("> ");
         }
-        if let Some(level) = explicit_heading_level.or(self.heading_level(para)?) {
+        if let Some(level) = explicit_heading_level.or(heading_level) {
             self.in_heading = true;
             self.buffer
                 .extend(std::iter::repeat_n('#', usize::from(level)));
@@ -1424,7 +1416,7 @@ impl MarkdownWriter {
     fn write_docx_projected_runs(
         &mut self,
         runs: &[Run],
-        projection: &ParagraphProjection,
+        projection: &ParagraphProjection<'_>,
     ) -> Result<()> {
         if runs.len() != projection.runs.len() {
             return Err(invariant(
@@ -1485,7 +1477,7 @@ impl MarkdownWriter {
                                     paragraph_break = false;
                                 }
                                 if self.options.include_styles {
-                                    self.write_run_text(run, Some(text.clone()))?;
+                                    self.write_run_text(run, Some(text))?;
                                 } else {
                                     self.write_literal(text);
                                 }
@@ -1557,7 +1549,7 @@ impl MarkdownWriter {
         for (index, piece) in pieces {
             match piece {
                 Piece::Text(text) if self.options.include_styles => {
-                    self.write_run_text(run_at(index)?, Some(text))?;
+                    self.write_run_text(run_at(index)?, Some(&text))?;
                     continue;
                 },
                 Piece::Text(text) => {
@@ -1832,11 +1824,11 @@ impl MarkdownWriter {
                     if index > 0 {
                         self.paragraph_break();
                     }
-                    self.write_run_text(run, Some(part.to_owned()))?;
+                    self.write_run_text(run, Some(part))?;
                 }
                 return Ok(());
             }
-            return self.write_run_text(run, Some(shown.into_owned()));
+            return self.write_run_text(run, Some(&shown));
         }
         self.write_run_text(run, None)
     }
@@ -1847,18 +1839,17 @@ impl MarkdownWriter {
         irrefutable_let_patterns,
         reason = "the element enum collapses to a single variant when only one format feature is enabled"
     )]
-    fn write_run_text(&mut self, run: &Run, text: Option<String>) -> Result<()> {
-        let shown = |run: &Run, text: Option<String>| match text {
-            Some(text) => Ok(text),
-            None => displayed_run_text(run),
+    fn write_run_text(&mut self, run: &Run, text: Option<&str>) -> Result<()> {
+        use std::borrow::Cow;
+        let shown = || match text {
+            Some(text) => Ok(Cow::Borrowed(text)),
+            None => displayed_run_text(run).map(Cow::Owned),
         };
 
-        // OPTIMIZATION: Get text AND properties in a single XML parse
-        // This is 2x faster than calling text() then get_properties()
         #[cfg(feature = "docx")]
         let (text, bold, italic, strikethrough, vertical_pos) = if let Run::Docx(docx_run) = run {
             let (own, props) = docx_run.get_text_and_properties()?;
-            let text = text.unwrap_or(own);
+            let text = text.map_or(Cow::Owned(own), Cow::Borrowed);
             if text.is_empty() {
                 return Ok(());
             }
@@ -1871,7 +1862,7 @@ impl MarkdownWriter {
             )
         } else {
             // Fallback for non-OOXML runs (e.g., OLE format)
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1886,7 +1877,7 @@ impl MarkdownWriter {
 
         #[cfg(all(feature = "doc", not(feature = "docx")))]
         let (text, bold, italic, strikethrough, vertical_pos) = {
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1902,7 +1893,7 @@ impl MarkdownWriter {
         // For rtf, odf features (without doc/ooxml)
         #[cfg(not(any(feature = "doc", feature = "docx")))]
         let (text, bold, italic, strikethrough) = {
-            let text = shown(run, text)?;
+            let text = shown()?;
             if text.is_empty() {
                 return Ok(());
             }
