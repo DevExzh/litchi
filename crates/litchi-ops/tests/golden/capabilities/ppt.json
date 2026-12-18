@@ -1147,7 +1147,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "opacity": {
@@ -1479,7 +1479,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "rows": {
@@ -2921,7 +2921,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "width": {
@@ -2994,7 +2994,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "width": {
@@ -3067,7 +3067,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": false,
+          "set": true,
           "type": "string"
         },
         "width": {
