@@ -698,3 +698,19 @@ fn nested_ruby_keeps_links_and_shared_styles() {
             .contains(&second.replace("つき", "げつ"))
     );
 }
+
+#[test]
+fn ruby_is_only_visited_by_explicit_selectors() {
+    let xml = String::from_utf8(fixture("odt/ruby-hyperlink.fodt")).unwrap();
+    for source in [xml.clone(), xml.replace("ruby-text", "span")] {
+        let file = open_bytes(source.into_bytes()).unwrap();
+        for selector in ["[type=paragraph]", ":contains(一日)", "/*", "[style=Ru1]"] {
+            for node in file.query(selector).unwrap() {
+                assert_ne!(node.unwrap().kind(), litchi_ops::ElementKind::Ruby);
+            }
+        }
+        let err = file.get("/header[1]").unwrap_err();
+        assert_eq!(err.code(), Code::PathNotFound);
+        assert!(!err.to_string().contains("ruby["));
+    }
+}

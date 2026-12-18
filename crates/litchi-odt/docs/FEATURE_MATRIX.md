@@ -41,7 +41,7 @@
 | Hyperlinks | ✅ | ✅ | ✅ |
 | Bookmarks | ✅ | ✅ | ✅ |
 | Reference marks | ✅ | ✅ | ✅ |
-| Ruby annotations | ✅ | ✅ | ✅ |
+| Ruby annotations | 🟡 | ✅ | 🟡 |
 | Ruby layout | ❌ | ❌ | N/A |
 | Frames and text boxes in text flow | 🟡 | ✅ | ✅ |
 | Nested frame content | 🟡 | ✅ | 🟡 |

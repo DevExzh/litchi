@@ -82,7 +82,7 @@ pub enum Kind {
     Equation,
     /// A declared table column (`tbl[N]/col[C]`).
     Column,
-    /// A ruby annotation in content order (`/ruby[N]`).
+    /// A body ruby annotation in content order. `/ruby[N]` excludes headers and footers.
     Ruby,
 }
 
