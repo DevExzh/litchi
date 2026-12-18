@@ -150,15 +150,16 @@ fn encoded_len(text: &str) -> usize {
     let mut len = text.len();
     // Check whole blocks of plain data at once. The slow path still
     // checks escapes against the full input across block boundaries.
-    for (index, block) in text.as_bytes().chunks(32).enumerate() {
-        if let Ok(bytes) = <&[u8; 32]>::try_from(block)
+    const BLOCK: usize = 64;
+    for (index, block) in text.as_bytes().chunks(BLOCK).enumerate() {
+        if let Ok(bytes) = <&[u8; BLOCK]>::try_from(block)
             && !bytes
                 .iter()
                 .fold(false, |any, &b| any | (b <= b'>') | (b == b'_'))
         {
             continue;
         }
-        let base = 32 * index;
+        let base = BLOCK * index;
         for (offset, &byte) in block.iter().enumerate() {
             len += match byte {
                 b'&' => 4,
@@ -183,7 +184,8 @@ fn encoded_len(text: &str) -> usize {
 }
 
 #[derive(Default)]
-struct Sheet {
+struct Sheet<'a> {
+    last_text: Option<(&'a str, usize)>,
     body: usize,
     growth: usize,
     styles: usize,
@@ -193,10 +195,10 @@ struct Sheet {
     last_col: usize,
 }
 
-impl Sheet {
+impl<'a> Sheet<'a> {
     /// A cell is retained in the new endpoint and its part patch. Each
     /// subsequent edit retains both the before and after copies of each.
-    fn push(&mut self, item: &Item, continuing: bool) -> Option<usize> {
+    fn push(&mut self, item: &'a Item, continuing: bool) -> Option<usize> {
         let cell = TextCell::value(item)?;
         let address = item.path.as_deref()?.strip_prefix("/sheet[1]/")?;
         let mut font = 0usize;
@@ -217,10 +219,17 @@ impl Sheet {
             self.row = row;
             self.body += r#"<row r=""></row>"#.len() + digits;
         }
+        // Adjacent equal text can alternate between scalar and styled
+        // cells. Reuse its encoded size independently of the style run.
+        let len = match self.last_text {
+            Some((text, len)) if text == cell.text => len,
+            _ => encoded_len(cell.text),
+        };
+        self.last_text = Some((cell.text, len));
         self.body += r#"<c r="" t="inlineStr" s="1"><is><t xml:space="preserve"></t></is></c>"#
             .len()
             + address.len()
-            + encoded_len(cell.text);
+            + len;
         if font == 0 {
             self.body -= r#" s="1""#.len();
         }
