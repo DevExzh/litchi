@@ -735,6 +735,11 @@ pub struct Shading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShadingPattern(pub u8);
 
+impl ShadingPattern {
+    /// Explicitly disable shading, including a fill inherited from a style.
+    pub const NIL: Self = Self(0xff);
+}
+
 /// A paragraph's list membership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberingRef {

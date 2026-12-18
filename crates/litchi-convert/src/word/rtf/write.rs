@@ -57,6 +57,15 @@ pub(in crate::word) fn write(
     Ok(bytes)
 }
 
+// Solid shading uses the pattern colour. A clear pattern shows the fill.
+fn background(shading: Shading) -> Option<RGBColor> {
+    match shading.pattern {
+        ShadingPattern::NIL => None,
+        ShadingPattern(1) => shading.color,
+        _ => shading.fill,
+    }
+}
+
 #[derive(Default)]
 struct Resources {
     fonts: BTreeMap<String, usize>,
@@ -82,7 +91,7 @@ impl Resources {
         for color in [
             p.color.flatten(),
             p.underline_color,
-            p.shading.and_then(|s| s.fill),
+            p.shading.and_then(background),
             p.highlight.and_then(highlight_color),
         ]
         .into_iter()
@@ -100,7 +109,7 @@ impl Resources {
         self.colors.entry([c.r, c.g, c.b]).or_insert(i);
     }
     fn paragraph(&mut self, p: &ParaProps) {
-        if let Some(color) = p.shading.and_then(|shade| shade.fill) {
+        if let Some(color) = p.shading.and_then(background) {
             self.color(color);
         }
     }
@@ -141,7 +150,7 @@ impl Resources {
                                     self.color(color);
                                 }
                             }
-                            if let Some(col) = c.props.shading.and_then(|v| v.fill) {
+                            if let Some(col) = c.props.shading.and_then(background) {
                                 self.color(col);
                             }
                             self.blocks(&c.blocks);
@@ -672,7 +681,7 @@ impl Writer<'_, '_, '_> {
             put!(
                 self,
                 "\\chcbpat{}",
-                s.fill.map_or(0, |c| self.res.color_id(c))
+                background(s).map_or(0, |c| self.res.color_id(c))
             );
         }
         if let Some(c) = p.highlight {
@@ -910,7 +919,7 @@ impl Writer<'_, '_, '_> {
             put!(
                 self,
                 "\\cbpat{}",
-                shading.fill.map_or(0, |color| self.res.color_id(color))
+                background(shading).map_or(0, |color| self.res.color_id(color))
             );
             if shading.pattern == ShadingPattern(0) && shading.color.is_none() {
                 rest.shading = None;
@@ -1360,7 +1369,12 @@ impl Writer<'_, '_, '_> {
                 if c.props.no_wrap {
                     self.raw("\\clNoWrap")?;
                 }
-                if !c.props.margins.is_empty() || c.props.text_direction.is_some() {
+                if !c.props.margins.is_empty()
+                    || c.props.text_direction.is_some()
+                    || c.props
+                        .shading
+                        .is_some_and(|s| s.pattern != ShadingPattern(0) || s.color.is_some())
+                {
                     self.loss(Category::Tables)?;
                 }
                 let span = usize::from(c.props.grid_span.max(1));
@@ -1403,7 +1417,7 @@ impl Writer<'_, '_, '_> {
                             }
                         }
                     }
-                    if let Some(color) = c.props.shading.and_then(|s| s.fill) {
+                    if let Some(color) = c.props.shading.and_then(background) {
                         put!(self, "\\clcbpat{}", self.res.color_id(color));
                     }
                     let width = t

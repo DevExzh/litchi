@@ -296,3 +296,75 @@ fn implicit_rtf_background_does_not_introduce_a_formatting_loss() {
     };
     assert_eq!(p.props.shading, None);
 }
+
+#[test]
+fn nil_shading_does_not_activate_a_dormant_docx_fill() {
+    use litchi_convert::{Category, Error, OnLoss};
+    use litchi_docx::compose::{self, Block, Document, Inline, Paragraph, Shading, ShadingPattern};
+
+    for pattern in [ShadingPattern::NIL, ShadingPattern(0), ShadingPattern(1)] {
+        let mut doc = Document::default();
+        let mut paragraph = Paragraph::default();
+        let shade = Some(Shading {
+            pattern,
+            color: (pattern == ShadingPattern(1)).then_some(litchi_core::RGBColor::new(0, 255, 0)),
+            fill: Some(litchi_core::RGBColor::new(255, 255, 0)),
+        });
+        paragraph.props.shading = shade;
+        paragraph.inlines.push(Inline::Text {
+            text: "Marked".into(),
+            props: compose::RunProps {
+                shading: shade,
+                ..Default::default()
+            },
+        });
+        doc.body.push(Block::Paragraph(paragraph));
+        let input = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+        assert_eq!(marked_run(&input).shading.unwrap().pattern, pattern);
+        let result = convert(&input, FileFormat::Rtf, &Options::new()).unwrap();
+        let output = litchi_rtf::Package::from_bytes(&result.output).unwrap();
+        let first = &output.raw().blocks()[0];
+        let color = |index| {
+            let table = output.raw().color_table();
+            if table.is_automatic(index) {
+                return None;
+            }
+            table.get(index).map(|c| (c.red, c.green, c.blue))
+        };
+        let expected = match pattern {
+            ShadingPattern::NIL => None,
+            ShadingPattern(1) => Some((0, 255, 0)),
+            _ => Some((255, 255, 0)),
+        };
+        assert_eq!(
+            first.paragraph.shading.background_color.and_then(color),
+            expected
+        );
+        assert_eq!(
+            first
+                .formatting
+                .character_shading
+                .unwrap()
+                .background_color
+                .and_then(color),
+            expected
+        );
+        if pattern == ShadingPattern::NIL {
+            assert!(
+                result
+                    .report
+                    .findings_in(Category::ParagraphFormatting)
+                    .next()
+                    .is_some()
+            );
+            assert!(matches!(
+                convert(
+                    &input,
+                    FileFormat::Rtf,
+                    &Options::new().on_loss(OnLoss::Fail)
+                ),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}
