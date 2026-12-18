@@ -1523,3 +1523,27 @@ fn rotated_table_edits_are_refused_without_changing_the_deck() {
         assert_eq!(source.to_bytes().unwrap(), data);
     });
 }
+
+#[test]
+fn rotated_table_cells_are_refused_without_changing_the_deck() {
+    let mut data = fixture("ole/ppt/table-options.ppt");
+    // Replace each cell's fill flags with a 90 degree rotation (16.16).
+    let first = [0xbf, 1, 0x18, 0, 0x18, 0];
+    let rotation = [4, 0, 0, 0, 90, 0];
+    let mut at = 0;
+    while let Some(found) = data[at..].windows(6).position(|w| w == first) {
+        data[at + found..at + found + 6].copy_from_slice(&rotation);
+        at += found + 6;
+    }
+    assert!(at > 0);
+    each_owner(&data, |source| {
+        let table = "/slide[1]/table[1]";
+        for kind in ["tr", "col"] {
+            let err = source.add(table, NewNode::wire(kind)).err().unwrap();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+        }
+        let err = source.remove("/slide[1]/table[1]/tr[1]").err().unwrap();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(source.to_bytes().unwrap(), data);
+    });
+}

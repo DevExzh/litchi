@@ -334,3 +334,66 @@ fn insertion_checks_the_resulting_grid_even_when_few_shapes_are_needed() {
     edit.change_table(target, RemoveRow(p(32))).unwrap();
     edit.commit().unwrap();
 }
+
+#[test]
+fn inserted_cells_leave_out_fills_that_cannot_be_copied() {
+    use litchi_ppt::{
+        Package, RecordType,
+        package::edit::{Position, Target},
+        slide_order::TableChange::*,
+    };
+    let p = Position::new;
+    let target = Target::new(p(0), p(0));
+    // Every cell has a two-colour linear gradient.
+    let source = include_bytes!("../../../test-data/ole/ppt/table-gradient.ppt");
+    let kind = [0x80, 1, 4, 0, 0, 0];
+    let back = [0x83, 1, 0, 0xff, 0, 0];
+    let fill = [0x81, 1, 0, 0, 0xff, 0];
+    let lines = [0xff, 1, 0, 0, 8, 0];
+    let drawing = |package: &Package| {
+        let presentation = package.presentation().unwrap();
+        let slide = presentation.slide_at(0).unwrap().unwrap();
+        let shapes = slide.shapes().unwrap();
+        let grid = shapes[0].as_table().unwrap();
+        let record = slide.record().find_child(RecordType::PPDrawing).unwrap();
+        (record.data.as_slice().to_vec(), grid.rows(), grid.columns())
+    };
+    let count = |data: &[u8], entry: &[u8; 6]| data.windows(6).filter(|w| w == entry).count();
+    // Pattern, texture, picture and background fill types, an unused
+    // picture and a multi-stop shade array, each written in place.
+    for (old, new) in [
+        (kind, [0x80, 1, 1, 0, 0, 0]),
+        (kind, [0x80, 1, 2, 0, 0, 0]),
+        (kind, [0x80, 1, 3, 0, 0, 0]),
+        (kind, [0x80, 1, 10, 0, 0, 0]),
+        (back, [0x86, 1, 0, 0, 0, 0]),
+        (back, [0x86, 0x41, 0, 0, 0, 0]),
+        (back, [0x97, 0x81, 0, 0, 0, 0]),
+    ] {
+        let mut bytes = source.to_vec();
+        let mut at = 0;
+        while let Some(found) = bytes[at..].windows(6).position(|w| w == old) {
+            bytes[at + found..at + found + 6].copy_from_slice(&new);
+            at += found + 6;
+        }
+        let package = Package::from_bytes(&bytes).unwrap();
+        let (before, rows, columns) = drawing(&package);
+        assert!(count(&before, &new) >= rows * columns);
+        for (change, added) in [
+            (InsertRow(p(0)), columns),
+            (InsertRow(p(1)), columns),
+            (InsertRow(p(rows)), columns),
+            (InsertColumn(p(0)), rows),
+            (InsertColumn(p(columns)), rows),
+        ] {
+            let mut edit = package.edit().unwrap();
+            edit.change_table(target, change).unwrap();
+            let commit = edit.commit().unwrap();
+            let (after, ..) = drawing(&Package::from_bytes(commit.patch().after()).unwrap());
+            for entry in [&fill, &new] {
+                assert_eq!(count(&after, entry), count(&before, entry));
+            }
+            assert_eq!(count(&after, &lines), count(&before, &lines) + added);
+        }
+    }
+}

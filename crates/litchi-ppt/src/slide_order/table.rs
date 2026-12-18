@@ -80,6 +80,14 @@ fn options(opt: &[u8]) -> Result<&[[u8; 6]]> {
         .ok_or_else(unsupported)
 }
 
+// The group and its cells must share axis directions. A producer may
+// store an explicit zero rotation.
+fn rotated(opt: &[u8]) -> Result<bool> {
+    Ok(options(opt)?.iter().any(|entry| {
+        u16::from_le_bytes([entry[0], entry[1]]) & 0x3fff == 4 && entry[2..] != [0; 4]
+    }))
+}
+
 fn coordinates(input: &[u8]) -> Result<[i32; 4]> {
     if input.len() != 16 {
         return Err(unsupported());
@@ -146,11 +154,7 @@ impl<'a> Grid<'a> {
         let (bounds, shape, properties, anchor) = match fields.as_slice() {
             [b, s, p, a] => (b, s, p, a),
             [b, s, opt, p, a] if wire::record_type(opt)? == 0xf00b => {
-                // The group and its children must share axis directions.
-                // A producer may store an explicit zero rotation.
-                if options(opt)?.iter().any(|entry| {
-                    u16::from_le_bytes([entry[0], entry[1]]) & 0x3fff == 4 && entry[2..] != [0; 4]
-                }) {
+                if rotated(opt)? {
                     return Err(unsupported());
                 }
                 (b, s, p, a)
@@ -248,6 +252,11 @@ impl<'a> Grid<'a> {
         if wire::record_type(sp)? != FSP || sp.len() != 16 || word(sp, 12)? != 0xa02 {
             return Err(unsupported());
         }
+        if let Ok(Some(opt)) = blank::find_nested(child, &[0xf00b])
+            && rotated(opt).unwrap_or(false)
+        {
+            return Err(unsupported());
+        }
         let anchor = wire::payload(unique(child, &[ANCHOR])?)?;
         let [x1, y1, x2, y2] = coordinates(anchor)?;
         let edge = |axis: &[i32], value| axis.binary_search(&value).map_err(|_| unsupported());
@@ -325,27 +334,37 @@ fn band(sizes: &mut Vec<i32>, pos: Position, insert: bool, size: Option<i32>) ->
     Ok(())
 }
 
-// Inherit scalar formatting only. A picture or a complex shade array
-// cannot be represented by copying just the fixed property entries.
-fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) -> Result<()> {
+// Inherit scalar formatting only. A picture, pattern, texture or complex
+// shade array cannot be represented by copying the fixed property
+// entries, so such a fill is left at its default, as for a plain new
+// cell, while margins and lines are still copied.
+fn inherit_style(neighbor: &[u8], style: &mut Vec<u8>) {
     style.clear();
-    if let Some(opt) = blank::find_nested(neighbor, &[0xf00b])? {
-        for entry in options(opt)? {
-            let id = u16::from_le_bytes([entry[0], entry[1]]);
-            if (0x180..=0x1bf).contains(&(id & 0x3fff))
-                && (id & 0xc000 != 0
-                    || matches!(id, 0x186..=0x188 | 0x197)
-                    || (id == 0x180 && !matches!(word(entry, 2)?, 0 | 4..=9)))
-            {
-                return Err(unsupported());
-            }
-            if matches!(id, 0x81..=0x88 | 0xbf | 0x180..=0x1bf | 0x1c0..=0x1c3 | 0x1cb..=0x1ce | 0x1ff)
-            {
-                style.extend_from_slice(entry);
-            }
+    let Some(entries) = blank::find_nested(neighbor, &[0xf00b])
+        .ok()
+        .flatten()
+        .and_then(|opt| options(opt).ok())
+    else {
+        return;
+    };
+    let id = |entry: &[u8; 6]| u16::from_le_bytes([entry[0], entry[1]]);
+    let fill = |id: u16| (0x180..=0x1bf).contains(&(id & 0x3fff));
+    let faithful = !entries.iter().any(|entry| {
+        let id = id(entry);
+        let value = u32::from_le_bytes([entry[2], entry[3], entry[4], entry[5]]);
+        fill(id)
+            && (id & 0xc000 != 0
+                || matches!(id, 0x186..=0x188 | 0x197)
+                || (id == 0x180 && !matches!(value, 0 | 4..=9)))
+    });
+    for entry in entries {
+        let id = id(entry);
+        if (faithful || !fill(id))
+            && matches!(id, 0x81..=0x88 | 0xbf | 0x180..=0x1bf | 0x1c0..=0x1c3 | 0x1cb..=0x1ce | 0x1ff)
+        {
+            style.extend_from_slice(entry);
         }
     }
-    Ok(())
 }
 
 /// Reject dependencies on a disappearing cell, including hidden text in
@@ -734,7 +753,7 @@ fn rewrite(
             } else {
                 text.encode_utf16().count() * 2
             })?;
-            inherit_style(template, &mut style)?;
+            inherit_style(template, &mut style);
             crate::writer::table::append_inserted_cell(
                 &mut payload,
                 allocate()?,
