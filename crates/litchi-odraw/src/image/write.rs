@@ -58,8 +58,6 @@ pub(crate) fn bounded_blip_len(body_len: u32, limits: Limits) -> io::Result<u32>
 }
 
 /// Computes the RFC 1320 MD4 digest used for `OfficeArt` image UIDs.
-// Keep the block loop and padding in one place across the image writers.
-#[inline(never)]
 #[must_use]
 pub fn digest(data: &[u8]) -> Uid {
     let mut state = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
@@ -85,6 +83,8 @@ pub fn digest(data: &[u8]) -> Uid {
     Uid::new(digest)
 }
 
+// Share the expanded rounds between the input and padding blocks.
+#[inline(never)]
 fn compress(state: &mut [u32; 4], block: &[u8; 64]) {
     let words = block.as_chunks::<4>().0;
     let [mut a, mut b, mut c, mut d] = *state;
