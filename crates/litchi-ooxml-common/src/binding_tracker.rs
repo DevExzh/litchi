@@ -176,12 +176,17 @@ impl BindingTracker {
     /// Create a resolver with quick-xml's two predefined bindings.
     #[must_use]
     pub fn new() -> Self {
-        let mut buffer = Vec::new();
-        let mut bindings = Vec::new();
-        for (prefix, uri) in [
+        let builtins = [
             (b"xml".as_slice(), XML_NAMESPACE),
             (b"xmlns".as_slice(), XMLNS_NAMESPACE),
-        ] {
+        ];
+        let bytes = builtins
+            .iter()
+            .map(|(prefix, uri)| prefix.len() + uri.len())
+            .sum();
+        let mut buffer = Vec::with_capacity(bytes);
+        let mut bindings = Vec::new();
+        for (prefix, uri) in builtins {
             bindings.push(Binding {
                 start: buffer.len(),
                 prefix_len: prefix.len(),
