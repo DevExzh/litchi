@@ -133,7 +133,7 @@ reference. Follow each according to its declared type. The
 | `TST.DataStore#9` | `rowTileTree` | Native | Row-start to tile-index mapping. A stride of 256 can give keys 0, 256 and 512. |
 | `TST.DataStore#10` | `columnTileTree` | Native | Column tree. It can be empty even for a wide table. |
 | `TST.DataStore#11` | `format_table_pre_bnc` | Native | Compatibility number-format list. Modern formats have their own directory entry. |
-| `TST.DataStore#12` | `formulaErrorTable` | Native | Formula-error list, type 5. |
+| `TST.DataStore#12` | `formulaErrorTable` | Native | [Formula error text](#formula-error-text), list type 5. |
 | `TST.DataStore#13` | `merge_region_map` | Layout | Optional legacy merge-region map. Its absence does not establish that the table is unmerged. |
 | `TST.DataStore#14` | `storage_version_pre_bnc` | Native | Storage version associated with compatibility records. |
 | `TST.DataStore#15` | `deprecated_custom_format_table` | Layout | Older custom-format list. |
@@ -228,7 +228,7 @@ only the intended cell's key.
 | `TST.TableDataList.ListEntry#1` | `key` | Native | Local key stored in the packed record. Interpret zero according to slot presence. |
 | `TST.TableDataList.ListEntry#2` | `refcount` | Native | Number of uses tracked for the entry. A shared entry can have several consumers. |
 | `TST.TableDataList.ListEntry#3` | `string` | Native | UTF-8 string for a plain text entry. Embedded line breaks are part of the value. |
-| `TST.TableDataList.ListEntry#4` | `reference` | Native | Object link, including cell styles, paragraph styles and formula error objects depending on list type. |
+| `TST.TableDataList.ListEntry#4` | `reference` | Native | Object link to a cell style, paragraph style or error text storage according to list type. |
 | `TST.TableDataList.ListEntry#5` | `formula` | Native | Stored expression tree for a formula entry. Saved results live in the corresponding cell records. |
 | `TST.TableDataList.ListEntry#6` | `format` | Native | Embedded number, date, duration, text or control format. |
 | `TST.TableDataList.ListEntry#8` | `custom_format` | Layout | Custom format definition. |
@@ -236,6 +236,22 @@ only the intended cell's key.
 | `TST.TableDataList.ListEntry#10` | `comment_storage` | Native | Comment storage object, type 3056. The local key differs from the target object ID. |
 | `TST.TableDataList.ListEntry#11` | `import_warning_set` | Native | Cell warning set, including formula changes after a native transpose. List type 11 can exist without importing a foreign file. |
 | `TST.TableDataList.ListEntry#12` | `cell_spec` | Native | Control settings for interactive cells, including checkboxes and value selectors. |
+
+## Formula error text
+
+`TST.DataStore#12` points to a list of type 5. Interpret its entries
+using the cell's error key. Two payload forms have distinct layouts.
+
+| Entry field | Basis | Meaning |
+| --- | --- | --- |
+| `TST.TableDataList.ListEntry#4` | Native | A local `TSP.Reference` to `TSWP.StorageArchive` (2001). Read repeated `TSWP.StorageArchive#3` directly. The rich-text payload wrapper used by type 8 is absent. |
+| `TST.TableDataList.ListEntry#3` | Layout | An inline UTF-8 error string supported by the reader. |
+
+Treat entries containing both fields as ambiguous. Preserve any rejected
+expression exactly, including whether a leading equals sign is present.
+The calculation engine has a [separate error graph](formulas.md#error-records).
+See [G2 and the neighboring formula](cells.md#rejected-formulas) for
+the packed slots.
 
 ## Interactive cells
 

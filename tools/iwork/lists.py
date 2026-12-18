@@ -109,8 +109,21 @@ class DataLists:
                 result[key] = None if key in result else (record, token)
         return result
 
-    def _payload(self, record, token, tag):
-        fields = singular(token.value, {2: 0, tag: 2})
+    def _payload(self, record, token, tag, kind):
+        if kind == 5:
+            fields = singular(
+                token.value, {2: 0, **{i: 2 for i in (3, 4, 5, 6, 8, 9, 10, 11, 12)}}
+            )
+            choices = fields.keys() - {2}
+            if choices not in ({3}, {4}):
+                return {"status": "missing or ambiguous formula error"}
+            (tag,) = choices
+            if tag == 4:
+                link = singular(fields[4].value, {1: 0, 2: 0, 3: 0})
+                if not required(link, 1) or 2 in link or 3 in link:
+                    return {"status": "invalid formula error reference"}
+        else:
+            fields = singular(token.value, {2: 0, tag: 2})
         if tag not in fields:
             return {"status": "missing entry payload"}
         base = record.offset + token.end - len(token.value)
@@ -137,7 +150,12 @@ class DataLists:
             else:
                 out["target_type"] = target.type_id
                 out["target_name"] = lookup(target.type_id, None)
-                if tag == 9 and target.type_id == 6218:
+                if kind == 5:
+                    if target.type_id == 2001:
+                        out.update(preview(self._storage_text(target)))
+                    else:
+                        out["status"] = "unexpected formula error target"
+                elif tag == 9 and target.type_id == 6218:
                     self._rich_text(target, out)
         else:
             message = self.schema.messages[ENTRY].fields[tag].type
@@ -204,6 +222,16 @@ class DataLists:
             self.menus[number] = menu
         return menu
 
+    @staticmethod
+    def _storage_text(storage):
+        parts = []
+        for item in tokens(storage.payload):
+            if item.tag == 3:
+                if item.wire != 2:
+                    raise ValueError("invalid storage text")
+                parts.append(item.value.decode("utf-8"))
+        return "".join(parts)
+
     def _rich_text(self, target, out):
         fields = singular(target.payload, {1: 2, 2: 2})
         number = reference(required(fields, 1))
@@ -212,13 +240,7 @@ class DataLists:
         if storage is None or storage.type_id != 2001:
             out["status"] = "missing or ambiguous text storage"
             return
-        parts = []
-        for item in tokens(storage.payload):
-            if item.tag == 3:
-                if item.wire != 2:
-                    raise ValueError("invalid storage text")
-                parts.append(item.value.decode("utf-8"))
-        text = "".join(parts)
+        text = self._storage_text(storage)
         if 2 in fields:
             pair = singular(fields[2].value, {1: 0, 2: 0})
             start, length = required(pair, 1), required(pair, 2)
@@ -250,7 +272,7 @@ class DataLists:
             result["status"] = "ambiguous key"
         else:
             record, token = entries[key]
-            result.update(self._payload(record, token, payload))
+            result.update(self._payload(record, token, payload, kind))
         if len(self.previews) < 4096:
             self.previews[identity] = result
         return result

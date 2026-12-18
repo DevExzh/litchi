@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use litchi_numbers::{
-    Error as PackageError, Package, cell::Value, compatibility_tables_from_bytes,
+    At, Error as PackageError, Package, Workbook, cell::Value, compatibility_tables_from_bytes,
 };
 
 fn fixture_path() -> PathBuf {
@@ -67,6 +67,36 @@ fn native_numbers_table_info_projection_opens_rooted_and_compatibility_paths()
     assert_eq!(
         from_bytes.workbook_ref().sheet_count(),
         package.workbook_ref().sheet_count()
+    );
+    Ok(())
+}
+
+#[test]
+fn native_rejected_ranges_retain_the_input_alongside_working_formulas()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = iwork_fixture("numbers", "cross-table-errors.numbers");
+    let bytes = std::fs::read(&path)?;
+    let package = Package::from_bytes(&bytes)?;
+    let workbook = Workbook::open(&path)?;
+    for book in [package.workbook_ref(), &workbook] {
+        let table = book.table(0, 0)?.unwrap();
+        assert_eq!(table.name(), "Main");
+        for (address, value) in [
+            ("G2", Value::Error("SUM(B2:Other::B2)".into())),
+            ("G3", Value::Error("SUM(B3:Other::B3)".into())),
+            ("E2", Value::Formula("=Sheet 1::Other::B2".into())),
+            ("F3", Value::Formula("=(B3+Sheet 1::Other::B3)".into())),
+        ] {
+            let cell = table.stored_cell(At::from_a1(address)?).unwrap();
+            assert_eq!(cell.value(), &value);
+            if matches!(value, Value::Error(_)) {
+                assert!(cell.formula_result().is_none());
+            }
+        }
+    }
+    assert_eq!(
+        compatibility_tables_from_bytes(&bytes)?,
+        package.extract_structured_tables()?
     );
     Ok(())
 }

@@ -1936,11 +1936,15 @@ fn entry_matches_list_type_snapshot(
         return false;
     }
     match list_type {
-        value
-            if value == tst::table_data_list::ListType::String as i32
-                || value == tst::table_data_list::ListType::FormulaError as i32 =>
-        {
+        value if value == tst::table_data_list::ListType::String as i32 => {
             entry.string_value().is_some()
+        },
+        value if value == tst::table_data_list::ListType::FormulaError as i32 => {
+            entry.string_value().is_some()
+                || entry.reference().is_some_and(|reference| {
+                    reference.deprecated_type().is_none()
+                        && reference.deprecated_is_external().is_none()
+                })
         },
         value if value == tst::table_data_list::ListType::Formula as i32 => {
             entry.formula().is_some()
@@ -2695,7 +2699,13 @@ impl<'a> TableDataExtractor<'a> {
     ) -> Result<FormulaErrorTable> {
         let mut converter =
             |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<'_>,
-             _budget: &mut ProjectionBudget| {
+             budget: &mut ProjectionBudget| {
+                // For a rejected formula, the list can point directly to
+                // TSWP.StorageArchive. The list decoder counts this reference.
+                // Stage the text like an inline error until a cell retains it.
+                if let Some(storage) = entry.reference() {
+                    return self.extract_storage_text(storage.identifier(), budget, true);
+                }
                 let value = entry.string_value().ok_or_else(|| {
                     Error::InvalidFormat(
                         "Numbers formula-error entry has no string value".to_owned(),
@@ -2758,7 +2768,7 @@ impl<'a> TableDataExtractor<'a> {
                 // it is a tiny envelope whose only parse-relevant value is the local
                 // storage reference, and a generated decode would allocate an entire
                 // archive before the text-wire budgets have been applied.
-                self.extract_rich_text(projected_storage, budget)
+                self.extract_storage_text(projected_storage, budget, self.document_projection)
             };
         self.load_table_data_list_entries(
             object_id,
@@ -3873,7 +3883,12 @@ impl<'a> TableDataExtractor<'a> {
     }
 
     /// Extract rich text from a storage reference
-    fn extract_rich_text(&self, storage_id: u64, budget: &mut ProjectionBudget) -> Result<String> {
+    fn extract_storage_text(
+        &self,
+        storage_id: u64,
+        budget: &mut ProjectionBudget,
+        stage_text: bool,
+    ) -> Result<String> {
         if storage_id == 0 {
             return Err(Error::InvalidFormat(
                 "Numbers rich-text storage has a null reference".to_owned(),
@@ -3897,7 +3912,7 @@ impl<'a> TableDataExtractor<'a> {
                 "Numbers rich-text storage has duplicate canonical messages".to_owned(),
             ));
         }
-        let remaining = if self.document_projection {
+        let remaining = if stage_text {
             budget.remaining_staging_text_bytes()
         } else {
             budget.remaining_output_text_bytes()
@@ -3919,7 +3934,7 @@ impl<'a> TableDataExtractor<'a> {
         .map_err(|_error| {
             Error::InvalidFormat("Numbers rich-text limits are invalid".to_owned())
         })?;
-        let validated_text_len = if self.document_projection {
+        let validated_text_len = if stage_text {
             let rewrite_limits = litchi_iwa_text_wire::RewriteLimits::new(
                 message.data.len().max(1),
                 budget.remaining_payload_fields().max(1),
@@ -3969,7 +3984,7 @@ impl<'a> TableDataExtractor<'a> {
         };
         let storage =
             litchi_iwa_text_wire::from_bytes(&message.data, limits).map_err(map_rich_text_error)?;
-        if self.document_projection {
+        if stage_text {
             if validated_text_len != Some(storage.len()) {
                 return Err(Error::InvalidFormat(
                     "Numbers rich-text storage failed strict text parity".to_owned(),
@@ -8616,6 +8631,146 @@ mod tests {
             ),
             "unexpected tight cumulative result: {tight:?}; exact={exact}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn formula_errors_stage_inline_and_referenced_text_once() -> super::Result<()> {
+        use tst::table_data_list::{ListEntry, ListType};
+
+        for document_projection in [false, true] {
+            let direct = ListEntry {
+                key: 2,
+                refcount: 1,
+                reference: Some(reference(92)),
+                ..Default::default()
+            };
+            let root = list_message(
+                ListType::FormulaError,
+                vec![string_list_entry(1, "inline")],
+                vec![91],
+            );
+            let segment = segment_message(ListType::FormulaError, 2, 1, vec![direct]);
+            let storage = RawMessage {
+                type_: super::STORAGE_MESSAGE_TYPE,
+                data: b"\x1a\x03SUM\x1a\x01(".to_vec(),
+            };
+            with_list_extractor(
+                vec![
+                    archive_object(90, vec![root])?,
+                    archive_object(91, vec![segment])?,
+                    archive_object(92, vec![storage])?,
+                ],
+                document_projection,
+                |extractor| {
+                    let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                    let errors = extractor.load_formula_error_table(90, &mut budget)?;
+                    assert_eq!(errors.as_ref(), &[(1, "inline".into()), (2, "SUM(".into())]);
+                    assert_eq!(budget.references, 2);
+                    assert_eq!(budget.staging_text_bytes, "inlineSUM(".len());
+                    assert_eq!(budget.output_text_bytes, 0);
+
+                    let mut tight = ProjectionBudget::new(SemanticLimits::default());
+                    tight.staging_text_bytes = MAX_TEXT_BYTES - budget.staging_text_bytes + 1;
+                    assert!(matches!(
+                        extractor.load_formula_error_table(90, &mut tight),
+                        Err(Error::SemanticLimit {
+                            kind: SemanticLimitKind::TextBytes,
+                            ..
+                        })
+                    ));
+                    let mut tight = ProjectionBudget::new(SemanticLimits::default());
+                    tight.max_references = budget.references - 1;
+                    assert!(matches!(
+                        extractor.load_formula_error_table(90, &mut tight),
+                        Err(Error::SemanticLimit {
+                            kind: SemanticLimitKind::References,
+                            ..
+                        })
+                    ));
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn formula_error_links_require_one_local_text_storage() -> super::Result<()> {
+        use tst::table_data_list::{ListEntry, ListType};
+
+        let storage = RawMessage {
+            type_: super::STORAGE_MESSAGE_TYPE,
+            data: b"\x1a\x03ERR".to_vec(),
+        };
+        for document_projection in [false, true] {
+            let rejects = |kind, target, inline, messages| -> super::Result<()> {
+                let entry = ListEntry {
+                    key: 1,
+                    refcount: 1,
+                    reference: Some(target),
+                    string: inline,
+                    ..Default::default()
+                };
+                let list = list_message(kind, vec![entry], Vec::new());
+                let result = with_list_extractor(
+                    vec![
+                        archive_object(90, vec![list])?,
+                        archive_object(91, messages)?,
+                    ],
+                    document_projection,
+                    |extractor| {
+                        let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                        if kind == ListType::String {
+                            extractor.load_string_table(90, &mut budget)
+                        } else {
+                            extractor.load_formula_error_table(90, &mut budget)
+                        }
+                    },
+                );
+                assert!(result.is_err());
+                Ok(())
+            };
+            let kind = ListType::FormulaError;
+            for target in [
+                reference(0),
+                reference(99),
+                tsp::Reference {
+                    deprecated_type: Some(2_001),
+                    ..reference(91)
+                },
+                tsp::Reference {
+                    deprecated_is_external: Some(true),
+                    ..reference(91)
+                },
+                tsp::Reference {
+                    deprecated_is_external: Some(false),
+                    ..reference(91)
+                },
+            ] {
+                rejects(kind, target, None, vec![storage.clone()])?;
+            }
+            rejects(ListType::String, reference(91), None, vec![storage.clone()])?;
+            rejects(
+                kind,
+                reference(91),
+                Some("inline".into()),
+                vec![storage.clone()],
+            )?;
+            for messages in [
+                vec![storage.clone(), storage.clone()],
+                vec![RawMessage {
+                    type_: 6_218,
+                    ..storage.clone()
+                }],
+                vec![RawMessage {
+                    data: b"\x1a\x01\xff".to_vec(),
+                    ..storage.clone()
+                }],
+            ] {
+                rejects(kind, reference(91), None, messages)?;
+            }
+        }
         Ok(())
     }
 

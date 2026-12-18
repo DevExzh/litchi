@@ -798,6 +798,41 @@ class PackedCells(unittest.TestCase):
         segment.payload = prefix + field(3, field(1, 8))
         self.assertEqual(resolve(segment)["status"], "key outside segment")
 
+    def test_rejected_formulas_have_a_direct_text_link_or_inline_message(self):
+        model = record(1, 6001, field(4, field(12, ref(8))))
+        body = record(5, 2001, field(3, b"SUM(") + field(3, b"B2:Other::B2)"))
+
+        def resolve(payload, *objects):
+            entry = field(3, field(1, 7) + field(2, 1) + payload)
+            owner = record(8, 6005, field(1, 5) + entry)
+            catalog = lists.DataLists([model, owner, *objects], None)
+            return catalog.resolve(1, {"name": "error_id", "value": 7})
+
+        link = field(4, ref(5))
+        inline = field(3, b"inline")
+        self.assertEqual(resolve(inline)["text"], "inline")
+        self.assertEqual(resolve(link, body)["text"], "SUM(B2:Other::B2)")
+        for result in (
+            resolve(link),
+            resolve(inline + link, body),
+            resolve(link, body, body),
+            resolve(link, record(5, 6218, field(1, ref(6)))),
+            resolve(field(4, ref(5) + field(3, 1)), body),
+        ):
+            self.assertNotEqual(result["status"], "found")
+            self.assertNotIn("text", result)
+
+    def test_native_formula_error_keeps_the_rejected_text_without_an_equals_sign(self):
+        path = FIXTURES / "numbers" / "cross-table-errors.numbers"
+        records = list(archive.read(path))
+        catalog = lists.DataLists(records, None)
+        for key, row in ((1, 2), (2, 3)):
+            result = catalog.resolve(904538, {"name": "error_id", "value": key})
+            self.assertEqual(result["list"], 904484)
+            self.assertEqual(result["entry_tag"], 4)
+            self.assertEqual(result["target_type"], 2001)
+            self.assertEqual(result["text"], f"SUM(B{row}:Other::B{row})")
+
     def test_rich_text_ranges_count_utf16_code_units(self):
         model = record(1, 6001, field(4, field(17, ref(8))))
         entry = field(3, field(1, 7) + field(2, 1) + field(9, ref(6)))

@@ -1,5 +1,6 @@
 # Numbers fixtures
 
+- `cross-table-errors.numbers` contains two tables with valid cross-table references and rejected range formulas, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `literal-if.numbers` is a table with a checkbox and conditional formulas, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `tiled-popup.numbers` contains currency, decimal and text pop-up cells in two row tiles, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.
 - `value-after-text.numbers` contains a decimal assigned to a Text cell, a Number cell and a checkbox, authored for this project with Numbers 14.4 on macOS. The preview images are omitted. The license is the repository’s.

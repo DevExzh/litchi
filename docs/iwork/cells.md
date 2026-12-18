@@ -137,7 +137,7 @@ from the shared layout even when their exact UI behavior is unresolved.
 | 8 | `000100` | 4 | Applied conditional rule slot. |
 | 9 | `000200` | 4 | Formula key, `TST.DataStore#6`. The scalar slots can coexist as a cache. |
 | 10 | `000400` | 4 | Control specification key, `TST.DataStore#21`. |
-| 11 | `000800` | 4 | Formula error key, `TST.DataStore#12`. |
+| 11 | `000800` | 4 | [Formula error key](#rejected-formulas), `TST.DataStore#12`. |
 | 12 | `001000` | 4 | Active format family. |
 | 13 | `002000` | 4 | Number format key. |
 | 14 | `004000` | 4 | Currency format key. |
@@ -206,6 +206,33 @@ Formula key 1 and format family 1 are independent. Format key 2 and
 comment key 2 select entries from different lists. Replacing the
 formula by its scalar loses the expression. Removing the whole record
 also loses the comment.
+
+## Rejected formulas
+
+An error cell can contain the input that Numbers rejected. In
+`cross-table-errors.numbers`, G2 occupies 16 bytes at offset 2154 in
+the decompressed `Index/Tables/Tile.iwa`.
+
+```text
++00  05 08 00 00 00 00 00 00 00 08 00 00   version 5, error, mask 00000800
++12  01 00 00 00                           formula error key 1
+```
+
+1. Bit 11 selects the [error list](tables.md#formula-error-text). In
+   table model 904538, `TST.DataStore#12` points to object 904484.
+2. Select the type 5 list entry with key 1. Its field 4 points directly
+   to object 905386, a `TSWP.StorageArchive` (2001).
+3. Concatenate the UTF-8 strings in storage field 3 in wire order.
+   The result is `SUM(B2:Other::B2)`. Keep this input as error text.
+
+Bit 9 is clear, so G2 has no formula key. In the adjacent F2, mask
+`00003201` selects formula key 3 and the decimal result 102 along with
+the display format. An evaluated formula can itself have kind 8. Use
+the presence of the formula slot to distinguish that case.
+
+```sh
+python3 -m tools.iwork cells test-data/iwork/numbers/cross-table-errors.numbers --cell G2 --resolve --json
+```
 
 ## Numeric value with a text menu
 
