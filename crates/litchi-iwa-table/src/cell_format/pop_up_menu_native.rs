@@ -69,6 +69,7 @@ pub struct NativePopUpInput<'source> {
     pub component_index: usize,
     pub model_identifier: u64,
     pub tile_identifier: u64,
+    /// Zero-based table row used to select the tile and the row within it.
     pub tile_row: u32,
     pub tile_column: u32,
     pub control_table_identifier: u64,
@@ -128,6 +129,7 @@ pub struct NativePopUpGraphInput<'source> {
     /// Member in which a newly-created PopUpMenuModel is allowed to live.
     /// Existing models are assigned to their resolved source member.
     pub creation_member_index: usize,
+    /// Zero-based table row used to select the tile and the row within it.
     pub tile_row: u32,
     pub tile_column: u32,
     pub format_payload: &'source [u8],
@@ -498,7 +500,7 @@ fn rewrite_native_popup_menu_transition(
         return Err(NativePopUpError::InvalidSource);
     }
 
-    let tile_identifier = tile_identifier(
+    let (tile_identifier, tile_row) = tile_identifier(
         store.tiles(),
         input.tile_identifier,
         input.tile_row,
@@ -532,7 +534,7 @@ fn rewrite_native_popup_menu_transition(
     let tile_object = unique_object(source, input.tile_identifier)?;
     let tile_message_index = unique_message_index(tile_object, TILE_TYPE)?;
     let tile_payload = &tile_object.messages[tile_message_index].data;
-    let cell_source = tile_cell(tile_payload, input.tile_row, input.tile_column)?;
+    let cell_source = tile_cell(tile_payload, tile_row, input.tile_column)?;
     let cell = BncCell::parse(
         cell_source,
         &crate::cell_format::bnc_limits_for_source(cell_source),
@@ -710,7 +712,7 @@ fn rewrite_native_popup_menu_transition(
         .execute(bnc_limits)
         .map_err(map_bnc_error)?
         .into_bytes();
-    let tile_bytes = patch_tile_cell(tile_payload, input.tile_row, input.tile_column, &bnc_output)?;
+    let tile_bytes = patch_tile_cell(tile_payload, tile_row, input.tile_column, &bnc_output)?;
     replace_message_preserving_header(
         &mut candidate,
         input.tile_identifier,
@@ -2575,7 +2577,7 @@ fn tile_identifier(
     options: storage_codec::DecodeOptions,
     budget: &mut TransactionBudget,
     path: Path,
-) -> Result<u64> {
+) -> Result<(u64, u32)> {
     let mut visitor = TileReferenceVisitor::default();
     let (storage, report) =
         storage_codec::decode_tile_storage_with_visitor(source, options, &mut visitor)
@@ -2583,8 +2585,8 @@ fn tile_identifier(
     budget
         .charge_storage_decode_report(report, true, path)
         .map_err(map_budget_error)?;
-    let tile_size = storage.tile_size().ok_or(NativePopUpError::InvalidSource)?;
-    let tile_id = row / tile_size.max(1);
+    let (tile_id, tile_row) =
+        super::tile_position(row, storage.tile_size()).ok_or(NativePopUpError::InvalidSource)?;
     let mut matches = visitor
         .tiles
         .iter()
@@ -2594,7 +2596,7 @@ fn tile_identifier(
     if matches.next().is_some() || identifier != expected {
         return Err(NativePopUpError::InvalidSource);
     }
-    Ok(identifier)
+    Ok((identifier, tile_row))
 }
 
 #[derive(Default)]

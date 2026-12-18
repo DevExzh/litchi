@@ -505,7 +505,8 @@ pub fn rewrite_scalar_control(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| map_storage_error(error, path))?;
     charge_storage_report(budget, tile_report, path)?;
-    let tile_id = target.position.row() / tile_storage.tile_size().unwrap_or(1).max(1);
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
+        .ok_or(Error::InvalidSource { path })?;
     if tile_references.iter().any(|(_, reference)| *reference == 0)
         || tile_references
             .iter()
@@ -540,12 +541,8 @@ pub fn rewrite_scalar_control(
     let tile_message_index = unique_message_index(tile_object, 6_002, path)?;
     let tile_payload =
         copy_payload_with_budget(&tile_object.messages[tile_message_index].data, budget, path)?;
-    let cell_source = popup_native::tile_cell(
-        &tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source = popup_native::tile_cell(&tile_payload, tile_row, target.position.column())
+        .map_err(|_| Error::InvalidSource { path })?;
     let cell = BncCell::parse(
         cell_source,
         &crate::cell_format::bnc_limits_for_source(cell_source),
@@ -806,7 +803,7 @@ pub fn rewrite_scalar_control(
     };
     let patched_tile = popup_native::patch_tile_cell(
         &tile_payload,
-        target.position.row(),
+        tile_row,
         target.position.column(),
         &replacement_cell,
     )

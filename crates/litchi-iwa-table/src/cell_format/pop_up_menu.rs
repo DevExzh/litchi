@@ -99,10 +99,8 @@ pub fn rewrite_native_entry(
     )
     .map_err(|_| Error::InvalidSource { path })?;
     budget.charge_storage_decode_report(tile_report, true, path)?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, _) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let mut tile_matches = tiles
         .tiles
         .iter()
@@ -932,10 +930,8 @@ fn read_non_popup_control<'source>(
         &mut tiles,
     )
     .map_err(|_| Error::InvalidSource { path })?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let tile_ref = tiles
         .tiles
         .iter()
@@ -963,7 +959,7 @@ fn read_non_popup_control<'source>(
     let row = rows
         .rows
         .iter()
-        .find(|row| row.index == target.position.row())
+        .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
     let cell_bytes = row
         .cell(target.position.column())
@@ -1495,10 +1491,8 @@ pub fn read_popup_with_policy<'source>(
         &mut tiles,
     )
     .map_err(|_| Error::InvalidSource { path })?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let tile_ref = tiles
         .tiles
         .iter()
@@ -1526,7 +1520,7 @@ pub fn read_popup_with_policy<'source>(
     let row = rows
         .rows
         .iter()
-        .find(|row| row.index == target.position.row())
+        .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
     let cell_buffer = row
         .cell(target.position.column())
@@ -1895,10 +1889,6 @@ fn popup_options(source: &[u8]) -> popup_codec::DecodeOptions {
         .with_max_output_bytes(bytes.saturating_mul(2).max(1))
         .with_max_items(bytes.max(1))
         .with_max_text_bytes(bytes.saturating_mul(2).max(1))
-}
-
-fn target_row_tile(tile_size: u32, row: u32) -> u32 {
-    row / tile_size.max(1)
 }
 
 fn resolved_component_index(

@@ -1773,9 +1773,7 @@ fn read_display_format_resolved(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
     if tile_references.iter().any(|(_, reference)| *reference == 0)
         || tile_references
@@ -1791,7 +1789,6 @@ fn read_display_format_resolved(
     {
         return Err(Error::InvalidSource { path }.into());
     }
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -1812,12 +1809,8 @@ fn read_display_format_resolved(
     let tile_object = native::unique_object(tile_archive, tile_identifier, path)?;
     let tile_message_index = native::unique_message_index(tile_object, 6_002, path)?;
     let tile_payload = &tile_object.messages[tile_message_index].data;
-    let cell_source = popup_native::tile_cell(
-        tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source = popup_native::tile_cell(tile_payload, tile_row, target.position.column())
+        .map_err(|_| Error::InvalidSource { path })?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
         cell_source,
@@ -2142,11 +2135,8 @@ fn rewrite_display_format(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -2192,12 +2182,8 @@ fn rewrite_display_format(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(
-        &tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source = popup_native::tile_cell(&tile_payload, tile_row, target.position.column())
+        .map_err(|_| Error::InvalidSource { path })?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
         cell_source,
@@ -2606,7 +2592,7 @@ fn rewrite_display_format(
     charge_display_tile_patch_budget(tile_payload.len(), replacement_cell.len(), budget, path)?;
     let patched_tile = popup_native::patch_tile_cell(
         &tile_payload,
-        target.position.row(),
+        tile_row,
         target.position.column(),
         &replacement_cell,
     )
@@ -2796,11 +2782,8 @@ fn resolve_custom_cell_graph(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -2847,12 +2830,8 @@ fn resolve_custom_cell_graph(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(
-        &tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source = popup_native::tile_cell(&tile_payload, tile_row, target.position.column())
+        .map_err(|_| Error::InvalidSource { path })?;
     let cell_source = cell_source.to_vec();
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
@@ -2952,6 +2931,7 @@ fn resolve_custom_cell_graph(
         }
     }
     Ok(CustomCellGraph {
+        tile_row,
         tile_component_index,
         tile_identifier,
         tile_message_index,
@@ -5850,6 +5830,7 @@ enum CustomRegistryRoute {
 
 #[derive(Debug)]
 struct CustomCellGraph {
+    tile_row: u32,
     tile_component_index: usize,
     tile_identifier: u64,
     tile_message_index: usize,
@@ -6176,7 +6157,7 @@ pub fn rewrite_custom_format(
     )?;
     let patched_tile = popup_native::patch_tile_cell(
         &graph.tile_payload,
-        target.position.row(),
+        graph.tile_row,
         target.position.column(),
         &replacement_cell,
     )

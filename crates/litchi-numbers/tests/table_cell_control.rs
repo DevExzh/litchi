@@ -3127,6 +3127,97 @@ fn numbers_mixed_controls_keep_the_popup_and_each_scalar_format() -> TestResult 
     Ok(())
 }
 
+fn tiled_popup_source() -> &'static [u8] {
+    include_bytes!("../../../test-data/iwork/numbers/tiled-popup.numbers")
+}
+
+#[test]
+fn numbers_decimal_edits_stay_in_the_selected_tile() -> TestResult {
+    use litchi_numbers::cell::data_format::number::DecimalPlaces;
+
+    let source = tiled_popup_source();
+    let package = Package::from_bytes(source)?;
+    let original = package.table_cell_data_format(0usize, 0usize, At::new(1, 0))?;
+    let at = At::new(257, 0);
+    assert_eq!(
+        package.table_cell_number_format(0usize, 0usize, at)?,
+        None
+    );
+    let new = Number::default().with_decimal_places(DecimalPlaces::fixed(3)?);
+    let changed = package
+        .edit_table_cell_number_format(0usize, 0usize, at)?
+        .set(new)
+        .commit()?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    assert_eq!(
+        reopened.table_cell_number_format(0usize, 0usize, at)?,
+        Some(new)
+    );
+    assert_eq!(
+        reopened.table_cell_data_format(0usize, 0usize, At::new(1, 0))?,
+        original
+    );
+    let restored = reopened.apply_table_cell_number_format(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numbers_menu_reopens_in_a_sparse_second_tile() -> TestResult {
+    use litchi_numbers::cell::data_format::pop_up_menu::InitialSelection;
+
+    let source = tiled_popup_source();
+    let package = Package::from_bytes(source)?;
+    let at = At::new(259, 2);
+    let original =
+        PopUpMenu::new(["Choice B"])?.with_initial_selection(InitialSelection::FirstItem);
+    assert_split_read_noop(source, at, CellControl::PopUpMenu(original))?;
+    let next = PopUpMenu::new(["Choice A", "Choice B"])?
+        .with_initial_selection(InitialSelection::FirstItem);
+    let changed = package
+        .edit_table_cell_control_format(0usize, 0usize, at)?
+        .set(CellControl::PopUpMenu(next.clone()))
+        .commit()?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    assert_eq!(
+        reopened.table_cell_pop_up_menu_format(0usize, 0usize, at)?,
+        Some(next)
+    );
+    let restored = reopened.apply_table_cell_control_format(&changed.patch().inverse())?;
+    assert_eq!(restored.package().exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn numbers_controls_select_local_rows_in_distinct_tiles() -> TestResult {
+    let source = include_bytes!("../../../test-data/iwork/numbers/tiled-controls.numbers");
+    let package = Package::from_bytes(source)?;
+    for row in [1, 257] {
+        assert_eq!(
+            package.table_cell_control_format(0usize, 0usize, At::new(row, 0))?,
+            None
+        );
+        assert_split_read_noop(source, At::new(row, 1), CellControl::Checkbox(Checkbox))?;
+    }
+    assert_split_read_noop(
+        source,
+        At::new(1, 2),
+        CellControl::Slider(Slider::new(
+            range(0.0, 1.0, 1.0),
+            DisplayFormat::Number(Number::default()),
+        )),
+    )?;
+    assert_split_read_noop(
+        source,
+        At::new(257, 2),
+        CellControl::Stepper(Stepper::new(
+            range(0.0, 2.0, 1.0),
+            DisplayFormat::Number(Number::default()),
+        )),
+    )?;
+    Ok(())
+}
+
 #[test]
 fn split_components_read_noop_and_popup_transition_remains_atomic() -> TestResult {
     let source = split_component_fixture()?;
