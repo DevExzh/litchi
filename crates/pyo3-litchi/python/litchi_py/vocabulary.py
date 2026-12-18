@@ -962,6 +962,7 @@ PropertyKey: TypeAlias = Literal[
     "padding.left",
     "padding.right",
     "padding.top",
+    "page",
     "pageBreakBefore",
     "pageCount",
     "pageHeight",

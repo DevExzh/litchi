@@ -306,7 +306,7 @@ pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
 /// `columnSpace` (length): section in doc, docx, rtf.
 pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
 
-/// `columns` (int | string): placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `columns` (int | string): drawing, placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
 /// `comboSplit` (int): chart in docx, pptx, xlsx.
@@ -897,7 +897,7 @@ pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 /// `mute` (bool, read only): audio, video in odp.
 pub const MUTE: PropKey<bool> = PropKey::new("mute");
 
-/// `name` (string): abstractNum, audio, axis, bookmark, chart, column, connector, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `name` (string): abstractNum, audio, axis, bookmark, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in odp.
@@ -977,6 +977,9 @@ pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
 /// `padding` (length): tc in ppt, pptx.
 pub const PADDING: PropKey<Length> = PropKey::new("padding");
+
+/// `page` (int, read only): drawing in pages.
+pub const PAGE: PropKey<i64> = PropKey::new("page");
 
 /// `pageBreakBefore` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
@@ -1155,7 +1158,7 @@ pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 /// `rowSpan` (int, read only): tc in odp.
 pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
-/// `rows` (int | string): table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
+/// `rows` (int | string): drawing, table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
 pub const ROWS: PropKey<i64> = PropKey::new("rows");
 
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
@@ -1422,7 +1425,7 @@ pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 /// `template` (string, read only): footer, header in pages.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
-/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TEXT: PropKey<Text> = PropKey::new("text");
 
 /// `tgtFrame` (string): hyperlink in doc, docx, odm, odt, oth, rtf.
@@ -3268,6 +3271,10 @@ pub mod drawing {
     /// Declared by odg.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
+    /// `columns` (int, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
+
     /// `description` (string, read only), scoped to the `drawing` element.
     /// Declared by odg.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
@@ -3276,17 +3283,37 @@ pub mod drawing {
     /// Declared by odg.
     pub const IS_TEMPLATE: PropKey<bool> = PropKey::new("isTemplate");
 
+    /// `name` (string, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `page` (int, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const PAGE: PropKey<i64> = PropKey::new("page");
+
     /// `pageCount` (int, read only), scoped to the `drawing` element.
     /// Declared by odg.
     pub const PAGE_COUNT: PropKey<i64> = PropKey::new("pageCount");
+
+    /// `rows` (int, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const ROWS: PropKey<i64> = PropKey::new("rows");
 
     /// `subject` (string, read only), scoped to the `drawing` element.
     /// Declared by odg.
     pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
+    /// `text` (string, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
     /// `title` (string, read only), scoped to the `drawing` element.
     /// Declared by odg.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `type` (string, read only), scoped to the `drawing` element.
+    /// Declared by pages.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
 }
 
 /// The `element.*` properties.

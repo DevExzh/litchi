@@ -379,10 +379,15 @@ fn text_view_and_read_only_paths_include_page_drawings() {
 
 #[test]
 fn a_page_table_has_a_drawing_path_and_no_body_cell_paths() {
+    use litchi_ops::keys::drawing;
     use litchi_ops::view::Mode;
 
     let file = read("pages/floating-table.pages");
     let path = "/drawing[2]";
+    let node = file.get(path).unwrap();
+    assert_eq!(node.get(drawing::PAGE).unwrap(), Some(1));
+    assert_eq!(node.get(drawing::ROWS).unwrap(), Some(2));
+    assert_eq!(node.get(drawing::COLUMNS).unwrap(), Some(2));
     let table = "TINY_A1\tTINY_B1\nTINY_A2\tTINY_B2";
     assert_eq!(text(&file, path).as_deref(), Some(table));
     assert_eq!(prop(&file, path, "type").as_deref(), Some("table"));
