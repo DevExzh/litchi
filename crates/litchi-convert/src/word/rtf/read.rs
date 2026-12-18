@@ -3,7 +3,7 @@
 
 use super::format::{Styles, rgb};
 use crate::error::Result;
-use crate::report::{Category, Location, Reason, Recorder};
+use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::{
     bridge,
     model::*,
@@ -108,7 +108,7 @@ fn field(
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(format, raw, rec)?;
+        audit_run(format, raw, Location::Document, rec)?;
         styles.run(format, raw)
     } else {
         RunProps::default()
@@ -658,6 +658,19 @@ pub(super) fn lower(
         };
         budget.reserve(notes, 1)?;
         let index = notes.len();
+        audit_run(
+            &note.formatting,
+            raw,
+            Location::Note {
+                story: if note.is_footnote {
+                    Story::Footnote
+                } else {
+                    Story::Endnote
+                },
+                index,
+            },
+            rec,
+        )?;
         let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
             budget.reserve(&mut para.inlines, 1)?;
@@ -825,7 +838,7 @@ pub(super) fn lower(
                     start = stop;
                 }
                 if let Some(f) = next {
-                    audit_run(f, raw, rec)?;
+                    audit_run(f, raw, Location::Document, rec)?;
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
@@ -956,10 +969,24 @@ pub(super) fn lower(
     // The RTF iterator yields all body paragraphs before the tables.
     // Tables already have positioned events. Stop before cloning any of
     // them, and release each paragraph's formatted runs after lowering it.
-    for element in raw.iter_elements().take(raw.paragraph_count()) {
+    for (index, element) in raw.iter_elements().take(raw.paragraph_count()).enumerate() {
         let litchi_rtf::DocumentElement::Paragraph(para) = element else {
             break;
         };
+        // Raw blocks include a separate paragraph terminator with the final
+        // run's formatting. Audit only the text spans that are projected.
+        let location = Location::Paragraph {
+            story: Story::Main,
+            index,
+        };
+        audit_paragraph(&para.properties, raw, location, rec)?;
+        let mut previous = None;
+        for run in &para.runs {
+            if previous != Some(&run.formatting) {
+                audit_run(&run.formatting, raw, location, rec)?;
+                previous = Some(&run.formatting);
+            }
+        }
         let mut paragraph = Paragraph {
             props: styles
                 .paragraph(&para.properties, raw)
@@ -2067,57 +2094,74 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             unsupported(rec, Category::Fonts)?;
         }
     }
-    for b in t.blocks() {
-        audit_run(&b.formatting, t, rec)?;
-        audit_paragraph(&b.paragraph, t, rec)?;
-    }
-    for note in source.notes() {
-        audit_run(&note.formatting, t, rec)?;
-    }
+    let mut header_index = 0;
+    let mut footer_index = 0;
     for section in source.sections() {
         for hf in &section.headers_footers {
+            use r::HeaderFooterType as H;
+            let (story, index) = match hf.header_type {
+                H::Header | H::HeaderFirst | H::HeaderLeft | H::HeaderRight => {
+                    (Story::Header, &mut header_index)
+                },
+                H::Footer | H::FooterFirst | H::FooterLeft | H::FooterRight => {
+                    (Story::Footer, &mut footer_index)
+                },
+            };
             for p in &hf.paragraphs {
-                audit_run(&p.formatting, t, rec)?;
-                audit_paragraph(&p.paragraph, t, rec)?;
+                let location = Location::Paragraph {
+                    story,
+                    index: *index,
+                };
+                *index += 1;
+                audit_run(&p.formatting, t, location, rec)?;
+                audit_paragraph(&p.paragraph, t, location, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
-        audit_run(&s.formatting, t, rec)?;
+        audit_run(&s.formatting, t, Location::Document, rec)?;
         if let Some(p) = &s.paragraph {
-            audit_paragraph(p, t, rec)?;
+            audit_paragraph(p, t, Location::Document, rec)?;
         }
     }
     Ok(())
 }
 macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
 
-fn audit_run(f: &r::Formatting, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_run(
+    f: &r::Formatting,
+    raw: &r::Tree<'_>,
+    location: Location,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     let default_language = raw.language_defaults().primary.map(|id| id.value());
     let background = f
         .character_shading
         .and_then(|s| s.background_color)
         .or(f.background_color);
-    if let Some(id) = background
-        && id != 0
-        && usize::from(id) >= raw.color_table().colors().len()
+    let invalid = |id: u16| id != 0 && usize::from(id) >= raw.color_table().colors().len();
+    if background.is_some_and(invalid)
+        || invalid(f.color_ref)
+        || f.underline_color.is_some_and(invalid)
+        || f.highlight_color.is_some_and(invalid)
     {
         rec.dropped(
             Category::CharacterFormatting,
-            Location::Document,
+            location,
             Reason::UnreadableSource,
         )?;
     }
     if let Some(id) = f.highlight_color
+        && !invalid(id)
         && super::format::highlight(raw, id).is_none()
     {
         let reason = Reason::UnmappedSourceItem {
             name: format!("RTF highlight{id}"),
         };
         if background.is_some() || rgb(raw, id).is_none() {
-            rec.dropped(Category::CharacterFormatting, Location::Document, reason)?;
+            rec.dropped(Category::CharacterFormatting, location, reason)?;
         } else {
-            rec.degraded(Category::CharacterFormatting, Location::Document, reason)?;
+            rec.degraded(Category::CharacterFormatting, location, reason)?;
         }
     }
     let base = r::Formatting::default();
@@ -2159,11 +2203,20 @@ fn audit_run(f: &r::Formatting, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Re
             char_style_rsid
         )
     {
-        unsupported(rec, Category::CharacterFormatting)?;
+        rec.degraded(
+            Category::CharacterFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(())
 }
-fn audit_paragraph(p: &r::Paragraph, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_paragraph(
+    p: &r::Paragraph,
+    raw: &r::Tree<'_>,
+    location: Location,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     let para = r::Paragraph::default();
     let mut shading = p.shading;
     if let Some(id) = shading.background_color.take()
@@ -2172,7 +2225,7 @@ fn audit_paragraph(p: &r::Paragraph, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) 
     {
         rec.degraded(
             Category::ParagraphFormatting,
-            Location::Document,
+            location,
             Reason::UnreadableSource,
         )?;
     }
@@ -2196,7 +2249,11 @@ fn audit_paragraph(p: &r::Paragraph, raw: &r::Tree<'_>, rec: &mut Recorder<'_>) 
             paragraph_rsid
         )
     {
-        unsupported(rec, Category::ParagraphFormatting)?;
+        rec.degraded(
+            Category::ParagraphFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(())
 }

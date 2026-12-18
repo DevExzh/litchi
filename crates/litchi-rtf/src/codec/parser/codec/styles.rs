@@ -3383,14 +3383,18 @@ impl<'a> Parser<'a> {
             ControlWord::FontNumber(value) => state.formatting.font_ref = *value as FontRef,
             ControlWord::FontSize(value) => state.formatting.font_size = font_size(*value)?,
             ControlWord::ColorForeground(value) => {
-                state.formatting.color_ref = *value as ColorRef;
+                if let Ok(index) = ColorRef::try_from(*value) {
+                    state.formatting.color_ref = index;
+                }
             },
             ControlWord::ColorBackground(value) => {
                 state.formatting.background_color =
                     Some(Self::required_character_value(*value, "cb", u16::MAX)?);
             },
             ControlWord::Highlight(value) => {
-                state.formatting.highlight_color = Some(*value as ColorRef);
+                if let Ok(index) = ColorRef::try_from(*value) {
+                    state.formatting.highlight_color = Some(index);
+                }
             },
             ControlWord::Bold(value) => state.formatting.bold = *value,
             ControlWord::Italic(value) => state.formatting.italic = *value,

@@ -368,3 +368,122 @@ fn nil_shading_does_not_activate_a_dormant_docx_fill() {
         }
     }
 }
+
+#[test]
+fn ungrouped_character_colours_change_at_the_control() {
+    use litchi_docx::compose::{Block, Highlight, Inline};
+    let input = br"{\rtf1\ansi{\colortbl;\red255\green255\blue0;\red255\green0\blue0;}\highlight1 A\highlight0 B\chcbpat1 C\chcbpat2 D\ulc1 E\plain F\cb2 G\par}";
+    let docx = converted(input, FileFormat::Docx);
+    let pkg = litchi_docx::Package::from_bytes(&docx).unwrap();
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    let Block::Paragraph(p) = &doc.body[0] else {
+        panic!()
+    };
+    let runs: Vec<_> = p
+        .inlines
+        .iter()
+        .filter_map(|i| match i {
+            Inline::Text { text, props } => Some((text.as_str(), props)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        runs.iter().map(|r| r.0).collect::<Vec<_>>(),
+        ["A", "B", "C", "D", "E", "F", "G"]
+    );
+    let yellow = litchi_core::RGBColor::new(255, 255, 0);
+    let red = litchi_core::RGBColor::new(255, 0, 0);
+    assert_eq!(runs[0].1.highlight, Some(Highlight::Yellow));
+    assert_eq!(runs[1].1.highlight, Some(Highlight::None));
+    assert!(runs[1].1.shading.is_none());
+    assert_eq!(runs[2].1.shading.unwrap().fill, Some(yellow));
+    assert_eq!(runs[3].1.shading.unwrap().fill, Some(red));
+    assert!(runs[3].1.underline_color.is_none());
+    assert_eq!(runs[4].1.underline_color, Some(yellow));
+    assert!(runs[5].1.shading.is_none());
+    assert_eq!(runs[6].1.shading.unwrap().fill, Some(red));
+}
+
+#[test]
+fn ungrouped_paragraph_background_stops_at_its_own_mark() {
+    use litchi_docx::compose::Block;
+    let input =
+        br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;}\cbpat1 First\par\cbpat0 Second\par}";
+    let docx = converted(input, FileFormat::Docx);
+    let pkg = litchi_docx::Package::from_bytes(&docx).unwrap();
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    let fills: Vec<_> = doc
+        .body
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph(p) => Some(p.props.shading.and_then(|s| s.fill)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills, [Some(litchi_core::RGBColor::new(10, 20, 30)), None]);
+}
+
+#[test]
+fn highlight_findings_count_spans_without_double_counting_paragraph_marks() {
+    use litchi_convert::{Location, Reason, Severity, Story};
+    let input = br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;\red255\green0\blue0;}{\header\highlight1 Heading\par}{\footer\highlight1 Footer\par}\highlight1 First\par\chcbpat2 Second\par}";
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let findings: Vec<_> = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| matches!(&f.reason,Reason::UnmappedSourceItem{name} if name=="RTF highlight1"))
+        .collect();
+    assert_eq!(findings.len(), 4, "{findings:?}");
+    for (story, index, severity) in [
+        (Story::Header, 0, Severity::Degraded),
+        (Story::Footer, 0, Severity::Degraded),
+        (Story::Main, 0, Severity::Degraded),
+        (Story::Main, 1, Severity::Dropped),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.location == Location::Paragraph { story, index }
+                    && f.severity == severity)
+        );
+    }
+}
+
+#[test]
+fn invalid_colour_references_cannot_wrap_into_the_palette() {
+    use litchi_convert::{Category, Location, Reason, Story};
+    for control in [
+        "highlight65537",
+        "highlight-65535",
+        "highlight99",
+        "cf65537",
+        "cf-65535",
+        "cf99",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\colortbl;\red255\green255\blue0;}}First\par\{control} Marked\par}}"
+        );
+        let result = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        let props = marked_run(&result.output);
+        assert!(
+            props.highlight.is_none() && props.color.flatten().is_none(),
+            "{control}"
+        );
+        let unreadable: Vec<_> = result
+            .report
+            .findings_in(Category::CharacterFormatting)
+            .filter(|f| f.reason == Reason::UnreadableSource)
+            .map(|f| f.location)
+            .collect();
+        assert_eq!(
+            unreadable,
+            [Location::Paragraph {
+                story: Story::Main,
+                index: 1
+            }],
+            "{control}"
+        );
+    }
+}

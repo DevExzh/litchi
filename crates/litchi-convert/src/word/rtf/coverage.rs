@@ -68,6 +68,7 @@ struct Tracker {
     stack: Vec<Frame>,
     state: Frame,
     pending_body: bool,
+    paragraph: [usize; 5],
 }
 
 pub(super) fn open(
@@ -203,6 +204,39 @@ impl Tracker {
                 }
             },
             SourceToken::Word { name, argument } => {
+                // The tolerant reader skips selectors outside the model's
+                // index range. Account for them before the value disappears.
+                if matches!(name, "highlight" | "cf")
+                    && matches!(
+                        self.state.dest,
+                        Destination::Text | Destination::Styles | Destination::Result
+                    )
+                    && argument.is_some_and(|v| v.parse::<u16>().is_err())
+                {
+                    use crate::report::Story as Source;
+                    let location = if self.state.dest == Destination::Styles {
+                        Location::Document
+                    } else {
+                        Location::Paragraph {
+                            story: match self.state.story {
+                                Story::Body => Source::Main,
+                                Story::Header => Source::Header,
+                                Story::Footer => Source::Footer,
+                                Story::Note => Source::Footnote,
+                                Story::Comment => Source::Comment,
+                            },
+                            index: self.paragraph[self.state.story as usize],
+                        }
+                    };
+                    rec.dropped(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::UnreadableSource,
+                    )?;
+                }
+                if name == "par" && self.state.dest == Destination::Text {
+                    self.paragraph[self.state.story as usize] += 1;
+                }
                 // Text and positioned events can share a table's insertion
                 // offset. With no paragraph terminator, readers disagree on
                 // whether that prefix belongs to the first cell or the body.
