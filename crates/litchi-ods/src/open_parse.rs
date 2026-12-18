@@ -98,7 +98,8 @@ impl<'a> OpenParse<'a> {
         // construct a settings error before checking the XML stream limits.
         if content_xml.len() > codec::MAX_XML_BYTES {
             crate::authoring::validate_content_xml(content_xml)?;
-            return Self::run(content_xml, XmlStreamLimits::owner_default_value());
+            litchi_odf_common::calculation::validate_size(content_xml)?;
+            codec::validate_size(content_xml)?;
         }
         Self::read::<true>(content_xml, crate::authoring::content_limits()?)
     }
