@@ -55,23 +55,34 @@ impl<'a, F: Clone> FormatCache<'a, F> {
         parse: impl FnOnce() -> (F, bool),
     ) -> F {
         let key = (grpprl, modifier);
-        let full = self.0.len() == 4096;
-        let format = match self.0.entry(key) {
-            Entry::Occupied(entry) => entry.get().clone(),
-            Entry::Vacant(entry) => {
+        // At a growth boundary, only allocate for a clean cache miss.
+        // Entry would reserve space before checking for a hit or repair.
+        let format = if self.0.len() == self.0.capacity() || self.0.len() == 4096 {
+            if let Some(found) = self.0.get(&key) {
+                found.clone()
+            } else {
                 let (format, clean) = parse();
                 if !clean {
                     return format;
                 }
-                if full {
-                    // Evict only on a clean miss, never on a hit or repair.
+                if self.0.len() == 4096 {
                     self.0.clear();
-                    self.0.insert(key, format.clone());
-                } else {
-                    entry.insert(format.clone());
                 }
+                self.0.insert(key, format.clone());
                 format
-            },
+            }
+        } else {
+            match self.0.entry(key) {
+                Entry::Occupied(entry) => entry.get().clone(),
+                Entry::Vacant(entry) => {
+                    let (format, clean) = parse();
+                    if !clean {
+                        return format;
+                    }
+                    entry.insert(format.clone());
+                    format
+                },
+            }
         };
         if modifier.is_empty() {
             *page_slot = Some(format.clone());
@@ -115,6 +126,7 @@ mod tests {
                 occurrence
             );
             assert!(slot.is_none());
+            assert_eq!(cache.0.capacity(), 0);
         }
         assert_eq!(cache.resolve(&mut slot, b"run", b"piece", || (3, true)), 3);
         assert!(slot.is_none());
