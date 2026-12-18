@@ -19,7 +19,8 @@ use crate::text_edit::Target;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DrawingChange {
-    /// A nonempty Unicode name for a shape other than a placeholder.
+    /// A shape's local name, including a placeholder's name. Accepts 1 to
+    /// 32767 UTF-16 units without control characters.
     Name(String),
     /// A nonempty Unicode description.
     Description(String),
@@ -89,16 +90,8 @@ impl Transaction {
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
-                // Importers can replace the named OfficeArt shape with a
-                // presentation placeholder, discarding its wzName.
-                Name(_) if matches!(shape, ShapeEnum::Placeholder(_)) => {
-                    return Err(unsupported("placeholder names are lost on import"));
-                },
-                Name(_) if shape.as_media_frame().is_some() => {
-                    return Err(unsupported("media names are replaced on import"));
-                },
-                Name(_) | Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
-                    return Err(unsupported("table labels are lost on import"));
+                Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
+                    return Err(unsupported("table descriptions are lost on import"));
                 },
                 Name(_) | Description(_) => cell.is_none(),
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
@@ -336,12 +329,28 @@ impl Fields<'_> {
         if text.is_empty() || text.contains('\0') || text.encode_utf16().count() > 32767 {
             return Err(invalid("a label needs 1 to 32767 UTF-16 units without NUL"));
         }
-        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined for these
-        // complex strings. Preserve the producer's bit on replacement.
-        let flags = self.0.get(&id.raw()).map_or(0x8000, |f| f.flags);
-        if flags & 0x8000 == 0 {
-            return Err(unsupported("the shape label has an unexpected encoding"));
+        let old = self.0.get(&id.raw());
+        if id == Id::GroupName {
+            if text.chars().any(char::is_control) {
+                return Err(invalid("a shape name cannot contain control characters"));
+            }
+            if let Some(field) = old
+                && crate::odraw::utf16z_string(&field.data).as_deref() == Some(text)
+            {
+                // Keep any padding after the terminator.
+                return Ok(());
+            }
         }
+        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. PowerPoint
+        // sets it on new names. Keep the producer's bit on replacement.
+        let flags = match old {
+            None if id == Id::GroupName => 0xc000,
+            None => 0x8000,
+            Some(f) if f.flags & 0x8000 != 0 => f.flags,
+            // A non-complex wzName of zero denotes an absent name.
+            Some(f) if id == Id::GroupName && f.value == 0 => f.flags | 0x8000,
+            Some(_) => return Err(unsupported("the shape label has an unexpected encoding")),
+        };
         let mut data = wire::utf16(text);
         data.extend_from_slice(&[0, 0]);
         self.0.insert(
@@ -657,6 +666,19 @@ fn rewrite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_name_descriptor_becomes_complex_and_keeps_its_bid_bit() {
+        for flags in [0, 0x4000] {
+            let mut fields = Fields::default();
+            fields.set(Id::GroupName, 0).unwrap();
+            fields.0.get_mut(&Id::GroupName.raw()).unwrap().flags = flags;
+            fields.label(Id::GroupName, "A").unwrap();
+            let name = &fields.0[&Id::GroupName.raw()];
+            assert_eq!(name.flags, flags | 0x8000);
+            assert_eq!(name.data.as_ref(), b"A\0\0\0");
+        }
+    }
 
     fn shape_with_fill_flags(other: u32) -> Vec<u8> {
         let flags = |ty: RecordKind, value: u32| {
