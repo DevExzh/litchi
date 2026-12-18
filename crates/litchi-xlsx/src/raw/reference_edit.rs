@@ -6,8 +6,6 @@
 
 use litchi_ooxml_common::xml::sheet_name::{self, BlockReason, Error as SheetNameError};
 
-use std::cell::Cell;
-
 use crate::error::{Error, RenameBlock, Result};
 
 /// One simultaneous source-to-final sheet spelling.
@@ -19,7 +17,6 @@ pub(crate) struct Context<'a> {
     pub(crate) sheet: &'a str,
     pub(crate) position: usize,
     pub(crate) part: &'a str,
-    pub(crate) unicode_qualifiers: bool,
     pub(crate) sheet_titles: &'a [&'a str],
 }
 
@@ -29,40 +26,13 @@ pub(crate) fn rewrite(
     renames: &[Rename<'_>],
     context: Context<'_>,
 ) -> Result<Option<Vec<u8>>> {
-    // Observe every matched qualifier, including ranges, unions and nested
-    // expressions. The scanner also checks unrelated app-property titles
-    // against the catalog, so only enforce this for a source being renamed.
-    let unsafe_reference = Cell::new(false);
-    let result = sheet_name::rewrite_with_qualifiers(
+    sheet_name::rewrite(
         content,
         renames,
         context.sheet_titles,
-        context.unicode_qualifiers,
-        |name, source| {
-            let matches = crate::sheet::equivalent(name, source);
-            if matches
-                && let Some(rename) = renames.iter().find(|r| r.before == source)
-                && (!crate::sheet::same_reference(name, source)
-                    || !crate::sheet::referenceable(rename.after))
-            {
-                unsafe_reference.set(true);
-            }
-            matches
-        },
+        crate::sheet::equivalent,
     )
-    .map_err(|error| map_error(error, context))?;
-    if unsafe_reference.get() {
-        return Err(ambiguous_identity());
-    }
-    Ok(result)
-}
-
-pub(crate) fn ambiguous_identity() -> Error {
-    Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedContent,
-        "rename worksheet",
-        "a sheet name cannot be matched or rewritten unambiguously in references",
-    )
+    .map_err(|error| map_error(error, context))
 }
 
 fn map_error(error: SheetNameError, context: Context<'_>) -> Error {
@@ -100,7 +70,6 @@ mod tests {
             sheet: "Data",
             position: 0,
             part,
-            unicode_qualifiers: false,
             sheet_titles: &["Data"],
         }
     }

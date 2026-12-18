@@ -5144,27 +5144,12 @@ impl Edit {
                 let before = base.inner.sheets.get(*position).ok_or_else(|| {
                     invalid("renamed sheet disappeared during reference planning")
                 })?;
-                // An escaped source can have dependencies under a different
-                // spelling, which the lexical reference scan would miss.
-                if !crate::sheet::referenceable(&before.name) {
-                    return Err(raw::reference_edit::ambiguous_identity());
-                }
                 Ok(raw::reference_edit::Rename {
                     before: &before.name,
                     after: after.as_str(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        // Print-title formulas accept bare Unicode identifiers. Use the
-        // same grammar for their dependencies and for safety preflight,
-        // without expanding the rewrite scope of unrelated catalog edits.
-        let unicode_qualifiers = !reference_renames.is_empty()
-            && (reference_renames
-                .iter()
-                .any(|r| !crate::sheet::referenceable(r.after))
-                || base.inner.defined_names.iter().any(|entry| {
-                    crate::workbook::settings::is_print_title(entry).unwrap_or(false)
-                }));
         let sheet_titles = if effective_renames.is_empty() {
             Vec::new()
         } else {
@@ -5209,7 +5194,6 @@ impl Edit {
                         content,
                         &reference_renames,
                         raw::reference_edit::Context {
-                            unicode_qualifiers,
                             sheet: &sheet.name,
                             position: *position,
                             part: &part_name,
@@ -5224,7 +5208,6 @@ impl Edit {
                     created_sheet.graph.part.blob(),
                     &reference_renames,
                     raw::reference_edit::Context {
-                        unicode_qualifiers,
                         sheet: &sheet.name,
                         position: *position,
                         part: &part_name,
@@ -5380,7 +5363,6 @@ impl Edit {
                     &before,
                     &reference_renames,
                     raw::reference_edit::Context {
-                        unicode_qualifiers,
                         sheet: &sheet.name,
                         position: *position,
                         part: base.inner.workbook_uri.as_str(),
@@ -5659,13 +5641,6 @@ impl Edit {
                             "workbook tab rename verification failed at position {position}"
                         )));
                     }
-                    crate::workbook::settings::check_title_rename(
-                        &base.inner.defined_names,
-                        *identity,
-                        &expected.name,
-                        &catalog,
-                        position,
-                    )?;
                 }
                 if effective_order.is_some() || !created.is_empty() {
                     let source = scope_source.as_ref().ok_or_else(|| {

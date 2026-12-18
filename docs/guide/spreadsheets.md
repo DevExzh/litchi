@@ -165,11 +165,11 @@ creates the complete set with defaults of 0.7 inches left and right,
 A print-title edit preserves the other band. It requires a simple
 sheet-local reference when titles already exist. Quote sheet names that
 contain spaces, commas or operators. A carriage return or a SpreadsheetML
-escape in a sheet name prevents a safe title assignment. Renames refuse
-these source names and reject these destinations when rewriting references.
-References can vary in letter case when the change works in both directions
-one character at a time. Layout edits refuse shared parts and conditional
-or duplicate targets.
+escape in a sheet name prevents a safe title assignment. An existing title
+reference can vary in letter case when the change works in both directions
+one character at a time. A sheet rename rewrites print titles like any
+other defined name. Layout edits refuse shared parts and conditional or
+duplicate targets.
 
 Check `dump.warnings()` before replay. The dump skips ambiguous settings
 independently. It omits the entire protection policy when the sheet has

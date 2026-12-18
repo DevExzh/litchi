@@ -88,7 +88,7 @@ fn parse(mut formula: &str, sheet: &str) -> Result<SheetLayout> {
     let mut result = SheetLayout::default();
     loop {
         let (name, rest) = qualifier(formula)?;
-        if !crate::sheet::same_reference(&name, sheet) {
+        if !same_sheet(&name, sheet) {
             return Err(ambiguous());
         }
         let (band, tail) = rest
@@ -127,55 +127,37 @@ pub(super) struct Table {
     insertion: Option<(Range<usize>, String)>,
 }
 
+// Literal carriage returns become line feeds in formula text, and a
+// SpreadsheetML escape can denote a different spelling in the catalog.
 fn check_identity(sheet: &str) -> Result<()> {
-    // Literal carriage returns become line feeds in formula text. A
-    // SpreadsheetML escape can also change identity across a rename.
-    if !crate::sheet::referenceable(sheet) {
+    let escaped = sheet.as_bytes().windows(7).any(|s| {
+        s[0] == b'_'
+            && matches!(s[1], b'x' | b'X')
+            && s[2..6].iter().all(u8::is_ascii_hexdigit)
+            && s[6] == b'_'
+    });
+    if sheet.contains('\r') || escaped {
         return Err(ambiguous());
     }
     Ok(())
 }
 
-pub(crate) fn is_print_title(entry: &crate::raw::DefinedName) -> Result<bool> {
-    Ok(entry.name.eq_ignore_ascii_case(NAME)
-        || (crate::sheet::contains_escape(&entry.name)
-            && crate::raw::strings::decode_spreadsheet_text(&entry.name)?
-                .eq_ignore_ascii_case(NAME)))
-}
-
-/// In addition to checking individual references during the rewrite,
-/// verify that both simple title bands survived in their original scope.
-pub(crate) fn check_title_rename(
-    names: &[crate::raw::DefinedName],
-    index: usize,
-    before: &str,
-    catalog: &Catalog,
-    position: usize,
-) -> Result<()> {
-    let after = &catalog.sheets.get(position).ok_or_else(ambiguous)?.name;
-    for entry in names
-        .iter()
-        .filter(|n| n.local_sheet_id == Some(index as u32))
-    {
-        if !is_print_title(entry)? {
-            continue;
-        }
-        check_identity(after)?;
-        if let Ok(original) = parse(&entry.reference, before) {
-            let changed = catalog
-                .defined_names
-                .iter()
-                .find(|n| {
-                    n.local_sheet_id == Some(position as u32)
-                        && n.name.eq_ignore_ascii_case(&entry.name)
-                })
-                .ok_or_else(ambiguous)?;
-            if parse(&changed.reference, after)? != original {
-                return Err(ambiguous());
-            }
-        }
+// A title qualifier admits only reversible single-character case changes.
+// Full catalog folding also merges e.g. final sigma and ordinary sigma,
+// composed and decomposed spellings, and sharp s with two ASCII letters.
+fn same_sheet(left: &str, right: &str) -> bool {
+    fn case_pair(lower: char, upper: char) -> bool {
+        lower.to_uppercase().eq([upper]) && upper.to_lowercase().eq([lower])
     }
-    Ok(())
+    if left.eq_ignore_ascii_case(right) {
+        return true;
+    }
+    let mut other = right.chars();
+    left.chars().all(|a| {
+        other
+            .next()
+            .is_some_and(|b| a == b || case_pair(a, b) || case_pair(b, a))
+    }) && other.next().is_none()
 }
 
 impl Table {

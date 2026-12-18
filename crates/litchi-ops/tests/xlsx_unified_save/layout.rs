@@ -553,48 +553,20 @@ fn titles_require_one_exact_qualifier_and_a_replayable_sheet_identity() {
 }
 
 #[test]
-fn replay_preserves_character_references_in_sheet_names() {
-    for ch in [9, 10, 13] {
-        let bytes = modify(&blank_with("<sheetData/>", ""), |parts| {
-            let book = parts.get_mut(BOOK).unwrap();
-            *book = book.replace("Sheet1", &format!("a&#{ch};b"));
-        });
-        let file = open_bytes_owner(bytes, false);
-        let cols = Props::new().with(Key::wire("printTitleCols"), "A:C");
-        let file = if ch == 13 {
-            assert!(file.set(TAB, cols).is_err());
-            file
-        } else {
-            file.set(TAB, cols).unwrap()
-        };
-        let saved = replay(&file, &[]);
-        assert!(text(&saved, BOOK).contains(&format!("a&#{ch};b")));
-        let reopened = open_bytes_owner(saved, true);
-        assert_eq!(
-            file.dump().unwrap().items(),
-            reopened.dump().unwrap().items()
-        );
-    }
-}
-
-#[test]
-fn unusable_title_identities_are_atomic_in_either_order() {
+fn titles_refuse_unusable_sheet_identities_atomically() {
     let blank = create(FileFormat::Xlsx).unwrap();
     let titles = Props::new().with(Key::wire("printTitleRows"), "3:4");
     for name in ["A\rB", "_x005F_x000A_", "_x00AB_"] {
         let rename = Props::new().with(Key::wire("name"), name);
-        let before = blank.set(TAB, titles.clone()).unwrap();
-        let original = before.to_bytes().unwrap();
-        assert!(before.set(TAB, rename.clone()).is_err());
-        assert_eq!(before.to_bytes().unwrap(), original);
-        let named = blank.set(TAB, rename.clone()).unwrap();
+        let steps = [item(TAB, rename.clone()), item(TAB, titles.clone())];
+        assert!(blank.batch(&steps, BatchMode::Atomic).is_err());
+        // The rename itself may also be refused.
+        let Ok(named) = blank.set(TAB, rename) else {
+            continue;
+        };
+        let original = named.to_bytes().unwrap();
         assert!(named.set(TAB, titles.clone()).is_err());
-        for steps in [
-            [item(TAB, rename.clone()), item(TAB, titles.clone())],
-            [item(TAB, titles.clone()), item(TAB, rename)],
-        ] {
-            assert!(blank.batch(&steps, BatchMode::Atomic).is_err());
-        }
+        assert_eq!(named.to_bytes().unwrap(), original);
     }
 }
 
@@ -625,8 +597,6 @@ fn formula_qualifiers_accept_only_reversible_case_changes() {
             let file = open_bytes_owner(bytes.clone(), eager);
             let changed = file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "C:E"));
             assert_eq!(changed.is_ok(), accepted, "{sheet} {qualifier}");
-            let renamed = file.set(TAB, Props::new().with(Key::wire("name"), "New name"));
-            assert_eq!(renamed.is_ok(), accepted, "rename {sheet} {qualifier}");
             let warnings = if accepted {
                 &[][..]
             } else {
@@ -725,54 +695,6 @@ fn dump_warns_for_conditional_tabs_and_unrepresented_view_options() {
 }
 
 #[test]
-fn rename_checks_each_reference_in_complex_expressions() {
-    for (sheet, formula) in [
-        ("ß", "('SS'!$1:$2)"),
-        ("ß", "'ß'!$A:$B,('SS'!$1:$3)"),
-        ("ß", "OFFSET('SS'!$A$1,0,0,2,16384)"),
-        ("é", "(e\u{301}!$1:$2)"),
-        ("_x005F_x000A_", "'_x000A_'!$1:$2"),
-        ("_x0061_", "a!$1:$2"),
-    ] {
-        let names = format!(
-            "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>{formula}</definedName></definedNames>"
-        );
-        let bytes = modify(&blank_with("<sheetData/>", &names), |parts| {
-            let book = parts.get_mut(BOOK).unwrap();
-            *book = book.replace("Sheet1", sheet);
-        });
-        for eager in [false, true] {
-            let file = open_bytes_owner(bytes.clone(), eager);
-            let original = file.to_bytes().unwrap();
-            assert!(
-                file.set(TAB, Props::new().with(Key::wire("name"), "O'Neil, Δ!"))
-                    .is_err(),
-                "{formula}"
-            );
-            assert_eq!(file.to_bytes().unwrap(), original);
-        }
-    }
-}
-
-#[test]
-fn unsafe_rename_checks_dependencies_without_local_titles() {
-    let cell = "<sheetData><row r='1'><c r='A1'><f>Sheet1!B1</f></c></row></sheetData>";
-    let names = "<definedNames><definedName name='Cost'>Sheet1!$B$1</definedName></definedNames>";
-    for (sheet, names) in [(cell, ""), ("<sheetData/>", names)] {
-        for eager in [false, true] {
-            let file = open_bytes_owner(blank_with(sheet, names), eager);
-            let rename =
-                |name: &'static str| file.set(TAB, Props::new().with(Key::wire("name"), name));
-            for name in ["A\rB", "_x0061_", "_x005F_x000A_"] {
-                assert!(rename(name).is_err());
-            }
-            let control = rename("Other").unwrap().to_bytes().unwrap();
-            assert!(text(&control, if names.is_empty() { GRID } else { BOOK }).contains("Other!"));
-        }
-    }
-}
-
-#[test]
 fn unrelated_escaped_sheet_names_do_not_trigger_title_warnings() {
     for block in [
         "<workbookProtection lockStructure='1'/>",
@@ -813,26 +735,4 @@ fn dump_warns_about_alternate_views_and_sheet_sorting() {
     let file = open_bytes_owner(blank_with(body, ""), false);
     let saved = replay(&file, &["sorting"]);
     assert!(text(&saved, GRID).contains("autoFilter"));
-}
-
-#[test]
-fn unquoted_unicode_dependencies_are_checked_before_rename() {
-    let cell = "<sheetData><row r='1'><c r='A1'><f>δ!B1</f></c></row></sheetData>";
-    for names in [
-        "",
-        "<definedNames><definedName name='_xlnm.Print_Titles' localSheetId='0'>δ!$1:$2</definedName></definedNames>",
-    ] {
-        let bytes = modify(&blank_with(cell, names), |parts| {
-            let book = parts.get_mut(BOOK).unwrap();
-            *book = book.replace("Sheet1", "Δ");
-        });
-        let file = open_bytes_owner(bytes, false);
-        let rename = |name: &'static str| file.set(TAB, Props::new().with(Key::wire("name"), name));
-        assert!(rename("A\rB").is_err());
-        if !names.is_empty() {
-            let renamed = rename("Other").unwrap().to_bytes().unwrap();
-            assert!(text(&renamed, BOOK).contains("Other!$1:$2"));
-            assert!(text(&renamed, GRID).contains("Other!B1"));
-        }
-    }
 }

@@ -192,39 +192,6 @@ pub(crate) fn equivalent(left: &str, right: &str) -> bool {
     folded(left).eq(folded(right))
 }
 
-pub(crate) fn contains_escape(value: &str) -> bool {
-    value.as_bytes().windows(7).any(|s| {
-        s[0] == b'_'
-            && matches!(s[1], b'x' | b'X')
-            && s[2..6].iter().all(u8::is_ascii_hexdigit)
-            && s[6] == b'_'
-    })
-}
-
-// A literal CR becomes LF in XML text. Stored SpreadsheetML escapes
-// may denote a different spelling in the catalog and in formulas.
-pub(crate) fn referenceable(value: &str) -> bool {
-    !value.contains('\r') && !contains_escape(value)
-}
-
-// Formula targets admit only reversible single-character case changes.
-// Full catalog folding also merges e.g. final sigma and ordinary sigma,
-// composed and decomposed spellings, and sharp s with two ASCII letters.
-pub(crate) fn same_reference(left: &str, right: &str) -> bool {
-    fn case_pair(lower: char, upper: char) -> bool {
-        lower.to_uppercase().eq([upper]) && upper.to_lowercase().eq([lower])
-    }
-    if left.eq_ignore_ascii_case(right) {
-        return true;
-    }
-    let mut other = right.chars();
-    left.chars().all(|a| {
-        other
-            .next()
-            .is_some_and(|b| a == b || case_pair(a, b) || case_pair(b, a))
-    }) && other.next().is_none()
-}
-
 fn folded(value: &str) -> impl Iterator<Item = char> + '_ {
     value.chars().nfd().default_case_fold().nfd()
 }

@@ -17,7 +17,6 @@ mod calculation;
 mod guard;
 mod layout;
 pub use layout::{LayoutIndex, LayoutReplay, SheetLayout};
-pub(crate) use layout::{check_title_rename, is_print_title};
 pub mod theme;
 pub use calculation::Calculation;
 
