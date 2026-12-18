@@ -2414,7 +2414,6 @@ fn inspect_relationship_element(
         )?;
         let value = attribute
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .map(|value| value.into_owned())
             .map_err(|error| {
                 OpcError::InvalidRelationshipsManifest(format!(
                     "invalid Relationship attribute value: {error}"
@@ -2426,7 +2425,7 @@ fn inspect_relationship_element(
             limits.max_xml_attribute_bytes() as u64,
         )?;
         match attribute.key.as_ref() {
-            b"Id" => id_attribute = Some(value),
+            b"Id" => id_attribute = Some(value.into_owned()),
             b"Type" => type_attribute = Some(value),
             b"Target" => target_attribute = Some(value),
             b"TargetMode" => target_mode_attribute = Some(value),
@@ -2530,10 +2529,8 @@ fn inspect_relationship_element(
             mode
         },
     };
-    if relationship_type
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
-        || target.chars().any(char::is_control)
+    if invalid_relationship_uri(&relationship_type, true)
+        || invalid_relationship_uri(&target, false)
     {
         return Err(OpcError::InvalidRelationshipsManifest(
             "relationship Type or Target is not a valid URI reference".to_string(),
@@ -2550,11 +2547,38 @@ fn inspect_relationship_element(
         base_uri: base_uri.to_string(),
         source_uri: source_uri.map(str::to_string),
         r_id: id,
-        reltype: relationship_type,
-        target_ref: target,
+        reltype: relationship_type.into_owned(),
+        target_ref: target.into_owned(),
         target_mode,
     });
     Ok(InspectedRelationship::Stored)
+}
+
+/// Both fields reject controls. Only the relationship type also rejects
+/// whitespace. ASCII space is the only ASCII whitespace outside the controls.
+fn invalid_relationship_uri(value: &str, reject_spaces: bool) -> bool {
+    if value.is_ascii() {
+        let first_allowed = if reject_spaces { b'!' } else { b' ' };
+        value
+            .bytes()
+            .any(|byte| byte < first_allowed || byte == 0x7f)
+    } else {
+        value
+            .chars()
+            .any(|ch| ch.is_control() || (reject_spaces && ch.is_whitespace()))
+    }
+}
+
+#[test]
+fn relationship_uri_character_checks_match_unicode_rules() {
+    for ch in (char::from(0)..=char::from(127)).chain(['é', '\u{85}', '\u{a0}', '\u{2028}']) {
+        let value = format!("urn:example{ch}tail");
+        assert_eq!(invalid_relationship_uri(&value, false), ch.is_control());
+        assert_eq!(
+            invalid_relationship_uri(&value, true),
+            ch.is_control() || ch.is_whitespace()
+        );
+    }
 }
 
 fn required_relationship_attribute(value: Option<String>, name: &str) -> Result<String> {
