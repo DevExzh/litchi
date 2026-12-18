@@ -364,7 +364,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- PPTX to PPT conversion computes each registered picture’s OfficeArt identifier once and reuses it when writing the picture store.
+- PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
 - Opening XLS workbooks with many numbers, blank cells or shared string references uses less CPU.
