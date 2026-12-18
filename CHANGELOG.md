@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary Word (DOC) body runs now support single and double strikethrough, all caps, small caps, hidden text, highlighting, outline, shadow, emboss and imprint edits.
-  DOC edits verify effects across paragraph moves, text changes and run splits. Replay preserves paired effects and saved caret positions even when an earlier effect request left the text unchanged.
+  DOC edits verify effects across paragraph moves, text changes and run splits. Replay keeps paired effects in order and moves the saved caret consistently when a requested effect was already in place.
 - Keynote exports text from nested shapes and slide tables. Pages exports body tables, text boxes, footnotes, headers and footers to plain text, streamed text and Markdown. Pages Markdown preserves merged cells. Python’s `Document.tables()` exposes readable Pages tables in body order.
 - Keynote and Pages omit tables from these projections when their cell lists share segments with another table or use more than eight segment references in total. When no table qualifies, the reader skips the table catalog and cell data. Empty tables stay empty, and surrounding text and other readable tables keep their order. Both formats validate text references and report exhausted resource limits.
 - DOCX tables support width, indent, cell spacing, row and column band sizes, caption and description edits. Cells support text direction edits.
