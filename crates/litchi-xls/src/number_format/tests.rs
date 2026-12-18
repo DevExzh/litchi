@@ -385,6 +385,49 @@ fn classifies_numeric_and_formula_caches_without_literal_false_positives() {
 }
 
 #[test]
+fn date_cells_keep_their_type_across_the_scalar_packing_threshold() {
+    use std::sync::Arc;
+
+    let mut globals: Vec<_> = (0..15).map(|_| xf(true, 0x0fff, 0)).collect();
+    globals.push(xf(false, 0, 14));
+    let formatting = parse_globals_strict(&globals).unwrap();
+    let limits = litchi_biff::Limits::default();
+    let mut encoder = Encoder::new(limits).unwrap();
+    for row in 0..2052_u16 {
+        let mut data = row.to_le_bytes().to_vec();
+        data.extend_from_slice(&[0, 0, 15, 0]);
+        if row % 2 == 0 {
+            data.extend_from_slice(&45_000_f64.to_le_bytes());
+            encoder.push(Kind::from_wire(0x0203), &data).unwrap();
+        } else {
+            data.extend_from_slice(&((45_000_u32 << 2) | 2).to_le_bytes());
+            encoder.push(Kind::from_wire(0x027e), &data).unwrap();
+        }
+    }
+    encoder.push(Kind::from_wire(0x000a), &[]).unwrap();
+    let stream = encoder.finish();
+    let mut records = litchi_biff::Records::new(&stream, limits).unwrap();
+    let sheet = Reader::<Cursor<Vec<u8>>>::parse_worksheet_records(
+        &mut records,
+        stream.len() as u64,
+        0,
+        0,
+        &crate::records::Encoding::Utf16Le,
+        "Dates",
+        Arc::default(),
+        Arc::default(),
+        None,
+        Arc::new(formatting),
+    )
+    .unwrap();
+    for row in 2046..2052 {
+        let cell = sheet.get_cell(row, 0).unwrap();
+        assert_eq!(cell.xf_index(), 15);
+        assert_eq!(cell.value(), &CellValue::DateTime(45_000.0));
+    }
+}
+
+#[test]
 fn opens_poi_date_and_epoch_fixtures() {
     let dates = Reader::new(
         File::open(fixture(
