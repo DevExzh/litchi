@@ -1880,7 +1880,7 @@ impl SourceWorksheet {
             };
             let cached;
             let xml = if let Some(xml) = &temporary {
-                xml.as_slice()
+                xml.0.as_slice()
             } else {
                 cached = part.data()?;
                 cached.as_bytes()
@@ -1916,10 +1916,6 @@ impl SourceWorksheet {
                         }
                     {
                         if let Some(cells) = records.into_cells(strings) {
-                            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-                            if let Some(mut xml) = temporary {
-                                raw::worksheet::scalar::read::release_buffer(&mut xml);
-                            }
                             return Ok(CellRead::Projected(Box::new(cells)));
                         }
                     } else {
@@ -2030,10 +2026,21 @@ enum Selection<'a> {
     },
 }
 
+// A declined scan or a failed dependency read must release the temporary
+// mapping in the same way as a successful projection.
+struct ProjectionXml(Vec<u8>);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl Drop for ProjectionXml {
+    fn drop(&mut self) {
+        raw::worksheet::scalar::read::release_buffer(&mut self.0);
+    }
+}
+
 // Large one-pass reads need no second copy of the values in the OPC cache.
 // Use this only for immutable, unmanaged bytes. On a failed stream retry the
 // ordinary part read so its archive errors retain their original identity.
-fn projection_xml(part: &PartView<'_>, limits: SourceLimits) -> Option<Vec<u8>> {
+fn projection_xml(part: &PartView<'_>, limits: SourceLimits) -> Option<ProjectionXml> {
     let declared = part.declared_uncompressed_size().ok()?;
     if declared > limits.max_part_bytes() {
         return None;
@@ -2042,9 +2049,9 @@ fn projection_xml(part: &PartView<'_>, limits: SourceLimits) -> Option<Vec<u8>> 
     if !(256 * 1024..=raw::web::MAX_XML_BYTES).contains(&size) {
         return None;
     }
-    let mut xml = Vec::new();
-    xml.try_reserve_exact(size).ok()?;
-    part.stream_to(&mut xml).ok()?;
+    let mut xml = ProjectionXml(Vec::new());
+    xml.0.try_reserve_exact(size).ok()?;
+    part.stream_to(&mut xml.0).ok()?;
     Some(xml)
 }
 
