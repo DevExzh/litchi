@@ -365,7 +365,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
-- Iterating over large XLSX worksheets opened from bytes uses less memory for simple values and cached numeric formulas. Worksheets ending in an error or string result skip redundant parsing.
+- Iterating over large XLSX worksheets opened from bytes uses less memory for simple values, shared strings and cached numeric formulas. Worksheets ending in an error or string result skip redundant parsing.
   XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
