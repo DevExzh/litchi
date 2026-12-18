@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
-  Changing a restriction preserves the sheet’s protection state. XLSX rejects renames that would break print titles and warns when it cannot replay a protection policy or other layout settings.
+  Changing a restriction preserves the sheet’s protection state. XLSX rejects unsafe reference rewrites during sheet renames and warns when it cannot replay protection or layout settings.
 - Keynote exports text from nested shapes and slide tables. Pages exports body tables, text boxes, footnotes, headers and footers to plain text, streamed text and Markdown. Pages Markdown preserves merged cells. Python’s `Document.tables()` exposes readable Pages tables in body order.
 - Keynote and Pages omit tables from these projections when their cell lists share segments with another table or use more than eight segment references in total. When no table qualifies, the reader skips the table catalog and cell data. Empty tables stay empty, and surrounding text and other readable tables keep their order. Both formats validate text references and report exhausted resource limits.
 - DOCX tables support width, indent, cell spacing, row and column band sizes, caption and description edits. Cells support text direction edits.
