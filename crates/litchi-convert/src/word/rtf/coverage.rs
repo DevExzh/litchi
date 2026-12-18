@@ -57,7 +57,13 @@ pub(in crate::word) struct Frame {
     pub(in crate::word) story: Story,
     pub(in crate::word) dest: Destination,
     pub(in crate::word) cell: bool,
-    nested: bool,
+    // The parser's paragraph table state: \intbl, \itap and \pard.
+    in_table: bool,
+    nesting: u8,
+    // Nested-table definitions and their fallback text add no paragraphs.
+    aside: bool,
+    // The parser skips fallback text for readers without nested tables.
+    fallback: bool,
     pub(in crate::word) deleted: bool,
     pub(in crate::word) inserted: bool,
     changed_text: bool,
@@ -84,6 +90,51 @@ impl ParagraphPosition {
     }
 }
 
+/// What owns a main-story finding once its text is placed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// A main-story paragraph outside every table.
+    Body,
+    /// The open top-level cell.
+    Cell,
+    /// Only the enclosing top-level table: nested cells and row definitions.
+    Table,
+}
+
+struct Pending {
+    order: usize,
+    category: Category,
+    reason: Reason,
+    owner: Option<Owner>,
+}
+
+/// Main-story findings wait until the parser's own structure decides where
+/// their text went. A finding belongs to the next text after it, or else to
+/// the terminator of its paragraph. Cells resolve to the cell the parser
+/// recorded for the terminating `\cell` or `\row`. Body paragraphs are
+/// numbered as the parser emits them, and only kept if the total agrees.
+/// Selector findings are reported in source order once the parse ends.
+#[derive(Default)]
+struct MainStory {
+    order: usize,
+    paragraph: Vec<Pending>,
+    bound: usize,
+    body: Vec<Pending>,
+    cell: Vec<Pending>,
+    table: Vec<Pending>,
+    placed: Vec<(usize, Category, Location, Reason)>,
+    located: Vec<(usize, Category, usize, Reason)>,
+    paragraphs: usize,
+    trailing: bool,
+    // The open top-level table already has a finished row, so body text or
+    // a body paragraph mark ends it.
+    finished_rows: bool,
+    row_cells: bool,
+    row_table: Option<usize>,
+    cell_cursor: usize,
+    table_border: bool,
+}
+
 #[derive(Default)]
 struct Tracker {
     stack: Vec<Frame>,
@@ -91,11 +142,7 @@ struct Tracker {
     pending_body: bool,
     paragraph: [ParagraphPosition; 5],
     text_box: ParagraphPosition,
-    // Row boundaries survive paragraph resets and formatting groups.
-    row_open: bool,
-    table: usize,
-    row: usize,
-    column: usize,
+    main: MainStory,
     comments_seen: usize,
     notes_seen: [usize; 2],
     current_note: Option<Location>,
@@ -111,7 +158,7 @@ pub(super) fn open(
     rendering.start_rtf(bytes);
     let mut status = Ok(());
     let pkg =
-        litchi_rtf::Package::from_bytes_with_context_visitor(bytes, options, |item, model| {
+        litchi_rtf::Package::from_bytes_with_context_visitor(bytes, options, |item, at, model| {
             if status.is_ok() {
                 if matches!(item, SourceToken::GroupEnd)
                     && tracker.stack.len() == 1
@@ -119,12 +166,13 @@ pub(super) fn open(
                 {
                     rendering.rtf_mark(&tracker.state);
                 }
-                status = tracker.visit(item, model, rec);
+                status = tracker.visit(item, at, model, rec);
                 rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
             }
         })
         .map_err(|e| Error::read(FileFormat::Rtf, e))?;
     status?;
+    tracker.main.finish(pkg.paragraph_count(), rec)?;
     if pkg.has_unicode_fallback_control() {
         rec.degraded(
             Category::CharacterFormatting,
@@ -192,8 +240,208 @@ pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
     }
 }
 
+impl MainStory {
+    fn add(&mut self, category: Category, reason: Reason, owner: Option<Owner>) {
+        self.order += 1;
+        self.paragraph.push(Pending {
+            order: self.order,
+            category,
+            reason,
+            owner,
+        });
+    }
+
+    fn place(&mut self, category: Category, location: Location, reason: Reason) {
+        self.order += 1;
+        self.placed.push((self.order, category, location, reason));
+    }
+
+    // Visible text decides the owner of every finding written before it.
+    // Field results do not close a table.
+    fn content(&mut self, item: SourceToken<'_>, owner: Owner, story_text: bool) {
+        for pending in self.paragraph.get_mut(self.bound..).unwrap_or_default() {
+            pending.owner.get_or_insert(owner);
+        }
+        self.bound = self.paragraph.len();
+        if owner != Owner::Body {
+            self.row_cells = true;
+        } else if self.finished_rows && story_text && ends_table(item) {
+            // The parser closes the table here. A line break that does so
+            // adds no text of its own.
+            self.finished_rows = false;
+            self.row_cells = false;
+            self.trailing |= !matches!(item, SourceToken::Word { name: "line", .. });
+        } else {
+            self.trailing = true;
+        }
+    }
+
+    fn end_paragraph(&mut self, end: Owner) {
+        self.bound = 0;
+        for mut pending in self.paragraph.drain(..) {
+            let owner = match pending.owner.unwrap_or(end) {
+                Owner::Cell if end == Owner::Table => Owner::Table,
+                owner => owner,
+            };
+            pending.owner = Some(owner);
+            match owner {
+                Owner::Body => self.body.push(pending),
+                Owner::Cell => self.cell.push(pending),
+                Owner::Table => self.table.push(pending),
+            }
+        }
+    }
+
+    // `at` is the source position of a `\cell` or `\row` control. The flag
+    // says an earlier cell closed without a terminator of its own.
+    fn match_cell(&mut self, at: usize, model: &Tree<'_>) -> Option<((usize, usize, usize), bool)> {
+        let start = self.cell_cursor;
+        let mut index = start;
+        loop {
+            let (key, end) = model.outer_cell_end(index)?;
+            match end {
+                Some(end) if end == at => {
+                    self.cell_cursor = index + 1;
+                    return Some((key, index > start));
+                },
+                Some(end) if end > at => return None,
+                Some(_) if index == self.cell_cursor => self.cell_cursor += 1,
+                _ => {},
+            }
+            index += 1;
+        }
+    }
+
+    fn emit(
+        &mut self,
+        from: fn(&mut Self) -> &mut Vec<Pending>,
+        at: impl Fn(&Pending) -> Location,
+    ) {
+        let pending = std::mem::take(from(self));
+        self.placed.extend(
+            pending
+                .into_iter()
+                .map(|p| (p.order, p.category, at(&p), p.reason)),
+        );
+    }
+
+    fn locate(&mut self, from: fn(&mut Self) -> &mut Vec<Pending>, index: usize) {
+        let pending = std::mem::take(from(self));
+        self.located.extend(
+            pending
+                .into_iter()
+                .map(|p| (p.order, p.category, index, p.reason)),
+        );
+    }
+
+    fn cell_end(&mut self, row: bool, at: usize, model: &Tree<'_>) {
+        let document = |_: &Pending| Location::Document;
+        if let Some(((table, row, column), skipped)) = self.match_cell(at, model) {
+            if skipped {
+                // Waiting findings may belong to the cell that closed first.
+                self.emit(|m| &mut m.cell, document);
+                self.emit(|m| &mut m.table, document);
+            }
+            self.row_table = Some(table);
+            let cell = model
+                .tables()
+                .get(table)
+                .and_then(|t| t.rows().get(row))
+                .is_some_and(|r| column < r.cells().len());
+            let known = table < model.tables().len();
+            let location = |p: &Pending| match p.owner {
+                Some(Owner::Cell) if cell => Location::TableCell { table, row, column },
+                _ if known => Location::Table { index: table },
+                _ => Location::Document,
+            };
+            self.emit(|m| &mut m.cell, location);
+            self.emit(|m| &mut m.table, location);
+        } else if !row {
+            // The parser recorded no cell here, so no later cell owns them.
+            self.emit(|m| &mut m.cell, document);
+        }
+        if row {
+            // Row definitions after the last cell belong to that row's table.
+            let location = match self.row_table.take() {
+                Some(index) if index < model.tables().len() => Location::Table { index },
+                _ => Location::Document,
+            };
+            self.emit(|m| &mut m.cell, |_| location);
+            self.emit(|m| &mut m.table, |_| location);
+            self.finished_rows |= std::mem::take(&mut self.row_cells);
+        } else {
+            self.row_cells = true;
+        }
+    }
+
+    fn body_paragraph(&mut self, deleted: bool) {
+        // Definitions of a row that never started have no table.
+        self.emit(|m| &mut m.table, |_| Location::Document);
+        if std::mem::take(&mut self.finished_rows) {
+            // This mark closes the table instead of ending a paragraph.
+            self.row_cells = false;
+            self.emit(|m| &mut m.body, |_| Location::Document);
+        } else if !deleted {
+            self.locate(|m| &mut m.body, self.paragraphs);
+            self.paragraphs += 1;
+            self.trailing = false;
+        }
+    }
+
+    fn finish(&mut self, paragraphs: usize, rec: &mut Recorder<'_>) -> Result<()> {
+        for p in std::mem::take(&mut self.paragraph) {
+            match p.owner {
+                Some(Owner::Body) => self.body.push(p),
+                _ => self
+                    .placed
+                    .push((p.order, p.category, Location::Document, p.reason)),
+            }
+        }
+        if self.trailing {
+            self.locate(|m| &mut m.body, self.paragraphs);
+        }
+        self.emit(|m| &mut m.body, |_| Location::Document);
+        self.emit(|m| &mut m.cell, |_| Location::Document);
+        self.emit(|m| &mut m.table, |_| Location::Document);
+        // A different total means the mirrored numbering went wrong.
+        let exact = self.paragraphs + usize::from(self.trailing) == paragraphs;
+        let located = self
+            .located
+            .drain(..)
+            .map(|(order, category, index, reason)| {
+                let location = if exact {
+                    Location::Paragraph {
+                        story: SourceStory::Main,
+                        index,
+                    }
+                } else {
+                    Location::Document
+                };
+                (order, category, location, reason)
+            });
+        let mut findings: Vec<_> = self.placed.drain(..).chain(located).collect();
+        findings.sort_unstable_by_key(|f| f.0);
+        for (_, category, location, reason) in findings {
+            rec.dropped(category, location, reason)?;
+        }
+        Ok(())
+    }
+}
+
+// Body content that makes the parser close an open table with finished rows.
+fn ends_table(item: SourceToken<'_>) -> bool {
+    match item {
+        SourceToken::Text => true,
+        SourceToken::Symbol(c) => !matches!(c, b'*' | b'\n' | b'\r'),
+        SourceToken::Word { name, .. } => {
+            matches!(name, "line" | "tab" | "u") || character_control(name)
+        },
+        SourceToken::GroupStart | SourceToken::GroupEnd => false,
+    }
+}
+
 impl Tracker {
-    fn source_location(&self, model: &Tree<'_>, name: &str) -> Location {
+    fn source_location(&self) -> Location {
         if matches!(self.state.dest, Destination::Styles | Destination::Level) {
             return Location::Document;
         }
@@ -211,33 +459,8 @@ impl Tracker {
                     index: self.comments_seen,
                 };
             },
-            Story::Body if self.row_open => {
-                let Some(table) = model.tables().get(self.table) else {
-                    return Location::Document;
-                };
-                // Only outer cell text has a known column. A selector can
-                // also precede \intbl in a new paragraph of the open row.
-                if !self.state.cell
-                    || self.state.nested
-                    || self.state.dest == Destination::NestedTableProperties
-                    || matches!(
-                        name,
-                        "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat" | "brdrcf"
-                    )
-                    || table
-                        .rows()
-                        .get(self.row)
-                        .is_none_or(|row| self.column >= row.cells().len())
-                {
-                    return Location::Table { index: self.table };
-                }
-                return Location::TableCell {
-                    table: self.table,
-                    row: self.row,
-                    column: self.column,
-                };
-            },
-            Story::Body => SourceStory::Main,
+            // Main-story findings are placed by `MainStory`.
+            Story::Body => return Location::Document,
             Story::Header => SourceStory::Header,
             Story::Footer => SourceStory::Footer,
         };
@@ -247,9 +470,25 @@ impl Tracker {
         }
     }
 
+    fn owner(&self) -> Owner {
+        if self.state.nesting >= 2 {
+            Owner::Table
+        } else if self.state.in_table {
+            Owner::Cell
+        } else {
+            Owner::Body
+        }
+    }
+
+    fn main_text(&self) -> bool {
+        self.state.story == Story::Body
+            && matches!(self.state.dest, Destination::Text | Destination::Result)
+            && !self.state.aside
+    }
+
     // Paragraphs in successive headers, footers and text boxes share a
     // source-order index. A closing group can end the last one without \par.
-    fn position(&mut self, item: SourceToken<'_>, model: &Tree<'_>) {
+    fn position(&mut self, item: SourceToken<'_>) {
         let story = self.state.story;
         let end = matches!(item, SourceToken::GroupEnd);
         let parent = self.stack.last();
@@ -260,43 +499,72 @@ impl Tracker {
             let closing = end && parent.is_none_or(|p| p.story != story);
             if story == Story::Comment {
                 self.comments_seen += usize::from(closing);
-            } else if story == Story::Body {
-                // Only outer cell and row terminators advance this cursor.
-                // The parsed row counts distinguish successive tables.
-                match item {
-                    SourceToken::Word { name: "cell", .. } => {
-                        self.row_open = true;
-                        self.column += 1;
-                    },
-                    SourceToken::Word { name: "row", .. } => {
-                        self.row_open = false;
-                        self.column = 0;
-                        self.row += 1;
-                        if model
-                            .tables()
-                            .get(self.table)
-                            .is_some_and(|t| self.row >= t.rows().len())
-                        {
-                            self.table += 1;
-                            self.row = 0;
-                        }
-                    },
-                    _ if self.row_open => {},
-                    _ => self.paragraph[story as usize].observe(item, closing),
-                }
-            } else {
+            } else if story != Story::Body {
                 self.paragraph[story as usize].observe(item, closing);
             }
+        }
+    }
+
+    fn structure(&mut self, item: SourceToken<'_>, at: usize, model: &Tree<'_>) {
+        let main = self.main_text();
+        if main && produces_content(item) {
+            let text = self.state.dest == Destination::Text;
+            self.main.content(item, self.owner(), text);
+        }
+        let name = match item {
+            SourceToken::Word { name, .. } => name,
+            // An escaped line break is a paragraph mark.
+            SourceToken::Symbol(b'\n' | b'\r') => "par",
+            _ => return,
+        };
+        if matches!(name, "cell" | "row")
+            && !self.state.fallback
+            && matches!(
+                self.state.dest,
+                Destination::Text | Destination::Result | Destination::NestedTableProperties
+            )
+        {
+            // The parser ends a top-level cell here in any destination.
+            if main && self.state.dest == Destination::Text {
+                self.main
+                    .end_paragraph(if name == "row" || self.state.nesting >= 2 {
+                        Owner::Table
+                    } else {
+                        Owner::Cell
+                    });
+            }
+            self.main.cell_end(name == "row", at, model);
+            return;
+        }
+        if !main || self.state.dest != Destination::Text {
+            return;
+        }
+        match name {
+            "nestcell" => self.main.end_paragraph(Owner::Table),
+            "par" | "sect" => {
+                let owner = self.owner();
+                self.main.end_paragraph(owner);
+                if owner == Owner::Body {
+                    if name == "par" {
+                        self.main.body_paragraph(self.state.deleted);
+                    } else {
+                        self.main.locate(|m| &mut m.body, self.main.paragraphs);
+                    }
+                }
+            },
+            _ => {},
         }
     }
 
     fn visit(
         &mut self,
         item: SourceToken<'_>,
+        at: usize,
         model: &Tree<'_>,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
-        self.position(item, model);
+        self.position(item);
+        self.structure(item, at, model);
         if self.state.dest == Destination::Text && produces_content(item) {
             self.state.content = true;
             if self.state.story == Story::Body && !self.state.cell {
@@ -338,6 +606,23 @@ impl Tracker {
                 }
             },
             SourceToken::Word { name, argument } => {
+                match name {
+                    "intbl" => self.state.in_table = true,
+                    "itap" => {
+                        self.state.nesting = argument.and_then(|n| n.parse().ok()).unwrap_or(0);
+                    },
+                    "pard" => {
+                        self.state.in_table = false;
+                        self.state.nesting = 0;
+                    },
+                    "clbrdrt" | "clbrdrl" | "clbrdrb" | "clbrdrr" | "cldglu" | "cldgll"
+                    | "trbrdrt" | "trbrdrl" | "trbrdrb" | "trbrdrr" | "trbrdrh" | "trbrdrv" => {
+                        self.main.table_border = true;
+                    },
+                    "brdrt" | "brdrl" | "brdrb" | "brdrr" | "brdrbtw" | "brdrbar" | "box"
+                    | "chbrdr" => self.main.table_border = false,
+                    _ => {},
+                }
                 // Each source selector is its own event. A later change of a
                 // different colour or font must not report this selector again.
                 if let Some(index) = argument
@@ -360,14 +645,29 @@ impl Tracker {
                         })
                 {
                     self.state.first = false;
-                    return rec.dropped(
-                        category,
-                        self.source_location(model, name),
-                        Reason::UnreadableColorSelector {
-                            control: name.to_owned(),
-                            index: index.to_owned(),
-                        },
-                    );
+                    let reason = Reason::UnreadableColorSelector {
+                        control: name.to_owned(),
+                        index: index.to_owned(),
+                    };
+                    if self.state.story == Story::Body
+                        && matches!(
+                            self.state.dest,
+                            Destination::Text
+                                | Destination::Result
+                                | Destination::NestedTableProperties
+                        )
+                    {
+                        // Row and nested-table definitions name no single cell.
+                        let table = self.state.aside
+                            || self.state.dest == Destination::NestedTableProperties
+                            || matches!(name, "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat")
+                            || name == "brdrcf" && self.main.table_border;
+                        self.main
+                            .add(category, reason, table.then_some(Owner::Table));
+                        return Ok(());
+                    }
+                    self.main.place(category, self.source_location(), reason);
+                    return Ok(());
                 }
                 // Text and positioned events can share a table's insertion
                 // offset. With no paragraph terminator, readers disagree on
@@ -402,17 +702,16 @@ impl Tracker {
                 }
                 let first = std::mem::take(&mut self.state.first);
                 if first
-                    && self.row_open
-                    && self.state.story == Story::Body
+                    && self.main_text()
                     && self.state.dest == Destination::Text
+                    && self.owner() != Owner::Body
                     && matches!(name, "footnote" | "endnote")
                 {
                     // The note survives, but its reference moves out of the cell.
-                    rec.unmapped(
-                        Category::Tables,
-                        self.source_location(model, name),
-                        &format!(r"Body/cell/Text/\{name}"),
-                    )?;
+                    let reason = Reason::UnmappedSourceItem {
+                        name: format!(r"Body/cell/Text/\{name}"),
+                    };
+                    self.main.add(Category::Tables, reason, Some(self.owner()));
                 }
                 if first && self.enter(name, argument, model) {
                     // Fields and note references are separate inlines with no
@@ -422,13 +721,19 @@ impl Tracker {
                     }
                     return Ok(());
                 }
+                if first && matches!(name, "nesttableprops" | "nonesttables") {
+                    self.state.aside = true;
+                    self.state.fallback = name == "nonesttables";
+                }
                 if first {
                     match name {
                         "shp" | "shpgrp" | "shpinst" | "shprslt" | "do" => {
                             self.state.dest = Destination::Drawing
                         },
                         "shptxt" | "dptxbxtext" => self.state.dest = Destination::ShapeText,
-                        "nesttableprops" if self.state.dest == Destination::Text => {
+                        "nesttableprops"
+                            if self.state.dest == Destination::Text && self.state.starred =>
+                        {
                             self.state.dest = Destination::NestedTableProperties
                         },
                         _ if self.state.starred => self.state.dest = Destination::Unknown,
@@ -567,7 +872,6 @@ impl Tracker {
             },
             D::Text if name == "pard" => {
                 f.cell = false;
-                f.nested = false;
                 true
             },
             D::Text if name == "plain" => {
@@ -590,14 +894,11 @@ impl Tracker {
             {
                 true
             },
-            D::Text if matches!(name, "trowd" | "intbl" | "itap") && f.story == Story::Body => {
+            D::Text
+                if matches!(name, "trowd" | "intbl" | "itap" | "nesttableprops")
+                    && f.story == Story::Body =>
+            {
                 f.cell = !(matches!(name, "intbl" | "itap") && arg == Some("0"));
-                self.row_open |= f.cell;
-                if name == "itap" {
-                    f.nested = arg
-                        .and_then(|n| n.parse::<u8>().ok())
-                        .is_some_and(|n| n > 1);
-                }
                 true
             },
             D::Text

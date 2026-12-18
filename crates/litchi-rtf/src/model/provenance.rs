@@ -172,6 +172,12 @@ impl TextProvenance {
             .map(|(_, offset)| *offset)
     }
 
+    pub(crate) fn cell_end(&self, ordinal: usize) -> Option<(CellKey, Option<usize>)> {
+        self.cells
+            .get(ordinal)
+            .map(|(key, source)| (*key, source.terminator))
+    }
+
     pub(crate) fn cell(&self, key: CellKey) -> Option<&StorySource> {
         lookup(&self.cells, &key)
     }

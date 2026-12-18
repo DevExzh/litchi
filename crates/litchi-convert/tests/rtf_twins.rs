@@ -764,10 +764,12 @@ fn nested_cell_selectors_use_the_enclosing_table() {
         r"{\*\nesttableprops\trowd\cellx1000\cellx2000\nestrow}{\nonesttables ignored}\intbl\itap1 \cf96 tail",
         r"\cell\row\pard \cf97 Body\par}",
     ).as_bytes();
+    // Outer text without its own paragraph mark before the nested cell can
+    // only be placed in the enclosing table.
     assert_eq!(
         selector_locations(deep),
         [
-            ("90".into(), outer),
+            ("90".into(), table),
             ("91".into(), table),
             ("92".into(), table),
             ("93".into(), table),
@@ -823,12 +825,12 @@ fn paragraph_defaults_do_not_end_a_table_row() {
         r"\cell\row\pard\cf93 End\par}",
     )
     .as_bytes();
-    let table = Location::Table { index: 0 };
+    // A selector before \intbl belongs to the cell its text enters.
     assert_eq!(
         selector_locations(early),
         [
-            ("91".into(), table),
-            ("92".into(), table),
+            ("91".into(), cell(0, 0)),
+            ("92".into(), cell(0, 1)),
             ("93".into(), main)
         ]
     );

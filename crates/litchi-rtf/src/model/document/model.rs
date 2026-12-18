@@ -16,7 +16,7 @@ use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::Path;
 
-type SourceVisitor<'a> = dyn FnMut(crate::read::SourceToken<'_>, &Tree<'_>) + 'a;
+type SourceVisitor<'a> = dyn FnMut(crate::read::SourceToken<'_>, usize, &Tree<'_>) + 'a;
 
 const MAX_ROOT_SHAPES: usize = 65_536;
 const MAX_ROOT_SHAPE_GROUPS: usize = 16_384;
@@ -653,7 +653,7 @@ impl<'a> Tree<'a> {
                     },
                     _ => SourceToken::Text,
                 };
-                visit(item, &document);
+                visit(item, span.start, &document);
             }
         }
         Ok(document)
@@ -1215,6 +1215,16 @@ impl<'a> Tree<'a> {
     /// Source provenance of destination text stories.
     pub(crate) fn text_provenance(&self) -> &crate::model::provenance::TextProvenance {
         &self.text_provenance
+    }
+
+    /// The top-level table cell at `ordinal` in parse order, as
+    /// `(table, row, cell)`, with the source position of the `\cell` or
+    /// `\row` control that ended it. A cell ended by other content or by the
+    /// end of the document has no position. Positions are the ones given to
+    /// the visitor of [`crate::Package::from_bytes_with_context_visitor`].
+    #[must_use]
+    pub fn outer_cell_end(&self, ordinal: usize) -> Option<((usize, usize, usize), Option<usize>)> {
+        self.text_provenance.cell_end(ordinal)
     }
 
     /// Get all tables in the document.
