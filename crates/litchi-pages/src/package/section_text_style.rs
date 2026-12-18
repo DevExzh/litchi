@@ -128,8 +128,8 @@ pub enum Refusal {
     /// The section selector resolved no section.
     #[error("section selector did not resolve")]
     SectionNotFound,
-    /// The span is empty or past the section's text.
-    #[error("text span outside the section")]
+    /// The span is empty, extends past the section or splits a surrogate pair.
+    #[error("invalid UTF-16 span for the section text")]
     InvalidSpan,
     /// The style sets no property.
     #[error("the style sets no property")]
@@ -386,14 +386,24 @@ impl Edit<'_> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::InvalidSpan`] for an empty span or one past the section;
-    /// [`Refusal::EmptyStyle`] for a style that sets nothing.
+    /// [`Refusal::InvalidSpan`] for a span that is empty, extends past the
+    /// section or splits a UTF-16 surrogate pair. [`Refusal::EmptyStyle`]
+    /// for a style that sets nothing.
     pub fn set(&mut self, span: TextSpan, style: CharacterProperties) -> Result<&mut Self, Error> {
         if style.is_empty() {
             return Err(Error::Refused(Refusal::EmptyStyle));
         }
         let range = section_range(self.source, self.section)?;
-        if span.is_empty() || span.end().utf16_index() as usize > range.len() {
+        let text = self.source.sections()[self.section.get()]
+            .body_text()
+            .unwrap_or_default();
+        if span.is_empty()
+            || span.end().utf16_index() as usize > range.len()
+            || !super::body_storage_objects::scalar_boundaries(
+                text,
+                [span.start().utf16_index(), span.end().utf16_index()],
+            )
+        {
             return Err(Error::Refused(Refusal::InvalidSpan));
         }
         self.spans

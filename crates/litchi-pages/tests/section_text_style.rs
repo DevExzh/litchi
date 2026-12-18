@@ -91,6 +91,35 @@ fn body_spans_take_character_styles_and_invert_exactly() -> TestResult {
 }
 
 #[test]
+fn style_boundaries_keep_supplementary_characters_whole() -> TestResult {
+    use litchi_pages::section::text_style::Refusal;
+    let package = Package::open(fixture("basic.pages"))?
+        .set_section_text(0, "L🪴R")?
+        .into_package();
+    let before = bytes(&package)?;
+    let mut bold = CharacterProperties::new();
+    bold.bold = Some(true);
+    let mut edit = package.edit_section_text_style(0)?;
+    for invalid in [span(1, 2)?, span(2, 3)?] {
+        assert!(matches!(
+            edit.set(invalid, bold.clone()),
+            Err(Error::Refused(Refusal::InvalidSpan))
+        ));
+    }
+    edit.set(span(1, 3)?, bold.clone())?;
+    let commit = edit.commit()?;
+    let reopened = Package::from_bytes(&bytes(commit.package())?)?;
+    assert_eq!(reopened.sections()[0].body_text(), Some("L🪴R"));
+    let runs = reopened.section_text_runs(0)?;
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].span(), span(1, 3)?);
+    assert_eq!(*runs[1].style(), bold);
+    let restored = reopened.apply_section_text_style(&commit.patch().inverse())?;
+    assert_eq!(bytes(restored.package())?, before);
+    Ok(())
+}
+
+#[test]
 fn refusals_are_typed() -> TestResult {
     let package = Package::open(fixture("basic.pages"))?;
     let mut bold = CharacterProperties::new();
