@@ -96,6 +96,7 @@ class ElementKind(enum.Enum):
     Revision = "revision"
     Row = "row"
     Rowbreak = "rowbreak"
+    Ruby = "ruby"
     Run = "run"
     Sdt = "sdt"
     Section = "section"
@@ -193,6 +194,7 @@ ElementKindName: TypeAlias = Literal[
     "revision",
     "row",
     "rowbreak",
+    "ruby",
     "run",
     "sdt",
     "section",
@@ -321,6 +323,7 @@ NodeKindName: TypeAlias = Literal[
     "revision",
     "row",
     "rowbreak",
+    "ruby",
     "run",
     "sdt",
     "section",
@@ -416,6 +419,7 @@ PropertyKey: TypeAlias = Literal[
     "background",
     "bandedCols",
     "bandedRows",
+    "base",
     "basedOn",
     "basedOn.path",
     "baseline",
@@ -1043,6 +1047,8 @@ PropertyKey: TypeAlias = Literal[
     "rowspan",
     "rtl",
     "rtlGutter",
+    "rubyAlign",
+    "rubyPosition",
     "runStart",
     "runs",
     "scatterStyle",
@@ -1218,6 +1224,7 @@ PropertyKey: TypeAlias = Literal[
     "template",
     "text",
     "textDirection",
+    "textStyle",
     "textrotation",
     "tgtFrame",
     "theme.color.accent1",
@@ -1364,6 +1371,7 @@ __all__ = [
     "RevisionProps",
     "RowProps",
     "RowbreakProps",
+    "RubyProps",
     "RunProps",
     "SdtProps",
     "SectionProps",
@@ -2593,6 +2601,9 @@ RowbreakProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Rowbreak``."""
+
+RubyProps = TypedDict("RubyProps", {}, total=False)
+"""The properties ``add`` takes for ``ElementKind.Ruby``."""
 
 RunProps = TypedDict(
     "RunProps",

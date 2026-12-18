@@ -624,6 +624,30 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `rubyAlign`.
+    RubyAlign {
+        /// `left`
+        Left => "left",
+        /// `center`
+        Center => "center",
+        /// `right`
+        Right => "right",
+        /// `distribute-letter`
+        DistributeLetter => "distribute-letter",
+        /// `distribute-space`
+        DistributeSpace => "distribute-space",
+    }
+}
+token_enum! {
+    /// The values of `rubyPosition`.
+    RubyPosition {
+        /// `above`
+        Above => "above",
+        /// `below`
+        Below => "below",
+    }
+}
+token_enum! {
     /// The values of `font.scheme`.
     Scheme {
         /// `none`
@@ -1288,6 +1312,11 @@ pub mod revision {
 pub mod row {
     pub use super::LineRule;
     pub use super::RowAlign;
+}
+
+pub mod ruby {
+    pub use super::RubyAlign;
+    pub use super::RubyPosition;
 }
 
 pub mod run {

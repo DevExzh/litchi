@@ -176,7 +176,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
             return Ok(());
         }
         let mut counts = [0usize; Kind::COUNT];
-        for child in Children::of(parent, KindSet::ALL)? {
+        // Missing-path suggestions must not trigger the optional ruby parser.
+        let kinds = KindSet::from_bits(!(1 << Kind::Ruby as u8));
+        for child in Children::of(parent, kinds)? {
             counts[child?.kind as usize] += 1;
         }
         for element in SPEC.elements {
@@ -302,6 +304,12 @@ impl<'f> Nav<'f> {
                 };
                 found(index, &|index| Part::Level(list, count(index)))
             },
+            (Kind::Document, _, Kind::Ruby) => {
+                let Some(index) = pick(select, parts::rubies(odt)?.annotations().len()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                found(index, &|index| Part::Ruby(count(index)))
+            },
             (Kind::Document, _, Kind::Field | Kind::Toc) => {
                 let total = if kind == Kind::Field {
                     parts::field_count(odt)?
@@ -354,6 +362,7 @@ impl<'f> Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Ruby];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind

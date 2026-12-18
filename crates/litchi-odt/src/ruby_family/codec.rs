@@ -24,7 +24,7 @@ fn name(value: &[u8]) -> Result<String> {
         .map_err(|_error| bad("invalid UTF-8 XML name"))
 }
 type Attrs = Vec<(Ns, String, String)>;
-fn attributes(reader: &NsReader<&[u8]>, start: &BytesStart<'_>) -> Result<Attrs> {
+pub(super) fn attributes(reader: &NsReader<&[u8]>, start: &BytesStart<'_>) -> Result<Attrs> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for attribute in start.attributes().with_checks(true) {
@@ -259,6 +259,7 @@ pub fn parse_ruby_styles(xml: &str) -> Result<Styles> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActiveRuby {
+    plain_base: bool,
     depth: usize,
     start: usize,
     style_name: Option<String>,
@@ -299,6 +300,19 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| bad(format!("invalid ruby XML: {error}")))?;
         let namespace = ns(&resolved);
+        if let Some(ruby) = active.last_mut().filter(|ruby| ruby.base_depth.is_some()) {
+            match &event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    ruby.plain_base &= namespace == Ns::Text
+                        && matches!(
+                            tag.local_name().as_ref(),
+                            b"span" | b"s" | b"tab" | b"line-break"
+                        );
+                },
+                Event::Comment(_) => ruby.plain_base = false,
+                _ => {},
+            }
+        }
         match event {
             Event::Start(ref start) => {
                 if stack.len() >= MAX_DEPTH {
@@ -325,6 +339,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                         return Err(bad("too many ruby annotations"));
                     }
                     active.push(ActiveRuby {
+                        plain_base: true,
                         depth,
                         start: begin,
                         style_name: only_style_ref(&reader, start, "ruby style reference")?,
@@ -500,6 +515,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
                         ruby.text_style_name,
                     )?;
                     entries.push(Entry {
+                        plain_base: ruby.plain_base,
                         value,
                         span: Span {
                             start: ruby.start,
@@ -535,10 +551,13 @@ pub fn parse_ruby_annotations(xml: &str) -> Result<Annotations> {
 pub fn replace_ruby_annotation_xml(xml: &str, index: usize, value: &Annotation) -> Result<String> {
     value.validate()?;
     let entries = parse_ruby_entries(xml)?;
-    let span = &entries
+    let entry = entries
         .get(index)
-        .ok_or_else(|| bad("ruby annotation index does not exist"))?
-        .span;
+        .ok_or_else(|| bad("ruby annotation index does not exist"))?;
+    if &entry.value == value {
+        return Ok(xml.to_owned());
+    }
+    let span = &entry.span;
     Ok(format!(
         "{}{}{}",
         &xml[..span.start],
@@ -805,7 +824,6 @@ enum StyleSite {
     Empty(Span, String),
 }
 fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, StyleSite)> {
-    parse_ruby_styles(xml)?;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
@@ -882,6 +900,9 @@ fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, Styl
 }
 pub fn set_ruby_style_xml(xml: &str, style: &Style) -> Result<String> {
     style.validate()?;
+    if parse_ruby_styles(xml)?.get(&style.name) == Some(style) {
+        return Ok(xml.to_owned());
+    }
     let (target, site) = locate_ruby_style(xml, &style.name)?;
     let fragment = style.to_xml_fragment()?;
     if let Some(span) = target {
@@ -912,6 +933,7 @@ pub fn set_ruby_style_xml(xml: &str, style: &Style) -> Result<String> {
 }
 pub fn remove_ruby_style_xml(xml: &str, name: &str) -> Result<String> {
     validate_style_name(name, "ruby style name")?;
+    parse_ruby_styles(xml)?;
     let (target, _) = locate_ruby_style(xml, name)?;
     let Some(span) = target else {
         return Ok(xml.to_owned());

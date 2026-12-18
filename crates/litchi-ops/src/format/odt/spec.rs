@@ -82,6 +82,8 @@ pub enum Kind {
     Equation,
     /// A declared table column (`tbl[N]/col[C]`).
     Column,
+    /// A body ruby annotation in content order. `/ruby[N]` excludes headers and footers.
+    Ruby,
 }
 
 impl Kind {
@@ -128,6 +130,7 @@ impl Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Column => "column",
+            Self::Ruby => "ruby",
         }
     }
 
@@ -167,7 +170,7 @@ impl Kind {
     }
 
     /// The number of kinds, for per-kind counters.
-    pub(crate) const COUNT: usize = 34;
+    pub(crate) const COUNT: usize = 35;
     /// The structural kinds, `Document` through `Metadata`; the parts
     /// follow them.
     pub(crate) const STRUCTURAL: usize = Self::Metadata as usize + 1;
@@ -213,6 +216,7 @@ impl ElementKind for Kind {
             "shape" => Self::Shape,
             "equation" => Self::Equation,
             "col" => Self::Column,
+            "ruby" => Self::Ruby,
             _ => return None,
         })
     }
@@ -253,6 +257,7 @@ impl ElementKind for Kind {
             Self::Shape => "shape",
             Self::Equation => "equation",
             Self::Column => "col",
+            Self::Ruby => "ruby",
         }
     }
 
@@ -587,6 +592,28 @@ pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
     read("italic", ValueType::Bool),
 ];
 
+static RUBY_POSITION: Tokens = Tokens::new("ruby position", &["above", "below"], &[]);
+static RUBY_ALIGN: Tokens = Tokens::new(
+    "ruby alignment",
+    &[
+        "left",
+        "center",
+        "right",
+        "distribute-letter",
+        "distribute-space",
+    ],
+    &[],
+);
+
+pub(crate) const RUBY_PROPS: &[PropSpec] = &[
+    write("base", ValueType::Text),
+    write("text", ValueType::Text),
+    write("style", ValueType::Text),
+    write("textStyle", ValueType::Text),
+    write("rubyPosition", ValueType::Token(&RUBY_POSITION)),
+    write("rubyAlign", ValueType::Token(&RUBY_ALIGN)),
+];
+
 /// A text field: its Word field type (the ODF element name when Word has
 /// none), name, format, lock and whether it shows a result.
 pub(crate) const FIELD_PROPS: &[PropSpec] = &[
@@ -745,6 +772,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 K::Numbering,
                 K::Field,
                 K::Toc,
+                K::Ruby,
             ],
             &["/"],
             &[],
@@ -1102,6 +1130,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/body/tbl[N]/col[C]"],
             COLUMN_PROPS,
         ),
+        element(
+            K::Ruby,
+            "ruby",
+            &["ruby"],
+            &[K::Document],
+            &[],
+            &["/ruby[N]"],
+            RUBY_PROPS,
+        ),
     ],
     gaps: &[
         read_gap("chart"),
@@ -1237,6 +1274,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "metadata",
     "p",
     "r",
+    "ruby",
     "section",
     "tab",
     "tbl",

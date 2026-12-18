@@ -589,3 +589,350 @@ fn byte_order_mark_does_not_change_markdown_or_docx_conversion() {
         assert_eq!(render("\u{feff}"), render(""));
     }
 }
+
+#[test]
+fn ruby_edits_round_trip_libreoffice_automatic_styles() {
+    use litchi_ops::{
+        Key,
+        keys::ruby,
+        tokens::ruby::{RubyAlign, RubyPosition},
+    };
+    let source =
+        fixture("../libreoffice-core/writerperfect/qa/unit/data/writer/epubexport/simple-ruby.odt");
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/ruby[1]";
+    let same = file.set(path, props! {
+        Key::wire("base") => "base text", Key::wire("text") => "ruby text",
+        Key::wire("style") => "Ru1", Key::wire("rubyPosition") => "above", Key::wire("rubyAlign") => "left",
+    }).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), source);
+
+    let changed = file
+        .set(
+            path,
+            props! {
+                ruby::BASE => "漢  字 & <山>", ruby::TEXT => "かんじ & <やま>",
+                ruby::RUBY_POSITION => RubyPosition::Below, ruby::RUBY_ALIGN => RubyAlign::DistributeSpace,
+            },
+        )
+        .unwrap();
+    let changed = reopen(&changed);
+    assert_eq!(
+        prop(&changed, path, "base").as_deref(),
+        Some("漢  字 & <山>")
+    );
+    assert_eq!(text(&changed, path), "かんじ & <やま>");
+    let node = changed.get(path).unwrap();
+    assert_eq!(
+        node.get(ruby::RUBY_POSITION).unwrap(),
+        Some(RubyPosition::Below)
+    );
+    assert_eq!(
+        node.get(ruby::RUBY_ALIGN).unwrap(),
+        Some(RubyAlign::DistributeSpace)
+    );
+    assert_eq!(
+        changed.query("ruby[rubyPosition=below]").unwrap().count(),
+        1
+    );
+    let restored = changed
+        .set(path, props! {Key::wire("style") => "Ru1"})
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&restored), path, "rubyPosition").as_deref(),
+        Some("above")
+    );
+    assert!(
+        file.set(path, props! {Key::wire("rubyPosition") => "left"})
+            .is_err()
+    );
+}
+
+#[test]
+fn nested_ruby_keeps_links_and_shared_styles() {
+    use litchi_ops::Key;
+    let xml = String::from_utf8(fixture("odt/ruby-hyperlink.fodt")).unwrap();
+    let second = r#"<text:span><text:a xlink:href="https://example.org/"><text:ruby text:style-name="Ru1"><text:ruby-base>月</text:ruby-base><text:ruby-text>つき</text:ruby-text></text:ruby></text:a></text:span>"#;
+    let xml = xml.replace(
+        "</text:p>",
+        &format!("{second}</text:p><text:p>other</text:p>"),
+    );
+    let file = open_bytes(xml.as_bytes().to_vec()).unwrap();
+    assert_eq!(file.query("ruby").unwrap().count(), 2);
+    let changed = file
+        .set("/body/p[2]", props! {Key::wire("text") => "new"})
+        .unwrap();
+    assert_eq!(
+        changed.to_bytes().unwrap(),
+        xml.replace(">other<", ">new<").as_bytes()
+    );
+    let changed = file.set("/ruby[1]", props! {
+        Key::wire("base") => "一日", Key::wire("textStyle") => "Rubies", Key::wire("rubyPosition") => "below"
+    }).unwrap();
+    let changed = reopen(&changed);
+    let output = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    let base = xml
+        .split_once("<text:ruby-base>")
+        .unwrap()
+        .1
+        .split_once("</text:ruby-base>")
+        .unwrap()
+        .0;
+    assert!(output.contains(base));
+    assert!(output.contains(second));
+    assert_eq!(
+        prop(&changed, "/ruby[1]", "textStyle").as_deref(),
+        Some("Rubies")
+    );
+    assert_eq!(
+        prop(&changed, "/ruby[2]", "rubyPosition").as_deref(),
+        Some("above")
+    );
+    let edited = changed
+        .set("/ruby[2]", props! {Key::wire("text") => "げつ"})
+        .unwrap();
+    assert_eq!(text(&reopen(&edited), "/ruby[2]"), "げつ");
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(&second.replace("つき", "げつ"))
+    );
+}
+
+#[test]
+fn ruby_is_only_visited_by_explicit_selectors() {
+    let xml = String::from_utf8(fixture("odt/ruby-hyperlink.fodt")).unwrap();
+    for source in [xml.clone(), xml.replace("ruby-text", "span")] {
+        let file = open_bytes(source.into_bytes()).unwrap();
+        for selector in ["[type=paragraph]", ":contains(一日)", "/*", "[style=Ru1]"] {
+            for node in file.query(selector).unwrap() {
+                assert_ne!(node.unwrap().kind(), litchi_ops::ElementKind::Ruby);
+            }
+        }
+        let err = file.get("/header[1]").unwrap_err();
+        assert_eq!(err.code(), Code::PathNotFound);
+        assert!(!err.to_string().contains("ruby["));
+    }
+}
+
+fn ruby_doc(common: &str, automatic: &str, ruby: &str) -> File {
+    open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">
+    <office:styles>{common}</office:styles><office:automatic-styles>{automatic}</office:automatic-styles>
+    <office:body><office:text><text:p>{ruby}</text:p></office:text></office:body></office:document>"#).into_bytes()).unwrap()
+}
+
+const RUBY: &str = r#"<text:ruby><text:ruby-base>山</text:ruby-base><text:ruby-text>やま</text:ruby-text></text:ruby>"#;
+const RB: &str = r#"<style:style style:name="RB" style:family="text"/>"#;
+
+#[test]
+fn ruby_base_replacement_protects_embedded_content() {
+    use litchi_ops::keys::ruby::BASE;
+    for markup in [
+        r#"<text:bookmark-start text:name="mark"/>"#,
+        "<text:note><text:note-body><text:p>note</text:p></text:note-body></text:note>",
+        "<text:page-number>1</text:page-number>",
+        "<office:annotation><text:p>note</text:p></office:annotation>",
+        "<text:a>linked</text:a>",
+        RUBY,
+    ] {
+        let xml = RUBY.replace('山', &format!("<text:span>{markup}山</text:span>"));
+        let file = ruby_doc("", "", &xml);
+        let same = prop(&file, "/ruby[1]", "base").unwrap();
+        assert_eq!(
+            file.set("/ruby[1]", props! {BASE => same})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        assert_eq!(
+            file.set("/ruby[1]", props! {BASE => "新"})
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability,
+            "{markup}"
+        );
+    }
+    let file = ruby_doc(
+        "",
+        "",
+        &RUBY.replace(
+            '山',
+            "<text:span>山<text:s/><text:tab/><text:line-break/></text:span>",
+        ),
+    );
+    let edited = file.set("/ruby[1]", props! {BASE => "新"}).unwrap();
+    assert_eq!(
+        prop(&reopen(&edited), "/ruby[1]", "base").as_deref(),
+        Some("新")
+    );
+}
+
+#[test]
+fn ruby_rejects_unreadable_encodings() {
+    let file = ruby_doc("", "", RUBY);
+    assert_eq!(
+        file.set(
+            "/ruby[1]",
+            props! {litchi_ops::keys::ruby::TEXT => " ".repeat(1_000_001)}
+        )
+        .unwrap_err()
+        .code(),
+        Code::InvalidValue
+    );
+    for value in [
+        " ".repeat(1_000_001),
+        "&".repeat(850_000),
+        "\t".repeat(390_000),
+    ] {
+        assert_eq!(
+            file.set("/ruby[1]", props! {litchi_ops::keys::ruby::BASE => value})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn ruby_reading_whitespace_and_lexical_content_survive() {
+    use litchi_ops::keys::ruby::{TEXT, TEXT_STYLE};
+    let file = ruby_doc(RB, "", &RUBY.replace("やま", "&#32;&#9;<!--keep-->&#32;"));
+    let styled = file.set("/ruby[1]", props! {TEXT_STYLE => "RB"}).unwrap();
+    let xml = String::from_utf8(styled.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(
+        r#"<text:ruby-text text:style-name="RB">&#32;&#9;<!--keep-->&#32;</text:ruby-text>"#
+    ));
+    for reading in ["  ", "\t", "\n", " \t\r\n "] {
+        let edited = styled.set("/ruby[1]", props! {TEXT => reading}).unwrap();
+        assert_eq!(text(&reopen(&edited), "/ruby[1]"), reading);
+    }
+}
+
+#[test]
+fn ruby_style_uses_the_local_text_namespace() {
+    use litchi_ops::{Key, keys::ruby::TEXT_STYLE};
+    let style = r#"<style:style style:name="Ru" style:family="ruby"/>"#;
+    for attr in ["", r#"t:style-name="Ru""#] {
+        let input = format!(
+            r#"<ruby xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:text="urn:other" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" {attr}><ruby-base>山</ruby-base><ruby-text>やま</ruby-text></ruby>"#
+        );
+        let file = ruby_doc(RB, style, &input);
+        let edited = file
+            .set(
+                "/ruby[1]",
+                props! {Key::wire("rubyPosition") => "below", TEXT_STYLE => "RB"},
+            )
+            .unwrap();
+        let reopened = reopen(&edited);
+        assert_eq!(
+            prop(&reopened, "/ruby[1]", "rubyPosition").as_deref(),
+            Some("below")
+        );
+        assert_eq!(
+            prop(&reopened, "/ruby[1]", "textStyle").as_deref(),
+            Some("RB")
+        );
+    }
+}
+
+const STYLED_RUBY: &str = r#"<text:ruby text:style-name="Ru"><text:ruby-base>山</text:ruby-base><text:ruby-text>やま</text:ruby-text></text:ruby>"#;
+
+#[test]
+fn ruby_position_reads_libreoffice_extensions_and_preserves_opaque_styles() {
+    use litchi_ops::Key;
+    for attrs in [
+        r#"style:ruby-position="above" loext:ruby-position="above""#,
+        r#"loext:ruby-position="above""#,
+        r#"loext:ruby-position="above" style:ruby-position="below""#,
+    ] {
+        let styles = format!(
+            r#"<style:style style:name="Ru" style:family="ruby"><style:ruby-properties {attrs}/></style:style>
+        <style:style style:name="Unused" style:family="ruby"><style:ruby-properties loext:unknown="value"/></style:style>"#
+        );
+        let file = ruby_doc("", &styles, STYLED_RUBY);
+        assert_eq!(file.query("ruby[rubyPosition=above]").unwrap().count(), 1);
+        let edited = file
+            .set("/ruby[1]", props! {Key::wire("rubyPosition") => "below"})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited), "/ruby[1]", "rubyPosition").as_deref(),
+            Some("below")
+        );
+        assert!(
+            String::from_utf8(edited.to_bytes().unwrap())
+                .unwrap()
+                .contains(attrs)
+        );
+    }
+    let opaque = r#"<style:style style:name="Ru" style:family="ruby"><style:ruby-properties style:ruby-align="left" loext:unknown="value"/></style:style>"#;
+    let file = ruby_doc("", opaque, STYLED_RUBY);
+    assert_eq!(
+        prop(&file, "/ruby[1]", "rubyAlign").as_deref(),
+        Some("left")
+    );
+    assert_eq!(
+        file.set("/ruby[1]", props! {Key::wire("rubyAlign") => "right"})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    let edited = file
+        .set("/ruby[1]", props! {Key::wire("text") => "さん"})
+        .unwrap();
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(opaque)
+    );
+}
+
+#[test]
+fn ruby_properties_inherit_from_common_and_default_styles() {
+    use litchi_ops::Key;
+    let common = r#"<style:default-style style:family="ruby"><style:ruby-properties style:ruby-position="below" style:ruby-align="left"/></style:default-style>
+    <style:style style:name="Ru" style:family="ruby"><style:ruby-properties style:ruby-position="above"/></style:style>"#;
+    let automatic =
+        r#"<style:style style:name="Ru" style:family="ruby" style:parent-style-name="Ru"/>"#;
+    let file = ruby_doc(common, automatic, &format!("{RUBY}{STYLED_RUBY}"));
+    for (path, position) in [("/ruby[1]", "below"), ("/ruby[2]", "above")] {
+        assert_eq!(prop(&file, path, "rubyPosition").as_deref(), Some(position));
+        assert_eq!(prop(&file, path, "rubyAlign").as_deref(), Some("left"));
+        let same = file
+            .set(
+                path,
+                props! {Key::wire("rubyPosition") => position, Key::wire("rubyAlign") => "left"},
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+    let edited = file
+        .set("/ruby[2]", props! {Key::wire("rubyAlign") => "center"})
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&edited), "/ruby[2]", "rubyPosition").as_deref(),
+        Some("above")
+    );
+}
+
+#[test]
+fn ruby_character_styles_are_resolved_by_family() {
+    let paragraph = r#"<style:style style:name="RB" style:family="paragraph"/>"#;
+    for file in [
+        ruby_doc(RB, paragraph, RUBY),
+        ruby_doc(&format!("{paragraph}{RB}"), "", RUBY),
+    ] {
+        let edited = file
+            .set(
+                "/ruby[1]",
+                props! {litchi_ops::keys::ruby::TEXT_STYLE => "RB"},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited), "/ruby[1]", "textStyle").as_deref(),
+            Some("RB")
+        );
+    }
+}
