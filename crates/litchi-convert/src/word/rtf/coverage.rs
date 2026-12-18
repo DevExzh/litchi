@@ -35,6 +35,7 @@ pub(in crate::word) enum Destination {
     Picture,
     Drawing,
     ShapeText,
+    NestedTableProperties,
     Bookmark,
     Authors,
     Lists,
@@ -56,6 +57,7 @@ pub(in crate::word) struct Frame {
     pub(in crate::word) story: Story,
     pub(in crate::word) dest: Destination,
     pub(in crate::word) cell: bool,
+    nested: bool,
     pub(in crate::word) deleted: bool,
     pub(in crate::word) inserted: bool,
     changed_text: bool,
@@ -89,6 +91,8 @@ struct Tracker {
     pending_body: bool,
     paragraph: [ParagraphPosition; 5],
     text_box: ParagraphPosition,
+    // Row boundaries survive paragraph resets and formatting groups.
+    row_open: bool,
     table: usize,
     row: usize,
     column: usize,
@@ -189,7 +193,7 @@ pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
 }
 
 impl Tracker {
-    fn selector_location(&self, model: &Tree<'_>, name: &str) -> Location {
+    fn source_location(&self, model: &Tree<'_>, name: &str) -> Location {
         if matches!(self.state.dest, Destination::Styles | Destination::Level) {
             return Location::Document;
         }
@@ -207,19 +211,23 @@ impl Tracker {
                     index: self.comments_seen,
                 };
             },
-            Story::Body if self.state.cell => {
+            Story::Body if self.row_open => {
                 let Some(table) = model.tables().get(self.table) else {
                     return Location::Document;
                 };
-                // Row and cell definitions precede the cell text. Their
-                // colours cannot be assigned to the current text column.
-                if matches!(
-                    name,
-                    "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat" | "brdrcf"
-                ) || table
-                    .rows()
-                    .get(self.row)
-                    .is_none_or(|row| self.column >= row.cells().len())
+                // Only outer cell text has a known column. A selector can
+                // also precede \intbl in a new paragraph of the open row.
+                if !self.state.cell
+                    || self.state.nested
+                    || self.state.dest == Destination::NestedTableProperties
+                    || matches!(
+                        name,
+                        "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat" | "brdrcf"
+                    )
+                    || table
+                        .rows()
+                        .get(self.row)
+                        .is_none_or(|row| self.column >= row.cells().len())
                 {
                     return Location::Table { index: self.table };
                 }
@@ -252,11 +260,16 @@ impl Tracker {
             let closing = end && parent.is_none_or(|p| p.story != story);
             if story == Story::Comment {
                 self.comments_seen += usize::from(closing);
-            } else if story == Story::Body && self.state.cell {
-                // Row counts in the parsed tree distinguish successive tables.
+            } else if story == Story::Body {
+                // Only outer cell and row terminators advance this cursor.
+                // The parsed row counts distinguish successive tables.
                 match item {
-                    SourceToken::Word { name: "cell", .. } => self.column += 1,
+                    SourceToken::Word { name: "cell", .. } => {
+                        self.row_open = true;
+                        self.column += 1;
+                    },
                     SourceToken::Word { name: "row", .. } => {
+                        self.row_open = false;
                         self.column = 0;
                         self.row += 1;
                         if model
@@ -268,7 +281,8 @@ impl Tracker {
                             self.row = 0;
                         }
                     },
-                    _ => {},
+                    _ if self.row_open => {},
+                    _ => self.paragraph[story as usize].observe(item, closing),
                 }
             } else {
                 self.paragraph[story as usize].observe(item, closing);
@@ -334,6 +348,7 @@ impl Tracker {
                             | Destination::Result
                             | Destination::Level
                             | Destination::ShapeText
+                            | Destination::NestedTableProperties
                     )
                     && let Some(category) = color_selector(name)
                     && index
@@ -347,7 +362,7 @@ impl Tracker {
                     self.state.first = false;
                     return rec.dropped(
                         category,
-                        self.selector_location(model, name),
+                        self.source_location(model, name),
                         Reason::UnreadableColorSelector {
                             control: name.to_owned(),
                             index: index.to_owned(),
@@ -386,6 +401,19 @@ impl Tracker {
                     )?;
                 }
                 let first = std::mem::take(&mut self.state.first);
+                if first
+                    && self.row_open
+                    && self.state.story == Story::Body
+                    && self.state.dest == Destination::Text
+                    && matches!(name, "footnote" | "endnote")
+                {
+                    // The note survives, but its reference moves out of the cell.
+                    rec.unmapped(
+                        Category::Tables,
+                        self.source_location(model, name),
+                        &format!(r"Body/cell/Text/\{name}"),
+                    )?;
+                }
                 if first && self.enter(name, argument, model) {
                     // Fields and note references are separate inlines with no
                     // guaranteed adjacent run from which to recover visibility.
@@ -400,6 +428,9 @@ impl Tracker {
                             self.state.dest = Destination::Drawing
                         },
                         "shptxt" | "dptxbxtext" => self.state.dest = Destination::ShapeText,
+                        "nesttableprops" if self.state.dest == Destination::Text => {
+                            self.state.dest = Destination::NestedTableProperties
+                        },
                         _ if self.state.starred => self.state.dest = Destination::Unknown,
                         _ => {},
                     }
@@ -536,6 +567,7 @@ impl Tracker {
             },
             D::Text if name == "pard" => {
                 f.cell = false;
+                f.nested = false;
                 true
             },
             D::Text if name == "plain" => {
@@ -558,11 +590,14 @@ impl Tracker {
             {
                 true
             },
-            D::Text
-                if matches!(name, "trowd" | "intbl" | "itap" | "nesttableprops")
-                    && f.story == Story::Body =>
-            {
+            D::Text if matches!(name, "trowd" | "intbl" | "itap") && f.story == Story::Body => {
                 f.cell = !(matches!(name, "intbl" | "itap") && arg == Some("0"));
+                self.row_open |= f.cell;
+                if name == "itap" {
+                    f.nested = arg
+                        .and_then(|n| n.parse::<u8>().ok())
+                        .is_some_and(|n| n > 1);
+                }
                 true
             },
             D::Text
@@ -728,6 +763,7 @@ impl Tracker {
             Destination::Field | Destination::Result | Destination::Instruction => Category::Fields,
             Destination::Picture => Category::Images,
             Destination::Drawing | Destination::ShapeText => Category::Shapes,
+            Destination::NestedTableProperties => Category::Tables,
             Destination::Info | Destination::MetadataText | Destination::Date => Category::Metadata,
             _ if f.cell => Category::Tables,
             _ if f.deleted || f.inserted => Category::TrackedChanges,

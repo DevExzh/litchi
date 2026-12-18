@@ -733,3 +733,126 @@ fn negative_zero_is_an_automatic_colour_in_strict_mode() {
         assert_eq!(output(spelling), expected);
     }
 }
+
+#[test]
+fn nested_cell_selectors_use_the_enclosing_table() {
+    use litchi_convert::{Location, Story};
+    let table = Location::Table { index: 0 };
+    let outer = Location::TableCell {
+        table: 0,
+        row: 0,
+        column: 0,
+    };
+    let main = Location::Paragraph {
+        story: Story::Main,
+        index: 0,
+    };
+    let grouped = concat!(
+        r"{\rtf1\ansi\trowd\cellx5000\intbl\itap1 A{\intbl\itap2\cf99 X\nestcell}",
+        r"{\intbl\itap2\cf99 Y\nestcell}{\*\nesttableprops\itap2\trowd\cellx1000\cellx2000\nestrow}",
+        r"{\nonesttables\par}\intbl\itap1 B\cell\row\pard Body\par}",
+    ).as_bytes();
+    assert_eq!(
+        selector_locations(grouped),
+        [("99".into(), table), ("99".into(), table)]
+    );
+    let deep = concat!(
+        r"{\rtf1\ansi\trowd\cellx5000\intbl\itap1 \cf90 Outer \intbl\itap2 \cf91 A",
+        r"\intbl\itap3 \cf92 child-a\nestcell\intbl\itap3 \cf93 child-b\nestcell",
+        r"{\*\nesttableprops\trowd\cellx1000\cellx2000\nestrow}{\nonesttables ignored}",
+        r"\intbl\itap2 \cf94 B\nestcell\intbl\itap2 \cf95 D\nestcell",
+        r"{\*\nesttableprops\trowd\cellx1000\cellx2000\nestrow}{\nonesttables ignored}\intbl\itap1 \cf96 tail",
+        r"\cell\row\pard \cf97 Body\par}",
+    ).as_bytes();
+    assert_eq!(
+        selector_locations(deep),
+        [
+            ("90".into(), outer),
+            ("91".into(), table),
+            ("92".into(), table),
+            ("93".into(), table),
+            ("94".into(), table),
+            ("95".into(), table),
+            ("96".into(), outer),
+            ("97".into(), main),
+        ]
+    );
+    let definitions = concat!(
+        r"{\rtf1\ansi\trowd\cellx5000\intbl\itap1 O \intbl\itap2 One\nestcell\intbl\itap2 Two\nestcell",
+        r"{\*\nesttableprops\trowd\clcbpat91\cellx1000\clcbpat92\cellx2000\nestrow}{\nonesttables ignored}",
+        r"\intbl\itap1 After\cell\row\pard \cf93 Body\par}",
+    ).as_bytes();
+    assert_eq!(
+        selector_locations(definitions),
+        [
+            ("91".into(), table),
+            ("92".into(), table),
+            ("93".into(), main)
+        ]
+    );
+}
+
+#[test]
+fn paragraph_defaults_do_not_end_a_table_row() {
+    use litchi_convert::{Location, Story};
+    let main = Location::Paragraph {
+        story: Story::Main,
+        index: 0,
+    };
+    let cell = |table, column| Location::TableCell {
+        table,
+        row: 0,
+        column,
+    };
+    let rows = concat!(
+        r"{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl\cf91 A\cell\cf92 B\cell\pard\row\pard\cf93 End\par",
+        r"\trowd\cellx2000\cellx4000\pard\intbl\cf94 C\cell\cf95 D\cell\row\pard End\par}",
+    ).as_bytes();
+    assert_eq!(
+        selector_locations(rows),
+        [
+            ("91".into(), cell(0, 0)),
+            ("92".into(), cell(0, 1)),
+            ("93".into(), main),
+            ("94".into(), cell(1, 0)),
+            ("95".into(), cell(1, 1)),
+        ]
+    );
+    let early = concat!(
+        r"{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\cf91\intbl A\cell\pard\cf92\intbl B",
+        r"\cell\row\pard\cf93 End\par}",
+    )
+    .as_bytes();
+    let table = Location::Table { index: 0 };
+    assert_eq!(
+        selector_locations(early),
+        [
+            ("91".into(), table),
+            ("92".into(), table),
+            ("93".into(), main)
+        ]
+    );
+}
+
+#[test]
+fn moving_a_cell_note_reports_its_original_anchor() {
+    use litchi_convert::{Category, Error, Location, OnLoss, Reason};
+    let input = br"{\rtf1\ansi\trowd\cellx2400\cellx4800\pard\intbl A{\footnote F}\cell B\cell\row\pard C\par}";
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let pkg = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    assert_eq!(doc.footnotes.len(), 1);
+    let anchor = result.report.findings_in(Category::Tables)
+        .find(|f| matches!(&f.reason, Reason::UnmappedSourceItem { name } if name == r"Body/cell/Text/\footnote")).unwrap();
+    assert_eq!(
+        anchor.location,
+        Location::TableCell {
+            table: 0,
+            row: 0,
+            column: 0
+        }
+    );
+    assert!(
+        matches!(convert(input, FileFormat::Docx, &Options::new().on_loss(OnLoss::Fail)),Err(Error::LossRefused {finding}) if *finding == *anchor)
+    );
+}
