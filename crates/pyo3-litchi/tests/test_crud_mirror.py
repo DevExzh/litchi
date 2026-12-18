@@ -65,6 +65,7 @@ from __future__ import annotations
 import collections
 import concurrent.futures
 import functools
+import io
 import json
 import os
 import re
@@ -72,6 +73,7 @@ import sys
 import tempfile
 import typing
 import unittest
+import zipfile
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar, Union, cast
 
@@ -265,6 +267,20 @@ class Checklist:
             return L.create(FileFormat(fmt))
         if label == "seed":
             file = self.fixture(fmt, "create()")
+            if fmt in ("odt", "oth", "odm"):
+                # Match the ruby seed in the Rust checklist for all three package types.
+                content = (
+                    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">'
+                    "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>"
+                    "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text>"
+                    "</office:body></office:document-content>"
+                )
+                data = io.BytesIO()
+                with zipfile.ZipFile(io.BytesIO(file.to_bytes())) as source, zipfile.ZipFile(data, "w") as dest:
+                    for name in source.namelist():
+                        dest.writestr(name, content if name == "content.xml" else source.read(name))
+                return L.open_bytes(data.getvalue())
             for step in SEEDS[fmt]:
                 if isinstance(step, AddStep):
                     file, _ = file.add_dynamic(step.parent, step.kind, step.props)
