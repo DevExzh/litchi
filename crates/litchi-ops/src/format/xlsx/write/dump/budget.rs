@@ -33,6 +33,7 @@ pub(crate) struct LayoutCost {
     endpoint: usize,
     sheet: usize,
     book: usize,
+    name_allowance: usize,
 }
 
 impl LayoutCost {
@@ -40,8 +41,15 @@ impl LayoutCost {
     // A fresh exact-length XML buffer doubles on the first insertion.
     // A second command can also retain that enlarged source buffer.
     fn exceeds(self, commands: &[Item], maximum: usize) -> Option<bool> {
-        let mut low = self.baseline;
-        let mut high = low;
+        let mut low = self.baseline.saturating_sub(self.name_allowance);
+        let mut high = self.baseline.saturating_add(self.name_allowance);
+        if low > maximum {
+            // The limit was reached before the first layout command.
+            return Some(false);
+        }
+        if high > maximum {
+            return None;
+        }
         for (i, command) in commands.iter().enumerate() {
             if command.path.as_deref()? != "/sheet[1]" {
                 return None;
@@ -76,10 +84,7 @@ impl LayoutCost {
                 high = high.saturating_add(8192);
             }
         }
-        if self.baseline > maximum {
-            // The limit was reached before the first layout command.
-            Some(false)
-        } else if low > maximum {
+        if low > maximum {
             Some(true)
         } else if high <= maximum {
             Some(false)
@@ -513,8 +518,9 @@ pub(super) fn project(
     let blank = litchi_xlsx::Package::new().ok()?.retained_bytes();
     // The name occurs in the catalog, its comparison key and the workbook XML.
     let renamed = name != "Sheet1";
-    let base = blank - 3 * "Sheet1".len() + 2 * name.len() + encoded_len(name);
-    let book = BOOK - "Sheet1".len() + encoded_len(name);
+    let name_bytes = encoded_len(name);
+    let base = blank - 3 * "Sheet1".len() + 2 * name.len() + name_bytes;
+    let book = BOOK - "Sheet1".len() + name_bytes;
     if rename {
         charge = charge.saturating_add(blank + base);
         if renamed {
@@ -544,6 +550,17 @@ pub(super) fn project(
                 endpoint: base + sheet.growth + sheet.styles + DIRTY,
                 sheet: SHEET + sheet.growth,
                 book: book + DIRTY,
+                // A normalized Unicode key or XML attribute reference can
+                // differ from the original spelling at every endpoint. For
+                // these 31-character names allow a page per pair of copies.
+                name_allowance: if name.is_ascii()
+                    && name_bytes == name.len()
+                    && !name.contains(['\t', '\r', '\n'])
+                {
+                    0
+                } else {
+                    (n + 3) * 4096
+                },
             }),
             renamed,
         });
