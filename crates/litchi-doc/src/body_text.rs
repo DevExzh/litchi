@@ -24,7 +24,7 @@ mod effects;
 mod equations;
 use crate::parts::chp::HighlightColor;
 pub use effects::CharacterEffect;
-pub(crate) use effects::insert_character_fragment;
+pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 
@@ -2084,8 +2084,6 @@ pub(crate) struct Edit {
     editor: RevisionEditor,
     signed: bool,
     changes: Vec<Change>,
-    // Includes equal requests, which have no reversible byte change.
-    effect_requests: BTreeMap<(TextTarget, CharacterValueProperty), effects::Request>,
     replacement_units: usize,
     auxiliary_changed: bool,
     auxiliary_operations: usize,
@@ -2113,7 +2111,6 @@ impl Edit {
             editor,
             signed,
             changes: Vec::new(),
-            effect_requests: BTreeMap::new(),
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
@@ -2138,6 +2135,23 @@ impl Edit {
         editor
             .set_retained_render_limit(self.source.transaction_limits.max_retained_render_bytes());
         Ok(editor)
+    }
+
+    /// Embedded object edits use a separate transaction. Adding a field
+    /// appends it after the main story and changing its display moves no
+    /// text. Only removal shifts existing main-story CPs.
+    fn adopt_object_edit(
+        &mut self,
+        bytes: Vec<u8>,
+        removed: Option<std::ops::Range<u32>>,
+    ) -> Result<()> {
+        let mut editor = self.reopen_editor(bytes)?;
+        editor.pending_effects = std::mem::take(&mut self.editor.pending_effects);
+        if let Some(range) = removed {
+            editor.pending_effects.splice(range.start, range.end, 0);
+        }
+        self.editor = editor;
+        Ok(())
     }
 
     fn with_transaction_limits<T>(
@@ -2525,7 +2539,15 @@ impl Edit {
                     .editor
                     .has_uniform_character_format(span.start_cp, span.end_cp)
                     .map_err(Error::Invalid)?;
-            let changes = if anchored || mixed {
+            // Retain unchanged words that still own an effect request even
+            // when the current formatting happens to be uniform.
+            let changes = if anchored
+                || mixed
+                || self
+                    .editor
+                    .pending_effects
+                    .intersects(span.start_cp, span.end_cp)
+            {
                 // A paragraph assignment can change parts of a formatted run
                 // sequence. Keep unchanged words in their original pieces
                 // and formatting runs; each change takes the formatting at
@@ -2880,13 +2902,17 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
+        let range = crate::CpRange {
+            start: span.start_cp,
+            end: span.end_cp,
+        };
         let request = if matches!(
             property,
             CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
         ) {
-            let request = self.effect_request(target, property, &fragment, explicit)?;
+            let request = self.effect_request(range, property, &fragment, explicit)?;
             if self.check_run_effect(&span, property, &mut fragment, request)? {
-                self.effect_requests.insert((target, property), request);
+                self.editor.pending_effects.record(range, property, request);
                 return Ok(());
             }
             Some(request)
@@ -2923,7 +2949,7 @@ impl Edit {
         }
         .map_err(character_edit_error)?;
         if let Some(request) = request {
-            self.effect_requests.insert((target, property), request);
+            self.editor.pending_effects.record(range, property, request);
         }
         self.changes.push(Change::CharacterValue {
             target,
@@ -3080,8 +3106,13 @@ impl Edit {
         }
         self.ensure_structural_capacity()?;
         let candidate = self.editor.clone();
-        let copy = self.detach_paragraph(&paragraphs, from)?;
         let result = (|| {
+            let paragraph = &paragraphs[from.get()];
+            let moved = self.editor.pending_effects.detach(crate::CpRange {
+                start: paragraph.start_cp,
+                end: paragraph.end_cp,
+            });
+            let copy = self.detach_paragraph(&paragraphs, from)?;
             let remaining = source_paragraphs(&self.editor)?;
             let at = match remaining.get(to.get()) {
                 Some(paragraph) => paragraph.start_cp,
@@ -3094,7 +3125,8 @@ impl Edit {
             };
             self.editor
                 .insert_paragraph_copy(at, &copy)
-                .map_err(Error::Invalid)
+                .map_err(Error::Invalid)?;
+            self.editor.pending_effects.attach(moved, at)
         })();
         if let Err(error) = result {
             self.editor = candidate;
@@ -3364,7 +3396,7 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        self.adopt_object_edit(bytes, None)?;
         self.changes.push(Change::EmbeddedObject {
             storage_id,
             before: None,
@@ -3397,7 +3429,7 @@ impl Edit {
             .map_err(Error::Invalid)?;
         self.ensure_operation_capacity()?;
         let mut transaction = snapshot.edit();
-        transaction
+        let removed = transaction
             .remove(storage_id)
             .map_err(|error| Error::Invalid(error.into()))?;
         let bytes = transaction
@@ -3405,7 +3437,8 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        let end = removed.end_cp.checked_add(1).ok_or_else(cp_overflow)?;
+        self.adopt_object_edit(bytes, Some(removed.start_cp..end))?;
         self.changes.push(Change::EmbeddedObject {
             storage_id,
             before: Some(before),
@@ -3581,7 +3614,7 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        self.adopt_object_edit(bytes, None)?;
         self.changes.push(Change::EmbeddedDisplay {
             storage_id,
             before,
@@ -3641,7 +3674,7 @@ impl Edit {
         // Each object has its own bounded insertion. The following section
         // edits share their operation budget, as in a package transaction.
         self.changes.clear();
-        self.effect_requests.clear();
+        self.editor.pending_effects = PendingEffects::default();
         self.replacement_units = 0;
         Ok(())
     }

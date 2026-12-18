@@ -3,6 +3,7 @@
 use super::{
     CharacterValueProperty, Edit, Error, Refusal, Result, SourceSpan, TextTarget, properties,
 };
+use crate::CpRange;
 use crate::parts::chp::{CharacterProperties, HighlightColor};
 use crate::parts::pap::ParagraphProperties;
 use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
@@ -456,19 +457,117 @@ impl Request {
     }
 }
 
+/// Requests follow the same absolute main-story CPs as the editor's PLCs.
+/// A request may be a byte no-op, so the reversible change list alone
+/// cannot say which ranges must still be checked at publication.
+#[derive(Clone, Default)]
+pub(crate) struct PendingEffects {
+    requests: std::collections::BTreeMap<(CpRange, CharacterValueProperty), Request>,
+    lost: bool,
+}
+
+impl PendingEffects {
+    pub(super) fn intersects(&self, start: u32, end: u32) -> bool {
+        self.requests
+            .keys()
+            .any(|(range, _)| range.start < end && start < range.end)
+    }
+
+    /// An insertion at the start precedes the requested characters. At
+    /// the end it follows them. Never transfer an obligation to new text
+    /// just because it occupies the old CPs, even for equal-width edits.
+    pub(crate) fn splice(&mut self, start: u32, end: u32, added: u32) {
+        if self.lost || self.requests.keys().all(|(range, _)| range.end <= start) {
+            return;
+        }
+        let Some(new_end) = start.checked_add(added) else {
+            self.lost = true;
+            return;
+        };
+        for ((range, property), request) in std::mem::take(&mut self.requests) {
+            let mapped = if range.end <= start {
+                range
+            } else if range.start >= end {
+                let Some(mapped) = translate(range, end, new_end) else {
+                    self.lost = true;
+                    return;
+                };
+                mapped
+            } else {
+                // The splice cuts through the requested text. A later
+                // assignment must not be able to erase this failure.
+                self.lost = true;
+                return;
+            };
+            if self.requests.insert((mapped, property), request).is_some() {
+                self.lost = true;
+                return;
+            }
+        }
+    }
+
+    /// A move deletes and reinserts an exact paragraph copy. Carry its
+    /// requests separately while both splices shift the remaining text.
+    pub(super) fn detach(&mut self, paragraph: CpRange) -> Self {
+        let mut moved = Self::default();
+        self.requests.retain(|&(range, property), request| {
+            if !paragraph.encloses(range) {
+                return true;
+            }
+            let local = CpRange {
+                start: range.start - paragraph.start,
+                end: range.end - paragraph.start,
+            };
+            moved.requests.insert((local, property), *request);
+            false
+        });
+        moved
+    }
+
+    pub(super) fn attach(&mut self, moved: Self, at: u32) -> Result<()> {
+        for ((local, property), request) in moved.requests {
+            let range = translate(local, 0, at).ok_or_else(dependency)?;
+            if self.requests.insert((range, property), request).is_some() {
+                return Err(dependency());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn record(
+        &mut self,
+        range: CpRange,
+        property: CharacterValueProperty,
+        request: Request,
+    ) {
+        self.requests.insert((range, property), request);
+    }
+}
+
+fn translate(range: CpRange, origin: u32, at: u32) -> Option<CpRange> {
+    Some(CpRange {
+        start: at.checked_add(range.start.checked_sub(origin)?)?,
+        end: at.checked_add(range.end.checked_sub(origin)?)?,
+    })
+}
+
 impl Edit {
     pub(super) fn effect_request(
         &self,
-        target: TextTarget,
+        range: CpRange,
         property: CharacterValueProperty,
         fragment: &[u8],
         explicit: bool,
     ) -> Result<Request> {
-        let previous = self.effect_requests.get(&(target, property));
+        let pending = &self.editor.pending_effects;
+        if pending.lost {
+            return Err(dependency());
+        }
+        let previous = pending.requests.get(&(range, property));
         let limit = self.source.transaction_limits.operations;
-        if previous.is_none() && self.effect_requests.len() >= limit {
+        if previous.is_none() && pending.requests.len() >= limit {
             return Err(Error::Refused(Refusal::OperationLimit {
-                observed: self.effect_requests.len().saturating_add(1),
+                observed: pending.requests.len().saturating_add(1),
                 limit,
             }));
         }
@@ -580,35 +679,23 @@ impl Edit {
     /// Check the emitted FKPs against the effective style of each edited
     /// run, including style changes staged after the effect assignment.
     pub(super) fn verify_saved_effects(&self, bytes: &[u8]) -> Result<()> {
-        if self.effect_requests.is_empty() {
+        let pending = &self.editor.pending_effects;
+        if pending.lost {
+            return Err(dependency());
+        }
+        if pending.requests.is_empty() {
             return Ok(());
         }
         let saved = self.reopen_editor(bytes.to_vec())?;
         let paragraphs = super::source_paragraphs(&saved)?;
         let sheet = saved.stylesheet().map_err(Error::Invalid)?;
-        for (&(target, property), &request) in &self.effect_requests {
-            let TextTarget::BodySpan {
-                paragraph: position,
-                start: first,
-                end: last,
-            } = target
-            else {
-                return Err(dependency());
-            };
-            let paragraph = paragraphs.get(position.get()).ok_or_else(dependency)?;
-            let start = paragraph
-                .start_cp
-                .checked_add(first)
-                .ok_or_else(dependency)?;
-            let end = paragraph
-                .start_cp
-                .checked_add(last)
-                .ok_or_else(dependency)?;
-            if end > paragraph.end_cp
+        for (&(range, property), &request) in &pending.requests {
+            let index = paragraphs.partition_point(|p| p.end_cp <= range.start);
+            let paragraph = paragraphs.get(index).ok_or_else(dependency)?;
+            if range.is_empty()
+                || range.start < paragraph.start_cp
+                || range.end > paragraph.end_cp
                 || paragraph.text.contains(['\u{b}', '\u{c}'])
-                || !saved
-                    .has_uniform_character_format(start, end)
-                    .map_err(Error::Invalid)?
             {
                 return Err(dependency());
             }
@@ -616,11 +703,17 @@ impl Edit {
                 .paragraph_grpprl(paragraph.end_cp)
                 .map_err(Error::Invalid)?;
             let style = paragraph_style(&sheet, &papx)?;
-            let direct = saved.character_grpprl_at(start).map_err(Error::Invalid)?;
-            if !request.satisfied(&direct, property)? {
-                return Err(dependency());
+            // A later edit may split or coalesce runs. Check every covered
+            // CHPX against the saved style, including literal off operands.
+            for direct in saved
+                .character_groups(range.start, range.end)
+                .map_err(Error::Invalid)?
+            {
+                if !request.satisfied(direct, property)? {
+                    return Err(dependency());
+                }
+                verify_group(&sheet, style, direct, property, request.value)?;
             }
-            verify_group(&sheet, style, &direct, property, request.value)?;
         }
         Ok(())
     }
