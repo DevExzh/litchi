@@ -302,6 +302,12 @@ impl<'f> Nav<'f> {
                 };
                 found(index, &|index| Part::Level(list, count(index)))
             },
+            (Kind::Document, _, Kind::Ruby) => {
+                let Some(index) = pick(select, parts::rubies(odt)?.annotations().len()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                found(index, &|index| Part::Ruby(count(index)))
+            },
             (Kind::Document, _, Kind::Field | Kind::Toc) => {
                 let total = if kind == Kind::Field {
                     parts::field_count(odt)?

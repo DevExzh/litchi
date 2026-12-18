@@ -108,6 +108,9 @@ pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
 /// `bandedRows` (bool): table in docx, pptx, xls, xlsb, xlsx.
 pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
+/// `base` (string): ruby in odm, odt, oth.
+pub const BASE: PropKey<Text> = PropKey::new("base");
+
 /// `basedOn` (string): style in doc, docx, rtf.
 pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 
@@ -1380,7 +1383,7 @@ pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
-/// `style` (string): axis, cell, frame, heading, list, page, paragraph, placeholder, range, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+/// `style` (string): axis, cell, frame, heading, list, page, paragraph, placeholder, range, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const STYLE: PropKey<Text> = PropKey::new("style");
 
 /// `styleId` (string): paragraph in doc, docx.
@@ -1422,8 +1425,11 @@ pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 /// `template` (string, read only): footer, header in pages.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
-/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+/// `textStyle` (string): ruby in odm, odt, oth.
+pub const TEXT_STYLE: PropKey<Text> = PropKey::new("textStyle");
 
 /// `tgtFrame` (string): hyperlink in doc, docx, odm, odt, oth, rtf.
 pub const TGT_FRAME: PropKey<Text> = PropKey::new("tgtFrame");
@@ -6597,6 +6603,35 @@ pub mod rowbreak {
     /// `row` (int), scoped to the `rowbreak` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const ROW: PropKey<i64> = PropKey::new("row");
+}
+
+/// The `ruby.*` properties.
+pub mod ruby {
+    use super::*;
+
+    /// `base` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const BASE: PropKey<Text> = PropKey::new("base");
+
+    /// `rubyAlign` (enum), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const RUBY_ALIGN: PropKey<tokens::ruby::RubyAlign> = PropKey::new("rubyAlign");
+
+    /// `rubyPosition` (enum), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const RUBY_POSITION: PropKey<tokens::ruby::RubyPosition> = PropKey::new("rubyPosition");
+
+    /// `style` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `text` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `textStyle` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT_STYLE: PropKey<Text> = PropKey::new("textStyle");
 }
 
 /// The `run.*` properties.

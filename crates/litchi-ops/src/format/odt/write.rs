@@ -535,6 +535,41 @@ pub(crate) fn set_with_limits<'p, 'v>(
     finish(file, edit, operations, limits)
 }
 
+fn ruby_update(props: &Props<'_>) -> Result<litchi_odt::body::RubyUpdate> {
+    use litchi_odt::ruby_family::{Alignment, Position};
+
+    let mut update = litchi_odt::body::RubyUpdate::default();
+    for (key, value) in props.iter() {
+        let Some(spec) = spec::RUBY_PROPS
+            .iter()
+            .find(|spec| spec.name.eq_ignore_ascii_case(key.as_str()))
+        else {
+            return Err(
+                refusal(Code::UnsupportedProperty, "unknown ODT ruby property")
+                    .with_property_wire(key.as_str().to_owned()),
+            );
+        };
+        let key = spec.name;
+        let value = text_of(coerce(value, spec.ty, key)?, key)?;
+        match key {
+            "style" => update.style = Some(value),
+            "textStyle" => update.text_style = Some(value),
+            "base" => update.base = Some(required(value, key)?),
+            "text" => update.text = Some(required(value, key)?),
+            "rubyPosition" => {
+                let token = required(value, key)?;
+                update.position = Position::ALL.into_iter().find(|p| p.as_str() == token);
+            },
+            "rubyAlign" => {
+                let token = required(value, key)?;
+                update.alignment = Alignment::ALL.into_iter().find(|a| a.as_str() == token);
+            },
+            _ => return Err(wrong(key)),
+        }
+    }
+    Ok(update)
+}
+
 /// One tab stop as the unified keys write it: the leaf edit and its
 /// position in twips (for ordering).
 type TabList = Vec<(Option<i64>, litchi_odt::body::TabStopSpec)>;
@@ -649,8 +684,7 @@ fn tab_list<'l>(
     Ok(&mut lists[index].2)
 }
 
-/// Set properties of part targets: a header or footer's text, tab
-/// stops. Every other part is read-only.
+/// Set header or footer text, tab stops and ruby annotations.
 fn set_parts(
     file: &Odt,
     nodes: &[Node<'_>],
@@ -667,6 +701,7 @@ fn set_parts(
     let mut edit = file.package()?.edit();
     let mut operations = 0usize;
     let mut lists: Vec<(NodeId, TabList, TabList)> = Vec::new();
+    let mut ruby_bytes = 0usize;
     for node in nodes {
         match (node.element_kind(), node.part()) {
             (Kind::Header | Kind::Footer, Some(Part::Region(index))) => {
@@ -700,6 +735,21 @@ fn set_parts(
                 })?;
                 edit.set_region_text(&region, &text).map_err(text_error)?;
                 operations += 1;
+            },
+            (Kind::Ruby, Some(Part::Ruby(index))) => {
+                let update = ruby_update(props)?;
+                ruby_bytes = ruby_bytes.saturating_add(size_of_val(&update));
+                for (_, value) in props.iter() {
+                    ruby_bytes = ruby_bytes.saturating_add(value.as_text().map_or(0, str::len));
+                }
+                bound(
+                    LimitKind::StagedBytes,
+                    ruby_bytes,
+                    limits.max_staged_bytes(),
+                )?;
+                edit.set_ruby(Position::new(index as usize), &update)
+                    .map_err(staging_error)?;
+                operations += props.iter().len();
             },
             (Kind::Tab, Some(Part::Tab(paragraph, index))) => {
                 let list = tab_list(file, &mut lists, paragraph)?;

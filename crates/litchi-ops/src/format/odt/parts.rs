@@ -27,6 +27,7 @@ use crate::value::{Length, LengthContext};
 /// (by their byte ranges) and its equations.
 pub(crate) struct Index {
     parts: Parts,
+    rubies: std::sync::OnceLock<Box<litchi_odt::body::Rubies>>,
     fields: Vec<Range<usize>>,
     equations: Vec<Equation>,
 }
@@ -77,6 +78,7 @@ impl Index {
         }
         Ok(Self {
             parts,
+            rubies: Default::default(),
             fields,
             equations,
         })
@@ -165,6 +167,15 @@ pub(super) fn level_by_ilvl(odt: &Odt, list: u32, ilvl: u16) -> Result<Option<us
     }))
 }
 
+pub(super) fn rubies(odt: &Odt) -> Result<&litchi_odt::body::Rubies> {
+    let cache = &odt.parts()?.rubies;
+    if let Some(index) = cache.get() {
+        return Ok(index);
+    }
+    let index = litchi_odt::body::Rubies::build(odt.body()?).map_err(core_error)?;
+    Ok(cache.get_or_init(|| Box::new(index)))
+}
+
 /// The number of body text fields.
 pub(super) fn field_count(odt: &Odt) -> Result<usize> {
     Ok(odt.parts()?.fields.len())
@@ -246,6 +257,16 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
                     out.push(node(parent, Kind::Toc, Part::Toc(count(ordinal)), ordinal));
                 }
             }
+            if wants(Kind::Ruby) {
+                for ordinal in 0..rubies(odt)?.annotations().len() {
+                    out.push(node(
+                        parent,
+                        Kind::Ruby,
+                        Part::Ruby(count(ordinal)),
+                        ordinal,
+                    ));
+                }
+            }
         },
         (Kind::Body, _) => {
             if wants(Kind::Shape) {
@@ -323,6 +344,7 @@ pub(super) fn has_part_children(kind: Kind, kinds: KindSet<Kind>) -> bool {
             Kind::Numbering,
             Kind::Field,
             Kind::Toc,
+            Kind::Ruby,
         ]
         .iter()
         .any(|kind| kinds.contains(*kind)),
@@ -344,6 +366,10 @@ pub(super) fn text<'f>(odt: &'f Odt, part: Part) -> Result<Option<Cow<'f, str>>>
             Some(region) => Some(Cow::Owned(region.text().map_err(core_error)?)),
             None => None,
         },
+        Part::Ruby(i) => rubies(odt)?
+            .annotations()
+            .get(i as usize)
+            .map(|r| Cow::Borrowed(r.text())),
         Part::Field(field) => index
             .fields
             .get(field as usize)
@@ -428,6 +454,20 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         (Kind::Level, Part::Level(list, level)) => {
             let style = view.list_styles().nth(list as usize)?;
             level_value(style.levels().nth(level as usize)?, index)
+        },
+        (Kind::Ruby, Part::Ruby(i)) => {
+            let rubies = parts.rubies.get()?;
+            let ruby = rubies.annotations().get(i as usize)?;
+            let properties = || rubies.style(ruby.style_name()?)?.properties.as_ref();
+            Some(match index {
+                0 => Value::Text(Cow::Borrowed(ruby.base())),
+                1 => Value::Text(Cow::Borrowed(ruby.text())),
+                2 => Value::Text(Cow::Borrowed(ruby.style_name()?)),
+                3 => Value::Text(Cow::Borrowed(ruby.text_style_name()?)),
+                4 => Value::Token(properties()?.position?.as_str()),
+                5 => Value::Token(properties()?.alignment?.as_str()),
+                _ => return None,
+            })
         },
         (Kind::Field, Part::Field(field)) => {
             let field = TextField::at(body, parts.fields.get(field as usize)?.clone())?;
