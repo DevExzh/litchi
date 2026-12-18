@@ -369,6 +369,20 @@ fn table_and_media_frame_names_use_the_same_drawing_property() {
         expected.insert("name".into(), "Entries".into());
         let file = set(&source, path, &["name=Entries"]);
         assert_eq!(props(&file, path), expected);
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let renamed = slide
+            .shapes()
+            .unwrap()
+            .iter()
+            .find(|s| s.name() == Some("Entries"))
+            .unwrap();
+        if name == ELEMENTS {
+            assert!(renamed.as_table().is_some());
+        } else {
+            assert!(renamed.as_media_frame().is_some());
+        }
         same(&file, path, &["name=Entries"]);
     }
     let file = open(ELEMENTS);

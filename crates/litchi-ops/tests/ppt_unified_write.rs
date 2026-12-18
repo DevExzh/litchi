@@ -1088,6 +1088,8 @@ fn placeholder_names_round_trip_through_both_paths_and_owners() {
 #[test]
 fn equal_names_and_unrelated_edits_preserve_bytes_after_the_terminator() {
     use litchi_ops::Key;
+    use litchi_ppt::package::edit::{Position, Target};
+    use litchi_ppt::slide_order::DrawingChange;
     let mut bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt").to_vec();
     let mut raw: Vec<_> = "The Title\0"
         .encode_utf16()
@@ -1101,6 +1103,12 @@ fn equal_names_and_unrelated_edits_preserve_bytes_after_the_terminator() {
     assert_eq!(property(&file, FIRST, "name").as_deref(), Some("The"));
     let same = file.set(FIRST, props! {Key::wire("name")=>"The"}).unwrap();
     assert!(same.to_bytes().unwrap() == bytes);
+    let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    let target = Target::new(Position::new(0), Position::new(0));
+    edit.set_drawing(target, None, &[DrawingChange::Name("The".into())])
+        .unwrap();
+    assert!(edit.commit().unwrap().patch().is_noop());
     let edited = file
         .set(FIRST, props! {Key::wire("alt")=>"Description"})
         .unwrap();

@@ -286,13 +286,14 @@ fn placeholder_rename_only_changes_the_local_officeart_name() {
     use litchi_ppt::slide_order::DrawingChange;
 
     let target = ShapeTarget::new(Position::new(0), Position::new(0));
-    for path in [
-        "ole/ppt/SampleShow.ppt",
-        "poi/test-data/slideshow/basic_test_ppt_file.ppt",
+    for (path, existing) in [
+        ("ole/ppt/SampleShow.ppt", Some("The Title")),
+        ("poi/test-data/slideshow/basic_test_ppt_file.ppt", None),
     ] {
         let package = Package::from_bytes(&fixture(path)).unwrap();
         let before = package.presentation().unwrap();
         let original = before.slide_at(0).unwrap().unwrap();
+        assert_eq!(original.shapes().unwrap()[0].name(), existing);
         let name = "市場 📊";
         let changes = [DrawingChange::Name(name.into())];
         let mut edit = package.edit().unwrap();
