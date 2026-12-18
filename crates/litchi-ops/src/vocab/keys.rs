@@ -108,6 +108,9 @@ pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
 /// `bandedRows` (bool): table in docx, pptx, xls, xlsb, xlsx.
 pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
+/// `base` (string): ruby in odm, odt, oth.
+pub const BASE: PropKey<Text> = PropKey::new("base");
+
 /// `basedOn` (string): style in doc, docx, rtf.
 pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 
@@ -588,7 +591,7 @@ pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
 /// `gridBefore` (string, read only): row in docx.
 pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
 
-/// `gridlines` (string): chart in docx, pptx, xlsx.
+/// `gridlines` (bool | string): chart, sheet in docx, pptx, xlsx.
 pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 
 /// `hAlign` (string, read only): picture, shape in docx.
@@ -617,6 +620,9 @@ pub const HEADER_ROW: PropKey<bool> = PropKey::new("headerRow");
 
 /// `headingFont` (string): theme in ppt, pptx.
 pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
+
+/// `headings` (bool): sheet in xlsx.
+pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 
 /// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
@@ -1053,6 +1059,12 @@ pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 /// `printArea` (string): sheet in xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
+/// `printTitleCols` (string): sheet in xlsx.
+pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
+
+/// `printTitleRows` (string): sheet in xlsx.
+pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
+
 /// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PRIORITY: PropKey<i64> = PropKey::new("priority");
 
@@ -1380,7 +1392,7 @@ pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
-/// `style` (string): axis, cell, frame, heading, list, page, paragraph, placeholder, range, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+/// `style` (string): axis, cell, frame, heading, list, page, paragraph, placeholder, range, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const STYLE: PropKey<Text> = PropKey::new("style");
 
 /// `styleId` (string): paragraph in doc, docx.
@@ -1422,8 +1434,11 @@ pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 /// `template` (string, read only): footer, header in pages.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
-/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+/// `textStyle` (string): ruby in odm, odt, oth.
+pub const TEXT_STYLE: PropKey<Text> = PropKey::new("textStyle");
 
 /// `tgtFrame` (string): hyperlink in doc, docx, odm, odt, oth, rtf.
 pub const TGT_FRAME: PropKey<Text> = PropKey::new("tgtFrame");
@@ -4587,6 +4602,29 @@ pub mod list_item {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
+/// The `margin.*` properties.
+pub mod margin {
+    use super::*;
+
+    /// `margin.bottom` (number): sheet in xlsx.
+    pub const BOTTOM: PropKey<f64> = PropKey::new("margin.bottom");
+
+    /// `margin.footer` (number): sheet in xlsx.
+    pub const FOOTER: PropKey<f64> = PropKey::new("margin.footer");
+
+    /// `margin.header` (number): sheet in xlsx.
+    pub const HEADER: PropKey<f64> = PropKey::new("margin.header");
+
+    /// `margin.left` (number): sheet in xlsx.
+    pub const LEFT: PropKey<f64> = PropKey::new("margin.left");
+
+    /// `margin.right` (number): sheet in xlsx.
+    pub const RIGHT: PropKey<f64> = PropKey::new("margin.right");
+
+    /// `margin.top` (number): sheet in xlsx.
+    pub const TOP: PropKey<f64> = PropKey::new("margin.top");
+}
+
 /// The `math.*` properties.
 pub mod math {
     use super::*;
@@ -6202,11 +6240,23 @@ pub mod print {
 pub mod protection {
     use super::*;
 
+    /// `protection.autoFilter` (bool): sheet in xlsx.
+    pub const AUTO_FILTER: PropKey<bool> = PropKey::new("protection.autoFilter");
+
+    /// `protection.formatCells` (bool): sheet in xlsx.
+    pub const FORMAT_CELLS: PropKey<bool> = PropKey::new("protection.formatCells");
+
     /// `protection.hidden` (bool): cell, range in xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("protection.hidden");
 
+    /// `protection.insertRows` (bool): sheet in xlsx.
+    pub const INSERT_ROWS: PropKey<bool> = PropKey::new("protection.insertRows");
+
     /// `protection.locked` (bool): cell, range in xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `protection.sort` (bool): sheet in xlsx.
+    pub const SORT: PropKey<bool> = PropKey::new("protection.sort");
 }
 
 /// The `query.*` properties.
@@ -6597,6 +6647,35 @@ pub mod rowbreak {
     /// `row` (int), scoped to the `rowbreak` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const ROW: PropKey<i64> = PropKey::new("row");
+}
+
+/// The `ruby.*` properties.
+pub mod ruby {
+    use super::*;
+
+    /// `base` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const BASE: PropKey<Text> = PropKey::new("base");
+
+    /// `rubyAlign` (enum), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const RUBY_ALIGN: PropKey<tokens::ruby::RubyAlign> = PropKey::new("rubyAlign");
+
+    /// `rubyPosition` (enum), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const RUBY_POSITION: PropKey<tokens::ruby::RubyPosition> = PropKey::new("rubyPosition");
+
+    /// `style` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `text` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `textStyle` (string), scoped to the `ruby` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT_STYLE: PropKey<Text> = PropKey::new("textStyle");
 }
 
 /// The `run.*` properties.
@@ -7660,6 +7739,10 @@ pub mod sheet {
     /// Declared by xlsb, xlsx.
     pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
+    /// `direction` (enum), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
     /// `footer` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const FOOTER: PropKey<Text> = PropKey::new("footer");
@@ -7668,9 +7751,17 @@ pub mod sheet {
     /// Declared by xls, xlsb, xlsx.
     pub const FREEZE: PropKey<Text> = PropKey::new("freeze");
 
+    /// `gridlines` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const GRIDLINES: PropKey<bool> = PropKey::new("gridlines");
+
     /// `header` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const HEADER: PropKey<Text> = PropKey::new("header");
+
+    /// `headings` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 
     /// `hidden` (bool), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
@@ -7692,6 +7783,14 @@ pub mod sheet {
     /// Declared by xlsb, xlsx.
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
+    /// `printTitleCols` (string), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
+
+    /// `printTitleRows` (string), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
+
     /// `protect` (bool), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
     pub const PROTECT: PropKey<bool> = PropKey::new("protect");
@@ -7711,6 +7810,34 @@ pub mod sheet {
     /// `zoom` (int), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const ZOOM: PropKey<i64> = PropKey::new("zoom");
+
+    /// `margin.bottom` (number), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const BOTTOM: PropKey<f64> = PropKey::new("margin.bottom");
+
+    /// `margin.left` (number), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const LEFT: PropKey<f64> = PropKey::new("margin.left");
+
+    /// `margin.right` (number), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const RIGHT: PropKey<f64> = PropKey::new("margin.right");
+
+    /// `margin.top` (number), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const TOP: PropKey<f64> = PropKey::new("margin.top");
+
+    /// `protection.formatCells` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const FORMAT_CELLS: PropKey<bool> = PropKey::new("protection.formatCells");
+
+    /// `protection.insertRows` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const INSERT_ROWS: PropKey<bool> = PropKey::new("protection.insertRows");
+
+    /// `protection.sort` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const SORT: PropKey<bool> = PropKey::new("protection.sort");
 }
 
 /// The `show.*` properties.

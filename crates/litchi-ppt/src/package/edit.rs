@@ -771,11 +771,12 @@ impl Edit {
 
     /// Change direct OfficeArt properties of one shape, or of a table cell
     /// at the given zero-based row and column of the selected table.
+    /// LibreOffice may discard placeholder and table names or replace media names on import.
     ///
     /// # Errors
     ///
     /// Refuses ambiguous property tables, merged-away cells, unsupported
-    /// frame types, placeholder name changes, invalid values and changes to signed sources.
+    /// frame types, invalid values and changes to signed sources.
     pub fn set_drawing(
         &mut self,
         target: Target,

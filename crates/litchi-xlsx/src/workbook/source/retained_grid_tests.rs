@@ -72,14 +72,14 @@ impl ReadAt for ProbeSource {
 
 /// One worksheet of a generated workbook.
 struct Sheet {
-    name: &'static str,
+    name: String,
     xml: String,
     relationships: Option<String>,
 }
 
-fn sheet(name: &'static str, xml: String) -> Sheet {
+fn sheet(name: &str, xml: String) -> Sheet {
     Sheet {
-        name,
+        name: name.to_owned(),
         xml,
         relationships: None,
     }
@@ -89,6 +89,10 @@ const SHARED_STRINGS: &str = r#"<sst xmlns="http://schemas.openxmlformats.org/sp
 const STYLES: &str = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2"><xf/><xf numFmtId="2"/></cellXfs><dxfs count="1"><dxf><font><b/></font></dxf></dxfs></styleSheet>"#;
 
 fn workbook_bytes(sheets: &[Sheet], defined_names: &str) -> Vec<u8> {
+    workbook_with_strings(sheets, defined_names, SHARED_STRINGS)
+}
+
+fn workbook_with_strings(sheets: &[Sheet], defined_names: &str, strings: &str) -> Vec<u8> {
     let mut overrides = String::new();
     let mut entries = String::new();
     let mut relationships = String::new();
@@ -169,7 +173,7 @@ fn workbook_bytes(sheets: &[Sheet], defined_names: &str) -> Vec<u8> {
         }
     }
     writer
-        .write_stored("xl/sharedStrings.xml", SHARED_STRINGS.as_bytes())
+        .write_stored("xl/sharedStrings.xml", strings.as_bytes())
         .unwrap();
     writer
         .write_stored("xl/styles.xml", STYLES.as_bytes())
@@ -180,7 +184,7 @@ fn workbook_bytes(sheets: &[Sheet], defined_names: &str) -> Vec<u8> {
 /// A worksheet with every modeled grid record and every block read.
 fn rich_sheet() -> Sheet {
     Sheet {
-        name: "Data",
+        name: "Data".to_owned(),
         xml: format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="{SML}" xmlns:r="{REL}"><dimension ref="A1:D6"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="B3" sqref="B3"/></sheetView></sheetViews><sheetFormatPr baseColWidth="10" defaultRowHeight="15"/><cols><col min="2" max="3" width="12.5" customWidth="1" style="1"/></cols><sheetData><row r="1" spans="1:4" ht="20" customHeight="1"><c r="A1" t="s"><v>0</v></c><c r="B1" s="1"><v>2.5</v></c><c r="C1"><f>B1*2</f><v>5</v></c></row><row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>inline</t></is></c><c r="D3" t="b"><v>1</v></c></row><row r="6"><c r="B6" t="s"><v>1</v></c></row></sheetData><autoFilter ref="A1:D6"/><mergeCells count="1"><mergeCell ref="B3:C4"/></mergeCells><conditionalFormatting sqref="B1:B6"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>1</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="whole" allowBlank="1" showErrorMessage="1" sqref="C1:C6"><formula1>0</formula1><formula2>10</formula2></dataValidation></dataValidations><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="B6" location="'Other'!A1" display="jump"/></hyperlinks><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>"#
@@ -192,7 +196,7 @@ fn rich_sheet() -> Sheet {
 }
 
 /// A plain numeric worksheet of `rows` by `columns` cells.
-fn numeric_sheet(name: &'static str, rows: usize, columns: usize) -> Sheet {
+fn numeric_sheet(name: &str, rows: usize, columns: usize) -> Sheet {
     let mut xml = format!(r#"<worksheet xmlns="{SML}"><sheetData>"#);
     for row in 1..=rows {
         xml.push_str(&format!(r#"<row r="{row}">"#));
@@ -953,5 +957,141 @@ fn owned_cell_iteration_projects_clean_sheets_and_retains_repaired_grids() {
                 .unwrap()
                 .all(|(_, v)| matches!(v, std::borrow::Cow::Borrowed(_)))
         );
+    }
+}
+
+#[test]
+fn large_owned_iteration_releases_xml_and_preserves_late_errors() {
+    let input = numeric_sheet("Data", 3000, 4);
+    let late = input.xml.replace(
+        r#"<c r="D3000"><v>300003</v></c>"#,
+        r#"<c r="D3000" t="e"><v>#N/A</v></c>"#,
+    );
+    for (xml, grid) in [(input.xml, false), (late, true)] {
+        let bytes = workbook_bytes(&[sheet("Data", xml)], "");
+        let package = litchi_opc::SourceBackedPackage::from_shared_vec(
+            Arc::new(bytes),
+            SourceLimits::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let book = SourceBackedWorkbook::from_source_backed_package(package).unwrap();
+        let sheet = book.sheet("Data").unwrap().unwrap();
+        let before = book.cache_diagnostics().retained_bytes;
+        let mut cells = sheet.stored_cells().unwrap();
+        assert_eq!(book.cache_diagnostics().retained_bytes, before);
+        assert_eq!(sheet.store_resident(), grid);
+        let first = cells.next().unwrap();
+        let mut repeat = sheet.stored_cells().unwrap();
+        assert_eq!(repeat.next().unwrap(), first);
+        let last = cells.nth(11998).unwrap();
+        assert_eq!(repeat.last().unwrap(), last);
+        assert_eq!(book.cache_diagnostics().retained_bytes, before);
+        assert_eq!(
+            last.1.as_ref(),
+            sheet
+                .grid()
+                .unwrap()
+                .cells(litchi_sheet::Rect::ALL)
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+        );
+    }
+}
+
+#[test]
+fn positional_iteration_and_style_lookup_preserve_grid_recency() {
+    use std::fmt::Write as _;
+    // The selected reader's event limit would reject this shared table.
+    let mut table = format!(r#"<sst xmlns="{SML}" count="200000" uniqueCount="200000">"#);
+    for i in 0..200_000 {
+        write!(table, "<si><t>team{i}</t></si>").unwrap();
+    }
+    table.push_str("</sst>");
+    let mut focus = numeric_sheet("Focus", 300, 4);
+    focus.xml = focus.xml.replace(
+        r#"<c r="A1"><v>100</v></c>"#,
+        r#"<c r="A1" t="s"><v>170000</v></c>"#,
+    );
+    let mut sheets = vec![numeric_sheet("Before", 300, 4), focus];
+    let extra = super::values::MAX_RETAINED_ENTRIES - 1;
+    sheets.extend((0..extra).map(|i| numeric_sheet(&format!("After{i}"), 1, 1)));
+    let bytes = workbook_with_strings(&sheets, "", &table);
+    let expected = Cell::Value(Value::text("team170000"));
+    for count in [1, extra] {
+        let (source, book) = open(&bytes);
+        {
+            let before = book.sheet("Before").unwrap().unwrap();
+            let focus = book.sheet("Focus").unwrap().unwrap();
+            assert_eq!(before.stored_cells().unwrap().count(), 1200);
+            let mut partial = focus.stored_cells().unwrap();
+            assert_eq!(partial.next().unwrap().1.as_ref(), &expected);
+            assert_eq!(focus.cell("A1").unwrap().stored(), Some(&expected));
+            assert_eq!(partial.count(), 1199);
+            // Reading an already pinned grid does not touch its cache entry.
+            assert!(before.style_key("A1").unwrap().is_none());
+        }
+        let weight = book.semantic_cache_diagnostics().retained_weight;
+        let _limit = (count == 1).then(|| limit_retained_weight(weight));
+        for sheet in book.sheets().unwrap().skip(2).take(count) {
+            sheet.stored_extent().unwrap();
+        }
+        assert_eq!(book.semantic_cache_diagnostics().clean_evictions, 1);
+        let reads = source.reads();
+        let focus = book.sheet("Focus").unwrap().unwrap();
+        assert_eq!(focus.cell("A1").unwrap().stored(), Some(&expected));
+        assert_eq!(focus.cells("A1:A1").unwrap()[0].cell, expected);
+        assert_eq!(
+            focus.stored_extent().unwrap(),
+            Some(crate::Rect::from_a1("A1:D300").unwrap())
+        );
+        assert_eq!(focus.stored_cells().unwrap().count(), 1200);
+        assert_eq!(source.reads(), reads);
+    }
+}
+
+#[test]
+fn positional_iteration_preserves_the_attribute_policy_even_without_cache_space() {
+    let _limit = limit_retained_weight(1);
+    let zeros = "0".repeat(4 * 1024 * 1024 + 16);
+    for (row, cell) in [
+        (format!(r#" spans="{zeros}1:1""#), String::new()),
+        (String::new(), format!(r#" s="{zeros}""#)),
+    ] {
+        let input = sheet(
+            "Data",
+            format!(
+                r#"<worksheet xmlns="{SML}"><sheetData><row r="1"{row}><c r="A1"{cell}><v>5</v></c></row></sheetData></worksheet>"#
+            ),
+        );
+        let (source, book) = open(&workbook_bytes(&[input], ""));
+        let sheet = book.sheet("Data").unwrap().unwrap();
+        let expected = sheet.stored_cells().unwrap().next().unwrap().1.into_owned();
+        assert!(sheet.store_resident());
+        assert_eq!(book.semantic_cache_diagnostics().retained_entries, 0);
+        let reads = source.reads();
+        assert_eq!(sheet.cell("A1").unwrap().stored(), Some(&expected));
+        assert_eq!(sheet.cells("A1:B2").unwrap()[0].cell, expected);
+        assert_eq!(
+            sheet.stored_extent().unwrap(),
+            Some(crate::Rect::from_a1("A1").unwrap())
+        );
+        assert_eq!(sheet.stored_cells().unwrap().count(), 1);
+        assert_eq!(
+            sheet
+                .visit_cells("A1:B2", |_, c| {
+                    assert_eq!(c, &expected);
+                    Ok(())
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            sheet.grid().unwrap().cell("A1").unwrap().stored(),
+            Some(&expected)
+        );
+        assert_eq!(source.reads(), reads);
     }
 }

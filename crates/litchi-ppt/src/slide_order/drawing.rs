@@ -19,7 +19,9 @@ use crate::text_edit::Target;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DrawingChange {
-    /// A nonempty Unicode name for a shape other than a placeholder.
+    /// A shape's local name. Replacements require 1 to 32767 UTF-16 units
+    /// without NUL. Placeholder, table and media names also exclude other
+    /// control characters.
     Name(String),
     /// A nonempty Unicode description.
     Description(String),
@@ -86,21 +88,28 @@ impl Transaction {
         } else {
             crate::text_edit::native_shape_id(shape)
         };
+        let mut current_name = shape.name();
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
-                // Importers can replace the named OfficeArt shape with a
-                // presentation placeholder, discarding its wzName.
-                Name(_) if matches!(shape, ShapeEnum::Placeholder(_)) => {
-                    return Err(unsupported("placeholder names are lost on import"));
+                Name(text) if cell.is_none() => {
+                    if current_name != Some(text.as_str())
+                        && (matches!(shape, ShapeEnum::Placeholder(_) | ShapeEnum::Table(_))
+                            || shape.as_media_frame().is_some())
+                        && text.chars().any(char::is_control)
+                    {
+                        return Err(invalid(
+                            "a placeholder, table or media name cannot contain control characters",
+                        ));
+                    }
+                    current_name = Some(text);
+                    true
                 },
-                Name(_) if shape.as_media_frame().is_some() => {
-                    return Err(unsupported("media names are replaced on import"));
+                Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
+                    return Err(unsupported("table descriptions are lost on import"));
                 },
-                Name(_) | Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
-                    return Err(unsupported("table labels are lost on import"));
-                },
-                Name(_) | Description(_) => cell.is_none(),
+                Name(_) => false,
+                Description(_) => cell.is_none(),
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
                 Hidden(_) => cell.is_none(),
@@ -333,15 +342,26 @@ impl Fields<'_> {
         self.set(id, (old & !mask) | (mask << 16) | if on { mask } else { 0 })
     }
     fn label(&mut self, id: Id, text: &str) -> Result<()> {
+        let old = self.0.get(&id.raw());
+        if id == Id::GroupName
+            && let Some(field) = old
+            && crate::odraw::utf16z_string(&field.data).as_deref() == Some(text)
+        {
+            // Preserve the original encoding, including bytes after the terminator.
+            return Ok(());
+        }
         if text.is_empty() || text.contains('\0') || text.encode_utf16().count() > 32767 {
             return Err(invalid("a label needs 1 to 32767 UTF-16 units without NUL"));
         }
-        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined for these
-        // complex strings. Preserve the producer's bit on replacement.
-        let flags = self.0.get(&id.raw()).map_or(0x8000, |f| f.flags);
-        if flags & 0x8000 == 0 {
-            return Err(unsupported("the shape label has an unexpected encoding"));
-        }
+        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. Keep the
+        // producer's bit on replacement and leave it clear on insertion.
+        let flags = match old {
+            None => 0x8000,
+            Some(f) if f.flags & 0x8000 != 0 => f.flags,
+            // A non-complex wzName of zero denotes an absent name.
+            Some(f) if id == Id::GroupName && f.value == 0 => f.flags | 0x8000,
+            Some(_) => return Err(unsupported("the shape label has an unexpected encoding")),
+        };
         let mut data = wire::utf16(text);
         data.extend_from_slice(&[0, 0]);
         self.0.insert(
@@ -657,6 +677,78 @@ fn rewrite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_and_notes_placeholders_use_the_same_name_field() {
+        use crate::odraw::ShapeExt;
+        use crate::slide_order::{Snapshot, records};
+        use crate::{PlaceholderContext as Context, RecordType};
+
+        let bytes = include_bytes!("../../../../test-data/ole/ppt/SampleShow.ppt");
+        let source = Snapshot::from_bytes(bytes.to_vec()).unwrap();
+        let package = crate::Package::from_bytes(bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let masters = reader.masters().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let notes = slide.speaker_notes().unwrap().unwrap();
+        let limits = Limits::default();
+        for (persist, context) in [
+            (masters.main()[0].persist().id(), Context::MainMaster),
+            (
+                masters.notes().unwrap().persist().id(),
+                Context::NotesMaster,
+            ),
+            (notes.persist_id(), Context::NotesSlide),
+        ] {
+            let owner = records::Owner::Persist(persist);
+            let before = records::owner_record(&source, owner).unwrap();
+            let inspect = |bytes: &[u8]| {
+                let (record, _) = crate::Record::parse(bytes, 0, &reader.source_limits()).unwrap();
+                let drawing = record.find_child(RecordType::PPDrawing).unwrap();
+                let shapes = crate::odraw::parse(&drawing.data, &limits).unwrap();
+                let shape = &shapes[0];
+                (
+                    shape.id(),
+                    shape.placeholder_atom(context).unwrap().unwrap(),
+                    crate::odraw::shape_labels(shape).0,
+                )
+            };
+            let (id, atom, name) = inspect(&before);
+            assert!(name.is_some());
+            let change = DrawingChange::Name("見出し".into());
+            let after = crate::hyperlink::edit::rewrite_slide_shape(&before, id, &mut |bytes| {
+                rewrite(
+                    bytes,
+                    std::slice::from_ref(&change),
+                    limits,
+                    &Default::default(),
+                    false,
+                )
+            })
+            .unwrap();
+            let update = records::Rewrite {
+                owner,
+                before: before.into(),
+                after: after.into(),
+            };
+            let published = records::publish(&source, &[update]).unwrap();
+            let reopened = records::owner_record(&published, owner).unwrap();
+            assert_eq!(inspect(&reopened), (id, atom, Some("見出し".into())));
+        }
+    }
+
+    #[test]
+    fn empty_name_descriptor_becomes_complex_and_keeps_its_bid_bit() {
+        for flags in [0, 0x4000] {
+            let mut fields = Fields::default();
+            fields.set(Id::GroupName, 0).unwrap();
+            fields.0.get_mut(&Id::GroupName.raw()).unwrap().flags = flags;
+            fields.label(Id::GroupName, "A").unwrap();
+            let name = &fields.0[&Id::GroupName.raw()];
+            assert_eq!(name.flags, flags | 0x8000);
+            assert_eq!(name.data.as_ref(), b"A\0\0\0");
+        }
+    }
 
     fn shape_with_fill_flags(other: u32) -> Vec<u8> {
         let flags = |ty: RecordKind, value: u32| {

@@ -141,6 +141,35 @@ It keeps `calc.mode`. The snapshot estimate covers some formatted text
 edits. For other edits, including formulas and fills, replay can reach
 the actual snapshot limit without an advance warning.
 
+## XLSX worksheet layout
+
+Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
+of these write-only properties. A dump does not include them yet.
+
+| Property | Value |
+|---|---|
+| `direction` | `ltr` or `rtl` for the direction of the sheet view |
+| `gridlines`, `headings` | Booleans controlling on-screen gridlines and row and column labels |
+| `margin.left`, `margin.right`, `margin.top`, `margin.bottom`, `margin.header`, `margin.footer` | Inches, from zero up to but excluding 49 |
+| `printTitleRows`, `printTitleCols` | Inclusive bands such as `1:2` and `A:C` to repeat on each printed page |
+| `protection.formatCells`, `protection.insertRows`, `protection.sort`, `protection.autoFilter` | Set to true to restrict the operation or false to allow it |
+
+Each restriction changes only its own flag. It leaves protection off on a
+new sheet and preserves any existing protection switch and credentials.
+To activate the restrictions, set `protect` to true in a separate command
+after editing cells. If the sheet has no page margins, setting one
+creates the complete set with defaults of 0.7 inches left and right,
+0.75 top and bottom and 0.3 for the header and footer.
+
+A print-title edit preserves the other band. It requires a simple
+sheet-local reference when titles already exist. Quote sheet names that
+contain spaces, commas or operators. A carriage return or a SpreadsheetML
+escape in a sheet name prevents a safe title assignment. An existing title
+reference can vary in letter case when the change works in both directions
+one character at a time. A sheet rename rewrites print titles like any
+other defined name. Layout edits refuse shared parts and conditional or
+duplicate targets.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range
