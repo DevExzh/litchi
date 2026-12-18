@@ -106,6 +106,13 @@ pub(crate) const FORMULA_FLAG: u32 = 0x0000_0200;
 const CONTROL_CELL_SPEC_FLAG: u32 = 0x0000_0400;
 pub(crate) const FORMULA_ERROR_FLAG: u32 = 0x0000_0800;
 pub(crate) const COMMENT_FLAG: u32 = 0x0008_0000;
+// Independent of value and display family. A Text-to-Number assignment
+// preserves these keys byte for byte.
+const STYLE_AND_COMMENT_FLAGS: u32 = STYLE_FLAG
+    | TEXT_STYLE_FLAG
+    | CONDITIONAL_STYLE_FLAG
+    | CONDITIONAL_STYLE_APPLIED_RULE_FLAG
+    | COMMENT_FLAG;
 const CELL_FORMAT_KIND_FLAG: u32 = 0x0000_1000;
 const CELL_FORMAT_IDENTIFIER_FLAG: u32 = 0x0000_2000;
 const CURRENCY_FORMAT_IDENTIFIER_FLAG: u32 = 0x0000_4000;
@@ -2140,7 +2147,7 @@ impl<'a> BncCellView<'a> {
         }
         match self.explicit_format_flags() {
             EXPLICIT_TEXT_FORMAT => {
-                let text = self.decimal_text_key(0)?;
+                let text = self.decimal_text_key(self.flags & STYLE_AND_COMMENT_FLAGS)?;
                 return (text != 0 && text != primary)
                     .then_some(InferredFormat::NumberWithText(text));
             },
@@ -2206,6 +2213,158 @@ impl<'a> BncCellView<'a> {
             && self.u32_field(FORMULA_FLAG).is_some_and(|key| key != 0)
             && matches!(self.cached_scalar, Some(CachedScalar::Date(_)))
             && self.tail.is_empty()
+    }
+
+    /// The active Text key of a literal that can receive an automatic
+    /// Number format when its value changes. A control, formula or extra
+    /// format slot has separate ownership rules.
+    #[must_use]
+    pub fn literal_text_format_key(&self) -> Option<u32> {
+        if self.cell_type == CELL_TYPE_TEXT
+            && self.flags & !STYLE_AND_COMMENT_FLAGS
+                == STRING_FLAG | CELL_FORMAT_KIND_FLAG | TEXT_FORMAT_IDENTIFIER_FLAG
+            && self.cell_format_kind() == Some(TEXT_CELL_FORMAT_KIND)
+            && matches!(self.explicit_format_flags(), 0 | EXPLICIT_TEXT_FORMAT)
+            && self.u32_field(STRING_FLAG).is_some_and(|key| key != 0)
+            && self.tail.is_empty()
+        {
+            self.format_identifier().filter(|key| *key != 0)
+        } else {
+            None
+        }
+    }
+
+    /// Every present format key, including those retained for a different
+    /// family. A table owner counts each occurrence independently.
+    pub fn format_keys(&self) -> impl Iterator<Item = u32> + '_ {
+        LIST_KEY_FLAGS.iter().filter_map(|(flag, kind)| {
+            if *kind == ListKind::Format {
+                self.u32_field(*flag)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn text_assignment_flags(&self, number_key: u32) -> Result<u32> {
+        if number_key == 0
+            || self
+                .literal_text_format_key()
+                .is_none_or(|key| key == number_key)
+        {
+            return Err(Error::InvalidFormat(
+                "Numbers decimal assignment requires separate Text and Number keys".to_owned(),
+            ));
+        }
+        // An explicit Text setting stays live. Only an automatic Text
+        // assignment releases the old key.
+        let text = if self.explicit_format_flags() == 0 {
+            TEXT_FORMAT_IDENTIFIER_FLAG
+        } else {
+            0
+        };
+        Ok(VALUE_FLAGS | CELL_FORMAT_KIND_FLAG | text)
+    }
+
+    /// Size a decimal assignment to a literal Text cell. The caller owns
+    /// the Number key and both format-list reference counts.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a different cell shape, unusable keys, or a value or output
+    /// outside the wire limits.
+    pub fn plan_number_from_text(&self, value: FiniteF64, number_key: u32) -> Result<RewritePlan> {
+        let removed = self.text_assignment_flags(number_key)?;
+        decimal128_le(value.get())?;
+        let size = self.selected_fields_length(
+            removed,
+            &[
+                (DECIMAL_FLAG, 16),
+                (CELL_FORMAT_KIND_FLAG, 4),
+                (CELL_FORMAT_IDENTIFIER_FLAG, 4),
+            ],
+        )?;
+        Ok(RewritePlan {
+            output_len: Some(size),
+        })
+    }
+
+    /// Write a decimal in place of a literal Text value, retaining an
+    /// explicit Text key and preserving the other non-value fields.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::plan_number_from_text`], or an output allocation failure.
+    pub fn rewrite_number_from_text(
+        &self,
+        value: FiniteF64,
+        number_key: u32,
+        limits: &Limits,
+    ) -> Result<Vec<u8>> {
+        let removed = self.text_assignment_flags(number_key)?;
+        self.rewrite_selected_fields_many(
+            CELL_TYPE_NUMBER,
+            removed,
+            &[
+                (DECIMAL_FLAG, &decimal128_le(value.get())?),
+                (
+                    CELL_FORMAT_KIND_FLAG,
+                    &DECIMAL_CELL_FORMAT_KIND.to_le_bytes(),
+                ),
+                (CELL_FORMAT_IDENTIFIER_FLAG, &number_key.to_le_bytes()),
+            ],
+            limits,
+        )
+    }
+
+    fn text_restore_flags(&self, string_key: Option<u32>) -> Result<u32> {
+        if !matches!(
+            self.inferred_format(),
+            Some(InferredFormat::NumberWithText(_))
+        ) || string_key == Some(0)
+        {
+            return Err(Error::InvalidFormat(
+                "Numbers Text restoration requires a decimal with a retained Text key".to_owned(),
+            ));
+        }
+        Ok(VALUE_FLAGS | CELL_FORMAT_KIND_FLAG | CELL_FORMAT_IDENTIFIER_FLAG)
+    }
+
+    /// Size a plain string or an empty cell using the explicit Text key
+    /// retained by a decimal. The Number entry loses one reference.
+    ///
+    /// # Errors
+    ///
+    /// Rejects another cell shape, a zero string key or an oversized record.
+    pub fn plan_restore_text(&self, string_key: Option<u32>) -> Result<RewritePlan> {
+        let removed = self.text_restore_flags(string_key)?;
+        let fields = [(CELL_FORMAT_KIND_FLAG, 4), (STRING_FLAG, 4)];
+        let count = 1 + usize::from(string_key.is_some());
+        Ok(RewritePlan {
+            output_len: Some(self.selected_fields_length(removed, &fields[..count])?),
+        })
+    }
+
+    /// Restore the cell's explicit Text setting, dropping the automatic
+    /// Number key. Use `None` for a blank that keeps the setting.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::plan_restore_text`], or an output allocation failure.
+    pub fn restore_text(&self, string_key: Option<u32>, limits: &Limits) -> Result<Vec<u8>> {
+        let removed = self.text_restore_flags(string_key)?;
+        let family = TEXT_CELL_FORMAT_KIND.to_le_bytes();
+        let string = string_key.unwrap_or_default().to_le_bytes();
+        let fields = [
+            (CELL_FORMAT_KIND_FLAG, family.as_slice()),
+            (STRING_FLAG, string.as_slice()),
+        ];
+        let (cell_type, count) = if string_key.is_some() {
+            (CELL_TYPE_TEXT, 2)
+        } else {
+            (CELL_TYPE_EMPTY, 1)
+        };
+        self.rewrite_selected_fields_many(cell_type, removed, &fields[..count], limits)
     }
 
     /// Returns the native numeric representation when this cell is numeric.
@@ -4117,6 +4276,61 @@ mod tests {
         assert_eq!(view.opaque_tail(), b"opaque-tail");
         assert_eq!(view.opaque_tail().len(), cell.tail.len());
         assert_eq!(view.stored_value(), StoredValue::Number);
+    }
+
+    #[test]
+    fn decimal_assignment_keeps_independent_metadata_with_exact_limits() {
+        let mut source = BncCell::minimal();
+        source.set_string(7);
+        source
+            .set_data_format_identifier(1, CellDataFormatKind::Text, None)
+            .unwrap();
+        source.set_style_identifier(Some(3));
+        source.set_text_style_identifier(Some(5));
+        source.set_conditional_style(Some(6), Some(2));
+        source.set_comment_identifier(Some(9));
+        let bytes = source.encode(&TEST_LIMITS).unwrap();
+        let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(view.literal_text_format_key(), Some(1));
+        let value = finite(42.5);
+        for bad in [0, 1] {
+            assert!(view.plan_number_from_text(value, bad).is_err());
+            assert!(
+                view.rewrite_number_from_text(value, bad, &TEST_LIMITS)
+                    .is_err()
+            );
+        }
+        let len = view
+            .plan_number_from_text(value, 2)
+            .unwrap()
+            .output_len()
+            .unwrap();
+        let exact = TEST_LIMITS.with_output_bytes(len).unwrap();
+        let output = view.rewrite_number_from_text(value, 2, &exact).unwrap();
+        assert_eq!(output.len(), len);
+        let less = TEST_LIMITS.with_output_bytes(len - 1).unwrap();
+        assert!(view.rewrite_number_from_text(value, 2, &less).is_err());
+        let edited = BncCellView::parse(&output, &TEST_LIMITS).unwrap();
+        assert_eq!(
+            edited.inferred_format(),
+            Some(InferredFormat::NumberWithText(1))
+        );
+        assert_eq!(edited.format_keys().collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(edited.style_identifier(), Some(3));
+        assert_eq!(edited.text_style_identifier(), Some(5));
+        assert_eq!(edited.conditional_style_identifier(), Some(6));
+        assert_eq!(edited.conditional_style_applied_rule(), Some(2));
+        assert_eq!(edited.comment_identifier(), Some(9));
+        assert_eq!(edited.cached_scalar(), Some(CachedScalar::Number(value)));
+        assert!(edited.plan_number_from_text(value, 3).is_err());
+        assert!(edited.plan_restore_text(Some(0)).is_err());
+        assert!(view.plan_restore_text(Some(7)).is_err());
+        let plan = edited.plan_restore_text(Some(7)).unwrap();
+        assert_eq!(plan.output_len(), Some(bytes.len()));
+        let exact = TEST_LIMITS.with_output_bytes(bytes.len()).unwrap();
+        assert_eq!(edited.restore_text(Some(7), &exact).unwrap(), bytes);
+        let less = TEST_LIMITS.with_output_bytes(bytes.len() - 1).unwrap();
+        assert!(edited.restore_text(Some(7), &less).is_err());
     }
 
     #[test]

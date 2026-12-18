@@ -142,6 +142,35 @@ python3 -m tools.iwork cells test-data/iwork/numbers/value-after-text.numbers --
 python3 -m tools.iwork cells test-data/iwork/numbers/text-formula-with-number.numbers --cell H6 --resolve
 ```
 
+### Replacing a string with a decimal
+
+In `wide-text.numbers`, IW2 and HD3 are each 24 bytes long, with
+mask `0x00021008`. Both have a four-byte string key at +12, family 5
+at +16 and Text key 1 at +20. Only HD3 has the explicit Text bit.
+Writing a decimal through Numbers changes the active family to 1.
+
+| Cell and new value | Marker | Mask after assignment | Size | Format keys after the decimal and family |
+| --- | --- | --- | --- | --- |
+| IW2 = 257.125 | `0x0000` | `0x00003001` | 36 bytes | Number 2 at +32 |
+| HD3 = 212.125 | `0x0080` | `0x00023001` | 40 bytes | Number 2 at +32, Text 1 at +36 |
+
+In each case the string list loses one reference and the Number
+entry gains one. Only IW2 releases a Text reference. An assignment
+to a cell that already uses Number key 2, such as IV2, leaves the
+format counts unchanged. In a row with wide offsets, increase each
+later occupied offset by three words for the IW2 change or four
+words for the HD3 change. Leave missing offsets at `0xffff`.
+
+The payload of `ListEntry#6` for key 1 is `08 84 02` (type 260).
+For key 2 it is `08 80 02 10 fd 01 20 00 28 00` (type 256, automatic
+precision, negative style 0, grouping off). The keys are local to
+this table. Match the payload before reusing an existing key.
+
+```sh
+python3 -m tools.iwork cells test-data/iwork/numbers/wide-text.numbers --cell IW2 --resolve
+python3 -m tools.iwork cells test-data/iwork/numbers/wide-text.numbers --cell HD3 --resolve
+```
+
 ### Format fields
 
 | Message and tag | Name | Basis | Meaning |
