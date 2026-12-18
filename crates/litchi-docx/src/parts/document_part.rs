@@ -269,6 +269,7 @@ const BODY_INDEX_MEMO_MAX_BYTES: usize = PARAGRAPH_INDEX_CACHE_MAX_BYTES;
 pub(crate) struct ParagraphIndexCache {
     state: Mutex<ParagraphIndexCacheState>,
     visible: GenerationMemo<VisiblePayload>,
+    source_projection: OnceLock<Weak<VisiblePayload>>,
     body: GenerationMemo<crate::document::BlockIndex>,
 }
 
@@ -277,18 +278,32 @@ impl ParagraphIndexCache {
         Self {
             state: Mutex::new(ParagraphIndexCacheState::default()),
             visible: GenerationMemo::new(VISIBLE_PAYLOAD_MEMO_MAX_BYTES),
+            source_projection: OnceLock::new(),
             body: GenerationMemo::new(BODY_INDEX_MEMO_MAX_BYTES),
+        }
+    }
+
+    /// Materialization may share the source package's main-part allocation.
+    /// A weak reference lets either package trim its own clean memo.
+    pub(crate) fn reuse_projection_from(&self, source: &Self) {
+        if let Some(projection) = source.visible.weak_value() {
+            let _ = self.source_projection.set(projection);
         }
     }
 
     /// The MCE-visible payload of the raw main-part allocation `raw`,
     /// projected once per allocation.
     pub(crate) fn visible_payload(&self, raw: &Arc<Vec<u8>>) -> Result<Arc<VisiblePayload>> {
-        let payload = self
-            .visible
-            .get_or_build(raw, ParagraphIndexRoute::Visible, || {
-                VisiblePayload::project(raw.as_slice())
-            })?;
+        let payload = if let Some(source) = self.source_projection.get().and_then(Weak::upgrade)
+            && source.matches_source(raw)
+        {
+            source
+        } else {
+            self.visible
+                .get_or_build(raw, ParagraphIndexRoute::Visible, || {
+                    VisiblePayload::project(raw.as_slice())
+                })?
+        };
         #[cfg(debug_assertions)]
         debug_assert!(
             VisiblePayload::project(raw.as_slice())
