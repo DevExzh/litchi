@@ -234,6 +234,11 @@ a disambiguated locator such as `Tables/DataList-42-2`. Look up
 `Index/Tables/DataList-42-2.iwa` in the package. Treat locators as
 package names and never as instructions to read an external path.
 
+Use the same name for sorting and searching. For example, in byte order
+`Index/Tables/Tile-42.iwa` comes before `Index/Tables/Tile.iwa` because
+`-` precedes `.`. In locator order, `Tables/Tile` comes first. A binary
+search of sorted member names needs the full prefix and suffix.
+
 Read both component lists. In
 `test-data/iwork/pages/chart-grid-replaced-native.pages`, tag 3 has five
 components. The document's tag 18 contains `08 81 01`, a reference to

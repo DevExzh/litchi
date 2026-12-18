@@ -504,6 +504,62 @@ fn adding_a_table_preserves_only_addressable_tile_strips() -> TestResult {
 }
 
 #[test]
+fn disambiguated_components_survive_edits_in_a_new_tile() -> TestResult {
+    use litchi_numbers::cell::Value;
+    use litchi_numbers::table::cells::Input;
+    use litchi_numbers::{SheetSelector, TableSelector};
+
+    for fixture in [
+        "pivot-all-summary-functions-native.numbers",
+        "table-relocation-native.numbers",
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/iwork/numbers")
+            .join(fixture);
+        let source = std::fs::read(path)?;
+        let book = Package::from_bytes(&source)?;
+        let index = book.sheets()[0].table_count();
+        let added = book
+            .edit_table_lifecycle(0usize)?
+            .add("Copy", 257, 3)?
+            .commit()?;
+        let empty = Package::from_bytes(&bytes(added.package())?)?;
+        let first = empty
+            .edit_table_cells(SheetSelector::index(0), TableSelector::index(index))?
+            .set_a1("B2", Input::text("first")?)?
+            .commit()?;
+        let staged = Package::from_bytes(&bytes(first.package())?)?;
+        let last = staged
+            .edit_table_cells(SheetSelector::index(0), TableSelector::index(index))?
+            .set_a1("C257", Input::number(92.25)?)?
+            .commit()?;
+        let written = Package::from_bytes(&bytes(last.package())?)?;
+        let sheet = &written.sheets()[0];
+        let table = sheet.tables().nth(index).ok_or("lost new table")?;
+        assert_eq!(table.cell_count(), 2);
+        assert!(matches!(table.get_a1("B2")?, Some(Value::Text(text)) if text == "first"));
+        assert!(matches!(
+            table.get_a1("C257")?,
+            Some(Value::Number(n)) if n.get().to_bits() == 92.25_f64.to_bits()
+        ));
+        for (before, after) in book.sheets()[0].tables().zip(sheet.tables()) {
+            assert!(before.iter_cells().eq(after.iter_cells()), "{fixture}");
+        }
+        let undo_last = written.apply_table_cells(&last.patch().inverse())?;
+        assert_eq!(bytes(undo_last.package())?, bytes(&staged)?, "{fixture}");
+        let undo_first = undo_last
+            .package()
+            .apply_table_cells(&first.patch().inverse())?;
+        assert_eq!(bytes(undo_first.package())?, bytes(&empty)?, "{fixture}");
+        let restored = undo_first
+            .package()
+            .apply_table_lifecycle(&added.patch().inverse())?;
+        assert_eq!(bytes(restored.package())?, source, "{fixture}");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_corpus_workbook_takes_a_table() -> TestResult {
     use litchi_numbers::table::cells::Input;
     use litchi_numbers::table::lifecycle::Error as TableError;
