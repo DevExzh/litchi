@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. The offline tools resolve header names, trace formula dependencies and compare merged ranges with the calculation engine. The searchable HTML export includes saved examples, byte offsets and field counts by app.
+- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. Its searchable HTML export includes saved examples, byte offsets and field counts by app.
+- The offline iWork inspector resolves header names, traces formula dependencies and [checks merged ranges](docs/iwork/tables.md#check-a-merge-against-the-calculation-engine) against the calculation engine. It can detect stale records after an edit changes only the table model.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
 - Numbers recognizes automatic display formats on saved formula results and distinguishes the active format from a retained Text or Number setting.
