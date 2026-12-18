@@ -1558,10 +1558,7 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let label_read_only = (matches!(kind, Kind::Placeholder | Kind::Table | Kind::Media)
-            && same_name(readable[index].name, "name"))
-            || (matches!(kind, Kind::Table) && same_name(readable[index].name, "alt"));
-        let setter = if label_read_only {
+        let setter = if matches!(kind, Kind::Table) && same_name(readable[index].name, "alt") {
             None
         } else if same_name(readable[index].name, "zorder") {
             Some(ShapeSetter::Order)

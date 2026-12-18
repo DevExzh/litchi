@@ -26,5 +26,5 @@ pub use model::{Anchor, Drawing, FrameKind, Placeholder, ShapeExt};
 pub(crate) use codec::{
     TextRecords, limits_for_source, logical_anchor, powerpoint12_shape_metadata, shape_labels,
     shape_text_from_payload, text_from_slide_drawing, text_from_textbox_payload_bounded, textbox,
-    textbox_text_records, validate_host_framing,
+    textbox_text_records, utf16z_string, validate_host_framing,
 };

@@ -427,6 +427,12 @@ impl Number {
         Ok(Self(value))
     }
 
+    /// Retain a lexical value already checked by `validate_lexical` during the worksheet scan.
+    pub(crate) fn from_validated(value: &str) -> Self {
+        debug_assert!(Self::validate_lexical(value).is_ok());
+        Self(value.into())
+    }
+
     /// Validate a worksheet number without taking ownership of its lexical
     /// form. This is used by streaming readers that must validate an
     /// unselected value while retaining ownership only for selected cells.
