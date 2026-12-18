@@ -577,8 +577,8 @@ fn collect_runs<const NOTE: bool>(xml: &[u8], skip: &[&[u8]]) -> Result<(String,
         if matches!(event, Event::Eof) {
             return Ok((text, other_controls));
         }
-        if let Some(content) = runs.push::<NOTE>(&event, skip)? {
-            text.push_str(content);
+        if runs.push::<NOTE>(&event, skip)?.is_some() {
+            runs.append_to(&mut text);
             other_controls |= runs.other_controls;
         }
     }
@@ -597,6 +597,16 @@ pub(crate) struct RunText {
 }
 
 impl RunText {
+    /// Transfer the first contributing run into the result. On subsequent
+    /// runs keep the scratch capacity and append to the existing result.
+    pub(crate) fn append_to(&mut self, text: &mut String) {
+        if text.is_empty() {
+            std::mem::swap(text, &mut self.run);
+        } else {
+            text.push_str(&self.run);
+        }
+    }
+
     #[inline]
     pub(crate) fn push<const NOTE: bool>(
         &mut self,

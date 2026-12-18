@@ -287,7 +287,7 @@ impl Scan {
         } else if !text.is_empty() {
             self.run.range.end = end;
             let start = self.target.text.len();
-            self.target.text.push_str(text);
+            self.content.append_to(&mut self.target.text);
             self.target.other_controls |= self.content.other_controls;
             self.run.characters = start..self.target.text.len();
             self.target.runs.push(std::mem::take(&mut self.run));

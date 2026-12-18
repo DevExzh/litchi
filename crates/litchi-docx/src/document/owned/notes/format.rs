@@ -116,7 +116,7 @@ impl Edit<Package> {
         if target.rich || target.runs.is_empty() {
             return Err(complex());
         }
-        let styles = RunStyles::load(self, false)?;
+        let styles = RunStyles::load(self.note_styles()?, false)?;
         let mut output = Vec::new();
         let mut cursor = 0;
         for run in &target.runs {

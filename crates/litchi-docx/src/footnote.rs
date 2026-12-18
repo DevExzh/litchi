@@ -238,8 +238,9 @@ impl Note {
             let start = reader.buffer_position();
             let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
             let content = runs.push::<true>(&event, crate::part_scan::NOTE_MARKS)?;
-            if let Some(value) = content {
-                text.push_str(value);
+            let contributes = content.is_some_and(|s| !s.is_empty());
+            if contributes {
+                runs.append_to(&mut text);
             }
             match event {
                 Event::Start(tag) => {
@@ -250,7 +251,13 @@ impl Note {
                             "note exceeds the XML scan limit".into(),
                         ));
                     }
-                    if properties.is_some() || excluded.is_some() || candidate.is_some() {
+                    if let Some((at, _, has_properties)) = &mut candidate {
+                        if depth == *at + 1 && tag.local_name().as_ref() == b"rPr" {
+                            *has_properties = true;
+                        }
+                        continue;
+                    }
+                    if properties.is_some() || excluded.is_some() {
                         continue;
                     }
                     let word = || {
@@ -263,16 +270,18 @@ impl Note {
                         _ if paragraph.is_none() => {},
                         b"AlternateContent" | b"Choice" | b"Fallback" => excluded = Some(depth),
                         b"sdt" | b"fldSimple" | b"txbxContent" if word() => excluded = Some(depth),
-                        b"r" if word() => candidate = Some((depth, start)),
+                        b"r" if word() => candidate = Some((depth, start, false)),
                         _ => {},
                     }
                 },
                 Event::End(_) => {
-                    if let Some((at, offset)) = candidate
+                    if let Some((at, offset, has_properties)) = candidate
                         && at == depth
                     {
                         candidate = None;
-                        if content.is_some_and(|s| !s.is_empty()) {
+                        if contributes && !has_properties {
+                            properties = Some(crate::properties::Run::default());
+                        } else if contributes {
                             // The run's bindings are still in scope at its closing tag.
                             let scope = NamespaceCapture::with_inherited(inherited)
                                 .capture(reader.resolver())?;
@@ -297,7 +306,13 @@ impl Note {
                         .checked_sub(1)
                         .ok_or_else(|| Error::InvalidFormat("unmatched note tag".into()))?;
                 },
-                Event::Empty(_) => {
+                Event::Empty(tag) => {
+                    if let Some((at, _, has_properties)) = &mut candidate
+                        && depth == *at
+                        && tag.local_name().as_ref() == b"rPr"
+                    {
+                        *has_properties = true;
+                    }
                     count += 1;
                     if count > 1_000_000 {
                         return Err(Error::InvalidFormat(
@@ -553,12 +568,26 @@ pub(crate) fn note_metadata(
         {
             continue;
         }
-        let value = attr
-            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, element.decoder())
-            .map_err(|e| Error::Xml(e.to_string()))?;
         let duplicate = if local.as_ref() == b"id" {
-            id.replace(value.trim().parse::<u32>().ok()).is_some()
+            // A plain decimal ID needs neither XML decoding nor a String.
+            // Keep the same normalization for whitespace, signs and references.
+            let number = match atoi_simd::parse::<u32, false, false>(attr.value.as_ref()) {
+                Ok(value) => Some(value),
+                Err(_) => attr
+                    .decoded_and_normalized_value(
+                        quick_xml::XmlVersion::Explicit1_0,
+                        element.decoder(),
+                    )
+                    .map_err(|e| Error::Xml(e.to_string()))?
+                    .trim()
+                    .parse::<u32>()
+                    .ok(),
+            };
+            id.replace(number).is_some()
         } else {
+            let value = attr
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, element.decoder())
+                .map_err(|e| Error::Xml(e.to_string()))?;
             kind.replace(NoteType::from_xml(value.trim())).is_some()
         };
         if duplicate {

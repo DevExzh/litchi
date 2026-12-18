@@ -94,16 +94,10 @@ fn visibility_markup(xml: &[u8]) -> Result<bool> {
 }
 
 impl RunStyles {
-    pub(super) fn load(edit: &Edit<Package>, text_only: bool) -> Result<Self> {
-        let Some((name, _)) =
-            edit.related_part(super::super::styles::styles_relationship(edit.is_strict()?))?
-        else {
+    pub(super) fn load(raw: Option<Arc<Vec<u8>>>, text_only: bool) -> Result<Self> {
+        let Some(raw) = raw else {
             return Ok(Self::default());
         };
-        let raw = edit.part_payload(&name)?.ok_or_else(complex)?;
-        if text_only && !visibility_markup(&raw)? {
-            return Ok(Self::default());
-        }
         let xml = match litchi_ooxml_common::mce::process_ooxml(&raw).map_err(|_| complex())? {
             Cow::Borrowed(_) => raw,
             Cow::Owned(bytes) => Arc::new(bytes),
@@ -186,13 +180,27 @@ impl RunStyles {
 }
 
 impl Edit<Package> {
+    pub(super) fn note_styles(&self) -> Result<Option<Arc<Vec<u8>>>> {
+        self.related_part(super::super::styles::styles_relationship(self.is_strict()?))?
+            .map(|(name, _)| self.part_payload(&name)?.ok_or_else(complex))
+            .transpose()
+    }
+
     /// Plain notes retain the first contributing run. A rich note can only
     /// be accepted unchanged, and only when there is no possible hiding.
     pub(super) fn replacement_source(&self, target: &Target, equal: bool) -> Result<usize> {
-        let styles = RunStyles::load(self, true)?;
-        if !target.visibility && styles.catalog.is_none() {
+        let raw = match self.note_styles()? {
+            Some(raw) if visibility_markup(&raw)? => Some(raw),
+            _ => None,
+        };
+        if !target.visibility && raw.is_none() {
             return Ok(0);
         }
+        Self::visible_source(target, equal, raw)
+    }
+
+    fn visible_source(target: &Target, equal: bool, raw: Option<Arc<Vec<u8>>>) -> Result<usize> {
+        let styles = RunStyles::load(raw, true)?;
         if target.rich {
             return Err(complex());
         }
