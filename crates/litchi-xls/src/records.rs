@@ -3221,7 +3221,10 @@ impl CellRecord {
     /// `LabelSst`: everything after it is an in-bounds read of a fixed field.
     /// Both the materializing parse and [`CellRecord::measure`] reach it, so
     /// neither can drift from the other in which payload lengths it refuses.
-    #[inline]
+    // Each caller knows the minimum length. Inline the check so the
+    // worksheet can read the three fields without copying a tuple back
+    // from a separate header parser.
+    #[inline(always)]
     fn cell_head(data: &[u8], expected: usize) -> Result<(u16, u16, u16)> {
         if data.len() < expected {
             return Err(Error::InvalidLength {
