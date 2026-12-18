@@ -129,7 +129,8 @@ pub fn xls_to_xlsb(
     )?;
     let hosts = xls::binary::hosts(input.drawing_hosts, input.workbook);
     if let Some(package) = styles.apply(package)
-        && let Some(package) = xls::binary::attach(package, hosts, input.objects, &mut recorder)
+        && let Some(package) =
+            xls::binary::attach(package, hosts, input.drawing_objects, &mut recorder)
     {
         return Ok(recorder.finish(package));
     }

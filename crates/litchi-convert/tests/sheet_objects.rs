@@ -1368,6 +1368,42 @@ fn ordinary_drawing_and_legacy_notes_keep_independent_sheet_relationships() {
 }
 
 #[test]
+fn an_xls_first_page_number_keeps_binary_drawings_and_notes() {
+    let bytes = std::fs::read(fixture("ole/xls/SimpleWithImages.xls")).unwrap();
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    edit.add_note(0, 0, 0, "Pat", "Caption").unwrap();
+    let commit = edit.commit().unwrap();
+    // SETUP stores the starting page at offset 4 and enables it with fUsePage.
+    let mut setups = 0;
+    let numbered = edited_records(commit.patch().after(), |kind, data| {
+        if kind == 0x00A1 && data.len() >= 12 {
+            data[4..6].copy_from_slice(&3_u16.to_le_bytes());
+            data[10] |= 0x80;
+            setups += 1;
+        }
+    });
+    assert!(setups > 0);
+    let reopened = litchi_xls::Package::from_bytes(&numbered).unwrap();
+    let setup = reopened
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap()
+        .page_setup()
+        .unwrap()
+        .print_setup()
+        .starting_page_number();
+    assert_eq!(setup, Some(3));
+    let result = convert(&numbered, FileFormat::Xlsb, &Options::new()).unwrap();
+    let target = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let book = target.workbook().unwrap();
+    assert_eq!(book.drawing_elements(0).unwrap().len(), 4);
+    let grid = book.grid(0).unwrap().unwrap();
+    assert_eq!(grid.worksheet().comments()[0].text, "Caption");
+}
+
+#[test]
 fn xls_value_scales_reach_binary_and_xml_drawings() {
     for (name, index) in [
         ("poi/test-data/spreadsheet/50939.xls", 1),

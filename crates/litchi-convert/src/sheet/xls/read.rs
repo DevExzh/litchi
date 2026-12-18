@@ -33,6 +33,9 @@ pub(crate) struct ReadWorkbook {
     pub(crate) storage: Vec<SheetStorage>,
     pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
     pub(in crate::sheet) drawing_hosts: Vec<String>,
+    /// Drawings keyed by their position in `drawing_hosts`, kept apart from
+    /// the per-sheet settings in `objects`, which are keyed by source sheet.
+    pub(in crate::sheet) drawing_objects: litchi_xlsx::authoring::ObjectParts,
     pub(crate) indexed_operands: Vec<(usize, String)>,
 }
 
@@ -71,6 +74,7 @@ pub(in crate::sheet) fn read_with_drawings(
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut workbook = Workbook::default();
     let mut parts = litchi_xlsx::authoring::ObjectParts::default();
+    let mut drawing_parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
     let mut context = Context::new(reader, &sheet_names, target);
@@ -366,14 +370,16 @@ pub(in crate::sheet) fn read_with_drawings(
             }
         }
         objects.sort_by_key(|(order, _)| *order);
-        let host = if binary_drawings && !objects.is_empty() {
+        if binary_drawings && !objects.is_empty() {
             drawing_hosts.push(workbook.sheets[index].name.clone());
-            drawing_hosts.len() - 1
+            let host = drawing_hosts.len() - 1;
+            for (_, drawing) in objects {
+                drawing_parts.add_drawing(host, drawing);
+            }
         } else {
-            index
-        };
-        for (_, drawing) in objects {
-            parts.add_drawing(host, drawing);
+            for (_, drawing) in objects {
+                parts.add_drawing(index, drawing);
+            }
         }
     }
     if omitted_ods_charts {
@@ -442,6 +448,7 @@ pub(in crate::sheet) fn read_with_drawings(
         storage,
         objects: parts,
         drawing_hosts,
+        drawing_objects: drawing_parts,
         indexed_operands,
     })
 }
