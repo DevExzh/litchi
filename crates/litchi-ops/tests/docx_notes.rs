@@ -958,3 +958,35 @@ fn font_equality_uses_the_effective_hint_and_language() {
         }
     }
 }
+
+#[test]
+fn paragraph_tab_stops_do_not_force_equal_content_to_be_rewritten() {
+    let xml = notes("footnote", "<w:r><w:t>A</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>B</w:t></w:r>")
+        .replace("<w:r><w:footnoteRef/>", r#"<w:pPr><w:tabs><w:tab w:val="right" w:pos="3456"/></w:tabs></w:pPr><w:r><w:footnoteRef/>"#);
+    let original = package("footnote", &xml, false);
+    let file = open(false, original.clone());
+    let result = file.set("/footnote[7]", props(&[("text", "AB")])).unwrap();
+    assert!(original == result.to_bytes().unwrap());
+}
+
+#[test]
+fn ambiguous_styles_cannot_redirect_visibility_resolution() {
+    let xml = notes(
+        "footnote",
+        r#"<w:r><w:rPr><w:rStyle w:val="Look"/></w:rPr><w:t>Secret</w:t></w:r>"#,
+    );
+    for styles in [
+        r#"<w:style xmlns:x="urn:other" w:type="character" x:styleId="False" w:styleId="Look"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+        r#"<w:style w:type="character" w:styleId="Look"><w:rPr><w:vanish w:val="0"/><w:vanish/></w:rPr></w:style>"#,
+        r#"<w:style w:type="character" w:styleId="Look"><w:rPr/></w:style><w:style w:type="character" w:styleId="Look"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+    ] {
+        let file = open(
+            false,
+            package_with("footnote", &xml, false, None, Some(styles)),
+        );
+        let failure = file
+            .set("/footnote[7]", props(&[("text", "Updated")]))
+            .unwrap_err();
+        assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
+    }
+}

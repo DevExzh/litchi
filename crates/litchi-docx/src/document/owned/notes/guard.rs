@@ -479,7 +479,13 @@ impl Target {
                             scan.target.visibility = true;
                         }
                         if matches!(name, b"br" | b"tab") && !tag.attributes_raw().is_empty() {
-                            scan.target.other_controls |= !plain_control(&tag, resolver)?;
+                            // Tab stops in pPr and spacing inside the reference
+                            // run do not contribute characters to note text.
+                            if scan.target.rich {
+                                scan.target.other_controls |= !plain_control(&tag, resolver)?;
+                            } else if depth == 4 && !scan.paragraph_properties {
+                                scan.content.other_controls |= !plain_control(&tag, resolver)?;
+                            }
                         }
                         // Once an unsupported wrapper is seen, its nested
                         // content cannot contribute direct replacement spans.

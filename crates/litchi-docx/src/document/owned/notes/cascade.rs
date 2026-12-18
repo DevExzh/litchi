@@ -93,6 +93,86 @@ fn visibility_markup(xml: &[u8]) -> Result<bool> {
     Ok(text.contains("anish") || text.contains("webHidden"))
 }
 
+// The style catalog indexes structural names by local name. Prove those
+// names are Word names before relying on that index for a visible edit.
+fn validate_style_names(xml: &[u8]) -> Result<()> {
+    use crate::namespace::is_wordprocessing_namespace;
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    use quick_xml::reader::NsReader;
+
+    let mut reader = NsReader::from_reader(xml);
+    let mut parents = vec![0u16];
+    loop {
+        let event = reader.read_event().map_err(|_| complex())?;
+        let open = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if parents.len() > 256 {
+                    return Err(complex());
+                }
+                let local = tag.local_name();
+                let bit = match local.as_ref() {
+                    b"docDefaults" => 1,
+                    b"rPrDefault" => 2,
+                    b"rPr" => 4,
+                    b"basedOn" => 8,
+                    b"vanish" => 16,
+                    b"webHidden" => 32,
+                    b"cs" => 64,
+                    b"rtl" => 128,
+                    _ => 0,
+                };
+                let scope = reader.resolver();
+                let structural = bit != 0 || matches!(local.as_ref(), b"style" | b"styles");
+                if structural && !is_wordprocessing_namespace(&scope.resolve_element(tag.name()).0)
+                {
+                    return Err(complex());
+                }
+                let seen = parents.last_mut().ok_or_else(complex)?;
+                if *seen & bit != 0 {
+                    return Err(complex());
+                }
+                *seen |= bit;
+                if structural || tag.attributes_raw().contains(&b'&') {
+                    let mut attrs = 0u8;
+                    for attr in tag.checked_attributes() {
+                        let attr = attr.map_err(|_| complex())?;
+                        if attr.key.as_ref() == b"xmlns" || attr.key.as_ref().starts_with(b"xmlns:")
+                        {
+                            if attr.value.contains(&b'&') {
+                                return Err(complex());
+                            }
+                            continue;
+                        }
+                        let mask = match (local.as_ref(), attr.key.local_name().as_ref()) {
+                            (b"style", b"styleId") => 1,
+                            (b"style", b"type") => 2,
+                            (b"style", b"default") => 4,
+                            (b"basedOn", b"val") => 8,
+                            _ => continue,
+                        };
+                        if attrs & mask != 0
+                            || !is_wordprocessing_namespace(&scope.resolve_attribute(attr.key).0)
+                        {
+                            return Err(complex());
+                        }
+                        attrs |= mask;
+                    }
+                }
+                if open {
+                    parents.push(0);
+                }
+            },
+            Event::End(_) => {
+                parents.pop().ok_or_else(complex)?;
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}
+
 impl RunStyles {
     pub(super) fn load(raw: Option<Arc<Vec<u8>>>, text_only: bool) -> Result<Self> {
         let Some(raw) = raw else {
@@ -105,10 +185,22 @@ impl RunStyles {
         if text_only && !visibility_markup(&xml)? {
             return Ok(Self::default());
         }
+        validate_style_names(&xml)?;
         let catalog = Catalog::from_xml(xml)?;
         let mut seen = std::collections::HashSet::new();
         for entry in catalog.entries() {
             if !seen.insert(entry.id()) {
+                return Err(complex());
+            }
+        }
+        for kind in [Type::Paragraph, Type::Character] {
+            if catalog
+                .entries()
+                .iter()
+                .filter(|e| e.is_default() && e.kind() == Some(kind))
+                .nth(1)
+                .is_some()
+            {
                 return Err(complex());
             }
         }
