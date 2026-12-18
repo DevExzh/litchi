@@ -108,7 +108,7 @@ fn field(
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(format, raw, Location::Document, rec)?;
+        audit_run(format, raw, Location::Document, None, rec)?;
         styles.run(format, raw)
     } else {
         RunProps::default()
@@ -669,6 +669,7 @@ pub(super) fn lower(
                 },
                 index,
             },
+            None,
             rec,
         )?;
         let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
@@ -838,7 +839,7 @@ pub(super) fn lower(
                     start = stop;
                 }
                 if let Some(f) = next {
-                    audit_run(f, raw, Location::Document, rec)?;
+                    audit_run(f, raw, Location::Document, None, rec)?;
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
@@ -983,7 +984,7 @@ pub(super) fn lower(
         let mut previous = None;
         for run in &para.runs {
             if previous != Some(&run.formatting) {
-                audit_run(&run.formatting, raw, location, rec)?;
+                audit_run(&run.formatting, raw, location, previous, rec)?;
                 previous = Some(&run.formatting);
             }
         }
@@ -2113,13 +2114,13 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
                     index: *index,
                 };
                 *index += 1;
-                audit_run(&p.formatting, t, location, rec)?;
+                audit_run(&p.formatting, t, location, None, rec)?;
                 audit_paragraph(&p.paragraph, t, location, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
-        audit_run(&s.formatting, t, Location::Document, rec)?;
+        audit_run(&s.formatting, t, Location::Document, None, rec)?;
         if let Some(p) = &s.paragraph {
             audit_paragraph(p, t, Location::Document, rec)?;
         }
@@ -2132,6 +2133,7 @@ fn audit_run(
     f: &r::Formatting,
     raw: &r::Tree<'_>,
     location: Location,
+    previous: Option<&r::Formatting>,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let default_language = raw.language_defaults().primary.map(|id| id.value());
@@ -2140,10 +2142,21 @@ fn audit_run(
         .and_then(|s| s.background_color)
         .or(f.background_color);
     let invalid = |id: u16| id != 0 && usize::from(id) >= raw.color_table().colors().len();
-    if background.is_some_and(invalid)
+    if (background.is_some_and(invalid)
         || invalid(f.color_ref)
         || f.underline_color.is_some_and(invalid)
-        || f.highlight_color.is_some_and(invalid)
+        || f.highlight_color.is_some_and(invalid))
+        && previous.is_none_or(|p| {
+            differs!(
+                p,
+                f,
+                background_color,
+                character_shading,
+                color_ref,
+                underline_color,
+                highlight_color
+            )
+        })
     {
         rec.dropped(
             Category::CharacterFormatting,
@@ -2153,6 +2166,8 @@ fn audit_run(
     }
     if let Some(id) = f.highlight_color
         && !invalid(id)
+        && previous
+            .is_none_or(|p| differs!(p, f, background_color, character_shading, highlight_color))
         && super::format::highlight(raw, id).is_none()
     {
         let reason = Reason::UnmappedSourceItem {

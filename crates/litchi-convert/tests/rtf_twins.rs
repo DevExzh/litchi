@@ -372,7 +372,7 @@ fn nil_shading_does_not_activate_a_dormant_docx_fill() {
 #[test]
 fn ungrouped_character_colours_change_at_the_control() {
     use litchi_docx::compose::{Block, Highlight, Inline};
-    let input = br"{\rtf1\ansi{\colortbl;\red255\green255\blue0;\red255\green0\blue0;}\highlight1 A\highlight0 B\chcbpat1 C\chcbpat2 D\ulc1 E\plain F\cb2 G\par}";
+    let input = br"{\rtf1\ansi{\colortbl;\red255\green255\blue0;\red255\green0\blue0;}\highlight1 A\highlight0 B\chcbpat1 C\chcbpat2\ul D\ulc1 E\plain F\cb2 G\par}";
     let docx = converted(input, FileFormat::Docx);
     let pkg = litchi_docx::Package::from_bytes(&docx).unwrap();
     let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
@@ -426,7 +426,7 @@ fn ungrouped_paragraph_background_stops_at_its_own_mark() {
 #[test]
 fn highlight_findings_count_spans_without_double_counting_paragraph_marks() {
     use litchi_convert::{Location, Reason, Severity, Story};
-    let input = br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;\red255\green0\blue0;}{\header\highlight1 Heading\par}{\footer\highlight1 Footer\par}\highlight1 First\par\chcbpat2 Second\par}";
+    let input = br"{\rtf1\ansi{\colortbl;\red10\green20\blue30;\red255\green0\blue0;}{\header\highlight1 Heading\par}{\footer\highlight1 Footer\par}\highlight1 First\b  bold\b0  plain\par\chcbpat2 Second\par}";
     let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
     litchi_docx::Package::from_bytes(&result.output).unwrap();
     let findings: Vec<_> = result
