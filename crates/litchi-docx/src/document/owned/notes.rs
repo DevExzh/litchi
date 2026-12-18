@@ -6,7 +6,6 @@
 //! reference run as an inline insertion, so one commit publishes both, as
 //! comments do. Removal strips the note and every run holding its reference.
 
-mod cascade;
 mod format;
 mod runs;
 pub use format::NoteFormat;

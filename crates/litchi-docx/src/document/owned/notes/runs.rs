@@ -1,110 +1,122 @@
-//! The runs of one note that direct formatting applies to, with the
-//! paragraph style, text and namespace scope each needs for a property
-//! splice.
+//! Admission of a note for direct formatting. Only a note of plain direct
+//! runs, owned by the main document alone and identified without doubt, is
+//! admitted; any other structure is refused rather than handled.
 
-use super::{Error, NoteKind, Refusal, Result};
+use super::{Edit, Error, NoteKind, Package, Refusal, Result, not_found};
 use crate::namespace::{NamespaceBindings, NamespaceCapture, is_wordprocessing_namespace};
 use litchi_core::xml::ReaderOrigin;
+use litchi_opc::PackURI;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 use std::ops::Range;
 use std::sync::Arc;
 
-pub(super) const fn complex() -> Error {
+const fn refused(reason: Refusal) -> Error {
     Error::Refused {
         position: 0,
-        reason: Refusal::ComplexContent,
+        reason,
     }
 }
 
-pub(super) const MARKUP_COMPATIBILITY: &[u8] =
-    b"http://schemas.openxmlformats.org/markup-compatibility/2006";
-
-/// A paragraph of the note, at any depth.
-struct Paragraph {
-    /// A paragraph of the note itself rather than of nested content.
-    direct: bool,
-    style: Option<Arc<str>>,
-    /// Paragraph properties whose style cannot be read as one value.
-    uncertain: bool,
+/// The note holds structure note formatting does not admit.
+pub(super) const fn complex() -> Error {
+    refused(Refusal::ComplexContent)
 }
 
-/// A run of the note that is not nested in another run.
+/// The note's identity is not unique or does not match the note catalog.
+const fn ambiguous() -> Error {
+    refused(Refusal::AmbiguousCompositeSelector)
+}
+
+const MARKUP_COMPATIBILITY: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+/// The run properties a formatting change writes, counted per run so that a
+/// repeated element can be refused.
+pub(super) const PROPERTIES: [&[u8]; 9] = [
+    b"b", b"bCs", b"i", b"iCs", b"sz", b"szCs", b"color", b"u", b"rFonts",
+];
+
+/// Markers that may stand between paragraphs or runs without content.
+const INERT: [&[u8]; 7] = [
+    b"bookmarkStart",
+    b"bookmarkEnd",
+    b"proofErr",
+    b"permStart",
+    b"permEnd",
+    b"commentRangeStart",
+    b"commentRangeEnd",
+];
+
+/// Run content that carries no formatting of its own.
+const PLAIN: [&[u8]; 6] = [
+    b"tab",
+    b"br",
+    b"cr",
+    b"noBreakHyphen",
+    b"softHyphen",
+    b"lastRenderedPageBreak",
+];
+
+/// A direct run of the note.
 pub(super) struct Run {
     pub range: Range<usize>,
     pub bindings: NamespaceBindings,
-    /// A run of a paragraph of the note itself, which a text replacement
-    /// keeps or removes.
-    direct: bool,
-    /// A WordprocessingML run.
-    pub word: bool,
-    paragraph: Option<usize>,
-    mark: bool,
-    /// The run holds a text element, even an empty one.
-    holds_text: bool,
-    /// The local names of the elements inside compatibility blocks of the
-    /// run's properties, which a consumer may select over direct ones.
-    pub alternatives: Vec<Box<[u8]>>,
-    /// The characters of its text elements.
-    pub text: String,
-}
-
-#[derive(Default)]
-pub(super) struct Note {
-    paragraphs: Vec<Paragraph>,
-    pub runs: Vec<Run>,
-}
-
-impl Note {
-    /// The runs formatting applies to: every run holding text and every
-    /// run of the note's own paragraphs, which includes the run a text
-    /// replacement keeps, but never the reference mark's run.
-    pub(super) fn targets(&self) -> impl Iterator<Item = &Run> {
-        self.runs
-            .iter()
-            .filter(|run| !run.mark && (run.holds_text || run.direct))
-    }
-
-    /// The style of the run's paragraph; `Err` when it cannot be read as
-    /// one value.
-    pub(super) fn paragraph_style(&self, run: &Run) -> Result<Option<&str>> {
-        match run.paragraph.map(|at| &self.paragraphs[at]) {
-            Some(paragraph) if paragraph.uncertain => Err(complex()),
-            Some(paragraph) => Ok(paragraph.style.as_deref()),
-            None => Ok(None),
-        }
-    }
+    /// The run holding the reference mark.
+    pub mark: bool,
+    properties: bool,
+    /// Occurrences of each of [`PROPERTIES`] in the run's `w:rPr`.
+    pub counts: [u8; 9],
 }
 
 enum Frame {
-    Outside,
+    Root,
+    Other,
     Note,
-    Paragraph(usize),
-    ParagraphProperties(usize),
-    /// Content inside the note that may hold paragraphs or runs.
-    Container,
+    Paragraph,
+    /// Paragraph properties and every element inside them.
+    ParagraphProperties,
     Run(usize),
     RunProperties(usize),
-    /// Inside a compatibility block of a run's properties.
-    Alternative(usize),
-    Text(usize),
-    Skip,
+    /// Elements inside a run property.
+    Property,
+    /// A text element or a marker, which holds no elements.
+    Leaf,
+}
+
+/// The admitted note: its element range and its direct runs.
+pub(super) struct Note {
+    pub runs: Vec<Run>,
 }
 
 struct Scan {
     kind: NoteKind,
-    note: Note,
+    target: u32,
     frames: Vec<Frame>,
     scopes: NamespaceCapture,
+    /// Decoded identifiers of every note element of the kind.
+    ids: Vec<i64>,
+    /// Decoded identifiers of the normal notes, in part order.
+    normal: Vec<u32>,
+    found: usize,
+    runs: Vec<Run>,
 }
 
 impl Scan {
-    fn paragraph(&self) -> Option<usize> {
-        self.frames.iter().rev().find_map(|frame| match frame {
-            Frame::Paragraph(at) => Some(*at),
-            _ => None,
-        })
+    /// The decoded Word `id` and `type` of a note start tag, read as the
+    /// Word readers read attributes.
+    fn identity(
+        tag: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+    ) -> Result<(Option<i64>, Option<String>)> {
+        let value = |name: &[u8]| {
+            crate::namespace::word_attribute_value(tag, name, tag.decoder(), resolver)
+                .map_err(|_| ambiguous())
+        };
+        let id = value(b"id")?
+            .map(|value| value.parse::<i64>().map_err(|_| ambiguous()))
+            .transpose()?;
+        Ok((id, value(b"type")?))
     }
 
     fn open(
@@ -116,135 +128,100 @@ impl Scan {
         let local = tag.local_name();
         let local = local.as_ref();
         let resolved = resolver.resolve_element(tag.name()).0;
-        let word = is_wordprocessing_namespace(&resolved);
+        let is_word = is_wordprocessing_namespace(&resolved);
         let compatibility = matches!(
             resolved,
-            ResolveResult::Bound(Namespace(uri)) if uri == MARKUP_COMPATIBILITY
+            ResolveResult::Bound(namespace) if namespace.as_ref() == MARKUP_COMPATIBILITY
         );
-        Ok(match self.frames.last().unwrap_or(&Frame::Outside) {
-            Frame::Outside | Frame::Skip | Frame::Text(_) => Frame::Skip,
-            // The text replacement finds the note's own paragraphs and
-            // their runs by local name.
-            parent @ (Frame::Note | Frame::Container | Frame::Paragraph(_))
-                if local == b"r"
-                    && (word
-                        || matches!(parent, Frame::Paragraph(at) if self.note.paragraphs[*at].direct)) =>
-            {
-                let paragraph = self.paragraph();
-                let direct =
-                    matches!(parent, Frame::Paragraph(at) if self.note.paragraphs[*at].direct);
-                self.note.runs.push(Run {
+        Ok(match self.frames.last() {
+            None => {
+                if !(is_word && local == self.kind.part_root().as_bytes()) {
+                    return Err(complex());
+                }
+                Frame::Root
+            },
+            Some(Frame::Root) if is_word && local == self.kind.local_name().as_bytes() => {
+                let (id, kind) = Self::identity(tag, resolver)?;
+                if let Some(id) = id {
+                    self.ids.push(id);
+                }
+                let normal = kind.as_deref().is_none_or(|kind| kind == "normal");
+                if let Some(id) = id.and_then(|id| u32::try_from(id).ok())
+                    && id > 0
+                    && normal
+                {
+                    self.normal.push(id);
+                    if id == self.target {
+                        self.found += 1;
+                        return Ok(Frame::Note);
+                    }
+                }
+                Frame::Other
+            },
+            Some(Frame::Root | Frame::Other) => Frame::Other,
+            Some(_) if compatibility => return Err(complex()),
+            Some(Frame::Note) if is_word && local == b"p" => Frame::Paragraph,
+            Some(Frame::Note | Frame::Paragraph) if is_word && INERT.contains(&local) => {
+                Frame::Leaf
+            },
+            Some(Frame::Paragraph) if is_word && local == b"pPr" => Frame::ParagraphProperties,
+            Some(Frame::Paragraph) if is_word && local == b"r" => {
+                self.runs.push(Run {
                     range,
                     bindings: self.scopes.capture(resolver)?,
-                    direct,
-                    word,
-                    paragraph,
                     mark: false,
-                    holds_text: false,
-                    alternatives: Vec::new(),
-                    text: String::new(),
+                    properties: false,
+                    counts: [0; 9],
                 });
-                Frame::Run(self.note.runs.len() - 1)
+                Frame::Run(self.runs.len() - 1)
             },
-            parent @ (Frame::Note | Frame::Container)
-                if local == b"p" && (word || matches!(parent, Frame::Note)) =>
-            {
-                self.note.paragraphs.push(Paragraph {
-                    direct: matches!(parent, Frame::Note),
-                    style: None,
-                    uncertain: false,
-                });
-                Frame::Paragraph(self.note.paragraphs.len() - 1)
-            },
-            Frame::Paragraph(at) if word && local == b"pPr" => Frame::ParagraphProperties(*at),
-            Frame::Note | Frame::Container | Frame::Paragraph(_) => Frame::Container,
-            Frame::ParagraphProperties(at) => {
-                let paragraph = &mut self.note.paragraphs[*at];
-                if word && local == b"pStyle" {
-                    paragraph.uncertain |= paragraph.style.is_some();
-                    paragraph.style = crate::namespace::word_attribute_value(
-                        tag,
-                        b"val",
-                        tag.decoder(),
-                        resolver,
-                    )
-                    .map_err(|_| complex())?
-                    .map(Arc::from);
-                } else if compatibility && local == b"AlternateContent" {
-                    paragraph.uncertain = true;
-                }
-                Frame::Skip
-            },
-            Frame::Run(at) => {
-                let run = &mut self.note.runs[*at];
-                // The mark and the properties are recognized by local name,
-                // as the text replacement does.
-                if local == self.kind.mark().as_bytes() {
+            Some(Frame::ParagraphProperties) => Frame::ParagraphProperties,
+            Some(Frame::Run(at)) if is_word => {
+                let at = *at;
+                let run = &mut self.runs[at];
+                if local == b"rPr" && !run.properties {
+                    run.properties = true;
+                    Frame::RunProperties(at)
+                } else if local == b"t" || PLAIN.contains(&local) {
+                    Frame::Leaf
+                } else if local == self.kind.mark().as_bytes() {
                     run.mark = true;
-                    Frame::Skip
-                } else if local == b"rPr" {
-                    Frame::RunProperties(*at)
-                } else if word && local == b"t" {
-                    run.holds_text = true;
-                    Frame::Text(*at)
+                    Frame::Leaf
                 } else {
-                    Frame::Skip
+                    return Err(complex());
                 }
             },
-            Frame::RunProperties(at) if compatibility && local == b"AlternateContent" => {
-                Frame::Alternative(*at)
-            },
-            Frame::RunProperties(_) => Frame::Skip,
-            Frame::Alternative(at) => {
-                if !compatibility {
-                    self.note.runs[*at].alternatives.push(local.into());
+            Some(Frame::RunProperties(at)) => {
+                if is_word && let Some(slot) = PROPERTIES.iter().position(|name| *name == local) {
+                    let count = &mut self.runs[*at].counts[slot];
+                    *count = count.saturating_add(1);
                 }
-                Frame::Alternative(*at)
+                Frame::Property
             },
+            Some(Frame::Property) => Frame::Property,
+            Some(_) => return Err(complex()),
         })
-    }
-
-    fn text(&mut self, event: &Event<'_>) -> Result<()> {
-        let Some(Frame::Text(at)) = self.frames.last() else {
-            return Ok(());
-        };
-        let text = &mut self.note.runs[*at].text;
-        match event {
-            Event::Text(content) => {
-                text.push_str(&content.xml10_content().map_err(|_| complex())?);
-            },
-            Event::CData(data) => {
-                text.push_str(&data.xml10_content().map_err(|_| complex())?);
-            },
-            Event::GeneralRef(reference) => {
-                if let Ok(Some(character)) = reference.resolve_char_ref() {
-                    text.push(character);
-                } else {
-                    // A named entity stands for punctuation, which takes no
-                    // script decision.
-                    text.push('&');
-                }
-            },
-            _ => {},
-        }
-        Ok(())
     }
 }
 
 impl Note {
-    /// The runs of the note element that starts at byte `start` of the
-    /// notes part `xml`.
-    pub(super) fn scan(xml: &[u8], kind: NoteKind, start: usize) -> Result<Self> {
+    /// Admit note `id` of the notes part `xml`, returning its direct runs.
+    /// Its decoded identifier must be unique in the part, and the part's
+    /// normal notes must be the ones the note catalog lists.
+    pub(super) fn admit(xml: &Arc<Vec<u8>>, kind: NoteKind, id: u32) -> Result<Self> {
         let origin = ReaderOrigin::of(xml);
         let offset = |position| origin.offset(position).ok_or_else(complex);
-        let mut reader = NsReader::from_reader(xml);
+        let mut reader = NsReader::from_reader(xml.as_slice());
         let mut scan = Scan {
             kind,
-            note: Note::default(),
+            target: id,
             frames: Vec::new(),
             scopes: NamespaceCapture::default(),
+            ids: Vec::new(),
+            normal: Vec::new(),
+            found: 0,
+            runs: Vec::new(),
         };
-        let mut found = false;
         loop {
             let begin = offset(reader.buffer_position())?;
             let event = reader.read_event().map_err(|_| complex())?;
@@ -254,30 +231,119 @@ impl Note {
                     if scan.frames.len() >= 256 {
                         return Err(complex());
                     }
-                    let frame = if begin == start {
-                        found = true;
-                        Frame::Note
-                    } else {
-                        scan.open(tag, reader.resolver(), begin..end)?
-                    };
+                    let frame = scan.open(tag, reader.resolver(), begin..end)?;
                     if matches!(event, Event::Start(_)) {
                         scan.frames.push(frame);
                     }
                 },
                 Event::End(_) => {
                     if let Some(Frame::Run(at)) = scan.frames.pop() {
-                        scan.note.runs[at].range.end = end;
+                        scan.runs[at].range.end = end;
                     }
                 },
-                Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => scan.text(&event)?,
                 Event::DocType(_) => return Err(complex()),
                 Event::Eof => break,
                 _ => {},
             }
         }
-        if !found {
-            return Err(complex());
+        let mut ids = scan.ids.clone();
+        ids.sort_unstable();
+        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(ambiguous());
         }
-        Ok(scan.note)
+        if scan.found != 1 {
+            return Err(if scan.found == 0 {
+                not_found()
+            } else {
+                ambiguous()
+            });
+        }
+        let catalog = match kind {
+            NoteKind::Footnote => crate::footnote::Note::footnotes_from_xml(Arc::clone(xml)),
+            NoteKind::Endnote => crate::footnote::Note::endnotes_from_xml(Arc::clone(xml)),
+        }
+        .map_err(|_| ambiguous())?;
+        if !catalog
+            .iter()
+            .map(crate::footnote::Note::id)
+            .eq(scan.normal.iter().copied())
+        {
+            return Err(ambiguous());
+        }
+        Ok(Self { runs: scan.runs })
+    }
+}
+
+impl Edit<Package> {
+    /// The notes part of `kind` and its payload, when the main document is
+    /// its only owner. Relationships of every part, of the package and those
+    /// staged by this edit count, with their targets resolved.
+    pub(super) fn note_target(&self, kind: NoteKind) -> Result<(String, Arc<Vec<u8>>)> {
+        let strict = self.is_strict()?;
+        let (name, _) = self
+            .related_part(kind.relationship(strict))?
+            .ok_or_else(not_found)?;
+        let xml = self.part_payload(&name)?.ok_or_else(not_found)?;
+        let shared = || refused(Refusal::StoryReference);
+        let package = self.package.opc_package();
+        let main = package
+            .main_document_part()
+            .map_err(crate::Error::from)?
+            .partname()
+            .as_str()
+            .to_owned();
+        let mut incoming = 0usize;
+        let mut count = |target: &str| {
+            if target.eq_ignore_ascii_case(&name) {
+                incoming += 1;
+            }
+        };
+        let mut existing = |rels: &litchi_opc::Relationships| -> Result<()> {
+            for rel in rels.iter().filter(|rel| !rel.is_external()) {
+                match rel.target_partname() {
+                    Ok(target) => count(target.as_str()),
+                    // An unresolvable target could still alias the part.
+                    Err(_) => return Err(shared()),
+                }
+            }
+            Ok(())
+        };
+        existing(package.rels())?;
+        for part in package.iter_parts() {
+            existing(part.rels())?;
+        }
+        self.inner_ref(|edit| {
+            let mut staged = |owner: &str, rel: &crate::document::TransferRelationship| {
+                if !rel.external {
+                    match PackURI::new(owner.to_owned())
+                        .ok()
+                        .and_then(|uri| PackURI::from_rel_ref(uri.base_uri(), &rel.target).ok())
+                    {
+                        Some(target) => count(target.as_str()),
+                        None => count(&name),
+                    }
+                }
+            };
+            for (change, forward) in edit.staged_graph_changes() {
+                if forward {
+                    for rel in change.relationships.iter() {
+                        staged(&main, rel);
+                    }
+                    for owned in change.part_relationships.iter() {
+                        staged(&owned.part, &owned.relationship);
+                    }
+                    for part in change.parts.iter() {
+                        for rel in part.relationships.iter() {
+                            staged(&part.name, rel);
+                        }
+                    }
+                }
+            }
+        })?;
+        // The main document's own relationship is the one reference allowed.
+        if incoming != 1 {
+            return Err(shared());
+        }
+        Ok((name, xml))
     }
 }
