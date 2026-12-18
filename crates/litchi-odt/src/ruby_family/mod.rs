@@ -64,7 +64,15 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-use model::{Span, bad, validate_style_name, validate_text};
+pub(crate) use model::validate_style_name;
+use model::{Span, bad, validate_text};
+
+pub(crate) fn ranges(xml: &str) -> Result<Vec<Range<usize>>> {
+    Ok(codec::parse_ruby_entries(xml)?
+        .into_iter()
+        .map(|entry| entry.span.start..entry.span.end)
+        .collect())
+}
 
 pub use codec::{
     insert_ruby_annotation_xml, parse_ruby_annotations, parse_ruby_styles,

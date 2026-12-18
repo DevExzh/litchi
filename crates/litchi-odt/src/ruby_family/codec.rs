@@ -535,10 +535,13 @@ pub fn parse_ruby_annotations(xml: &str) -> Result<Annotations> {
 pub fn replace_ruby_annotation_xml(xml: &str, index: usize, value: &Annotation) -> Result<String> {
     value.validate()?;
     let entries = parse_ruby_entries(xml)?;
-    let span = &entries
+    let entry = entries
         .get(index)
-        .ok_or_else(|| bad("ruby annotation index does not exist"))?
-        .span;
+        .ok_or_else(|| bad("ruby annotation index does not exist"))?;
+    if &entry.value == value {
+        return Ok(xml.to_owned());
+    }
+    let span = &entry.span;
     Ok(format!(
         "{}{}{}",
         &xml[..span.start],
@@ -805,7 +808,6 @@ enum StyleSite {
     Empty(Span, String),
 }
 fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, StyleSite)> {
-    parse_ruby_styles(xml)?;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
@@ -882,6 +884,9 @@ fn locate_ruby_style(xml: &str, target_name: &str) -> Result<(Option<Span>, Styl
 }
 pub fn set_ruby_style_xml(xml: &str, style: &Style) -> Result<String> {
     style.validate()?;
+    if parse_ruby_styles(xml)?.get(&style.name) == Some(style) {
+        return Ok(xml.to_owned());
+    }
     let (target, site) = locate_ruby_style(xml, &style.name)?;
     let fragment = style.to_xml_fragment()?;
     if let Some(span) = target {
@@ -912,6 +917,7 @@ pub fn set_ruby_style_xml(xml: &str, style: &Style) -> Result<String> {
 }
 pub fn remove_ruby_style_xml(xml: &str, name: &str) -> Result<String> {
     validate_style_name(name, "ruby style name")?;
+    parse_ruby_styles(xml)?;
     let (target, _) = locate_ruby_style(xml, name)?;
     let Some(span) = target else {
         return Ok(xml.to_owned());
