@@ -34,6 +34,7 @@ from tools.iwork import (
     merges,
     owners,
     registry,
+    samples,
     schema,
     wire,
 )
@@ -1126,6 +1127,125 @@ class Reference(unittest.TestCase):
         self.assertEqual(twist["hex"], "4d 33 33 53 40")
         self.assertAlmostEqual(float(twist["value"]), 3.3)
         self.assertTrue(actual["TSP.MessageInfo#1"]["header"])
+        values = samples.export(samples.message_pool(self.descriptors), actual)
+        self.assertEqual(
+            values["KN.TransitionAttributesArchive#9"]["value"], {"9": "33335340"}
+        )
+        self.assertEqual(
+            values["TST.TileRowInfo#8"],
+            {
+                "field": "TST.TileRowInfo#8",
+                "app": "numbers",
+                "hex": "4001",
+                "wire": 0,
+                "value": {"8": True},
+            },
+        )
+        self.assertIn("TSP.MessageInfo#1", values)
+        self.assertIn("TSCH.ChartArchive#10002", values)
+        self.assertNotIn("TSK.AnnotationAuthorArchive#1", values)
+        self.assertTrue(
+            all(key in values for key, v in actual.items() if v["wire"] != 2)
+        )
+
+    def test_partial_messages_preserve_types_and_exclude_opaque_contents(self):
+        pool = samples.message_pool(self.descriptors)
+        self.assertEqual(
+            samples.fragment(pool, "TST.TileRowInfo#8", field(8, 0)), {"8": False}
+        )
+        self.assertEqual(
+            samples.fragment(pool, "TST.TileRowInfo#7", field(7, b"\xff\xff")),
+            {"7": "ffff"},
+        )
+        large = (1 << 64) - 1
+        raw = field(2, field(5, uint(large) + uint(7)))
+        self.assertEqual(
+            samples.fragment(pool, "TSP.ArchiveInfo#2", raw),
+            {"2": [{"5": [str(large), "7"]}]},
+        )
+        self.assertIsNone(
+            samples.fragment(pool, "TSP.DataInfo#6", field(6, b"bookmark"))
+        )
+        self.assertIsNone(
+            samples.fragment(pool, "TSP.MessageInfo#4", field(4, field(8, b"name")))
+        )
+        self.assertIsNone(
+            samples.fragment(
+                pool, "TSP.ArchiveInfo#2", field(2, field(1999, b"unknown"))
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "invalid example"):
+            samples.fragment(pool, "TSP.ArchiveInfo#2", b"\x12\x02\x08")
+
+    def test_export_and_compare_samples(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(samples, "compile_descriptors", return_value=self.descriptors),
+        ):
+            path = Path(folder) / "samples.jsonl"
+            desc = path.with_suffix(".pb")
+            self.assertEqual(samples.main(["--descriptors", str(desc)]), 0)
+            self.assertEqual(
+                desc.read_bytes(),
+                self.descriptors.SerializeToString(deterministic=True),
+            )
+            raw = field(8, 1)
+            address = "TST.TileRowInfo#8"
+            data = {
+                address: {
+                    "source": "numbers/fields.iwa",
+                    "member": "Document.iwa",
+                    "message_index": 0,
+                    "object": 7,
+                    "header": False,
+                    "offset": 100,
+                    "size": len(raw),
+                    "wire": 0,
+                    "hex": raw.hex(),
+                }
+            }
+            with (
+                patch.object(samples, "native_examples", return_value=data),
+                patch.object(samples, "read", return_value=[record(7, 6002, raw)]),
+                patch.object(
+                    schema.Schema, "from_descriptors", return_value=self.catalog
+                ),
+            ):
+                self.assertEqual(samples.main([str(path)]), 0)
+                row = json.loads(path.read_bytes())
+                self.assertEqual(row["value"], {"8": True})
+                self.assertEqual(row["hex"], raw.hex())
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(samples.main([str(path)]), 1)
+                self.assertEqual(json.loads(path.read_bytes()), row)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(samples.main(["--check", str(path)]), 0)
+                data[address]["size"] += 1
+                with self.assertRaisesRegex(ValueError, "location changed"):
+                    samples.export(samples.message_pool(self.descriptors), data)
+
+    def test_compare_rejects_duplicates_and_keeps_json_types_distinct(self):
+        row = '{"field":"TST.TileRowInfo#8","value":{"8":true}}\n'
+        expected = {"TST.TileRowInfo#8": json.loads(row)}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "results.jsonl"
+            for text, reason in [
+                (row.replace("true", "1"), "different value"),
+                (row.replace("true", 'false,"8":true'), "duplicate JSON key"),
+                (row + row, "duplicate result"),
+                (row.replace("#8", "#9"), "unexpected"),
+                ("", "missing result"),
+                ("[]", "needs a field"),
+            ]:
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, reason):
+                    samples.compare(expected, path)
+            path.write_text(row, encoding="utf-8")
+            with (
+                patch.object(samples, "MAX_BYTES", 3),
+                self.assertRaisesRegex(ValueError, "size limit"),
+            ):
+                samples.compare(expected, path)
 
     def test_source_built_packages_have_well_formed_fields(self):
         paths = [FIXTURES / name for name in sorted(examples.SOURCE_BUILT)]

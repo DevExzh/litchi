@@ -175,8 +175,11 @@ class Schema:
     def load(cls, catalog: dict | None = None) -> Schema:
         if catalog is not None:
             return cls.from_catalog(catalog)
+        return cls.from_descriptors(compile_descriptors())
+
+    @classmethod
+    def from_descriptors(cls, descriptors) -> Schema:
         result = cls()
-        descriptors = compile_descriptors()
         # Extensions can appear in a different file or scope from their target.
         extensions = []
         for file in descriptors.file:

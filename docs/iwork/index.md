@@ -167,6 +167,51 @@ wire previews as the HTML export. It lets you run `html --examples`
 from the portable copy. The original documents stay in the checkout.
 Rebuild the inspector to pick up changes to the definitions.
 
+## Compare another reader
+
+Generate partial protobuf messages from the saved examples in a checkout.
+The commands use the [schema tools](#offline-lookup) and create new files.
+The descriptor set contains the iWork declarations. Load the standard
+protobuf descriptor definitions first.
+
+```sh
+python3 -m tools.iwork.samples /tmp/iwork-fields.jsonl
+python3 -m tools.iwork.samples --descriptors /tmp/iwork.pb
+python3 -m tools.iwork.samples --check /tmp/iwork-fields.jsonl
+```
+
+Each line contains one occurrence of a numbered field. For example, the
+Numbers [wide-offset flag](cells.md#row-offsets) has this encoding.
+
+```json
+{"app":"numbers","field":"TST.TileRowInfo#8","hex":"4001","value":{"8":true},"wire":0}
+```
+
+Use the name before `#` as the parent type. Decode `hex` including the
+field key. The parent can lack required siblings. Keep explicit zeros,
+false values and empty messages. Omit absent fields and their defaults.
+
+| Field type | JSON value |
+| --- | --- |
+| Message | Object with decimal tag strings as keys, including extension tags |
+| Repeated field | Array in stored order, including the elements of packed fields |
+| Boolean | `true` or `false` |
+| Enumeration or 32-bit integer | Number after any signed or zigzag decoding |
+| 64-bit integer | Decimal string to avoid loss of precision |
+| Float or double | Little-endian bits in lowercase hexadecimal |
+| Byte array | Lowercase hexadecimal for the data alone |
+
+Write one object per line with the same `field` and your reader's
+`value`, for example `{"field":"TST.TileRowInfo#8","value":{"8":true}}`.
+Pass the result file to `--check`. Order is immaterial across lines.
+The checker rejects missing, duplicate, unexpected and different results.
+
+The export skips occurrences containing strings, unknown fields or
+opaque bytes, even inside another message. It includes the four typed
+row storage and offset arrays. Only occurrences that reserialize
+byte for byte are included. This comparison checks field encodings.
+It cannot predict how an app will display an edit.
+
 ## Decode a byte sequence
 
 Use `decode` to read one message body without the IWA header, or one
