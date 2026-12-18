@@ -966,8 +966,8 @@ fn positional_iteration_reuses_checked_records_and_still_checks_the_source() {
     let sheet = workbook.sheet("Data").unwrap().unwrap();
     for _ in 0..2 {
         assert_eq!(sheet.stored_cells().unwrap().count(), 1200);
-        assert!(sheet.projection.get().is_some());
-        assert!(sheet.grid.get().is_none());
+        assert!(sheet.projection().is_some());
+        assert!(sheet.grid_ref().is_none());
     }
     assert_eq!(workbook.semantic_cache_diagnostics().builds, 1);
     source.changed();
@@ -1064,7 +1064,7 @@ fn positional_lookups_preserve_the_shared_string_event_policy_across_sheets() {
             Some(crate::Rect::from_a1("A1:D300").unwrap())
         );
         assert_eq!(sheet.stored_cells().unwrap().count(), 1200);
-        assert!(sheet.grid.get().is_none());
+        assert!(sheet.grid_ref().is_none());
         let mut cursor = sheet.cell_cursor().unwrap();
         assert!(cursor.next().unwrap().is_ok());
         assert!(cursor.is_complete());
@@ -1092,7 +1092,7 @@ fn positional_iteration_preserves_the_attribute_policy_even_without_cache_space(
         let (source, book) = open(&workbook_bytes(&[input], ""));
         let sheet = book.sheet("Data").unwrap().unwrap();
         let expected = sheet.stored_cells().unwrap().next().unwrap().1.into_owned();
-        assert!(sheet.projection.get().is_some());
+        assert!(sheet.projection().is_some());
         assert_eq!(book.semantic_cache_diagnostics().retained_entries, 0);
         let reads = source.reads();
         assert_eq!(sheet.cell("A1").unwrap().stored(), Some(&expected));

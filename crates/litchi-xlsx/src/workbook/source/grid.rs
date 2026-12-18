@@ -373,8 +373,7 @@ impl SourceWorksheet {
     /// The parsed grid this handle pins, materialized on first use.
     fn pinned_grid(&self) -> Result<Grid> {
         self.store()?;
-        self.grid
-            .get()
+        self.grid_ref()
             .cloned()
             .ok_or_else(|| invalid("source-backed worksheet grid was not pinned"))
     }

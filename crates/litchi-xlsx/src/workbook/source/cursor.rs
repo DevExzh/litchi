@@ -204,7 +204,7 @@ impl SourceWorksheet {
     /// handle or retained by the workbook (which pins it here).
     fn resident_grid(&self) -> Option<Grid> {
         self.pin_cached_cells(false);
-        self.grid.get().cloned()
+        self.grid_ref().cloned()
     }
 
     /// The verified decoded worksheet part, behind the source fence.
@@ -312,7 +312,7 @@ impl CellCursor {
         if let Some(grid) = resident {
             return Ok(Stage::Complete { grid, next: 0 });
         }
-        if sheet.projection.get().is_some() {
+        if sheet.projection().is_some() {
             return self.complete();
         }
         if let Some(prefix) = sheet.cached_prefix() {

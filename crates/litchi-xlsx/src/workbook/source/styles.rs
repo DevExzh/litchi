@@ -138,7 +138,7 @@ impl SourceWorksheet {
         };
         // A pinned grid over immutable owned bytes has neither a changing
         // source nor a cancellation policy. All other owners keep both fences.
-        if let Some(grid) = self.grid.get()
+        if let Some(grid) = self.grid_ref()
             && self.owner.execution.is_none()
             && self.owner.package.is_unmanaged_owned_source()
         {

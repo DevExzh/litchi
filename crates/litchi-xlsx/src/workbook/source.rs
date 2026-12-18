@@ -468,8 +468,14 @@ pub struct SourceBackedWorkbook {
 pub struct SourceWorksheet {
     owner: Arc<SourceInner>,
     data: Arc<SourceSheetData>,
+    pins: OnceLock<Arc<Pins>>,
+}
+
+// Keep handles small when walking nodes. Allocate the pins only on a
+// successful read, and share them with clones even after cache eviction.
+#[derive(Default)]
+struct Pins {
     grid: OnceLock<Grid>,
-    // Like a pinned grid, a positional snapshot must survive cache eviction.
     projection: OnceLock<Arc<Projection>>,
 }
 
@@ -1260,9 +1266,20 @@ impl SourceWorksheet {
         Self {
             owner,
             data,
-            grid: OnceLock::new(),
-            projection: OnceLock::new(),
+            pins: OnceLock::new(),
         }
+    }
+
+    fn pins(&self) -> &Pins {
+        self.pins.get_or_init(Arc::default)
+    }
+
+    fn grid_ref(&self) -> Option<&Grid> {
+        self.pins.get()?.grid.get()
+    }
+
+    fn projection(&self) -> Option<&Arc<Projection>> {
+        self.pins.get()?.projection.get()
     }
 
     /// Developer-facing sheet name.
@@ -1501,10 +1518,10 @@ impl SourceWorksheet {
         if self.data.kind != WorksheetKind::Worksheet {
             return Ok(false);
         }
-        if self.projection.get().is_none() {
+        if self.projection().is_none() {
             self.pin_cached_cells(false);
         }
-        if self.grid.get().is_some() || self.projection.get().is_some() {
+        if self.grid_ref().is_some() || self.projection().is_some() {
             return Ok(false);
         }
         self.owner.execution_check()?;
@@ -1523,8 +1540,8 @@ impl SourceWorksheet {
     }
 
     fn eager_cell(&self, address: Address) -> Result<SourceCellView> {
-        if self.grid.get().is_none()
-            && let Some(projection) = self.projection.get()
+        if self.grid_ref().is_none()
+            && let Some(projection) = self.projection()
         {
             if let Some(range) = projection.covered(address) {
                 return Ok(SourceCellView::Covered(range));
@@ -1702,8 +1719,8 @@ impl SourceWorksheet {
         if self.streams_cells()? {
             return self.stream_selection(range);
         }
-        if self.grid.get().is_none()
-            && let Some(projection) = self.projection.get()
+        if self.grid_ref().is_none()
+            && let Some(projection) = self.projection()
         {
             return Ok(Selection::Projected(projection, self.projection_strings()));
         }
@@ -1854,10 +1871,10 @@ impl SourceWorksheet {
     /// The worksheet payload is loaded and parsed on first use. `None` means
     /// that the selected worksheet has no explicit cell records.
     pub fn stored_extent(&self) -> Result<Option<Rect>> {
-        if self.projection.get().is_none() {
+        if self.projection().is_none() {
             self.pin_cached_cells(false);
         }
-        let extent = if let Some(projection) = self.projection.get() {
+        let extent = if let Some(projection) = self.projection() {
             projection.extent
         } else {
             self.store()?.extents().stored()
@@ -1898,15 +1915,15 @@ impl SourceWorksheet {
     }
 
     fn resident_cells(&self, project: bool, record_miss: bool) -> Result<Option<CellRead<'_>>> {
-        if !project || self.projection.get().is_none() {
+        if !project || self.projection().is_none() {
             self.pin_cached_cells(record_miss);
         }
-        if let Some(grid) = self.grid.get() {
+        if let Some(grid) = self.grid_ref() {
             return self
                 .resident_store(grid)
                 .map(|store| Some(CellRead::Grid(store)));
         }
-        if project && let Some(snapshot) = self.projection.get() {
+        if project && let Some(snapshot) = self.projection() {
             return Ok(Some(CellRead::Projected(Box::new(
                 snapshot.cells(self.projection_strings()),
             ))));
@@ -1933,7 +1950,7 @@ impl SourceWorksheet {
         if let Some(cells) = self.resident_cells(project, false)? {
             return Ok(cells);
         }
-        let mut parsed = if let Some(snapshot) = self.projection.get() {
+        let mut parsed = if let Some(snapshot) = self.projection() {
             snapshot.store(self.projection_strings())?
         } else {
             let owned = project && self.owner.package.is_unmanaged_owned_source();
@@ -2017,9 +2034,8 @@ impl SourceWorksheet {
                 ));
             },
         };
-        let _publish_result = self.grid.set(Grid::new(store));
-        self.grid
-            .get()
+        let _publish_result = self.pins().grid.set(Grid::new(store));
+        self.grid_ref()
             .map(|grid| CellRead::Grid(grid.store()))
             .ok_or_else(|| {
                 invalid("source-backed worksheet cache initialization did not publish a value")
@@ -2055,7 +2071,7 @@ impl SourceWorksheet {
         let values::Cached::Projection(snapshot) = snapshot else {
             return Err(invalid("worksheet cache did not publish the projection"));
         };
-        let snapshot = self.projection.get_or_init(|| snapshot);
+        let snapshot = self.pins().projection.get_or_init(|| snapshot);
         Ok(Some(CellRead::Projected(Box::new(snapshot.cells(strings)))))
     }
 
@@ -2077,7 +2093,7 @@ impl SourceWorksheet {
     /// read may stream. A positional projection and its expanded grid share
     /// the same cache slot and the same source-version fences.
     fn pin_cached_cells(&self, record_miss: bool) {
-        if self.grid.get().is_some() {
+        if self.grid_ref().is_some() {
             return;
         }
         match self
@@ -2086,10 +2102,10 @@ impl SourceWorksheet {
             .get(self.data.position, values::Axis::Grid, record_miss)
         {
             Some(values::Cached::Grid(store)) => {
-                let _pinned = self.grid.set(Grid::new(store));
+                let _pinned = self.pins().grid.set(Grid::new(store));
             },
             Some(values::Cached::Projection(snapshot)) => {
-                let _pinned = self.projection.set(snapshot);
+                let _pinned = self.pins().projection.set(snapshot);
             },
             _ => (),
         }
@@ -2098,8 +2114,8 @@ impl SourceWorksheet {
     /// Whether this handle or the workbook retains this sheet's parsed cells.
     #[cfg(test)]
     fn store_resident(&self) -> bool {
-        self.grid.get().is_some()
-            || self.projection.get().is_some()
+        self.grid_ref().is_some()
+            || self.projection().is_some()
             || self
                 .owner
                 .values()
@@ -4194,7 +4210,7 @@ mod tests {
                 } else {
                     assert_text(view, "");
                 }
-                let store = sheet.grid.get().expect("fallback pinned a store").store();
+                let store = sheet.grid_ref().expect("fallback pinned a store").store();
                 assert_eq!(store.entries()[0].style, style);
                 let report = sheet.tolerance_report().unwrap();
                 assert_eq!(report.total(), 1);
