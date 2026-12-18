@@ -169,6 +169,9 @@ pub enum LeafError {
     /// A Numbers table's title settings could not be read.
     #[cfg(feature = "numbers")]
     NumbersTableTitle(litchi_numbers::table::title::Error),
+    /// A Numbers table's merged regions could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersTableMerges(litchi_numbers::table::merge::transaction::Error),
     /// Saving a Numbers package directory failed.
     #[cfg(feature = "numbers")]
     NumbersSave(litchi_numbers::SaveError),
@@ -279,6 +282,8 @@ impl fmt::Display for LeafError {
             #[cfg(feature = "numbers")]
             Self::NumbersTableTitle(error) => error.fmt(formatter),
             #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => error.fmt(formatter),
         }
     }
@@ -388,6 +393,8 @@ impl std::error::Error for LeafError {
             Self::NumbersDrawableText(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersTableTitle(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => Some(error),
         }
@@ -601,6 +608,16 @@ impl LeafError {
                     E::Refused(refusal) => refused(refusal.kind()),
                     E::Limit { .. } => Code::LimitExceeded,
                     E::InvalidSource { .. } => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => {
+                use litchi_numbers::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
                     _ => Code::InternalError,
                 }
             },
@@ -1133,6 +1150,28 @@ mod tests {
             LeafError::PagesTextStyle(Error::InvalidSource).code(),
             Code::InvalidInput
         );
+    }
+
+    /// Reading merged regions for a projection treats a malformed source
+    /// as a corrupt file in Pages and Numbers alike.
+    #[test]
+    fn merged_region_reads_report_a_corrupt_file() {
+        #[cfg(feature = "numbers")]
+        {
+            use litchi_numbers::table::merge::transaction::Error;
+            assert_eq!(
+                LeafError::NumbersTableMerges(Error::InvalidSource).code(),
+                Code::CorruptFile
+            );
+        }
+        #[cfg(feature = "pages")]
+        {
+            use litchi_pages::table::merge::transaction::Error;
+            assert_eq!(
+                LeafError::PagesTableMerges(Error::InvalidSource).code(),
+                Code::CorruptFile
+            );
+        }
     }
 
     /// An iWork refusal reports its kind's code; a final-element removal

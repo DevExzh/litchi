@@ -7,7 +7,7 @@ use litchi_numbers::Package;
 use litchi_numbers::sheet::drawable::{Kind, plain_text};
 
 use super::{Book, byte_limit};
-use crate::format::iwork::{LeafError, numbers::EditError};
+use crate::format::iwork::LeafError;
 use crate::view::sheet::numbers::Catalog;
 use crate::{Code, Error, Result};
 
@@ -47,7 +47,7 @@ pub(super) fn render(package: &Package, catalog: &Catalog, book: &mut Book<'_>) 
             }
             let merges = package
                 .table_merges(sheet_index, table_index)
-                .map_err(|error| LeafError::NumbersEdit(EditError::Merges(error)))?;
+                .map_err(LeafError::NumbersTableMerges)?;
             for region in merges {
                 let end = region.end();
                 grid.merge(region.row(), region.column(), end.row(), end.column())?;
