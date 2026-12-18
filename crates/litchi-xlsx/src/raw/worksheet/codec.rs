@@ -445,6 +445,17 @@ impl<'c> Parser<'c> {
     fn lane_body(&mut self, content: &'c str, entry: lane::Entry) -> Result<Option<usize>> {
         let bytes = content.as_bytes();
         let name = entry.name(bytes)?;
+        // Formula children always decline the value-only lane. Avoid walking
+        // a long numeric prefix when the last rows contain a shared formula.
+        if self.repairs == super::Repairs::Apply && name == b"sheetData" {
+            let body = &bytes[entry.position..];
+            let start = body.len().saturating_sub(4096);
+            if let Some(offset) = memchr::memmem::find(&body[start..], b"<f ")
+                && memchr::memmem::find(&body[..start + offset], b"</sheetData>").is_none()
+            {
+                return Ok(None);
+            }
+        }
         let Some(summary) = lane::recognize(bytes, entry.position, name) else {
             return Ok(None);
         };
@@ -666,9 +677,17 @@ impl<'c> Parser<'c> {
             super::Repairs::Apply => Some(&mut tolerance),
             super::Repairs::Refuse => None,
         };
-        for cell in self.lane_cells {
+        for cell in self.lane_cells.drain(..) {
             cells.push(materialize(cell.into_raw(), strings, sink.as_deref_mut())?);
         }
+        // The staging vector can be several MiB on a sheet that declined
+        // projection. Release it before building the grid indexes, without
+        // raising the allocation threshold for subsequent worksheet reads.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if repairs == super::Repairs::Apply {
+            super::scalar::read::release_buffer(&mut self.lane_cells);
+        }
+        drop(self.lane_cells);
         for cell in self.cells {
             cells.push(materialize(cell, strings, sink.as_deref_mut())?);
         }

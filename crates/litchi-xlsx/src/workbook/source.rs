@@ -497,7 +497,7 @@ pub struct StoredCells<'a> {
 
 enum CellRead<'a> {
     Grid(&'a Store),
-    Projected(std::vec::IntoIter<SourceCell>),
+    Projected(Box<raw::worksheet::scalar::read::Cells<'a>>),
 }
 
 impl<'a> Iterator for StoredCells<'a> {
@@ -510,7 +510,7 @@ impl<'a> Iterator for StoredCells<'a> {
                 self.next += 1;
                 Some((at, Cow::Borrowed(cell)))
             },
-            CellRead::Projected(cells) => cells.next().map(|c| (c.address, Cow::Owned(c.cell))),
+            CellRead::Projected(cells) => cells.next().map(|(at, cell, _)| (at, Cow::Owned(cell))),
         }
     }
 }
@@ -1871,9 +1871,27 @@ impl SourceWorksheet {
             return self.pin(store).map(CellRead::Grid);
         }
 
-        let data = part.data()?;
+        let temporary = if project {
+            projection_xml(&part, &self.owner)
+        } else {
+            None
+        };
+        let mut cached = None;
+        let xml = match &temporary {
+            Some(data) => data.0.as_slice(),
+            None => cached.insert(part.data()?).as_bytes(),
+        };
+        let known_strings = match self.owner.shared_strings_uri {
+            None => Some(0),
+            Some(_) => self
+                .owner
+                .dependencies
+                .get()
+                .and_then(|state| state.shared_strings.get())
+                .map(|strings| strings.len()),
+        };
         let mut grid = None;
-        if let Some(records) = raw::worksheet::scalar::read::Records::scan(data.as_bytes()) {
+        if let Some(records) = raw::worksheet::scalar::read::Records::scan(xml, known_strings) {
             let strings = if records.needs_strings() {
                 self.owner.shared_strings()?.unwrap_or_default()
             } else {
@@ -1889,7 +1907,7 @@ impl SourceWorksheet {
                     }
                 {
                     if let Some(cells) = records.into_cells(strings) {
-                        return Ok(CellRead::Projected(cells.into_iter()));
+                        return Ok(CellRead::Projected(Box::new(cells)));
                     }
                 } else {
                     grid = records.into_store(strings);
@@ -1898,9 +1916,14 @@ impl SourceWorksheet {
         }
         let mut parsed = match grid {
             Some(grid) => grid,
-            None => raw::worksheet::parse(data.as_bytes(), || self.owner.shared_strings())?,
+            // The scan already checked the narrower scalar grammar.
+            None => raw::worksheet::parse_with_repairs(
+                xml,
+                || self.owner.shared_strings(),
+                raw::worksheet::Repairs::Apply,
+            )?,
         };
-        drop(data);
+        drop((cached, temporary));
         self.owner.repair_styles(&mut parsed)?;
         self.owner.execution_check()?;
         self.owner.package.source_version()?;
@@ -1991,6 +2014,48 @@ enum Selection<'a> {
         cells: Vec<raw::selected_worksheet::SelectedRecord>,
         shared_text: Option<Vec<(usize, Text)>>,
     },
+}
+
+// A declined scan or a failed dependency read must release the temporary
+// mapping in the same way as a successful projection.
+struct ProjectionXml(Vec<u8>);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl Drop for ProjectionXml {
+    fn drop(&mut self) {
+        raw::worksheet::scalar::read::release_buffer(&mut self.0);
+    }
+}
+
+// Large one-pass reads need no second copy of the values in the OPC cache.
+// Use this only for immutable, unmanaged bytes. On a failed stream retry the
+// ordinary part read so its archive errors retain their original identity.
+fn projection_xml(part: &PartView<'_>, owner: &SourceInner) -> Option<ProjectionXml> {
+    let declared = part.declared_uncompressed_size().ok()?;
+    if declared > owner.package.read_limits().max_part_bytes() {
+        return None;
+    }
+    let size = usize::try_from(declared).ok()?;
+    if !(256 * 1024..=raw::web::MAX_XML_BYTES).contains(&size) {
+        return None;
+    }
+    // When the shared string table is large relative to the sheet, favor
+    // part reuse on repeat reads. Check the sizes without loading the table.
+    if let Some(uri) = &owner.shared_strings_uri
+        && owner
+            .package
+            .part(uri)
+            .ok()?
+            .declared_uncompressed_size()
+            .ok()?
+            > declared / 2
+    {
+        return None;
+    }
+    let mut xml = ProjectionXml(Vec::new());
+    xml.0.try_reserve_exact(size).ok()?;
+    part.stream_to(&mut xml.0).ok()?;
+    Some(xml)
 }
 
 /// Copy every stored cell of a checked range out of a materialized store.
