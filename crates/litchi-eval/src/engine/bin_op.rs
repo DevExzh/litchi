@@ -59,10 +59,49 @@ pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
             .trim()
             .parse::<f64>()
             .ok()
+            .or_else(|| formatted_number(text))
             .filter(|n| n.is_finite())
             .or_else(|| super::date_time::serial_from_text(text, date1904)),
         other => to_number(other),
     }
+}
+
+/// Numeric text in the default US English format: an optional sign, an
+/// optional leading dollar sign, thousands separators in groups of three
+/// and an optional trailing percent sign, as in `-$1,234.5` or `50%`.
+fn formatted_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let (text, divisor) = match text.strip_suffix('%') {
+        Some(rest) => (rest.trim_end(), 100.0),
+        None => (text, 1.0),
+    };
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let text = text.strip_prefix('$').unwrap_or(text);
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let mut groups = whole.split(',');
+    let first = groups.next()?;
+    let grouped = whole.contains(',');
+    let digits = |group: &str| group.bytes().all(|b| b.is_ascii_digit());
+    if first.is_empty() && fraction.is_empty()
+        || !digits(first)
+        || grouped && (first.is_empty() || first.len() > 3)
+        || !groups.all(|group| group.len() == 3 && digits(group))
+        || !digits(fraction)
+        || whole.is_empty() && fraction.is_empty()
+    {
+        return None;
+    }
+    let mut plain = String::with_capacity(text.len());
+    plain.extend(whole.chars().filter(|c| *c != ','));
+    if !fraction.is_empty() {
+        plain.push('.');
+        plain.push_str(fraction);
+    }
+    let value = plain.parse::<f64>().ok()? / divisor;
+    Some(if negative { -value } else { value })
 }
 
 /// Compare at 15 significant decimal digits. A fixed tolerance would

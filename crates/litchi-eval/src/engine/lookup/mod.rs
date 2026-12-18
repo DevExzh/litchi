@@ -8,7 +8,7 @@ pub(crate) mod table;
 pub(crate) mod vector;
 pub(crate) mod xlookup;
 
-pub(crate) use choose::eval_choose;
+pub(crate) use choose::{choose_branch, eval_choose};
 pub(crate) use index::eval_index;
 pub(crate) use matchers::{eval_match, eval_xmatch};
 pub(crate) use position::{eval_column, eval_columns, eval_row, eval_rows};

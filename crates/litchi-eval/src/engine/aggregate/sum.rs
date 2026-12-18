@@ -1,7 +1,9 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, flatten_range_expr, for_each_value_in_expr, to_number};
+use super::super::bin_op::arithmetic;
+use super::super::origin::for_each_argument_value;
+use super::super::{EvalCtx, flatten_range_expr, to_number};
 
 /// Aggregates coerce numeric text and booleans supplied directly. Text,
 /// booleans and blanks in cell references are skipped. Return the first
@@ -16,8 +18,10 @@ pub(crate) fn for_each_number(
 }
 
 /// The A variants count referenced text as zero and referenced logical
-/// values as one or zero. A quoted number supplied directly is still a
-/// number, and an unparseable direct argument still yields #VALUE!.
+/// values as one or zero. Text supplied directly converts as it does for
+/// the arithmetic operators, and unconvertible text yields #VALUE!. A value
+/// returned by a function that yields a reference, such as INDEX over a
+/// range, counts as referenced.
 pub(crate) fn aggregate_numbers(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -25,11 +29,12 @@ pub(crate) fn aggregate_numbers(
     include_text_and_logical: bool,
     mut visit: impl FnMut(f64),
 ) -> Result<Option<CellValue>> {
+    let date1904 = ctx.is_1904_date_system();
     for arg in args {
-        let direct = !matches!(arg, Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_));
         let mut error = None;
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
+        for_each_argument_value(ctx, current_sheet, arg, |v, from_reference| {
             if error.is_none() {
+                let direct = !from_reference;
                 let mut value = v;
                 while let CellValue::Formula {
                     cached_value: Some(inner),
@@ -43,18 +48,9 @@ pub(crate) fn aggregate_numbers(
                     CellValue::Bool(value) if direct || include_text_and_logical => {
                         visit(f64::from(*value))
                     },
-                    CellValue::String(value) if direct => {
-                        let text = value.trim();
-                        let (value, divisor) = text
-                            .strip_suffix('%')
-                            .map_or((text, 1.0), |digits| (digits.trim_end(), 100.0));
-                        if let Ok(n) = value.parse::<f64>()
-                            && n.is_finite()
-                        {
-                            visit(n / divisor);
-                        } else {
-                            error = Some(CellValue::Error("#VALUE!".to_owned()));
-                        }
+                    CellValue::String(_) if direct => match arithmetic(value, date1904) {
+                        Some(n) => visit(n),
+                        None => error = Some(CellValue::Error("#VALUE!".to_owned())),
                     },
                     CellValue::String(_) if include_text_and_logical => visit(0.0),
                     _ => {
@@ -172,6 +168,87 @@ mod tests {
             assert_eq!(
                 evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
                 expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn values_returned_as_references_are_skipped_like_referenced_cells() {
+        use crate::{engine::evaluate_expression, parser::parse_expression};
+
+        let engine = TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(10));
+        engine.set_cell("Sheet1", 2, 1, CellValue::String("7".to_owned()));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 7, 1, CellValue::String("abc".to_owned()));
+        let float = CellValue::Float;
+        let value_error = || CellValue::Error("#VALUE!".to_owned());
+        for (text, expected) in [
+            ("SUM(INDEX(A1:A7,2))", float(0.0)),
+            ("SUM(INDEX(A1:A7,3))", float(0.0)),
+            ("SUM(INDEX(A1:A7,7))", float(0.0)),
+            ("SUM(INDEX(A1:A7,1),5)", float(15.0)),
+            ("SUM(CHOOSE(1,A2))", float(0.0)),
+            ("SUM(IF(TRUE,A2))", float(0.0)),
+            ("SUM(IFS(FALSE,1,TRUE,A2))", float(0.0)),
+            ("SUM(SWITCH(1,1,A2))", float(0.0)),
+            ("SUM(XLOOKUP(10,A1:A1,A2:A2))", float(0.0)),
+            ("AVERAGE(IF(TRUE,A3),2)", float(2.0)),
+            ("MAX(CHOOSE(2,1,A7),-1)", float(-1.0)),
+            // Values computed by a selecting function stay direct.
+            (r#"SUM(IF(TRUE,"7"))"#, float(7.0)),
+            (r#"SUM(CHOOSE(1,"abc"))"#, value_error()),
+            ("SUM(IF(FALSE,A2))", float(0.0)),
+            ("SUM(A1:A7)", float(10.0)),
+            ("AND(TRUE,IF(TRUE,A7))", CellValue::Bool(true)),
+            ("AND(IF(TRUE,A7))", value_error()),
+            (r#"AND(TRUE,"abc")"#, value_error()),
+            (r#"OR(FALSE,"true")"#, CellValue::Bool(true)),
+        ] {
+            let expr = parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_text_converts_like_an_arithmetic_operand() {
+        use crate::{engine::evaluate_expression, parser::parse_expression};
+
+        let engine = TestEngine::new();
+        for (text, expected) in [
+            (r#"SUM("1:30")"#, 0.0625),
+            (r#"SUM("2019-01-18")"#, 43483.0),
+            (r#"SUM("1,000")"#, 1000.0),
+            (r#"SUM("$5")"#, 5.0),
+            (r#"SUM("-$1,234.5")"#, -1234.5),
+            (r#"SUM("50%")"#, 0.5),
+            (r#""50%"+0"#, 0.5),
+            (r#""1,000"+1"#, 1001.0),
+        ] {
+            let expr = parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                CellValue::Float(expected),
+                "{text}"
+            );
+        }
+        for text in [
+            r#"SUM("1,00")"#,
+            r#"SUM("1,0000")"#,
+            r#"SUM(",100")"#,
+            r#"SUM("$")"#,
+            r#"SUM("5$")"#,
+            r#""1,00"+0"#,
+        ] {
+            let expr = parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                CellValue::Error("#VALUE!".to_owned()),
                 "{text}"
             );
         }

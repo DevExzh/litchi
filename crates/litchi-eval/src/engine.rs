@@ -38,6 +38,7 @@ mod info;
 mod logical;
 mod lookup;
 mod math;
+mod origin;
 mod registry;
 mod statistical;
 mod text;

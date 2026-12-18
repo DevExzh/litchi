@@ -1,7 +1,8 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
-use super::{EvalCtx, evaluate_expression, for_each_value_in_expr, to_bool};
+use super::origin::{Branch, for_each_argument_value};
+use super::{EvalCtx, evaluate_expression, to_bool};
 
 /// Scalar logical tests accept TRUE and FALSE as text. Other text is
 /// invalid. A spreadsheet error remains an error in the enclosing formula.
@@ -16,40 +17,60 @@ pub(super) fn logical(value: CellValue) -> std::result::Result<bool, CellValue> 
 }
 
 pub(crate) fn eval_if(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    if_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The argument IF selects, so a caller can tell whether it is a reference.
+pub(crate) fn if_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 2 || args.len() > 3 {
-        return Ok(CellValue::Error("IF expects 2 or 3 arguments".to_string()));
+        return Ok(Branch::Value(CellValue::Error(
+            "IF expects 2 or 3 arguments".to_string(),
+        )));
     }
 
     let cond_val = evaluate_expression(ctx, current_sheet, &args[0])?;
     let cond = match logical(cond_val) {
         Ok(cond) => cond,
-        Err(error) => return Ok(error),
+        Err(error) => return Ok(Branch::Value(error)),
     };
 
-    if cond {
-        evaluate_expression(ctx, current_sheet, &args[1])
-    } else if args.len() == 3 {
-        evaluate_expression(ctx, current_sheet, &args[2])
+    Ok(if cond {
+        Branch::Expr(&args[1])
+    } else if let Some(otherwise) = args.get(2) {
+        Branch::Expr(otherwise)
     } else {
-        Ok(CellValue::Bool(false))
-    }
+        Branch::Value(CellValue::Bool(false))
+    })
 }
 
 pub(crate) fn eval_ifs(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    ifs_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The result IFS selects: the value paired with the first true condition.
+pub(crate) fn ifs_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 2 || !args.len().is_multiple_of(2) {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "IFS expects an even number of arguments (condition/result pairs)".to_string(),
-        ));
+        )));
     }
     for pair in args.chunks(2) {
         let condition = evaluate_expression(ctx, current_sheet, &pair[0])?;
         match logical(condition) {
-            Ok(true) => return evaluate_expression(ctx, current_sheet, &pair[1]),
+            Ok(true) => return Ok(Branch::Expr(&pair[1])),
             Ok(false) => {},
-            Err(error) => return Ok(error),
+            Err(error) => return Ok(Branch::Value(error)),
         }
     }
-    Ok(CellValue::Error("#N/A".to_string()))
+    Ok(Branch::Value(CellValue::Error("#N/A".to_string())))
 }
 
 /// Logical aggregates ignore text and blanks in referenced cells. Keep
@@ -63,9 +84,9 @@ fn logical_aggregate(
 ) -> Result<CellValue> {
     let mut seen = false;
     for arg in args {
-        let direct = !matches!(arg, Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_));
         let mut error = None;
-        for_each_value_in_expr(ctx, current_sheet, arg, |value| {
+        for_each_argument_value(ctx, current_sheet, arg, |value, from_reference| {
+            let direct = !from_reference;
             let input = match value {
                 CellValue::Error(_) => {
                     error.get_or_insert_with(|| value.clone());
@@ -73,6 +94,11 @@ fn logical_aggregate(
                 },
                 CellValue::String(s) if direct && s.eq_ignore_ascii_case("TRUE") => true,
                 CellValue::String(s) if direct && s.eq_ignore_ascii_case("FALSE") => false,
+                // Text supplied directly must read as a logical value.
+                CellValue::String(_) if direct => {
+                    error.get_or_insert_with(|| CellValue::Error("#VALUE!".to_owned()));
+                    return Ok(());
+                },
                 CellValue::Empty | CellValue::String(_) => return Ok(()),
                 _ => to_bool(value),
             };
@@ -137,32 +163,41 @@ pub(crate) fn eval_switch(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    switch_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The result SWITCH selects: the first matching case or the default.
+pub(crate) fn switch_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 3 {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "SWITCH expects at least 3 arguments (expression, value1, result1, ...)".to_string(),
-        ));
+        )));
     }
 
     let target = evaluate_expression(ctx, current_sheet, &args[0])?;
     if let CellValue::Error(_) = target {
-        return Ok(target);
+        return Ok(Branch::Value(target));
     }
 
     let mut i = 1;
     while i + 1 < args.len() {
         let val = evaluate_expression(ctx, current_sheet, &args[i])?;
         if val == target {
-            return evaluate_expression(ctx, current_sheet, &args[i + 1]);
+            return Ok(Branch::Expr(&args[i + 1]));
         }
         i += 2;
     }
 
     // Default value if exists (odd number of arguments total)
-    if args.len().is_multiple_of(2) {
-        evaluate_expression(ctx, current_sheet, &args[args.len() - 1])
+    Ok(if args.len().is_multiple_of(2) {
+        Branch::Expr(&args[args.len() - 1])
     } else {
-        Ok(CellValue::Error("#N/A".to_string()))
-    }
+        Branch::Value(CellValue::Error("#N/A".to_string()))
+    })
 }
 
 #[cfg(test)]

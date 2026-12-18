@@ -1,3 +1,4 @@
+use crate::engine::origin::for_each_argument_value;
 use crate::engine::{
     EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, to_number,
 };
@@ -61,7 +62,10 @@ pub(crate) fn eval_mode_sngl(
     let mut result = None;
     for arg in args {
         let mut error = None;
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
+        // A blank cell referenced on its own, rather than within a range,
+        // is an invalid argument.
+        let single = !matches!(arg, Expr::Range(_) | Expr::Name(_));
+        for_each_argument_value(ctx, current_sheet, arg, |val, from_reference| {
             if error.is_some() {
                 return Ok(());
             }
@@ -76,7 +80,7 @@ pub(crate) fn eval_mode_sngl(
                 }
             } else if matches!(val, CellValue::Error(_)) {
                 error = Some(val.clone());
-            } else if matches!(arg, Expr::Reference { .. }) && matches!(val, CellValue::Empty) {
+            } else if single && from_reference && matches!(val, CellValue::Empty) {
                 error = Some(CellValue::Error("#VALUE!".into()));
             }
             Ok(())
@@ -1342,6 +1346,10 @@ mod tests {
             ("MODE(2,1,2,1,3)", CellValue::Float(2.0)),
             ("MODE.SNGL(A1:A5)", CellValue::Float(1.0)),
             ("MODE(2,2,A5)", CellValue::Error("#VALUE!".into())),
+            (
+                "MODE(2,2,INDEX(A5:A6,1))",
+                CellValue::Error("#VALUE!".into()),
+            ),
             ("MODE(A1:A6)", CellValue::Error("#REF!".into())),
             ("MODE(0,0.0000000000001)", CellValue::Error("#N/A".into())),
             ("MODE(0,-0)", CellValue::Float(0.0)),
