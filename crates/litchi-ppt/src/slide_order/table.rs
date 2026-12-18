@@ -674,17 +674,26 @@ fn rewrite(
             starts[0][part.rect[0]] = true;
             starts[1][part.rect[1]] = true;
         }
-        let mut shape = blank::replace_nested(
-            part.shape,
-            &[ANCHOR],
-            &bounds(part.rect).map(i32::to_le_bytes).concat(),
-        )?;
-        if part.duplicate {
-            let mut sp = wire::payload(unique(&shape, &[FSP])?)?.to_vec();
-            sp[..4].copy_from_slice(&allocate()?.to_le_bytes());
-            shape = blank::replace_nested(&shape, &[FSP], &sp)?;
+        // Both changed fields have fixed widths. Copy the shape once,
+        // preserving the record headers and every other byte verbatim.
+        payload.extend_from_slice(&part.shape[..wire::HEADER_LEN]);
+        for field in wire::children(part.shape)? {
+            let field = field?;
+            match wire::record_type(field)? {
+                ANCHOR => {
+                    payload.extend_from_slice(&field[..wire::HEADER_LEN]);
+                    for edge in bounds(part.rect) {
+                        payload.extend(edge.to_le_bytes());
+                    }
+                },
+                FSP if part.duplicate => {
+                    payload.extend_from_slice(&field[..wire::HEADER_LEN]);
+                    payload.extend(allocate()?.to_le_bytes());
+                    payload.extend_from_slice(&field[wire::HEADER_LEN + 4..]);
+                },
+                _ => payload.extend_from_slice(field),
+            }
         }
-        payload.extend(shape);
     }
     // Readers recover the logical grid from the distinct cell origins.
     if starts.iter().any(|axis| axis.contains(&false)) {
