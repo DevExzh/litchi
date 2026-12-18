@@ -153,7 +153,7 @@ fn invalid_settings_refuse_every_assignment() {
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
 
-fn modify(
+pub(super) fn modify(
     bytes: &[u8],
     change: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
 ) -> Vec<u8> {

@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - In binary PowerPoint (PPT) files, the `name` property now renames top-level slide placeholders, tables and media frames. LibreOffice may drop or replace these names on import.
 - OpenDocument Text supports editing body ruby at `/ruby[N]`, including pronunciation, inherited styles, position and alignment. Base replacements preserve embedded content by refusing edits that would remove it.
+- XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
+  Changing a restriction preserves the sheet’s protection state, and sheet renames rewrite print titles like other defined names. Dumps do not include these settings yet.
 - Keynote exports text from nested shapes and slide tables. Pages exports body tables, text boxes, footnotes, headers and footers to plain text, streamed text and Markdown. Pages Markdown preserves merged cells. Python’s `Document.tables()` exposes readable Pages tables in body order.
 - Keynote and Pages omit tables from these projections when their cell lists share segments with another table or use more than eight segment references in total. When no table qualifies, the reader skips the table catalog and cell data. Empty tables stay empty, and surrounding text and other readable tables keep their order. Both formats validate text references and report exhausted resource limits.
 - DOCX tables support width, indent, cell spacing, row and column band sizes, caption and description edits. Cells support text direction edits.
