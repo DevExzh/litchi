@@ -666,9 +666,17 @@ impl<'c> Parser<'c> {
             super::Repairs::Apply => Some(&mut tolerance),
             super::Repairs::Refuse => None,
         };
-        for cell in self.lane_cells {
+        for cell in self.lane_cells.drain(..) {
             cells.push(materialize(cell.into_raw(), strings, sink.as_deref_mut())?);
         }
+        // The staging vector can be several MiB on a sheet that declined
+        // projection. Release it before building the grid indexes, without
+        // raising the allocation threshold for subsequent worksheet reads.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if repairs == super::Repairs::Apply {
+            super::scalar::read::release_buffer(&mut self.lane_cells);
+        }
+        drop(self.lane_cells);
         for cell in self.cells {
             cells.push(materialize(cell, strings, sink.as_deref_mut())?);
         }
