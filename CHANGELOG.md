@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. Its searchable HTML export includes saved examples, byte offsets and field counts by app.
+- The iWork inspector can be packaged as a standalone Python application for offline searches, decoding and comparisons of saved files.
+- XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
 - The offline iWork inspector resolves header names, traces formula dependencies and [checks merged ranges](docs/iwork/tables.md#check-a-merge-against-the-calculation-engine) against the calculation engine. It can detect stale records after an edit changes only the table model.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
@@ -698,6 +700,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Numbers preserves existing formula errors during unrelated edits, resolves sparse cells and controls by their row within a tile and keeps embedded line breaks in CSV output.
 - Numbers opens tables with rejected formulas stored in separate text objects. Cell queries return the rejected input as error text and preserve valid cross-table formulas.
 - Numbers can edit tables whose metadata locators share a prefix with another archive member.
+- Numbers identifies chart dependencies that prevent cell edits in a valid workbook.
 - iWork table merges use the native range encoding for single rows and columns. Removing the final merge preserves the owner identity and next formula index.
 - Replacing plain text with a number in Numbers now selects the numeric format and keeps an explicit Text setting for later use. Cell comments work beyond the last stored column of a wide row.
 - Creating a table in an iWork document now gives it the row storage needed for its own size, including tables that span more than 256 rows.
