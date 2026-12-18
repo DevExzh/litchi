@@ -703,8 +703,10 @@ pub(crate) fn eval_pmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
         current_sheet,
         args,
         |[rate, periods, present, future, typ]| {
+            // Zero periods divide by zero without interest; with interest
+            // Excel reports #NUM!.
             if periods == 0.0 {
-                return CellValue::Error("#DIV/0!".into());
+                return CellValue::Error(if rate == 0.0 { "#DIV/0!" } else { "#NUM!" }.into());
             }
             CellValue::Float(payment(
                 rate,
@@ -869,7 +871,12 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     if let Some(error) = error {
         return Ok(error);
     }
-    if periods < 2 || present_cost == 0.0 || finance_rate == -1.0 || reinvest_rate == -1.0 {
+    if periods < 2
+        || present_cost == 0.0
+        || future_income == 0.0
+        || finance_rate == -1.0
+        || reinvest_rate == -1.0
+    {
         return Ok(CellValue::Error("#DIV/0!".into()));
     }
     let result = (future_income / present_cost).powf(1.0 / (periods - 1) as f64) - 1.0;
@@ -1441,6 +1448,7 @@ mod tests {
         }
         for (formula, error) in [
             ("PMT(0,0,20)", "#DIV/0!"),
+            ("PMT(0.1,0,100)", "#NUM!"),
             ("PPMT(0,0,4,20)", "#NUM!"),
             ("IPMT(0,5,4,20)", "#NUM!"),
             ("NPER(0.01,A1,-200,300)", "#N/A"),
@@ -1877,6 +1885,28 @@ mod tests {
             evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
             CellValue::Error("#N/A".into())
         );
+    }
+
+    #[test]
+    fn mirr_requires_a_positive_flow() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.add_range(
+            "Sheet1",
+            1,
+            1,
+            3,
+            1,
+            [-100, -50, 0].into_iter().map(CellValue::Int).collect(),
+        );
+        for formula in ["MIRR(A1:A2,0.1,0.1)", "MIRR(A1:A3,0.1,0.1)"] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                CellValue::Error("#DIV/0!".into()),
+                "{formula}"
+            );
+        }
     }
 
     #[test]
