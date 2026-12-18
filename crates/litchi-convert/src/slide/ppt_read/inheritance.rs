@@ -24,7 +24,6 @@ impl BulletStyle {
             size: p.get_value("bullet.size").map(|v| v as i16),
             color: p.get_value("bullet.color").map(i32::cast_unsigned),
         }
-        .valid_payloads()
     }
 
     fn direct(p: &ParagraphRunFormatting) -> Self {
@@ -39,9 +38,9 @@ impl BulletStyle {
         .valid_payloads()
     }
 
-    // [MS-PPT] 2.9.20 separates storage from validity. The reader checks
-    // the storage bits. A stored payload must also be enabled in this
-    // exception, before any flags can be inherited from another level.
+    // A slide exception needs its own validity bits. A sparse master
+    // level can supply a value while inheriting the corresponding bit.
+    // Only filter master values after resolving their parent levels.
     fn valid_payloads(mut self) -> Self {
         self.flags &= self.mask;
         self.font = self.font.filter(|_| self.flags & 2 != 0);
@@ -51,15 +50,19 @@ impl BulletStyle {
     }
 
     fn over(self, parent: Self) -> Self {
+        let mask = self.mask | parent.mask;
+        let flags = (self.flags & self.mask) | (parent.flags & parent.mask & !self.mask);
+        // Explicit cancellation also clears a previously inherited value.
+        // A placeholder style may still be waiting for its base style.
+        let cancelled = mask & !flags;
         Self {
-            mask: self.mask | parent.mask,
-            flags: (self.flags & self.mask) | (parent.flags & parent.mask & !self.mask),
+            mask,
+            flags,
             character: self.character.or(parent.character),
-            font: self.font.or(parent.font),
-            size: self.size.or(parent.size),
-            color: self.color.or(parent.color),
+            font: self.font.or(parent.font).filter(|_| cancelled & 2 == 0),
+            size: self.size.or(parent.size).filter(|_| cancelled & 8 == 0),
+            color: self.color.or(parent.color).filter(|_| cancelled & 4 == 0),
         }
-        .valid_payloads()
     }
 
     fn specified(self) -> bool {
@@ -187,7 +190,7 @@ pub(super) struct MasterText {
 
 impl MasterText {
     pub(super) fn resolve(&mut self, reader: &Reader<'_, '_, '_>) {
-        for levels in &mut self.kinds {
+        for (kind, levels) in self.kinds.iter_mut().enumerate() {
             let mut previous: Option<&Level> = None;
             for level in levels {
                 if let Some(parent) = previous {
@@ -196,7 +199,10 @@ impl MasterText {
                     inherit_para(&mut level.para, &parent.para);
                     inherit_run(&mut level.run, &parent.run);
                 }
-                level.para.bullet = level.bullet.bullet(reader);
+                if kind < 5 {
+                    level.bullet = level.bullet.valid_payloads();
+                    level.para.bullet = level.bullet.bullet(reader);
+                }
                 if let Some(offset) = level.offset {
                     level.para.indent = Some(offset - level.para.margin_left.unwrap_or(0));
                 }
@@ -315,7 +321,7 @@ impl Reader<'_, '_, '_> {
             return false;
         }
         let inherited = base.map(|l| l.bullet).unwrap_or_default();
-        let effective = bullet.over(inherited);
+        let effective = bullet.over(inherited).valid_payloads();
         paragraph.props.bullet = effective.bullet(self);
         let (color, font) = match &mut paragraph.props.bullet {
             Bullet::Char { color, font, .. } | Bullet::CharPoints { color, font, .. } => {

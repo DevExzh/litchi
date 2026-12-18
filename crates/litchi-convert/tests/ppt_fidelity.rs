@@ -1115,6 +1115,76 @@ fn print_master_shapes_have_distinct_source_locations() {
 }
 
 #[test]
+fn sparse_master_levels_inherit_enablement_but_supply_their_own_values() {
+    use litchi_pptx::authoring::Bullet;
+
+    let tracked = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    let result = convert(tracked, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+    let levels = &deck.masters[0].body_style.levels;
+    for (level, expected) in [45000, 75000, 45000, 75000, 45000].into_iter().enumerate() {
+        assert!(
+            matches!(levels[level].0.bullet, Bullet::Char {size: Some(value), ..} if value == expected)
+        );
+    }
+
+    // The first body level enables all three fields. The second either
+    // supplies just their values or explicitly cancels them.
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for cancel in [false, true] {
+        let level = if cancel {
+            [
+                0x50eu32.to_le_bytes().as_slice(),
+                &0u16.to_le_bytes(),
+                &432u16.to_le_bytes(),
+                &288u16.to_le_bytes(),
+                &0x20000u32.to_le_bytes(),
+                &24u16.to_le_bytes(),
+            ]
+            .concat()
+        } else {
+            [
+                0x70u32.to_le_bytes().as_slice(),
+                &0u16.to_le_bytes(),
+                &120u16.to_le_bytes(),
+                &0xfe00ff00u32.to_le_bytes(),
+                &0u32.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let input = with_text_fields(source, &[(3545, &15u16.to_le_bytes()), (3601, &level)]);
+        let (pkg, _) = reopen(&input);
+        let master = xml(pkg.opc().unwrap(), "/ppt/slideMasters/slideMaster1.xml");
+        let second = master
+            .split("<p:bodyStyle>")
+            .nth(1)
+            .unwrap()
+            .split("<a:lvl2pPr")
+            .nth(1)
+            .unwrap()
+            .split("</a:lvl2pPr>")
+            .next()
+            .unwrap();
+        if cancel {
+            for field in ["buFont", "buSzPct", "buClr"] {
+                assert!(!second.contains(field), "{second}");
+            }
+        } else {
+            for value in [
+                r#"buFont typeface="Aptos""#,
+                r#"buSzPct val="120000""#,
+                r#"srgbClr val="00FF00""#,
+            ] {
+                assert!(second.contains(value), "{second}");
+            }
+        }
+    }
+}
+
+#[test]
 fn inherited_bullet_sizes_keep_their_units_and_range() {
     use litchi_convert::{Error, OnLoss, Reason};
     use litchi_pptx::authoring::Bullet;
