@@ -128,7 +128,7 @@ impl Package {
             };
             graph::validate_message_metadata(object, slot).map_err(graph_error)?;
             let Some(storage) =
-                graph::shape_storage(&shape.data, None, &mut budget).map_err(graph_error)?
+                graph::readable_shape_storage(&shape.data, &mut budget).map_err(graph_error)?
             else {
                 continue;
             };

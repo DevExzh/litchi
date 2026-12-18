@@ -1308,7 +1308,7 @@ pub(super) fn inline_text_storage(
     body: NonZeroU64,
     budget: &mut Budget,
 ) -> GraphResult<Option<ShapeStorage>> {
-    let Some(storage) = shape_storage(payload, None, budget)? else {
+    let Some(storage) = readable_shape_storage(payload, budget)? else {
         return Ok(None);
     };
     let drawable = drawable_payload(
@@ -1366,6 +1366,19 @@ fn drawable_payload<'a>(
 /// storage, the host editor's text-box ownership proof). `None` for a shape
 /// of the other role or without the explicit flag. A reader accepting both
 /// roles can also encounter a decorative shape without any storage.
+/// The storage a read path projects for a shape. A shape whose storage
+/// links cannot be proven contributes no text, so the reader skips it as
+/// it does a shape without storage. Edit selectors keep the strict check.
+pub(super) fn readable_shape_storage(
+    payload: &[u8],
+    budget: &mut Budget,
+) -> GraphResult<Option<ShapeStorage>> {
+    match shape_storage(payload, None, budget) {
+        Err(GraphError::InvalidSource) => Ok(None),
+        result => result,
+    }
+}
+
 pub(super) fn shape_storage(
     payload: &[u8],
     expected_text_box: Option<bool>,

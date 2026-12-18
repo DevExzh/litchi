@@ -1179,6 +1179,82 @@ fn rotated_page_line_has_a_scaled_path_and_rises_to_the_right() -> TestResult<()
     Ok(())
 }
 
+/// Remove one storage field from the shape information of a floating
+/// drawable, leaving its storage links unprovable.
+fn without_shape_storage_field(source: &[u8], identifier: u64, field: u32) -> TestResult<Vec<u8>> {
+    const SHAPE_INFO: u32 = 2_011;
+    let catalog = Catalog::from_bytes(source, Default::default())?;
+    let entry = catalog
+        .iter()
+        .find(|entry| entry.name() == DOCUMENT_MEMBER)
+        .ok_or_else(|| io::Error::other("missing Pages document member"))?;
+    let mut archive = Archive::parse(
+        &SnappyStream::decompress(entry.data(), Default::default())?.into_bytes(),
+        Default::default(),
+    )?;
+    let object = archive
+        .objects
+        .iter_mut()
+        .find(|object| object.archive_info.identifier == Some(identifier))
+        .ok_or_else(|| io::Error::other("missing floating drawable"))?;
+    let index = object
+        .messages
+        .iter()
+        .position(|message| message.type_ == SHAPE_INFO)
+        .ok_or_else(|| io::Error::other("missing shape information"))?;
+    let data = object.messages[index].data.clone();
+    let view = WireView::parse(&data, litchi_iwa_common::WireLimits::DEFAULT)?;
+    assert!(view.fields().any(|f| f.number() == field));
+    let mut kept = Vec::with_capacity(data.len());
+    for f in view.fields().filter(|f| f.number() != field) {
+        kept.extend_from_slice(f.raw());
+    }
+    object.replace_message_preserving_header(
+        index,
+        RawMessage {
+            type_: SHAPE_INFO,
+            data: kept,
+        },
+        Default::default(),
+    )?;
+    let compressed =
+        SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
+    Ok(catalog.reassemble_to_bytes(
+        &[litchi_iwa_archive::package::EntryEdit::new(
+            DOCUMENT_MEMBER,
+            compressed.as_slice(),
+        )],
+        Limits::default(),
+    )?)
+}
+
+#[test]
+fn readers_skip_a_floating_drawable_whose_storage_cannot_be_proven() -> TestResult<()> {
+    use litchi_pages::drawable::PageDrawable;
+
+    const TEXT_BOX: u64 = 1_732_644;
+    const SHAPE: u64 = 1_732_663;
+    let source = include_bytes!("../../../test-data/iwork/pages/floating-text.pages");
+    // A plain shape needs both storage links; a text box needs the owned one.
+    for (identifier, field, kept) in [
+        (SHAPE, 2, "TEXT_BOX_rot30"),
+        (SHAPE, 4, "TEXT_BOX_rot30"),
+        (TEXT_BOX, 4, "SHAPE_rot30"),
+    ] {
+        let bytes = without_shape_storage_field(source, identifier, field)?;
+        let package = Package::from_bytes(&bytes)?;
+        let items = package.page_drawables()?;
+        assert_eq!(items.len(), 1, "drawable {identifier}, field {field}");
+        assert!(matches!(
+            &items[0],
+            (_, PageDrawable::TextBox(text) | PageDrawable::Shape(text)) if text == kept
+        ));
+        assert_eq!(package.page_text_blocks()?.join("\n"), kept);
+        assert_eq!(package.text()?.trim(), kept);
+    }
+    Ok(())
+}
+
 #[test]
 fn floating_text_uses_page_order_without_body_anchors() -> TestResult<()> {
     use litchi_pages::drawable::PageDrawable;

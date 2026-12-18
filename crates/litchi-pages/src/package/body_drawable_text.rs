@@ -483,7 +483,7 @@ pub(super) fn shape_texts(
         let Some(graph::ShapeStorage {
             identifier: storage,
             ..
-        }) = graph::shape_storage(&shape.data, None, &mut budget)?
+        }) = graph::readable_shape_storage(&shape.data, &mut budget)?
         else {
             continue;
         };
