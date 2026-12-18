@@ -4,7 +4,7 @@ use super::super::WorksheetStreamRegion;
 use super::super::validation::cell_record_xf;
 use super::super::wire::{SharedFormulaTemplate, parse_shared_formula_template};
 use super::cells::{CellSlot, CellStore};
-use crate::cell::Cell;
+use crate::cell::{Cell, Scalar};
 use crate::error::{Error, Result};
 use crate::formula::{FormulaContext, ptg_exp_anchor, render_formula};
 use crate::formula_metadata::array::{self, Owner as ArrayFormula};
@@ -12,7 +12,8 @@ use crate::formula_metadata::{Cell as FormulaCell, Defect as FormulaDefect, Flag
 use crate::leniency::{EncodingDefect, RecordRepairs, ToleranceReport, WorksheetDefect};
 use crate::number_format::Formatting;
 use crate::records::{
-    BoundSheetRecord, CellRecord, DimensionsRecord, Encoding, FormulaValue, SharedStringProperties,
+    BoundSheetRecord, CellRecord, DimensionsRecord, Encoding, FormulaValue, MeasuredCell,
+    ScalarValue, SharedStringProperties,
 };
 use crate::workbook::model::Reader;
 use crate::worksheet::Worksheet;
@@ -92,15 +93,12 @@ impl FormulaLink {
 fn add_cell<S: CellStore>(
     store: &mut S,
     worksheet: &mut Worksheet,
-    record: CellRecord,
-    decode: impl FnOnce(CellRecord) -> Cell,
+    position: (u16, u16),
+    formula: bool,
+    decode: impl FnOnce() -> Cell,
     duplicate_cells: &mut HashSet<(u16, u16)>,
     maximum: usize,
 ) -> Result<()> {
-    if S::PACK_ASCENDING && worksheet.append_scalar(&record) {
-        return Ok(());
-    }
-    let position = (record.row(), record.col());
     let occupied = || {
         if !duplicate_cells.contains(&position) && duplicate_cells.len() >= maximum {
             return Err(Error::InvalidRecord {
@@ -114,13 +112,7 @@ fn add_cell<S: CellStore>(
         duplicate_cells.insert(position);
         Ok(())
     };
-    store.store(
-        worksheet,
-        position,
-        matches!(record, CellRecord::Formula { .. }),
-        occupied,
-        || decode(record),
-    )
+    store.store(worksheet, position, formula, occupied, decode)
 }
 
 /// Decodes the cell the public reader keeps for one validated cell record: its
@@ -559,10 +551,11 @@ impl<R: Read + Seek> Reader<R> {
                     add_cell(
                         store,
                         &mut worksheet,
-                        formula,
-                        |record| {
+                        (formula.row(), formula.col()),
+                        true,
+                        || {
                             decode_cell(
-                                record,
+                                formula,
                                 &decode_strings,
                                 context,
                                 &formatting,
@@ -614,6 +607,28 @@ impl<R: Read + Seek> Reader<R> {
                     Err(error) => return Err(error),
                 }
             }
+
+            // Scalar records carry no formula state. Keep them compact through
+            // validation and expand only if the store needs an individual cell.
+            let mut add_scalar =
+                |worksheet: &mut Worksheet,
+                 (head, value): (MeasuredCell, ScalarValue),
+                 tolerance: &mut ToleranceReport| {
+                    formatting.check_cell_xf(head.xf_index, u32::from(head.row), tolerance);
+                    let scalar = Scalar::from_value(head, value, &formatting);
+                    if S::PACK_ASCENDING && worksheet.append_scalar(scalar) {
+                        return Ok(());
+                    }
+                    add_cell(
+                        store,
+                        worksheet,
+                        (head.row, head.col),
+                        false,
+                        || scalar.decode(&decode_strings),
+                        &mut duplicate_cells,
+                        tracking_limit,
+                    )
+                };
 
             match record.kind().get() {
                 0x0809 => { // BOF - Beginning of worksheet
@@ -789,30 +804,11 @@ impl<R: Read + Seek> Reader<R> {
                         dimensions = Some(parsed_dimensions);
                     }
                 }
-                // Fixed-width cells have no formula companions or inline text.
-                // Store them here so their fields need not pass through the
-                // pending formula and defect handling below.
-                0x0201 | 0x0203 | 0x0205 | 0x027E | 0x00FD => {
-                    let cell = CellRecord::parse_fixed(record.kind().get(), record.payload())?;
-                    formatting.check_cell_xf(
-                        cell_record_xf(&cell),
-                        u32::from(cell.row()),
-                        tolerance,
-                    );
-                    add_cell(
-                        store,
-                        &mut worksheet,
-                        cell,
-                        |record| Cell::from_owned_record(
-                            record,
-                            Some(&decode_strings),
-                            None,
-                            Some(&formatting),
-                        ),
-                        &mut duplicate_cells,
-                        tracking_limit,
-                    )?;
+                0x0201 | 0x0203 | 0x027E | 0x00FD => { // Blank, Number, RK, LabelSst
+                    let scalar = CellRecord::parse_scalar(record.kind().get(), record.payload())?;
+                    add_scalar(&mut worksheet, scalar, tolerance)?;
                 }
+                0x0205 | // BoolErr
                 0x0204 | 0x00d6 | // Label, RString
                 0x0006   // Formula
                 => {
@@ -922,10 +918,11 @@ impl<R: Read + Seek> Reader<R> {
                         add_cell(
                             store,
                             &mut worksheet,
-                            cell_record,
-                            |record| {
+                            (cell_record.row(), cell_record.col()),
+                            matches!(cell_record, CellRecord::Formula { .. }),
+                            || {
                                 decode_cell(
-                                    record,
+                                    cell_record,
                                     &decode_strings,
                                     context,
                                     &formatting,
@@ -1052,28 +1049,8 @@ impl<R: Read + Seek> Reader<R> {
                 }
 
                 0x00BD => { // MulRk
-                    for cell_record in CellRecord::parse_mul_rk(record.payload())? {
-                        formatting.check_cell_xf(
-                        cell_record_xf(&cell_record),
-                        u32::from(cell_record.row()),
-                        tolerance,
-                    );
-                        add_cell(
-                            store,
-                            &mut worksheet,
-                            cell_record,
-                            |record| {
-                                decode_cell(
-                                    record,
-                                    &decode_strings,
-                                    context,
-                                    &formatting,
-                                    &shared_formulas,
-                                )
-                            },
-                            &mut duplicate_cells,
-                            tracking_limit,
-                        )?;
+                    for scalar in CellRecord::rk_cells(record.payload())? {
+                        add_scalar(&mut worksheet, scalar, tolerance)?;
                     }
                 }
 
@@ -1093,28 +1070,8 @@ impl<R: Read + Seek> Reader<R> {
                         }
                         continue;
                     }
-                    for cell_record in CellRecord::blank_cells(row, first, formats) {
-                        formatting.check_cell_xf(
-                        cell_record_xf(&cell_record),
-                        u32::from(cell_record.row()),
-                        tolerance,
-                    );
-                        add_cell(
-                            store,
-                            &mut worksheet,
-                            cell_record,
-                            |record| {
-                                decode_cell(
-                                    record,
-                                    &decode_strings,
-                                    context,
-                                    &formatting,
-                                    &shared_formulas,
-                                )
-                            },
-                            &mut duplicate_cells,
-                            tracking_limit,
-                        )?;
+                    for scalar in CellRecord::blank_cells(row, first, formats) {
+                        add_scalar(&mut worksheet, scalar, tolerance)?;
                     }
                 }
 
