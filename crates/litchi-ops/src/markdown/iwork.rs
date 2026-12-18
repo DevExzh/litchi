@@ -345,9 +345,10 @@ fn keynote(
     Ok(())
 }
 
-/// Embedded line separators in text storage are distinct from paragraph marks.
+/// A U+2028 line separator in text storage is a manual break, distinct from
+/// a paragraph mark. Callers have already split paragraphs at vertical tabs.
 fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
-    if !text.contains(['\x0b', '\u{2028}']) {
+    if !text.contains('\u{2028}') {
         return escape::text(text);
     }
     Cow::Owned(
