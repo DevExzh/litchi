@@ -19,6 +19,8 @@
 //! interleave in which the styles/meta/metadata package members load after
 //! the content validation has completed.
 
+mod replay;
+
 use litchi_core::{Error, Result};
 use litchi_odf_common::calculation::{CalculationHandler, Settings};
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
@@ -86,6 +88,24 @@ impl<'a> OpenParse<'a> {
     /// [`OpenParse::finish`] reports them at their original precedence
     /// positions.
     pub(crate) fn run(content_xml: &'a str, xml_limits: XmlStreamLimits) -> Result<Self> {
+        Self::read::<false>(content_xml, xml_limits)
+    }
+
+    /// The owned package requires structural admission before allocating cells.
+    /// Keep its tighter depth limits on the shared stream.
+    pub(crate) fn run_package(content_xml: &'a str) -> Result<Self> {
+        if let Err(error) = litchi_odf_common::calculation::validate_size(content_xml) {
+            // Only structural validation can precede this size error.
+            crate::authoring::validate_content_xml(content_xml)?;
+            return Err(error);
+        }
+        Self::read::<true>(content_xml, crate::authoring::content_limits()?)
+    }
+
+    fn read<const DEFER_CELLS: bool>(
+        content_xml: &'a str,
+        xml_limits: XmlStreamLimits,
+    ) -> Result<Self> {
         crate::authoring::validate_size(content_xml)?;
         let mut calculation_error =
             litchi_odf_common::calculation::validate_size(content_xml).err();
@@ -100,6 +120,7 @@ impl<'a> OpenParse<'a> {
         let mut locate = LocateHandler::default();
         let mut named = NamesHandler::default();
         let mut worksheet = WorksheetHandler::new();
+        let mut tokens = DEFER_CELLS.then(|| replay::Tokens::new(content_xml));
         let mut validate_error = None;
 
         loop {
@@ -211,14 +232,23 @@ impl<'a> OpenParse<'a> {
                 && locate_error.is_none()
                 && names_error.is_none()
                 && worksheet_error.is_none()
-                && let Err(error) = worksheet.on_event(
+            {
+                if DEFER_CELLS {
+                    if let Some(buffer) = &mut tokens
+                        && buffer
+                            .record(reader.resolver(), worksheet_namespace, &event)
+                            .is_none()
+                    {
+                        tokens = None;
+                    }
+                } else if let Err(error) = worksheet.on_event(
                     worksheet_namespace,
                     &event,
                     reader.resolver(),
                     reader.decoder(),
-                )
-            {
-                worksheet_error = Some(error);
+                ) {
+                    worksheet_error = Some(error);
+                }
             }
             if is_eof {
                 break;
@@ -231,6 +261,25 @@ impl<'a> OpenParse<'a> {
         // loads the caller performs next.
         if let Some(error) = validate_error {
             return Err(error);
+        }
+
+        if DEFER_CELLS
+            && calculation_error.is_none()
+            && locate_error.is_none()
+            && names_error.is_none()
+            && worksheet_error.is_none()
+        {
+            let projected = match tokens {
+                Some(buffer) => buffer.project(reader.decoder()),
+                None => WorksheetHandler::project_normalized(content_xml, xml_limits)
+                    .map(|value| value.map(|(cells, _)| cells)),
+            };
+            match projected {
+                Ok(Some(cells)) => worksheet = cells,
+                // If a fresh reader fails, retain the normal reader error mapping.
+                Ok(None) => return Self::run(content_xml, xml_limits),
+                Err(error) => worksheet_error = Some(error),
+            }
         }
 
         Ok(Self {
@@ -371,8 +420,11 @@ mod tests {
 
     /// The fused two-phase open parse with the same comparison projection.
     fn fused(xml: &str) -> Result<Compared> {
-        let (calculation, outputs) =
-            OpenParse::run(xml, XmlStreamLimits::owner_default_value())?.finish()?;
+        compared(OpenParse::run(xml, XmlStreamLimits::owner_default_value())?)
+    }
+
+    fn compared(open: OpenParse<'_>) -> Result<Compared> {
+        let (calculation, outputs) = open.finish()?;
         Ok((
             format!("{calculation:?}"),
             format!("{:?}", outputs.location),
@@ -385,6 +437,39 @@ mod tests {
         let expected = sequential(xml).map_err(|error| error.to_string());
         let actual = fused(xml).map_err(|error| error.to_string());
         assert_eq!(expected, actual, "{label}: fused and sequential disagree");
+        let package = OpenParse::run_package(xml)
+            .and_then(compared)
+            .map_err(|error| error.to_string());
+        assert_eq!(
+            expected, package,
+            "{label}: package and sequential disagree"
+        );
+    }
+
+    #[test]
+    fn package_projection_matches_the_source_reader_across_blocks_and_fallbacks() {
+        let cell = r#"<t:table-cell o:value-type="string"><p:p>Text held until structural validation has succeeded. é&amp;<![CDATA[文]]>&#33;</p:p ></t:table-cell>"#;
+        for cells in [
+            cell.repeat(1200),
+            format!(r#"{cell}<t:table-cell xmlns:o="urn:other" o:value="2"/>{cell}"#),
+            format!(r#"{cell}<!--{}-->{cell}"#, "x".repeat(300)),
+            format!(
+                "<t:table-cell><p:p>{}</p:p></t:table-cell>",
+                "a".repeat(65536)
+            ),
+            format!(r#"{cell}<t:table-cell o:value="&unknown;"/>"#),
+            format!(r#"{cell}<t:table-cell unbound:name="x"/><o:body/>"#),
+        ] {
+            let xml = format!(
+                r#"<o:document-content xmlns:o="{}" xmlns:t="{TABLE}" xmlns:p="{TEXT}"><o:body><o:spreadsheet><t:table t:name="Sheet"><t:table-row>{cells}</t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#,
+                OFFICE.replace("office", "off&#105;ce")
+            );
+            let source = fused(&xml).map_err(|e| e.to_string());
+            let package = OpenParse::run_package(&xml)
+                .and_then(compared)
+                .map_err(|e| e.to_string());
+            assert_eq!(source, package);
+        }
     }
 
     fn corpus_files() -> Vec<PathBuf> {

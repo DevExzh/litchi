@@ -108,18 +108,16 @@ impl Archive {
         prepared: PreparedPackage,
         xml_limits: XmlStreamLimits,
     ) -> Result<Self> {
+        Self::from_owned_package_with_xml_limits(Self::take_prepared(prepared)?, xml_limits)
+    }
+
+    pub(crate) fn take_prepared(prepared: PreparedPackage) -> Result<OwnedPackage> {
         if prepared.format() != litchi_core::detection::FileFormat::Ods {
             return Err(Error::InvalidFormat(
                 "prepared ODF package is not an ODS family document".to_string(),
             ));
         }
-        let package = family::Package::from_owned_package(
-            prepared.into_package(),
-            MIMETYPE,
-            BODY_MARKER,
-            "ODS",
-        )?;
-        Self::from_family_package(package, xml_limits)
+        Ok(prepared.into_package())
     }
 
     /// Adopt an already materialized, validated archive without copying its
@@ -167,11 +165,38 @@ impl Archive {
 
     fn from_family_package(package: family::Package, xml_limits: XmlStreamLimits) -> Result<Self> {
         crate::authoring::validate_content_xml(package.content_xml())?;
-        Ok(Self {
+        Ok(Self::validated(package, xml_limits))
+    }
+
+    /// Opening a complete workbook with the owner defaults requires both
+    /// structural validation and the worksheet projection. The structural
+    /// reader has the same limits except for tighter depth ceilings, so the
+    /// fused handler can enforce both policies on that stream and defer
+    /// worksheet construction until the structure has been checked. Explicit
+    /// policies still run separately to preserve error precedence.
+    pub(crate) fn open_workbook(archive: OwnedPackage) -> Result<(Arc<Self>, crate::Workbook)> {
+        let package = family::Package::from_owned_package(archive, MIMETYPE, BODY_MARKER, "ODS")?;
+        let (settings, outputs) =
+            crate::open_parse::OpenParse::run_package(package.content_xml())?.finish()?;
+        let archive = Arc::new(Self::validated(
+            package,
+            XmlStreamLimits::owner_default_value(),
+        ));
+        let workbook = crate::Workbook::from_parsed(
+            Arc::clone(&archive),
+            archive.xml_limits,
+            settings,
+            outputs,
+        )?;
+        Ok((archive, workbook))
+    }
+
+    fn validated(package: family::Package, xml_limits: XmlStreamLimits) -> Self {
+        Self {
             inner: Arc::new(package),
             xml_limits,
             resource_count: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     #[must_use]

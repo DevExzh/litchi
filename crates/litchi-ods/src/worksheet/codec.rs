@@ -1818,7 +1818,10 @@ impl WorksheetHandler {
     /// When the bindings agree, the metadata reader can drive the worksheet
     /// projection too. On a raw reader refusal fall back to the lexical
     /// worksheet pass so any worksheet error still wins over metadata.
-    fn project_normalized(xml: &str, limits: XmlStreamLimits) -> Result<Option<(Self, bool)>> {
+    pub(crate) fn project_normalized(
+        xml: &str,
+        limits: XmlStreamLimits,
+    ) -> Result<Option<(Self, bool)>> {
         let mut reader = ResolvedReader::from_xml(xml, limits)?;
         let mut worksheet = Self::new();
         let mut has_meta = false;
