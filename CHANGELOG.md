@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. The offline tools inspect packages, resolve header names, compare saves and export a searchable reference with byte offsets and commands for the included examples.
+- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. The offline tools resolve header names, trace formula dependencies and compare merged ranges with the calculation engine. The searchable HTML export includes saved examples, byte offsets and field counts by app.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
 - Numbers recognizes automatic display formats on saved formula results and distinguishes the active format from a retained Text or Number setting.
@@ -695,6 +695,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
 - iWork line endpoints respect the saved path scale and rotation. Pages and Keynote keep paragraph breaks and literal cell punctuation during text extraction.
 - Numbers preserves existing formula errors during unrelated edits, resolves sparse cells and controls by their row within a tile and keeps embedded line breaks in CSV output.
+- Numbers opens tables with rejected formulas stored in separate text objects and keeps the rejected input as error text.
+- Numbers can edit tables whose metadata locators share a prefix with another archive member.
+- iWork table merges use the native range encoding for single rows and columns. Removing the final merge preserves the owner identity and next formula index.
 - Replacing plain text with a number in Numbers now selects the numeric format and keeps an explicit Text setting for later use. Cell comments work beyond the last stored column of a wide row.
 - Creating a table in an iWork document now gives it the row storage needed for its own size, including tables that span more than 256 rows.
 - iWork formula cells retain a saved error even when the app omits its message.
