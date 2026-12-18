@@ -15,7 +15,7 @@ type Item = BatchItem<'static>;
 pub(crate) fn plan_layout(
     items: &mut Vec<Item>,
     start: usize,
-    minimum: Option<usize>,
+    projection: Option<budget::LayoutCost>,
 ) -> Option<Error> {
     if items.len() == start {
         return None;
@@ -23,7 +23,7 @@ pub(crate) fn plan_layout(
     let limits = SemanticLimits::default();
     let reason = if items.len() > limits.max_operations() {
         "batch item limit"
-    } else if budget::layout_exceeds_limit(items, start, minimum, limits.max_snapshot_bytes()) {
+    } else if budget::layout_exceeds_limit(items, start, projection, limits.max_snapshot_bytes()) {
         "replay snapshot limit"
     } else {
         return None;
@@ -42,7 +42,7 @@ pub(crate) fn plan_calculation(
     start: usize,
     trailing: &mut Props<'static>,
     mut calculation: Props<'static>,
-    layout_cost: &mut Option<usize>,
+    layout_cost: &mut Option<budget::LayoutCost>,
 ) -> Option<Error> {
     let limits = SemanticLimits::default();
     let limit = limits.max_operations();
@@ -67,16 +67,15 @@ pub(crate) fn plan_calculation(
     let room = items.len() + usize::from(needs_command) < limit;
     if let Some(cost) = budget::project(&items[start..], trailing, &calculation) {
         let available = limits.max_snapshot_bytes();
-        // Reuse the priced history only when the plan stays unchanged.
-        if !needs_command && cost.baseline <= available {
-            *layout_cost = cost.with_sheet_layout();
-        }
         if cost.baseline > available {
             // This plan was already too large without the optional keys.
             // A shared range may rescue it even with no calculation settings.
-            if room {
-                group_text(items, &limits);
+            let grouped = room && group_text(items, &limits).is_some();
+            if !grouped && !needs_command {
+                *layout_cost = cost.layout;
             }
+        } else if !needs_command {
+            *layout_cost = cost.layout;
         } else if cost.total(&calculation) > available
             && !(room && group_text(items, &limits).is_some())
         {
@@ -123,6 +122,10 @@ struct TextCell<'a> {
 
 impl<'a> TextCell<'a> {
     fn read(item: &'a Item) -> Option<Self> {
+        Self::value(item).filter(|cell| !cell.font.is_empty())
+    }
+
+    fn value(item: &'a Item) -> Option<Self> {
         let (sheet, address) = item.path.as_deref()?.rsplit_once('/')?;
         let ((key, PropValue::Text(text)), font) = item.props.as_ref()?.as_slice().split_last()?
         else {
@@ -130,10 +133,7 @@ impl<'a> TextCell<'a> {
         };
         // cell_item emits the value last. Formulas, merges and other
         // formatting must remain with their original command.
-        if key.as_str() != "value"
-            || font.is_empty()
-            || !font.iter().all(|(k, _)| k.as_str().starts_with("font."))
-        {
+        if key.as_str() != "value" || !font.iter().all(|(k, _)| k.as_str().starts_with("font.")) {
             return None;
         }
         Some(Self {
