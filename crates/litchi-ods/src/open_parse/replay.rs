@@ -33,6 +33,7 @@ pub(super) struct Tokens<'a> {
     limit: usize,
     tokens: Vec<Token>,
     lookup: HashMap<Token, u8>,
+    recent: [u8; 256],
     end: usize,
     root: Option<NamespaceResolver>,
 }
@@ -53,6 +54,7 @@ impl<'a> Tokens<'a> {
             limit,
             tokens: Vec::new(),
             lookup: HashMap::new(),
+            recent: [0; 256],
             end: 0,
             root: None,
         })
@@ -102,7 +104,13 @@ impl<'a> Tokens<'a> {
         {
             return None;
         }
-        let index = if let Some(&index) = self.lookup.get(&token) {
+        // Most cells repeat the same few tag lengths. Check the full
+        // descriptor on a hit because different events can share a slot.
+        let slot = usize::from(len) % 128 + if matches!(kind, Kind::End) { 128 } else { 0 };
+        let cached = self.recent[slot];
+        let index = if self.tokens.get(usize::from(cached)) == Some(&token) {
+            cached
+        } else if let Some(&index) = self.lookup.get(&token) {
             index
         } else {
             let index = u8::try_from(self.tokens.len()).ok()?;
@@ -112,6 +120,7 @@ impl<'a> Tokens<'a> {
             self.tokens.push(token);
             index
         };
+        self.recent[slot] = index;
         self.indices.push(index);
         self.end = end;
         Some(())
