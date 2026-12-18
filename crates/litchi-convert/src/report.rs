@@ -253,6 +253,15 @@ pub enum Location {
         /// The paragraph index within the story.
         index: usize,
     },
+    /// Consecutive paragraphs in one story with the same loss.
+    ParagraphRange {
+        /// The affected story.
+        story: Story,
+        /// Zero-based index of the first paragraph.
+        first: usize,
+        /// Number of affected paragraphs, including the first.
+        count: usize,
+    },
     /// A table of the main story.
     Table {
         /// The table index.
@@ -1058,6 +1067,45 @@ impl<'options> Recorder<'options> {
                 name: name.to_owned(),
             },
         )
+    }
+
+    /// Extend the preceding group in place even if there are intervening
+    /// findings for other properties. An over-budget group stays omitted.
+    #[cfg(feature = "word")]
+    pub(crate) fn paragraph_loss(
+        &mut self,
+        category: Category,
+        location: Location,
+        property: &str,
+        previous: Option<usize>,
+    ) -> Result<usize> {
+        if let Some(slot) = previous
+            && let Location::Paragraph { story, index } = location
+        {
+            let Some(finding) = self.report.findings.get_mut(slot) else {
+                return Ok(slot);
+            };
+            let (prior_story, first, count) = match finding.location {
+                Location::Paragraph { story, index } => (story, index, 1),
+                Location::ParagraphRange {
+                    story,
+                    first,
+                    count,
+                } => (story, first, count),
+                _ => unreachable!("paragraph loss always references paragraphs"),
+            };
+            if prior_story == story && first + count == index {
+                finding.location = Location::ParagraphRange {
+                    story,
+                    first,
+                    count: count + 1,
+                };
+                return Ok(slot);
+            }
+        }
+        let slot = self.report.findings.len();
+        self.unmapped(category, location, property)?;
+        Ok(slot)
     }
 
     /// Ends the conversion with its output.

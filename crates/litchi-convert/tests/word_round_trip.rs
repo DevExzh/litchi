@@ -1886,3 +1886,57 @@ fn omitted_doc_layout_properties_identify_their_source_while_text_survives() {
         assert_eq!(after.body, before.body, "{path}");
     }
 }
+
+#[test]
+fn identical_adjacent_frame_losses_share_a_range_without_hiding_changes() {
+    use litchi_convert::{Location, Reason, Story};
+    let mut builder = litchi_doc::Builder::new();
+    for width in [Some(72), Some(72), Some(72), Some(100), None, Some(100)] {
+        builder
+            .add_paragraph_with_format(
+                "text",
+                Default::default(),
+                litchi_doc::ParagraphFormatting {
+                    frame_width: width,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = builder.build().unwrap().to_bytes().unwrap();
+    let result = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    assert_eq!(
+        word_snapshot(&source, FileFormat::Doc).body,
+        word_snapshot(&result.output, FileFormat::Docx).body
+    );
+    let locations = result
+        .report
+        .findings()
+        .iter()
+        .filter_map(|f| {
+            matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="PAP.frame")
+                .then_some(f.location)
+        })
+        .collect::<Vec<_>>();
+    let story = Story::Main;
+    assert_eq!(
+        locations,
+        [
+            Location::ParagraphRange {
+                story,
+                first: 0,
+                count: 3
+            },
+            Location::Paragraph { story, index: 3 },
+            Location::Paragraph { story, index: 5 }
+        ]
+    );
+    let limited = convert(
+        &source,
+        FileFormat::Docx,
+        &Options::new().limits(litchi_convert::Limits::new().max_findings(1)),
+    )
+    .unwrap();
+    assert_eq!(limited.report.findings()[0].location, locations[0]);
+    assert_eq!(limited.report.omitted_findings(), 2);
+}

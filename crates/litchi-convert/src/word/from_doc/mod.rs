@@ -271,6 +271,7 @@ struct Reader<'d, 'r, 'o> {
     /// Decoded picture bytes the conversion may still hold.
     image_budget: u64,
     paragraph_counter: HashMap<Story, usize>,
+    last_frame: Option<(stories::Frame, usize)>,
     /// Character positions of section marks.
     section_marks: std::collections::HashSet<u32>,
     /// The text boxes written to the model, by header story and shape id.
@@ -303,6 +304,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             blip_hasher: std::collections::hash_map::RandomState::new(),
             image_budget,
             paragraph_counter: HashMap::new(),
+            last_frame: None,
             section_marks: document
                 .sections()
                 .iter()
