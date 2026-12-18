@@ -449,6 +449,61 @@ fn a_new_table_is_native_writable_and_removable() -> TestResult {
 }
 
 #[test]
+fn adding_a_table_preserves_only_addressable_tile_strips() -> TestResult {
+    use litchi_numbers::cell::Value;
+    use litchi_numbers::table::cells::Input;
+    use litchi_numbers::{At, SheetSelector, TableSelector};
+
+    let bytes_in = include_bytes!("../../../test-data/iwork/numbers/tiled-controls.numbers");
+    let package = Package::from_bytes(bytes_in)?;
+    let at = At::from_a1("C260")?;
+    let original = package.table_cell_control_format(0usize, 0usize, at)?;
+    assert!(original.is_some());
+    let source_table = package.sheets()[0].tables().next().ok_or("no template")?;
+    for (rows, last) in [(256, "B256"), (257, "B257")] {
+        let added = package
+            .edit_table_lifecycle(0usize)?
+            .add("Copy", rows, 2)?
+            .commit()?;
+        let empty = Package::from_bytes(&bytes(added.package())?)?;
+        let table = empty.sheets()[0].tables().nth(1).ok_or("no empty table")?;
+        assert_eq!(table.cell_count(), 0);
+        let edit = empty
+            .edit_table_cells(SheetSelector::index(0), TableSelector::index(1))?
+            .set_a1("A1", Input::text("first")?)?
+            .set_a1(last, Input::text("last")?)?
+            .commit()?;
+        let written = Package::from_bytes(&bytes(edit.package())?)?;
+        let table = written.sheets()[0].tables().nth(1).ok_or("no copy")?;
+        assert_eq!(table.cell_count(), 2);
+        for (address, expected) in [("A1", "first"), (last, "last")] {
+            assert!(matches!(table.get_a1(address)?, Some(Value::Text(text)) if text == expected));
+        }
+        let removed = written
+            .edit_table_lifecycle(0usize)?
+            .remove("Copy")?
+            .commit()?;
+        assert_eq!(removed.package().sheets()[0].table_count(), 1);
+        for candidate in [&empty, &written, removed.package()] {
+            let template = candidate.sheets()[0]
+                .tables()
+                .next()
+                .ok_or("lost template")?;
+            assert!(template.iter_cells().eq(source_table.iter_cells()));
+            assert_eq!(
+                candidate.table_cell_control_format(0usize, 0usize, at)?,
+                original
+            );
+        }
+        let restored = added
+            .package()
+            .apply_table_lifecycle(&added.patch().inverse())?;
+        assert_eq!(bytes(restored.package())?, bytes_in);
+    }
+    Ok(())
+}
+
+#[test]
 fn every_corpus_workbook_takes_a_table() -> TestResult {
     use litchi_numbers::table::cells::Input;
     use litchi_numbers::table::lifecycle::Error as TableError;
