@@ -449,11 +449,7 @@ impl Target {
                             return Err(complex());
                         }
                     } else if name == kind.local_name().as_bytes() && word {
-                        let (identity, ty) = crate::footnote::note_metadata(&tag, |key| {
-                            crate::namespace::is_wordprocessing_namespace(
-                                &resolver.resolve_attribute(key).0,
-                            )
-                        })?;
+                        let (identity, ty) = crate::footnote::note_metadata(&tag, resolver)?;
                         if identity == Some(id) {
                             if depth != 1
                                 || scan.target.note.end != 0

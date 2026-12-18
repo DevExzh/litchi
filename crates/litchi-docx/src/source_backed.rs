@@ -1097,6 +1097,29 @@ impl Package {
         self.effective_part_xml(&uri)
     }
 
+    /// Resolve a zero-based visible footnote or endnote position to the
+    /// identifier used for editing. Separator notes do not count.
+    ///
+    /// # Errors
+    /// Returns an error if the source changed or the lookup encounters
+    /// malformed markup.
+    pub fn note_id_at(
+        &self,
+        kind: crate::document::NoteKind,
+        position: litchi_core::Position,
+    ) -> Result<Option<u32>> {
+        let suffix = match kind {
+            crate::document::NoteKind::Footnote => "/footnotes",
+            crate::document::NoteKind::Endnote => "/endnotes",
+        };
+        match self.related_xml(suffix)? {
+            Some(xml) => {
+                crate::footnote::Note::id_at(xml, kind.local_name().as_bytes(), position.get())
+            },
+            None => Ok(None),
+        }
+    }
+
     /// The footnotes of the main document, in part order, without
     /// separators; only the main part's relationships and the footnotes part
     /// are read.

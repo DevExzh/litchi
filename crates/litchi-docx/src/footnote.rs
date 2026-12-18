@@ -18,6 +18,7 @@ use litchi_core::XmlSlice;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::part::Part;
 use quick_xml::events::Event;
+use std::ops::ControlFlow;
 use std::sync::{Arc, LazyLock};
 
 #[derive(Debug, Clone)]
@@ -479,7 +480,7 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn footnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(&xml, || Arc::clone(&xml), b"footnote")
+        Self::extract_notes(xml, b"footnote")
     }
 
     /// The endnotes of an endnotes part payload, in part order, without
@@ -489,19 +490,15 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn endnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(&xml, || Arc::clone(&xml), b"endnote")
+        Self::extract_notes(xml, b"endnote")
     }
 
     /// Extract notes from a part (generic for footnotes and endnotes).
     fn extract_notes_from_part(part: &dyn Part, note_tag: &[u8]) -> Result<Vec<Note>> {
-        Self::extract_notes(part.blob(), || part.blob_arc(), note_tag)
+        Self::extract_notes(part.blob_arc(), note_tag)
     }
 
-    fn extract_notes(
-        blob: &[u8],
-        shared: impl FnOnce() -> Arc<Vec<u8>>,
-        note_tag: &[u8],
-    ) -> Result<Vec<Note>> {
+    fn project(xml: Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>> {
         // `w16du:dateUtc` is a Word 2023 tracked-change attribute and is
         // commonly protected by `mc:Ignorable` in a notes part.  Use the
         // DOCX profile here rather than the format-generic baseline, which
@@ -510,28 +507,56 @@ impl Note {
         capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
-        let source = match litchi_ooxml_common::mce::process_markup_compatibility(
-            blob,
-            &capabilities,
-            &litchi_ooxml_common::mce::Limits::default(),
-        )?
-        .xml
-        {
-            std::borrow::Cow::Borrowed(_) => shared(),
-            std::borrow::Cow::Owned(value) => Arc::new(value),
-        };
+        Ok(
+            match litchi_ooxml_common::mce::process_markup_compatibility(
+                &xml,
+                &capabilities,
+                &litchi_ooxml_common::mce::Limits::default(),
+            )?
+            .xml
+            {
+                std::borrow::Cow::Borrowed(_) => xml,
+                std::borrow::Cow::Owned(value) => Arc::new(value),
+            },
+        )
+    }
+
+    // Positional writes need just the visible identifier. Use the same
+    // projected ranges and identity rules without materializing the catalog.
+    pub(crate) fn id_at(
+        xml: Arc<Vec<u8>>,
+        name: &[u8],
+        mut position: usize,
+    ) -> Result<Option<u32>> {
+        let source = Self::project(xml)?;
+        let mut found = None;
+        crate::namespace::scan_word_elements_with_metadata(
+            &source,
+            name,
+            |tag, _, resolver| note_metadata(tag, resolver),
+            |_, _, (id, kind)| {
+                if id.is_some() && kind.is_normal() {
+                    if position == 0 {
+                        found = id;
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    position -= 1;
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+        Ok(found)
+    }
+
+    fn extract_notes(xml: Arc<Vec<u8>>, note_tag: &[u8]) -> Result<Vec<Note>> {
+        // Release a superseded source buffer before growing the range table.
+        let source = Self::project(xml)?;
         let mut notes = Vec::new();
         crate::namespace::scan_word_elements_with_metadata(
-            source.as_slice(),
+            &source,
             note_tag,
-            |element, resolver| {
-                note_metadata(element, |key| {
-                    crate::namespace::is_wordprocessing_namespace(
-                        &resolver.resolve_attribute(key).0,
-                    )
-                })
-            },
-            |start, length, namespaces, (id, note_type)| {
+            |tag, scopes, resolver| Ok((scopes.capture(resolver)?, note_metadata(tag, resolver)?)),
+            |start, length, (namespaces, (id, note_type))| {
                 if let Some(id) = id
                     && note_type.is_normal()
                 {
@@ -544,7 +569,7 @@ impl Note {
                         namespaces,
                     ));
                 }
-                Ok(())
+                Ok(ControlFlow::Continue(()))
             },
         )?;
         Ok(notes)
@@ -555,7 +580,7 @@ impl Note {
 /// attributes in scope at this exact start tag.
 pub(crate) fn note_metadata(
     element: &quick_xml::events::BytesStart<'_>,
-    word: impl Fn(quick_xml::name::QName<'_>) -> bool,
+    resolver: &quick_xml::name::NamespaceResolver,
 ) -> Result<(Option<u32>, NoteType)> {
     let mut id = None;
     let mut kind = None;
@@ -564,7 +589,9 @@ pub(crate) fn note_metadata(
         let local = attr.key.local_name();
         if !matches!(local.as_ref(), b"id" | b"type")
             || attr.key.as_ref().starts_with(b"xmlns:")
-            || !word(attr.key)
+            || !crate::namespace::is_wordprocessing_namespace(
+                &resolver.resolve_attribute(attr.key).0,
+            )
         {
             continue;
         }

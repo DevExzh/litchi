@@ -272,10 +272,13 @@ impl Docx {
         props: &Props<'_>,
         budget: usize,
     ) -> Result<Self> {
-        let id = super::notes(self, kind)?
-            .get(index.get())
-            .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?
-            .id();
+        let id = match self.owner() {
+            super::DocxOwner::Source(source) => source.note_id_at(kind, index)?,
+            super::DocxOwner::Eager(_) => super::notes(self, kind)?
+                .get(index.get())
+                .map(litchi_docx::footnote::Note::id),
+        }
+        .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
         let editor = self.edit_for_write_with_snapshot_budget(budget)?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(eager) = &mut edit else {

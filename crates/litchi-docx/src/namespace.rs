@@ -497,18 +497,16 @@ pub(crate) fn scan_word_element_ranges_with_context_until(
 pub(crate) fn scan_word_elements_with_metadata<T>(
     xml: &[u8],
     name: &[u8],
-    mut metadata: impl FnMut(&BytesStart<'_>, &NamespaceResolver) -> Result<T>,
-    mut emit: impl FnMut(u32, u32, NamespaceBindings, T) -> Result<()>,
+    metadata: impl FnMut(&BytesStart<'_>, &mut NamespaceCapture, &NamespaceResolver) -> Result<T>,
+    mut emit: impl FnMut(u32, u32, T) -> Result<std::ops::ControlFlow<()>>,
 ) -> Result<()> {
     scan_word_element_ranges_impl(
         xml,
         &[],
         &[name],
-        |tag, scopes, resolver| Ok((scopes.capture(resolver)?, metadata(tag, resolver)?)),
+        metadata,
         |_| false,
-        |_, start, length, (namespaces, data)| {
-            emit(start, length, namespaces, data).map(|()| std::ops::ControlFlow::Continue(()))
-        },
+        |_, start, length, data| emit(start, length, data),
     )
 }
 
