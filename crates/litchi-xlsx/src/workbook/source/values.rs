@@ -32,9 +32,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::Pins;
 use super::blocks::Blocks;
 use super::cursor::Prefix;
-use crate::cell::Store;
 
 /// Logical ceiling on the parsed worksheet values one workbook retains.
 ///
@@ -96,8 +96,7 @@ pub(super) enum Axis {
 /// One retained value.
 #[derive(Clone)]
 pub(super) enum Cached {
-    Grid(Arc<Store>),
-    Projection(Arc<super::Projection>),
+    Grid(Arc<Pins>),
     Blocks(Arc<Blocks>),
     Prefix(Arc<Prefix>),
 }
@@ -105,7 +104,7 @@ pub(super) enum Cached {
 impl Cached {
     const fn axis(&self) -> Axis {
         match self {
-            Self::Grid(_) | Self::Projection(_) => Axis::Grid,
+            Self::Grid(_) => Axis::Grid,
             Self::Blocks(_) => Axis::Blocks,
             Self::Prefix(_) => Axis::Prefix,
         }
@@ -114,8 +113,9 @@ impl Cached {
     /// Whether only the cache holds this value.
     fn is_clean(&self) -> bool {
         match self {
-            Self::Grid(value) => Arc::strong_count(value) == 1,
-            Self::Projection(value) => Arc::strong_count(value) == 1,
+            Self::Grid(value) => {
+                Arc::strong_count(value) == 1 && value.grid.get().is_none_or(super::Grid::is_clean)
+            },
             Self::Blocks(value) => Arc::strong_count(value) == 1,
             Self::Prefix(value) => Arc::strong_count(value) == 1 && value.is_clean(),
         }
@@ -253,11 +253,11 @@ impl ValueCache {
                 ) => offered.rows() > held.rows() && weight <= max_weight,
                 (
                     Some(Entry {
-                        value: Cached::Projection(_),
+                        value: Cached::Grid(held),
                         ..
                     }),
-                    Cached::Grid(_),
-                ) => true,
+                    Cached::Grid(offered),
+                ) => held.projection.is_some() && offered.grid.get().is_some(),
                 _ => false,
             };
             if replace {

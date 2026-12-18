@@ -473,17 +473,25 @@ pub struct SourceWorksheet {
 
 // Keep handles small when walking nodes. Allocate the pins only on a
 // successful read, and share them with clones even after cache eviction.
-#[derive(Default)]
 struct Pins {
     grid: OnceLock<Grid>,
-    projection: OnceLock<ProjectionPin>,
+    projection: Option<ProjectionPin>,
+}
+
+impl Pins {
+    fn projected(projection: ProjectionPin) -> Arc<Self> {
+        Arc::new(Self {
+            grid: OnceLock::new(),
+            projection: Some(projection),
+        })
+    }
 }
 
 enum ProjectionPin {
     // Immutable byte input already used selected streaming for point reads.
     // Reuse traversals on this handle without changing that limit policy.
     Owned(Box<Snapshot>),
-    Positional(Arc<Projection>),
+    Positional(Box<Projection>),
 }
 
 impl std::fmt::Debug for SourceBackedWorkbook {
@@ -1277,8 +1285,28 @@ impl SourceWorksheet {
         }
     }
 
-    fn pins(&self) -> &Pins {
-        self.pins.get_or_init(Arc::default)
+    // A warm query needs only an Arc clone. If this handle already pins a
+    // compact snapshot, preserve iterators borrowing it and attach the full
+    // grid built from the same records.
+    fn pin_cells(&self, pins: Arc<Pins>) {
+        if let Err(incoming) = self.pins.set(pins)
+            && let Some(grid) = incoming.grid.get()
+            && let Some(current) = self.pins.get()
+        {
+            let _pinned = current.grid.set(grid.clone());
+        }
+    }
+
+    fn publish_cells(&self, pins: Arc<Pins>, weight: usize) -> Result<()> {
+        let value =
+            self.owner
+                .values()
+                .publish(self.data.position, values::Cached::Grid(pins), weight);
+        let values::Cached::Grid(pins) = value else {
+            return Err(invalid("worksheet grid cache returned another value kind"));
+        };
+        self.pin_cells(pins);
+        Ok(())
     }
 
     fn grid_ref(&self) -> Option<&Grid> {
@@ -1286,14 +1314,14 @@ impl SourceWorksheet {
     }
 
     fn projection(&self) -> Option<&Projection> {
-        match self.pins.get()?.projection.get()? {
+        match self.pins.get()?.projection.as_ref()? {
             ProjectionPin::Positional(indexed) => Some(indexed),
             ProjectionPin::Owned(_) => None,
         }
     }
 
     fn snapshot(&self) -> Option<&Snapshot> {
-        match self.pins.get()?.projection.get()? {
+        match self.pins.get()?.projection.as_ref()? {
             ProjectionPin::Positional(indexed) => Some(&indexed.snapshot),
             ProjectionPin::Owned(snapshot) => Some(snapshot),
         }
@@ -2037,21 +2065,11 @@ impl SourceWorksheet {
         self.owner.package.source_version()?;
         let _publish_result = self.data.tolerance.set(parsed.tolerance_report().clone());
         let weight = parsed.weight_bytes();
-        let store = match self.owner.values().publish(
-            self.data.position,
-            values::Cached::Grid(Arc::new(parsed)),
-            weight,
-        ) {
-            values::Cached::Grid(store) => store,
-            values::Cached::Blocks(_)
-            | values::Cached::Prefix(_)
-            | values::Cached::Projection(_) => {
-                return Err(invalid(
-                    "source-backed worksheet grid cache returned another value kind",
-                ));
-            },
-        };
-        let _publish_result = self.pins().grid.set(Grid::new(store));
+        let pins = Arc::new(Pins {
+            grid: OnceLock::from(Grid::new(Arc::new(parsed))),
+            projection: None,
+        });
+        self.publish_cells(pins, weight)?;
         self.grid_ref()
             .map(|grid| CellRead::Grid(grid.store()))
             .ok_or_else(|| {
@@ -2072,8 +2090,8 @@ impl SourceWorksheet {
         let Some(snapshot) = records.into_snapshot(strings) else {
             return Ok(None);
         };
-        let pin = if owned {
-            ProjectionPin::Owned(Box::new(snapshot))
+        if owned {
+            self.pin_cells(Pins::projected(ProjectionPin::Owned(Box::new(snapshot))));
         } else {
             let Some(indexed) = snapshot.indexed() else {
                 return Ok(None);
@@ -2081,17 +2099,11 @@ impl SourceWorksheet {
             let weight = indexed.weight_bytes();
             self.owner.execution_check()?;
             self.owner.package.source_version()?;
-            let published = self.owner.values().publish(
-                self.data.position,
-                values::Cached::Projection(Arc::new(indexed)),
+            self.publish_cells(
+                Pins::projected(ProjectionPin::Positional(Box::new(indexed))),
                 weight,
-            );
-            let values::Cached::Projection(indexed) = published else {
-                return Err(invalid("worksheet cache did not publish the projection"));
-            };
-            ProjectionPin::Positional(indexed)
-        };
-        let _pinned = self.pins().projection.set(pin);
+            )?;
+        }
         let snapshot = self
             .snapshot()
             .ok_or_else(|| invalid("worksheet snapshot was not pinned"))?;
@@ -2119,21 +2131,12 @@ impl SourceWorksheet {
         if self.grid_ref().is_some() {
             return;
         }
-        match self
-            .owner
-            .values()
-            .get(self.data.position, values::Axis::Grid, record_miss)
+        if let Some(values::Cached::Grid(pins)) =
+            self.owner
+                .values()
+                .get(self.data.position, values::Axis::Grid, record_miss)
         {
-            Some(values::Cached::Grid(store)) => {
-                let _pinned = self.pins().grid.set(Grid::new(store));
-            },
-            Some(values::Cached::Projection(snapshot)) => {
-                let _pinned = self
-                    .pins()
-                    .projection
-                    .set(ProjectionPin::Positional(snapshot));
-            },
-            _ => (),
+            self.pin_cells(pins);
         }
     }
 

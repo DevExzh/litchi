@@ -51,6 +51,11 @@ impl Grid {
         Self { store }
     }
 
+    /// A grid clone may outlive the worksheet handle that pinned it.
+    pub(super) fn is_clean(&self) -> bool {
+        Arc::strong_count(&self.store) == 1
+    }
+
     pub(super) fn store(&self) -> &Store {
         &self.store
     }
