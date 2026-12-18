@@ -1145,7 +1145,7 @@ fn formatted_text_with_room_for_layout_keeps_the_assignment() {
 }
 
 #[test]
-fn uncertain_layout_cost_matches_the_atomic_replay_on_a_renamed_sheet() {
+fn layout_on_a_renamed_sheet_is_kept_only_when_the_replay_fits() {
     let blank = create(FileFormat::Xlsx).unwrap();
     let renamed = blank
         .set("/sheet[1]", Props::new().with(Key::wire("name"), "Data"))
@@ -1160,8 +1160,10 @@ fn uncertain_layout_cost_matches_the_atomic_replay_on_a_renamed_sheet() {
         complete.push(extra);
         let fits = blank.batch(&complete, BatchMode::Atomic).is_ok();
         let planned = source.set("/sheet[1]", layout).unwrap().dump().unwrap();
-        assert_eq!(planned.warnings().is_empty(), fits);
-        assert_eq!(planned.items().len(), complete.len() - usize::from(!fits));
+        let kept = planned.items().len() == complete.len();
+        assert_eq!(planned.warnings().is_empty(), kept);
+        assert!(fits || !kept);
+        assert_eq!(kept, length == 1024);
         blank.batch(planned.items(), BatchMode::Atomic).unwrap();
     }
 }
