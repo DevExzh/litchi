@@ -252,6 +252,65 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
+fn table_insertions_seed_cells_and_round_trip_at_each_position() {
+    use litchi_ops::{Key, Placement};
+    let table = "/slide[1]/table[1]";
+    each_owner(&table_deck(), |source| {
+        for (placement, at) in [
+            (Placement::Start, 1),
+            (Placement::after("/slide[1]/table[1]/tr[1]").unwrap(), 2),
+            (Placement::End, 3),
+        ] {
+            let row = source
+                .add(
+                    table,
+                    NewNode::wire("row")
+                        .prop(Key::wire("height"), "0.5in")
+                        .prop(Key::wire("cols"), 3)
+                        .prop(Key::wire("c2"), "新")
+                        .at(placement),
+                )
+                .unwrap();
+            let path = format!("{table}/tr[{at}]");
+            assert_eq!(row.path.to_string(), path);
+            let read = reopen(&row.file);
+            assert_eq!(text(&read, &format!("{path}/tc[2]")), "新");
+            assert_eq!(prop(&read, &path, "height").as_deref(), Some("1.27cm"));
+            let restored = reopen(&read.remove(path.as_str()).unwrap());
+            assert_eq!(text(&restored, &format!("{table}/tr[2]/tc[2]")), "B2");
+        }
+        for at in [0, 1, 3] {
+            let col = source
+                .add(
+                    table,
+                    NewNode::wire("column")
+                        .prop(Key::wire("width"), "1in")
+                        .prop(Key::wire("text"), "all")
+                        .at(Placement::Position(litchi_core::Position::new(at))),
+                )
+                .unwrap();
+            let path = format!("{table}/col[{}]", at + 1);
+            assert_eq!(col.path.to_string(), path);
+            let read = reopen(&col.file);
+            assert_eq!(prop(&read, &path, "width").as_deref(), Some("2.54cm"));
+            for row in 1..=2 {
+                assert_eq!(
+                    text(&read, &format!("{table}/tr[{row}]/tc[{}]", at + 1)),
+                    "all"
+                );
+            }
+            let restored = reopen(&read.remove(path.as_str()).unwrap());
+            assert_eq!(text(&restored, &format!("{table}/tr[2]/tc[3]")), "C2");
+        }
+        assert!(
+            source
+                .add(table, NewNode::wire("tr").prop(Key::wire("cols"), 2))
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn table_cell_text_and_grid_changes_round_trip() {
     each_owner(&table_deck(), |source| {
         let before = source.to_bytes().unwrap();
@@ -326,7 +385,7 @@ fn table_cell_text_and_grid_changes_round_trip() {
             source
                 .add(
                     table,
-                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c1"), "discard")
+                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c4"), "outside")
                 )
                 .is_err()
         );

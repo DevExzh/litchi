@@ -1548,128 +1548,134 @@
       ],
       "properties": {
         "c1": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c10": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c11": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c12": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c13": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c14": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c15": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c16": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c17": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c18": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c19": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c2": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c20": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c3": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c4": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c5": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c6": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c7": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c8": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "c9": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
+        "cols": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         }
@@ -3801,9 +3807,15 @@
         ]
       },
       "properties": {
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         }
@@ -4253,8 +4265,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert one empty row or column at a position, start or end",
-      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
+      "followUp": "Insert at a grid edge outside merged cells",
+      "reason": "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell."
     },
     {
       "subject": "operation",
@@ -4262,8 +4274,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Insert one empty row or column at a position, start or end",
-      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
+      "followUp": "Insert at a grid edge outside merged cells",
+      "reason": "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell."
     },
     {
       "subject": "operation",
@@ -4271,8 +4283,8 @@
       "element": "tr",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column of an unmerged rectangular table",
-      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
+      "followUp": "Select a single row or column that leaves a visible grid",
+      "reason": "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal."
     },
     {
       "subject": "operation",
@@ -4280,8 +4292,8 @@
       "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "Select a single row or column of an unmerged rectangular table",
-      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
+      "followUp": "Select a single row or column that leaves a visible grid",
+      "reason": "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal."
     },
     {
       "subject": "operation",

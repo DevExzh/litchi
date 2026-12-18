@@ -735,18 +735,36 @@ const ROW_PROPS: &[PropSpec] = &[
     PropSpec::new("c20", ValueType::Text),
 ];
 
-const fn row_entries() -> [crate::registry::Entry<usize>; ROW_PROPS.len()] {
-    let mut entries = [crate::registry::Entry::read(ROW_PROPS[0]); ROW_PROPS.len()];
+const fn add_only(mut spec: PropSpec) -> crate::registry::Entry<usize> {
+    spec.access.get = false;
+    let mut entry = crate::registry::Entry::read(spec);
+    entry.access = crate::registry::Access::Add(0);
+    entry
+}
+
+const fn row_entries() -> [crate::registry::Entry<usize>; ROW_PROPS.len() + 1] {
+    let mut entries = [add_only(PropSpec::new("cols", ValueType::Int)); ROW_PROPS.len() + 1];
+    entries[0] = crate::registry::Entry::read(ROW_PROPS[0]);
+    entries[0].access = crate::registry::Access::Add(0);
     let mut index = 1;
-    while index < entries.len() {
+    while index < ROW_PROPS.len() {
         entries[index] = crate::registry::Entry::read(ROW_PROPS[index]);
-        entries[index].access = crate::registry::Access::Set(index - 1);
+        entries[index].access = crate::registry::Access::SetAndAdd(index - 1);
         index += 1;
     }
     entries
 }
-pub(super) const ROW_WRITE_TABLE: crate::registry::Table<usize, { ROW_PROPS.len() }, 0> =
+pub(super) const ROW_WRITE_TABLE: crate::registry::Table<usize, { ROW_PROPS.len() + 1 }, 0> =
     crate::registry::Table::new(row_entries(), []);
+
+pub(super) const COLUMN_WRITE_TABLE: crate::registry::Table<usize, 2, 0> = {
+    let mut width = crate::registry::Entry::read(COLUMN_PROPS[0]);
+    width.access = crate::registry::Access::Add(0);
+    crate::registry::Table::new(
+        [width, add_only(PropSpec::new("text", ValueType::Text))],
+        [],
+    )
+};
 
 /// A table cell: one cell shape; its text is the node's text
 /// member and `text` a write-only registry key, as for paragraphs.
