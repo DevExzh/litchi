@@ -13,9 +13,7 @@
 //! transitional or strict WordprocessingML namespace; an undeclared prefix,
 //! or no prefix without a default namespace, counts only when the fragment's
 //! own root is written that way, because a fragment cut from a part does not
-//! carry the declarations of the part's root. Names are resolved only where a
-//! property can sit; an undeclared prefix is compared in place rather than
-//! copied.
+//! carry the declarations of the part's root.
 
 use std::borrow::Cow;
 
@@ -23,7 +21,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName};
+use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 use smallvec::SmallVec;
 
@@ -101,6 +99,31 @@ pub(super) fn resolve<'r>(
     }
 }
 
+/// Looking up one prefix avoids enumerating every unshadowed declaration
+/// for every property and attribute. The binding iterator excludes the two
+/// built-in prefixes. Keep its semantics for those names and for long
+/// prefixes, since quick-xml copies the prefix on a failed lookup.
+fn resolve_name<'r>(
+    resolver: &'r NamespaceResolver,
+    name: QName<'_>,
+    element: bool,
+) -> Resolution<'r> {
+    let prefix = name.prefix();
+    if let Some(prefix) = prefix {
+        if prefix.is_xml() || prefix.is_xmlns() {
+            return Resolution::Undeclared;
+        }
+        if prefix.into_inner().len() > 32 {
+            return resolve(resolver, Some(prefix.into_inner()), element);
+        }
+    }
+    match resolver.resolve_prefix(prefix, element) {
+        ResolveResult::Bound(Namespace(namespace)) => Resolution::Bound(namespace),
+        ResolveResult::Unbound => Resolution::Unbound,
+        ResolveResult::Unknown(_) => Resolution::Undeclared,
+    }
+}
+
 /// The name, split into local name and prefix bytes.
 pub(super) fn split<'n>(name: QName<'n>) -> (&'n [u8], Option<&'n [u8]>) {
     let (local, prefix) = name.decompose();
@@ -137,18 +160,21 @@ impl Context<'_> {
         element: &'e BytesStart<'_>,
         mut visit: impl FnMut(&[u8], Cow<'e, str>),
     ) -> Result<()> {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut first = None;
+        let mut rest = std::collections::BTreeSet::new();
         for attribute in element.checked_attributes() {
             let attribute =
                 attribute.map_err(|_| Error::Xml("malformed direct-property XML".into()))?;
             let (local, prefix) = split(attribute.key);
             if !self
                 .root
-                .is_word(prefix, resolve(self.resolver, prefix, false))
+                .is_word(prefix, resolve_name(self.resolver, attribute.key, false))
             {
                 continue;
             }
-            if !seen.insert(local) {
+            if first.is_none() {
+                first = Some(local);
+            } else if first == Some(local) || !rest.insert(local) {
                 return Err(Error::Xml("duplicate Word property attribute".into()));
             }
             let value = attribute
@@ -264,7 +290,7 @@ pub(super) fn walk<'i>(
                         "Word {what} XML has more than one root"
                     )));
                 }
-                let resolution = resolve(reader.resolver(), prefix, true);
+                let resolution = resolve_name(reader.resolver(), element.name(), true);
                 let written = match resolution {
                     Resolution::Bound(_) => Root::Bound,
                     Resolution::Undeclared => {
@@ -286,7 +312,10 @@ pub(super) fn walk<'i>(
                 let Some(written) = fragment.as_ref() else {
                     continue;
                 };
-                if !written.is_word(prefix, resolve(reader.resolver(), prefix, true)) {
+                if !written.is_word(
+                    prefix,
+                    resolve_name(reader.resolver(), element.name(), true),
+                ) {
                     continue;
                 }
                 let bit = 1u32 << index;
@@ -309,7 +338,7 @@ pub(super) fn walk<'i>(
                     continue;
                 }
                 let resolver = reader.resolver();
-                if !written.is_word(prefix, resolve(resolver, prefix, true)) {
+                if !written.is_word(prefix, resolve_name(resolver, element.name(), true)) {
                     continue;
                 }
                 let context = Context {
@@ -349,7 +378,7 @@ pub(crate) fn audit_attributes(
         let attribute =
             attribute.map_err(|_| Error::Xml("malformed property XML attribute".into()))?;
         let (local, prefix) = split(attribute.key);
-        let key = match resolve(resolver, prefix, false) {
+        let key = match resolve_name(resolver, attribute.key, false) {
             Resolution::Bound(namespace) => (0, namespace, local),
             Resolution::Unbound => (1, &b""[..], local),
             Resolution::Undeclared => (2, prefix.unwrap_or_default(), local),
@@ -383,5 +412,41 @@ fn expanded_attribute_duplicates_cross_the_inline_storage_boundary() {
         assert!(
             matches!(error, Error::Xml(message) if message == "duplicate expanded property XML attribute")
         );
+    }
+}
+
+#[test]
+fn direct_lookup_matches_visible_bindings_across_scope_changes() {
+    let xml = br#"<r xmlns='a' xmlns:w='b' xmlns:other='b'
+        xmlns:exceptionallyLongPropertyNamespacePrefix='c'>
+        <p xmlns:w='d' xmlns=''/><p xmlns:w=''/><p/>
+    </r>"#;
+    let mut reader = NsReader::from_reader(xml.as_slice());
+    while !matches!(reader.read_event().unwrap(), Event::Eof) {
+        for name in [
+            &b"w:x"[..],
+            b"other:x",
+            b"unknown:x",
+            b"x",
+            b"xml:space",
+            b"xmlns:w",
+            b"exceptionallyLongPropertyNamespacePrefix:x",
+            b":x",
+        ] {
+            let name = QName(name);
+            for element in [true, false] {
+                let old = resolve(reader.resolver(), split(name).1, element);
+                let new = resolve_name(reader.resolver(), name, element);
+                assert!(
+                    match (old, new) {
+                        (Resolution::Bound(a), Resolution::Bound(b)) => a == b,
+                        (Resolution::Unbound, Resolution::Unbound)
+                        | (Resolution::Undeclared, Resolution::Undeclared) => true,
+                        _ => false,
+                    },
+                    "{name:?}, element={element}"
+                );
+            }
+        }
     }
 }

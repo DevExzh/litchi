@@ -44,7 +44,7 @@ impl Paragraph {
                 Ok(litchi_doc::parts::text::display_text_breaks(paragraph.text()?).into_owned())
             },
             #[cfg(feature = "docx")]
-            Self::Docx(paragraph) => Ok(paragraph.text()?.to_owned()),
+            Self::Docx(paragraph) => Ok(paragraph.text()?),
             #[cfg(feature = "rtf")]
             Self::Rtf(paragraph) => Ok(paragraph.text()),
             #[cfg(feature = "odt")]
