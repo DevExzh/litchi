@@ -434,14 +434,6 @@ pub enum Bullet {
         size: Option<u32>,
         color: Option<Color>,
     },
-    /// A character bullet with an absolute font size.
-    CharPoints {
-        character: char,
-        font: Option<String>,
-        /// Hundredths of a point, independent of the text size.
-        size: u32,
-        color: Option<Color>,
-    },
     /// Automatic numbering.
     Number { scheme: Numbering, start_at: u16 },
 }

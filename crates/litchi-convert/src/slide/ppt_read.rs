@@ -6,7 +6,7 @@
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
 mod inheritance;
-use inheritance::{BulletStyle, Level, MasterText, nondefault_wrap};
+use inheritance::{BulletLosses, BulletStyle, Level, MasterText, nondefault_wrap};
 
 use std::collections::HashMap;
 
@@ -1133,7 +1133,10 @@ impl Reader<'_, '_, '_> {
         // are checked with their body/title defaults at the point of use.
         for kind in [0, 1, 4] {
             for level in &text.kinds[kind] {
-                for (lost, field) in level.bullet.losses(self) {
+                for (lost, field) in level.bullet.losses(self).into_iter().chain([(
+                    level.bullet.absolute_size(),
+                    "TxMasterStyleAtom.bullet.size.points",
+                )]) {
                     if lost && !losses[first..].iter().any(|&(_, _, n)| n == field) {
                         losses.push((index, Category::ParagraphFormatting, field));
                     }
@@ -2042,7 +2045,7 @@ impl Reader<'_, '_, '_> {
                 "TextPFRun.wrapFlags",
             )?;
         }
-        let (mut body, sites, approximated) = self.paragraphs(
+        let (mut body, sites, losses) = self.paragraphs(
             kind,
             extractor.text(),
             extractor.runs(),
@@ -2050,7 +2053,14 @@ impl Reader<'_, '_, '_> {
             &interactions,
             &mut fields,
         );
-        if approximated {
+        if losses.absolute_size {
+            self.recorder.unmapped(
+                Category::ParagraphFormatting,
+                location,
+                "TextPFRun.bullet.size.points",
+            )?;
+        }
+        if losses.approximated {
             self.recorder.degraded(
                 Category::ParagraphFormatting,
                 location,
@@ -2077,8 +2087,8 @@ impl Reader<'_, '_, '_> {
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
         links: &[(usize, usize, Link)],
         fields: &mut HashMap<usize, super::headers::Marker>,
-    ) -> (TextBody, Vec<super::headers::FieldSite>, bool) {
-        let mut approximated = false;
+    ) -> (TextBody, Vec<super::headers::FieldSite>, BulletLosses) {
+        let mut losses = BulletLosses::default();
         let mut sites = Vec::new();
         let characters: Vec<char> = text.chars().collect();
         let run_at = |position: usize| {
@@ -2170,7 +2180,7 @@ impl Reader<'_, '_, '_> {
                     props.link = None;
                     props
                 });
-                approximated |= self.resolve_paragraph(kind, formatting, &mut paragraph);
+                self.resolve_paragraph(kind, formatting, &mut paragraph, &mut losses);
                 body.paragraphs.push(paragraph);
                 if at_end {
                     break;
@@ -2184,7 +2194,7 @@ impl Reader<'_, '_, '_> {
         if text.ends_with('\r') && body.paragraphs.len() > 1 {
             body.paragraphs.pop();
         }
-        (body, sites, approximated)
+        (body, sites, losses)
     }
 
     fn para_props(&self, formatting: &ParagraphRunFormatting) -> ParaProps {

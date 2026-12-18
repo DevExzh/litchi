@@ -1604,21 +1604,11 @@ impl Reader<'_> {
             .and_then(|c| c.attr("char"))
             .and_then(|c| c.chars().next())
         {
-            bullet = if let Some(points) = element.child("buSzPts").and_then(|s| s.attr_i64("val"))
-            {
-                Bullet::CharPoints {
-                    character,
-                    font,
-                    size: points.clamp(100, 400_000) as u32,
-                    color,
-                }
-            } else {
-                Bullet::Char {
-                    character,
-                    font,
-                    size,
-                    color,
-                }
+            bullet = Bullet::Char {
+                character,
+                font,
+                size,
+                color,
             };
         } else if let Some(number) = element.child("buAutoNum") {
             let scheme = match number.attr("type").unwrap_or_default() {

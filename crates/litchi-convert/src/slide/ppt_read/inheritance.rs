@@ -89,23 +89,21 @@ impl BulletStyle {
         let color = self
             .color
             .and_then(|raw| reader.text_color(raw.cast_signed()));
-        match self.size {
-            // [MS-PPT] 2.2.3 stores absolute sizes as negative whole points.
-            Some(points @ -4000..=-1) => Bullet::CharPoints {
-                character,
-                font,
-                size: u32::from(points.unsigned_abs()) * 100,
-                color,
-            },
-            percent => Bullet::Char {
-                character,
-                font,
-                size: percent
-                    .filter(|&n| n > 0)
-                    .map(|n| u32::from(n.unsigned_abs()) * 1000),
-                color,
-            },
+        Bullet::Char {
+            character,
+            font,
+            size: self
+                .size
+                .filter(|&n| n > 0)
+                .map(|n| u32::from(n.unsigned_abs()) * 1000),
+            color,
         }
+    }
+
+    // [MS-PPT] 2.2.3 stores absolute sizes as negative whole points.
+    // The authoring model accepts only percentages.
+    pub(super) fn absolute_size(self) -> bool {
+        self.flags & 1 != 0 && matches!(self.size, Some(-4000..=-1))
     }
 
     pub(super) fn losses(self, reader: &Reader<'_, '_, '_>) -> [(bool, &'static str); 4] {
@@ -265,13 +263,20 @@ pub(super) fn nondefault_wrap(mask: u32, flags: u16) -> bool {
     flags & ((mask >> 17) as u16 & 7) != ((mask >> 17) as u16 & 7)
 }
 
+#[derive(Default)]
+pub(super) struct BulletLosses {
+    pub absolute_size: bool,
+    pub approximated: bool,
+}
+
 impl Reader<'_, '_, '_> {
     pub(super) fn resolve_paragraph(
         &mut self,
         kind: usize,
         direct: Option<&ParagraphRunFormatting>,
         paragraph: &mut Paragraph,
-    ) -> bool {
+        losses: &mut BulletLosses,
+    ) {
         let master = self
             .active_master
             .and_then(|idx| self.master_text.get_mut(idx));
@@ -318,17 +323,20 @@ impl Reader<'_, '_, '_> {
             }
         }
         if !bullet.specified() {
-            return false;
+            return;
         }
         let inherited = base.map(|l| l.bullet).unwrap_or_default();
         let effective = bullet.over(inherited).valid_payloads();
         paragraph.props.bullet = effective.bullet(self);
-        let (color, font) = match &mut paragraph.props.bullet {
-            Bullet::Char { color, font, .. } | Bullet::CharPoints { color, font, .. } => {
-                (color, font)
-            },
-            _ => return false,
+        let Bullet::Char {
+            color, font, size, ..
+        } = &mut paragraph.props.bullet
+        else {
+            return;
         };
+        // Base master losses are reported once on the master.
+        losses.absolute_size |=
+            effective.absolute_size() && (bullet.size.is_some() || !inherited.absolute_size());
         // Cancelled overrides follow the first run. The colour and face
         // can be fixed to the visible values, but lose the live link.
         let first = paragraph
@@ -345,11 +353,10 @@ impl Reader<'_, '_, '_> {
                 .and_then(|r| r.latin.clone())
                 .or_else(|| base?.run.latin.clone());
         }
-        if cancelled & 8 != 0
-            && let Bullet::Char { size, .. } = &mut paragraph.props.bullet
-        {
+        if cancelled & 8 != 0 {
             *size = Some(100_000);
         }
-        cancelled & 6 != 0 || effective.losses(self).iter().any(|(lost, _)| *lost)
+        losses.approximated |=
+            cancelled & 6 != 0 || effective.losses(self).iter().any(|(lost, _)| *lost);
     }
 }

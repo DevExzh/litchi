@@ -1185,7 +1185,7 @@ fn sparse_master_levels_inherit_enablement_but_supply_their_own_values() {
 }
 
 #[test]
-fn inherited_bullet_sizes_keep_their_units_and_range() {
+fn inherited_bullet_sizes_preserve_percentages_and_report_absolute_points() {
     use litchi_convert::{Error, OnLoss, Reason};
     use litchi_pptx::authoring::Bullet;
     let source = include_bytes!(
@@ -1211,10 +1211,15 @@ fn inherited_bullet_sizes_keep_their_units_and_range() {
             FileFormat::Pptx,
             &Options::new().on_loss(OnLoss::Fail),
         );
-        if !matches!(size,-4000..=-1|25..=400) {
+        if !(25..=400).contains(&size) {
+            let expected = if (-4000..=-1).contains(&size) {
+                "TxMasterStyleAtom.bullet.size.points"
+            } else {
+                "TxMasterStyleAtom.bullet.size"
+            };
             assert!(
                 matches!(strict,Err(Error::LossRefused{finding})
-                if matches!(&finding.reason,Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.bullet.size")),
+                if matches!(&finding.reason,Reason::UnmappedSourceItem{name} if name==expected)),
                 "{size}"
             );
             continue;
@@ -1235,15 +1240,9 @@ fn inherited_bullet_sizes_keep_their_units_and_range() {
             .split("</a:lvl2pPr>")
             .next()
             .unwrap();
-        if size < 0 {
-            let value = u32::from(size.unsigned_abs()) * 100;
-            assert!(matches!(bullet,Bullet::CharPoints{size,..} if *size==value));
-            assert!(props.contains(&format!(r#"<a:buSzPts val="{value}"/>"#)));
-        } else {
-            let value = u32::from(size.unsigned_abs()) * 1000;
-            assert!(matches!(bullet,Bullet::Char{size:Some(v),..} if *v==value));
-            assert!(props.contains(&format!(r#"<a:buSzPct val="{value}"/>"#)));
-        }
+        let value = u32::from(size.unsigned_abs()) * 1000;
+        assert!(matches!(bullet,Bullet::Char{size:Some(v),..} if *v==value));
+        assert!(props.contains(&format!(r#"<a:buSzPct val="{value}"/>"#)));
     }
 }
 
@@ -1305,17 +1304,16 @@ fn masked_payloads_cannot_override_valid_master_bullet_properties() {
 }
 
 #[test]
-fn slide_absolute_bullet_size_survives_both_formats() {
+fn slide_absolute_bullet_size_is_reported_on_the_source_shape() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
     let input = bullet_slide(0x48, 8, &(-15i16).to_le_bytes());
-    let first = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
-    let back = convert(&first.output, FileFormat::Ppt, &Options::new()).unwrap();
-    litchi_ppt::Package::from_bytes(&back.output).unwrap();
-    let second = convert(&back.output, FileFormat::Pptx, &Options::new()).unwrap();
-    for bytes in [first.output, second.output] {
-        let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
-        let slide = xml(package.opc().unwrap(), "/ppt/slides/slide3.xml");
-        assert!(slide.contains(r#"<a:buSzPts val="1500"/>"#), "{slide}");
-    }
+    let (pkg, report) = reopen(&input);
+    let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide3.xml");
+    assert!(!slide.contains(r#"buSzPct val="15000""#));
+    assert!(report.findings_in(Category::ParagraphFormatting).any(|f| {
+        matches!(f.location, Location::Shape {container: ShapeContainer::Slide(2), ..}) &&
+        matches!(&f.reason, Reason::UnmappedSourceItem {name} if name=="TextPFRun.bullet.size.points")
+    }));
 }
 
 #[test]
