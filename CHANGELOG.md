@@ -365,7 +365,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
+- Opening XLS workbooks with many numbers, blank cells or shared string references uses less CPU.
 - Reading all cells in large XLSX workbooks uses less memory for explicitly addressed rows with simple values and cached numeric formulas. XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
