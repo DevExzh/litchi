@@ -17,7 +17,6 @@ use crate::paragraph::{Paragraph, extract_word_text};
 use litchi_core::XmlSlice;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::part::Part;
-use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::sync::{Arc, LazyLock};
 
@@ -465,7 +464,7 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn footnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(xml, b"footnote")
+        Self::extract_notes(&xml, || Arc::clone(&xml), b"footnote")
     }
 
     /// The endnotes of an endnotes part payload, in part order, without
@@ -475,15 +474,19 @@ impl Note {
     ///
     /// Returns an error for a malformed payload.
     pub fn endnotes_from_xml(xml: Arc<Vec<u8>>) -> Result<Vec<Note>> {
-        Self::extract_notes(xml, b"endnote")
+        Self::extract_notes(&xml, || Arc::clone(&xml), b"endnote")
     }
 
     /// Extract notes from a part (generic for footnotes and endnotes).
     fn extract_notes_from_part(part: &dyn Part, note_tag: &[u8]) -> Result<Vec<Note>> {
-        Self::extract_notes(part.blob_arc(), note_tag)
+        Self::extract_notes(part.blob(), || part.blob_arc(), note_tag)
     }
 
-    fn extract_notes(xml: Arc<Vec<u8>>, note_tag: &[u8]) -> Result<Vec<Note>> {
+    fn extract_notes(
+        blob: &[u8],
+        shared: impl FnOnce() -> Arc<Vec<u8>>,
+        note_tag: &[u8],
+    ) -> Result<Vec<Note>> {
         // `w16du:dateUtc` is a Word 2023 tracked-change attribute and is
         // commonly protected by `mc:Ignorable` in a notes part.  Use the
         // DOCX profile here rather than the format-generic baseline, which
@@ -493,32 +496,27 @@ impl Note {
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
         let source = match litchi_ooxml_common::mce::process_markup_compatibility(
-            &xml,
+            blob,
             &capabilities,
             &litchi_ooxml_common::mce::Limits::default(),
         )?
         .xml
         {
-            std::borrow::Cow::Borrowed(_) => xml,
-            std::borrow::Cow::Owned(value) => {
-                // Let the range catalog reuse the space of a discarded
-                // source payload, even while the projected bytes are live.
-                drop(xml);
-                Arc::new(value)
-            },
+            std::borrow::Cow::Borrowed(_) => shared(),
+            std::borrow::Cow::Owned(value) => Arc::new(value),
         };
         let mut notes = Vec::new();
-        scan_word_element_ranges_with_context(
+        crate::namespace::scan_word_elements_with_metadata(
             source.as_slice(),
-            &[],
-            &[note_tag],
-            |_, start, length, namespaces| {
-                let start_index = start as usize;
-                let end_index = start_index
-                    .checked_add(length as usize)
-                    .ok_or_else(|| Error::InvalidFormat("Word note range overflow".to_string()))?;
-                let (id, note_type) =
-                    parse_note_metadata(&source[start_index..end_index], &namespaces)?;
+            note_tag,
+            |element, resolver| {
+                note_metadata(element, |key| {
+                    crate::namespace::is_wordprocessing_namespace(
+                        &resolver.resolve_attribute(key).0,
+                    )
+                })
+            },
+            |start, length, namespaces, (id, note_type)| {
                 if let Some(id) = id
                     && note_type.is_normal()
                 {
@@ -538,44 +536,8 @@ impl Note {
     }
 }
 
-fn parse_note_metadata(
-    xml_bytes: &[u8],
-    namespaces: &NamespaceBindings,
-) -> Result<(Option<u32>, NoteType)> {
-    let mut reader = Reader::from_reader(xml_bytes);
-    // The range scanner already matched this end tag. This reader
-    // consumes just the start tag and needs no stack of owned names.
-    reader.config_mut().check_end_names = false;
-    let element = loop {
-        match reader.read_event() {
-            Ok(Event::Start(element) | Event::Empty(element)) => break element,
-            Ok(Event::Eof) => {
-                return Err(Error::InvalidFormat(
-                    "missing Word note element".to_string(),
-                ));
-            },
-            Err(error) => return Err(Error::Xml(error.to_string())),
-            _ => {},
-        }
-    };
-
-    note_metadata(&element, |key| {
-        let Some(prefix) = key.prefix() else {
-            return false;
-        };
-        namespaces.iter().any(|(name, uri)| {
-            name.as_deref() == Some(prefix.as_ref())
-                && matches!(
-                    uri.as_slice(),
-                    crate::namespace::WORDPROCESSINGML_NAMESPACE
-                        | crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE
-                )
-        })
-    })
-}
-
-/// Read only Word-qualified identity attributes. The catalog supplies its
-/// captured scope and the physical scanner supplies its live resolver.
+/// Both the projected catalog and the physical guard resolve the Word
+/// attributes in scope at this exact start tag.
 pub(crate) fn note_metadata(
     element: &quick_xml::events::BytesStart<'_>,
     word: impl Fn(quick_xml::name::QName<'_>) -> bool,
