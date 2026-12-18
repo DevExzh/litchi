@@ -2493,33 +2493,6 @@ fn count_cell_text(value: &CellValue) -> Result<usize> {
     }
 }
 
-fn count_text_row(worksheet: &Worksheet, row: u32, column_count: usize) -> Result<usize> {
-    let mut bytes = 0_usize;
-    for column_index in 0..column_count {
-        if column_index != 0 {
-            bytes = bytes.checked_add(1).ok_or(Error::CapacityOverflow {
-                resource: "XLSB text row",
-            })?;
-        }
-        if let Some(cell) = worksheet.get_cell(
-            row,
-            u32::try_from(column_index).map_err(|error| {
-                let _ = error;
-                Error::CapacityOverflow {
-                    resource: "XLSB text column",
-                }
-            })?,
-        ) {
-            bytes = bytes
-                .checked_add(count_cell_text(SheetCell::value(cell))?)
-                .ok_or(Error::CapacityOverflow {
-                    resource: "XLSB text row",
-                })?;
-        }
-    }
-    Ok(bytes)
-}
-
 fn write_text_worksheet<W: Write + ?Sized>(
     owner: &SourceInner,
     worksheet: &Worksheet,
@@ -2539,6 +2512,10 @@ fn write_text_worksheet<W: Write + ?Sized>(
             .saturating_mul(u64::try_from(column_count).unwrap_or(u64::MAX)),
     );
     writer.check_cells::<Error>(*cells, options.max_cells())?;
+    // Every row has the same number of tabs, even when it has no stored cells.
+    // Keep the planning cursor advancing across skipped empty rows as well.
+    let tabs = column_count - 1;
+    let mut stored = worksheet.ordered_cells().peekable();
     for row_index in 0..row_count {
         check_text_state(owner).map_err(|source| writer.document_error(source))?;
         let row = u32::try_from(row_index).map_err(|error| {
@@ -2547,8 +2524,17 @@ fn write_text_worksheet<W: Write + ?Sized>(
                 resource: "XLSB text row",
             })
         })?;
-        let row_bytes = count_text_row(worksheet, row, column_count)
-            .map_err(|source| writer.document_error(source))?;
+        let row_start = stored.clone();
+        let mut row_bytes = tabs;
+        while let Some(cell) = stored.next_if(|&cell| cell.row() == row) {
+            let bytes =
+                count_cell_text(cell.value()).map_err(|source| writer.document_error(source))?;
+            row_bytes = row_bytes.checked_add(bytes).ok_or_else(|| {
+                writer.document_error(Error::CapacityOverflow {
+                    resource: "XLSB text row",
+                })
+            })?;
+        }
         check_text_state(owner).map_err(|source| writer.document_error(source))?;
         if row_bytes == 0 && !options.include_empty_objects() {
             continue;
@@ -2601,21 +2587,18 @@ fn write_text_worksheet<W: Write + ?Sized>(
                 source,
             })
         })?;
-        for column_index in 0..column_count {
-            if column_index != 0 {
-                value.push('\t');
+        let mut written_tabs = 0;
+        for cell in row_start.take_while(|&cell| cell.row() == row) {
+            if matches!(cell.value(), CellValue::Empty) {
+                continue;
             }
-            let column = u32::try_from(column_index).map_err(|error| {
-                let _ = error;
-                writer.document_error(Error::CapacityOverflow {
-                    resource: "XLSB text row",
-                })
-            })?;
-            if let Some(cell) = worksheet.get_cell(row, column) {
-                append_cell_text(&mut value, SheetCell::value(cell))
-                    .map_err(|source| writer.document_error(source))?;
-            }
+            let column = cell.column() as usize;
+            value.extend(std::iter::repeat_n('\t', column - written_tabs));
+            written_tabs = column;
+            append_cell_text(&mut value, cell.value())
+                .map_err(|source| writer.document_error(source))?;
         }
+        value.extend(std::iter::repeat_n('\t', tabs - written_tabs));
         writer.write_object(TextObjectKind::Paragraph, &value)?;
         check_text_state(owner).map_err(|source| writer.document_error(source))?;
     }

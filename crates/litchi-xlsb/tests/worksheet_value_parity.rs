@@ -3,6 +3,7 @@
 //! styles, strings and relationships are also exercised.
 
 use litchi_core::sheet::{Cell as _, CellValue};
+use litchi_core::{TextOutputError, TextOutputLimitKind, TextOutputOptions};
 use litchi_xlsb::package::PackageError;
 use litchi_xlsb::raw::{Encoder, Kind, Limits, Records, kind};
 use litchi_xlsb::{Defect, LayoutDefect, SourceBackedWorkbook, ToleranceReport};
@@ -444,6 +445,60 @@ fn stored_and_deflated_boundaries() {
             compare(&package(bytes, deflate, false)).unwrap();
         }
     }
+}
+
+#[test]
+fn text_keeps_dense_tabs_and_charges_missing_cells_before_writing() {
+    let body = [
+        row(1),
+        rk(3, 12),
+        cell(kind::CELL_ST, 1, &wide("π")),
+        rk(3, 42),
+        row(3),
+        rk(0, 7),
+        cell(kind::CELL_BLANK, 4, &[]),
+    ]
+    .concat();
+    let bytes = package(&with_body(&body), true, false);
+    let book = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
+    let options = TextOutputOptions::new("|", "", 64, 4).with_empty_objects(false);
+    let mut out = Vec::new();
+    let error = book
+        .write_text_to(&mut out, options.with_max_cells(19))
+        .unwrap_err();
+    assert!(matches!(error, TextOutputError::Limit { limit, .. }
+        if limit.kind() == TextOutputLimitKind::Cells && limit.observed() == 20));
+    assert!(out.is_empty());
+
+    // Stop at the next sheet, after exactly four rows of five columns.
+    let error = book
+        .write_text_to(&mut out, options.with_max_cells(20))
+        .unwrap_err();
+    assert!(matches!(error, TextOutputError::Limit { limit, progress }
+        if limit.kind() == TextOutputLimitKind::Cells && progress.objects_written() == 4));
+    assert_eq!(out, "\t\t\t\t|\tπ\t\t42\t|\t\t\t\t|7\t\t\t\t".as_bytes());
+}
+
+#[test]
+fn text_skips_explicit_blanks_without_losing_later_rows() {
+    let body = [
+        row(0),
+        cell(kind::CELL_BLANK, 0, &[]),
+        row(2),
+        rk(0, 7),
+        row(3),
+        cell(kind::CELL_ST, 0, &wide("π")),
+    ]
+    .concat();
+    let bytes = package(&with_body(&body), false, false);
+    let book = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
+    let options = TextOutputOptions::new("|", "", 3, 4).with_empty_objects(false);
+    let mut out = Vec::new();
+    let error = book.write_text_to(&mut out, options).unwrap_err();
+    assert!(matches!(error, TextOutputError::Limit { limit, progress }
+        if limit.kind() == TextOutputLimitKind::OutputBytes && limit.observed() == 4
+            && progress.objects_written() == 1 && progress.bytes_written() == 1));
+    assert_eq!(out, b"7");
 }
 
 #[test]
