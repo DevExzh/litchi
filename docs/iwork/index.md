@@ -1,0 +1,227 @@
+# iWork file format
+
+A field reference for the binary packages written by Pages, Numbers and
+Keynote. Start at the package envelope or follow one document down to a
+paragraph, slide, table cell or embedded image. This is an independent
+description of observed iWork formats. It is incomplete and carries no
+guarantee about future Apple writers.
+
+## Reading order
+
+- [Packages and objects](package.md) covers the ZIP, IWA frames, archive
+  headers, field numbers, references and component directory.
+- [Shared documents and themes](shared.md) follows common settings,
+  style galleries, drawing tools and links between layers of the document.
+- [Pages](pages.md) covers sections, page layout, pagination and body content.
+- [Keynote](keynote.md) covers presentation order, layouts, notes and transitions.
+- [Recordings and playback](playback.md) describes event tracks, movie
+  segments, local playback state and presentations on the pasteboard.
+- [Motion backgrounds](motion.md) maps Keynote generators, style presets
+  and their parameters.
+- [Numbers](numbers.md) covers sheet order, tables and print settings.
+- [Table layout](tables.md) explains rows, columns, hidden axes, merges
+  and [interactive cells](tables.md#interactive-cells).
+- [Table styles](table-styles.md) covers cell overrides, borders,
+  inherited region styles and conditional highlighting.
+- [Cell records](cells.md) gives byte offsets, presence bits, values and list keys.
+- [Cell formats and locale](formats.md) maps format slots, custom patterns
+  and saved display conventions.
+- [Formulas](formulas.md) covers stored expressions and their separate results.
+  The [calculation owners](formulas.md#join-a-table-to-its-calculation-owners) section
+  connects a table's identities to the records for its grid and dependent features.
+- [Categories and pivot tables](pivot.md) follows pivot views, grouping
+  definitions, aggregate codes and result coordinates.
+- [Text and styles](text.md) covers text storage, ranges and style inheritance.
+- [Property changes](properties.md) connects style operations, undefined
+  flags, explicit resets and stored values.
+- [Drawing](drawing.md) covers geometry, shapes, fills and strokes.
+- [Charts](charts.md) covers chart data, axes, series and style extensions.
+- [Media](media.md) covers data references, image adjustments, masks and playback.
+- [Comments](comments.md) covers anchors, authors, threads and replies.
+
+## Collections and editing operations
+
+These chapters describe records for selection, edits and undo. An old
+value in a history item can differ from the visible document. To read
+the current content, follow its owner in the chapters above.
+
+- [Collections and revisions](package-records.md) explains segmented
+  arrays, session state, cursors and revision boundaries.
+- [Shared commands](document-commands.md) describes local history,
+  operation positions, galleries, themes and presets.
+- [Pages sections and edits](page-commands.md) covers templates,
+  attachments, margins and notes.
+- [Keynote editing](presentation-commands.md) covers slide insertion,
+  placeholder changes, build steps and view state.
+- [Sheets and calculations](calculations.md) covers printing, forms,
+  coordinate maps, formula reuse and dependencies.
+- [Cell values and selections](table-values.md) distinguishes tagged
+  cell messages from tile bytes and maps expression trees.
+- [Table operations](table-commands.md) follows formatting, merges,
+  formula rewrites, sorting and transposition.
+- [Text fields and undo](text-commands.md) covers generated content,
+  style changes and the two levels of undo entries.
+- [Drawing operations](drawing-commands.md) describes Bézier controls,
+  masks, geometry, media and group changes.
+- [Chart operations](chart-commands.md) covers values, materials and
+  selection paths.
+- [Earlier charts](chart-compatibility.md) compares the representation
+  of data, labels, number formats and 3D properties across layouts.
+
+## How to interpret a field
+
+`KN.ShowArchive#4` means field number 4 of `KN.ShowArchive`. An IWA type
+ID selects a payload schema. An object ID selects an instance. These are
+different numbering systems. Numeric type IDs can depend on the app.
+Field numbers are local to the containing message.
+
+| Basis | What the entry establishes |
+| --- | --- |
+| Native | A relationship or value visible in native packages, including the effects of controlled edits where indicated. Examples describe those encodings only. |
+| Layout | A structural interpretation from the declarations, reference graph or reader and writer logic. Other combinations may exist. |
+| Declaration | The tag, type, cardinality and options from the schema. The app behavior has not been isolated. |
+
+An interpretation describes file contents. It does not imply that Litchi can
+edit that property. Preserve unknown values and distinctions such as
+absent, present but empty, explicitly false and inherited. Never infer a
+safe rewrite from a field's name.
+
+## Offline lookup
+
+From the repository root, use Python 3.10 or later and a `protoc` installation
+with the standard protobuf includes. The archive commands use raw Snappy
+support. The HTML export additionally uses Python Markdown.
+
+```sh
+python3 -m venv /tmp/litchi-iwork
+. /tmp/litchi-iwork/bin/activate
+python3 -m pip install -r tools/iwork/requirements.txt
+python3 -m tools.iwork schema TST.TileRowInfo
+python3 -m tools.iwork schema 'TST.TileRowInfo#8' --json
+python3 -m tools.iwork schema 6002
+python3 -m tools.iwork schema 1 --app keynote
+python3 -m tools.iwork search slideTree
+python3 -m tools.iwork html /tmp/iwork-reference.html
+```
+
+The HTML file contains these chapters, the complete field and enum index
+from the tracked proto2 declarations, extension fields on the receiving
+types, source locations and links back to fields using each type. Press
+`/` to search. Enter `TST.TileRowInfo#8` for an exact field,
+`TST.TileRowInfo.has_wide_offsets` for a qualified name or
+`apple:3D-cube` to find the Keynote effect table. The search also
+matches phrases in the chapters and byte sequences such as `12 02 0a 00`.
+Choose a result or press Enter to open the first match. The export
+refuses to overwrite an existing file.
+
+The type ID index groups the supported registry entries by number.
+An app name on this page indicates which registry resolves the type.
+The label does not mean that every file from that app uses the type.
+Each field has a hexadecimal key in storage order. For example, `40`
+selects field 8 with wire type 0. The key `92 01` selects field 18
+with wire type 2. Lengths and values follow these bytes. Repeated
+scalars can occur in packed or unpacked form even when the declaration
+specifies one as the preferred encoding.
+
+## Decode a byte sequence
+
+Use `decode` to read one message body without the IWA header, or one
+[packed cell](cells.md#worked-record) without its offset table. The
+starting byte has offset zero. Quote bytes separated by spaces or omit
+the spaces. An empty message produces no leaf fields. Use `--json` for
+one object per leaf or one object for the entire packed cell.
+
+```sh
+python3 -m tools.iwork decode 1 '0a 02 08 01' --app numbers
+python3 -m tools.iwork decode TSCH.PreUFF.ChartGridArchive.ValueRow '09 00 00 00 00 00 00 f0 3f'
+python3 -m tools.iwork decode TSCH.GridRow '0a 09 09 00 00 00 00 00 00 f0 3f'
+python3 -m tools.iwork decode tile-cell '050200000000000001320800 87000000000000000000000000003e30 01000000 01000000 02000000 02000000'
+```
+
+The first example gives sheet object ID 1 at offset 2. The next two
+both give 1.0 at different offsets in [earlier and current chart
+rows](chart-compatibility.md). The last returns a saved result of 13.5
+and four separate words. `tile-cell` needs only Python. For a tagged
+cell message use its full name, for example `TST.Cell`. These commands
+do not resolve objects or look up cell keys in another record.
+
+## Examine a package
+
+```sh
+python3 -m tools.iwork list test-data/iwork/pages/basic.pages --object 1
+python3 -m tools.iwork inspect test-data/iwork/numbers/basic.numbers --type TN.SheetArchive --find name
+python3 -m tools.iwork inspect test-data/iwork/keynote/basic.key --object 1 --header
+python3 -m tools.iwork cells test-data/iwork/keynote/slide-table-read-native.key --cell D2 --json
+python3 -m tools.iwork cells test-data/iwork/numbers/tiled-controls.numbers --cell C260 --resolve
+python3 -m tools.iwork owners test-data/iwork/pages/floating-table.pages
+python3 -m tools.iwork owners test-data/iwork/numbers/volatile-highlight-native.numbers --volatile
+python3 -m tools.iwork inventory test-data/iwork/numbers/basic.numbers test-data/iwork/pages/basic.pages --check
+python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/directory/pages/basic.pages --type 11006
+```
+
+`list`, `owners` and plain `cells` need only Python and `python-snappy`.
+`owners` also needs the document root and its calculation engine. With
+`--volatile` it shows the [volatile formula sets](formulas.md#volatile-formula-sets)
+for each resolved owner. The read commands
+accept a ZIP, a package directory with `Index.zip` or `Index/`, or a single
+`.iwa` stream. For a detached component, `--app numbers`, `--app pages`
+or `--app keynote` selects the application registry in `list`, `inspect`,
+`links`, `inventory` and `diff`. Use `--json` for one JSON object per line. Text and asset
+metadata in diagnostic output can be private.
+
+`cells --resolve` follows table-local keys and reports offsets within the
+owning member. For a pop-up menu it previews up to 32 typed items in wire
+order, including nil and text labels. [C260](cells.md#numeric-value-with-a-text-menu)
+shows how the cell can store a decimal alongside the menu. Use `inspect`
+on type 6206 for the full item fields. In `links`, a role for an empty
+selection marker depends on its position. Its type remains unresolved in
+the inventory.
+
+### Map the fields in a collection
+
+`inventory` chooses the registry separately for each input. It counts
+all archive headers once and follows declared submessages in each known
+payload. A packed sequence counts as one field occurrence even when
+it holds many elements. The basis counts refer to distinct declared
+fields. They describe the reference, independent of which app created
+the input. `--fields` lists these fields with their occurrence counts.
+
+An observation gives the first one-based input number, member, object,
+zero-based message index and byte offset in the decompressed member.
+Unknown types, tags and enum values remain visible. The observed number
+is the type ID for an unknown payload, the wire code for an unknown or
+mistyped tag, or the numeric value for an unknown enum. These can be
+extensions from a different writer. Bytes inside an unknown payload
+are opaque.
+
+Use `--check` to return a failure status for a wrong wire type, invalid
+UTF-8 in a declared string or a missing required field in a complete
+message. A partial update can omit fields. The check operates on physical
+messages before protobuf merging. Invalid framing, truncated data and
+exhausted limits always fail. Success does not establish consistent
+references, valid packed table cells or a matching rendered document.
+
+### Read an individual field
+
+In `inspect`, `1/2[0]` means object 1, type 2, occurrence zero. A field
+path includes the name, tag and zero-based occurrence in wire order.
+`+N` on a packed value is the byte position in the packed sequence.
+`@59+4` spans four bytes at offset 59 of the **decompressed IWA member**.
+A normal span includes the field key. A packed element span covers that
+element alone. Strings and byte arrays have bounded previews. A digest
+distinguishes longer values. Use `--depth 0` for a single message level.
+
+`diff` pairs payloads by object ID, message type and occurrence.
+It reports added and removed objects separately, compares encoded leaf
+values and marks a changed outer encoding if the leaves match. Use
+`--header` to compare the archive headers separately. A re-save can
+renumber or reorder objects. Field paths alone cannot identify equivalent
+content across those saves. This comparison does not check ZIP members
+outside the IWA streams, apply incremental merges or compare rendering.
+
+Use small, trusted, unencrypted local inputs. This diagnostic reader has
+separate 64 MiB limits on a ZIP, its IWA members and their combined
+expansion. It caps directory entries and ZIP members at 8,192 and IWA
+messages at 100,000. It does not handle the older XML formats. An
+unrecognized field can remain an opaque byte string even when another
+message happens to parse from the same bytes.
