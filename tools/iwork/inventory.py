@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 
 from .registry import lookup
-from .wire import MAX_FIELDS, element, signed, tokens
+from .wire import MAX_FIELDS, element, scalar, signed, tokens
 
 # Bound distinct diagnostics even across many files. Counts of known fields
 # are already bounded by the descriptor set.
@@ -17,7 +17,7 @@ MALFORMED = frozenset({"wrong_wire", "invalid_utf8", "missing_required"})
 class Inventory:
     """A corpus summary without retaining any payloads or extracted strings."""
 
-    def __init__(self, schema):
+    def __init__(self, schema, *, collect_examples=False):
         self.schema = schema
         self.required = {
             name: {
@@ -38,6 +38,8 @@ class Inventory:
         self.fields = Counter()
         self.issues = Counter()
         self.examples = {}
+        self.collect_examples = collect_examples
+        self.field_examples = {}
 
     def add(self, records, app):
         self.packages[app or "detached"] += 1
@@ -110,24 +112,43 @@ class Inventory:
                     self._issue(location, start, "unknown_tag", name, tag, wire)
                     continue
                 missing.discard(tag)
+                if wire != field.wire and not (wire == 2 and field.packable):
+                    self._issue(location, start, "wrong_wire", name, tag, wire)
+                    continue
+                if (
+                    self.collect_examples
+                    and field.basis == "Native"
+                    and (name, tag) not in self.field_examples
+                ):
+                    # Include the key and length for delimited fields. Keep
+                    # strings, embedded messages and byte contents out of HTML.
+                    end = token.end - len(value) if wire == 2 else token.end
+                    self.field_examples[name, tag] = {
+                        **location,
+                        "header": root == "TSP.ArchiveInfo",
+                        "offset": start,
+                        "size": token.end - token.start,
+                        "wire": wire,
+                        "hex": body[token.start : end].hex(" "),
+                        "value": None
+                        if wire == 2
+                        else scalar(self.schema, field, value),
+                    }
                 if wire == 2 and field.packable:
                     cursor = 0
                     while cursor < len(value):
                         remaining -= 1
                         if remaining < 0:
                             raise ValueError("too many packed elements")
-                        scalar, end = element(value, cursor, field.wire)
+                        number, end = element(value, cursor, field.wire)
                         if field.kind == "enum":
                             check_enum(
                                 field,
-                                scalar,
+                                number,
                                 name,
                                 base + token.end - len(value) + cursor,
                             )
                         cursor = end
-                elif wire != field.wire:
-                    self._issue(location, start, "wrong_wire", name, tag, wire)
-                    continue
                 elif field.kind == "message":
                     visit(field.type, value, base + token.end - len(value), depth + 1)
                 elif field.kind == "enum":

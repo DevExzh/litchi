@@ -1108,10 +1108,18 @@ The deleted column UUID can be absent from the active
 UUID reference map. The other nodes, including references to surviving
 columns, can still have ordinary coordinates.
 
+To see the retained identities and flags, read the formula list in
+the detached object from the table after deletion.
+
+```sh
+python3 -m tools.iwork inspect test-data/iwork/numbers/deleted-column-formulas.iwa --app numbers --find AST_tract_list
+```
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TSCE.ASTNodeArrayArchive.ASTUidTractList#1` | `tract` | Native | Ordered tracts for one reference. Each tract has its own set of row and column identities. |
 | `TSCE.ASTNodeArrayArchive.ASTUidTractList#2` | `sticky_bits` | Native | Absolute flags for the original endpoints. The node can separately carry field 33. |
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TSCE.ASTNodeArrayArchive.ASTUidTract#1` | `columnUids` | Native | Column identities. A deleted column can still occur here. |
@@ -1119,6 +1127,7 @@ columns, can still have ordinary coordinates.
 | `TSCE.ASTNodeArrayArchive.ASTUidTract#3` | `is_range_ref` | Native | Distinguishes a range reference from a single cell, even if only one coordinate survives. |
 | `TSCE.ASTNodeArrayArchive.ASTUidTract#4` | `purpose` | Native | Role of the identities. Value 0 includes the listed identities. Preserve separate pre-merge, exclusion and active sets. |
 | `TSCE.ASTNodeArrayArchive.ASTUidTract#5` | `preserve_rectangular` | Native | Preserve the rectangular extent of the reference as the axes change. Defaults to true. |
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TSCE.ASTNodeArrayArchive.ASTUidList#1` | `uid` | Native | Repeated axis UUIDs, each stored as lower and upper halves. |

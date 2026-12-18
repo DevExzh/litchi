@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import shlex
 import shutil
 import struct
 import tempfile
@@ -20,6 +21,7 @@ from tools.iwork import (
     archive,
     cells,
     diagnostics,
+    examples,
     headers,
     inventory,
     links,
@@ -660,45 +662,81 @@ class Reference(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
     def test_native_fields_have_examples_in_the_saved_objects(self):
-        # Only an application save can establish the Native label. Exercise
-        # source-built packages separately so they cannot supply an example.
-        source_built = {
-            "keynote/multi-slide.key",
-            "pages/source-built-hidden-axes-before.pages",
-            "pages/source-built-hidden-axes-legacy.pages",
-            "pages/source-built-table-stylesheet-before.pages",
-        }
-        native = inventory.Inventory(self.catalog)
-        built = inventory.Inventory(self.catalog)
-        for root in ("numbers", "pages", "keynote", "directory"):
-            for path in sorted((FIXTURES / root).rglob("*")):
-                if path.suffix in (".pages", ".numbers", ".key"):
-                    records = list(archive.read(path))
-                    app = archive.application(records)
-                    self.assertIsNotNone(app, path)
-                elif path.suffix == ".iwa" and path.parent == FIXTURES / root:
-                    # Detached objects lack a document root.
-                    records = list(archive.read(path))
-                    app = root
-                else:
-                    continue
-                name = path.relative_to(FIXTURES).as_posix()
-                target = built if name in source_built else native
-                target.add(records, app)
-        for catalog in (native, built):
-            malformed = [
-                row
-                for row in catalog.rows()
-                if row.get("reason") in inventory.MALFORMED
-            ]
-            self.assertFalse(malformed, malformed)
-        missing = sorted(
-            f"{owner}#{tag} {field.name}"
-            for owner, message in self.catalog.messages.items()
+        actual = examples.native_examples(self.catalog)
+        wanted = {
+            f"{name}#{tag}"
+            for name, message in self.catalog.messages.items()
             for tag, field in message.fields.items()
-            if field.basis == "Native" and (owner, tag) not in native.fields
-        )
-        self.assertEqual(missing, [])
+            if field.basis == "Native"
+        }
+        self.assertEqual(set(actual), wanted)
+        for address in (
+            "KN.TransitionAttributesArchive#9",
+            "TST.TileRowInfo#8",
+            "TSWP.StorageArchive#16",
+            "TSP.MessageInfo#1",
+        ):
+            sample = actual[address]
+            command = shlex.split(sample["command"])
+            self.assertEqual(command[:3], ["python3", "-m", "tools.iwork"])
+            command[4] = schema.ROOT / command[4]
+            leaves = self.rows(*command[3:])
+            self.assertTrue(
+                any(
+                    item["member"] == sample["member"]
+                    and item["object"] == sample["object"]
+                    and item["message_index"] == sample["message_index"]
+                    and sample["offset"] <= item["offset"]
+                    and item["offset"] + item["size"]
+                    <= sample["offset"] + sample["size"]
+                    for item in leaves
+                ),
+                address,
+            )
+        twist = actual["KN.TransitionAttributesArchive#9"]
+        self.assertEqual(twist["hex"], "4d 33 33 53 40")
+        self.assertAlmostEqual(float(twist["value"]), 3.3)
+        self.assertTrue(actual["TSP.MessageInfo#1"]["header"])
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_source_built_packages_have_well_formed_fields(self):
+        paths = [FIXTURES / name for name in sorted(examples.SOURCE_BUILT)]
+        self.invoke("inventory", "--check", *paths)
+
+    def test_field_examples_only_show_key_and_length_for_delimited_values(self):
+        value = b"Never embed this title"
+        payload = field(37, value)
+        native = inventory.Inventory(self.catalog, collect_examples=True)
+        native.add([record(311, 5, payload)], "keynote")
+        first = native.field_examples["KN.SlideArchive", 37]
+        self.assertEqual(first["offset"], 100)
+        self.assertEqual(first["size"], len(payload))
+        self.assertIsNone(first["value"])
+        self.assertEqual(bytes.fromhex(first["hex"]), payload[: -len(value)])
+        self.assertNotIn(value.decode(), str(first))
+
+    def test_example_search_requires_the_native_fixture_tree(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(examples, "ROOT", Path(tmp)),
+            self.assertRaisesRegex(ValueError, "no example files"),
+        ):
+            examples.native_examples(self.catalog)
+
+    @unittest.skipUnless(find_spec("markdown"), "install Markdown to export HTML")
+    def test_html_field_examples_are_opt_in_and_plain_data(self):
+        data = {"TSP.Reference#1": {"member": "</script><p>example</p>"}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cli, "native_examples", return_value=data) as files,
+        ):
+            path = Path(tmp) / "reference.html"
+            self.invoke("html", path, "--examples")
+            files.assert_called_once_with(self.catalog)
+            text = path.read_text(encoding="utf-8")
+        embedded = text.split('id="catalog">', 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("<", embedded)
+        self.assertEqual(json.loads(embedded)["examples"], data)
 
     def test_declarations_include_nested_fields_extensions_and_enums(self):
         def counts(node):
@@ -1140,6 +1178,7 @@ class Reference(unittest.TestCase):
         data = result.split('id="catalog">', 1)[1].split("</script>", 1)[0]
         self.assertNotIn("<", data)
         reference = json.loads(data)
+        self.assertFalse(reference["examples"])
         self.assertEqual(
             [item["name"] for item in reference["types"]], self.catalog.names()
         )

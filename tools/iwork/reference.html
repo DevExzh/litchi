@@ -70,6 +70,19 @@ tr:target, tr.selected {background:#fff1cc}
 td strong {font:600 14px/1.45 var(--mono); overflow-wrap:anywhere}
 td .note {margin-top:4px; font-size:12px}
 td .badge {margin:0 5px 4px 0}
+.sample-toggle {display:block; margin-top:8px; padding:3px 0; border:none; background:none;
+  color:var(--teal); font:600 13px/1.4 system-ui,sans-serif; text-align:left; cursor:pointer}
+.sample-toggle::before {content:"▸ "; font-size:14px}
+.sample-toggle[aria-expanded="true"]::before {content:"▾ "}
+.sample-toggle:hover {text-decoration:underline}
+.schema tr[hidden] {display:none}
+.schema tr.selected + tr.sample-row {background:#fff1cc}
+.sample {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); padding:12px 14px;
+  gap:9px 20px; border-radius:8px; background:var(--side); font-size:13px}
+.sample .note {margin:0 0 2px}
+.sample .inspect {grid-column:1/-1}
+.sample code {display:block; white-space:pre-wrap; word-break:break-word; padding:6px 8px}
+.sample .command {-webkit-user-select:all; user-select:all; background:#203739; color:#e5f5eb; font-size:12px}
 .field-list {table-layout:fixed}
 .field-list th:first-child {width:39%}
 .field-list td:first-child a {display:block; margin-top:5px; line-height:1.45}
@@ -81,6 +94,9 @@ td .badge {margin:0 5px 4px 0}
 details {margin-top:22px}
 summary {font-weight:600; color:var(--teal); cursor:pointer}
 hr {border:0; border-top:1px solid var(--line); margin:32px 0}
+@media(min-width:891px) and (max-width:1060px) {
+ main {padding-inline:22px}
+}
 @media(max-width:890px) {
  aside {width:260px} main {margin-left:260px; padding:25px 20px 56px} header {padding:14px}
  .schema,.schema tbody,.schema td,.schema tr {display:block; width:100%}
@@ -96,6 +112,7 @@ hr {border:0; border-top:1px solid var(--line); margin:32px 0}
  article table:not(.field-list) td:last-child {min-width:170px}
 }
 @media(max-width:680px) {
+ .sample {grid-template-columns:minmax(0,1fr)}
  aside {position:relative; width:100%; height:333px; border-bottom:1px solid var(--line)}
  main {margin-left:0; padding:23px 18px 70px}
  #stats {margin:5px 0 10px}
@@ -131,7 +148,7 @@ hr {border:0; border-top:1px solid var(--line); margin:32px 0}
 <script>
 "use strict";
 const byId = id => document.getElementById(id);
-const {types,chapters,functions} = JSON.parse(byId("catalog").textContent);
+const {types,chapters,functions,examples} = JSON.parse(byId("catalog").textContent);
 const table = new Map(types.map(t => [t.name, t]));
 const main = byId("main"), nav = byId("results"), query = byId("search");
 const scope = byId("scope"), basis = byId("basis"), incoming = new Map();
@@ -300,6 +317,36 @@ function search() {
   nav.scrollTop = 0;
   selectCurrent();
 }
+function addExample(body, cell, sample, number, selected) {
+  const button = el("button","Saved example","sample-toggle");
+  const row = body.insertRow();
+  row.className = "sample-row";
+  row.id = "sample-"+number;
+  button.setAttribute("aria-controls",row.id);
+  function display(open) {
+    row.hidden = !open;
+    button.setAttribute("aria-expanded",String(open));
+  }
+  display(selected);
+  button.addEventListener("click",()=>display(row.hidden));
+  cell.append(button);
+  const slot = row.insertCell();
+  slot.colSpan = 4;
+  const content = el("div",undefined,"sample");
+  const bytes = el("div"), source = el("div"), inspect = el("div",undefined,"inspect");
+  const kind = sample.header ? "Header" : "Message "+sample.message_index;
+  const object = sample.object === null ? "" : " · Object "+sample.object;
+  const size = sample.size + (sample.size === 1 ? " byte" : " bytes");
+  const span = "Offset "+sample.offset+" · "+size;
+  const label = sample.wire === 2 ? "Key and length" : "Key and value";
+  bytes.append(el("div",label,"note"),el("code",sample.hex));
+  if (sample.value !== null) bytes.append(el("div",sample.value,"mono"));
+  source.append(el("div",kind+object+" · "+span,"note"),el("div",sample.source,"mono"));
+  if (!sample.source.endsWith("/"+sample.member)) source.append(el("div",sample.member,"mono"));
+  inspect.append(el("div","Inspect in the checkout","note"),el("code",sample.command,"command"));
+  content.append(bytes, source, inspect);
+  slot.append(content);
+}
 function message(t, mark) {
   main.append(el("div",t.kind + "  /  " + t.group, "eyebrow"),el("h1",t.name));
   const meta = el("div", undefined, "meta");
@@ -361,6 +408,8 @@ function message(t, mark) {
           note.append(link(address,address,"mono"));
           meaning.append(note);
         }
+        const sample = examples[t.name+"#"+f.number];
+        if (sample) addExample(body,meaning,sample,f.number,String(f.number) === mark);
       }
     } else main.append(el("p","This message has no declared fields."));
   }
@@ -459,7 +508,17 @@ function render() {
   selectCurrent();
   const row = page && mark ? byId(mark) : main.querySelector("tr.selected");
   if (row?.matches("article tr")) row.classList.add("selected");
-  if (row && main.contains(row)) row.scrollIntoView({block:"center"});
+  const example = row?.nextElementSibling;
+  if (example?.matches(".sample-row:not([hidden])")) {
+    // Keep the field and its open example together, clear of the sticky
+    // table headings or the floating search link on small screens.
+    const top = row.getBoundingClientRect().top;
+    const height = example.getBoundingClientRect().bottom - top;
+    const available = innerHeight - (matchMedia("(max-width:680px)").matches ? 64 : 0);
+    const margin = matchMedia("(max-width:890px)").matches ? 12 : 56;
+    window.scrollBy(0,top - Math.max(margin,(available-height)/2));
+  }
+  else if (row && main.contains(row)) row.scrollIntoView({block:"center"});
   else if (matchMedia("(max-width:680px)").matches && location.hash) main.scrollIntoView();
   else window.scrollTo(0,0);
 }

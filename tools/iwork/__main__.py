@@ -15,6 +15,7 @@ from pathlib import Path
 from .archive import Record, application, read
 from .cells import cells, tile_map, unpack_cell
 from .diagnostics import describe_diagnostic, table_diagnostics
+from .examples import native_examples
 from .headers import header_names
 from .inventory import MALFORMED, Inventory, describe_row
 from .links import index_targets, references
@@ -45,6 +46,11 @@ def arguments(argv):
     raw.add_argument("--json", action="store_true", help="one JSON object per line")
     html = sub.add_parser("html", help="write the standalone searchable HTML reference")
     html.add_argument("output", type=Path)
+    html.add_argument(
+        "--examples",
+        action="store_true",
+        help="include field locations and wire examples from test-data/iwork",
+    )
     inventory = sub.add_parser(
         "inventory", help="count fields and locate undeclared data"
     )
@@ -547,7 +553,7 @@ def run(args):
             print(match)
     elif args.command == "html":
         # Refuse to overwrite a source document or previous reference.
-        page = schema.html()
+        page = schema.html(native_examples(schema) if args.examples else None)
         with args.output.open("x", encoding="utf-8") as output:
             output.write(page)
     elif args.command == "inventory":

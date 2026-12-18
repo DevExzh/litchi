@@ -101,7 +101,7 @@ python3 -m tools.iwork schema 'TST.TileRowInfo#8' --json
 python3 -m tools.iwork schema 6002
 python3 -m tools.iwork schema 1 --app keynote
 python3 -m tools.iwork search slideTree
-python3 -m tools.iwork html /tmp/iwork-reference.html
+python3 -m tools.iwork html --examples /tmp/iwork-reference.html
 ```
 
 The HTML file contains these chapters, the complete field and enum index
@@ -113,6 +113,16 @@ types, source locations and links back to fields using each type. Press
 matches phrases in the chapters and byte sequences such as `12 02 0a 00`.
 Choose a result or press Enter to open the first match. The export
 refuses to overwrite an existing file.
+
+With `--examples`, the export reads the fixture packages and detached
+objects under `test-data/iwork`. Open **Saved example** on a Native field
+to see its original key bytes, the source member, the object identifier
+and the byte span in the decompressed stream. Scalar fields show the
+encoded value and its interpretation. Length-delimited fields show the
+key and length only. Run the displayed command in the checkout to inspect
+the contents. For example, `KN.TransitionAttributesArchive#9` shows
+`4d 33 33 53 40` for the twist amount. Omit `--examples` to build the
+reference without reading any fixture.
 
 The type ID index groups the supported registry entries by number.
 An app name on this page indicates which registry resolves the type.

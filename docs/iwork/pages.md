@@ -277,6 +277,17 @@ For a note, look for U+000E in the body and the matching index in
 (2008), then its contained storage (2001, kind 2). Two consecutive
 references can occupy adjacent body positions. Each has its own storage.
 
+In `footnote-text.iwa`, the body storage 1732536 has a marker at
+UTF-16 offset 58. The corresponding entry points to object 1733501.
+The attachment's field 2 points to storage 1732659. Read the three
+objects together to distinguish the anchor text from the note itself.
+
+```sh
+python3 -m tools.iwork inspect test-data/iwork/pages/footnote-text.iwa --app pages --find table_footnote
+python3 -m tools.iwork inspect test-data/iwork/pages/footnote-text.iwa --app pages --object 1733501
+python3 -m tools.iwork inspect test-data/iwork/pages/footnote-text.iwa --app pages --object 1732659 --find 'text#3'
+```
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TSWP.FootnoteReferenceAttachmentArchive#1` | `super` | Native | Shared textual attachment attributes. This embedded message can be present with zero bytes even though the following storage link is populated. |

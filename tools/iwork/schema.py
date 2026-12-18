@@ -330,11 +330,10 @@ class Schema:
                     if needle in text.casefold():
                         yield f"{name}#{item.number} {item.name} ({item.type})"
 
-    def html(self) -> str:
+    def html(self, examples=None) -> str:
         from markdown import markdown
 
-        # Only repository chapters are embedded. No file opened by the inspector
-        # is used as HTML or included in the generated reference.
+        # Only repository chapters supply HTML. Field examples are plain data.
         chapters = {}
         for page in sorted(GUIDE.glob("*.md")):
             source = page.read_text(encoding="utf-8")
@@ -345,6 +344,7 @@ class Schema:
             "types": [self.describe(n) for n in self.names()],
             "chapters": chapters,
             "functions": list(self.functions.items()),
+            "examples": examples or {},
         }
         data = json.dumps(content, ensure_ascii=False, separators=(",", ":")).replace(
             "<", r"\u003c"

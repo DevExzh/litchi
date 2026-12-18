@@ -351,6 +351,14 @@ in `KN.AnimationAttributesArchive#2`. This table concerns slide transitions.
 Object Cube and Cube, for example, have distinct identifiers. Keep an
 unrecognized string intact even if a reader has no name for the effect.
 
+The detached stream `slide-transitions.iwa` contains one slide object
+per effect. Object 36381 carries Twist. To read the identifier and the
+twist amount from their separate levels, inspect the transition field.
+
+```sh
+python3 -m tools.iwork inspect test-data/iwork/keynote/slide-transitions.iwa --app keynote --object 36381 --find 'transition#4'
+```
+
 | Effect | Identifier |
 | --- | --- |
 | No Transition Effect | `none` |
