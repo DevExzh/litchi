@@ -127,18 +127,25 @@ enum OwnerUuid {
     Derived,
 }
 
-/// Domain separator for owner UUIDs derived from a table UUID, so a derived
-/// owner never equals the table UUID or its byte-swapped formula owner form.
+/// Domain separator for the fallback mapping of nonstandard table IDs.
 const MERGE_OWNER_DOMAIN: u128 = 0x6c69_7463_6869_2e6d_6572_6765_2d6f_776e;
 
-/// Derive the merge-owner UUID bytes for one table UUID.
+/// Derive merge-owner UUID bytes from a table UUID parsed in text order.
 ///
-/// The mapping is a fixed bijection of the 128-bit table UUID (domain XOR,
-/// then odd-multiplier and xor-shift rounds), so distinct tables map to
-/// distinct pre-image values; the RFC 4122 version-4 and variant bits are then
-/// set, matching the shape of the random owners this replaces.
+/// Native version-4 table IDs use the calculation owner's byte order and
+/// the merge kind as the offset. For nonstandard IDs or an offset that
+/// would change the version, keep the deterministic version-4 fallback.
 #[must_use]
 pub fn derive_merge_owner_uuid(table_uuid: u128) -> [u8; 16] {
+    let table = table_uuid.to_be_bytes();
+    let version_four = |uuid: &[u8; 16]| uuid[6] >> 4 == 4 && uuid[8] >> 6 == 2;
+    let native = u128::from_le_bytes(table)
+        .wrapping_add(u128::from(crate::formula_owner::MERGE_OWNER_KIND))
+        .to_le_bytes();
+    if version_four(&table) && version_four(&native) {
+        return native;
+    }
+
     const MULTIPLIER: u128 = 0x2360_ed05_1fc6_5da4_4385_df64_9fcc_f645;
     let mut value = table_uuid ^ MERGE_OWNER_DOMAIN;
     for _ in 0..2 {
@@ -1404,6 +1411,22 @@ mod tests {
         let mut model = model_without_owner();
         model.extend(bytes_field(TABLE_MODEL_MERGE_OWNER_FIELD, &owner));
         model
+    }
+
+    #[test]
+    fn native_merge_owner_offsets_the_first_little_endian_word() {
+        let table = 0x68b3_84c7_9e7f_4b90_a1f5_067b_8152_4a6a_u128;
+        let expected = 0x6db3_84c7_9e7f_4b90_a1f5_067b_8152_4a6a_u128;
+        assert_eq!(derive_merge_owner_uuid(table), expected.to_be_bytes());
+        let carry = 0xfefd_ffff_9e7f_4b90_a1f5_067b_8152_4a6a_u128;
+        let expected = 0x03fe_ffff_9e7f_4b90_a1f5_067b_8152_4a6a_u128;
+        assert_eq!(derive_merge_owner_uuid(carry), expected.to_be_bytes());
+
+        let version_boundary = 0xffff_ffff_ffff_4f90_a1f5_067b_8152_4a6a_u128;
+        let fallback = derive_merge_owner_uuid(version_boundary);
+        assert_eq!(fallback[6] >> 4, 4);
+        assert_eq!(fallback[8] >> 6, 2);
+        assert_ne!(fallback, version_boundary.to_be_bytes());
     }
 
     #[test]

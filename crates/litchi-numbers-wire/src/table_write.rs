@@ -10,6 +10,7 @@
 
 use litchi_iwa_common::wire::{RawWireFields, RawWireLimits, WireView};
 
+use crate::formula_owner::MERGE_OWNER_KIND;
 use crate::{BncCell, LimitKind, Limits, ListKind};
 
 /// A malformed payload, or a native shape these writes do not own.
@@ -69,8 +70,6 @@ impl std::error::Error for WriteError {}
 type Result<T> = std::result::Result<T, WriteError>;
 
 const MISSING: [u8; 2] = [0xff, 0xff];
-/// `owner_kind` of a table's merge owner.
-const MERGE_OWNER_KIND: u64 = 5;
 
 fn map_limits(error: crate::limits::Error) -> WriteError {
     match error {
