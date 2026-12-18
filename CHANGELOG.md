@@ -365,7 +365,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
-- Reading all cells in large XLSX workbooks uses less memory for explicitly addressed rows with simple values and cached numeric formulas. XLSX Markdown export reuses cell positions for style lookups.
+- Iterating over large XLSX worksheets opened from bytes uses less memory for simple values and cached numeric formulas. Worksheets ending in an error or string result skip redundant parsing.
+  XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
   ODT and FODT filters and format iterators reuse each node's style and decode formatting groups only as needed. Reading the style name skips both groups. JSON serialization reuses preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
