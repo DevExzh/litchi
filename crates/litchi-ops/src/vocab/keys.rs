@@ -294,7 +294,7 @@ pub const COLOR: PropKey<Color> = PropKey::new("color");
 /// `colors` (string): chart in docx, pptx, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
-/// `cols` (int | string): row, table, tr in doc, docx, keynote, odm, odp, odt, oth, pptx, rtf.
+/// `cols` (int | string): row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const COLS: PropKey<i64> = PropKey::new("cols");
 
 /// `colspan` (int): cell, tc in docx, odm, odt, oth, ppt, pptx.
@@ -2649,7 +2649,7 @@ pub mod col {
     use super::*;
 
     /// `text` (string), scoped to the `col` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `width` (length), scoped to the `col` element.
@@ -8961,7 +8961,7 @@ pub mod tr {
     pub const C9: PropKey<Text> = PropKey::new("c9");
 
     /// `cols` (int), scoped to the `tr` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `height` (length), scoped to the `tr` element.
