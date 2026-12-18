@@ -587,6 +587,33 @@ python3 -m tools.iwork owners test-data/iwork/numbers/chart-data-native.numbers 
 python3 -m tools.iwork owners test-data/iwork/numbers/pivot-all-summary-functions-native.numbers --engine --json
 ```
 
+### Follow the owner back to a drawable
+
+In `chart-data-native.numbers`, the following two type 4008 messages
+are in `Index/CalculationEngine.iwa`. Each field 11 contains a
+`TSP.Reference`. Its identifier selects the drawable. The owner number
+in field 2 instead selects a calculation address space.
+
+| Object | Field 2 | Field 3 | Field 11 offset | Field 11 bytes | Drawable |
+| --- | --- | --- | --- | --- | --- |
+| 904993 | 6 | 1 | 2601 | `5a 04 08 88 9c 37` | Table 904712, type 6000 |
+| 905663 | 22 | 2 | 3867 | `5a 04 08 b8 a3 37` | Chart 905656, type 5021 |
+
+The offsets count bytes in the decompressed member. The second example
+starts with `5a` (field 11, wire type 2) and `04` (four bytes). Inside,
+`08` selects field 1 of the reference and `b8 a3 37` is the varint for
+905656. Both drawable references are weak in this file. The object
+references in `TSP.MessageInfo#5` list the dependency tiles and omit
+the drawables. Follow the payload even when the header omits the link.
+
+```sh
+python3 -m tools.iwork decode TSCE.FormulaOwnerDependenciesArchive '10 16 18 02 5a 04 08 b8 a3 37'
+```
+
+This short message combines fields 2, 3 and 11. The intervening fields
+in the original hold dependencies. The chart's C1 reads the table's A2,
+so an edit can require updating both the grid and the chart cache.
+
 ## Edges and saved results
 
 A cell record names the **formula host** and lists **precedents**.

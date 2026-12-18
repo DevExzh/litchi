@@ -3877,7 +3877,7 @@ fn resolve_dependencies(
             source,
             owner_object,
             index,
-            owner_snapshot.formula_owner(),
+            &owner_snapshot,
             native,
             identities,
             budget,
@@ -4451,13 +4451,13 @@ fn validate_formula_owner_reference(
     source: &Package,
     owner: &ArchiveObject,
     owner_message: usize,
-    reference: Option<dependency_codec::ReferenceSnapshot>,
+    dependencies: &dependency_codec::FormulaOwnerDependenciesSnapshot<'_>,
     native: table_headers::Target,
     identities: &mut RoleIdentities,
     budget: &mut ResolutionBudget,
     path: Path,
 ) -> Result<(), Error> {
-    if let Some(reference) = reference {
+    if let Some(reference) = dependencies.formula_owner() {
         let id = checked_dependency_reference(reference, path)?;
         if id == native.drawable_identifier {
             // Native formula-owner f11 is a weak semantic back-reference to
@@ -4465,9 +4465,8 @@ fn validate_formula_owner_reference(
             // ArchiveInfo object-reference metadata.
             validate_selected_table_info_target(source, native, id, path)?;
         } else {
-            // Another table's owner: native packages leave this weak
-            // back-reference undeclared too, so a declaration is checked only
-            // when the header carries one.
+            // Both chart and table owners can have weak back-references.
+            // Check the declaration when the header carries one.
             let declared = owner
                 .archive_info
                 .message_infos
@@ -4477,6 +4476,22 @@ fn validate_formula_owner_reference(
                 require_declared(owner, owner_message, id, &[11], path)?;
             }
             identities.claim(id, Role::EngineOwner, true, budget, path)?;
+            if dependencies.owner_kind() == Some(2) {
+                // Field 11 of a chart owner points to the chart drawable.
+                // Cell edits cannot refresh its cached series and ranges.
+                resolve_exact_message(
+                    source,
+                    id,
+                    &[super::super::sheet_drawable_graph::CHART_MESSAGE_TYPE],
+                    path,
+                )?;
+                return Err(Error::Refused(
+                    crate::package::table_cells::Refusal::UnsupportedDependency {
+                        path,
+                        kind: DependencyKind::Chart,
+                    },
+                ));
+            }
             let _ = resolve_exact_message(
                 source,
                 id,

@@ -560,6 +560,50 @@ fn disambiguated_components_survive_edits_in_a_new_tile() -> TestResult {
 }
 
 #[test]
+fn cell_edits_recognize_the_chart_behind_a_formula_owner() -> TestResult {
+    use litchi_numbers::table::cells::{DependencyKind, Error, Input, Path, Refusal};
+
+    for fixture in [
+        "chart-data-native.numbers",
+        "chart-caption-native.numbers",
+        "chart-arrangement-native.numbers",
+        "chart-arrangement-retirement-resaved.numbers",
+    ] {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/iwork/numbers")
+            .join(fixture);
+        let book = Package::open(source)?;
+        let index = book.sheets()[0].table_count();
+        let added = book
+            .edit_table_lifecycle(0usize)?
+            .add("Chart example", 3, 3)?
+            .commit()?;
+        let saved = bytes(added.package())?;
+        let empty = Package::from_bytes(&saved)?;
+        let error = empty
+            .edit_table_cells(0usize, index)?
+            .set_a1("B2", Input::text("first")?)?
+            .commit()
+            .err()
+            .ok_or("unexpected chart-dependent write")?;
+        assert_eq!(
+            error,
+            Error::Refused(Refusal::UnsupportedDependency {
+                path: Path::Table {
+                    sheet: 0,
+                    table: u32::try_from(index)?,
+                },
+                kind: DependencyKind::Chart,
+            }),
+            "{fixture}"
+        );
+        assert!(error.to_string().contains("chart dependencies"));
+        assert_eq!(bytes(&empty)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
 fn every_corpus_workbook_takes_a_table() -> TestResult {
     use litchi_numbers::table::cells::Input;
     use litchi_numbers::table::lifecycle::Error as TableError;
