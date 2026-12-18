@@ -627,6 +627,13 @@ pub enum Reason {
     CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.
     UnreadableSource,
+    /// An RTF colour selector could not be resolved in the source palette.
+    UnreadableColorSelector {
+        /// Control word without the leading backslash.
+        control: String,
+        /// Original signed decimal argument, including digits lost in lexer repair.
+        index: String,
+    },
     /// A legacy file's property-set stream is unreadable (its own sector
     /// chain is broken), so the properties it supplies were not carried; the
     /// other stream's properties were.

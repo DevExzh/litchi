@@ -474,7 +474,10 @@ fn invalid_colour_references_cannot_wrap_into_the_palette() {
         let unreadable: Vec<_> = result
             .report
             .findings_in(Category::CharacterFormatting)
-            .filter(|f| f.reason == Reason::UnreadableSource)
+            .filter(|f| {
+                matches!(&f.reason, Reason::UnreadableColorSelector {control:word,index}
+                if format!("{word}{index}")==control)
+            })
             .map(|f| f.location)
             .collect();
         assert_eq!(
@@ -486,4 +489,121 @@ fn invalid_colour_references_cannot_wrap_into_the_palette() {
             "{control}"
         );
     }
+}
+
+#[test]
+fn colour_losses_are_independent_of_unrelated_formatting() {
+    use litchi_convert::{Location, Reason, Story};
+    for (body, expected) in [
+        (r"\cf99 A\chcbpat1 B\cb1 C\b D", vec!["cf99"]),
+        (r"\cb99 A\chcbpat1 B\cf1 C", vec!["cb99"]),
+        (
+            r"\cf99\highlight98 A\chcbpat97 B\i C",
+            vec!["cf99", "highlight98", "chcbpat97"],
+        ),
+        (r"\ulc98 A\cf1 B\highlight1 C", vec!["ulc98"]),
+        (r"\cf99 A\cf1 B\cf99 C", vec!["cf99", "cf99"]),
+    ] {
+        let input = format!(r"{{\rtf1\ansi{{\colortbl;\red255\green255\blue0;}}{body}\par}}");
+        let result = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let selectors: Vec<_> = result
+            .report
+            .findings()
+            .iter()
+            .filter_map(|f| match &f.reason {
+                Reason::UnreadableColorSelector { control, index } => {
+                    assert_eq!(
+                        f.location,
+                        Location::Paragraph {
+                            story: Story::Main,
+                            index: 0
+                        }
+                    );
+                    Some(format!("{control}{index}"))
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selectors, expected, "{body}");
+    }
+}
+
+#[test]
+fn original_colour_tokens_survive_overflow_repair_in_reports() {
+    use litchi_convert::{Error, Location, OnLoss, Reason, Story};
+    for control in [
+        "cf",
+        "cb",
+        "chcbpat",
+        "chcfpat",
+        "highlight",
+        "ulc",
+        "cbpat",
+        "cfpat",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi{{\colortbl;\red255\green255\blue0;}}First\par A\{control}4294967297 B\b C\par}}"
+        );
+        let result = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let losses: Vec<_>=result.report.findings().iter().filter(|f|matches!(&f.reason,
+            Reason::UnreadableColorSelector{control:word,index} if word==control && index=="4294967297")).map(|f|f.location).collect();
+        assert_eq!(
+            losses,
+            [Location::Paragraph {
+                story: Story::Main,
+                index: 1
+            }],
+            "{control}: {:?}",
+            result.report
+        );
+        assert!(matches!(
+            convert(
+                input.as_bytes(),
+                FileFormat::Docx,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}
+
+#[test]
+fn invalid_selectors_use_the_native_footnote_and_endnote_ordinals() {
+    use litchi_convert::{Location, Reason, Story};
+    let input=br"{\rtf1\ansi{\colortbl;\red255\green255\blue0;}A{\footnote\highlight99 F}B{\footnote\ftnalt\highlight65537 E}C{\footnote\ftnalt\cf99 E2}D{\footnote\cf65537 F2}\par}";
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let pkg = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let (doc, _) = litchi_docx::compose::read(&pkg).unwrap();
+    assert_eq!((doc.footnotes.len(), doc.endnotes.len()), (2, 2));
+    let notes: Vec<_> = result
+        .report
+        .findings()
+        .iter()
+        .filter_map(|f| {
+            matches!(&f.reason, Reason::UnreadableColorSelector { .. }).then_some(f.location)
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            Location::Note {
+                story: Story::Footnote,
+                index: 0
+            },
+            Location::Note {
+                story: Story::Endnote,
+                index: 0
+            },
+            Location::Note {
+                story: Story::Endnote,
+                index: 1
+            },
+            Location::Note {
+                story: Story::Footnote,
+                index: 1
+            }
+        ]
+    );
 }

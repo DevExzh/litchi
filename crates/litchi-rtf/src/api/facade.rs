@@ -164,6 +164,20 @@ impl Package {
         options: OpenOptions,
         mut visit: impl FnMut(SourceToken<'_>),
     ) -> crate::Result<Self> {
+        Self::from_bytes_with_context_visitor(input, options, |token, _| visit(token))
+    }
+
+    /// Visit original control arguments alongside the parsed model. This lets
+    /// consumers resolve palette indices and note destinations without a second
+    /// parse or buffering the token stream.
+    ///
+    /// # Errors
+    /// Returns the same native parsing or resource errors as [`Self::from_bytes_with_options`].
+    pub fn from_bytes_with_context_visitor(
+        input: &[u8],
+        options: OpenOptions,
+        mut visit: impl FnMut(SourceToken<'_>, &Tree<'_>),
+    ) -> crate::Result<Self> {
         Tree::parse_observing(input, options, Some(&mut visit))
             .map(|model| Self::from_model(model, options))
     }

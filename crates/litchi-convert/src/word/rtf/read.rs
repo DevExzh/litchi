@@ -980,7 +980,7 @@ pub(super) fn lower(
             story: Story::Main,
             index,
         };
-        audit_paragraph(&para.properties, raw, location, rec)?;
+        audit_paragraph(&para.properties, location, rec)?;
         let mut previous = None;
         for run in &para.runs {
             if previous != Some(&run.formatting) {
@@ -2115,14 +2115,14 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
                 };
                 *index += 1;
                 audit_run(&p.formatting, t, location, None, rec)?;
-                audit_paragraph(&p.paragraph, t, location, rec)?;
+                audit_paragraph(&p.paragraph, location, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
         audit_run(&s.formatting, t, Location::Document, None, rec)?;
         if let Some(p) = &s.paragraph {
-            audit_paragraph(p, t, Location::Document, rec)?;
+            audit_paragraph(p, Location::Document, rec)?;
         }
     }
     Ok(())
@@ -2141,31 +2141,8 @@ fn audit_run(
         .character_shading
         .and_then(|s| s.background_color)
         .or(f.background_color);
-    let invalid = |id: u16| id != 0 && usize::from(id) >= raw.color_table().colors().len();
-    if (background.is_some_and(invalid)
-        || invalid(f.color_ref)
-        || f.underline_color.is_some_and(invalid)
-        || f.highlight_color.is_some_and(invalid))
-        && previous.is_none_or(|p| {
-            differs!(
-                p,
-                f,
-                background_color,
-                character_shading,
-                color_ref,
-                underline_color,
-                highlight_color
-            )
-        })
-    {
-        rec.dropped(
-            Category::CharacterFormatting,
-            location,
-            Reason::UnreadableSource,
-        )?;
-    }
     if let Some(id) = f.highlight_color
-        && !invalid(id)
+        && rgb(raw, id).is_some()
         && previous
             .is_none_or(|p| differs!(p, f, background_color, character_shading, highlight_color))
         && super::format::highlight(raw, id).is_none()
@@ -2173,7 +2150,7 @@ fn audit_run(
         let reason = Reason::UnmappedSourceItem {
             name: format!("RTF highlight{id}"),
         };
-        if background.is_some() || rgb(raw, id).is_none() {
+        if background.is_some() {
             rec.dropped(Category::CharacterFormatting, location, reason)?;
         } else {
             rec.degraded(Category::CharacterFormatting, location, reason)?;
@@ -2226,24 +2203,11 @@ fn audit_run(
     }
     Ok(())
 }
-fn audit_paragraph(
-    p: &r::Paragraph,
-    raw: &r::Tree<'_>,
-    location: Location,
-    rec: &mut Recorder<'_>,
-) -> Result<()> {
+fn audit_paragraph(p: &r::Paragraph, location: Location, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
     let mut shading = p.shading;
-    if let Some(id) = shading.background_color.take()
-        && id != 0
-        && usize::from(id) >= raw.color_table().colors().len()
-    {
-        rec.degraded(
-            Category::ParagraphFormatting,
-            location,
-            Reason::UnreadableSource,
-        )?;
-    }
+    // The background is mapped separately. Source index checks use raw tokens.
+    shading.background_color = None;
     if shading != Default::default()
         || p.spacing_policy.list_before.is_some()
         || p.spacing_policy.list_after.is_some()

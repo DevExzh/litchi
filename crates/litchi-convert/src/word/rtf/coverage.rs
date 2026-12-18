@@ -2,7 +2,8 @@
 //! owning story. A recognized native keyword in another destination is still
 //! unclaimed. The ordinary native open path does not collect this inventory.
 use super::*;
-use crate::report::{Category, Location, Reason, Recorder};
+use crate::report::{Category, Location, Reason, Recorder, Story as SourceStory};
+use litchi_rtf::raw::Tree;
 use litchi_rtf::read::SourceToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -69,6 +70,8 @@ struct Tracker {
     state: Frame,
     pending_body: bool,
     paragraph: [usize; 5],
+    notes_seen: [usize; 2],
+    current_note: Option<Location>,
 }
 
 pub(super) fn open(
@@ -80,19 +83,20 @@ pub(super) fn open(
     let mut tracker = Tracker::default();
     rendering.start_rtf(bytes);
     let mut status = Ok(());
-    let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
-        if status.is_ok() {
-            if matches!(item, SourceToken::GroupEnd)
-                && tracker.stack.len() == 1
-                && tracker.state.content
-            {
-                rendering.rtf_mark(&tracker.state);
+    let pkg =
+        litchi_rtf::Package::from_bytes_with_context_visitor(bytes, options, |item, model| {
+            if status.is_ok() {
+                if matches!(item, SourceToken::GroupEnd)
+                    && tracker.stack.len() == 1
+                    && tracker.state.content
+                {
+                    rendering.rtf_mark(&tracker.state);
+                }
+                status = tracker.visit(item, model, rec);
+                rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
             }
-            status = tracker.visit(item, rec);
-            rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
-        }
-    })
-    .map_err(|e| Error::read(FileFormat::Rtf, e))?;
+        })
+        .map_err(|e| Error::read(FileFormat::Rtf, e))?;
     status?;
     if pkg.has_unicode_fallback_control() {
         rec.degraded(
@@ -162,7 +166,29 @@ pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
 }
 
 impl Tracker {
-    fn visit(&mut self, item: SourceToken<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+    fn selector_location(&self) -> Location {
+        if self.state.dest == Destination::Styles {
+            return Location::Document;
+        }
+        let story = match self.state.story {
+            Story::Note => return self.current_note.unwrap_or(Location::Document),
+            Story::Body => SourceStory::Main,
+            Story::Header => SourceStory::Header,
+            Story::Footer => SourceStory::Footer,
+            Story::Comment => SourceStory::Comment,
+        };
+        Location::Paragraph {
+            story,
+            index: self.paragraph[self.state.story as usize],
+        }
+    }
+
+    fn visit(
+        &mut self,
+        item: SourceToken<'_>,
+        model: &Tree<'_>,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
         if self.state.dest == Destination::Text && produces_content(item) {
             self.state.content = true;
             if self.state.story == Story::Body && !self.state.cell {
@@ -204,35 +230,30 @@ impl Tracker {
                 }
             },
             SourceToken::Word { name, argument } => {
-                // The tolerant reader skips selectors outside the model's
-                // index range. Account for them before the value disappears.
-                if matches!(name, "highlight" | "cf")
+                // Each source selector is its own event. A later change of a
+                // different colour or font must not report this selector again.
+                if let Some(index) = argument
                     && matches!(
                         self.state.dest,
-                        Destination::Text | Destination::Styles | Destination::Result
+                        Destination::Text
+                            | Destination::Styles
+                            | Destination::Result
+                            | Destination::Level
                     )
-                    && argument.is_some_and(|v| v.parse::<u16>().is_err())
+                    && let Some(category) = color_selector(name)
+                    && !index.parse::<u16>().is_ok_and(|id| {
+                        id == 0 || usize::from(id) < model.color_table().colors().len()
+                    })
                 {
-                    use crate::report::Story as Source;
-                    let location = if self.state.dest == Destination::Styles {
-                        Location::Document
-                    } else {
-                        Location::Paragraph {
-                            story: match self.state.story {
-                                Story::Body => Source::Main,
-                                Story::Header => Source::Header,
-                                Story::Footer => Source::Footer,
-                                Story::Note => Source::Footnote,
-                                Story::Comment => Source::Comment,
-                            },
-                            index: self.paragraph[self.state.story as usize],
-                        }
-                    };
-                    rec.dropped(
-                        Category::CharacterFormatting,
-                        location,
-                        Reason::UnreadableSource,
-                    )?;
+                    self.state.first = false;
+                    return rec.dropped(
+                        category,
+                        self.selector_location(),
+                        Reason::UnreadableColorSelector {
+                            control: name.to_owned(),
+                            index: index.to_owned(),
+                        },
+                    );
                 }
                 if name == "par" && self.state.dest == Destination::Text {
                     self.paragraph[self.state.story as usize] += 1;
@@ -269,7 +290,7 @@ impl Tracker {
                     )?;
                 }
                 let first = std::mem::take(&mut self.state.first);
-                if first && self.enter(name, argument) {
+                if first && self.enter(name, argument, model) {
                     // Fields and note references are separate inlines with no
                     // guaranteed adjacent run from which to recover visibility.
                     if self.state.hidden && matches!(name, "field" | "footnote" | "endnote") {
@@ -295,7 +316,7 @@ impl Tracker {
         Ok(())
     }
 
-    fn enter(&mut self, name: &str, arg: Option<&str>) -> bool {
+    fn enter(&mut self, name: &str, arg: Option<&str>, model: &Tree<'_>) -> bool {
         use Destination as D;
         let f = &mut self.state;
         let body = f.story == Story::Body && f.dest == D::Text && !f.cell && !f.deleted;
@@ -332,6 +353,23 @@ impl Tracker {
                 D::Text
             },
             (D::Text, "footnote" | "endnote") if body => {
+                // The native parser has already resolved \ftnalt, even when
+                // the selector occurs earlier in the same note destination.
+                let ordinal = self.notes_seen.iter().sum::<usize>();
+                let footnote = model
+                    .notes()
+                    .get(ordinal)
+                    .map_or(name == "footnote", |n| n.is_footnote);
+                let next = &mut self.notes_seen[usize::from(!footnote)];
+                self.current_note = Some(Location::Note {
+                    story: if footnote {
+                        SourceStory::Footnote
+                    } else {
+                        SourceStory::Endnote
+                    },
+                    index: *next,
+                });
+                *next += 1;
                 f.story = Story::Note;
                 D::Text
             },
@@ -624,6 +662,18 @@ impl Tracker {
                 name: format!("{:?}/{context}/{:?}/\\{word}", f.story, f.dest),
             },
         )
+    }
+}
+
+fn color_selector(name: &str) -> Option<Category> {
+    match name {
+        "cf" | "cb" | "highlight" | "ulc" | "chcbpat" | "chcfpat" | "acf" => {
+            Some(Category::CharacterFormatting)
+        },
+        "cbpat" | "cfpat" | "brdrcf" => Some(Category::ParagraphFormatting),
+        "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat" => Some(Category::Tables),
+        "pncf" => Some(Category::Numbering),
+        _ => None,
     }
 }
 

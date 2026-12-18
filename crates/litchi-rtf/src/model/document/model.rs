@@ -16,6 +16,8 @@ use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::Path;
 
+type SourceVisitor<'a> = dyn FnMut(crate::read::SourceToken<'_>, &Tree<'_>) + 'a;
+
 const MAX_ROOT_SHAPES: usize = 65_536;
 const MAX_ROOT_SHAPE_GROUPS: usize = 16_384;
 const FILE_READ_CHUNK_BYTES: usize = 16 * 1024;
@@ -453,7 +455,7 @@ impl<'a> Tree<'a> {
     fn parse_transport(
         bytes: &[u8],
         options: OpenOptions,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
@@ -523,7 +525,7 @@ impl<'a> Tree<'a> {
     pub(crate) fn parse_observing(
         bytes: &[u8],
         options: OpenOptions,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let mut document = Self::parse_transport(bytes, options, visitor)?;
         let mut source = Vec::new();
@@ -587,7 +589,7 @@ impl<'a> Tree<'a> {
         transport: &[u8],
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         // Create arena for temporary allocations during parsing
@@ -651,7 +653,7 @@ impl<'a> Tree<'a> {
                     },
                     _ => SourceToken::Text,
                 };
-                visit(item);
+                visit(item, &document);
             }
         }
         Ok(document)
