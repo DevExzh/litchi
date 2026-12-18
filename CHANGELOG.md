@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. Its searchable HTML export includes saved examples, byte offsets and field counts by app.
 - The iWork inspector can be packaged as a standalone Python application for offline searches, decoding and comparisons of saved files.
 - The iWork sample exporter writes saved field bytes and expected values as JSON Lines. Readers can check their results by field number or load the protobuf descriptors.
+- The iWork inspector [traces chart labels to font sizes](docs/iwork/charts.md#trace-a-chart-label-to-its-font) and shows the byte offsets of the style indices, references and point sizes.
 - XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
 - The offline iWork inspector resolves header names, traces formula dependencies and [checks merged ranges](docs/iwork/tables.md#check-a-merge-against-the-calculation-engine) against the calculation engine. It can detect stale records after an edit changes only the table model.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
@@ -715,7 +716,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Direct exports from Excel 4.0 and 5.0/95 report omitted charts, defined names and formulas reduced to cached results. Strict conversion refuses these losses.
 - XLSX exports report unresolved shared formulas even when a damaged group has a usable cached result.
 - The Python extension builds directly with Cargo on macOS.
-- XLSX reads normalize raw XML line endings in plain and formatted text, including CDATA. Text edits preserve carriage returns and literal spreadsheet escapes. Cache refresh handles escaped control characters and simple arithmetic exported by Numbers as single-cell array formulas.
+- XLSX reads normalize raw XML line endings in simple shared strings, formatted text and CDATA. Encoded carriage returns stay intact. Text edits preserve carriage returns and literal spreadsheet escapes. Cache refresh handles escaped control characters and simple arithmetic exported by Numbers as single-cell array formulas.
 - Spreadsheet formulas keep their saved results when array calculations or inputs to `SUM` cannot be evaluated. This includes formulas that read secondary values from an XLSX spill range or what-if table. `SUM` counts booleans and numeric text supplied directly and ignores them in referenced cells.
 - Spreadsheet `IF` propagates errors in the condition and recognizes `TRUE` and `FALSE` in text regardless of case.
 - Excel refresh preserves saved results for unresolved names and unavailable functions. It handles Unicode formula text, blank references, nested subtotals and single-cell arrays exported by Numbers. A small cell read limit also bounds memory use for large range references.
