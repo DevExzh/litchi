@@ -10,12 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- The [iWork file format reference](docs/iwork/index.md) describes package layouts and numbered fields. Its searchable HTML export includes saved examples, byte offsets and field counts by app.
-- The iWork inspector can be packaged as a standalone Python application for offline searches, decoding and comparisons of saved files.
-- The iWork sample exporter writes saved field bytes and expected values as JSON Lines. Readers can check their results by field number or load the protobuf descriptors.
-- The iWork inspector [traces chart labels to font sizes](docs/iwork/charts.md#trace-a-chart-label-to-its-font) and shows the byte offsets of the style indices, references and point sizes.
 - XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
-- The offline iWork inspector resolves header names, traces formula dependencies and [checks merged ranges](docs/iwork/tables.md#check-a-merge-against-the-calculation-engine) against the calculation engine. It can detect stale records after an edit changes only the table model.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
 - Numbers recognizes automatic display formats on saved formula results and distinguishes the active format from a retained Text or Number setting.

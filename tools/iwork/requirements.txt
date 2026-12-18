@@ -1,5 +1,0 @@
-# The schema compiler (protoc) is also required for schema lookups and HTML.
-protobuf>=4.25.9; python_version < "3.14"
-protobuf>=6.33.5; python_version >= "3.14"
-python-snappy>=0.7
-Markdown>=3.5

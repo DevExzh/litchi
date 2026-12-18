@@ -4,8 +4,6 @@ With the `pages`, `keynote` and `numbers` features (or `iwork` for all
 three), Pages, Keynote and Numbers files open through `litchi::open` as
 `File::Pages`, `File::Keynote` and `File::Numbers`. Building these features
 needs the `protoc` compiler. See [Cargo features](../features.md#system-requirements).
-For the stored layout and offline lookup by message or field number, see
-the [iWork file format reference](../iwork/index.md).
 
 Both forms of an iWork file open the same way: the single-file package and
 the package directory that the apps write. A package opened from a directory
@@ -215,7 +213,7 @@ and `=123456789012345.125` are accepted. The edit rejects
 Use `litchi::numbers::Package::table_cell_data_format()` to read the
 display format or control of a stored cell. `DataFormat::Automatic`
 means Numbers selects the display from the value. The cell can still
-have [one or more stored format keys](../iwork/formats.md#number-and-text-keys-in-one-cell).
+have one or more stored format keys.
 For example, a formula returning text can keep an explicit Number key.
 The reader treats the active text result as automatic. An explicitly
 formatted date result reports its date format. Reading a calculated
@@ -224,7 +222,7 @@ result does not make it editable as a literal.
 When a number replaces plain text, Numbers can keep an explicit
 Text format for later use. In a table with a separate, unsegmented
 modern format list and standard Text and Number entries, Litchi
-[selects the numeric key](../iwork/formats.md#replacing-a-string-with-a-decimal)
+selects the numeric key
 and retains an explicit Text key. It creates the default Number entry
 if needed. Clearing that decimal or replacing it with plain text
 restores the retained Text setting. For shared, segmented or
