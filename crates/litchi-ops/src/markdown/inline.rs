@@ -13,19 +13,18 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 #[cfg(any(feature = "doc", feature = "docx"))]
 use litchi_markdown::escape;
 #[cfg(any(feature = "doc", feature = "docx"))]
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 #[cfg(any(feature = "doc", all(test, feature = "docx")))]
 use std::{
     cell::RefCell,
     collections::HashMap,
     hash::{BuildHasher as _, RandomState},
-    rc::Rc,
 };
 
 /// An image of a paragraph or table cell.
 #[cfg(any(feature = "doc", feature = "docx"))]
 #[derive(Clone, Debug)]
-pub(super) struct EmbeddedImage<T = std::rc::Rc<String>> {
+pub(super) struct EmbeddedImage<T = Rc<String>> {
     /// The alternative text.
     pub(super) alt: String,
     /// The title, when the source names the image.
