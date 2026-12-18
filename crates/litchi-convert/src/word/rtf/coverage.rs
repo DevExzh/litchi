@@ -65,11 +65,34 @@ pub(in crate::word) struct Frame {
 }
 
 #[derive(Default)]
+struct ParagraphPosition {
+    index: usize,
+    pending: bool,
+}
+
+impl ParagraphPosition {
+    fn observe(&mut self, item: SourceToken<'_>, closing: bool) {
+        if !self.pending {
+            self.pending = produces_content(item);
+        }
+        if matches!(item, SourceToken::Word { name: "par", .. }) || (closing && self.pending) {
+            self.index += 1;
+            self.pending = false;
+        }
+    }
+}
+
+#[derive(Default)]
 struct Tracker {
     stack: Vec<Frame>,
     state: Frame,
     pending_body: bool,
-    paragraph: [usize; 5],
+    paragraph: [ParagraphPosition; 5],
+    text_box: ParagraphPosition,
+    table: usize,
+    row: usize,
+    column: usize,
+    comments_seen: usize,
     notes_seen: [usize; 2],
     current_note: Option<Location>,
 }
@@ -166,20 +189,90 @@ pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
 }
 
 impl Tracker {
-    fn selector_location(&self) -> Location {
-        if self.state.dest == Destination::Styles {
+    fn selector_location(&self, model: &Tree<'_>, name: &str) -> Location {
+        if matches!(self.state.dest, Destination::Styles | Destination::Level) {
             return Location::Document;
+        }
+        if self.state.dest == Destination::ShapeText {
+            return Location::Paragraph {
+                story: SourceStory::TextBox,
+                index: self.text_box.index,
+            };
         }
         let story = match self.state.story {
             Story::Note => return self.current_note.unwrap_or(Location::Document),
+            Story::Comment => {
+                return Location::Note {
+                    story: SourceStory::Comment,
+                    index: self.comments_seen,
+                };
+            },
+            Story::Body if self.state.cell => {
+                let Some(table) = model.tables().get(self.table) else {
+                    return Location::Document;
+                };
+                // Row and cell definitions precede the cell text. Their
+                // colours cannot be assigned to the current text column.
+                if matches!(
+                    name,
+                    "clcbpat" | "clcfpat" | "trcbpat" | "trcfpat" | "brdrcf"
+                ) || table
+                    .rows()
+                    .get(self.row)
+                    .is_none_or(|row| self.column >= row.cells().len())
+                {
+                    return Location::Table { index: self.table };
+                }
+                return Location::TableCell {
+                    table: self.table,
+                    row: self.row,
+                    column: self.column,
+                };
+            },
             Story::Body => SourceStory::Main,
             Story::Header => SourceStory::Header,
             Story::Footer => SourceStory::Footer,
-            Story::Comment => SourceStory::Comment,
         };
         Location::Paragraph {
             story,
-            index: self.paragraph[self.state.story as usize],
+            index: self.paragraph[self.state.story as usize].index,
+        }
+    }
+
+    // Paragraphs in successive headers, footers and text boxes share a
+    // source-order index. A closing group can end the last one without \par.
+    fn position(&mut self, item: SourceToken<'_>, model: &Tree<'_>) {
+        let story = self.state.story;
+        let end = matches!(item, SourceToken::GroupEnd);
+        let parent = self.stack.last();
+        if self.state.dest == Destination::ShapeText {
+            let closing = end && parent.is_none_or(|p| p.dest != Destination::ShapeText);
+            self.text_box.observe(item, closing);
+        } else if self.state.dest == Destination::Text {
+            let closing = end && parent.is_none_or(|p| p.story != story);
+            if story == Story::Comment {
+                self.comments_seen += usize::from(closing);
+            } else if story == Story::Body && self.state.cell {
+                // Row counts in the parsed tree distinguish successive tables.
+                match item {
+                    SourceToken::Word { name: "cell", .. } => self.column += 1,
+                    SourceToken::Word { name: "row", .. } => {
+                        self.column = 0;
+                        self.row += 1;
+                        if model
+                            .tables()
+                            .get(self.table)
+                            .is_some_and(|t| self.row >= t.rows().len())
+                        {
+                            self.table += 1;
+                            self.row = 0;
+                        }
+                    },
+                    _ => {},
+                }
+            } else {
+                self.paragraph[story as usize].observe(item, closing);
+            }
         }
     }
 
@@ -189,6 +282,7 @@ impl Tracker {
         model: &Tree<'_>,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
+        self.position(item, model);
         if self.state.dest == Destination::Text && produces_content(item) {
             self.state.content = true;
             if self.state.story == Story::Body && !self.state.cell {
@@ -239,24 +333,26 @@ impl Tracker {
                             | Destination::Styles
                             | Destination::Result
                             | Destination::Level
+                            | Destination::ShapeText
                     )
                     && let Some(category) = color_selector(name)
-                    && !index.parse::<u16>().is_ok_and(|id| {
-                        id == 0 || usize::from(id) < model.color_table().colors().len()
-                    })
+                    && index
+                        .parse::<i32>()
+                        .ok()
+                        .and_then(|v| u16::try_from(v).ok())
+                        .is_none_or(|id| {
+                            id != 0 && usize::from(id) >= model.color_table().colors().len()
+                        })
                 {
                     self.state.first = false;
                     return rec.dropped(
                         category,
-                        self.selector_location(),
+                        self.selector_location(model, name),
                         Reason::UnreadableColorSelector {
                             control: name.to_owned(),
                             index: index.to_owned(),
                         },
                     );
-                }
-                if name == "par" && self.state.dest == Destination::Text {
-                    self.paragraph[self.state.story as usize] += 1;
                 }
                 // Text and positioned events can share a table's insertion
                 // offset. With no paragraph terminator, readers disagree on
@@ -352,7 +448,7 @@ impl Tracker {
                 f.story = Story::Footer;
                 D::Text
             },
-            (D::Text, "footnote" | "endnote") if body => {
+            (D::Text, "footnote" | "endnote") if f.story == Story::Body => {
                 // The native parser has already resolved \ftnalt, even when
                 // the selector occurs earlier in the same note destination.
                 let ordinal = self.notes_seen.iter().sum::<usize>();
@@ -371,10 +467,12 @@ impl Tracker {
                 });
                 *next += 1;
                 f.story = Story::Note;
+                f.cell = false;
                 D::Text
             },
-            (D::Text, "annotation") if body => {
+            (D::Text, "annotation") if f.story == Story::Body => {
                 f.story = Story::Comment;
+                f.cell = false;
                 D::Text
             },
             (D::Text, "atnauthor" | "atnid" | "atrfstart" | "atrfend") if body => D::MetadataText,

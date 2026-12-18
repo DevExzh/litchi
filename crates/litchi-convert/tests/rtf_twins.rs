@@ -640,3 +640,96 @@ fn explicit_paragraph_mark_colours_survive_group_and_plain_resets() {
         }
     }
 }
+
+#[test]
+fn invalid_selectors_distinguish_cells_and_their_notes_from_body_text() {
+    use litchi_convert::{Location, Story};
+    let input = br"{\rtf1\ansi\trowd\cellx2400\cellx4800\pard\intbl \cf93 A{\footnote\cf94 F}\cell \cf95 B\cell\row\pard\cf96 C{\footnote\ftnalt\cf97 E}\par}";
+    let cell = |column| Location::TableCell {
+        table: 0,
+        row: 0,
+        column,
+    };
+    let note = |story| Location::Note { story, index: 0 };
+    let main = Location::Paragraph {
+        story: Story::Main,
+        index: 0,
+    };
+    assert_eq!(
+        selector_locations(input),
+        [
+            ("93".into(), cell(0)),
+            ("94".into(), note(Story::Footnote)),
+            ("95".into(), cell(1)),
+            ("96".into(), main),
+            ("97".into(), note(Story::Endnote)),
+        ]
+    );
+}
+
+fn selector_locations(input: &[u8]) -> Vec<(String, litchi_convert::Location)> {
+    use litchi_convert::Reason;
+    let result = convert(input, FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    litchi_docx::compose::read(&package).unwrap();
+    result
+        .report
+        .findings()
+        .iter()
+        .filter_map(|f| match &f.reason {
+            Reason::UnreadableColorSelector { index, .. } => Some((index.clone(), f.location)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn implicit_story_endings_and_shape_text_have_independent_selector_positions() {
+    use litchi_convert::{Location, Story};
+    let headers = br"{\rtf1\ansi{\headerl\cf91 L}{\headerr\cf92 R\par}{\headerf\cf93 F}{\footer\cf94 Y}X\par}";
+    let paragraph = |story, index| Location::Paragraph { story, index };
+    assert_eq!(
+        selector_locations(headers),
+        [
+            ("91".into(), paragraph(Story::Header, 0)),
+            ("92".into(), paragraph(Story::Header, 1)),
+            ("93".into(), paragraph(Story::Header, 2)),
+            ("94".into(), paragraph(Story::Footer, 0)),
+        ]
+    );
+    let comments = br"{\rtf1\ansi A{\*\atnid AB}{\*\atnauthor Ann}\chatn{\*\annotation\cf91 Q}B{\*\atnid CD}{\*\atnauthor Sid}\chatn{\*\annotation\cf92 P}C}";
+    let comment = |index| Location::Note {
+        story: Story::Comment,
+        index,
+    };
+    assert_eq!(
+        selector_locations(comments),
+        [("91".into(), comment(0)), ("92".into(), comment(1))]
+    );
+    let text_box = br"{\rtf1\ansi A{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \highlight65537 T}}}B\par}";
+    assert_eq!(
+        selector_locations(text_box),
+        [("65537".into(), paragraph(Story::TextBox, 0))]
+    );
+}
+
+#[test]
+fn negative_zero_is_an_automatic_colour_in_strict_mode() {
+    use litchi_convert::OnLoss;
+    let output = |index: &str| {
+        let input =
+            format!(r"{{\rtf1\ansi{{\colortbl;\red255\green0\blue0;}}\cf1 X\cf{index} Y\par}}");
+        convert(
+            input.as_bytes(),
+            FileFormat::Docx,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap()
+        .output
+    };
+    let expected = output("0");
+    litchi_docx::Package::from_bytes(&expected).unwrap();
+    for spelling in ["-0", "-0000"] {
+        assert_eq!(output(spelling), expected);
+    }
+}
