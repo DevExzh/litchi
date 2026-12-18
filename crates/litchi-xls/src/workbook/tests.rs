@@ -264,6 +264,87 @@ fn worksheet_expands_packed_numeric_and_blank_cells() {
     assert!(worksheet.get_cell(3, 2).unwrap().is_empty());
 }
 
+fn parse_cell_stream(stream: &[u8]) -> crate::Result<crate::Worksheet> {
+    let mut records = Records::new(stream, litchi_biff::Limits::default()).unwrap();
+    Reader::<Cursor<Vec<u8>>>::parse_worksheet_records(
+        &mut records,
+        stream.len() as u64,
+        0,
+        0,
+        &Encoding::Utf16Le,
+        "Sheet1",
+        Arc::new(vec!["shared".into()]),
+        Arc::new(Vec::new()),
+        None,
+        Arc::new(Formatting::default()),
+    )
+}
+
+#[test]
+fn fixed_cells_keep_values_and_formats_when_replacing_formulas() {
+    use litchi_core::sheet::CellValue;
+
+    let mut stream = Vec::new();
+    for column in 0..5 {
+        push_record(&mut stream, 0x0006, &formula_data(4, column, &[0x1e, 7, 0]));
+    }
+    push_record(&mut stream, 0x0201, &[4, 0, 0, 0, 1, 0]);
+    let mut number = vec![4, 0, 1, 0, 2, 0];
+    number.extend_from_slice(&(-3.5_f64).to_le_bytes());
+    push_record(&mut stream, 0x0203, &number);
+    push_record(&mut stream, 0x0205, &[4, 0, 2, 0, 3, 0, 7, 1]);
+    let mut rk = vec![4, 0, 3, 0, 4, 0];
+    rk.extend_from_slice(&((250_u32 << 2) | 3).to_le_bytes());
+    push_record(&mut stream, 0x027e, &rk);
+    push_record(&mut stream, 0x00fd, &[4, 0, 4, 0, 5, 0, 0, 0, 0, 0]);
+    push_record(&mut stream, 0x000a, &[]);
+
+    let sheet = parse_cell_stream(&stream).unwrap();
+    let expected = [
+        CellValue::Empty,
+        CellValue::Float(-3.5),
+        CellValue::Error("#DIV/0!".into()),
+        CellValue::Float(2.5),
+        CellValue::String("shared".into()),
+    ];
+    for (column, value) in (0_u16..).zip(expected) {
+        let cell = sheet.get_cell(4, u32::from(column)).unwrap();
+        assert_eq!(cell.value(), &value);
+        assert_eq!(cell.xf_index(), column + 1);
+        assert!(!cell.is_formula());
+        assert_eq!(cell.shared_string_index(), (column == 4).then_some(0));
+    }
+}
+
+#[test]
+fn pending_formula_error_precedes_a_short_fixed_cell() {
+    for (kind, length) in [
+        (0x0201, 6),
+        (0x0203, 14),
+        (0x0205, 8),
+        (0x027e, 10),
+        (0x00fd, 10),
+    ] {
+        let mut short = Vec::new();
+        push_record(&mut short, kind, &[0; 14][..length - 1]);
+        push_record(&mut short, 0x000a, &[]);
+        assert!(matches!(
+            parse_cell_stream(&short),
+            Err(crate::Error::InvalidLength { expected, found })
+                if expected == length && found == length - 1
+        ));
+
+        let mut stream = Vec::new();
+        push_record(&mut stream, 0x0006, &string_formula_data(0, 0));
+        stream.extend_from_slice(&short);
+        assert!(matches!(
+            parse_cell_stream(&stream),
+            Err(crate::Error::InvalidRecord { record_type, message })
+                if record_type == kind && message.contains("String-valued Formula")
+        ));
+    }
+}
+
 #[test]
 fn worksheet_resolves_formula_value_from_following_string_record() {
     let mut string_data = Vec::new();
