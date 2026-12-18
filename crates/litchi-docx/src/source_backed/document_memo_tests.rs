@@ -39,6 +39,41 @@ fn owned(xml: &DocumentPayload) -> &Arc<Vec<u8>> {
 }
 
 #[test]
+fn materialization_borrows_a_live_projection_only_for_the_same_raw_part() {
+    let bytes = docx(word_document(
+        &format!(r#" xmlns:mc="{MC}" xmlns:x="urn:future" mc:Ignorable="x""#),
+        "<x:skip/><w:p><w:r><w:t>visible</w:t></w:r></w:p>",
+    ));
+    let package = Package::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let pinned = package.document().unwrap();
+    let eager = package.to_owned_package().unwrap();
+    let doc = eager.document().unwrap();
+    assert!(std::ptr::eq(doc.part().xml_bytes(), pinned.xml.as_bytes()));
+    assert_eq!(doc.text().unwrap(), "visible");
+
+    let unrelated = Arc::new(word_document("", "<w:p/>").into_bytes());
+    let cache = ParagraphIndexCache::new();
+    cache.reuse_projection_from(&package.paragraph_index_cache);
+    assert!(
+        cache
+            .visible_payload(&unrelated)
+            .unwrap()
+            .projected()
+            .is_none()
+    );
+    drop((pinned, doc));
+    package.trim_document_memos();
+    assert_eq!(
+        package
+            .paragraph_index_cache
+            .visible_diagnostics()
+            .retained_weight,
+        0
+    );
+    assert_eq!(eager.document().unwrap().text().unwrap(), "visible");
+}
+
+#[test]
 fn unmanaged_views_share_one_projection_without_rereading_the_part() {
     let bytes = docx(word_document(
         &format!(r#" xmlns:mc="{MC}""#),

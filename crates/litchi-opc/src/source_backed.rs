@@ -15578,6 +15578,12 @@ fn relationships_for_part_with_context(
     context: Option<&ExecutionContext>,
 ) -> Result<Relationships> {
     let mut relationships = Relationships::for_source(partname);
+    let serialized = serialized.into_iter();
+    // The catalog has already bounded and deduplicated this batch.
+    // Managed readers retain their per-entry admission order.
+    if context.is_none() {
+        relationships.try_reserve(serialized.size_hint().0)?;
+    }
     for relationship in serialized {
         if let Some(context) = context {
             context.check().map_err(map_execution_error)?;
