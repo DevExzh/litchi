@@ -466,7 +466,7 @@ cells containing expressions.
 | --- | --- | --- | --- |
 | `TSCE.FormulaOwnerDependenciesArchive#1` | `formula_owner_uid` | Native | Persistent identity of this owner as two 64-bit UUID halves. |
 | `TSCE.FormulaOwnerDependenciesArchive#2` | `internal_formula_owner_id` | Native | Internal owner number. |
-| `TSCE.FormulaOwnerDependenciesArchive#3` | `owner_kind` | Native | Owner kind. Ordinary table cell formulas use kind 1. Check the linked object before interpreting a different kind. |
+| `TSCE.FormulaOwnerDependenciesArchive#3` | `owner_kind` | Native | Role of this calculation owner. For example, 1 is a table grid, 2 a chart, 5 a merge owner and 200 the header name manager. Field 2 holds the separate internal number used by edges. |
 | `TSCE.FormulaOwnerDependenciesArchive#4` | `cell_dependencies` | Native | Inline cell dependencies. A formula with no precedents may have an empty edge message. |
 | `TSCE.FormulaOwnerDependenciesArchive#5` | `range_dependencies` | Native | Inline range dependencies. |
 | `TSCE.FormulaOwnerDependenciesArchive#6` | `volatile_dependencies` | Native | Dependencies on volatile calculations. |
@@ -475,7 +475,7 @@ cells containing expressions.
 | `TSCE.FormulaOwnerDependenciesArchive#9` | `whole_owner_dependencies` | Native | Whole-owner dependencies. |
 | `TSCE.FormulaOwnerDependenciesArchive#10` | `cell_errors` | Native | Simple and enhanced error entries, which can occur alongside a cell with no error list key. |
 | `TSCE.FormulaOwnerDependenciesArchive#11` | `formula_owner` | Native | Reference to the formula-owning object, for example a table drawable (6000) or chart (5021). |
-| `TSCE.FormulaOwnerDependenciesArchive#12` | `base_owner_uid` | Native | Stable identity of a base owner for derived state. |
+| `TSCE.FormulaOwnerDependenciesArchive#12` | `base_owner_uid` | Native | Identity from which a derived owner takes its UUID. The low half of the derived identity is the low half of the base plus the kind in the examples below. The base can be absent from the owner map. |
 | `TSCE.FormulaOwnerDependenciesArchive#13` | `tiled_cell_dependencies` | Native | Links to tiled cell dependencies, alongside field 4. |
 | `TSCE.FormulaOwnerDependenciesArchive#14` | `uuid_references` | Native | References to other table UUIDs and stable coordinates. |
 | `TSCE.FormulaOwnerDependenciesArchive#15` | `tiled_range_dependencies` | Native | Range precedent tile links. |
@@ -528,6 +528,65 @@ its position. Other owners, including chart and category owners, can
 share the same engine. For older inline owners, read
 `TSCE.DependencyTrackerArchive#1` directly.
 
+### Owner kinds and base identities
+
+Use `owners --engine` to list owner numbers independently of any one
+model. Check the role against the UUID in the corresponding object.
+The examples below use `chart-data-native.numbers` and
+`pivot-all-summary-functions-native.numbers` in `test-data/iwork/numbers`.
+The number in the second column is local to the indicated document.
+
+| Kind | Internal number | Role | Where the same UUID appears |
+| --- | --- | --- | --- |
+| 1 | Chart file, 6 | Ordinary grid | `TST.TableModelArchive#1` |
+| 2 | Chart file, 22 | Chart | `TN.ChartMediatorArchive#2` |
+| 3 | Chart file, 9 | Conditional styles | `TST.TableModelArchive#39` |
+| 4 | Chart file, 7 | Hidden rows | Row extent at model path 70 → 2 → 3 → 1. Also the hidden-state owner at 70 → 1 in this file. |
+| 5 | Chart file, 11 | Merges | `TST.MergeOwnerArchive#1` under model field 47 |
+| 6 | Chart file, 12 | Sort-rule references | Model path 45 → 1 links to `TSCE.TrackedReferenceStoreArchive#1` |
+| 7 | Chart file, 20 | Named references | `TST.HeaderNameMgrArchive#2` and the store linked from `TSCE.NamedReferenceManagerArchive#1` |
+| 8 | Chart file, 13 | Grouping | `TST.TableInfoArchive#7` and `TST.GroupByArchive#1` |
+| 9 | Chart file, 16 | Summary aggregates | `TST.SummaryModelArchive#4` |
+| 10 | Chart file, 10 | Pencil annotations | `TST.PencilAnnotationOwnerArchive#1` under model field 82 |
+| 11 | Chart file, 8 | Hidden columns | Column extent at model path 70 → 2 → 2 → 1 |
+| 12 | Chart file, 21 | Spill | `TSCE.SpillOwnerArchive#1` under model field 93 |
+| 17 | Pivot file, 47 | Pivot | `TST.PivotOwnerArchive#2` |
+| 35 | Chart file, 14 | `haunted_owner` | `TSCE.HauntedOwnerArchive#1` under model field 84 |
+| 100 | Pivot file, 27 | Pivot data grid | `TST.TableModelArchive#1` on the data model selected by table info field 15 |
+| 200 | Chart file, 15 | Header names | `TST.HeaderNameMgrArchive#1` |
+| 205, 206 | Pivot file, 102 and 103 | Pivot groupings | `TST.GroupByArchive#1` in each grouping. Field 14 carries the corresponding kind. |
+
+Treat these as observed associations. For a grouping, read the saved
+[owner index](pivot.md#group-trees-and-formulas) even when its value is
+unfamiliar. The kind alone cannot identify a table or a specific owner.
+
+Check the tracker links independently. For example, in
+`chart-data-edited-native.numbers` the sort-rule store on model 113 is
+object 272, whose UUID differs from the kind 6 dependency UUID. The
+header manager in object 243 has an all-zero named-reference UUID even
+though the engine has a kind 7 owner. A link to a tracked-reference
+store and an entry in the owner map each have their own identity.
+
+When a base is present, split its UUID bytes into two little-endian
+64-bit words. In these files, adding field 3 to the **first** word
+and keeping the second yields the UUID in field 1. For example, grid
+`68b384c7-9e7f-4b90-a1f5-067b81524a6a` has merge owner
+`6db384c7-9e7f-4b90-a1f5-067b81524a6a`. The first byte increases by
+five. The pivot grouping with kind 205 uses the pivot data grid as its
+base, so the addition carries into the second byte. The header name
+manager uses the base pair (466, 0) and has pair (666, 0). Its base
+does not require a separate row in the owner map.
+
+Use this arithmetic as a consistency check. The inspector reports
+`different` on disagreement and `overflow` if addition would exceed
+64 bits. Carry into the other word is unverified. Always use the saved
+UUID and map for lookups.
+
+```sh
+python3 -m tools.iwork owners test-data/iwork/numbers/chart-data-native.numbers --engine
+python3 -m tools.iwork owners test-data/iwork/numbers/pivot-all-summary-functions-native.numbers --engine --json
+```
+
 ## Edges and saved results
 
 A cell record names the **formula host** and lists **precedents**.
@@ -542,6 +601,37 @@ with literal arguments and for `1/0` have an empty field 6. The two
 copies of the IF record describe the same dependency. Check consistency
 before treating them as a single edge. This is a calculation tile,
 independent of the version 5 cell-value tile.
+
+### Trace a saved precedent
+
+```sh
+python3 -m tools.iwork dependencies test-data/iwork/numbers/text-formula-with-number.numbers --owner 6 --host H2
+python3 -m tools.iwork dependencies test-data/iwork/numbers/pivot-all-summary-functions-native.numbers --owner 48 --host AB3 --json
+```
+
+The first example has two empty cell records for H2 and two range
+records reading B2:B6 on owner 6. The inline range stores inclusive
+bounds (1, 1) through (1, 5) in column, row order. The tile stores
+the origin (1, 1) and a height of 5. Width defaults to 1.
+The second example has a tile record for owner 48 at AB3 that reads
+owner 103 at J1. These are engine coordinates. They need not
+correspond to visible worksheet addresses.
+
+The command follows the document's tracker and its type 4008 owner
+records. Each line identifies a physical record. Offsets are in the
+decompressed member and include the field key and length prefix.
+An owner number before `!` selects the grid or other coordinate space
+of an input. Text shows up to 32 inputs per record. JSON includes all
+of them and preserves repetitions. Rectangles stay compact.
+
+Compare the cell and range records separately for each host.
+`match` means the two representations have equal input records,
+including multiplicity, cycle flags, calculated-precedent flags and
+dirty counts. `conflict` means both representations exist but
+disagree. `inline only` and `tile only` identify single representations.
+The inspector does not infer missing inputs from expressions, resolve
+spans or volatile triggers as ordinary edges, or evaluate formulas.
+An empty cell record alone cannot establish that the formula is constant.
 
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |

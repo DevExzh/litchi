@@ -77,7 +77,7 @@ def _owner_map(body):
     return by_id, by_uuid, retired
 
 
-def _dependencies(objects, data):
+def _dependencies(objects, data, *, require_targets):
     by_id, by_uuid = {}, {}
     seen = set()
     for ref in tokens(data):
@@ -88,6 +88,8 @@ def _dependencies(objects, data):
         number = reference(ref.value)
         record = objects.get(number)
         if not record or record.type_id != 4008:
+            if require_targets:
+                raise ValueError(f"missing or ambiguous dependency owner {number}")
             continue
         if number in seen:
             raise ValueError("duplicate dependency owner reference")
@@ -240,15 +242,117 @@ def describe_volatile(groups):
     return " | ".join(parts) or "no known volatile sets"
 
 
-def table_owners(records, app, model_id=None, *, volatile=False):
-    """Report identity matches only when both directions of each join agree."""
-    objects = object_index(records)
+def owner_directory(objects, app, *, require_targets=False):
+    """Index the rooted owner map and dependency objects in both directions."""
     data = tracker(objects, app)
     directory = singular(data, {3: 2})
     if 3 not in directory:
         raise ValueError("no rooted calculation owner map")
     ids, identities, retired = _owner_map(directory[3].value)
-    deps, reverse = _dependencies(objects, data)
+    deps, reverse = _dependencies(objects, data, require_targets=require_targets)
+    return ids, identities, retired, deps, reverse
+
+
+# Observed type 4008 owner kinds. These classify a record, never identify it.
+OWNER_KINDS = {
+    1: "table grid",
+    2: "chart",
+    3: "conditional styles",
+    4: "hidden rows",
+    5: "merges",
+    6: "sort-rule references",
+    7: "named references",
+    8: "grouping",
+    9: "summary aggregates",
+    10: "pencil annotations",
+    11: "hidden columns",
+    12: "spill",
+    17: "pivot",
+    35: "haunted owner",
+    100: "pivot data grid",
+    200: "header names",
+    205: "pivot grouping",
+    206: "pivot grouping",
+}
+
+
+def _base_relation(uid, base, kind):
+    """Compare the little-endian halves without assuming a carry rule."""
+    low = int.from_bytes(base.bytes[:8], "little") + kind
+    if low >= 1 << 64:
+        return "overflow"
+    if uid.bytes == low.to_bytes(8, "little") + base.bytes[8:]:
+        return "base + kind"
+    return "different"
+
+
+def engine_owners(records, app, *, volatile=False):
+    """Report the engine directory, including non-table and retired owners."""
+    objects = object_index(records)
+    ids, identities, retired, deps, reverse = owner_directory(
+        objects, app, require_targets=True
+    )
+    for key in sorted(ids.keys() | retired | deps.keys()):
+        uid = ids.get(key)
+        row = {"owner": key, "uuid": str(uid) if uid else None}
+        if key in retired:
+            row["status"] = "unregistered"
+        elif key not in ids:
+            row["status"] = "unmapped"
+        elif uid is None or identities.get(uid) != key:
+            row["status"] = "ambiguous owner map"
+        elif key not in deps and uid not in reverse:
+            row["status"] = "no dependency record"
+        elif not deps.get(key) or reverse.get(uid) != key or deps[key][0] != uid:
+            row["status"] = "conflicting dependency"
+        else:
+            row.update(deps[key][1])
+            row["status"] = "found"
+            obj = objects[row["object"]]
+            fields = singular(obj.payload, {3: 0})
+            if 3 in fields:
+                kind = fields[3].value
+                if kind > 0xFFFFFFFF:
+                    raise ValueError(f"invalid owner kind for {key}")
+                row["owner_kind"] = kind
+                row["role"] = OWNER_KINDS.get(kind, "unknown")
+                if "base" in row:
+                    base = UUID(row["base"])
+                    row["relation"] = _base_relation(uid, base, kind)
+                    number = identities.get(base)
+                    if number not in retired and ids.get(number) == base:
+                        row["base_owner"] = number
+            if "drawable" in row:
+                target = objects.get(row["drawable"])
+                row["drawable_type"] = target.type_id if target else None
+            if volatile:
+                row["volatile"] = volatile_sets(obj, key)
+        yield row
+
+
+def describe_owner(row):
+    label = f"owner {row['owner']} {row['uuid'] or '?'}"
+    if row["status"] != "found":
+        return f"{label} ({row['status']})"
+    if "owner_kind" in row:
+        label += f"  kind {row['owner_kind']} ({row['role']})"
+    if "base" in row:
+        base = f"owner {row['base_owner']}" if "base_owner" in row else row["base"]
+        label += f"  base {base}"
+        if "relation" in row:
+            label += f" ({row['relation']})"
+    if "drawable" in row:
+        label += f"  drawable {row['drawable']}/{row['drawable_type'] or '?'}"
+    label += f"  {row['object']}/4008 {row['member']!r} @{row['offset']}"
+    if "volatile" in row:
+        label += "  " + describe_volatile(row["volatile"])
+    return label
+
+
+def table_owners(records, app, model_id=None, *, volatile=False):
+    """Report identity matches only when both directions of each join agree."""
+    objects = object_index(records)
+    ids, identities, retired, deps, reverse = owner_directory(objects, app)
     tables = _tables(objects)
     layout = {path[0]: 2 for path, _, _ in ROLES}
     for model in records:

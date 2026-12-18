@@ -14,13 +14,14 @@ from pathlib import Path
 
 from .archive import Record, application, read
 from .cells import cells, tile_map, unpack_cell
+from .dependencies import dependencies, describe_dependency
 from .diagnostics import describe_diagnostic, table_diagnostics
 from .examples import native_examples
 from .headers import header_names
 from .inventory import MALFORMED, Inventory, describe_row
 from .links import index_targets, references
 from .lists import LISTS, DataLists
-from .owners import describe_volatile, table_owners
+from .owners import describe_owner, describe_volatile, engine_owners, table_owners
 from .registry import APPLICATIONS, lookup
 from .schema import WIRE_NAMES, Schema
 from .wire import Leaf, leaves
@@ -73,13 +74,24 @@ def arguments(argv):
         "owners", help="map table UUIDs to calculation dependencies"
     )
     owners.add_argument("source", type=Path)
-    owners.add_argument("--model", type=int, help="table model object ID")
+    selection = owners.add_mutually_exclusive_group()
+    selection.add_argument("--model", type=int, help="table model object ID")
+    selection.add_argument(
+        "--engine", action="store_true", help="list the entire calculation owner map"
+    )
     owners.add_argument(
         "--volatile",
         action="store_true",
         help="include volatile coordinate sets by owner",
     )
     owners.add_argument("--json", action="store_true", help="one JSON object per line")
+    edges = sub.add_parser(
+        "dependencies", help="compare inline and tiled cell and range precedents"
+    )
+    edges.add_argument("source", type=Path)
+    edges.add_argument("--owner", type=int, help="internal host owner number")
+    edges.add_argument("--host", help="calculation coordinate in A1 notation")
+    edges.add_argument("--json", action="store_true", help="one JSON object per line")
     headers = sub.add_parser(
         "headers", help="resolve table header names to cell addresses"
     )
@@ -493,6 +505,12 @@ def grid(args):
 
 def show_owners(args):
     records = list(read(args.source))
+    if args.engine:
+        for item in engine_owners(
+            records, application(records), volatile=args.volatile
+        ):
+            emit(args, item, describe_owner(item))
+        return
     found = False
     for item in table_owners(
         records, application(records), args.model, volatile=args.volatile
@@ -511,6 +529,16 @@ def show_owners(args):
         emit(args, item, label)
     if not found:
         raise ValueError("no table models match the selection")
+
+
+def show_dependencies(args):
+    records = list(read(args.source))
+    found = False
+    for item in dependencies(records, application(records), args.owner, args.host):
+        found = True
+        emit(args, item, describe_dependency(item))
+    if not found and (args.host is not None or args.owner is not None):
+        raise ValueError("no saved dependencies match the selection")
 
 
 def show_headers(args):
@@ -542,6 +570,8 @@ def run(args):
         return grid(args)
     if args.command == "owners":
         return show_owners(args)
+    if args.command == "dependencies":
+        return show_dependencies(args)
     if args.command == "headers":
         return show_headers(args)
     if args.command == "list":

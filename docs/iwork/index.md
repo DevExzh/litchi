@@ -165,14 +165,19 @@ python3 -m tools.iwork cells test-data/iwork/keynote/slide-table-read-native.key
 python3 -m tools.iwork cells test-data/iwork/numbers/tiled-controls.numbers --cell C260 --resolve
 python3 -m tools.iwork owners test-data/iwork/pages/floating-table.pages
 python3 -m tools.iwork owners test-data/iwork/numbers/volatile-highlight-native.numbers --volatile
+python3 -m tools.iwork owners test-data/iwork/numbers/chart-data-native.numbers --engine
+python3 -m tools.iwork dependencies test-data/iwork/numbers/chart-data-native.numbers --owner 22 --host C1
 python3 -m tools.iwork headers test-data/iwork/numbers/chart-arrangement-native.numbers --find april --json
 python3 -m tools.iwork inventory test-data/iwork/numbers/basic.numbers test-data/iwork/pages/basic.pages --check
 python3 -m tools.iwork diff test-data/iwork/pages/basic.pages test-data/iwork/directory/pages/basic.pages --type 11006
 ```
 
-`list`, `headers`, `owners` and plain `cells` need only Python and `python-snappy`.
-`headers` and `owners` require the document root and its calculation engine. With
-`--volatile`, `owners` shows the [volatile formula sets](formulas.md#volatile-formula-sets)
+`list`, `headers`, `owners`, `dependencies` and plain `cells` need only
+Python and `python-snappy`. `headers`, `owners` and `dependencies` require
+the document root and its engine. `owners --engine` lists the full
+[owner map](formulas.md#owner-kinds-and-base-identities). `dependencies`
+compares inline and tiled [cell and range inputs](formulas.md#trace-a-saved-precedent).
+With `--volatile`, `owners` shows the [volatile formula sets](formulas.md#volatile-formula-sets)
 for each resolved owner. The read commands
 accept a ZIP, a package directory with `Index.zip` or `Index/`, or a single
 `.iwa` stream. For a detached component, `--app numbers`, `--app pages`

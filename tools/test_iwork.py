@@ -20,6 +20,7 @@ from tools.iwork import __main__ as cli
 from tools.iwork import (
     archive,
     cells,
+    dependencies,
     diagnostics,
     examples,
     headers,
@@ -341,6 +342,208 @@ class CalculationOwners(unittest.TestCase):
         )
         grid, hidden = owners.table_owners(legacy, "pages")
         self.assertEqual((grid["status"], hidden["status"]), ("found", "unmapped"))
+
+
+class FormulaDependencies(unittest.TestCase):
+    @staticmethod
+    def source(blocks, *tiles, retired=b""):
+        uid = field(1, 1) + field(2, 0)
+        cf = field(2, 1) + field(3, 0) + field(4, 0) + field(5, 0)
+        directory = field(1, field(1, 0) + field(2, cf)) + retired
+        tracker = field(3, directory) + field(6, ref(3))
+        return [
+            record(1, 1, field(8, field(4, ref(2)))),
+            record(2, 4000, field(2, tracker)),
+            record(3, 4008, field(1, uid) + field(2, 0) + blocks),
+            *tiles,
+        ]
+
+    def test_engine_owner_roles_and_base_identity_are_independent(self):
+        zero = field(1, 0) + field(2, 0)
+        blocks = field(3, 1) + field(12, zero)
+        (item,) = owners.engine_owners(self.source(blocks), "numbers")
+        self.assertEqual(
+            (item["owner"], item["owner_kind"], item["relation"]), (0, 1, "base + kind")
+        )
+        self.assertNotIn("base_owner", item)
+        unknown = field(3, 999) + field(12, zero)
+        (item,) = owners.engine_owners(self.source(unknown), "numbers")
+        self.assertEqual((item["role"], item["relation"]), ("unknown", "different"))
+        maximum = field(1, 2**64 - 1) + field(2, 0)
+        overflow = field(3, 1) + field(12, maximum)
+        (item,) = owners.engine_owners(self.source(overflow), "numbers")
+        self.assertEqual(item["relation"], "overflow")
+        retired = self.source(blocks, retired=field(2, 0))
+        (item,) = owners.engine_owners(retired, "numbers")
+        self.assertEqual(item["status"], "unregistered")
+        self.assertNotIn("role", item)
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_engine_owners_include_chart_and_pivot_bases(self):
+        def rows(name):
+            output = io.StringIO()
+            source = str(FIXTURES / "numbers" / name)
+            with redirect_stdout(output):
+                self.assertEqual(cli.main(["owners", source, "--engine", "--json"]), 0)
+            return {
+                row["owner"]: row
+                for row in map(json.loads, output.getvalue().splitlines())
+            }
+
+        chart = rows("chart-data-native.numbers")
+        self.assertEqual(
+            (chart[22]["role"], chart[22]["drawable_type"]), ("chart", 5021)
+        )
+        self.assertEqual((chart[11]["base_owner"], chart[11]["owner_kind"]), (6, 5))
+        self.assertEqual(
+            (chart[7]["role"], chart[8]["role"]), ("hidden rows", "hidden columns")
+        )
+        self.assertNotIn("base_owner", chart[15])
+        self.assertEqual(chart[15]["relation"], "base + kind")
+        pivot = rows("pivot-all-summary-functions-native.numbers")
+        self.assertEqual(pivot[27]["base_owner"], 37)
+        for key, kind in [(102, 205), (103, 206)]:
+            self.assertEqual(
+                (pivot[key]["owner_kind"], pivot[key]["base_owner"]), (kind, 27)
+            )
+            self.assertEqual(pivot[key]["relation"], "base + kind")
+
+    def test_pairs_packed_and_interleaved_edges_without_losing_multiplicity(self):
+        host = field(1, 2) + field(2, 0)
+        unpacked = field(2, 1) + field(1, 128) + field(1, 0) + field(2, 2)
+        packed = field(1, uint(0) + uint(128)) + field(2, 2) + field(2, 1)
+        inline = field(4, field(1, host + field(6, unpacked)))
+        tile = field(1, 0) + field(2, 0) + field(3, 0)
+
+        def compare(edges, flags=b""):
+            body = tile + field(4, host + flags + field(6, edges))
+            records = self.source(
+                inline + field(13, field(1, ref(5))), record(5, 4009, body)
+            )
+            return list(dependencies.dependencies(records, "numbers", 0, "c1"))
+
+        a, b = compare(packed)
+        self.assertEqual((a["copies"], b["copies"]), ("match", "match"))
+        self.assertEqual(
+            a["inputs"], [{"owner": 0, "cell": cell} for cell in ("B129", "C1")]
+        )
+        self.assertEqual(b["inputs"], a["inputs"][::-1])
+        for edges, flags in [
+            (packed + field(1, 0) + field(2, 2), b""),
+            (packed, field(5, 1)),
+            (packed, field(4, 1)),
+            (packed, field(3, 1)),
+        ]:
+            self.assertEqual(
+                {item["copies"] for item in compare(edges, flags)}, {"conflict"}
+            )
+        with patch.object(dependencies, "MAX_FIELDS", 2), self.assertRaises(ValueError):
+            compare(packed)
+
+    def test_rejects_incomplete_or_ambiguous_dependencies(self):
+        host = field(1, 1) + field(2, 2)
+        link = field(13, field(1, ref(5)))
+        tile = record(5, 4009, field(1, 0) + field(2, 0) + field(3, 0))
+        for records in [
+            self.source(link),
+            self.source(link, record(5, 4010, field(1, 0))),
+            self.source(link, record(5, 4009, field(1, 1))),
+            self.source(link, tile, tile),
+            self.source(link, tile, retired=field(2, 0)),
+            self.source(field(13, field(1, ref(5)) * 2), tile),
+            self.source(field(5, field(2, host))),
+            self.source(field(5, field(2, host + field(3, b"") + field(4, b"")))),
+            self.source(link)[:-1],
+        ]:
+            with self.assertRaises(ValueError):
+                list(dependencies.dependencies(records, "numbers"))
+        for edges in [
+            field(1, 1),
+            field(3, 1) + field(4, 1),
+            field(3, 1) + field(4, 1) + field(5, 9),
+            field(1, 1 << 32) + field(2, 2),
+            field(1, b"\x80") + field(2, 2),
+        ]:
+            records = self.source(field(4, field(1, host + field(6, edges))))
+            with self.assertRaises(ValueError):
+                list(dependencies.dependencies(records, "numbers"))
+
+    def test_rectangles_use_default_sizes_and_inclusive_bounds(self):
+        inline = field(1, 3) + field(2, 2)
+        rect = field(1, 0) + field(2, 1) + field(3, 0) + field(4, 0xFFFFFFFF)
+        ref_body = field(1, 0) + field(2, rect)
+        block = field(5, field(2, inline + field(4, ref_body)))
+        host = field(2, 2) + field(3, 3)
+        start = field(2, 0) + field(3, 1)
+
+        def compare(size, coord=host):
+            target = field(1, start) + field(2, size)
+            body = field(1, 0) + field(2, field(1, coord) + field(2, target))
+            links = block + field(15, field(1, ref(5)))
+            return list(
+                dependencies.dependencies(
+                    self.source(links, record(5, 4010, body)), "numbers"
+                )
+            )
+
+        a, b = compare(field(2, 0xFFFFFFFF))
+        self.assertEqual((a["copies"], b["host"]), ("match", "C4"))
+        self.assertEqual(b["inputs"], [{"owner": 0, "range": "A2:A4294967296"}])
+        self.assertEqual(compare(b"")[1]["inputs"][0]["range"], "A2:A2")
+        for invalid in (field(2, 0), field(1, 0), field(2, 1 << 32)):
+            with self.assertRaises(ValueError):
+                compare(invalid)
+        with self.assertRaises(ValueError):
+            compare(b"", b"\x0d\0\0\0\0")
+
+    @unittest.skipUnless(HAVE_SNAPPY, "needs python-snappy")
+    def test_chart_and_grid_precedents_with_physical_offsets(self):
+        def inspect(name, owner, host):
+            source = FIXTURES / "numbers" / (name + ".numbers")
+            out = io.StringIO()
+            with (
+                patch.object(schema.Schema, "load", side_effect=AssertionError),
+                redirect_stdout(out),
+            ):
+                self.assertEqual(
+                    cli.main(
+                        [
+                            "dependencies",
+                            str(source),
+                            "--owner",
+                            str(owner),
+                            "--host",
+                            host,
+                            "--json",
+                        ]
+                    ),
+                    0,
+                )
+            return [json.loads(line) for line in out.getvalue().splitlines()]
+
+        inline, tile = inspect("chart-data-native", 22, "c1")
+        for item in (inline, tile):
+            self.assertEqual(
+                (item["drawable"], item["drawable_type"], item["owner_kind"]),
+                (905656, 5021, 2),
+            )
+            self.assertEqual(item["inputs"], [{"owner": 6, "cell": "A2"}])
+            self.assertEqual(item["copies"], "match")
+        self.assertEqual(
+            [(row["object"], row["offset"], row["length"]) for row in (inline, tile)],
+            [(905663, 3495, 14), (905689, 4103, 14)],
+        )
+        cells = inspect("text-formula-with-number", 6, "H2")
+        self.assertEqual([item["type"] for item in cells], [4008, 4009, 4008, 4010])
+        for item in cells:
+            self.assertEqual(item["copies"], "match")
+            self.assertEqual(
+                item["inputs"],
+                [] if item["kind"] == "cell" else [{"owner": 6, "range": "B2:B6"}],
+            )
+        (single,) = inspect("pivot-all-summary-functions-native", 48, "AB3")
+        self.assertEqual(single["copies"], "tile only")
+        self.assertEqual(single["inputs"], [{"owner": 103, "cell": "J1"}])
 
 
 class HeaderNames(unittest.TestCase):

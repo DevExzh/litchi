@@ -74,6 +74,39 @@ def tokens(data: bytes) -> Iterator[Token]:
         yield Token(tag, wire, value, start, pos)
 
 
+def repeated_messages(data: bytes, tag: int) -> Iterator[Token]:
+    for token in tokens(data):
+        if token.tag == tag:
+            if token.wire != 2:
+                raise ValueError(f"expected a message at tag {tag}")
+            yield token
+
+
+def repeated_uint32(data: bytes, tag: int, *, limit: int = MAX_FIELDS) -> list[int]:
+    """Bound the expanded count for both encodings of repeated uint32."""
+    limit = min(limit, MAX_FIELDS)
+    result = []
+    for token in tokens(data):
+        if token.tag != tag:
+            continue
+        if token.wire == 0:
+            result.append(token.value)
+        elif token.wire == 2:
+            pos = 0
+            while pos < len(token.value):
+                if len(result) >= limit:
+                    raise ValueError("too many repeated integers")
+                value, pos = varint(token.value, pos)
+                result.append(value)
+        else:
+            raise ValueError("expected a repeated integer")
+        if len(result) > limit:
+            raise ValueError("too many repeated integers")
+    if any(value > 0xFFFFFFFF for value in result):
+        raise ValueError("integer exceeds uint32")
+    return result
+
+
 def blob(data: bytes) -> str:
     if len(data) <= 32:
         return f"hex[{len(data)}] {data.hex()}"

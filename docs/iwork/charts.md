@@ -187,6 +187,23 @@ formulas, two row-label formulas, four column-label formulas and direction
 Apply the [expression rules](formulas.md) before interpreting the
 coordinates. Keep label references separate from numeric data references.
 
+In `test-data/iwork/numbers/chart-data-native.numbers`, start at chart
+drawable 905656. Follow the model in extension 10000 and its field 8 to
+mediator 905699 (type 12006). The UUID text in mediator field 2 matches
+the UUID in dependency object 905663 (type 4008). This owner has
+kind 2, internal number 22 and a field 11 reference back to the drawable.
+Its C1 coordinate reads A2 on the source grid, owner 6. Both storage
+forms refer to the same input. In `Index/CalculationEngine.iwa` the
+inline record starts at byte 3495, and its copy in object 905689
+starts at byte 4103. Each occupies 14 bytes including framing.
+
+```sh
+python3 -m tools.iwork dependencies test-data/iwork/numbers/chart-data-native.numbers --owner 22 --host C1
+```
+
+The chart has its own [calculation coordinates](formulas.md#trace-a-saved-precedent).
+Treating its C1 as a source grid address would select a different cell.
+
 | Message and tag | Name | Basis | Meaning |
 | --- | --- | --- | --- |
 | `TN.ChartMediatorArchive#1` | `super` | Native | Shared mediator state with local and remote series indexes. |

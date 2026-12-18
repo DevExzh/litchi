@@ -10,43 +10,14 @@ from .cells import address, required, singular
 from .diagnostics import calculation_engine, uuid_from_pair
 from .lists import reference
 from .owners import table_uuid
-from .wire import MAX_FIELDS, tokens, varint
-
-
-def _messages(data, tag):
-    for token in tokens(data):
-        if token.tag == tag:
-            if token.wire != 2:
-                raise ValueError(f"expected a header message at tag {tag}")
-            yield token
-
-
-def _indices(data, tag):
-    """Bound the expanded count for both encodings of repeated uint32."""
-    result = []
-    for token in tokens(data):
-        if token.tag != tag:
-            continue
-        if token.wire == 0:
-            result.append(token.value)
-        elif token.wire == 2:
-            pos = 0
-            while pos < len(token.value):
-                if len(result) >= MAX_FIELDS:
-                    raise ValueError("too many axis indices")
-                value, pos = varint(token.value, pos)
-                result.append(value)
-        else:
-            raise ValueError("mistyped axis index")
-        if len(result) > MAX_FIELDS:
-            raise ValueError("too many axis indices")
-    return result
+from .wire import MAX_FIELDS, repeated_messages, repeated_uint32
 
 
 def _axis(data, first, length):
-    ids = [uuid_from_pair(t.value) for t in _messages(data, first)]
-    index_for_uid = _indices(data, first + 1)
-    uid_for_index = _indices(data, first + 2)
+    ids = [uuid_from_pair(t.value) for t in repeated_messages(data, first)]
+    limit = min(length, MAX_FIELDS)
+    index_for_uid = repeated_uint32(data, first + 1, limit=limit)
+    uid_for_index = repeated_uint32(data, first + 2, limit=limit)
     if not len(ids) == len(index_for_uid) == len(uid_for_index) == length:
         raise ValueError("axis map length does not match table dimensions")
     out = {}
@@ -106,7 +77,7 @@ def _table(record, entry, objects, maps):
         if size > len(positions):
             raise ValueError("header count exceeds the axis length")
         headers = set()
-        for token in _messages(entry, tag):
+        for token in repeated_messages(entry, tag):
             uid = uuid_from_pair(token.value)
             if positions.get(uid, size) < size:
                 headers.add(uid)
@@ -118,7 +89,7 @@ def _table(record, entry, objects, maps):
 def _tables(manager, objects):
     models = _models(objects)
     tables, maps = {}, {}
-    for token in _messages(manager.payload, 3):
+    for token in repeated_messages(manager.payload, 3):
         fields = singular(token.value, {1: 2, 3: 0})
         uid = uuid_from_pair(required(fields, 1))
         model = models.get(uid)
@@ -149,13 +120,13 @@ def _resolve(owner, table, col, row):
 
 def _uses(data, tables):
     result = []
-    for group in _messages(data, 1):
+    for group in repeated_messages(data, 1):
         fields = singular(group.value, {1: 2, 2: 2})
         owner = uuid_from_pair(required(fields, 1))
         table = tables.get(owner)
-        for column in _messages(required(fields, 2), 1):
+        for column in repeated_messages(required(fields, 2), 1):
             col = uuid_from_pair(required(singular(column.value, {1: 2}), 1))
-            for entry in _messages(column.value, 2):
+            for entry in repeated_messages(column.value, 2):
                 if len(result) >= MAX_FIELDS:
                     raise ValueError("too many uses of one header name")
                 result.append(_resolve(owner, table, col, uuid_from_pair(entry.value)))
@@ -173,13 +144,13 @@ def header_names(records, app):
         raise ValueError("missing or ambiguous header-name manager")
     tables = _tables(manager, objects)
     seen = set()
-    for link in _messages(manager.payload, 4):
+    for link in repeated_messages(manager.payload, 4):
         number = reference(link.value)
         tile = objects.get(number)
         if not tile or tile.type_id != 6365 or number in seen:
             raise ValueError("missing or ambiguous header-name tile")
         seen.add(number)
-        for entry in _messages(tile.payload, 3):
+        for entry in repeated_messages(tile.payload, 3):
             fields = singular(entry.value, {1: 2, 2: 2, 3: 2})
             name = required(fields, 1).decode("utf-8")
             coord = singular(required(fields, 2), {1: 5, 2: 0, 3: 0})
