@@ -3488,6 +3488,47 @@ fn numbers_colocated_menu_requires_consistent_uuid_ownership() -> TestResult {
 }
 
 #[test]
+fn numbers_format_readers_distinguish_sparse_holes_from_corrupt_cells() -> TestResult {
+    use litchi_numbers::cell::data_format::{
+        number::transaction as number, pop_up_menu::transaction as menu,
+    };
+
+    let source = tiled_controls_source();
+    let package = Package::from_bytes(source)?;
+    // Both strips omit entire rows. In the last stored row only C260 exists.
+    for at in [
+        At::new(0, 0),
+        At::new(256, 2),
+        At::new(259, 0),
+        At::new(259, 1),
+    ] {
+        assert!(
+            matches!(
+                package.table_cell_number_format(0usize, 0usize, at),
+                Err(number::Error::Refused(number::Refusal::CellNotFound))
+            ),
+            "{at:?}"
+        );
+        assert!(
+            matches!(
+                package.table_cell_control_format(0usize, 0usize, at),
+                Err(menu::Error::Refused(menu::Refusal::CellNotFound))
+            ),
+            "{at:?}"
+        );
+        assert!(
+            matches!(
+                package.table_cell_pop_up_menu_format(0usize, 0usize, at),
+                Err(menu::Error::Refused(menu::Refusal::CellNotFound))
+            ),
+            "{at:?}"
+        );
+    }
+    assert_eq!(package.exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
 fn split_components_read_noop_and_popup_transition_remains_atomic() -> TestResult {
     let source = split_component_fixture()?;
     let package = Package::from_bytes(&source)?;

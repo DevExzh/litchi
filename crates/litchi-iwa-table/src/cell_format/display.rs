@@ -1809,8 +1809,10 @@ fn read_display_format_resolved(
     let tile_object = native::unique_object(tile_archive, tile_identifier, path)?;
     let tile_message_index = native::unique_message_index(tile_object, 6_002, path)?;
     let tile_payload = &tile_object.messages[tile_message_index].data;
-    let cell_source = popup_native::tile_cell(tile_payload, tile_row, target.position.column())
-        .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
         cell_source,
@@ -2185,8 +2187,10 @@ fn rewrite_display_format(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(&tile_payload, tile_row, target.position.column())
-        .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(&tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
         cell_source,
@@ -2836,8 +2840,10 @@ fn resolve_custom_cell_graph(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(&tile_payload, tile_row, target.position.column())
-        .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(&tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     let cell_source = cell_source.to_vec();
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(

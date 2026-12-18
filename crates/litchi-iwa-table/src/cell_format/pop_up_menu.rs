@@ -963,9 +963,7 @@ fn read_non_popup_control<'source>(
         .iter()
         .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
-    let cell_bytes = row
-        .cell(target.position.column())
-        .ok_or(Error::InvalidSource { path })?;
+    let cell_bytes = row.cell(target.position.column(), path)?;
     let cell = BncCellView::parse(
         cell_bytes,
         &crate::cell_format::bnc_limits_for_source(cell_bytes),
@@ -1524,9 +1522,7 @@ pub fn read_popup_with_policy<'source>(
         .iter()
         .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
-    let cell_buffer = row
-        .cell(target.position.column())
-        .ok_or(Error::InvalidSource { path })?;
+    let cell_buffer = row.cell(target.position.column(), path)?;
     let cell = BncCellView::parse(
         cell_buffer,
         &crate::cell_format::bnc_limits_for_source(cell_buffer),
@@ -2085,47 +2081,17 @@ struct RowFact {
 }
 
 impl RowFact {
-    fn cell(&self, column: u32) -> Option<&[u8]> {
-        let column = usize::try_from(column).ok()?;
-        let count = usize::try_from(self.cell_count).ok()?;
-        if count == 1 && self.offsets.is_empty() {
-            return (column == 0).then_some(self.storage.as_slice());
-        }
-        if !self.offsets.len().is_multiple_of(2) {
-            return None;
-        }
-        let slot_count = self.offsets.len() / 2;
-        if column >= slot_count || slot_count < count {
-            return None;
-        }
-        let unit = if self.wide_offsets { 4usize } else { 1usize };
-        let mut starts = Vec::with_capacity(slot_count);
-        let mut previous = None;
-        for encoded in self.offsets.chunks_exact(2) {
-            let raw = u16::from_le_bytes([encoded[0], encoded[1]]);
-            if raw == u16::MAX {
-                starts.push(None);
-                continue;
-            }
-            let start = usize::from(raw).checked_mul(unit)?;
-            if previous.is_some_and(|prior| prior >= start) {
-                return None;
-            }
-            starts.push(Some(start));
-            previous = Some(start);
-        }
-        if starts.iter().flatten().count() != count {
-            return None;
-        }
-        let start = starts.get(column).copied().flatten()?;
-        let end = starts
-            .iter()
-            .skip(column + 1)
-            .flatten()
-            .next()
-            .copied()
-            .unwrap_or(self.storage.len());
-        (start < end && end <= self.storage.len()).then_some(&self.storage[start..end])
+    fn cell(&self, column: u32, path: Path) -> Result<&[u8], Error> {
+        popup_native::select_row_cell(
+            &self.storage,
+            (!self.offsets.is_empty()).then_some(self.offsets.as_slice()),
+            self.wide_offsets,
+            u64::from(self.cell_count),
+            column,
+            false,
+        )
+        .map_err(|_| Error::InvalidSource { path })?
+        .ok_or(Error::Refused(Refusal::CellNotFound))
     }
 }
 

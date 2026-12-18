@@ -3245,8 +3245,13 @@ fn duplicate_entry_keys<T>(values: &[(u32, T)]) -> bool {
 }
 
 pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
+    stored_tile_cell(source, row, column)?.ok_or(NativePopUpError::InvalidSource)
+}
+
+pub(super) fn stored_tile_cell(source: &[u8], row: u32, column: u32) -> Result<Option<&[u8]>> {
     let view = WireView::parse(source, litchi_iwa_common::WireLimits::DEFAULT)
         .map_err(|_| NativePopUpError::InvalidSource)?;
+    let mut found_row = false;
     let mut selected = None;
     for field in view.fields() {
         if field.number() != 5 {
@@ -3270,7 +3275,7 @@ pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
         if row_index != row {
             continue;
         }
-        if selected.is_some() {
+        if found_row {
             return Err(NativePopUpError::InvalidSource);
         }
         let cell_count = row_view
@@ -3288,9 +3293,23 @@ pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
             .ok_or(NativePopUpError::InvalidSource)?
             .canonical_payload()
             .map_err(|_| NativePopUpError::InvalidSource)?;
-        selected = Some(select_row_cell(&row_view, buffer, cell_count, column)?);
+        let offsets = row_view
+            .fields()
+            .find(|field| field.number() == 7)
+            .map(|field| field.canonical_payload())
+            .transpose()
+            .map_err(|_| NativePopUpError::InvalidSource)?;
+        found_row = true;
+        selected = select_row_cell(
+            buffer,
+            offsets,
+            row_wide_offsets(&row_view)?,
+            cell_count,
+            column,
+            true,
+        )?;
     }
-    selected.ok_or(NativePopUpError::InvalidSource)
+    Ok(selected)
 }
 
 pub fn patch_tile_cell(
@@ -3407,50 +3426,68 @@ fn patch_row_cell(source: &[u8], column: u32, replacement: &[u8]) -> Result<Vec<
 /// offset table only for a single-cell row; multi-cell rows must carry the
 /// canonical 16-bit offset entries.  The wide-offset bit scales each entry in
 /// four-byte units, matching the storage codec's census rules.
-fn select_row_cell<'a>(
-    row: &WireView<'a>,
+/// An omitted column is different from a stored empty cell. Validate the
+/// complete offset table before reporting a hole, even for a leading gap.
+pub(super) fn select_row_cell<'a>(
     buffer: &'a [u8],
+    offsets: Option<&[u8]>,
+    wide: bool,
     cell_count: u64,
     column: u32,
-) -> Result<&'a [u8]> {
+    allow_empty: bool,
+) -> Result<Option<&'a [u8]>> {
     let count = usize::try_from(cell_count).map_err(|_| NativePopUpError::InvalidSource)?;
     let index = usize::try_from(column).map_err(|_| NativePopUpError::InvalidSource)?;
     if count == 0 {
         return Err(NativePopUpError::InvalidSource);
     }
-    let offset_field = row.fields().find(|field| field.number() == 7);
-    if count == 1 && offset_field.is_none() {
-        if index != 0 {
-            return Err(NativePopUpError::InvalidSource);
-        }
-        return Ok(buffer);
+    if count == 1 && offsets.is_none() {
+        return Ok((index == 0).then_some(buffer));
     }
-    let offsets = offset_field
-        .ok_or(NativePopUpError::UnsupportedDependency)?
-        .canonical_payload()
-        .map_err(|_| NativePopUpError::InvalidSource)?;
-    let wide = row_wide_offsets(row)?;
-    let unit = if wide { 4usize } else { 1usize };
-    let slot_count = offsets.len() / 2;
-    if slot_count < count || index >= slot_count {
+    let offsets = offsets.ok_or(NativePopUpError::UnsupportedDependency)?;
+    if !offsets.len().is_multiple_of(2) || offsets.len() / 2 < count {
         return Err(NativePopUpError::UnsupportedDependency);
     }
-    let starts = decode_row_offsets(offsets, slot_count, unit)?;
-    if starts.iter().flatten().count() != count {
+    let unit = if wide { 4usize } else { 1usize };
+    let mut previous = None;
+    let mut start = None;
+    let mut end = None;
+    let mut stored = 0;
+    for (slot, encoded) in offsets.chunks_exact(2).enumerate() {
+        let raw = u16::from_le_bytes([encoded[0], encoded[1]]);
+        if raw == u16::MAX {
+            continue;
+        }
+        let offset = usize::from(raw)
+            .checked_mul(unit)
+            .ok_or(NativePopUpError::InvalidSource)?;
+        if offset > buffer.len()
+            || previous.is_some_and(|prior| prior > offset || (!allow_empty && prior == offset))
+        {
+            return Err(NativePopUpError::InvalidSource);
+        }
+        if slot == index {
+            start = Some(offset);
+        } else if start.is_some() && end.is_none() {
+            end = Some(offset);
+        }
+        previous = Some(offset);
+        stored += 1;
+    }
+    if stored != count {
         return Err(NativePopUpError::InvalidSource);
     }
-    let start = starts[index].ok_or(NativePopUpError::UnsupportedDependency)?;
-    let end = starts
-        .iter()
-        .skip(index + 1)
-        .flatten()
-        .next()
-        .copied()
-        .unwrap_or(buffer.len());
-    if start > end || end > buffer.len() {
+    let Some(start) = start else {
+        return Ok(None);
+    };
+    let end = end.unwrap_or(buffer.len());
+    if !allow_empty && start == end {
         return Err(NativePopUpError::InvalidSource);
     }
-    Ok(&buffer[start..end])
+    buffer
+        .get(start..end)
+        .map(Some)
+        .ok_or(NativePopUpError::InvalidSource)
 }
 
 fn decode_row_offsets(offsets: &[u8], count: usize, unit: usize) -> Result<Vec<Option<usize>>> {
@@ -3619,6 +3656,43 @@ mod tests {
         BudgetError, BudgetLimitKind, NativeObjectIndex, NativeObjectIndexEntry, NativePopUpError,
         Path, PopUpMenuRewriteError, map_bnc_error, map_budget_error, sorted_index_work,
     };
+
+    #[test]
+    fn sparse_offsets_distinguish_holes_empty_payloads_and_malformed_rows() {
+        let bytes = [1u8; 12];
+        let offsets = [0xff, 0xff, 0, 0, 0xff, 0xff, 2, 0];
+        for (column, expected) in [
+            (0, None),
+            (1, Some(&bytes[..8])),
+            (2, None),
+            (3, Some(&bytes[8..])),
+            (4, None),
+        ] {
+            assert_eq!(
+                super::select_row_cell(&bytes, Some(&offsets), true, 2, column, false),
+                Ok(expected)
+            );
+        }
+        let shared_start = [0, 0, 0, 0];
+        assert_eq!(
+            super::select_row_cell(&bytes, Some(&shared_start), false, 2, 0, true),
+            Ok(Some(&bytes[..0]))
+        );
+        assert!(super::select_row_cell(&bytes, Some(&shared_start), false, 2, 0, false).is_err());
+        for offsets in [
+            [u16::MAX, 0, 13],       // Beyond the buffer.
+            [u16::MAX, 8, 4],        // Decreasing.
+            [u16::MAX, 0, u16::MAX], // One stored offset for two cells.
+        ] {
+            let offsets: Vec<_> = offsets.into_iter().flat_map(u16::to_le_bytes).collect();
+            for column in [0, 1] {
+                assert_eq!(
+                    super::select_row_cell(&bytes, Some(&offsets), false, 2, column, false),
+                    Err(NativePopUpError::InvalidSource)
+                );
+            }
+        }
+    }
 
     #[test]
     fn bnc_reference_visitor_stops_on_allocation_failure_and_reports_it() {
