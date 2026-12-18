@@ -769,3 +769,192 @@ fn equality_cannot_disguise_a_hidden_suffix() {
         Some("New")
     );
 }
+
+#[test]
+fn equivalent_controls_preserve_mixed_note_formatting() {
+    for kind in ["footnote", "endnote"] {
+        for (control, text) in [
+            (format!(r#"<a:tab xmlns:a="{W}"/>"#), "A\tB"),
+            (format!(r#"<w:br xmlns:w="{W}"/>"#), "A\nB"),
+            (
+                format!(r#"<w:br xmlns:a="{W}" a:type="textWrapping" w:clear="n&#111;ne"/>"#),
+                "A\nB",
+            ),
+            ("<w:softHyphen/>".into(), "A\u{ad}B"),
+            ("<w:noBreakHyphen/>".into(), "A\u{2011}B"),
+        ] {
+            let body = format!(
+                r#"<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:r>{control}</w:r><w:r><w:rPr><w:i/></w:rPr><w:t>B</w:t></w:r>"#
+            );
+            let input = package(kind, &notes(kind, &body), false);
+            for eager in [false, true] {
+                let file = open(eager, input.clone());
+                let path = format!("/{kind}s/{kind}[1]");
+                let result = file.set(path.as_str(), props(&[("text", text)])).unwrap();
+                assert!(result.to_bytes().unwrap() == input, "{control}");
+            }
+        }
+    }
+}
+
+#[test]
+fn projected_styles_select_visible_text_and_script_properties() {
+    let choice = |fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:x="urn:extra"><mc:Choice Requires="x"><w:b/></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let style = |props: &str| {
+        format!(r#"<w:style w:type="character" w:styleId="Look"><w:rPr>{props}</w:rPr></w:style>"#)
+    };
+    for kind in ["footnote", "endnote"] {
+        let path = format!("/{kind}[7]");
+        let content = r#"<w:r><w:rPr><w:rStyle w:val="Look"/><w:b/></w:rPr><w:t>Secret</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>Shown</w:t></w:r>"#;
+        let xml = notes(kind, content);
+        for styles in [
+            style(&choice("<w:vanish/>")),
+            choice(&style("<w:vanish/>")),
+            style(&choice("<w:webHidden/>")),
+        ] {
+            let input = package_with(kind, &xml, false, None, Some(&styles));
+            let file = open(false, input);
+            assert!(
+                file.set(path.as_str(), props(&[("text", "SecretShown")]))
+                    .is_err()
+            );
+            let result = file
+                .set(path.as_str(), props(&[("text", "Updated")]))
+                .unwrap();
+            assert_eq!(property(&result, &path, "italic").as_deref(), Some("true"));
+            assert_eq!(property(&result, &path, "text").as_deref(), Some("Updated"));
+        }
+        let styles = style(&choice("<w:cs/>"));
+        let file = open(true, package_with(kind, &xml, false, None, Some(&styles)));
+        let edit = file.set(path.as_str(), props(&[("bold", "true")])).unwrap();
+        let saved = part(&edit.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
+        assert_eq!(saved.matches("<w:bCs").count(), 2);
+    }
+}
+
+#[test]
+fn neither_wrappers_nor_fields_bypass_visibility_on_equal_writes() {
+    let style =
+        r#"<w:style w:type="character" w:styleId="Look"><w:rPr><w:webHidden/></w:rPr></w:style>"#;
+    for hidden in [
+        "<w:vanish/>",
+        "<w:webHidden/>",
+        r#"<w:rStyle w:val="Look"/>"#,
+    ] {
+        for (before, after) in [
+            ("<w:hyperlink>", "</w:hyperlink>"),
+            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+            ("<w:ins>", "</w:ins>"),
+            (
+                "",
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            ),
+        ] {
+            let body = format!(
+                "{before}<w:r><w:rPr>{hidden}</w:rPr><w:t>Secret</w:t></w:r>{after}<w:r><w:t>Shown</w:t></w:r>"
+            );
+            let bytes = package_with(
+                "footnote",
+                &notes("footnote", &body),
+                false,
+                None,
+                Some(style),
+            );
+            let file = open(false, bytes.clone());
+            let failure = file
+                .set("/footnotes/footnote[1]", props(&[("text", "SecretShown")]))
+                .unwrap_err();
+            assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
+            assert!(file.to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
+fn toggle_cancellation_preserves_the_first_visible_run() {
+    let styles = r#"<w:style w:type="paragraph" w:styleId="P"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="character" w:styleId="C"><w:rPr><w:vanish/></w:rPr></w:style>"#;
+    let later = r#"<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>Last</w:t></w:r>"#;
+    for suffix in ["", later] {
+        let xml = notes(
+            "endnote",
+            &format!(
+                r#"<w:r><w:rPr><w:rStyle w:val="C"/><w:b/></w:rPr><w:t>First</w:t></w:r>{suffix}"#
+            ),
+        )
+        .replace(
+            "<w:p><w:r><w:endnoteRef/>",
+            r#"<w:p><w:pPr><w:pStyle w:val="P"/></w:pPr><w:r><w:endnoteRef/>"#,
+        );
+        let bytes = package_with("endnote", &xml, false, None, Some(styles));
+        let file = open(false, bytes);
+        let result = file
+            .set("/endnote[7]", props(&[("text", "Updated")]))
+            .unwrap();
+        assert_eq!(
+            property(&result, "/endnote[7]", "bold").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn nonbreaking_reference_spacing_and_property_extensions_survive() {
+    let para = r#"<w:pPr><x:extLst><x:ext x:uri="item"/></x:extLst><w15:collapsed/></w:pPr>"#;
+    let effects = r#"<w14:ligatures w14:val="standard"/><w14:shadow><w14:srgbClr w14:val="000000"/></w14:shadow><w14:glow><w14:srgbClr w14:val="00FF00"><w14:tint w14:val="50000"/></w14:srgbClr></w14:glow>"#;
+    let marker = r#"<w:r><w:footnoteRef/><w:t xml:space="preserve">&#160;</w:t></w:r>"#;
+    let xml=notes("footnote",&format!("<w:r><w:rPr>{effects}</w:rPr><w:t>Old</w:t></w:r>"))
+        .replace("<w:r><w:footnoteRef/></w:r>",&format!("{para}{marker}"))
+        .replace("<w:footnotes ",r#"<w:footnotes xmlns:x="urn:x" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" mc:Ignorable="x w14 w15" "#);
+    let input = package("footnote", &xml, false);
+    let file = open(false, input);
+    let edited = file
+        .set("/footnote[7]", props(&[("text", "Updated")]))
+        .unwrap();
+    assert_eq!(
+        part(&edited.to_bytes().unwrap(), "word/footnotes.xml"),
+        xml.replace("<w:t>Old", r#"<w:t xml:space="preserve">Updated"#)
+    );
+}
+
+#[test]
+fn font_equality_uses_the_effective_hint_and_language() {
+    for (text, lang, east) in [
+        ("Aﬁ", "en-US", true),
+        ("Aﬀ", "en-US", true),
+        ("A¡", "en-US", true),
+        ("AΩ", "en-US", true),
+        ("café", "en-US", false),
+        ("café", "fr-FR", false),
+        ("AÀ", "en-US", false),
+        ("café", "zh-CN", true),
+        ("AŌ", "zh-TW", true),
+        ("A€", "en-US", true),
+    ] {
+        let style = format!(
+            r#"<w:style w:type="character" w:styleId="Base"><w:rPr><w:rFonts w:hint="eastAsia"/><w:lang w:eastAsia="{lang}"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hint"><w:basedOn w:val="Base"/></w:style>"#
+        );
+        let body = format!(
+            r#"<w:r><w:rPr><w:rStyle w:val="Hint"/><w:rFonts w:ascii="Serif" w:hAnsi="Serif" w:eastAsia="Other" w:cs="Other"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        );
+        let bytes = package_with(
+            "footnote",
+            &notes("footnote", &body),
+            false,
+            None,
+            Some(&style),
+        );
+        let file = open(false, bytes.clone());
+        let edit = file
+            .set("/footnote[7]", props(&[("font", "Serif")]))
+            .unwrap();
+        let out = edit.to_bytes().unwrap();
+        assert_eq!(out != bytes, east, "{text}, {lang}");
+        if east {
+            assert!(part(&out, "word/footnotes.xml").contains(r#"w:eastAsia="Serif""#));
+        }
+    }
+}
