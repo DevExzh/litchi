@@ -597,7 +597,11 @@ fn rewrite(
     let start = offset(original);
     let end = start + original.len();
     let header = grid.header(xs[cols], ys[rows])?;
-    let mut payload = Vec::with_capacity(slide.len() + added * 160);
+    // The commit then rebuilds the stream with this slide appended. A
+    // block well above the slide size stays clear of the small gaps the
+    // transaction's own slide copies fill, and the commit reuses it once
+    // freed. Repeated edits then neither grow nor trim the heap each time.
+    let mut payload = Vec::with_capacity(3 * slide.len() + added * 160);
     payload.extend_from_slice(&slide[..start + wire::HEADER_LEN]);
     payload.extend(header);
     let mut starts = [false; MAX_SLOTS + 1];
@@ -798,4 +802,50 @@ fn rewrite(
         slide: Some(payload),
         document: Some(updated),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Snapshot, records, scan_slide_relationships};
+    use super::*;
+    use crate::writer::{Builder, Table};
+
+    // Repeated edits stay stable only while the replacement block is
+    // large enough for the commit to reuse after it is freed.
+    #[test]
+    fn replacement_keeps_room_for_the_rebuilt_stream() {
+        let mut writer = Builder::new();
+        let slide = writer.add_slide().unwrap();
+        let mut table = Table::new(4, 3).unwrap();
+        table.set_cell_text(1, 1, "B2").unwrap();
+        writer.add_table(slide, 0, 0, table).unwrap();
+        let snapshot = Snapshot::from_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+        let presentation = crate::raw::Reader::from_reader(std::io::Cursor::new(snapshot.bytes()))
+            .unwrap()
+            .presentation()
+            .unwrap();
+        let slide = presentation.slide_at(0).unwrap().unwrap();
+        let shapes = slide.shapes().unwrap();
+        let table = shapes[0].as_table().unwrap();
+        let ids = scan_slide_relationships(slide.record()).unwrap().shape_ids;
+        let record =
+            records::owner_record(&snapshot, records::Owner::Slide(Position::new(0))).unwrap();
+        for change in [
+            TableChange::RemoveRow(Position::new(1)),
+            TableChange::RemoveColumn(Position::new(0)),
+            TableChange::InsertRow(Position::new(4)),
+        ] {
+            let replacement = rewrite(
+                &record,
+                snapshot.document.bytes(),
+                table,
+                ids.clone(),
+                change,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(replacement.slide.unwrap().capacity() >= 3 * record.len());
+        }
+    }
 }
