@@ -467,10 +467,28 @@ pub(crate) struct PendingEffects {
 }
 
 impl PendingEffects {
-    pub(super) fn intersects(&self, start: u32, end: u32) -> bool {
-        self.requests
+    /// The physical splice already shifts requests outside the replacement.
+    /// Only overlapping requests need a map of the unchanged words inside it.
+    pub(super) fn remap_replacement(
+        &self,
+        span: &SourceSpan,
+        replacement: &str,
+    ) -> Result<Option<Self>> {
+        if !self
+            .requests
             .keys()
-            .any(|(range, _)| range.start < end && start < range.end)
+            .any(|(range, _)| range.start < span.end_cp && span.start_cp < range.end)
+        {
+            return Ok(None);
+        }
+        let mut mapped = self.clone();
+        let changes = super::segments::splices(span.start_cp, &span.text, replacement)?;
+        for change in changes.into_iter().rev() {
+            let added = u32::try_from(change.text.encode_utf16().count())
+                .map_err(|_overflow| super::cp_overflow())?;
+            mapped.splice(change.cps.start, change.cps.end, added);
+        }
+        Ok(Some(mapped))
     }
 
     /// An insertion at the start precedes the requested characters. At

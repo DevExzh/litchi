@@ -2539,21 +2539,21 @@ impl Edit {
                     .editor
                     .has_uniform_character_format(span.start_cp, span.end_cp)
                     .map_err(Error::Invalid)?;
-            // Retain unchanged words that still own an effect request even
-            // when the current formatting happens to be uniform.
-            let changes = if anchored
-                || mixed
-                || self
-                    .editor
-                    .pending_effects
-                    .intersects(span.start_cp, span.end_cp)
-            {
+            let mut remapped_effects = None;
+            let changes = if anchored || mixed {
                 // A paragraph assignment can change parts of a formatted run
                 // sequence. Keep unchanged words in their original pieces
                 // and formatting runs; each change takes the formatting at
                 // its own position.
                 segments::splices(span.start_cp, &span.text, replacement)?
             } else {
+                // Equal requests are absent from durable patches. Keep the
+                // same physical splice (including saved caret movement) on
+                // replay and track retained text separately for verification.
+                remapped_effects = self
+                    .editor
+                    .pending_effects
+                    .remap_replacement(&span, replacement)?;
                 vec![segments::Splice {
                     cps: span.start_cp..span.end_cp,
                     text: replacement,
@@ -2615,6 +2615,9 @@ impl Edit {
             self.editor
                 .replace_plain_texts(&splices)
                 .map_err(Error::Invalid)?;
+            if let Some(effects) = remapped_effects {
+                self.editor.pending_effects = effects;
+            }
         } else {
             let expected = span.text.encode_utf16().count();
             if actual != expected {
