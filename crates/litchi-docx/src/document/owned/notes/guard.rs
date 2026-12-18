@@ -226,6 +226,27 @@ impl Note {
         Some(text)
     }
 
+    /// Whether every run but the reference mark's resolves its visibility
+    /// the same way: none names a style or sets hiding, in any branch, and
+    /// all sit in paragraphs naming the same style or none.
+    pub(super) fn uniform(&self) -> bool {
+        let mut runs = self.runs.iter().filter(|run| !run.mark);
+        let style = |run: &Run| {
+            self.paragraphs
+                .get(run.paragraph)
+                .and_then(|paragraph| paragraph.style.as_deref())
+        };
+        let first = runs.clone().next().map(style);
+        runs.all(|run| {
+            style(run) == first.flatten()
+                && !run.visibility.is_empty()
+                && run
+                    .visibility
+                    .iter()
+                    .all(|variant| *variant == Direct::default())
+        })
+    }
+
     fn residual_marks(&self) -> bool {
         self.runs
             .iter()

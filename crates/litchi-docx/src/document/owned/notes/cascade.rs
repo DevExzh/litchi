@@ -317,13 +317,13 @@ impl Styles {
     }
 }
 
-/// Whether a styles part names a visibility property at all. An element
-/// name cannot be written with character references, so a part without
-/// these bytes holds no such element; a part with them is resolved in full.
+/// Whether a styles part may name a visibility property. An element name
+/// cannot be written with character references, so a part without these
+/// bytes holds no such element; any other part is resolved in full.
 pub(super) fn may_hide(xml: &[u8]) -> bool {
-    [b"vanish".as_slice(), b"webHidden"]
-        .iter()
-        .any(|name| xml.windows(name.len()).any(|window| window == *name))
+    std::str::from_utf8(xml).map_or(true, |text| {
+        text.contains("vanish") || text.contains("webHidden")
+    })
 }
 
 /// One payload per reading of the part's compatibility blocks: as the

@@ -296,7 +296,10 @@ impl Edit<Package> {
         }
         let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
         if let Some(first) = direct.first() {
+            // When every run resolves its visibility the same way, the new
+            // text shows exactly when the note's text did.
             if !normalized.is_empty()
+                && !note.uniform()
                 && visibility(&first.visibility, first.paragraph)? != Visibility::Visible
             {
                 return Err(guard::complex());
