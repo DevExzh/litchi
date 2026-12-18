@@ -771,3 +771,46 @@ fn unsafe_rename_checks_dependencies_without_local_titles() {
         }
     }
 }
+
+#[test]
+fn unrelated_escaped_sheet_names_do_not_trigger_title_warnings() {
+    for block in [
+        "<workbookProtection lockStructure='1'/>",
+        "<bookViews><workbookView/><workbookView/></bookViews>",
+    ] {
+        let bytes = modify(&blank_with("<sheetData/>", ""), |parts| {
+            let book = parts.get_mut(BOOK).unwrap();
+            *book = book
+                .replace("Sheet1", "R&amp;D")
+                .replace("<sheets>", &format!("{block}<sheets>"));
+        });
+        let file = open_bytes_owner(bytes, false);
+        assert!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .all(|w| !w.to_string().contains("print titles"))
+        );
+    }
+}
+
+#[test]
+fn dump_warns_about_alternate_views_and_sheet_sorting() {
+    for attr in [
+        "view='pageLayout'",
+        "zoomScaleNormal='150'",
+        "zoomScalePageLayoutView='175'",
+        "zoomScaleSheetLayoutView='110'",
+        "zoomScale='1&#48;0'",
+    ] {
+        let body =
+            format!("<sheetViews><sheetView workbookViewId='0' {attr}/></sheetViews><sheetData/>");
+        let file = open_bytes_owner(blank_with(&body, ""), false);
+        replay(&file, if attr.contains("&#") { &[] } else { &["zoom"] });
+    }
+    let body = "<sheetData/><autoFilter ref='A1:B5'/><sortState ref='A1:B5'><sortCondition ref='B1:B5'/></sortState>";
+    let file = open_bytes_owner(blank_with(body, ""), false);
+    let saved = replay(&file, &["sorting"]);
+    assert!(text(&saved, GRID).contains("autoFilter"));
+}

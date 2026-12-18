@@ -195,7 +195,7 @@ impl Node<'_> {
             (replay.skipped_view, "sheet view"),
             (
                 replay.skipped_view_options && !replay.skipped_view,
-                "sheet view zoom or pane settings",
+                "sheet view mode, zoom or pane settings",
             ),
             (replay.skipped_tab_color, "sheet tab colour"),
             (replay.skipped_filter, "sheet filter"),

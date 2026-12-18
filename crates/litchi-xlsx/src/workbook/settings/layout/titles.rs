@@ -199,8 +199,16 @@ impl Table {
         {
             return Ok(Self::default());
         }
-        guard::workbook(xml, count)?;
-        resolve(xml, count)
+        // Ampersands and escape-like text in sheet names do not imply
+        // that a locked or ambiguous workbook has titles to omit.
+        if memchr::memmem::find(xml, b"definedName").is_none() {
+            return Ok(Self::default());
+        }
+        let table = resolve(xml, count)?;
+        if !table.spans.is_empty() {
+            guard::workbook(xml, count)?;
+        }
+        Ok(table)
     }
 
     pub(super) fn project(&self, xml: &[u8], index: usize, sheet: &str) -> Result<SheetLayout> {

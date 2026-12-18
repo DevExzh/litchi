@@ -126,6 +126,7 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
                             issues.has_filter = true;
                             in_filter = depth == 1 && start;
                         },
+                        b"sortState" if depth == 1 => issues.skipped_filter_options = true,
                         b"filterColumn" | b"sortState" if in_filter => {
                             issues.skipped_filter_options = true
                         },
@@ -133,7 +134,24 @@ fn resolve(xml: &[u8], replay: bool) -> Result<Layout<'_>> {
                         b"sheetView" if views => {
                             issues.skipped_view_options |= tag.checked_attributes().any(|a| {
                                 a.is_ok_and(|a| {
-                                    a.key.as_ref() == b"zoomScale" && a.value.as_ref() != b"100"
+                                    let decoded = || {
+                                        std::str::from_utf8(&a.value)
+                                            .ok()
+                                            .and_then(|s| quick_xml::escape::unescape(s).ok())
+                                    };
+                                    match a.key.as_ref() {
+                                        b"view" => decoded().as_deref() != Some("normal"),
+                                        key @ (b"zoomScale"
+                                        | b"zoomScaleNormal"
+                                        | b"zoomScalePageLayoutView"
+                                        | b"zoomScaleSheetLayoutView") => {
+                                            let zoom = decoded()
+                                                .and_then(|v| v.trim().parse::<u32>().ok());
+                                            zoom != Some(100)
+                                                && !(key != b"zoomScale" && zoom == Some(0))
+                                        },
+                                        _ => false,
+                                    }
                                 })
                             });
                         },
