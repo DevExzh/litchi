@@ -1530,13 +1530,12 @@ fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
     let table = "/slide[1]/table[1]";
     // Replace each cell's fill flags with a rotation (16.16 degrees).
     let flags = [0xbf, 1, 0x18, 0, 0x18, 0];
-    for degrees in [90, -90, 360, -360, 720] {
+    for degrees in [90_i32, -90, 360, -360, 720] {
         let mut data = source.clone();
         let mut at = 0;
         while let Some(found) = data[at..].windows(6).position(|w| w == flags) {
             data[at + found..at + found + 2].copy_from_slice(&[4, 0]);
-            data[at + found + 2..at + found + 6]
-                .copy_from_slice(&(degrees << 16_i32).to_le_bytes());
+            data[at + found + 2..at + found + 6].copy_from_slice(&(degrees << 16).to_le_bytes());
             at += found + 6;
         }
         assert!(at > 0);
