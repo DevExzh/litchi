@@ -4,7 +4,7 @@ use crate::formula::{FormulaContext, SharedRendering, ptg_exp_anchor, render_for
 use crate::formula_metadata::Metadata;
 use crate::formula_metadata::array::Owner as ArrayFormula;
 use crate::number_format::Formatting;
-use crate::records::{BoolErrValue, CellRecord, FormulaValue};
+use crate::records::{BoolErrValue, CellRecord, FormulaValue, MeasuredCell, ScalarValue};
 use crate::utils;
 use litchi_core::sheet::{Cell as CellTrait, CellValue};
 use std::sync::{Arc, OnceLock};
@@ -33,35 +33,22 @@ pub(crate) enum Scalar {
 }
 
 impl Scalar {
-    pub(crate) fn from_record(record: &CellRecord, formatting: &Formatting) -> Option<Self> {
-        Some(match *record {
-            CellRecord::Blank { row, col, xf_index } => Self::Blank(row, col, xf_index),
-            CellRecord::Rk {
-                row,
-                col,
-                xf_index,
-                value,
-            }
-            | CellRecord::Number {
-                row,
-                col,
-                xf_index,
-                value,
-            } => Self::Number(
+    pub(crate) fn from_value(
+        MeasuredCell { row, col, xf_index }: MeasuredCell,
+        value: ScalarValue,
+        formatting: &Formatting,
+    ) -> Self {
+        match value {
+            ScalarValue::Blank => Self::Blank(row, col, xf_index),
+            ScalarValue::Rk(value) | ScalarValue::Number(value) => Self::Number(
                 row,
                 col,
                 xf_index,
                 value,
                 is_date(value, xf_index, Some(formatting)),
             ),
-            CellRecord::LabelSst {
-                row,
-                col,
-                xf_index,
-                sst_index,
-            } => Self::Shared(row, col, xf_index, sst_index),
-            _ => return None,
-        })
+            ScalarValue::Shared(index) => Self::Shared(row, col, xf_index, index),
+        }
     }
 
     pub(crate) fn position(&self) -> (u32, u32) {
