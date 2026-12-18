@@ -51,11 +51,6 @@ impl Grid {
         Self { store }
     }
 
-    /// A grid clone may outlive the worksheet handle that pinned it.
-    pub(super) fn is_clean(&self) -> bool {
-        Arc::strong_count(&self.store) == 1
-    }
-
     pub(super) fn store(&self) -> &Store {
         &self.store
     }
@@ -305,13 +300,6 @@ impl SourceWorksheet {
                     }
                 }
             },
-            Selection::Projected(projection, strings) => {
-                for (address, cell) in projection.selected(range, strings) {
-                    if !self.visit_one(&mut visit, address, &cell, &mut walk) {
-                        break;
-                    }
-                }
-            },
             Selection::Selected { cells, shared_text } => {
                 for record in cells {
                     let source_cell = match resolve_selected_record(record, shared_text.as_deref())
@@ -378,7 +366,8 @@ impl SourceWorksheet {
     /// The parsed grid this handle pins, materialized on first use.
     fn pinned_grid(&self) -> Result<Grid> {
         self.store()?;
-        self.grid_ref()
+        self.grid
+            .get()
             .cloned()
             .ok_or_else(|| invalid("source-backed worksheet grid was not pinned"))
     }

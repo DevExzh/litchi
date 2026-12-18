@@ -1,7 +1,7 @@
 //! Weighted clean-value cache of parsed source-backed worksheet values.
 //!
 //! A [`super::SourceBackedWorkbook`] keeps two kinds of parsed per-sheet
-//! value between reads: a worksheet's parsed cells (compact or a full grid) and the
+//! value between reads: a worksheet's parsed grid (its cell store) and the
 //! projection of its blocks outside `sheetData`. Both are built in one pass
 //! over the worksheet part the first time a read asks for them and are then
 //! served from this cache, so later reads cost a lookup instead of another
@@ -32,9 +32,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::Pins;
 use super::blocks::Blocks;
 use super::cursor::Prefix;
+use crate::cell::Store;
 
 /// Logical ceiling on the parsed worksheet values one workbook retains.
 ///
@@ -96,7 +96,7 @@ pub(super) enum Axis {
 /// One retained value.
 #[derive(Clone)]
 pub(super) enum Cached {
-    Grid(Arc<Pins>),
+    Grid(Arc<Store>),
     Blocks(Arc<Blocks>),
     Prefix(Arc<Prefix>),
 }
@@ -113,9 +113,7 @@ impl Cached {
     /// Whether only the cache holds this value.
     fn is_clean(&self) -> bool {
         match self {
-            Self::Grid(value) => {
-                Arc::strong_count(value) == 1 && value.grid.get().is_none_or(super::Grid::is_clean)
-            },
+            Self::Grid(value) => Arc::strong_count(value) == 1,
             Self::Blocks(value) => Arc::strong_count(value) == 1,
             Self::Prefix(value) => Arc::strong_count(value) == 1 && value.is_clean(),
         }
@@ -243,28 +241,21 @@ impl ValueCache {
             let mut state = self.lock();
             state.builds = state.builds.saturating_add(1);
             let tick = state.touch();
-            let replace = match (state.find(position, value.axis()), &value) {
+            let longer = match (state.find(position, value.axis()), &value) {
                 (
                     Some(Entry {
                         value: Cached::Prefix(held),
                         ..
                     }),
                     Cached::Prefix(offered),
-                ) => offered.rows() > held.rows() && weight <= max_weight,
-                (
-                    Some(Entry {
-                        value: Cached::Grid(held),
-                        ..
-                    }),
-                    Cached::Grid(offered),
-                ) => held.projection.is_some() && offered.grid.get().is_some(),
+                ) => offered.rows() > held.rows(),
                 _ => false,
             };
-            if replace {
-                // A full grid supersedes compact records for this sheet,
-                // just as a longer prefix supersedes a shorter one.
+            if longer && weight <= max_weight {
+                // Releasing the shorter prefix makes room the longer one
+                // then claims through the ordinary path below.
                 if let Some(index) = state.entries.iter().position(|entry| {
-                    entry.position == position && entry.value.axis() == value.axis()
+                    entry.position == position && entry.value.axis() == Axis::Prefix
                 }) {
                     let entry = state.entries.swap_remove(index);
                     state.weight = state.weight.saturating_sub(entry.weight);
