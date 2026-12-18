@@ -547,157 +547,108 @@ pub(crate) const FIELD_MARKUP: &[&[u8]] = &[b"fldChar", b"instrText", b"fldSimpl
 /// hold an element named in `skip` and alternate-content fallbacks: the text
 /// OfficeCLI reads from a header, footer or note.
 pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
-    collect_runs::<false>(xml, skip).map(|(text, _)| text)
+    collect_run_text(xml, skip, false)
 }
 
-pub(crate) const NOTE_MARKS: &[&[u8]] = &[b"footnoteRef", b"endnoteRef", b"commentReference"];
-
-/// A note's reference mark run, including any spacing in that run, belongs
-/// to the mark. All other character-producing children belong to its text.
+/// A note's text as its runs show it: [`run_text`] of the runs that do not
+/// hold the reference mark, with character data sections, and with tabs,
+/// breaks and hyphen controls as the characters a text set writes or reads
+/// for them.
 pub(crate) fn note_text(xml: &[u8]) -> Result<String> {
-    collect_runs::<true>(xml, NOTE_MARKS).map(|(text, _)| text)
+    collect_run_text(xml, &[b"footnoteRef", b"endnoteRef"], true)
 }
 
-/// Unlike the flattened note view, equality also requires the control
-/// elements that a plain text replacement would have authored.
-pub(crate) fn note_matches(xml: &[u8], expected: &str) -> Result<bool> {
-    let (text, other_controls) = collect_runs::<true>(xml, NOTE_MARKS)?;
-    Ok(!other_controls && text == expected)
+/// The character a run control stands for in a note's text.
+pub(crate) fn control_character(local: &[u8]) -> Option<char> {
+    match local {
+        b"tab" | b"ptab" => Some('\t'),
+        b"br" | b"cr" => Some('\n'),
+        b"noBreakHyphen" => Some('\u{2011}'),
+        b"softHyphen" => Some('\u{ad}'),
+        _ => None,
+    }
 }
 
-fn collect_runs<const NOTE: bool>(xml: &[u8], skip: &[&[u8]]) -> Result<(String, bool)> {
+fn collect_run_text(xml: &[u8], skip: &[&[u8]], controls: bool) -> Result<String> {
     let mut reader = Reader::from_reader(xml);
     let mut text = String::new();
-    let mut runs = RunText::default();
-    let mut other_controls = false;
+    let mut run = String::new();
+    let mut in_run = 0usize;
+    let mut skipped = false;
+    let mut in_text = false;
+    let mut fallback = 0usize;
     loop {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
-        if matches!(event, Event::Eof) {
-            return Ok((text, other_controls));
-        }
-        if runs.push::<NOTE>(&event, skip)?.is_some() {
-            runs.append_to(&mut text);
-            other_controls |= runs.other_controls;
-        }
-    }
-}
-
-/// Accumulate a single outer run. Both the public text projection and
-/// the physical note index feed this reader their existing XML events.
-#[derive(Default)]
-pub(crate) struct RunText {
-    run: String,
-    in_run: usize,
-    in_text: bool,
-    skipped: bool,
-    fallback: usize,
-    pub(crate) other_controls: bool,
-}
-
-impl RunText {
-    /// Transfer the first contributing run into the result. On subsequent
-    /// runs keep the scratch capacity and append to the existing result.
-    pub(crate) fn append_to(&mut self, text: &mut String) {
-        if text.is_empty() {
-            std::mem::swap(text, &mut self.run);
-        } else {
-            text.push_str(&self.run);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn push<const NOTE: bool>(
-        &mut self,
-        event: &Event<'_>,
-        skip: &[&[u8]],
-    ) -> Result<Option<&str>> {
-        if NOTE
-            && self.in_run > 0
-            && self.fallback == 0
-            && let Event::Start(element) | Event::Empty(element) = event
+        if controls
+            && in_run > 0
+            && fallback == 0
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && let Some(character) = control_character(element.local_name().as_ref())
         {
-            let local = element.local_name();
-            if local.as_ref() == b"ptab" {
-                self.other_controls = true;
-                self.run.push('\t');
-            } else if let Some(character) = crate::paragraph::word_control_character(local.as_ref())
-            {
-                // The physical note index checks break attributes with its
-                // live namespace resolver. A carriage return is a distinct
-                // control even when it projects to the same line feed.
-                self.other_controls |= local.as_ref() == b"cr";
-                self.run.push(character);
-            }
+            run.push(character);
         }
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
-                b"Fallback" => self.fallback += 1,
-                b"r" if self.fallback == 0 => {
-                    self.in_run += 1;
-                    if self.in_run == 1 {
-                        self.run.clear();
-                        self.other_controls = false;
-                        self.skipped = false;
+                b"Fallback" => fallback += 1,
+                b"r" if fallback == 0 => {
+                    in_run += 1;
+                    if in_run == 1 {
+                        run.clear();
+                        skipped = false;
                     }
                 },
-                b"t" if self.fallback == 0 && self.in_run > 0 => self.in_text = true,
-                local if skip.contains(&local) => self.skipped = true,
+                b"t" if fallback == 0 && in_run > 0 => in_text = true,
+                local if skip.contains(&local) => skipped = true,
                 _ => {},
             },
             Event::Empty(element) if skip.contains(&element.local_name().as_ref()) => {
-                self.skipped = true;
+                skipped = true;
             },
             Event::End(element) => match element.local_name().as_ref() {
-                b"Fallback" => self.fallback = self.fallback.saturating_sub(1),
-                b"r" if self.fallback == 0 && self.in_run > 0 => {
-                    self.in_run -= 1;
-                    if self.in_run == 0 && !self.skipped {
-                        return Ok(Some(&self.run));
+                b"Fallback" => fallback = fallback.saturating_sub(1),
+                b"r" if fallback == 0 && in_run > 0 => {
+                    in_run -= 1;
+                    if in_run == 0 && !skipped {
+                        text.push_str(&run);
                     }
                 },
-                b"t" => self.in_text = false,
+                b"t" => in_text = false,
                 _ => {},
             },
-            Event::Text(content) if self.in_text => {
+            Event::Text(content) if in_text => {
                 let decoded = content
                     .xml10_content()
                     .map_err(|error| Error::Xml(error.to_string()))?;
-                self.other_controls |= NOTE && decoded.contains(['\t', '\r', '\n']);
-                self.run.push_str(&decoded);
+                run.push_str(&decoded);
             },
-            Event::CData(data) if NOTE && self.in_text => {
+            Event::CData(data) if controls && in_text => {
                 let decoded = data
                     .xml10_content()
-                    .map_err(|e| Error::Xml(e.to_string()))?;
-                self.other_controls |= NOTE && decoded.contains(['\t', '\r', '\n']);
-                self.run.push_str(&decoded);
+                    .map_err(|error| Error::Xml(error.to_string()))?;
+                run.push_str(&decoded);
             },
-            Event::GeneralRef(reference) if self.in_text => {
+            Event::GeneralRef(reference) if in_text => {
                 if let Ok(Some(character)) = reference.resolve_char_ref() {
-                    self.other_controls |= NOTE && matches!(character, '\t' | '\r' | '\n');
-                    self.run.push(character);
+                    run.push(character);
                 } else {
                     let name = reference
                         .decode()
                         .map_err(|error| Error::Xml(error.to_string()))?;
-                    self.run.push_str(match name.as_ref() {
+                    run.push_str(match name.as_ref() {
                         "amp" => "&",
                         "lt" => "<",
                         "gt" => ">",
                         "quot" => "\"",
                         "apos" => "'",
-                        _ if NOTE => {
-                            return Err(Error::Xml("unresolved note text reference".into()));
-                        },
                         _ => "",
                     });
                 }
             },
+            Event::Eof => return Ok(text),
             _ => {},
         }
-        Ok(None)
     }
 }
 

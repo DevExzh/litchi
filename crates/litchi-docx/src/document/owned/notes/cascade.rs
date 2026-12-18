@@ -1,11 +1,12 @@
-//! Resolve the properties that select the visible content and font slots
-//! of a note. The source is the staged styles part, projected as for reads.
+//! Resolve the style properties that decide a note run's visibility and
+//! font slots. A styles part holding compatibility blocks is resolved under
+//! every reading a consumer may select, and a result counts only when all
+//! readings agree.
 
-use super::guard::{Target, complex};
+use super::guard::{Direct, MARKUP_COMPATIBILITY, complex};
 use super::{Edit, Package, Result, part_scan};
 use crate::properties::{self, Run};
 use crate::styles::{Type, catalog::Catalog};
-use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Default, Clone)]
@@ -78,19 +79,20 @@ impl Selection {
     }
 }
 
-#[derive(Default)]
-pub(super) struct RunStyles {
-    catalog: Option<Catalog>,
-    defaults: Selection,
+/// Whether a run shows, as every reading of the styles and the run's own
+/// properties decides it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Visibility {
+    Visible,
+    Hidden,
+    Unknown,
 }
 
-fn visibility_markup(xml: &[u8]) -> Result<bool> {
-    // XML local names cannot use character references. A negative result
-    // avoids parsing a style catalog for an ordinary text assignment.
-    let text = std::str::from_utf8(xml).map_err(|_| complex())?;
-    // This also examines every Choice and Fallback. Projecting a branch
-    // cannot introduce a name that occurs in none of its source elements.
-    Ok(text.contains("anish") || text.contains("webHidden"))
+/// The styles of one reading of the styles part.
+#[derive(Default)]
+struct Reading {
+    catalog: Option<Catalog>,
+    defaults: Selection,
 }
 
 // The style catalog indexes structural names by local name. Prove those
@@ -173,18 +175,8 @@ fn validate_style_names(xml: &[u8]) -> Result<()> {
     }
 }
 
-impl RunStyles {
-    pub(super) fn load(raw: Option<Arc<Vec<u8>>>, text_only: bool) -> Result<Self> {
-        let Some(raw) = raw else {
-            return Ok(Self::default());
-        };
-        let xml = match litchi_ooxml_common::mce::process_ooxml(&raw).map_err(|_| complex())? {
-            Cow::Borrowed(_) => raw,
-            Cow::Owned(bytes) => Arc::new(bytes),
-        };
-        if text_only && !visibility_markup(&xml)? {
-            return Ok(Self::default());
-        }
+impl Reading {
+    fn load(xml: Arc<Vec<u8>>) -> Result<Self> {
         validate_style_names(&xml)?;
         let catalog = Catalog::from_xml(xml)?;
         let mut seen = std::collections::HashSet::new();
@@ -263,12 +255,266 @@ impl RunStyles {
         }
         Ok(selected)
     }
+}
 
-    pub(super) fn for_run(&self, direct: &Run, paragraph: Option<&str>) -> Result<Selection> {
-        let mut selected = self.resolve(direct.style.as_deref(), paragraph)?;
-        selected.apply(direct, false)?;
-        Ok(selected)
+/// The styles part under each reading of its compatibility blocks.
+pub(super) struct Styles {
+    readings: Vec<Result<Reading>>,
+}
+
+impl Styles {
+    /// The styles of `raw`, or document defaults alone without a part.
+    pub(super) fn load(raw: Option<&Arc<Vec<u8>>>) -> Self {
+        let readings = match raw.map(readings) {
+            None => vec![Ok(Reading::default())],
+            Some(Ok(readings)) => readings.into_iter().map(Reading::load).collect(),
+            Some(Err(error)) => vec![Err(error)],
+        };
+        Self { readings }
     }
+
+    /// The visibility of a run with `direct` properties in a paragraph of
+    /// `paragraph` style. An unresolvable reading leaves it unknown.
+    pub(super) fn visibility(&self, direct: &[Direct], paragraph: Option<&str>) -> Visibility {
+        let mut seen = None;
+        for reading in &self.readings {
+            let Ok(reading) = reading else {
+                return Visibility::Unknown;
+            };
+            for variant in direct {
+                let hidden = reading
+                    .resolve(variant.style.as_deref(), paragraph)
+                    .and_then(|selected| selected.hidden(variant.vanish, variant.web_hidden));
+                match (hidden, seen) {
+                    (Err(_), _) => return Visibility::Unknown,
+                    (Ok(hidden), Some(before)) if hidden != before => return Visibility::Unknown,
+                    (Ok(hidden), _) => seen = Some(hidden),
+                }
+            }
+        }
+        match seen {
+            Some(false) => Visibility::Visible,
+            Some(true) => Visibility::Hidden,
+            None => Visibility::Unknown,
+        }
+    }
+
+    /// The script and font selection of a run under each reading.
+    pub(super) fn selections(
+        &self,
+        direct: &Run,
+        paragraph: Option<&str>,
+    ) -> Result<Vec<Selection>> {
+        self.readings
+            .iter()
+            .map(|reading| {
+                let reading = reading.as_ref().map_err(|_| complex())?;
+                let mut selected = reading.resolve(direct.style.as_deref(), paragraph)?;
+                selected.apply(direct, false)?;
+                Ok(selected)
+            })
+            .collect()
+    }
+}
+
+/// Whether a styles part names a visibility property at all. An element
+/// name cannot be written with character references, so a part without
+/// these bytes holds no such element; a part with them is resolved in full.
+pub(super) fn may_hide(xml: &[u8]) -> bool {
+    [b"vanish".as_slice(), b"webHidden"]
+        .iter()
+        .any(|name| xml.windows(name.len()).any(|window| window == *name))
+}
+
+/// One payload per reading of the part's compatibility blocks: as the
+/// style reader skips them, with every block's fallback, and with every
+/// block's first, second and later choice. Branch content moves out of the
+/// block's scope, so a block declaration that would change whether a name
+/// is a WordprocessingML name has no single reading.
+fn readings(raw: &Arc<Vec<u8>>) -> Result<Vec<Arc<Vec<u8>>>> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    use quick_xml::reader::NsReader;
+
+    struct Block {
+        range: std::ops::Range<usize>,
+        choices: Vec<std::ops::Range<usize>>,
+        fallback: Option<std::ops::Range<usize>>,
+    }
+    let xml = raw.as_slice();
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    let offset = |position| origin.offset(position).ok_or_else(complex);
+    let mut reader = NsReader::from_reader(xml);
+    let mut blocks: Vec<Block> = Vec::new();
+    // Depth of the open block and of its open branch, with the branch's
+    // content start.
+    let mut block = None::<usize>;
+    let mut branch = None::<(usize, usize, bool)>;
+    let mut depth = 0usize;
+    // Declarations in scope: depth, prefix and whether the namespace is a
+    // WordprocessingML namespace.
+    let mut scopes: Vec<(usize, Option<Vec<u8>>, bool)> = Vec::new();
+    // Block declarations whose meaning differs outside the block.
+    let mut moved: Vec<(usize, Option<Vec<u8>>)> = Vec::new();
+    let is_word = |uri: &[u8]| {
+        uri == crate::namespace::WORDPROCESSINGML_NAMESPACE
+            || uri == crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE
+    };
+    loop {
+        let start = offset(reader.buffer_position())?;
+        let event = reader.read_event().map_err(|_| complex())?;
+        let end = offset(reader.buffer_position())?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let empty = matches!(event, Event::Empty(_));
+                let resolver = reader.resolver();
+                let compatibility = matches!(
+                    resolver.resolve_element(tag.name()).0,
+                    ResolveResult::Bound(Namespace(uri)) if uri == MARKUP_COMPATIBILITY
+                );
+                let local = tag.local_name();
+                let structural = compatibility
+                    && matches!(
+                        local.as_ref(),
+                        b"AlternateContent" | b"Choice" | b"Fallback"
+                    );
+                if tag
+                    .attributes_raw()
+                    .windows(5)
+                    .any(|window| window == b"xmlns")
+                {
+                    let mut declared = Vec::new();
+                    for attr in tag.checked_attributes() {
+                        let attr = attr.map_err(|_| complex())?;
+                        let prefix = match attr.key.as_ref() {
+                            b"xmlns" => None,
+                            key => match key.strip_prefix(b"xmlns:") {
+                                Some(prefix) => Some(prefix.to_vec()),
+                                None => continue,
+                            },
+                        };
+                        let word = is_word(&attr.value);
+                        let outside = scopes
+                            .iter()
+                            .rev()
+                            .find(|(_, declared, _)| *declared == prefix)
+                            .is_some_and(|(_, _, word)| *word);
+                        if structural && word != outside {
+                            moved.push((depth, prefix.clone()));
+                        }
+                        declared.push((depth, prefix, word));
+                    }
+                    if !empty {
+                        scopes.extend(declared);
+                    }
+                }
+                // A name using such a declaration reads differently once
+                // the branch content moves out of the block.
+                if !moved.is_empty() {
+                    let uses = |prefix: Option<&[u8]>| {
+                        moved.iter().any(|(_, moved)| moved.as_deref() == prefix)
+                    };
+                    if uses(tag.name().prefix().map(|prefix| prefix.into_inner())) {
+                        return Err(complex());
+                    }
+                    for attr in tag.checked_attributes() {
+                        let key = attr.map_err(|_| complex())?.key;
+                        if let Some(prefix) = key.prefix()
+                            && prefix.as_ref() != b"xmlns"
+                            && uses(Some(prefix.into_inner()))
+                        {
+                            return Err(complex());
+                        }
+                    }
+                }
+                match (block, branch, local.as_ref()) {
+                    (None, None, b"AlternateContent") if structural => {
+                        blocks.push(Block {
+                            range: start..end,
+                            choices: Vec::new(),
+                            fallback: None,
+                        });
+                        if !empty {
+                            block = Some(depth);
+                        }
+                    },
+                    (Some(at), None, b"Choice" | b"Fallback") if structural && depth == at + 1 => {
+                        let fallback = local.as_ref() == b"Fallback";
+                        let current = blocks.last_mut().ok_or_else(complex)?;
+                        if fallback && current.fallback.is_some() {
+                            return Err(complex());
+                        }
+                        if empty {
+                            if fallback {
+                                current.fallback = Some(end..end);
+                            } else {
+                                current.choices.push(end..end);
+                            }
+                        } else {
+                            branch = Some((depth, end, fallback));
+                        }
+                    },
+                    (Some(_), _, _) if structural => return Err(complex()),
+                    _ => {},
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(complex)?;
+                while scopes.last().is_some_and(|(at, _, _)| *at >= depth) {
+                    scopes.pop();
+                }
+                while moved.last().is_some_and(|(at, _)| *at >= depth) {
+                    moved.pop();
+                }
+                if let Some((at, content, fallback)) = branch
+                    && at == depth
+                {
+                    let current = blocks.last_mut().ok_or_else(complex)?;
+                    if fallback {
+                        current.fallback = Some(content..start);
+                    } else {
+                        current.choices.push(content..start);
+                    }
+                    branch = None;
+                } else if block == Some(depth) {
+                    blocks.last_mut().ok_or_else(complex)?.range.end = end;
+                    block = None;
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    if blocks.is_empty() {
+        return Ok(vec![Arc::clone(raw)]);
+    }
+    let most = blocks
+        .iter()
+        .map(|block| block.choices.len())
+        .max()
+        .unwrap_or(0);
+    let mut readings = vec![Arc::clone(raw)];
+    for choice in (0..most).map(Some).chain([None]) {
+        let mut projected = Vec::with_capacity(xml.len());
+        let mut cursor = 0;
+        for block in &blocks {
+            projected.extend_from_slice(&xml[cursor..block.range.start]);
+            let selected = choice
+                .and_then(|index| block.choices.get(index))
+                .or(block.fallback.as_ref());
+            if let Some(content) = selected {
+                projected.extend_from_slice(&xml[content.clone()]);
+            }
+            cursor = block.range.end;
+        }
+        projected.extend_from_slice(&xml[cursor..]);
+        readings.push(Arc::new(projected));
+    }
+    Ok(readings)
 }
 
 impl Edit<Package> {
@@ -276,49 +522,5 @@ impl Edit<Package> {
         self.related_part(super::super::styles::styles_relationship(self.is_strict()?))?
             .map(|(name, _)| self.part_payload(&name)?.ok_or_else(complex))
             .transpose()
-    }
-
-    /// Plain notes retain the first contributing run. A rich note can only
-    /// be accepted unchanged, and only when there is no possible hiding.
-    pub(super) fn replacement_source(&self, target: &Target, equal: bool) -> Result<usize> {
-        let raw = match self.note_styles()? {
-            Some(raw) if visibility_markup(&raw)? => Some(raw),
-            _ => None,
-        };
-        if !target.visibility && raw.is_none() {
-            return Ok(0);
-        }
-        Self::visible_source(target, equal, raw)
-    }
-
-    fn visible_source(target: &Target, equal: bool, raw: Option<Arc<Vec<u8>>>) -> Result<usize> {
-        let styles = RunStyles::load(raw, true)?;
-        if target.rich {
-            return Err(complex());
-        }
-        if target.runs.is_empty() {
-            if styles
-                .resolve(None, target.first_style.as_deref())?
-                .hidden(None, None)?
-            {
-                return Err(complex());
-            }
-            return Ok(0);
-        }
-        for (index, run) in target.runs.iter().enumerate() {
-            let selected = styles.resolve(
-                run.character_style.as_deref(),
-                run.paragraph_style.as_deref(),
-            )?;
-            let hidden = selected.hidden(run.vanish, run.web_hidden)?;
-            if equal {
-                if hidden {
-                    return Err(complex());
-                }
-            } else if !hidden {
-                return Ok(index);
-            }
-        }
-        if equal { Ok(0) } else { Err(complex()) }
     }
 }

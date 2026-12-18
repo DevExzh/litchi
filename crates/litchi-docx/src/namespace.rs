@@ -435,7 +435,7 @@ pub(crate) fn scan_word_element_ranges(
         xml_bytes,
         &[],
         targets,
-        |_, _, _| Ok(()),
+        false,
         |_| false,
         |target, start, length, _| {
             emit(target, start, length).map(|()| std::ops::ControlFlow::Continue(()))
@@ -460,7 +460,7 @@ pub(crate) fn scan_word_element_ranges_with_context(
         xml_bytes,
         inherited_namespaces,
         targets,
-        |_, scopes, resolver| scopes.capture(resolver),
+        true,
         |_| false,
         |target, start, length, namespaces| {
             emit(target, start, length, namespaces).map(|()| std::ops::ControlFlow::Continue(()))
@@ -482,46 +482,21 @@ pub(crate) fn scan_word_element_ranges_with_context_until(
     skip: impl FnMut(usize) -> bool,
     emit: impl FnMut(usize, u32, u32, NamespaceBindings) -> Result<std::ops::ControlFlow<()>>,
 ) -> Result<()> {
-    scan_word_element_ranges_impl(
-        xml_bytes,
-        inherited_namespaces,
-        targets,
-        |_, scopes, resolver| scopes.capture(resolver),
-        skip,
-        emit,
-    )
+    scan_word_element_ranges_impl(xml_bytes, inherited_namespaces, targets, true, skip, emit)
 }
 
-// Retain metadata from the opening event alongside its range. Reading it
-// here avoids a second XML reader and namespace lookup for every note.
-pub(crate) fn scan_word_elements_with_metadata<T>(
-    xml: &[u8],
-    name: &[u8],
-    metadata: impl FnMut(&BytesStart<'_>, &mut NamespaceCapture, &NamespaceResolver) -> Result<T>,
-    mut emit: impl FnMut(u32, u32, T) -> Result<std::ops::ControlFlow<()>>,
-) -> Result<()> {
-    scan_word_element_ranges_impl(
-        xml,
-        &[],
-        &[name],
-        metadata,
-        |_| false,
-        |_, start, length, data| emit(start, length, data),
-    )
-}
-
-fn scan_word_element_ranges_impl<T>(
+fn scan_word_element_ranges_impl(
     xml_bytes: &[u8],
     inherited_namespaces: &[(Option<Vec<u8>>, Vec<u8>)],
     targets: &[&[u8]],
-    mut retain: impl FnMut(&BytesStart<'_>, &mut NamespaceCapture, &NamespaceResolver) -> Result<T>,
+    capture_namespaces: bool,
     mut skip: impl FnMut(usize) -> bool,
-    mut emit: impl FnMut(usize, u32, u32, T) -> Result<std::ops::ControlFlow<()>>,
+    mut emit: impl FnMut(usize, u32, u32, NamespaceBindings) -> Result<std::ops::ControlFlow<()>>,
 ) -> Result<()> {
-    enum ScanEvent<T> {
-        Start(usize, T),
+    enum ScanEvent {
+        Start(usize, NamespaceBindings),
         NestedStart,
-        Empty(usize, T),
+        Empty(usize, NamespaceBindings),
         End,
         Eof,
         Other,
@@ -543,7 +518,7 @@ fn scan_word_element_ranges_impl<T>(
     let mut namespace_capture = NamespaceCapture::default();
     let mut first_element = true;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
-    let mut capture: Option<(usize, usize, usize, T)> = None;
+    let mut capture: Option<(usize, usize, usize, NamespaceBindings)> = None;
     let mut nodes = 0usize;
     let mut total_depth = 0usize;
 
@@ -622,7 +597,11 @@ fn scan_word_element_ranges_impl<T>(
                         } else {
                             ScanEvent::Start(
                                 target,
-                                retain(&element, &mut namespace_capture, reader.resolver())?,
+                                if capture_namespaces {
+                                    namespace_capture.capture(reader.resolver())?
+                                } else {
+                                    Arc::clone(&EMPTY_NAMESPACE_BINDINGS)
+                                },
                             )
                         }
                     } else {
@@ -642,7 +621,11 @@ fn scan_word_element_ranges_impl<T>(
                         } else {
                             ScanEvent::Empty(
                                 target,
-                                retain(&element, &mut namespace_capture, reader.resolver())?,
+                                if capture_namespaces {
+                                    namespace_capture.capture(reader.resolver())?
+                                } else {
+                                    Arc::clone(&EMPTY_NAMESPACE_BINDINGS)
+                                },
                             )
                         }
                     } else {
@@ -668,8 +651,8 @@ fn scan_word_element_ranges_impl<T>(
         })?;
 
         match event {
-            ScanEvent::Start(target, retained) => {
-                capture = Some((target, event_start, 1, retained));
+            ScanEvent::Start(target, namespaces) => {
+                capture = Some((target, event_start, 1, namespaces));
             },
             ScanEvent::NestedStart => {
                 let Some((_, _, depth, _)) = capture.as_mut() else {
@@ -686,7 +669,7 @@ fn scan_word_element_ranges_impl<T>(
                     )));
                 }
             },
-            ScanEvent::Empty(target, retained) => {
+            ScanEvent::Empty(target, namespaces) => {
                 let length =
                     u32::try_from(event_end.checked_sub(event_start).ok_or_else(|| {
                         Error::InvalidFormat("Word element range underflow".into())
@@ -700,7 +683,7 @@ fn scan_word_element_ranges_impl<T>(
                         Error::InvalidFormat("Word element offset exceeds u32".into())
                     })?,
                     length,
-                    retained,
+                    namespaces,
                 )?
                 .is_break()
                 {
@@ -717,7 +700,7 @@ fn scan_word_element_ranges_impl<T>(
                     Error::InvalidFormat("invalid Word element nesting".to_string())
                 })?;
                 if *depth == 0 {
-                    let Some((target, start, _, retained)) = capture.take() else {
+                    let Some((target, start, _, namespaces)) = capture.take() else {
                         return Err(Error::InvalidFormat(
                             "missing captured Word element range".to_string(),
                         ));
@@ -732,7 +715,7 @@ fn scan_word_element_ranges_impl<T>(
                         .map_err(|_source_error| {
                             Error::InvalidFormat("Word element range exceeds u32".into())
                         })?;
-                    if emit(target, start, length, retained)?.is_break() {
+                    if emit(target, start, length, namespaces)?.is_break() {
                         return Ok(());
                     }
                 }

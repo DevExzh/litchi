@@ -1,8 +1,8 @@
 //! Direct note text formatting. Run boundaries, references, paragraph marks,
 //! and all unselected run properties survive a formatting-only change.
 
-use super::cascade::{RunStyles, Selection};
-use super::guard::{Target, complex};
+use super::cascade::{Selection, Styles};
+use super::guard::{Note, complex};
 use super::{Edit, Error, NoteKind, Package, Result, invalid_value};
 use crate::UnderlineStyle;
 use crate::properties::{self, Color, HalfPoints, Run};
@@ -112,21 +112,44 @@ impl Edit<Package> {
     ) -> Result<&mut Self> {
         format.validate()?;
         let (name, xml) = self.note_target(kind)?;
-        let target = Target::resolve(&xml, kind, id, true)?;
-        if target.rich || target.runs.is_empty() {
+        let note = Note::scan(&xml, kind, id, true)?;
+        // The note text is its direct runs' text alone, as for replacement.
+        if note.field || note.keeps_content() {
             return Err(complex());
         }
-        let styles = RunStyles::load(self.note_styles()?, false)?;
+        let runs: Vec<_> = note
+            .runs
+            .iter()
+            .filter(|run| run.direct && !run.mark && !run.text.is_empty())
+            .collect();
+        if runs.is_empty() || runs.iter().any(|run| run.revision) {
+            return Err(complex());
+        }
+        let styles = Styles::load(self.note_styles()?.as_ref());
         let mut output = Vec::new();
         let mut cursor = 0;
-        for run in &target.runs {
+        for run in runs {
             let bytes = &xml[run.range.clone()];
-            let text = &target.text[run.characters.clone()];
             let bindings = run.bindings.as_deref().ok_or_else(complex)?;
             let current = properties::parse_run(bytes, bindings)?;
-            let mut changed = current.clone();
-            let selected = styles.for_run(&current, run.paragraph_style.as_deref())?;
-            format.apply(&mut changed, &selected, text)?;
+            let paragraph = note
+                .paragraphs
+                .get(run.paragraph)
+                .and_then(|paragraph| paragraph.style.as_deref());
+            // Every reading of the styles must call for the same change.
+            let mut changed = None;
+            for selected in styles.selections(&current, paragraph)? {
+                let mut candidate = current.clone();
+                format.apply(&mut candidate, &selected, &run.text)?;
+                if changed
+                    .as_ref()
+                    .is_some_and(|changed| *changed != candidate)
+                {
+                    return Err(complex());
+                }
+                changed = Some(candidate);
+            }
+            let changed = changed.ok_or_else(complex)?;
             if let Some(spliced) = properties::splice_run(bytes, &current, &changed, bindings)
                 .map_err(|e| match e {
                     properties::SpliceError::Refused(reason) => Error::Refused {

@@ -263,36 +263,6 @@ fn set_indentation(paragraph: &mut direct::Paragraph, key: LevelKey, value: Opti
 }
 
 impl Docx {
-    /// Resolve the position on the current owner before materializing
-    /// the write package. A missing note needs only the catalog.
-    pub(in super::super) fn set_note_at(
-        &self,
-        kind: NoteKind,
-        index: Position,
-        props: &Props<'_>,
-        budget: usize,
-    ) -> Result<Self> {
-        let id = match self.owner() {
-            super::DocxOwner::Source(source) => source.note_id_at(kind, index)?,
-            super::DocxOwner::Eager(_) => super::notes(self, kind)?
-                .get(index.get())
-                .map(litchi_docx::footnote::Note::id),
-        }
-        .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
-        let editor = self.edit_for_write_with_snapshot_budget(budget)?;
-        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
-        let WorkEdit::Eager(eager) = &mut edit else {
-            return Err(refusal("note edits require an owning package"));
-        };
-        for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-            let text = stage(&assignment, Operation::Set, |_, value| {
-                Ok(text_of(value).unwrap_or_default())
-            })?;
-            eager.set_note_text(kind, id, &text).map_err(Error::from)?;
-        }
-        edit.commit_file(self)
-    }
-
     /// `set` on part elements: `Err(editor)` hands the editor back when the
     /// targets are not part elements.
     pub(in super::super) fn try_set_parts(

@@ -1570,11 +1570,35 @@ pub(super) fn props<'a>(docx: &'a Docx, value: PartValue) -> Result<PartProps<'a
             let Some(note) = notes.get(index as usize) else {
                 return Ok(PartProps::None);
             };
-            let (text, run) = note.text_with_properties().map_err(Error::from)?;
+            // The formatting of the first run showing text, as the note's
+            // formatting setters write it: not the reference mark's run and
+            // not an empty one.
+            let mut run = None;
+            'paragraphs: for paragraph in note.paragraphs().map_err(Error::from)? {
+                for candidate in paragraph.addressable_runs().map_err(Error::from)? {
+                    let contents = candidate.contents().map_err(Error::from)?;
+                    let mark = contents.iter().any(|content| {
+                        matches!(
+                            content,
+                            litchi_docx::RunContent::FootnoteMark
+                                | litchi_docx::RunContent::EndnoteMark
+                        )
+                    });
+                    let holds_text = contents.iter().any(|content| {
+                        matches!(content, litchi_docx::RunContent::Text(text) if !text.is_empty())
+                    });
+                    if holds_text && !mark {
+                        run = Some(Box::new(
+                            candidate.direct_properties().map_err(Error::from)?,
+                        ));
+                        break 'paragraphs;
+                    }
+                }
+            }
             PartProps::Note {
                 id: note.id(),
-                text,
-                run: run.map(Box::new),
+                text: note.run_text().map_err(Error::from)?,
+                run,
             }
         },
         PartValue::Notes(_) => PartProps::None,
