@@ -335,7 +335,7 @@ impl Docx {
                         }
                         let index = super::index_of(super::NOTE_PROPS, assignment.entry.spec.name);
                         if actual
-                            .get(index)
+                            .projected(index)
                             .as_ref()
                             .map(crate::node::Value::as_scalar)
                             != Some(expected.unwrap_or(Scalar::Text("")))
@@ -454,7 +454,9 @@ impl Docx {
                     change.font = run.fonts.and_then(|fonts| fonts.ascii);
                     change.color = run.color;
                     change.underline = run.underline.map(|line| line.style);
-                    eager.format_note(kind, id, &change).map_err(Error::from)?;
+                    eager
+                        .format_note(kind, id, &change)
+                        .map_err(note_format_error)?;
                 }
                 Ok(())
             },
@@ -1824,4 +1826,29 @@ fn new_abstract_num(
         }
     }
     Ok(definition)
+}
+
+/// A typed refusal naming why note formatting does not admit the note.
+fn note_format_error(source: litchi_docx::document::Error) -> Error {
+    use litchi_docx::document::Refusal;
+    let reason = match &source {
+        litchi_docx::document::Error::Refused { reason, .. } => match reason {
+            Refusal::AmbiguousCompositeSelector => {
+                "the note's identifier is repeated in its part or does not match the note list"
+            },
+            Refusal::StoryReference => {
+                "the notes part is also referenced from outside the main document"
+            },
+            Refusal::ComplexContent => {
+                "note formatting admits only plain runs of text, tabs and breaks; this note \
+                 holds fields, links, content controls, tracked changes, ruby, drawings, \
+                 nested runs, compatibility markup or another structure"
+            },
+            Refusal::ComplexRun => "the note has no run besides its reference mark",
+            Refusal::DuplicateProperty => "a run of the note repeats a property this change writes",
+            _ => return Error::from(source),
+        },
+        _ => return Error::from(source),
+    };
+    error(Code::UnsupportedCapability, reason).with_format(FileFormat::Docx)
 }

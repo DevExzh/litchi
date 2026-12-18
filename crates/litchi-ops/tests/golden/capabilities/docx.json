@@ -2888,7 +2888,7 @@
           ],
           "add": false,
           "set": true,
-          "get": true
+          "get": false
         }
       },
       "predicates": {
@@ -3017,7 +3017,7 @@
           ],
           "add": false,
           "set": true,
-          "get": true
+          "get": false
         }
       },
       "predicates": {

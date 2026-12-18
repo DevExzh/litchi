@@ -132,6 +132,15 @@ fn property(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|p| p.to_string())
 }
 
+/// The six settable values without underline, which the getter omits.
+const READABLE: &[(&str, &str)] = &[
+    ("bold", "true"),
+    ("italic", "true"),
+    ("size", "17.5pt"),
+    ("color", "#A03020"),
+    ("font", "Liberation Serif"),
+];
+
 fn props<'a>(pairs: &[(&'static str, &'a str)]) -> Props<'a> {
     pairs
         .iter()
@@ -140,8 +149,8 @@ fn props<'a>(pairs: &[(&'static str, &'a str)]) -> Props<'a> {
 }
 
 #[test]
-fn every_run_including_empty_and_complex_script_ones_changes_and_reopens() {
-    let content = r#"<w:r><w:t/></w:r><w:r><w:rPr><w:u w:val="single" w:color="0000FF"/></w:rPr><w:t>One</w:t></w:r><w:r><w:rPr><w:rFonts w:asciiTheme="majorAscii" w:cstheme="minorBidi"/><w:bCs w:val="0"/><w:iCs w:val="0"/><w:szCs w:val="18"/><w:rtl/></w:rPr><w:t>عربي</w:t></w:r><w:r><w:t></w:t></w:r>"#;
+fn every_run_gets_both_script_slots_and_a_repeat_keeps_the_bytes() {
+    let content = r#"<w:r><w:t/></w:r><w:r><w:rPr><w:u w:val="single" w:color="0000FF"/></w:rPr><w:t>One</w:t></w:r><w:r><w:rPr><w:rFonts w:asciiTheme="majorAscii" w:cstheme="minorBidi"/><w:bCs w:val="0"/><w:iCs w:val="0"/><w:szCs w:val="18"/><w:rtl/></w:rPr><w:t>عربي</w:t></w:r><w:r><w:tab/></w:r>"#;
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}s/{kind}[1]");
         let input = package(kind, &notes(kind, content), false);
@@ -152,23 +161,18 @@ fn every_run_including_empty_and_complex_script_ones_changes_and_reopens() {
             let xml = part(&bytes, &format!("word/{kind}s.xml"));
             for tag in [
                 "<w:b/>",
+                "<w:bCs/>",
                 "<w:i/>",
-                "<w:sz ",
+                "<w:iCs/>",
+                r#"<w:sz w:val="35"/>"#,
+                r#"<w:szCs w:val="35"/>"#,
                 "w:val=\"double\"",
                 "w:val=\"A03020\"",
-                "w:ascii=\"Liberation Serif\"",
-                "w:hAnsi=\"Liberation Serif\"",
-                "w:cs=\"Liberation Serif\"",
-                "w:eastAsia=\"Liberation Serif\"",
+                r#"w:ascii="Liberation Serif" w:hAnsi="Liberation Serif" w:eastAsia="Liberation Serif" w:cs="Liberation Serif""#,
             ] {
                 assert_eq!(xml.matches(tag).count(), 4, "{tag}: {xml}");
             }
-            for unchanged in [
-                "<w:rtl/>",
-                "w:color=\"0000FF\"",
-                "<w:t>Other</w:t>",
-                "<w:separator/>",
-            ] {
+            for unchanged in ["<w:rtl/>", "w:color=\"0000FF\"", "<w:t>Other</w:t>"] {
                 assert!(xml.contains(unchanged), "{xml}");
             }
             assert!(xml.contains(&format!("<w:r><w:{kind}Ref/></w:r>")), "{xml}");
@@ -187,51 +191,80 @@ fn every_run_including_empty_and_complex_script_ones_changes_and_reopens() {
                 property(&reopened, &path, "text").as_deref(),
                 Some("Oneعربي")
             );
-            for (key, value) in SETTERS {
-                assert_eq!(property(&reopened, &path, key).as_deref(), Some(value));
+            for (key, value) in READABLE {
+                assert_eq!(property(&reopened, &path, key).as_deref(), Some(*value));
             }
+            // The getter lists the same properties as before.
+            assert_eq!(property(&reopened, &path, "underline"), None);
             let again = reopened.set(path.as_str(), props(&SETTERS)).unwrap();
             assert!(again.to_bytes().unwrap() == bytes);
+            for (key, value) in SETTERS {
+                let one = reopened.set(path.as_str(), props(&[(key, value)])).unwrap();
+                assert!(one.to_bytes().unwrap() == bytes, "{key}");
+            }
         }
     }
 }
 
 #[test]
-fn formatting_survives_a_later_text_write() {
+fn formatting_survives_a_later_text_write_in_any_script() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}[7]");
-        // The run the replacement keeps is empty or hidden; visibility does
-        // not decide which runs get the formatting.
+        // The run the replacement keeps is empty, hidden, tab-only or
+        // states conflicting complex-script values.
         for content in [
             r#"<w:r><w:t/></w:r><w:r><w:t>Word</w:t></w:r>"#,
             r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t/></w:r><w:r><w:t>Word</w:t></w:r>"#,
             r#"<w:r><w:tab/></w:r><w:r><w:t>Word</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:cs="Other"/><w:b/><w:bCs w:val="0"/><w:szCs w:val="18"/></w:rPr><w:t>Word</w:t></w:r>"#,
         ] {
             let input = package(kind, &notes(kind, content), false);
             for eager in [false, true] {
                 let file = open(eager, input.clone());
-                let together = file
-                    .set(
-                        path.as_str(),
-                        props(&[("bold", "true"), ("text", "New"), ("color", "#0000AA")]),
-                    )
-                    .unwrap();
-                let separate = file
-                    .set(
-                        path.as_str(),
-                        props(&[("bold", "true"), ("color", "#0000AA")]),
-                    )
-                    .unwrap()
-                    .set(path.as_str(), props(&[("text", "New")]))
-                    .unwrap();
-                for edited in [together, separate] {
-                    let reopened = open(eager, edited.to_bytes().unwrap());
-                    for (key, want) in [("text", "New"), ("bold", "true"), ("color", "#0000AA")] {
-                        assert_eq!(
-                            property(&reopened, &path, key).as_deref(),
-                            Some(want),
-                            "{content} {key}"
-                        );
+                let format = [
+                    ("bold", "true"),
+                    ("size", "19pt"),
+                    ("font", "DejaVu Sans"),
+                    ("color", "#0000AA"),
+                ];
+                for text in ["New", "العربية"] {
+                    let mut together = format.to_vec();
+                    together.insert(1, ("text", text));
+                    let edits = [
+                        file.set(path.as_str(), props(&together)).unwrap(),
+                        file.set(path.as_str(), props(&format))
+                            .unwrap()
+                            .set(path.as_str(), props(&[("text", text)]))
+                            .unwrap(),
+                    ];
+                    for edited in edits {
+                        let bytes = edited.to_bytes().unwrap();
+                        let xml = part(&bytes, &format!("word/{kind}s.xml"));
+                        let kept = xml
+                            .split(text)
+                            .next()
+                            .unwrap()
+                            .rsplit("<w:r>")
+                            .next()
+                            .unwrap();
+                        for tag in [
+                            "<w:b/>",
+                            "<w:bCs/>",
+                            r#"<w:sz w:val="38"/>"#,
+                            r#"<w:szCs w:val="38"/>"#,
+                            r#"w:cs="DejaVu Sans""#,
+                        ] {
+                            assert!(kept.contains(tag), "{content} {text} {tag}: {kept}");
+                        }
+                        let reopened = open(eager, bytes);
+                        for (key, want) in [("text", text), ("bold", "true"), ("color", "#0000AA")]
+                        {
+                            assert_eq!(
+                                property(&reopened, &path, key).as_deref(),
+                                Some(want),
+                                "{content} {key}"
+                            );
+                        }
                     }
                 }
             }
@@ -280,7 +313,7 @@ fn text_writes_keep_the_first_runs_properties() {
 }
 
 #[test]
-fn formatting_reaches_runs_in_wrappers_and_refuses_unreadable_properties() {
+fn only_plain_notes_are_admitted() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}s/{kind}[1]");
         let run = "<w:r><w:t>Original</w:t></w:r>";
@@ -290,47 +323,50 @@ fn formatting_reaches_runs_in_wrappers_and_refuses_unreadable_properties() {
             plain.replace("w:", "prefix:").replace("xmlns:w=", "xmlns:prefix="),
             plain.replace("<w:r><w:t>", &format!("<w:r xmlns:w=\"{W}\"><w:t>")),
             plain.replace("Original", "عربي"),
-            plain.replace("Original", "中文"),
             plain.replace("Original", "A &amp; B &#x26;"),
             plain.replace("Original", "<![CDATA[Original]]>"),
             plain.replace(run, &format!("<w:r><w:t/></w:r>{run}")),
-            plain.replace(run, &format!("{run}<w:r><w:t/></w:r>")),
-            plain.replace(run, &format!("{run}</w:p><w:p>{run}")),
+            plain.replace(run, &format!("{run}<w:r><w:tab/><w:br/></w:r>")),
+            plain.replace(run, &format!("{run}</w:p><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{run}")),
             plain.replace(run, &format!("<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden</w:t></w:r>{run}")),
-            plain.replace(run, &format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/>{run}<w:bookmarkEnd w:id="2"/>"#)),
-            plain.replace(run, &format!(r#"<w:commentRangeStart w:id="2"/>{run}<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#)),
-            plain.replace(run, r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>עברית</w:t></w:r>"#),
-            plain.replace(run, &format!("{run}<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),
-            plain.replace(run, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>{run}")),
-            plain.replace(run, &format!("{run}<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),
-            plain.replace(run, &format!("<w:ins w:id=\"3\">{run}</w:ins>")),
-            plain.replace(run, &format!("<w:hyperlink>{run}</w:hyperlink>")),
-            // A tracked property change keeps its snapshot of the old
-            // properties.
+            plain.replace(run, &format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/><w:proofErr w:type="spellStart"/>{run}<w:bookmarkEnd w:id="2"/>"#)),
             plain.replace(run, r#"<w:r><w:rPr><w:rPrChange w:id="4"><w:rPr/></w:rPrChange></w:rPr><w:t>Original</w:t></w:r>"#),
-            // A repeated property reads from its first occurrence, and a
-            // foreign element or attribute is not a Word property.
-            plain.replace(run, r#"<w:r><w:rPr><w:b/><w:b w:val="0"/></w:rPr><w:t>Original</w:t></w:r>"#),
-            plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:w="urn:foreign"/></w:rPr><w:t>Original</w:t></w:r>"#),
+            plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:q="urn:foreign" q:val="0"/><x:ext xmlns:x="urn:x"/></w:rPr><w:t>Original</w:t></w:r>"#),
         ];
+        // Each refused note keeps a readable run, so only the structure
+        // decides.
         let refused = [
-            // The note getter reads no run inside a simple field or a
-            // content control, so the value could not read back.
-            plain.replace(
-                run,
-                &format!("<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>"),
-            ),
-            plain.replace(
-                run,
-                &format!("<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>"),
-            ),
+            plain.replace(run, &format!("{run}<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),
+            plain.replace(run, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>DATE</w:instrText></w:r>{run}")),
+            plain.replace(run, &format!("{run}<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),
+            plain.replace(run, &format!("{run}<w:ins w:id=\"3\">{run}</w:ins>")),
+            plain.replace(run, &format!("{run}<w:del w:id=\"3\"><w:r><w:delText>x</w:delText></w:r></w:del>")),
+            plain.replace(run, &format!("{run}<w:moveTo w:id=\"3\">{run}</w:moveTo>")),
+            plain.replace(run, &format!("{run}<w:hyperlink>{run}</w:hyperlink>")),
+            plain.replace(run, &format!("{run}<w:r><w:ruby><w:rubyBase>{run}</w:rubyBase></w:ruby></w:r>")),
+            plain.replace(run, &format!("{run}<w:r><w:drawing/></w:r>")),
+            plain.replace(run, &format!("{run}<w:r><w:sym w:font=\"Symbol\" w:char=\"F0B7\"/></w:r>")),
+            plain.replace(run, &format!("{run}<w:r><w:commentReference w:id=\"2\"/></w:r>")),
+            plain.replace(run, &format!("{run}<w:r><x:extra xmlns:x=\"urn:x\"/></w:r>")),
+            plain.replace(run, &format!("{run}<mc:AlternateContent><mc:Choice Requires=\"w\">{run}</mc:Choice></mc:AlternateContent>")),
+            plain.replace(run, r#"<w:r><mc:AlternateContent><mc:Choice Requires="w"><w:t>A</w:t></mc:Choice><mc:Fallback><w:t>B</w:t></mc:Fallback></mc:AlternateContent><w:t>Original</w:t></w:r>"#),
+            plain.replace(run, r#"<w:r><w:rPr><mc:AlternateContent><mc:Choice Requires="w"><w:caps/></mc:Choice></mc:AlternateContent></w:rPr><w:t>Original</w:t></w:r>"#),
+            plain.replace(run, &format!("<w:pPr><mc:AlternateContent><mc:Choice Requires=\"w\"><w:keepNext/></mc:Choice></mc:AlternateContent></w:pPr>{run}")),
+            // A reference mark only by its local name is foreign content.
+            plain.replace(&format!("<w:r><w:{kind}Ref/></w:r>"), &format!("<w:r><x:{kind}Ref xmlns:x=\"urn:x\"/></w:r>")),
+            // A repeated identifier, or one the catalog reads otherwise.
+            plain.replace("w:id=\"12\"", "w:id=\"7\""),
+            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:id=\"12\""),
+            plain.replace(&format!("<w:{kind} w:id=\"12\">"), &format!("<w:{kind} w:id=\"&#55;\">")),
         ];
         let cases = accepted
             .into_iter()
-            .map(|xml| (xml, true))
-            .chain(refused.into_iter().map(|xml| (xml, false)));
-        for (index, (xml, accept)) in cases.enumerate() {
-            let input = package(kind, &xml, false);
+            .map(|xml| (xml, true, false))
+            .chain(refused.into_iter().map(|xml| (xml, false, false)))
+            // A notes part the glossary shares.
+            .chain([(plain, false, true)]);
+        for (index, (xml, accept, shared)) in cases.enumerate() {
+            let input = package(kind, &xml, shared);
             for eager in [false, true] {
                 let file = open(eager, input.clone());
                 for (key, value) in SETTERS {
@@ -340,19 +376,27 @@ fn formatting_reaches_runs_in_wrappers_and_refuses_unreadable_properties() {
                             .unwrap_or_else(|e| panic!("{kind} {index} {key} {eager}: {e:?}"));
                         let bytes = edited.to_bytes().unwrap();
                         let reopened = open(eager, bytes.clone());
-                        assert_eq!(
-                            property(&reopened, &path, key).as_deref(),
-                            Some(value),
-                            "{index} {key}"
-                        );
-                        assert!(
-                            !part(&bytes, &format!("word/{kind}s.xml"))
-                                .contains("Original</w:t></w:r><w:r><w:t>Original")
-                        );
+                        if key != "underline" {
+                            assert_eq!(
+                                property(&reopened, &path, key).as_deref(),
+                                Some(value),
+                                "{index} {key}"
+                            );
+                        }
                         let equal = reopened.set(path.as_str(), props(&[(key, value)])).unwrap();
                         assert!(equal.to_bytes().unwrap() == bytes, "{index} {key}");
                     } else {
-                        assert!(result.is_err(), "{kind} {index} {key} {eager}");
+                        let error = result
+                            .err()
+                            .unwrap_or_else(|| panic!("{kind} {index} {key} {eager}"));
+                        assert!(
+                            matches!(
+                                error.code(),
+                                litchi_ops::Code::UnsupportedCapability
+                                    | litchi_ops::Code::PathNotFound
+                            ),
+                            "{kind} {index} {key}: {error:?}"
+                        );
                     }
                 }
                 assert!(file.to_bytes().unwrap() == input);
@@ -362,60 +406,22 @@ fn formatting_reaches_runs_in_wrappers_and_refuses_unreadable_properties() {
 }
 
 #[test]
-fn style_branches_that_disagree_refuse_formatting_they_affect() {
-    let choice = |choice: &str, fallback: &str| {
-        format!(
-            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:x="urn:extra"><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
-        )
-    };
-    let style = |props: &str| {
-        format!(r#"<w:style w:type="character" w:styleId="Look"><w:rPr>{props}</w:rPr></w:style>"#)
-    };
+fn a_repeated_property_refuses_only_the_writes_it_affects() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}[7]");
-        let content = r#"<w:r><w:rPr><w:rStyle w:val="Look"/><w:b/></w:rPr><w:t>Text</w:t></w:r>"#;
-        let xml = notes(kind, content);
-        // Consumers that pick different branches disagree about whether
-        // bold needs its complex-script counterpart.
-        for styles in [
-            style(&choice("<w:cs/>", "")),
-            choice(&style("<w:cs/>"), &style("")),
-        ] {
-            let input = package_with(kind, &xml, false, None, Some(&styles));
-            let file = open(false, input.clone());
-            assert!(file.set(path.as_str(), props(&[("bold", "true")])).is_err());
-            // Color takes no script decision.
-            let edit = file
-                .set(path.as_str(), props(&[("color", "#A03020")]))
-                .unwrap();
-            assert_eq!(property(&edit, &path, "color").as_deref(), Some("#A03020"));
-            assert!(file.to_bytes().unwrap() == input);
+        let content =
+            r#"<w:r><w:rPr><w:sz w:val="38"/><w:sz w:val="18"/></w:rPr><w:t>Text</w:t></w:r>"#;
+        let input = package(kind, &notes(kind, content), false);
+        for eager in [false, true] {
+            let file = open(eager, input.clone());
+            let error = file
+                .set(path.as_str(), props(&[("size", "19pt")]))
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+            let edit = file.set(path.as_str(), props(&[("bold", "true")])).unwrap();
+            assert_eq!(property(&edit, &path, "bold").as_deref(), Some("true"));
         }
-        // A style the note does not use does not matter.
-        let unused = style(&choice("<w:cs/>", "")).replace("\"Look\"", "\"Unused\"");
-        let file = open(true, package_with(kind, &xml, false, None, Some(&unused)));
-        let edit = file.set(path.as_str(), props(&[("bold", "true")])).unwrap();
-        assert_eq!(property(&edit, &path, "bold").as_deref(), Some("true"));
     }
-}
-
-#[test]
-fn setting_the_first_runs_style_also_changes_later_runs() {
-    let xml = notes(
-        "endnote",
-        r#"<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:b w:val="0"/><w:bCs w:val="0"/><w:rtl/></w:rPr><w:t>ب</w:t></w:r>"#,
-    );
-    let file = open(false, package("endnote", &xml, false));
-    let changed = file.set("/endnote[7]", props(&[("bold", "true")])).unwrap();
-    let bytes = changed.to_bytes().unwrap();
-    let after = part(&bytes, "word/endnotes.xml");
-    assert!(!after.contains("w:val=\"0\""));
-    assert!(after.contains("<w:bCs"));
-    assert!(after.contains("<w:rtl/>"));
-    let same = open(true, bytes.clone())
-        .set("/endnote[7]", props(&[("bold", "true")]))
-        .unwrap();
-    assert!(same.to_bytes().unwrap() == bytes);
 }
 
 #[test]
@@ -455,146 +461,10 @@ fn ordered_note_updates_invert_across_body_edits() {
             ("/footnote[7]", "size", "12pt"),
             ("/footnote[7]", "color", "#A03020"),
             ("/endnote[1]", "italic", "true"),
-            ("/endnote[1]", "underline", "double"),
         ] {
             assert_eq!(property(&reopened, path, key).as_deref(), Some(expected));
         }
-    }
-}
-
-#[test]
-fn latin_equality_depends_on_inherited_script_selection() {
-    let style = r#"<w:style w:type="character" w:styleId="Rtl"><w:rPr><w:cs/><w:rtl/><w:bCs w:val="0"/><w:iCs w:val="0"/><w:szCs w:val="18"/></w:rPr></w:style><w:style w:type="character" w:styleId="Based"><w:basedOn w:val="Rtl"/></w:style>"#;
-    let props_to_set = [
-        ("bold", "true"),
-        ("italic", "true"),
-        ("size", "24pt"),
-        ("font", "Liberation Serif"),
-    ];
-    for (reference, text) in [("", "café"), (r#"<w:rStyle w:val="Based"/>"#, "Latin")] {
-        let xml = notes(
-            "footnote",
-            &format!(
-                r#"<w:r><w:rPr>{reference}<w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:b/><w:i/><w:sz w:val="48"/></w:rPr><w:t>{text}</w:t></w:r>"#
-            ),
-        );
-        let bytes = package_with("footnote", &xml, false, None, Some(style));
-        let file = open(false, bytes.clone());
-        let edited = file
-            .set("/footnote[7]", props(&props_to_set))
-            .unwrap()
-            .to_bytes()
-            .unwrap();
-        if reference.is_empty() {
-            assert!(bytes == edited);
-        } else {
-            let xml = part(&edited, "word/footnotes.xml");
-            for key in [
-                "<w:bCs",
-                "<w:iCs",
-                "w:szCs w:val=\"48\"",
-                "w:cs=\"Liberation Serif\"",
-            ] {
-                assert!(xml.contains(key), "{xml}");
-            }
-        }
-    }
-}
-
-#[test]
-fn ordinary_script_and_punctuation_assignments_are_byte_exact() {
-    for kind in ["footnote", "endnote"] {
-        for text in ["Jean’s Café", "A—B", "€10", "Καφές", "Москва", "手"] {
-            let body = format!(
-                r#"<w:r><w:rPr><w:rFonts w:ascii="Serif" w:hAnsi="Serif" w:eastAsia="Serif"/><w:b/><w:i/><w:sz w:val="48"/></w:rPr><w:t>{text}</w:t></w:r>"#
-            );
-            let bytes = package(kind, &notes(kind, &body), false);
-            let file = open(false, bytes.clone());
-            let same = file
-                .set(
-                    format!("/{kind}[7]").as_str(),
-                    props(&[
-                        ("bold", "true"),
-                        ("italic", "true"),
-                        ("size", "24pt"),
-                        ("font", "Serif"),
-                    ]),
-                )
-                .unwrap();
-            assert!(same.to_bytes().unwrap() == bytes, "{kind} {text}");
-        }
-    }
-}
-
-#[test]
-fn font_equality_uses_the_effective_hint_and_language() {
-    for (text, lang, east) in [
-        ("Aﬁ", "en-US", true),
-        ("Aﬀ", "en-US", true),
-        ("A¡", "en-US", true),
-        ("AΩ", "en-US", true),
-        ("café", "en-US", false),
-        ("café", "fr-FR", false),
-        ("AÀ", "en-US", false),
-        ("café", "zh-CN", true),
-        ("AŌ", "zh-TW", true),
-        ("A€", "en-US", true),
-    ] {
-        let style = format!(
-            r#"<w:style w:type="character" w:styleId="Base"><w:rPr><w:rFonts w:hint="eastAsia"/><w:lang w:eastAsia="{lang}"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hint"><w:basedOn w:val="Base"/></w:style>"#
-        );
-        let body = format!(
-            r#"<w:r><w:rPr><w:rStyle w:val="Hint"/><w:rFonts w:ascii="Serif" w:hAnsi="Serif" w:eastAsia="Other" w:cs="Other"/></w:rPr><w:t>{text}</w:t></w:r>"#
-        );
-        let bytes = package_with(
-            "footnote",
-            &notes("footnote", &body),
-            false,
-            None,
-            Some(&style),
-        );
-        let file = open(false, bytes.clone());
-        let edit = file
-            .set("/footnote[7]", props(&[("font", "Serif")]))
-            .unwrap();
-        let out = edit.to_bytes().unwrap();
-        assert_eq!(out != bytes, east, "{text}, {lang}");
-        if east {
-            assert!(part(&out, "word/footnotes.xml").contains(r#"w:eastAsia="Serif""#));
-        }
-    }
-}
-
-#[test]
-fn a_compatibility_block_refuses_only_the_values_it_may_replace() {
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        let content = r#"<w:r><w:rPr><mc:AlternateContent><mc:Choice Requires="w"><w:b/><w:cs/></mc:Choice></mc:AlternateContent></w:rPr><w:t>Text</w:t></w:r>"#;
-        let input = package(kind, &notes(kind, content), false);
-        for eager in [false, true] {
-            let file = open(eager, input.clone());
-            assert!(file.set(path.as_str(), props(&[("bold", "true")])).is_err());
-            for (key, value) in [("color", "#A03020"), ("italic", "true"), ("size", "9pt")] {
-                let edit = file.set(path.as_str(), props(&[(key, value)])).unwrap();
-                let xml = part(&edit.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
-                assert!(xml.contains("<mc:Choice Requires=\"w\"><w:b/><w:cs/></mc:Choice>"));
-                assert_eq!(property(&edit, &path, key).as_deref(), Some(value));
-            }
-            // Italic already stated directly needs the script the block may
-            // select.
-            let stated = open(
-                eager,
-                package(
-                    kind,
-                    &notes(kind, &content.replace("<w:rPr>", "<w:rPr><w:i/>")),
-                    false,
-                ),
-            );
-            assert!(
-                stated
-                    .set(path.as_str(), props(&[("italic", "true")]))
-                    .is_err()
-            );
-        }
+        let endnotes = part(&reopened.to_bytes().unwrap(), "word/endnotes.xml");
+        assert!(endnotes.contains(r#"<w:u w:val="double"/>"#), "{endnotes}");
     }
 }
