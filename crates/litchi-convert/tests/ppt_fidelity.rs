@@ -943,3 +943,161 @@ fn master_bullet_uses_the_source_scheme_and_reports_unmapped_shadow() {
     assert!(converted.report.findings_in(Category::CharacterFormatting).any(|f|
         matches!(&f.reason, litchi_convert::Reason::UnmappedSourceItem{name} if name.ends_with(".shadow"))));
 }
+
+// Change fields inside fixed-length TextPFException and TextCFException
+// records. Offsets are in the fixture's PowerPoint Document stream.
+fn with_text_fields(source: &[u8], edits: &[(usize, &[u8])]) -> Vec<u8> {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use std::sync::Arc;
+    let file = SharedOleFile::open(
+        Arc::new(litchi_core::OwnedSource::new(source.to_vec())),
+        Default::default(),
+    )
+    .unwrap();
+    let stream = "PowerPoint Document";
+    let data = file.open_stream(&[stream]).unwrap();
+    let splices = edits
+        .iter()
+        .map(|&(start, replacement)| {
+            SameLengthStreamSplice::new(
+                vec![stream.to_owned()],
+                start as u64,
+                Arc::from(&data[start..start + replacement.len()]),
+                Arc::from(replacement),
+            )
+        })
+        .collect();
+    let mut output = Vec::new();
+    file.plan_same_length_stream_splices(splices, Default::default())
+        .unwrap()
+        .write_to(&mut output)
+        .unwrap();
+    output
+}
+
+#[test]
+fn slide_bullet_colour_overrides_the_master_without_enabling_bullets_again() {
+    let src = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    // Body text on slide three inherits bullet enablement and the master glyph.
+    let mut style = [
+        601u32.to_le_bytes().as_slice(),
+        &0u16.to_le_bytes(),
+        &0x24u32.to_le_bytes(),
+        &4u16.to_le_bytes(),
+        &0xfe00ff00u32.to_le_bytes(),
+    ]
+    .concat();
+    for _ in 0..4 {
+        style.extend(100u32.to_le_bytes());
+        style.extend(0x20000u32.to_le_bytes());
+        style.extend(20u16.to_le_bytes());
+    }
+    style.extend(201u32.to_le_bytes());
+    style.extend(0x60000u32.to_le_bytes());
+    style.extend(20u16.to_le_bytes());
+    style.extend(0x01000000u32.to_le_bytes());
+    let bytes = with_text_fields(src, &[(3581, &style), (7037, &0xfe0000ffu32.to_le_bytes())]);
+    let (pkg, _) = reopen(&bytes);
+    let opc = pkg.opc().unwrap();
+    let slide = xml(opc, "/ppt/slides/slide3.xml");
+    assert!(
+        slide.contains(r#"<a:buClr><a:srgbClr val="00FF00""#),
+        "{slide}"
+    );
+    assert!(
+        xml(opc, "/ppt/slideMasters/slideMaster1.xml")
+            .contains(r#"<a:buClr><a:srgbClr val="FF0000""#)
+    );
+}
+
+#[test]
+fn explicit_slide_baseline_and_strike_resets_cancel_master_values() {
+    let src = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    for (master_at, value, mask, attribute) in [
+        (19612, 30u16, 0x80000u32, "baseline=\"0\""),
+        (19596, 256, 0x100, "strike=\"noStrike\""),
+    ] {
+        let style = [
+            93u32.to_le_bytes().as_slice(),
+            &0u16.to_le_bytes(),
+            &0x200000u32.to_le_bytes(),
+            &0u16.to_le_bytes(),
+            &93u32.to_le_bytes(),
+            &mask.to_le_bytes(),
+            &0u16.to_le_bytes(),
+        ]
+        .concat();
+        let bytes = with_text_fields(src, &[(4727, &style), (master_at, &value.to_le_bytes())]);
+        let (pkg, _) = reopen(&bytes);
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide2.xml");
+        assert!(slide.contains(attribute), "{attribute}: {slide}");
+        let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+        let run = &deck.masters[0].body_style.levels[0].1;
+        if mask == 0x100 {
+            assert_eq!(run.strike, Some(true));
+        } else {
+            assert_eq!(run.baseline, Some(30_000));
+        }
+    }
+}
+
+#[test]
+fn subtitle_direction_uses_its_own_master_exception() {
+    let src = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    for rtl in [0u16, 1] {
+        let bytes = with_text_fields(
+            src,
+            &[
+                (19954, &0x200d01u32.to_le_bytes()),
+                (19966, &rtl.to_le_bytes()),
+            ],
+        );
+        let (pkg, _) = reopen(&bytes);
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+        let subtitle = slide
+            .split("type=\"subTitle\"")
+            .nth(1)
+            .unwrap()
+            .split("</p:sp>")
+            .next()
+            .unwrap();
+        assert!(subtitle.contains(&format!("rtl=\"{rtl}\"")), "{subtitle}");
+    }
+}
+
+#[test]
+fn wrap_flags_only_report_masked_departures_from_office_defaults() {
+    use litchi_convert::{OnLoss, Reason};
+    let src = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for (mask, value, loss) in [
+        (0x20000, 1u16, false),
+        (0x20000, 0, true),
+        (0xe0000, 7, false),
+        (0xe0000, 0, true),
+    ] {
+        let mask = (0x31fdffu32 | mask).to_le_bytes();
+        let value = value.to_le_bytes();
+        let mut edits = Vec::new();
+        for offset in [3461, 3531, 3775] {
+            edits.push((offset + 10, mask.as_slice()));
+            edits.push((offset + 44, value.as_slice()));
+        }
+        let bytes = with_text_fields(src, &edits);
+        let result = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+        litchi_pptx::Package::from_bytes(&result.output).unwrap();
+        assert_eq!(result.report.findings_in(Category::ParagraphFormatting).any(|f| matches!(&f.reason,Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.wrapFlags")),loss);
+        assert_eq!(
+            convert(
+                &bytes,
+                FileFormat::Pptx,
+                &Options::new().on_loss(OnLoss::Fail)
+            )
+            .is_err(),
+            loss,
+            "{:?}",
+            result.report
+        );
+    }
+}

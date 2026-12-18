@@ -5,6 +5,9 @@
 //! from the `ClientTextbox` records or the slide-list text body they
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
+mod inheritance;
+use inheritance::{BulletStyle, Level, MasterText, nondefault_wrap};
+
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, RGBColor};
@@ -276,6 +279,8 @@ struct Reader<'p, 'r, 'o> {
     presentation: &'p Presentation,
     recorder: &'r mut Recorder<'o>,
     fonts: Vec<String>,
+    master_text: Vec<MasterText>,
+    active_master: Option<usize>,
     /// BLIP store index (1-based) to model image.
     images: HashMap<u32, Option<ImageRef>>,
     deck_images: Vec<Image>,
@@ -328,6 +333,8 @@ pub(crate) fn read(
         presentation: &presentation,
         recorder,
         fonts,
+        master_text: Vec::new(),
+        active_master: None,
         images: HashMap::new(),
         deck_images: Vec::new(),
         slide_ids,
@@ -750,6 +757,7 @@ impl Reader<'_, '_, '_> {
                 self.recorder,
                 Location::Slide { slide: index },
             )?;
+            self.active_master = Some(master);
             let number = deck.first_slide_number.saturating_add(index as u32);
             let (mut shapes, _) = self.drawing(
                 slide.record(),
@@ -975,9 +983,7 @@ impl Reader<'_, '_, '_> {
         index: usize,
         losses: &mut Vec<(usize, Category, &'static str)>,
     ) -> Result<(ListStyle, ListStyle, ListStyle)> {
-        let mut title = ListStyle::default();
-        let mut body = ListStyle::default();
-        let mut other = ListStyle::default();
+        let mut text = MasterText::default();
         let first = losses.len();
         let location = Location::Master { index };
         for atom in record.find_children(RecordType::TxMasterStyleAtom) {
@@ -990,13 +996,12 @@ impl Reader<'_, '_, '_> {
                 )?;
                 continue;
             };
-            let target = match style.text_type {
-                0 => &mut title,
-                1 => &mut body,
-                4 => &mut other,
-                _ => continue,
-            };
-            for level in &style.levels {
+            if !matches!(style.text_type, 0 | 1 | 4..=8) {
+                continue;
+            }
+            let levels = &mut text.kinds[usize::from(style.text_type)];
+            levels.resize_with(style.levels.len(), Level::default);
+            for (ordinal, level) in style.levels.iter().enumerate() {
                 let paragraph = &level.paragraph;
                 let character = &level.character;
                 let value = |collection: &litchi_ppt::TextPropCollection, name: &str| {
@@ -1014,43 +1019,10 @@ impl Reader<'_, '_, '_> {
                 let margin = value(paragraph, "text.offset");
                 let bullet_offset = value(paragraph, "bullet.offset");
                 para.margin_left = margin.map(|value| master_to_emu(i64::from(value)));
-                if let (Some(margin), Some(offset)) = (margin, bullet_offset) {
-                    para.indent = Some(master_to_emu(i64::from(offset - margin)));
-                }
                 para.line_spacing = value(paragraph, "linespacing").and_then(spacing);
                 para.space_before = value(paragraph, "spacebefore").and_then(spacing);
                 para.space_after = value(paragraph, "spaceafter").and_then(spacing);
-                // A flag outside its property's mask inherits from the parent.
-                let flags = value(paragraph, "paragraph.flags")
-                    .unwrap_or(0)
-                    .cast_unsigned()
-                    & paragraph.property_mask;
-                if paragraph.property_mask & 1 != 0 {
-                    para.bullet = if flags & 0x01 != 0 {
-                        let character = value(paragraph, "bullet.char")
-                            .and_then(|code| u32::try_from(code).ok())
-                            .and_then(char::from_u32)
-                            .unwrap_or('\u{2022}');
-                        Bullet::Char {
-                            character,
-                            font: (flags & 0x02 != 0)
-                                .then(|| value(paragraph, "bullet.font"))
-                                .flatten()
-                                .and_then(|index| self.font_name(index)),
-                            size: (flags & 0x08 != 0)
-                                .then(|| value(paragraph, "bullet.size"))
-                                .flatten()
-                                .filter(|size| *size > 0)
-                                .map(|size| size.unsigned_abs() * 1000),
-                            color: (flags & 0x04 != 0)
-                                .then(|| value(paragraph, "bullet.color"))
-                                .flatten()
-                                .and_then(|raw| self.text_color(raw)),
-                        }
-                    } else {
-                        Bullet::None
-                    };
-                }
+                let bullet = BulletStyle::master(paragraph);
                 let mut run = RunProps::default();
                 let flag = |mask: u32| {
                     let flags = value(character, "char.flags")?.cast_unsigned();
@@ -1059,9 +1031,9 @@ impl Reader<'_, '_, '_> {
                 run.bold = flag(0x01);
                 run.italic = flag(0x02);
                 run.underline = flag(0x04);
-                run.strike = flag(0x100).filter(|strike| *strike);
+                run.strike = flag(0x100);
                 run.baseline = value(character, "superscript")
-                    .filter(|v| *v != 0 && (-100..=100).contains(v))
+                    .filter(|v| (-100..=100).contains(v))
                     .map(|v| v * 1000);
                 run.size = value(character, "font.size")
                     .filter(|size| *size > 0)
@@ -1072,6 +1044,39 @@ impl Reader<'_, '_, '_> {
                 run.east_asian = font("asian.font.index");
                 run.symbol = font("symbol.font.index");
                 for (present, category, field) in [
+                    (
+                        value(character, "superscript").is_some_and(|v| !(-100..=100).contains(&v)),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.baseline",
+                    ),
+                    (
+                        value(paragraph, "textDirection").is_some_and(|v| !matches!(v, 0 | 1)),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.textDirection",
+                    ),
+                    (
+                        value(character, "asian.font.index")
+                            .is_some_and(|v| v != 65535 && run.east_asian.is_none()),
+                        Category::Fonts,
+                        "TxMasterStyleAtom.asian.font.index",
+                    ),
+                    (
+                        value(paragraph, "paragraph.flags").is_some_and(|v| v & 5 == 5)
+                            && paragraph.property_mask & 5 == 5
+                            && value(paragraph, "bullet.color").is_some_and(|c| {
+                                !matches!(c.cast_unsigned() >> 24, 0..=7 | 254 | 255)
+                            }),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.bullet.color",
+                    ),
+                    (
+                        value(paragraph, "paragraph.flags").is_some_and(|v| v & 9 == 9)
+                            && paragraph.property_mask & 9 == 9
+                            && value(paragraph, "bullet.size")
+                                .is_some_and(|size| !(25..=400).contains(&size)),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.bullet.size",
+                    ),
                     (
                         ansi.is_some() && ansi != run.latin,
                         Category::Fonts,
@@ -1088,7 +1093,8 @@ impl Reader<'_, '_, '_> {
                         "TxMasterStyleAtom.emboss",
                     ),
                     (
-                        value(paragraph, "wrapFlags").is_some(),
+                        value(paragraph, "wrapFlags")
+                            .is_some_and(|v| nondefault_wrap(paragraph.property_mask, v as u16)),
                         Category::ParagraphFormatting,
                         "TxMasterStyleAtom.wrapFlags",
                     ),
@@ -1109,10 +1115,25 @@ impl Reader<'_, '_, '_> {
                     }
                 }
                 run.color = value(character, "font.color").and_then(|raw| self.text_color(raw));
-                target.levels.push((para, run));
+                let index = level.explicit_level.map_or(ordinal, usize::from);
+                levels[index] = Level {
+                    para,
+                    run,
+                    bullet,
+                    offset: bullet_offset.map(|v| master_to_emu(i64::from(v))),
+                };
             }
         }
-        Ok((title, body, other))
+        text.resolve(self);
+        let style = |kind: usize| ListStyle {
+            levels: text.kinds[kind]
+                .iter()
+                .map(|l| (l.para.clone(), l.run.clone()))
+                .collect(),
+        };
+        let styles = (style(0), style(1), style(4));
+        self.master_text.push(text);
+        Ok(styles)
     }
 
     fn font_name(&self, index: i32) -> Option<String> {
@@ -1990,13 +2011,38 @@ impl Reader<'_, '_, '_> {
                     .degraded(Category::Fields, location, Reason::UnreadableSource)?
             },
         }
-        let (mut body, sites) = self.paragraphs(
+        let kind = records
+            .iter()
+            .find(|r| r.record_type == RecordType::TextHeaderAtom)
+            .and_then(|r| r.data.as_slice().get(..4))
+            .and_then(|b| b.try_into().ok())
+            .map_or(4, |b| u32::from_le_bytes(b) as usize);
+        if extractor.paragraph_runs().iter().any(|run| {
+            let f = &run.formatting;
+            f.wrap_flags_raw
+                .is_some_and(|flags| nondefault_wrap(f.property_mask, flags))
+        }) {
+            self.recorder.unmapped(
+                Category::ParagraphFormatting,
+                location,
+                "TextPFRun.wrapFlags",
+            )?;
+        }
+        let (mut body, sites, approximated) = self.paragraphs(
+            kind,
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
             &interactions,
             &mut fields,
         );
+        if approximated {
+            self.recorder.degraded(
+                Category::ParagraphFormatting,
+                location,
+                Reason::Approximated,
+            )?;
+        }
         if !sites.is_empty() {
             super::headers::resolve(&mut body, &sites, context);
             self.drawing_fields.insert(shape.id(), sites);
@@ -2010,13 +2056,15 @@ impl Reader<'_, '_, '_> {
     }
 
     fn paragraphs(
-        &mut self,
+        &self,
+        kind: usize,
         text: &str,
         runs: &[litchi_ppt::text_run::TextRun],
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
         links: &[(usize, usize, Link)],
         fields: &mut HashMap<usize, super::headers::Marker>,
-    ) -> (TextBody, Vec<super::headers::FieldSite>) {
+    ) -> (TextBody, Vec<super::headers::FieldSite>, bool) {
+        let mut approximated = false;
         let mut sites = Vec::new();
         let characters: Vec<char> = text.chars().collect();
         let run_at = |position: usize| {
@@ -2108,6 +2156,7 @@ impl Reader<'_, '_, '_> {
                     props.link = None;
                     props
                 });
+                approximated |= self.resolve_paragraph(kind, formatting, &mut paragraph);
                 body.paragraphs.push(paragraph);
                 if at_end {
                     break;
@@ -2121,11 +2170,11 @@ impl Reader<'_, '_, '_> {
         if text.ends_with('\r') && body.paragraphs.len() > 1 {
             body.paragraphs.pop();
         }
-        (body, sites)
+        (body, sites, approximated)
     }
 
     fn para_props(&self, formatting: &ParagraphRunFormatting) -> ParaProps {
-        let mut props = ParaProps {
+        ParaProps {
             level: u8::try_from(formatting.indent_level.min(8)).unwrap_or(0),
             align: formatting.alignment.map(|alignment| match alignment {
                 ParagraphAlignment::Left => Align::Left,
@@ -2152,36 +2201,7 @@ impl Reader<'_, '_, '_> {
             right_to_left: formatting.text_direction.map(|direction| {
                 direction == litchi_ppt::text_run::ParagraphTextDirection::RightToLeft
             }),
-        };
-        if let Some(enabled) = formatting.bullet_enabled {
-            props.bullet = if enabled {
-                Bullet::Char {
-                    character: formatting.bullet_char().unwrap_or('\u{2022}'),
-                    font: formatting
-                        .bullet_font_enabled
-                        .filter(|enabled| *enabled)
-                        .and(formatting.bullet_font_index)
-                        .and_then(|index| self.font_name(i32::from(index))),
-                    size: formatting
-                        .bullet_size_enabled
-                        .filter(|enabled| *enabled)
-                        .and(formatting.bullet_size)
-                        .filter(|size| *size > 0)
-                        .map(|size| u32::from(size.unsigned_abs()) * 1000),
-                    color: formatting
-                        .bullet_color_enabled
-                        .filter(|enabled| *enabled)
-                        .and_then(|_| {
-                            formatting
-                                .bullet_color_raw
-                                .and_then(|raw| self.text_color(raw.cast_signed()))
-                        }),
-                }
-            } else {
-                Bullet::None
-            };
         }
-        props
     }
 
     fn run_props(&self, formatting: &TextRunFormatting) -> RunProps {
@@ -2189,7 +2209,7 @@ impl Reader<'_, '_, '_> {
             bold: formatting.bold_explicit,
             italic: formatting.italic_explicit,
             underline: formatting.underline_explicit,
-            strike: formatting.legacy_strikethrough.filter(|strike| *strike),
+            strike: formatting.legacy_strikethrough,
             size: formatting
                 .font_size
                 .filter(|size| *size > 0)
@@ -2214,7 +2234,6 @@ impl Reader<'_, '_, '_> {
                 .and_then(|index| self.font_name(i32::from(index))),
             baseline: formatting
                 .baseline_position
-                .filter(|position| *position != 0)
                 .map(|position| i32::from(position) * 1000),
             link: None,
         }
