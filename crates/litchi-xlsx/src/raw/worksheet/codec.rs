@@ -290,7 +290,7 @@ fn decode_cell_field(
 }
 
 impl<'c> Parser<'c> {
-    fn new(extensions: x14ac::Values, repairs: super::Repairs) -> Self {
+    fn new(extensions: x14ac::Values, repairs: super::Repairs, content: &[u8]) -> Self {
         Self {
             cells: Vec::new(),
             lane_cells: Vec::new(),
@@ -314,6 +314,7 @@ impl<'c> Parser<'c> {
             repairs,
             tolerance: ToleranceReport::default(),
             duplicate_rows: false,
+            carriage_returns: memchr::memchr(b'\r', content).is_some(),
         }
     }
 
@@ -351,7 +352,7 @@ impl<'c> Parser<'c> {
         let bytes = content.as_bytes();
         let mut reader = NsReader::from_reader(bytes);
         reader.config_mut().check_end_names = true;
-        let mut parser = Self::new(extensions, repairs);
+        let mut parser = Self::new(extensions, repairs, bytes);
         let mut stack = Vec::new();
         let mut closed_root = false;
 
@@ -683,7 +684,11 @@ impl<'c> Parser<'c> {
             super::Repairs::Refuse => None,
         };
         for cell in self.lane_cells.drain(..) {
-            cells.push(materialize(cell.into_raw()?, strings, sink.as_deref_mut())?);
+            cells.push(materialize(
+                cell.into_raw(self.carriage_returns)?,
+                strings,
+                sink.as_deref_mut(),
+            )?);
         }
         // The staging vector can be several MiB on a sheet that declined
         // projection. Release it before building the grid indexes, without
@@ -791,12 +796,12 @@ impl<'c> Parser<'c> {
                     return Err(invalid("worksheet leaf property cannot contain text"));
                 }
                 if let Some(target) = text_target(stack) {
-                    self.push_text(
-                        target,
-                        &value
-                            .xml10_content()
-                            .map_err(|error| invalid(error.to_string()))?,
-                    )?;
+                    let text = if self.carriage_returns {
+                        value.xml10_content()
+                    } else {
+                        value.decode()
+                    };
+                    self.push_text(target, &text.map_err(|error| invalid(error.to_string()))?)?;
                 }
             },
             Event::CData(value) => {
@@ -804,12 +809,12 @@ impl<'c> Parser<'c> {
                     return Err(invalid("worksheet leaf property cannot contain CDATA"));
                 }
                 if let Some(target) = text_target(stack) {
-                    self.push_text(
-                        target,
-                        &value
-                            .xml10_content()
-                            .map_err(|error| invalid(error.to_string()))?,
-                    )?;
+                    let text = if self.carriage_returns {
+                        value.xml10_content()
+                    } else {
+                        value.decode()
+                    };
+                    self.push_text(target, &text.map_err(|error| invalid(error.to_string()))?)?;
                 }
             },
             Event::GeneralRef(value) => {
@@ -1688,7 +1693,7 @@ where
     // Event spans become source facts: byte offsets into `content`, whose
     // leading byte-order mark precedes reader position zero.
     let origin = ReaderOrigin::of(content);
-    let mut parser = Parser::new(x14ac::Values::default(), repairs);
+    let mut parser = Parser::new(x14ac::Values::default(), repairs, content);
     let mut stack = Vec::new();
     let mut closed_root = false;
     let mut event_count = 0usize;

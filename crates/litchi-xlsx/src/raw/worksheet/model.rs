@@ -182,14 +182,18 @@ pub(super) struct LaneCell<'c> {
 
 impl<'c> LaneCell<'c> {
     /// The raw record the ordinary parser would have kept for this cell.
-    pub(super) fn into_raw(self) -> crate::Result<RawCell<'c>> {
+    pub(super) fn into_raw(self, carriage_returns: bool) -> crate::Result<RawCell<'c>> {
+        let value = match self.value {
+            Some(value) if carriage_returns => Some(xml_text(value)?),
+            value => value.map(Cow::Borrowed),
+        };
         Ok(RawCell {
             address: self.address,
             style: self.style,
             cell_metadata: self.cell_metadata,
             value_metadata: self.value_metadata,
             cell_type: self.cell_type,
-            value: self.value.map(xml_text).transpose()?,
+            value,
             inline: self.inline.then(String::new),
             inline_rich: false,
             formula_range: None,
@@ -293,4 +297,7 @@ pub(super) struct Parser<'c> {
     /// Whether a row index repeated (repaired last-wins when the parse
     /// finishes).
     pub(super) duplicate_rows: bool,
+    /// Whether the part contains a carriage return. Without one, XML line-end
+    /// normalization leaves every text value unchanged and is skipped.
+    pub(super) carriage_returns: bool,
 }
