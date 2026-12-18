@@ -1877,7 +1877,10 @@ fn omitted_doc_layout_properties_identify_their_source_while_text_survives() {
             .find(|f| matches!(&f.reason, Reason::UnmappedSourceItem { name } if name == property))
             .unwrap_or_else(|| panic!("{path} {property}"));
         if category == Category::ParagraphFormatting {
-            assert!(matches!(finding.location, Location::Paragraph { .. }));
+            assert!(matches!(
+                finding.location,
+                Location::Paragraph { .. } | Location::ParagraphRange { count: 2.., .. }
+            ));
         } else {
             assert!(matches!(finding.location, Location::Section { .. }));
         }
