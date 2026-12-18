@@ -637,11 +637,25 @@ pub struct ToleratedDefect {
 /// An empty report means every parse so far conformed and no substitution
 /// was made. See the [module documentation](self) for how per-worksheet
 /// reports aggregate into a workbook report.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ToleranceReport {
     defects: Vec<ToleratedDefect>,
     unrecorded: u32,
     discarded_shared_formulas: u32,
+}
+
+impl std::fmt::Debug for ToleranceReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut report = formatter.debug_struct("ToleranceReport");
+        report
+            .field("defects", &self.defects)
+            .field("unrecorded", &self.unrecorded);
+        // Keep the existing summary for workbooks that lost no formulas.
+        if self.discarded_shared_formulas != 0 {
+            report.field("discarded_shared_formulas", &self.discarded_shared_formulas);
+        }
+        report.finish()
+    }
 }
 
 /// The report of a parse that cannot repair anything, such as a chart sheet's
