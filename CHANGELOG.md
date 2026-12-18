@@ -364,6 +364,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- PPTX to PPT conversion computes each registered picture’s OfficeArt identifier once and reuses it when writing the picture store.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
 - Reading all cells in large XLSX workbooks uses less memory for explicitly addressed rows with simple values and cached numeric formulas. XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
