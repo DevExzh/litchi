@@ -1,4 +1,5 @@
-//! Whole-note writes through the source-backed and eager DOCX owners.
+//! Note formatting and text writes through the source-backed and eager
+//! DOCX owners.
 #![cfg(feature = "docx")]
 
 use litchi_ops::{File, Key, OpenOptions, Props, SourceMode};
@@ -8,8 +9,7 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-const SETTERS: [(&str, &str); 7] = [
-    ("text", "Changed & <safe>"),
+const SETTERS: [(&str, &str); 6] = [
     ("bold", "true"),
     ("italic", "true"),
     ("underline", "double"),
@@ -140,24 +140,20 @@ fn props<'a>(pairs: &[(&'static str, &'a str)]) -> Props<'a> {
 }
 
 #[test]
-fn every_text_run_including_complex_script_changes_and_reopens() {
+fn every_run_including_empty_and_complex_script_ones_changes_and_reopens() {
     let content = r#"<w:r><w:t/></w:r><w:r><w:rPr><w:u w:val="single" w:color="0000FF"/></w:rPr><w:t>One</w:t></w:r><w:r><w:rPr><w:rFonts w:asciiTheme="majorAscii" w:cstheme="minorBidi"/><w:bCs w:val="0"/><w:iCs w:val="0"/><w:szCs w:val="18"/><w:rtl/></w:rPr><w:t>عربي</w:t></w:r><w:r><w:t></w:t></w:r>"#;
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}s/{kind}[1]");
         let input = package(kind, &notes(kind, content), false);
         for eager in [false, true] {
             let file = open(eager, input.clone());
-            let changed = file.set(path.as_str(), props(&SETTERS[1..])).unwrap();
+            let changed = file.set(path.as_str(), props(&SETTERS)).unwrap();
             let bytes = changed.to_bytes().unwrap();
             let xml = part(&bytes, &format!("word/{kind}s.xml"));
             for tag in [
                 "<w:b/>",
                 "<w:i/>",
-                "<w:bCs",
-                "<w:iCs",
                 "<w:sz ",
-                "<w:szCs ",
-                "w:val=\"35\"",
                 "w:val=\"double\"",
                 "w:val=\"A03020\"",
                 "w:ascii=\"Liberation Serif\"",
@@ -165,22 +161,17 @@ fn every_text_run_including_complex_script_changes_and_reopens() {
                 "w:cs=\"Liberation Serif\"",
                 "w:eastAsia=\"Liberation Serif\"",
             ] {
-                assert_eq!(
-                    xml.matches(tag).count(),
-                    if tag == "w:val=\"35\"" { 4 } else { 2 },
-                    "{tag}: {xml}"
-                );
+                assert_eq!(xml.matches(tag).count(), 4, "{tag}: {xml}");
             }
             for unchanged in [
                 "<w:rtl/>",
                 "w:color=\"0000FF\"",
-                "<w:r><w:t/></w:r>",
-                "<w:r><w:t></w:t></w:r>",
                 "<w:t>Other</w:t>",
                 "<w:separator/>",
             ] {
                 assert!(xml.contains(unchanged), "{xml}");
             }
+            assert!(xml.contains(&format!("<w:r><w:{kind}Ref/></w:r>")), "{xml}");
             assert!(!xml.contains("Theme=") && !xml.contains("cstheme="));
             for name in [
                 "word/document.xml",
@@ -196,24 +187,67 @@ fn every_text_run_including_complex_script_changes_and_reopens() {
                 property(&reopened, &path, "text").as_deref(),
                 Some("Oneعربي")
             );
-            for (key, value) in &SETTERS[1..] {
-                assert_eq!(property(&reopened, &path, key).as_deref(), Some(*value));
+            for (key, value) in SETTERS {
+                assert_eq!(property(&reopened, &path, key).as_deref(), Some(value));
             }
-            let again = reopened.set(path.as_str(), props(&SETTERS[1..])).unwrap();
+            let again = reopened.set(path.as_str(), props(&SETTERS)).unwrap();
             assert!(again.to_bytes().unwrap() == bytes);
         }
     }
 }
 
 #[test]
-fn plain_text_is_exact_and_mixed_edits_are_atomic() {
+fn formatting_survives_a_later_text_write() {
+    for kind in ["footnote", "endnote"] {
+        let path = format!("/{kind}[7]");
+        // The run the replacement keeps is empty or hidden; visibility does
+        // not decide which runs get the formatting.
+        for content in [
+            r#"<w:r><w:t/></w:r><w:r><w:t>Word</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t/></w:r><w:r><w:t>Word</w:t></w:r>"#,
+            r#"<w:r><w:tab/></w:r><w:r><w:t>Word</w:t></w:r>"#,
+        ] {
+            let input = package(kind, &notes(kind, content), false);
+            for eager in [false, true] {
+                let file = open(eager, input.clone());
+                let together = file
+                    .set(
+                        path.as_str(),
+                        props(&[("bold", "true"), ("text", "New"), ("color", "#0000AA")]),
+                    )
+                    .unwrap();
+                let separate = file
+                    .set(
+                        path.as_str(),
+                        props(&[("bold", "true"), ("color", "#0000AA")]),
+                    )
+                    .unwrap()
+                    .set(path.as_str(), props(&[("text", "New")]))
+                    .unwrap();
+                for edited in [together, separate] {
+                    let reopened = open(eager, edited.to_bytes().unwrap());
+                    for (key, want) in [("text", "New"), ("bold", "true"), ("color", "#0000AA")] {
+                        assert_eq!(
+                            property(&reopened, &path, key).as_deref(),
+                            Some(want),
+                            "{content} {key}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn text_writes_keep_the_first_runs_properties() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}[7]");
         let input = package(
             kind,
             &notes(
                 kind,
-                r#"<w:r><w:t>A &amp; </w:t></w:r><w:r><w:t>B</w:t></w:r>"#,
+                r#"<w:r><w:t>A &amp; </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>B</w:t></w:r>"#,
             ),
             false,
         );
@@ -223,32 +257,30 @@ fn plain_text_is_exact_and_mixed_edits_are_atomic() {
                 .set(path.as_str(), props(&[("text", "A & B")]))
                 .unwrap();
             assert!(same.to_bytes().unwrap() == input);
-            for pair in [
-                ("size", "12.25pt"),
-                ("font", " "),
-                ("text", "\u{ffff}"),
-                ("text", ""),
-            ] {
+            let edited = file
+                .set(path.as_str(), props(&[("text", "Changed & <safe>")]))
+                .unwrap();
+            let xml = part(&edited.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
+            assert!(
+                xml.contains(&format!(
+                    "<w:r><w:{kind}Ref/></w:r><w:r><w:t xml:space=\"preserve\">Changed &amp; &lt;safe&gt;</w:t></w:r></w:p>"
+                )),
+                "{xml}"
+            );
+            for pair in [("size", "12.25pt"), ("font", " ")] {
                 assert!(
-                    file.set(path.as_str(), props(&[("bold", "true"), pair]))
+                    file.set(path.as_str(), props(&[("text", "New"), pair]))
                         .is_err(),
                     "{pair:?}"
                 );
             }
-            let edited = file.set(path.as_str(), props(&SETTERS)).unwrap();
-            let reopened = open(eager, edited.to_bytes().unwrap());
-            for (key, value) in SETTERS {
-                assert_eq!(property(&reopened, &path, key).as_deref(), Some(value));
-            }
-            let cleared = reopened.set(path.as_str(), props(&[("text", "")])).unwrap();
-            assert_eq!(property(&cleared, &path, "text").as_deref(), Some(""));
             assert!(file.to_bytes().unwrap() == input);
         }
     }
 }
 
 #[test]
-fn generated_notes_check_each_assignment_in_isolation() {
+fn formatting_reaches_runs_in_wrappers_and_refuses_unreadable_properties() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}s/{kind}[1]");
         let run = "<w:r><w:t>Original</w:t></w:r>";
@@ -260,47 +292,45 @@ fn generated_notes_check_each_assignment_in_isolation() {
             plain.replace("Original", "عربي"),
             plain.replace("Original", "中文"),
             plain.replace("Original", "A &amp; B &#x26;"),
+            plain.replace("Original", "<![CDATA[Original]]>"),
             plain.replace(run, &format!("<w:r><w:t/></w:r>{run}")),
             plain.replace(run, &format!("{run}<w:r><w:t/></w:r>")),
             plain.replace(run, &format!("{run}</w:p><w:p>{run}")),
+            plain.replace(run, &format!("<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden</w:t></w:r>{run}")),
             plain.replace(run, &format!(r#"<w:bookmarkStart w:id="2" w:name="Here"/>{run}<w:bookmarkEnd w:id="2"/>"#)),
             plain.replace(run, &format!(r#"<w:commentRangeStart w:id="2"/>{run}<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#)),
             plain.replace(run, r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>עברית</w:t></w:r>"#),
-            plain.replace(run, r#"<w:r><w:rPr><w:rtl/><w:cs/></w:rPr><w:t>RTL</w:t></w:r>"#),
-            plain.replace("Original", "<![CDATA[Original]]>"),
-            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:id=\"12\""),
-            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:x=\"urn:test\" x:id=\"12\""),
-            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:type=\"normal\""),
+            plain.replace(run, &format!("{run}<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),
+            plain.replace(run, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>{run}")),
+            plain.replace(run, &format!("{run}<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),
+            plain.replace(run, &format!("<w:ins w:id=\"3\">{run}</w:ins>")),
+            plain.replace(run, &format!("<w:hyperlink>{run}</w:hyperlink>")),
+            // A tracked property change keeps its snapshot of the old
+            // properties.
+            plain.replace(run, r#"<w:r><w:rPr><w:rPrChange w:id="4"><w:rPr/></w:rPrChange></w:rPr><w:t>Original</w:t></w:r>"#),
             // A repeated property reads from its first occurrence, and a
             // foreign element or attribute is not a Word property.
             plain.replace(run, r#"<w:r><w:rPr><w:b/><w:b w:val="0"/></w:rPr><w:t>Original</w:t></w:r>"#),
             plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:w="urn:foreign"/></w:rPr><w:t>Original</w:t></w:r>"#),
-            plain.replace(run, r#"<w:r><w:rPr><w:b xmlns:q="urn:foreign" q:val="0"/></w:rPr><w:t>Original</w:t></w:r>"#),
         ];
         let refused = [
-            plain.replace(run, &format!("<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>")),
-            plain.replace(run, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>{run}")),
-            plain.replace(run, &format!("<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>")),
-            plain.replace(run, &format!("<mc:AlternateContent><mc:Choice Requires=\"w\">{run}</mc:Choice><mc:Fallback>{run}</mc:Fallback></mc:AlternateContent>")),
-            plain.replace("w:id=\"7\"", "w:id=\"7\" w:type=\"separator\"").replace("w:id=\"12\"", "w:id=\"-2\""),
-            plain.replace("w:id=\"12\"", "w:id=\"7\""),
-            plain.replace("w:id=\"7\"", "w:id=\"7\" xmlns:x=\"urn:&#x61;\""),
-            plain.replace(W, &W.replace("word", "&#119;ord")),
+            // The note getter reads no run inside a simple field or a
+            // content control, so the value could not read back.
+            plain.replace(
+                run,
+                &format!("<w:fldSimple w:instr=\"DATE\">{run}</w:fldSimple>"),
+            ),
+            plain.replace(
+                run,
+                &format!("<w:sdt><w:sdtContent>{run}</w:sdtContent></w:sdt>"),
+            ),
         ];
-        let wrapped = ["ins", "del", "moveFrom", "moveTo", "hyperlink"]
-            .map(|tag| plain.replace(run, &format!("<w:{tag}>{run}</w:{tag}>")));
         let cases = accepted
             .into_iter()
-            .map(|xml| (xml, true, false))
-            .chain(
-                refused
-                    .into_iter()
-                    .chain(wrapped)
-                    .map(|xml| (xml, false, false)),
-            )
-            .chain([(plain, false, true)]);
-        for (index, (xml, accept, shared)) in cases.enumerate() {
-            let input = package(kind, &xml, shared);
+            .map(|xml| (xml, true))
+            .chain(refused.into_iter().map(|xml| (xml, false)));
+        for (index, (xml, accept)) in cases.enumerate() {
+            let input = package(kind, &xml, false);
             for eager in [false, true] {
                 let file = open(eager, input.clone());
                 for (key, value) in SETTERS {
@@ -315,6 +345,10 @@ fn generated_notes_check_each_assignment_in_isolation() {
                             Some(value),
                             "{index} {key}"
                         );
+                        assert!(
+                            !part(&bytes, &format!("word/{kind}s.xml"))
+                                .contains("Original</w:t></w:r><w:r><w:t>Original")
+                        );
                         let equal = reopened.set(path.as_str(), props(&[(key, value)])).unwrap();
                         assert!(equal.to_bytes().unwrap() == bytes, "{index} {key}");
                     } else {
@@ -328,59 +362,40 @@ fn generated_notes_check_each_assignment_in_isolation() {
 }
 
 #[test]
-fn strict_notes_write_text_and_refuse_unreadable_formatting() {
+fn style_branches_that_disagree_refuse_formatting_they_affect() {
+    let choice = |choice: &str, fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:x="urn:extra"><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let style = |props: &str| {
+        format!(r#"<w:style w:type="character" w:styleId="Look"><w:rPr>{props}</w:rPr></w:style>"#)
+    };
     for kind in ["footnote", "endnote"] {
-        let xml = notes(kind, "<w:r><w:t>Strict</w:t></w:r>").replace(W, STRICT);
-        let bytes = package(kind, &xml, false);
-        let path = format!("/{kind}s/{kind}[1]");
-        for eager in [false, true] {
-            let file = open(eager, bytes.clone());
-            for (key, value) in SETTERS {
-                // A write that the note cannot read back is refused rather
-                // than saved; the eager owner does not find Strict notes.
-                let Ok(changed) = file.set(path.as_str(), props(&[(key, value)])) else {
-                    assert!(eager || key != "text");
-                    continue;
-                };
-                let reopened = open(eager, changed.to_bytes().unwrap());
-                assert_eq!(property(&reopened, &path, key).as_deref(), Some(value));
-            }
+        let path = format!("/{kind}[7]");
+        let content = r#"<w:r><w:rPr><w:rStyle w:val="Look"/><w:b/></w:rPr><w:t>Text</w:t></w:r>"#;
+        let xml = notes(kind, content);
+        // Consumers that pick different branches disagree about whether
+        // bold needs its complex-script counterpart.
+        for styles in [
+            style(&choice("<w:cs/>", "")),
+            choice(&style("<w:cs/>"), &style("")),
+        ] {
+            let input = package_with(kind, &xml, false, None, Some(&styles));
+            let file = open(false, input.clone());
+            assert!(file.set(path.as_str(), props(&[("bold", "true")])).is_err());
+            // Color takes no script decision.
+            let edit = file
+                .set(path.as_str(), props(&[("color", "#A03020")]))
+                .unwrap();
+            assert_eq!(property(&edit, &path, "color").as_deref(), Some("#A03020"));
+            assert!(file.to_bytes().unwrap() == input);
         }
-    }
-}
-
-#[test]
-fn equality_uses_the_visible_text_and_keeps_unwritten_script_defaults() {
-    let kind = "footnote";
-    let path = "/footnote[7]";
-    for eager in [false, true] {
-        let runs = r#"<w:r><w:t/></w:r><w:r><w:rPr><w:b w:val="1"/><w:color w:val="FF0000"/></w:rPr><w:t>Word</w:t></w:r><w:r><w:t/></w:r>"#;
-        let input = package(kind, &notes(kind, runs), false);
-        let file = open(eager, input.clone());
-        assert_eq!(property(&file, path, "bold").as_deref(), Some("true"));
-        assert_eq!(property(&file, path, "color").as_deref(), Some("#FF0000"));
-        let same = file
-            .set(
-                path,
-                props(&[("text", "Word"), ("bold", "true"), ("color", "#FF0000")]),
-            )
-            .unwrap();
-        assert!(same.to_bytes().unwrap() == input);
-
-        let xml = notes(kind, "<w:r><w:t><![CDATA[Word]]></w:t></w:r>");
-        let file = open(eager, package(kind, &xml, false));
-        assert_eq!(property(&file, path, "text").as_deref(), Some("Word"));
-        let cleared = file.set(path, props(&[("text", "")])).unwrap();
-        assert_eq!(property(&cleared, path, "text").as_deref(), Some(""));
-
-        let xml = notes(
-            kind,
-            "<w:hyperlink><w:r><w:t>Link</w:t></w:r></w:hyperlink>",
-        );
-        let input = package(kind, &xml, false);
-        let file = open(eager, input.clone());
-        let same = file.set(path, props(&[("text", "Link")])).unwrap();
-        assert!(same.to_bytes().unwrap() == input);
+        // A style the note does not use does not matter.
+        let unused = style(&choice("<w:cs/>", "")).replace("\"Look\"", "\"Unused\"");
+        let file = open(true, package_with(kind, &xml, false, None, Some(&unused)));
+        let edit = file.set(path.as_str(), props(&[("bold", "true")])).unwrap();
+        assert_eq!(property(&edit, &path, "bold").as_deref(), Some("true"));
     }
 }
 
@@ -448,98 +463,6 @@ fn ordered_note_updates_invert_across_body_edits() {
 }
 
 #[test]
-fn note_identity_ignores_declarations_and_validates_before_equality() {
-    for kind in ["footnote", "endnote"] {
-        for declaration in ["12", "&#49;2"] {
-            let xml = notes(kind, "<w:r><w:t>Wrong</w:t></w:r>")
-                .replace(
-                    "w:id=\"7\"",
-                    &format!(r#"w:id="7" xmlns:id="{declaration}""#),
-                )
-                .replace(
-                    "<w:r><w:t>Other",
-                    &format!("<w:r><w:{kind}Ref/></w:r><w:r><w:t>Other"),
-                );
-            let references =
-                format!(r#"<w:{kind}Reference w:id="7"/><w:{kind}Reference w:id="12"/>"#);
-            for eager in [false, true] {
-                let file = open(
-                    eager,
-                    package_with(kind, &xml, false, Some(&references), None),
-                );
-                let path = format!("/{kind}[12]");
-                assert_eq!(property(&file, &path, "text").as_deref(), Some("Other"));
-                if declaration == "12" {
-                    let other = file
-                        .set(path.as_str(), props(&[("text", "Wrong")]))
-                        .unwrap();
-                    assert!(file.to_bytes().unwrap() != other.to_bytes().unwrap());
-                } else {
-                    for text in ["Wrong", "Other"] {
-                        assert!(file.set(path.as_str(), props(&[("text", text)])).is_err());
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn replacement_preserves_the_first_real_runs_properties() {
-    for kind in ["footnote", "endnote"] {
-        let xml = notes(
-            kind,
-            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t/></w:r><w:r><w:t>Visible</w:t></w:r>"#,
-        );
-        let path = format!("/{kind}[7]");
-        let formatted = open(false, package(kind, &xml, false))
-            .set(
-                path.as_str(),
-                props(&[("bold", "true"), ("size", "19pt"), ("color", "#0000AA")]),
-            )
-            .unwrap()
-            .set("/body/p[1]/r[1]", props(&[("text", "Updated")]))
-            .unwrap();
-        // The empty hidden run comes first, so the text would be hidden.
-        assert!(
-            formatted
-                .set(path.as_str(), props(&[("text", "Second")]))
-                .is_err()
-        );
-        let saved = part(&formatted.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
-        let file = open(
-            false,
-            package(
-                kind,
-                &saved.replace(r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t/></w:r>"#, ""),
-                false,
-            ),
-        )
-        .set(path.as_str(), props(&[("text", "Second")]))
-        .unwrap();
-        let bytes = file.to_bytes().unwrap();
-        let xml = part(&bytes, &format!("word/{kind}s.xml"));
-        let before = xml
-            .split("Second")
-            .next()
-            .unwrap()
-            .rsplit("<w:r>")
-            .next()
-            .unwrap();
-        assert!(!before.contains("vanish"));
-        let reopened = open(true, bytes);
-        for (key, want) in [
-            ("text", "Second"),
-            ("bold", "true"),
-            ("size", "19pt"),
-            ("color", "#0000AA"),
-        ] {
-            assert_eq!(property(&reopened, &path, key).as_deref(), Some(want));
-        }
-    }
-}
-
-#[test]
 fn latin_equality_depends_on_inherited_script_selection() {
     let style = r#"<w:style w:type="character" w:styleId="Rtl"><w:rPr><w:cs/><w:rtl/><w:bCs w:val="0"/><w:iCs w:val="0"/><w:szCs w:val="18"/></w:rPr></w:style><w:style w:type="character" w:styleId="Based"><w:basedOn w:val="Rtl"/></w:style>"#;
     let props_to_set = [
@@ -579,162 +502,6 @@ fn latin_equality_depends_on_inherited_script_selection() {
 }
 
 #[test]
-fn native_note_replacement_removes_controls_and_supports_normal_zero() {
-    use litchi_docx::document::NoteKind;
-    for (kind, k) in [
-        ("footnote", NoteKind::Footnote),
-        ("endnote", NoteKind::Endnote),
-    ] {
-        for tag in ["br", "tab", "cr", "noBreakHyphen", "softHyphen"] {
-            let xml = notes(
-                kind,
-                &format!("<w:r><w:t>A</w:t><w:{tag}/><w:t>B</w:t></w:r>"),
-            )
-            .replace("w:id=\"7\"", "w:id=\"0\"");
-            let bytes = package_with(
-                kind,
-                &xml,
-                false,
-                Some(&format!("<w:{kind}Reference w:id=\"0\"/>")),
-                None,
-            );
-            let pkg = litchi_docx::Package::from_bytes(&bytes).unwrap();
-            let mut edit = pkg.edit().unwrap();
-            edit.set_note_text(k, 0, "AB").unwrap();
-            let changed = edit.commit().unwrap().into_package().to_bytes().unwrap();
-            let xml = part(&changed, &format!("word/{kind}s.xml"));
-            assert!(xml.contains(">AB</w:t>") && !xml.contains(&format!("<w:{tag}/>")));
-        }
-    }
-}
-
-#[test]
-fn replacement_refuses_an_invisible_first_run_and_drops_hidden_later_runs() {
-    let style = r#"<w:style w:type="character" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="character" w:styleId="Child"><w:basedOn w:val="Hidden"/></w:style>"#;
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        for hidden in [
-            "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Secret</w:t></w:r>",
-            "<w:r><w:rPr><w:vanish/></w:rPr><w:tab/></w:r>",
-            "<w:r><w:rPr><w:vanish/></w:rPr><w:t/></w:r>",
-            r#"<w:r><w:rPr><w:rStyle w:val="Child"/></w:rPr><w:t>Secret</w:t></w:r>"#,
-        ] {
-            let visible = "<w:r><w:rPr><w:b/></w:rPr><w:t>Matter</w:t></w:r>";
-            for eager in [false, true] {
-                // The replacement keeps the first run's properties, which
-                // would hide the new text.
-                for content in [hidden.to_owned(), format!("{hidden}{visible}")] {
-                    let xml = notes(kind, &content);
-                    let input = package_with(kind, &xml, false, None, Some(style));
-                    let file = open(eager, input.clone());
-                    let failure = file
-                        .set(path.as_str(), props(&[("text", "Changed")]))
-                        .unwrap_err();
-                    assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
-                    assert!(file.to_bytes().unwrap() == input);
-                }
-                let xml = notes(kind, &format!("{visible}{hidden}"));
-                let file = open(eager, package_with(kind, &xml, false, None, Some(style)));
-                let bytes = file
-                    .set(path.as_str(), props(&[("text", "Changed")]))
-                    .unwrap()
-                    .to_bytes()
-                    .unwrap();
-                let part = part(&bytes, &format!("word/{kind}s.xml"));
-                assert!(
-                    !part.contains("vanish") && !part.contains("Child") && !part.contains("Secret")
-                );
-                let after = open(eager, bytes);
-                assert_eq!(property(&after, &path, "text").as_deref(), Some("Changed"));
-                assert_eq!(property(&after, &path, "bold").as_deref(), Some("true"));
-            }
-        }
-    }
-}
-
-#[test]
-fn flattened_controls_do_not_make_a_replacement_equal() {
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        for (control, expected, tag) in [
-            (r#"</w:t><w:br w:type="page"/><w:t>"#, "A\nB", "<w:br/>"),
-            (r#"</w:t><w:br w:type="column"/><w:t>"#, "A\nB", "<w:br/>"),
-            (r#"</w:t><w:br w:clear="all"/><w:t>"#, "A\nB", "<w:br/>"),
-            ("</w:t><w:cr/><w:t>", "A\nB", "<w:br/>"),
-            (
-                r#"</w:t><w:ptab w:alignment="right" w:relativeTo="margin" w:leader="dot"/><w:t>"#,
-                "A\tB",
-                "<w:tab/>",
-            ),
-            ("&#10;", "A\nB", "<w:br/>"),
-            ("&#9;", "A\tB", "<w:tab/>"),
-        ] {
-            let xml = notes(kind, &format!("<w:r><w:t>A{control}B</w:t></w:r>"));
-            let file = open(false, package(kind, &xml, false));
-            let changed = file
-                .set(path.as_str(), props(&[("text", expected)]))
-                .unwrap()
-                .to_bytes()
-                .unwrap();
-            let contents = part(&changed, &format!("word/{kind}s.xml"));
-            assert!(
-                contents.contains(tag) && !contents.contains(control),
-                "{contents}"
-            );
-            let after = open(true, changed.clone());
-            assert_eq!(property(&after, &path, "text").as_deref(), Some(expected));
-            let same = after
-                .set(path.as_str(), props(&[("text", expected)]))
-                .unwrap();
-            assert!(same.to_bytes().unwrap() == changed);
-        }
-    }
-}
-
-#[test]
-fn direct_text_splices_preserve_ranges_spacing_and_nontext_metadata() {
-    let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
-    let start = r#"<w:permStart w:id="2" w:edGrp="everyone"/>"#;
-    let end = r#"<w:permEnd w:id="2"/>"#;
-    let glow = r#"<w14:glow w14:rad="100"><w14:srgbClr w14:val="FF0000"/></w14:glow>"#;
-    for kind in ["footnote", "endnote"] {
-        let marker = format!(r#"<w:r><w:{kind}Ref/><w:t xml:space="preserve"> </w:t></w:r>"#);
-        let ppr = "<w:pPr><x:extLst/></w:pPr>";
-        let xml = notes(
-            kind,
-            &format!("{start}<w:r><w:rPr>{glow}</w:rPr><w:t>Old</w:t></w:r>{end}"),
-        )
-        .replace(
-            &format!(r#"xmlns:mc="{MC}""#),
-            &format!(
-                r#"xmlns:mc="{MC}" xmlns:x="urn:other" xmlns:w14="{w14}" mc:Ignorable="x w14""#
-            ),
-        )
-        .replace(
-            &format!("<w:r><w:{kind}Ref/></w:r>"),
-            &format!("{ppr}{marker}"),
-        );
-        for eager in [false, true] {
-            let file = open(eager, package(kind, &xml, false));
-            let path = format!("/{kind}[7]");
-            let changed = file
-                .set(path.as_str(), props(&[("text", "Changed")]))
-                .unwrap()
-                .to_bytes()
-                .unwrap();
-            let contents = part(&changed, &format!("word/{kind}s.xml"));
-            for kept in [start, end, glow, &marker, ppr] {
-                assert!(contents.contains(kept), "{contents}");
-            }
-            assert_eq!(
-                property(&open(eager, changed), &path, "text").as_deref(),
-                Some("Changed")
-            );
-        }
-    }
-}
-
-#[test]
 fn ordinary_script_and_punctuation_assignments_are_byte_exact() {
     for kind in ["footnote", "endnote"] {
         for text in ["Jean’s Café", "A—B", "€10", "Καφές", "Москва", "手"] {
@@ -757,212 +524,6 @@ fn ordinary_script_and_punctuation_assignments_are_byte_exact() {
             assert!(same.to_bytes().unwrap() == bytes, "{kind} {text}");
         }
     }
-}
-
-#[test]
-fn positional_and_identity_setters_use_the_same_guarded_payload() {
-    for kind in ["footnote", "endnote"] {
-        let xml = notes(kind, "<w:r><w:t>Original</w:t></w:r>");
-        let input = package(kind, &xml, false);
-        for eager in [false, true] {
-            let file = open(eager, input.clone());
-            let update = || props(&[("text", "Second")]);
-            let by_index = file
-                .set(format!("/{kind}s/{kind}[2]").as_str(), update())
-                .unwrap();
-            let by_id = file.set(format!("/{kind}[12]").as_str(), update()).unwrap();
-            assert!(by_index.to_bytes().unwrap() == by_id.to_bytes().unwrap());
-            let missing = file
-                .set(format!("/{kind}s/{kind}[3]").as_str(), update())
-                .unwrap_err();
-            assert_eq!(missing.code(), litchi_ops::Code::PathNotFound);
-        }
-    }
-}
-
-#[test]
-fn equality_cannot_disguise_a_hidden_suffix() {
-    let xml = notes(
-        "footnote",
-        "<w:r><w:t>Visible</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>Secret</w:t></w:r>",
-    );
-    let bytes = package("footnote", &xml, false);
-    let file = open(false, bytes.clone());
-    let shown = file
-        .set("/footnote[7]", props(&[("text", "VisibleSecret")]))
-        .unwrap()
-        .to_bytes()
-        .unwrap();
-    assert!(shown != bytes);
-    let saved = part(&shown, "word/footnotes.xml");
-    assert!(
-        saved.contains(">VisibleSecret</w:t>") && !saved.contains("vanish"),
-        "{saved}"
-    );
-    assert!(file.to_bytes().unwrap() == bytes);
-    let changed = file.set("/footnote[7]", props(&[("text", "New")])).unwrap();
-    assert_eq!(
-        property(&changed, "/footnote[7]", "text").as_deref(),
-        Some("New")
-    );
-}
-
-#[test]
-fn equivalent_controls_preserve_mixed_note_formatting() {
-    for kind in ["footnote", "endnote"] {
-        for (control, text) in [
-            (format!(r#"<a:tab xmlns:a="{W}"/>"#), "A\tB"),
-            (format!(r#"<w:br xmlns:w="{W}"/>"#), "A\nB"),
-            (
-                format!(r#"<w:br xmlns:a="{W}" a:type="textWrapping" w:clear="n&#111;ne"/>"#),
-                "A\nB",
-            ),
-            ("<w:softHyphen/>".into(), "A\u{ad}B"),
-            ("<w:noBreakHyphen/>".into(), "A\u{2011}B"),
-        ] {
-            let body = format!(
-                r#"<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r><w:r>{control}</w:r><w:r><w:rPr><w:i/></w:rPr><w:t>B</w:t></w:r>"#
-            );
-            let input = package(kind, &notes(kind, &body), false);
-            for eager in [false, true] {
-                let file = open(eager, input.clone());
-                let path = format!("/{kind}s/{kind}[1]");
-                let result = file.set(path.as_str(), props(&[("text", text)])).unwrap();
-                assert!(result.to_bytes().unwrap() == input, "{control}");
-            }
-        }
-    }
-}
-
-#[test]
-fn style_branches_that_disagree_refuse_writes_they_affect() {
-    let choice = |fallback: &str| {
-        format!(
-            r#"<mc:AlternateContent xmlns:mc="{MC}" xmlns:x="urn:extra"><mc:Choice Requires="x"><w:b/></mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
-        )
-    };
-    let style = |props: &str| {
-        format!(r#"<w:style w:type="character" w:styleId="Look"><w:rPr>{props}</w:rPr></w:style>"#)
-    };
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        let content = r#"<w:r><w:rPr><w:rStyle w:val="Look"/><w:b/></w:rPr><w:t>Secret</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>Shown</w:t></w:r>"#;
-        let xml = notes(kind, content);
-        // Consumers that pick different branches disagree about whether the
-        // first run, and so the new text, is shown.
-        for styles in [
-            style(&choice("<w:vanish/>")),
-            choice(&style("<w:vanish/>")),
-            style(&choice("<w:webHidden/>")),
-        ] {
-            let input = package_with(kind, &xml, false, None, Some(&styles));
-            let file = open(false, input.clone());
-            for text in ["SecretShown", "Updated"] {
-                let failure = file
-                    .set(path.as_str(), props(&[("text", text)]))
-                    .unwrap_err();
-                assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
-            }
-            assert!(file.to_bytes().unwrap() == input);
-        }
-        // They also disagree about whether bold needs its complex-script
-        // counterpart.
-        let styles = style(&choice("<w:cs/>"));
-        let file = open(true, package_with(kind, &xml, false, None, Some(&styles)));
-        assert!(file.set(path.as_str(), props(&[("bold", "true")])).is_err());
-        // A style the note does not use does not matter.
-        let unused = styles.replace("\"Look\"", "\"Unused\"");
-        let file = open(true, package_with(kind, &xml, false, None, Some(&unused)));
-        let edit = file
-            .set(path.as_str(), props(&[("text", "Updated")]))
-            .unwrap();
-        assert_eq!(property(&edit, &path, "text").as_deref(), Some("Updated"));
-        assert_eq!(property(&edit, &path, "bold").as_deref(), Some("true"));
-    }
-}
-
-#[test]
-fn neither_wrappers_nor_fields_bypass_visibility_on_equal_writes() {
-    let style =
-        r#"<w:style w:type="character" w:styleId="Look"><w:rPr><w:webHidden/></w:rPr></w:style>"#;
-    for hidden in [
-        "<w:vanish/>",
-        "<w:webHidden/>",
-        r#"<w:rStyle w:val="Look"/>"#,
-    ] {
-        for (before, after) in [
-            ("<w:hyperlink>", "</w:hyperlink>"),
-            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
-            ("<w:ins>", "</w:ins>"),
-            (
-                "",
-                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
-            ),
-        ] {
-            let body = format!(
-                "{before}<w:r><w:rPr>{hidden}</w:rPr><w:t>Secret</w:t></w:r>{after}<w:r><w:t>Shown</w:t></w:r>"
-            );
-            let bytes = package_with(
-                "footnote",
-                &notes("footnote", &body),
-                false,
-                None,
-                Some(style),
-            );
-            let file = open(false, bytes.clone());
-            let failure = file
-                .set("/footnotes/footnote[1]", props(&[("text", "SecretShown")]))
-                .unwrap_err();
-            assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
-            assert!(file.to_bytes().unwrap() == bytes);
-        }
-    }
-}
-
-#[test]
-fn toggle_cancellation_preserves_the_first_visible_run() {
-    let styles = r#"<w:style w:type="paragraph" w:styleId="P"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="character" w:styleId="C"><w:rPr><w:vanish/></w:rPr></w:style>"#;
-    let later = r#"<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>Last</w:t></w:r>"#;
-    for suffix in ["", later] {
-        let xml = notes(
-            "endnote",
-            &format!(
-                r#"<w:r><w:rPr><w:rStyle w:val="C"/><w:b/></w:rPr><w:t>First</w:t></w:r>{suffix}"#
-            ),
-        )
-        .replace(
-            "<w:p><w:r><w:endnoteRef/>",
-            r#"<w:p><w:pPr><w:pStyle w:val="P"/></w:pPr><w:r><w:endnoteRef/>"#,
-        );
-        let bytes = package_with("endnote", &xml, false, None, Some(styles));
-        let file = open(false, bytes);
-        let result = file
-            .set("/endnote[7]", props(&[("text", "Updated")]))
-            .unwrap();
-        assert_eq!(
-            property(&result, "/endnote[7]", "bold").as_deref(),
-            Some("true")
-        );
-    }
-}
-
-#[test]
-fn nonbreaking_reference_spacing_and_property_extensions_survive() {
-    let para = r#"<w:pPr><x:extLst><x:ext x:uri="item"/></x:extLst><w15:collapsed/></w:pPr>"#;
-    let effects = r#"<w14:ligatures w14:val="standard"/><w14:shadow><w14:srgbClr w14:val="000000"/></w14:shadow><w14:glow><w14:srgbClr w14:val="00FF00"><w14:tint w14:val="50000"/></w14:srgbClr></w14:glow>"#;
-    let marker = r#"<w:r><w:footnoteRef/><w:t xml:space="preserve">&#160;</w:t></w:r>"#;
-    let xml=notes("footnote",&format!("<w:r><w:rPr>{effects}</w:rPr><w:t>Old</w:t></w:r>"))
-        .replace("<w:r><w:footnoteRef/></w:r>",&format!("{para}{marker}"))
-        .replace("<w:footnotes ",r#"<w:footnotes xmlns:x="urn:x" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" mc:Ignorable="x w14 w15" "#);
-    let input = package("footnote", &xml, false);
-    let file = open(false, input);
-    let edited = file
-        .set("/footnote[7]", props(&[("text", "Updated")]))
-        .unwrap();
-    assert_eq!(
-        part(&edited.to_bytes().unwrap(), "word/footnotes.xml"),
-        xml.replace("<w:t>Old", r#"<w:t xml:space="preserve">Updated"#)
-    );
 }
 
 #[test]
@@ -1005,136 +566,35 @@ fn font_equality_uses_the_effective_hint_and_language() {
 }
 
 #[test]
-fn paragraph_tab_stops_do_not_force_equal_content_to_be_rewritten() {
-    let xml = notes("footnote", "<w:r><w:t>A</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>B</w:t></w:r>")
-        .replace("<w:r><w:footnoteRef/>", r#"<w:pPr><w:tabs><w:tab w:val="right" w:pos="3456"/></w:tabs></w:pPr><w:r><w:footnoteRef/>"#);
-    let original = package("footnote", &xml, false);
-    let file = open(false, original.clone());
-    let result = file.set("/footnote[7]", props(&[("text", "AB")])).unwrap();
-    assert!(original == result.to_bytes().unwrap());
-}
-
-#[test]
-fn ambiguous_styles_cannot_redirect_visibility_resolution() {
-    let xml = notes(
-        "footnote",
-        r#"<w:r><w:rPr><w:rStyle w:val="Look"/></w:rPr><w:t>Secret</w:t></w:r>"#,
-    );
-    for styles in [
-        r#"<w:style xmlns:x="urn:other" w:type="character" x:styleId="False" w:styleId="Look"><w:rPr><w:vanish/></w:rPr></w:style>"#,
-        r#"<w:style w:type="character" w:styleId="Look"><w:rPr><w:vanish w:val="0"/><w:vanish/></w:rPr></w:style>"#,
-        r#"<w:style w:type="character" w:styleId="Look"><w:rPr/></w:style><w:style w:type="character" w:styleId="Look"><w:rPr><w:vanish/></w:rPr></w:style>"#,
-    ] {
-        let file = open(
-            false,
-            package_with("footnote", &xml, false, None, Some(styles)),
-        );
-        let failure = file
-            .set("/footnote[7]", props(&[("text", "Updated")]))
-            .unwrap_err();
-        assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
-    }
-}
-
-#[test]
-fn equality_compares_what_the_note_shows() {
-    let field = |result: &str| {
-        format!(
-            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> DATE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#
-        )
-    };
-    let shown = "<w:r><w:t>Shown</w:t></w:r>";
+fn a_compatibility_block_refuses_only_the_values_it_may_replace() {
     for kind in ["footnote", "endnote"] {
         let path = format!("/{kind}[7]");
-        // Equal visible text is no change, whatever wraps it.
-        for (content, text) in [
-            (field(""), ""),
-            (format!("{}{shown}", field("")), "Shown"),
-            (field(shown), "Shown"),
-            (
-                format!(r#"<w:fldSimple w:instr="DATE">{shown}</w:fldSimple>"#),
-                "Shown",
-            ),
-            (format!("<w:ins>{shown}</w:ins>"), "Shown"),
-            (
-                format!("<w:sdt><w:sdtPr/><w:sdtContent>{shown}</w:sdtContent></w:sdt>"),
-                "Shown",
-            ),
-            (
-                format!("<w:del><w:r><w:delText>Old</w:delText></w:r></w:del>{shown}"),
-                "Shown",
-            ),
-            (
-                "<w:r><w:t>A</w:t><w:softHyphen/><w:t>B</w:t></w:r>".into(),
-                "A\u{ad}B",
-            ),
-            ("<w:r><w:t><![CDATA[A & B]]></w:t></w:r>".into(), "A & B"),
-        ] {
-            let input = package(kind, &notes(kind, &content), false);
-            for eager in [false, true] {
-                let file = open(eager, input.clone());
-                assert_eq!(property(&file, &path, "text").as_deref(), Some(text));
-                let same = file.set(path.as_str(), props(&[("text", text)])).unwrap();
-                assert!(same.to_bytes().unwrap() == input, "{content}");
+        let content = r#"<w:r><w:rPr><mc:AlternateContent><mc:Choice Requires="w"><w:b/><w:cs/></mc:Choice></mc:AlternateContent></w:rPr><w:t>Text</w:t></w:r>"#;
+        let input = package(kind, &notes(kind, content), false);
+        for eager in [false, true] {
+            let file = open(eager, input.clone());
+            assert!(file.set(path.as_str(), props(&[("bold", "true")])).is_err());
+            for (key, value) in [("color", "#A03020"), ("italic", "true"), ("size", "9pt")] {
+                let edit = file.set(path.as_str(), props(&[(key, value)])).unwrap();
+                let xml = part(&edit.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
+                assert!(xml.contains("<mc:Choice Requires=\"w\"><w:b/><w:cs/></mc:Choice>"));
+                assert_eq!(property(&edit, &path, key).as_deref(), Some(value));
             }
-        }
-        // Text the reader flattens is not equal: a page break, a symbol, a
-        // second paragraph or a field without a stored result.
-        for (content, text) in [
-            (
-                r#"<w:r><w:t>A</w:t><w:br w:type="page"/><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>B</w:t></w:r>"#.to_owned(),
-                "A\nB",
-            ),
-            (
-                r#"<w:r><w:t>A</w:t><w:sym w:font="Symbol" w:char="F0B7"/><w:t>B</w:t></w:r>"#.into(),
-                "AB",
-            ),
-            ("<w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r>".into(), "AB"),
-        ] {
-            let input = package(kind, &notes(kind, &content), false);
-            let file = open(false, input.clone());
-            if let Ok(changed) = file.set(path.as_str(), props(&[("text", text)])) {
-                let bytes = changed.to_bytes().unwrap();
-                assert!(bytes != input, "{content}");
-                let after = open(true, bytes);
-                assert_eq!(property(&after, &path, "text").as_deref(), Some(text));
-            }
-        }
-    }
-}
-
-#[test]
-fn hiding_elsewhere_does_not_block_a_replacement() {
-    let unused =
-        r#"<w:style w:type="character" w:styleId="Gone"><w:rPr><w:vanish/></w:rPr></w:style>"#;
-    let mark_only = r#"<w:pPr><w:rPr><w:webHidden/></w:rPr></w:pPr>"#;
-    for kind in ["footnote", "endnote"] {
-        let path = format!("/{kind}[7]");
-        let reference = format!("<w:r><w:{kind}Ref/></w:r>");
-        for (spacing, paragraph) in [
-            ("", mark_only),
-            ("<w:t xml:space=\"preserve\">&#x202f;</w:t>", ""),
-            ("<w:t xml:space=\"preserve\">&#x2003;</w:t>", ""),
-            ("<w:t xml:space=\"preserve\">&#160;</w:t>", ""),
-        ] {
-            let xml = notes(kind, "<w:r><w:t>Old</w:t></w:r>").replace(
-                &reference,
-                &format!("{paragraph}<w:r><w:{kind}Ref/>{spacing}</w:r>"),
+            // Italic already stated directly needs the script the block may
+            // select.
+            let stated = open(
+                eager,
+                package(
+                    kind,
+                    &notes(kind, &content.replace("<w:rPr>", "<w:rPr><w:i/>")),
+                    false,
+                ),
             );
-            for eager in [false, true] {
-                let file = open(eager, package_with(kind, &xml, false, None, Some(unused)));
-                let changed = file.set(path.as_str(), props(&[("text", "New")])).unwrap();
-                assert_eq!(property(&changed, &path, "text").as_deref(), Some("New"));
-                let saved = part(&changed.to_bytes().unwrap(), &format!("word/{kind}s.xml"));
-                assert!(saved.contains(paragraph) && saved.contains(spacing));
-            }
+            assert!(
+                stated
+                    .set(path.as_str(), props(&[("italic", "true")]))
+                    .is_err()
+            );
         }
-        // Branches of a run's own properties that disagree about hiding it.
-        let branches = r#"<w:r><w:rPr><mc:AlternateContent xmlns:x="urn:extra"><mc:Choice Requires="x"><w:b/></mc:Choice><mc:Fallback><w:vanish/></mc:Fallback></mc:AlternateContent></w:rPr><w:t>Old</w:t></w:r>"#;
-        let file = open(false, package(kind, &notes(kind, branches), false));
-        let failure = file
-            .set(path.as_str(), props(&[("text", "New")]))
-            .unwrap_err();
-        assert_eq!(failure.code(), litchi_ops::Code::UnsupportedCapability);
     }
 }

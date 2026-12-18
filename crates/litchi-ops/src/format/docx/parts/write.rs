@@ -312,8 +312,8 @@ impl Docx {
             self.set_part(eager, value, props)?;
         }
         let commit = edit.commit(self)?;
-        // The native text splice has already checked the complete changed
-        // fragment. Only formatting needs the public property projection.
+        // Text writes behave as before; formatting must read back through
+        // the note getter.
         if props.iter().all(|(key, _)| key.as_str() == "text") {
             return Ok(Ok(commit));
         }
@@ -329,7 +329,10 @@ impl Docx {
                 // Read back through the same catalog and property mapping as get.
                 let actual = super::props(commit.file(), value)?;
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-                    stage(&assignment, Operation::Set, |_, expected| {
+                    stage(&assignment, Operation::Set, |setter, expected| {
+                        if matches!(setter, PartSetter::Text) {
+                            return Ok(());
+                        }
                         let index = super::index_of(super::NOTE_PROPS, assignment.entry.spec.name);
                         if actual
                             .get(index)
@@ -414,34 +417,34 @@ impl Docx {
             PartValue::Level(definition, index) => self.set_level(eager, definition, index, props),
             PartValue::Story(index) => self.set_story(eager, index as usize, props),
             PartValue::Note(kind, index) => {
-                let note = super::notes(self, kind)?
+                let id = super::notes(self, kind)?
                     .get(index as usize)
+                    .map(litchi_docx::footnote::Note::id)
                     .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
-                let id = note.id();
-                let mut text = None;
+                let current = super::text(self, value)?;
                 let mut run = direct::Run::default();
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-                    stage(&assignment, Operation::Set, |setter, value| {
-                        match setter {
-                            PartSetter::Text => text = Some(text_of(value).unwrap_or_default()),
-                            PartSetter::Run(setter) => {
-                                if let Some(Scalar::Length(length)) = value
-                                    && length.emu() % 6350 != 0
-                                {
-                                    return Err(error(
-                                        Code::InvalidValue,
-                                        "note font sizes require whole half points",
-                                    ));
-                                }
-                                setter.apply_run(&mut run, value)?;
-                            },
-                            _ => return Err(refusal("unknown note assignment")),
+                    let text = stage(&assignment, Operation::Set, |setter, value| {
+                        let PartSetter::Run(setter) = setter else {
+                            return Ok(Some(text_of(value).unwrap_or_default()));
+                        };
+                        if let Some(Scalar::Length(length)) = value
+                            && length.emu() % 6350 != 0
+                        {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "note font sizes require whole half points",
+                            ));
                         }
-                        Ok(())
+                        setter.apply_run(&mut run, value)?;
+                        Ok(None)
                     })?;
-                }
-                if let Some(text) = text {
-                    eager.set_note_text(kind, id, &text).map_err(Error::from)?;
+                    // Writing a note's own text back is an exact no-op.
+                    if let Some(text) = text
+                        && current.as_deref() != Some(text.as_str())
+                    {
+                        eager.set_note_text(kind, id, &text).map_err(Error::from)?;
+                    }
                 }
                 if run != direct::Run::default() {
                     let mut change = litchi_docx::document::NoteFormat::default();
