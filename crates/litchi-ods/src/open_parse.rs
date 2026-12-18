@@ -94,10 +94,11 @@ impl<'a> OpenParse<'a> {
     /// The owned package requires structural admission before allocating cells.
     /// Keep its tighter depth limits on the shared stream.
     pub(crate) fn run_package(content_xml: &'a str) -> Result<Self> {
-        if let Err(error) = litchi_odf_common::calculation::validate_size(content_xml) {
-            // Only structural validation can precede this size error.
+        // Oversized members take the original validation-first path. Do not
+        // construct a settings error before checking the XML stream limits.
+        if content_xml.len() > codec::MAX_XML_BYTES {
             crate::authoring::validate_content_xml(content_xml)?;
-            return Err(error);
+            return Self::run(content_xml, XmlStreamLimits::owner_default_value());
         }
         Self::read::<true>(content_xml, crate::authoring::content_limits()?)
     }

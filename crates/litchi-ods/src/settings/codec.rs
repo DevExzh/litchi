@@ -13,7 +13,7 @@ use quick_xml::reader::NsReader;
 
 const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EVENTS: usize = 1_000_000;
 const MAX_DEPTH: usize = 256;
 
