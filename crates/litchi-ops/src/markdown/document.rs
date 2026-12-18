@@ -74,8 +74,11 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         Vec<(DocumentElement, Option<ListItemInfo>)>,
     > = std::collections::BTreeMap::new();
     #[cfg(feature = "docx")]
-    let mut docx_bundle = docx_document(view)?
-        .map(|document| super::docx::Bundle::build(&elements, &document))
+    let document = docx_document(view)?;
+    #[cfg(feature = "docx")]
+    let mut docx_bundle = document
+        .as_ref()
+        .map(|document| super::docx::Bundle::build(&elements, document))
         .transpose()?;
     if resolved_lists.is_empty() {
         resolved_lists
