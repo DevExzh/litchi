@@ -91,12 +91,28 @@ pub(super) fn paragraph_properties(props: &ParaProps) -> dml::ParagraphPropertie
         Bullet::Char {
             character,
             font: bullet_font,
-            size,
             color: bullet_color,
+            ..
+        }
+        | Bullet::CharPoints {
+            character,
+            font: bullet_font,
+            color: bullet_color,
+            ..
         } => {
             properties.bullet_color = bullet_color.map(|value| BulletColor::Color(color(value)));
-            properties.bullet_size =
-                size.map(|percent| BulletSize::Percent(percent.clamp(25_000, 400_000)));
+            properties.bullet_size = match props.bullet {
+                Bullet::CharPoints { size, .. } => {
+                    TextSize::new(size.clamp(TextSize::MIN, TextSize::MAX))
+                        .ok()
+                        .map(BulletSize::Points)
+                },
+                Bullet::Char {
+                    size: Some(percent),
+                    ..
+                } => Some(BulletSize::Percent(percent.clamp(25_000, 400_000))),
+                _ => None,
+            };
             properties.bullet_font = bullet_font
                 .as_deref()
                 .map(|typeface| BulletFont::Font(font(typeface)));

@@ -1645,18 +1645,36 @@ impl Writer<'_, '_, '_> {
                 Bullet::Char {
                     character,
                     font,
-                    size,
                     color,
+                    ..
+                }
+                | Bullet::CharPoints {
+                    character,
+                    font,
+                    color,
+                    ..
                 } => {
                     converted = converted.with_bullet(*character);
                     if let Some(font) = font {
                         let index = self.font(font);
                         converted = converted.bullet_font(index).bullet_font_enabled(true);
                     }
+                    let size = match props.bullet {
+                        Bullet::CharPoints { size, .. } => {
+                            lossy |= size % 100 != 0;
+                            Some(-(((size + 50) / 100) as i16))
+                        },
+                        Bullet::Char {
+                            size: Some(percent),
+                            ..
+                        } => {
+                            lossy |= percent % 1000 != 0;
+                            Some(((percent + 500) / 1000) as i16)
+                        },
+                        _ => None,
+                    };
                     if let Some(size) = size {
-                        converted = converted
-                            .bullet_size(i16::try_from(size / 1000).unwrap_or(100))
-                            .bullet_size_enabled(true);
+                        converted = converted.bullet_size(size).bullet_size_enabled(true);
                     }
                     if let Some(color) = color {
                         let rgb = color.rgb();

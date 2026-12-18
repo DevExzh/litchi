@@ -24,6 +24,7 @@ impl BulletStyle {
             size: p.get_value("bullet.size").map(|v| v as i16),
             color: p.get_value("bullet.color").map(i32::cast_unsigned),
         }
+        .valid_payloads()
     }
 
     fn direct(p: &ParagraphRunFormatting) -> Self {
@@ -35,10 +36,20 @@ impl BulletStyle {
             size: p.bullet_size,
             color: p.bullet_color_raw,
         }
+        .valid_payloads()
     }
 
-    // [MS-PPT] TextPFException has separate presence bits for each flag
-    // and each value. A colour can change without restating hasBullet.
+    // [MS-PPT] 2.9.20 separates storage from validity. The reader checks
+    // the storage bits. A stored payload must also be enabled in this
+    // exception, before any flags can be inherited from another level.
+    fn valid_payloads(mut self) -> Self {
+        self.flags &= self.mask;
+        self.font = self.font.filter(|_| self.flags & 2 != 0);
+        self.color = self.color.filter(|_| self.flags & 4 != 0);
+        self.size = self.size.filter(|_| self.flags & 8 != 0);
+        self
+    }
+
     fn over(self, parent: Self) -> Self {
         Self {
             mask: self.mask | parent.mask,
@@ -48,6 +59,7 @@ impl BulletStyle {
             size: self.size.or(parent.size),
             color: self.color.or(parent.color),
         }
+        .valid_payloads()
     }
 
     fn specified(self) -> bool {
@@ -65,24 +77,69 @@ impl BulletStyle {
         if self.flags & 1 == 0 {
             return Bullet::None;
         }
-        Bullet::Char {
-            character: self
-                .character
-                .and_then(|ch| char::from_u32(u32::from(ch)))
-                .unwrap_or('\u{2022}'),
-            font: self
-                .font
-                .filter(|_| self.flags & 2 != 0)
-                .and_then(|i| reader.font_name(i.into())),
-            size: self
-                .size
-                .filter(|s| self.flags & 8 != 0 && *s > 0)
-                .map(|s| u32::from(s.unsigned_abs()) * 1000),
-            color: self
-                .color
-                .filter(|_| self.flags & 4 != 0)
-                .and_then(|raw| reader.text_color(raw.cast_signed())),
+        let character = self
+            .character
+            .filter(|&c| c != 0)
+            .and_then(|ch| char::from_u32(u32::from(ch)))
+            .unwrap_or('\u{2022}');
+        let font = self.font.and_then(|i| reader.font_name(i.into()));
+        let color = self
+            .color
+            .and_then(|raw| reader.text_color(raw.cast_signed()));
+        match self.size {
+            // [MS-PPT] 2.2.3 stores absolute sizes as negative whole points.
+            Some(points @ -4000..=-1) => Bullet::CharPoints {
+                character,
+                font,
+                size: u32::from(points.unsigned_abs()) * 100,
+                color,
+            },
+            percent => Bullet::Char {
+                character,
+                font,
+                size: percent
+                    .filter(|&n| n > 0)
+                    .map(|n| u32::from(n.unsigned_abs()) * 1000),
+                color,
+            },
         }
+    }
+
+    pub(super) fn losses(self, reader: &Reader<'_, '_, '_>) -> [(bool, &'static str); 4] {
+        let enabled = self.flags & 1 != 0;
+        [
+            (
+                enabled
+                    && self
+                        .character
+                        .is_some_and(|c| c == 0 || char::from_u32(u32::from(c)).is_none()),
+                "TxMasterStyleAtom.bullet.char",
+            ),
+            (
+                enabled
+                    && self
+                        .size
+                        .is_some_and(|n| !matches!(n, -4000..=-1 | 25..=400)),
+                "TxMasterStyleAtom.bullet.size",
+            ),
+            (
+                enabled
+                    && self
+                        .color
+                        .is_some_and(|c| !matches!(c >> 24, 0..=7 | 254 | 255)),
+                "TxMasterStyleAtom.bullet.color",
+            ),
+            (
+                enabled
+                    && self.font.is_some_and(|i| {
+                        reader
+                            .fonts
+                            .get(usize::from(i))
+                            .is_none_or(String::is_empty)
+                    }),
+                "TxMasterStyleAtom.bullet.font",
+            ),
+        ]
     }
 }
 
@@ -260,38 +317,33 @@ impl Reader<'_, '_, '_> {
         let inherited = base.map(|l| l.bullet).unwrap_or_default();
         let effective = bullet.over(inherited);
         paragraph.props.bullet = effective.bullet(self);
-        if let Bullet::Char {
-            color, font, size, ..
-        } = &mut paragraph.props.bullet
-        {
-            // A cancelled master override follows the first character. The
-            // composition model can carry its visible value, but cannot
-            // express the live link to the text.
-            let first = paragraph
-                .runs
-                .first()
-                .map(|r| &r.props)
-                .or(paragraph.end_props.as_ref());
-            let cancelled = inherited.flags & !effective.flags & bullet.mask;
-            if cancelled & 4 != 0 {
-                *color = first.and_then(|r| r.color).or_else(|| base?.run.color);
-            }
-            if cancelled & 2 != 0 {
-                *font = first
-                    .and_then(|r| r.latin.clone())
-                    .or_else(|| base?.run.latin.clone());
-            }
-            if cancelled & 8 != 0 {
-                *size = Some(100_000);
-            }
-            return cancelled & 14 != 0
-                || (effective.flags & 8 != 0
-                    && effective.size.is_some_and(|n| !(25..=400).contains(&n)))
-                || (effective.flags & 4 != 0
-                    && effective
-                        .color
-                        .is_some_and(|c| !matches!(c >> 24, 0..=7 | 254 | 255)));
+        let (color, font) = match &mut paragraph.props.bullet {
+            Bullet::Char { color, font, .. } | Bullet::CharPoints { color, font, .. } => {
+                (color, font)
+            },
+            _ => return false,
+        };
+        // Cancelled overrides follow the first run. The colour and face
+        // can be fixed to the visible values, but lose the live link.
+        let first = paragraph
+            .runs
+            .first()
+            .map(|r| &r.props)
+            .or(paragraph.end_props.as_ref());
+        let cancelled = inherited.flags & !effective.flags & bullet.mask;
+        if cancelled & 4 != 0 {
+            *color = first.and_then(|r| r.color).or_else(|| base?.run.color);
         }
-        false
+        if cancelled & 2 != 0 {
+            *font = first
+                .and_then(|r| r.latin.clone())
+                .or_else(|| base?.run.latin.clone());
+        }
+        if cancelled & 8 != 0
+            && let Bullet::Char { size, .. } = &mut paragraph.props.bullet
+        {
+            *size = Some(100_000);
+        }
+        cancelled & 6 != 0 || effective.losses(self).iter().any(|(lost, _)| *lost)
     }
 }

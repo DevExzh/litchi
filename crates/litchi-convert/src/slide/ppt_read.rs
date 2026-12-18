@@ -1081,23 +1081,6 @@ impl Reader<'_, '_, '_> {
                         "TxMasterStyleAtom.asian.font.index",
                     ),
                     (
-                        value(paragraph, "paragraph.flags").is_some_and(|v| v & 5 == 5)
-                            && paragraph.property_mask & 5 == 5
-                            && value(paragraph, "bullet.color").is_some_and(|c| {
-                                !matches!(c.cast_unsigned() >> 24, 0..=7 | 254 | 255)
-                            }),
-                        Category::ParagraphFormatting,
-                        "TxMasterStyleAtom.bullet.color",
-                    ),
-                    (
-                        value(paragraph, "paragraph.flags").is_some_and(|v| v & 9 == 9)
-                            && paragraph.property_mask & 9 == 9
-                            && value(paragraph, "bullet.size")
-                                .is_some_and(|size| !(25..=400).contains(&size)),
-                        Category::ParagraphFormatting,
-                        "TxMasterStyleAtom.bullet.size",
-                    ),
-                    (
                         ansi.is_some() && ansi != run.latin,
                         Category::Fonts,
                         "TxMasterStyleAtom.ansi.font.index",
@@ -1146,6 +1129,17 @@ impl Reader<'_, '_, '_> {
             }
         }
         text.resolve(self);
+        // Only the base styles are written directly. Placeholder exceptions
+        // are checked with their body/title defaults at the point of use.
+        for kind in [0, 1, 4] {
+            for level in &text.kinds[kind] {
+                for (lost, field) in level.bullet.losses(self) {
+                    if lost && !losses[first..].iter().any(|&(_, _, n)| n == field) {
+                        losses.push((index, Category::ParagraphFormatting, field));
+                    }
+                }
+            }
+        }
         let style = |kind: usize| ListStyle {
             levels: text.kinds[kind]
                 .iter()

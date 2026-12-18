@@ -977,26 +977,7 @@ fn with_text_fields(source: &[u8], edits: &[(usize, &[u8])]) -> Vec<u8> {
 
 #[test]
 fn slide_bullet_colour_overrides_the_master_without_enabling_bullets_again() {
-    let src = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
-    // Body text on slide three inherits bullet enablement and the master glyph.
-    let mut style = [
-        601u32.to_le_bytes().as_slice(),
-        &0u16.to_le_bytes(),
-        &0x24u32.to_le_bytes(),
-        &4u16.to_le_bytes(),
-        &0xfe00ff00u32.to_le_bytes(),
-    ]
-    .concat();
-    for _ in 0..4 {
-        style.extend(100u32.to_le_bytes());
-        style.extend(0x20000u32.to_le_bytes());
-        style.extend(20u16.to_le_bytes());
-    }
-    style.extend(201u32.to_le_bytes());
-    style.extend(0x60000u32.to_le_bytes());
-    style.extend(20u16.to_le_bytes());
-    style.extend(0x01000000u32.to_le_bytes());
-    let bytes = with_text_fields(src, &[(3581, &style), (7037, &0xfe0000ffu32.to_le_bytes())]);
+    let bytes = bullet_slide(0x24, 4, &0xfe00ff00u32.to_le_bytes());
     let (pkg, _) = reopen(&bytes);
     let opc = pkg.opc().unwrap();
     let slide = xml(opc, "/ppt/slides/slide3.xml");
@@ -1130,5 +1111,139 @@ fn print_master_shapes_have_distinct_source_locations() {
                 "{locations:?}"
             );
         }
+    }
+}
+
+#[test]
+fn inherited_bullet_sizes_keep_their_units_and_range() {
+    use litchi_convert::{Error, OnLoss, Reason};
+    use litchi_pptx::authoring::Bullet;
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for size in [-4001i16, -4000, -24, -15, -1, 0, 24, 25, 80, 400, 401] {
+        // The second body level sets a size and inherits hasBullet from level one.
+        let level = [
+            0x148u32.to_le_bytes().as_slice(),
+            &8u16.to_le_bytes(),
+            &size.to_le_bytes(),
+            &432u16.to_le_bytes(),
+            &0x20000u32.to_le_bytes(),
+            &24u16.to_le_bytes(),
+        ]
+        .concat();
+        let input = with_text_fields(source, &[(3601, &level)]);
+        let output = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
+        let reopened = litchi_pptx::Package::from_bytes(&output.output).unwrap();
+        let deck = litchi_pptx::authoring::read(&reopened).unwrap();
+        let strict = convert(
+            &input,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail),
+        );
+        if !matches!(size,-4000..=-1|25..=400) {
+            assert!(
+                matches!(strict,Err(Error::LossRefused{finding})
+                if matches!(&finding.reason,Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.bullet.size")),
+                "{size}"
+            );
+            continue;
+        }
+        assert!(strict.is_ok(), "{size}: {:?}", output.report);
+        let bullet = &deck.masters[0].body_style.levels[1].0.bullet;
+        let master = xml(
+            reopened.opc().unwrap(),
+            "/ppt/slideMasters/slideMaster1.xml",
+        );
+        let props = master
+            .split("<p:bodyStyle>")
+            .nth(1)
+            .unwrap()
+            .split("<a:lvl2pPr")
+            .nth(1)
+            .unwrap()
+            .split("</a:lvl2pPr>")
+            .next()
+            .unwrap();
+        if size < 0 {
+            let value = u32::from(size.unsigned_abs()) * 100;
+            assert!(matches!(bullet,Bullet::CharPoints{size,..} if *size==value));
+            assert!(props.contains(&format!(r#"<a:buSzPts val="{value}"/>"#)));
+        } else {
+            let value = u32::from(size.unsigned_abs()) * 1000;
+            assert!(matches!(bullet,Bullet::Char{size:Some(v),..} if *v==value));
+            assert!(props.contains(&format!(r#"<a:buSzPct val="{value}"/>"#)));
+        }
+    }
+}
+
+// Replace the paragraph exception in the third slide and pad the character
+// runs to the same atom size, keeping all 601 source positions covered.
+fn bullet_slide(mask: u32, flags: u16, payload: &[u8]) -> Vec<u8> {
+    let src = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let mut style = [
+        601u32.to_le_bytes().as_slice(),
+        &0u16.to_le_bytes(),
+        &mask.to_le_bytes(),
+        &flags.to_le_bytes(),
+        payload,
+    ]
+    .concat();
+    for _ in 0..4 {
+        style.extend(100u32.to_le_bytes());
+        style.extend(0x20000u32.to_le_bytes());
+        style.extend(20u16.to_le_bytes());
+    }
+    if payload.len() == 2 {
+        for n in [100u32, 101] {
+            style.extend(n.to_le_bytes());
+            style.extend(0u32.to_le_bytes());
+        }
+    } else {
+        style.extend(201u32.to_le_bytes());
+        style.extend(0x60000u32.to_le_bytes());
+        style.extend(20u16.to_le_bytes());
+        style.extend(0x01000000u32.to_le_bytes());
+    }
+    assert_eq!(style.len(), 70);
+    with_text_fields(src, &[(3581, &style), (7037, &0xfe0000ffu32.to_le_bytes())])
+}
+
+#[test]
+fn masked_payloads_cannot_override_valid_master_bullet_properties() {
+    for (mask, flags, payload) in [
+        (0x41, 1, 120i16.to_le_bytes().to_vec()),
+        (0x41, 9, 120i16.to_le_bytes().to_vec()),
+        (0x11, 3, 1u16.to_le_bytes().to_vec()),
+        (0x21, 5, 0xfe00ff00u32.to_le_bytes().to_vec()),
+    ] {
+        let (pkg, _) = reopen(&bullet_slide(mask, flags, &payload));
+        let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+        let reference = &deck.masters[0].body_style.levels[0].0.bullet;
+        let body = deck.slides[2]
+            .shapes
+            .iter()
+            .filter_map(|s| s.text.as_ref())
+            .find(|b| b.paragraphs.len() > 1)
+            .unwrap();
+        for p in &body.paragraphs {
+            assert_eq!(&p.props.bullet, reference, "{mask:#x} flags={flags}");
+        }
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide3.xml");
+        assert!(slide.contains(r#"<a:buSzPct val="80000"/>"#));
+    }
+}
+
+#[test]
+fn slide_absolute_bullet_size_survives_both_formats() {
+    let input = bullet_slide(0x48, 8, &(-15i16).to_le_bytes());
+    let first = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
+    let back = convert(&first.output, FileFormat::Ppt, &Options::new()).unwrap();
+    litchi_ppt::Package::from_bytes(&back.output).unwrap();
+    let second = convert(&back.output, FileFormat::Pptx, &Options::new()).unwrap();
+    for bytes in [first.output, second.output] {
+        let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+        let slide = xml(package.opc().unwrap(), "/ppt/slides/slide3.xml");
+        assert!(slide.contains(r#"<a:buSzPts val="1500"/>"#), "{slide}");
     }
 }
