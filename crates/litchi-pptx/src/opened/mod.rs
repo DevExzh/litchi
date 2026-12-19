@@ -29,6 +29,8 @@ mod text_format;
 mod transaction;
 mod xml;
 
+#[cfg(test)]
+mod action_edit_tests;
 #[cfg(all(test, feature = "equation"))]
 mod equation_edit_tests;
 #[cfg(test)]
