@@ -701,6 +701,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Pages page text fails with a limit error instead of skipping an oversized text box, and SUM converts typed text that XLOOKUP returns as its `if_not_found` value.
 - Pages omits a disabled text body, keeps inline shapes and tables in reading order and discards stale page layout and preview data after body edits. Character styling rejects positions inside UTF-16 surrogate pairs and checks the result of overlapping edits.
 - Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
 - iWork line endpoints respect the saved path scale and rotation. Pages and Keynote keep paragraph breaks and literal cell punctuation during text extraction.
