@@ -58,7 +58,9 @@ pub(crate) fn xlookup_branch<'a>(
     } else if let Some(not_found) = args.get(3) {
         Ok((Branch::Expr(not_found), false))
     } else {
-        error("XLOOKUP: value not found")
+        // Excel reports a missing match without `if_not_found` as #N/A, so
+        // IFNA, ISNA and IFERROR see the standard error value.
+        error("#N/A")
     }
 }
 
@@ -135,9 +137,40 @@ mod tests {
             range_expr("Sheet1", 2, 1, 2, 2),
         ];
         let result = eval_xlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("not found")),
-            _ => panic!("Expected Error"),
+        assert_eq!(result, CellValue::Error("#N/A".to_string()));
+    }
+
+    #[test]
+    fn missing_match_is_na_in_enclosing_formulas() {
+        use crate::parser::parse_expression;
+
+        let engine = TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Int(10));
+        let na = || CellValue::Error("#N/A".to_string());
+        for (text, expected) in [
+            ("XLOOKUP(99,A1:A1,A2:A2)", na()),
+            (
+                r#"IFNA(XLOOKUP(99,A1:A1,A2:A2),"none")"#,
+                CellValue::String("none".into()),
+            ),
+            (
+                r#"IFERROR(XLOOKUP(99,A1:A1,A2:A2),"none")"#,
+                CellValue::String("none".into()),
+            ),
+            ("ISNA(XLOOKUP(99,A1:A1,A2:A2))", CellValue::Bool(true)),
+            ("ISERROR(XLOOKUP(99,A1:A1,A2:A2))", CellValue::Bool(true)),
+            ("SUM(XLOOKUP(99,A1:A1,A2:A2),1)", na()),
+            ("AVERAGE(XLOOKUP(99,A1:A1,A2:A2))", na()),
+            ("XLOOKUP(99,A1:A1,A2:A2)+1", na()),
+            ("IFNA(XLOOKUP(1,A1:A1,A2:A2),0)", CellValue::Int(10)),
+        ] {
+            let expr = parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{text}"
+            );
         }
     }
 

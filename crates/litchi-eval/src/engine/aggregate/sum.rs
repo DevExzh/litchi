@@ -202,7 +202,7 @@ mod tests {
             ("SUM(XLOOKUP(99,A1:A1,A1:A1,IF(TRUE,A2)))", float(0.0)),
             (
                 "SUM(XLOOKUP(99,A1:A1,A2:A2))",
-                CellValue::Error("XLOOKUP: value not found".to_owned()),
+                CellValue::Error("#N/A".to_owned()),
             ),
             ("AVERAGE(IF(TRUE,A3),2)", float(2.0)),
             ("MAX(CHOOSE(2,1,A7),-1)", float(-1.0)),

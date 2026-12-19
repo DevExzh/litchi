@@ -1328,6 +1328,60 @@ fn page_text_box_over_the_fragment_limit_fails_the_read() -> TestResult<()> {
     Ok(())
 }
 
+#[test]
+fn body_shape_text_over_the_fragment_limit_is_a_limit_on_the_edit_path() -> TestResult<()> {
+    use litchi_pages::drawable::text::{Error as DrawableTextError, LimitKind};
+    use litchi_pages::drawable::{DrawableSelector, Point, Size, properties::Preset};
+
+    const MARKER: &str = "OVERSIZED_BODY_SHAPE";
+    let source = include_bytes!("../../../test-data/iwork/pages/body-table-catalog-native.pages");
+    let package = Package::from_bytes(source)?;
+    let mut edit = package.edit_body_media();
+    edit.add_shape(
+        TextPosition::from_utf16_index(0)?,
+        MARKER,
+        Point { x: 30., y: 40. },
+        Size {
+            width: 100.,
+            height: 60.,
+        },
+        Preset::Rectangle,
+    )?;
+    let created = exact_bytes(edit.commit()?.package())?;
+    let selector = DrawableSelector::shape(0);
+    // The edit path reads the storage with the same 100,000 root-field
+    // profile as the page reader.
+    let bytes = with_padded_storage(&created, MARKER.as_bytes(), 100_000)?;
+    let package = Package::from_bytes(&bytes)?;
+    for result in [
+        package.body_drawable_text(selector),
+        package
+            .edit_body_drawable_text(selector)
+            .map(|edit| edit.text().to_owned()),
+    ] {
+        match result {
+            Err(DrawableTextError::Limit {
+                kind: LimitKind::WireFields | LimitKind::PayloadItems,
+                observed,
+                maximum,
+            }) => assert!(observed > maximum, "observed {observed}, maximum {maximum}"),
+            other => return Err(format!("expected a limit, got {other:?}").into()),
+        }
+    }
+    // A storage just under the limit still reads and edits.
+    let bytes = with_padded_storage(&created, MARKER.as_bytes(), 99_000)?;
+    let package = Package::from_bytes(&bytes)?;
+    assert_eq!(package.body_drawable_text(selector)?, MARKER);
+    let mut edit = package.edit_body_drawable_text(selector)?;
+    edit.set("Edited")?;
+    let edited = exact_bytes(edit.commit()?.package())?;
+    assert_eq!(
+        Package::from_bytes(&edited)?.body_drawable_text(selector)?,
+        "Edited"
+    );
+    Ok(())
+}
+
 /// Point both storage slots of a floating drawable at `storage`.
 fn with_shape_storage(source: &[u8], identifier: u64, storage: u64) -> TestResult<Vec<u8>> {
     const SHAPE_INFO: u32 = 2_011;
