@@ -16,6 +16,24 @@ use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::Path;
 
+/// A top-level table cell and the control that ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OuterCellEnd {
+    /// Index of the table in [`Tree::tables`].
+    pub table: usize,
+    /// Row within the table.
+    pub row: usize,
+    /// Cell within the row.
+    pub cell: usize,
+    /// Offset of the `\cell` or `\row` control in the parser's decoded
+    /// source text, as given to the visitor of
+    /// [`crate::Package::from_bytes_with_context_visitor`]. It is not a byte
+    /// offset into the caller's input. A cell ended by other content or by
+    /// the end of the document has none.
+    pub terminator: Option<usize>,
+}
+
 type SourceVisitor<'a> = dyn FnMut(crate::read::SourceToken<'_>, usize, &Tree<'_>) + 'a;
 
 const MAX_ROOT_SHAPES: usize = 65_536;
@@ -1217,14 +1235,18 @@ impl<'a> Tree<'a> {
         &self.text_provenance
     }
 
-    /// The top-level table cell at `ordinal` in parse order, as
-    /// `(table, row, cell)`, with the source position of the `\cell` or
-    /// `\row` control that ended it. A cell ended by other content or by the
-    /// end of the document has no position. Positions are the ones given to
-    /// the visitor of [`crate::Package::from_bytes_with_context_visitor`].
+    /// The top-level table cell at `ordinal` in parse order, and where the
+    /// control that ended it starts.
     #[must_use]
-    pub fn outer_cell_end(&self, ordinal: usize) -> Option<((usize, usize, usize), Option<usize>)> {
-        self.text_provenance.cell_end(ordinal)
+    pub fn outer_cell_end(&self, ordinal: usize) -> Option<OuterCellEnd> {
+        self.text_provenance
+            .cell_end(ordinal)
+            .map(|((table, row, cell), terminator)| OuterCellEnd {
+                table,
+                row,
+                cell,
+                terminator,
+            })
     }
 
     /// Get all tables in the document.

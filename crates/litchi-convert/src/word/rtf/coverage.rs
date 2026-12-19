@@ -113,7 +113,8 @@ struct Pending {
 /// the terminator of its paragraph. Cells resolve to the cell the parser
 /// recorded for the terminating `\cell` or `\row`. Body paragraphs are
 /// numbered as the parser emits them, and only kept if the total agrees.
-/// Selector findings are reported in source order once the parse ends.
+/// A finding is reported once its location is known. Main-story paragraph
+/// findings wait for the end of the parse, when the count is checked.
 #[derive(Default)]
 struct MainStory {
     order: usize,
@@ -168,7 +169,9 @@ pub(super) fn open(
                 {
                     rendering.rtf_mark(&tracker.state);
                 }
-                status = tracker.visit(item, at, model, rec);
+                status = tracker
+                    .visit(item, at, model, rec)
+                    .and_then(|()| tracker.main.flush(rec));
                 rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
             }
         })
@@ -278,11 +281,13 @@ impl MainStory {
         }
     }
 
-    fn end_paragraph(&mut self, end: Owner) {
+    // `end` owns findings that no text has claimed. A nested end also moves
+    // cell text to the enclosing table.
+    fn end_paragraph(&mut self, end: Owner, nested: bool) {
         self.bound = 0;
         for mut pending in self.paragraph.drain(..) {
             let owner = match pending.owner.unwrap_or(end) {
-                Owner::Cell if end == Owner::Table => Owner::Table,
+                Owner::Cell if nested => Owner::Table,
                 owner => owner,
             };
             pending.owner = Some(owner);
@@ -300,11 +305,11 @@ impl MainStory {
         let start = self.cell_cursor;
         let mut index = start;
         loop {
-            let (key, end) = model.outer_cell_end(index)?;
-            match end {
+            let cell = model.outer_cell_end(index)?;
+            match cell.terminator {
                 Some(end) if end == at => {
                     self.cell_cursor = index + 1;
-                    return Some((key, index > start));
+                    return Some(((cell.table, cell.row, cell.cell), index > start));
                 },
                 Some(end) if end > at => return None,
                 Some(_) if index == self.cell_cursor => self.cell_cursor += 1,
@@ -336,9 +341,16 @@ impl MainStory {
         );
     }
 
-    fn cell_end(&mut self, row: bool, at: usize, model: &Tree<'_>) {
+    // `foreign` marks a control outside the main-story text, such as in a
+    // note. When the parser still ended a cell there, the open paragraph's
+    // text stays in the cell it entered and its other findings take the
+    // table.
+    fn cell_end(&mut self, row: bool, foreign: bool, at: usize, model: &Tree<'_>) {
         let document = |_: &Pending| Location::Document;
         if let Some(((table, row, column), skipped)) = self.match_cell(at, model) {
+            if foreign {
+                self.end_paragraph(Owner::Table, false);
+            }
             if skipped {
                 // Waiting findings may belong to the cell that closed first.
                 self.emit(|m| &mut m.cell, document);
@@ -389,6 +401,18 @@ impl MainStory {
             self.paragraphs += 1;
             self.trailing = false;
         }
+    }
+
+    // Report findings as soon as their location is known, so a finding
+    // budget spent by later findings still keeps them.
+    fn flush(&mut self, rec: &mut Recorder<'_>) -> Result<()> {
+        if self.placed.len() > 1 {
+            self.placed.sort_unstable_by_key(|f| f.0);
+        }
+        for (_, category, location, reason) in self.placed.drain(..) {
+            rec.dropped(category, location, reason)?;
+        }
+        Ok(())
     }
 
     fn finish(&mut self, paragraphs: usize, rec: &mut Recorder<'_>) -> Result<()> {
@@ -528,25 +552,23 @@ impl Tracker {
             )
         {
             // The parser ends a top-level cell here in any destination.
-            if main && self.state.dest == Destination::Text {
-                self.main
-                    .end_paragraph(if name == "row" || self.state.nesting >= 2 {
-                        Owner::Table
-                    } else {
-                        Owner::Cell
-                    });
+            let foreign = !(main && self.state.dest == Destination::Text);
+            if !foreign {
+                let nested = name == "row" || self.state.nesting >= 2;
+                let end = if nested { Owner::Table } else { Owner::Cell };
+                self.main.end_paragraph(end, nested);
             }
-            self.main.cell_end(name == "row", at, model);
+            self.main.cell_end(name == "row", foreign, at, model);
             return;
         }
         if !main || self.state.dest != Destination::Text {
             return;
         }
         match name {
-            "nestcell" => self.main.end_paragraph(Owner::Table),
+            "nestcell" => self.main.end_paragraph(Owner::Table, true),
             "par" | "sect" => {
                 let owner = self.owner();
-                self.main.end_paragraph(owner);
+                self.main.end_paragraph(owner, owner == Owner::Table);
                 if owner == Owner::Body {
                     if name == "par" {
                         self.main.body_paragraph(self.state.deleted);

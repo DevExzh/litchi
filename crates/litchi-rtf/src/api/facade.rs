@@ -170,7 +170,9 @@ impl Package {
     /// Visit original control arguments alongside the parsed model. This lets
     /// consumers resolve palette indices and note destinations without a second
     /// parse or buffering the token stream. The visitor also receives each
-    /// token's source position, which [`Tree::outer_cell_end`] reports.
+    /// token's offset in the parser's decoded source text, which is not a
+    /// byte offset into `input`. [`Tree::outer_cell_end`] reports cell
+    /// terminators by the same offset.
     ///
     /// # Errors
     /// Returns the same native parsing or resource errors as [`Self::from_bytes_with_options`].

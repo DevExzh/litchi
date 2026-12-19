@@ -657,12 +657,13 @@ fn invalid_selectors_distinguish_cells_and_their_notes_from_body_text() {
     };
     assert_eq!(
         selector_locations(input),
+        // Each finding is reported once its location is known.
         [
-            ("93".into(), cell(0)),
             ("94".into(), note(Story::Footnote)),
+            ("93".into(), cell(0)),
             ("95".into(), cell(1)),
-            ("96".into(), main),
             ("97".into(), note(Story::Endnote)),
+            ("96".into(), main),
         ]
     );
 }
@@ -815,9 +816,9 @@ fn paragraph_defaults_do_not_end_a_table_row() {
         [
             ("91".into(), cell(0, 0)),
             ("92".into(), cell(0, 1)),
-            ("93".into(), main),
             ("94".into(), cell(1, 0)),
             ("95".into(), cell(1, 1)),
+            ("93".into(), main),
         ]
     );
     let early = concat!(

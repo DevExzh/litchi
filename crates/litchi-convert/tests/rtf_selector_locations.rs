@@ -3,18 +3,24 @@
 //! nested cells and row definitions, or the main-story paragraph.
 #![cfg(feature = "rtf")]
 
-use litchi_convert::{FileFormat, Location, Options, Reason, convert};
+use litchi_convert::{FileFormat, Limits, Location, Options, Reason, convert};
 
 const PALETTE: &str = r"{\rtf1\ansi{\colortbl;\red255\green0\blue0;}";
 
 // Name, document after the palette, and the selector indices with their
-// locations in source order. `NOTE` is a note reference moved out of a cell.
+// locations in source order. Findings are reported as their locations are
+// resolved, so the comparison ignores order. `NOTE` is a note reference moved out of a cell.
 // `None` marks a document the parser refuses.
 const CASES: &[(&str, &str, Option<&str>)] = &[
     (
         "after-nest",
         r#"\trowd\cellx5000\pard\intbl\itap1 {\pard\intbl\itap2\cf91 X\nestcell}{\*\nesttableprops\itap2\trowd\clcbpat80\cellx800\nestrow}{\nonesttables\par}\pard\cf92\intbl A\cell\row\pard\cf98 Body\par}"#,
         Some("91=T0,80=T0,92=C0.0.0,98=Main0"),
+    ),
+    (
+        "annotation-cell-in-cell",
+        r#"\trowd\cellx2000\pard\intbl\cf81 A{\*\atnid M}{\*\atnauthor E}\chatn{\*\annotation\pard\intbl\cf82 N\cell}\cf83 B\cell\row\pard\cf84 End\par}"#,
+        Some("82=Comment0,81=C0.0.0,83=C0.0.0,84=Main0"),
     ),
     (
         "b2b-tables",
@@ -177,6 +183,11 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
         Some("91=C0.0.0,92=C0.0.1"),
     ),
     (
+        "endnote-row-ends-cell",
+        r#"\trowd\cellx2000\pard\intbl\cf81 A{\footnote\ftnalt\pard F\row}\cell\row\pard\cf82 One\par}"#,
+        Some("81=C0.0.0,NOTE=C0.0.0,82=Main0"),
+    ),
+    (
         "field-only-header",
         r#"{\headerl{\field{\*\fldinst PAGE}{\fldrslt 1}}}{\headerr\cf92 Next}Body\par}"#,
         Some("92=Header1"),
@@ -215,6 +226,21 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
         "footerl-1",
         r#"{\footerl\cf91 Header{\footnote\ftnalt\cf92 Note}\cf93 End}Body{\footnote\cf94 BodyNote}\cf95 Z\par}"#,
         Some("91=Footer0,92=Footer0,93=Footer0,94=Footnote0,95=Main0"),
+    ),
+    (
+        "footnote-cell-ends-cell",
+        r#"\trowd\cellx2000\cellx4000\pard\intbl\cf81 A{\footnote\pard F\cell}\cf82 B\cell\row\pard\cf84 One\par}"#,
+        Some("81=C0.0.0,NOTE=C0.0.0,82=C0.0.1,84=Main0"),
+    ),
+    (
+        "footnote-row-ends-cell",
+        r#"\trowd\cellx2000\pard\intbl\cf81 A{\footnote\pard F\row}\cell\row\pard\cf82 One\par}"#,
+        Some("81=C0.0.0,NOTE=C0.0.0,82=Main0"),
+    ),
+    (
+        "footnote-row-in-cell",
+        r#"\trowd\cellx2000\pard\intbl A{\footnote\pard F\row}\cell\row\pard\cf81 One\par\pard\cf82 Two\par}"#,
+        Some("NOTE=C0.0.0,81=Main0,82=Main1"),
     ),
     (
         "group-end-row",
@@ -567,6 +593,11 @@ const CASES: &[(&str, &str, Option<&str>)] = &[
         Some("91=C0.0.0,92=C0.0.0,93=C0.0.1,94=C0.0.1,95=Main0"),
     ),
     (
+        "shape-text-row-in-cell",
+        r#"\trowd\cellx2000\pard\intbl\cf81 A{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\intbl\cf82 S\cell\row}}}\cf83 B\cell\row\pard\cf84 End\par}"#,
+        Some("82=TextBox0,81=C0.0.0,83=C0.0.0,84=Main0"),
+    ),
+    (
         "split",
         r#"\trowd\cellx2200\cellx4400\pard\intbl\cf91 A\cell\cf92 B\cell\pard\row\pard\cf93 Middle\par\trowd\cellx2200\cellx4400\pard\intbl\cf94 D\cell\cf95 E\cell\pard\row\pard\cf96 Body}"#,
         Some("91=C0.0.0,92=C0.0.1,93=Main0,94=C1.0.0,95=C1.0.1,96=Main1"),
@@ -712,9 +743,17 @@ fn selector_locations_follow_the_parsed_structure() {
                     },
                     _ => None,
                 });
-            findings.collect::<Vec<_>>().join(",")
+            let mut findings = findings.collect::<Vec<_>>();
+            findings.sort_unstable();
+            findings
         });
-        if actual.as_deref() != *expected {
+        let wanted = expected.map(|expected| {
+            let parts = expected.split(',').filter(|part| !part.is_empty());
+            let mut wanted = parts.map(str::to_owned).collect::<Vec<_>>();
+            wanted.sort_unstable();
+            wanted
+        });
+        if actual != wanted {
             failures.push(format!("{name}: expected {expected:?}, got {actual:?}"));
         }
     }
@@ -735,6 +774,29 @@ fn unstarred_nested_table_properties_report_nothing_new() {
     .unwrap();
     assert!(
         !result.report.has_dropped(),
+        "{:?}",
+        result.report.findings()
+    );
+}
+
+#[test]
+fn resolved_selectors_survive_a_spent_finding_budget() {
+    // Later unmapped controls spend the budget before the parse ends.
+    let input = format!(
+        r"{PALETTE}\trowd\cellx2000\pard\intbl\cf81 A\cell\row\pard {}Body\par}}",
+        r"{\*\unknowndest x}".repeat(40)
+    );
+    let options = Options::new().limits(Limits::new().max_findings(8));
+    let result = convert(input.as_bytes(), FileFormat::Docx, &options).unwrap();
+    assert!(result.report.omitted_findings() > 0);
+    assert!(
+        result.report.findings().iter().any(|f| matches!(
+            (&f.reason, &f.location),
+            (
+                Reason::UnreadableColorSelector { index, .. },
+                Location::TableCell { table: 0, row: 0, column: 0 },
+            ) if index == "81"
+        )),
         "{:?}",
         result.report.findings()
     );

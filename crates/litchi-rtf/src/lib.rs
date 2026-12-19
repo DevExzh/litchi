@@ -152,7 +152,7 @@ pub mod transport {
 /// This interface exposes format-specific structure. Ordinary read-only code
 /// should prefer [`crate::Document`].
 pub mod raw {
-    pub use crate::model::document::Tree;
+    pub use crate::model::document::{OuterCellEnd, Tree};
     pub use crate::native::*;
 }
 
