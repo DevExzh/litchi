@@ -214,6 +214,17 @@ fn fixture_with_parts(
     sheet_relationships: Option<String>,
     signed: bool,
 ) -> Vec<u8> {
+    fixture_with_layout(sheet_xml, sheet_relationships, signed, true)
+}
+
+/// Without `rels_default`, the manifest maps each existing relationships
+/// part through its own Override instead of a `rels` Default.
+fn fixture_with_layout(
+    sheet_xml: String,
+    sheet_relationships: Option<String>,
+    signed: bool,
+    rels_default: bool,
+) -> Vec<u8> {
     let workbook_xml = format!(
         r#"<workbook xmlns="{SML}" xmlns:r="{REL}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rIdSheet"/><sheet name="Second" sheetId="2" r:id="rIdSecond"/></sheets></workbook>"#
     );
@@ -221,8 +232,24 @@ fn fixture_with_parts(
         r#"<worksheet xmlns="{SML}"><sheetData/><!--{SECOND_MARKER}{}--></worksheet>"#,
         "x".repeat(16 * 1024)
     );
+    let rels_mapping = if rels_default {
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#.to_owned()
+    } else {
+        let mut overrides = String::new();
+        let mut parts = vec!["/_rels/.rels", "/xl/_rels/workbook.xml.rels"];
+        if sheet_relationships.is_some() {
+            parts.push("/xl/worksheets/_rels/sheet1.xml.rels");
+        }
+        for part in parts {
+            overrides.push_str(&format!(
+                r#"<Override PartName="{part}" ContentType="{}"/>"#,
+                ct::OPC_RELATIONSHIPS
+            ));
+        }
+        overrides
+    };
     let mut content_types = format!(
-        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="{MAIN}" ContentType="{}"/><Override PartName="{SHEET}" ContentType="{}"/><Override PartName="{SECOND}" ContentType="{}"/>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{rels_mapping}<Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="{MAIN}" ContentType="{}"/><Override PartName="{SHEET}" ContentType="{}"/><Override PartName="{SECOND}" ContentType="{}"/>"#,
         ct::SML_SHEET_MAIN,
         ct::SML_WORKSHEET,
         ct::SML_WORKSHEET,
@@ -968,6 +995,55 @@ fn putting_an_identical_link_keeps_source_bytes() {
     let existing = edit.values().unwrap()[1].clone();
     assert!(!edit.put(existing).unwrap());
     let commit = edit.commit().unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit_bytes(&commit), source_bytes);
+}
+
+#[test]
+fn created_relationships_part_gets_a_content_type_without_a_rels_default() {
+    let sheet = format!(r#"<worksheet xmlns="{SML}"><sheetData/></worksheet>"#);
+    for rels_default in [false, true] {
+        let source_bytes = fixture_with_layout(sheet.clone(), None, false, rels_default);
+        let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+        let added = external("A1", NEW_EXTERNAL_TARGET, None, None);
+        edit.put(added.clone()).unwrap();
+        let output = commit_bytes(&edit.commit().unwrap());
+        assert_eq!(eager_links(&output), vec![added]);
+        let read = |bytes: &[u8]| {
+            soapberry_zip::office::ArchiveReader::new(
+                bytes,
+                soapberry_zip::office::ArchiveLimits::default(),
+            )
+            .unwrap()
+            .read("[Content_Types].xml")
+            .unwrap()
+        };
+        let types = String::from_utf8(read(&output)).unwrap();
+        let override_entry = format!(
+            r#"<Override PartName="/xl/worksheets/_rels/sheet1.xml.rels" ContentType="{}"/>"#,
+            ct::OPC_RELATIONSHIPS
+        );
+        if rels_default {
+            assert_eq!(read(&output), read(&source_bytes));
+        } else {
+            assert!(types.contains(&override_entry), "{types}");
+        }
+    }
+}
+
+#[test]
+fn an_edit_that_changes_and_restores_every_link_keeps_source_bytes() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    let original = edit.values().unwrap();
+    edit.put(external("C3", NEW_EXTERNAL_TARGET, Some("other"), None))
+        .unwrap();
+    edit.put(internal("A1", "Sheet1!Z9", None, None)).unwrap();
+    for link in original {
+        assert!(edit.put(link).unwrap());
+    }
+    let commit = edit.commit().unwrap();
+    assert!(!commit.diagnostics().changed());
     assert!(commit.patch().is_noop());
     assert_eq!(commit_bytes(&commit), source_bytes);
 }
