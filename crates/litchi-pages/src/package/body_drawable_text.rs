@@ -543,16 +543,63 @@ fn read_storage(
         message.data.len(),
         maximum.saturating_sub(retained),
     )?;
-    let text =
-        litchi_iwa_text_wire::from_bytes(&message.data, limits).map_err(|error| match error {
-            litchi_iwa_text_wire::Error::TooManyTextBytes { actual, limit } => Error::Limit {
-                kind: LimitKind::TextBytes,
-                observed: retained.saturating_add(actual) as u64,
-                maximum: retained.saturating_add(limit).min(maximum) as u64,
-            },
-            _ => Error::InvalidSource,
-        })?;
+    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
+        .map_err(|error| storage_error(error, retained, maximum, limits.max_text_bytes()))?;
     Ok(text.into_text())
+}
+
+/// Map a storage decode failure. Resource limits stay limits, as on the
+/// read path, so an oversized storage is never reported as malformed.
+fn storage_error(
+    error: litchi_iwa_text_wire::Error,
+    retained: usize,
+    maximum: usize,
+    max_text_bytes: usize,
+) -> Error {
+    use litchi_iwa_common::{Error as WireError, LimitKind as WireLimit};
+    use litchi_iwa_text_wire::Error as TextError;
+    let text_maximum = retained.saturating_add(max_text_bytes).min(maximum);
+    let limit = |kind, observed: usize, maximum: usize| Error::Limit {
+        kind,
+        observed: observed as u64,
+        maximum: maximum as u64,
+    };
+    match error {
+        TextError::TooManyTextBytes { actual, .. } => limit(
+            LimitKind::TextBytes,
+            retained.saturating_add(actual),
+            text_maximum,
+        ),
+        TextError::TextLengthOverflow => limit(
+            LimitKind::TextBytes,
+            text_maximum.saturating_add(1),
+            text_maximum,
+        ),
+        TextError::TooManyFragments { actual, limit: max } => {
+            limit(LimitKind::PayloadItems, actual, max)
+        },
+        TextError::Common(WireError::LimitExceeded {
+            kind,
+            observed,
+            limit: max,
+        }) => limit(
+            match kind {
+                WireLimit::InputBytes => LimitKind::InputBytes,
+                WireLimit::OutputBytes => LimitKind::OutputBytes,
+                WireLimit::Fields => LimitKind::WireFields,
+                WireLimit::Nesting => LimitKind::WireNesting,
+                WireLimit::RewriteWork => LimitKind::WireWork,
+                WireLimit::TableRows
+                | WireLimit::TableColumns
+                | WireLimit::TableCells
+                | WireLimit::MaterializedCells => LimitKind::PayloadItems,
+            },
+            observed,
+            max,
+        ),
+        TextError::Common(WireError::Allocation { amount, .. }) => Error::Allocation { amount },
+        _ => Error::InvalidSource,
+    }
 }
 
 fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc<str>), Error> {
@@ -750,4 +797,70 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         },
         diagnostics: Diagnostics { changed: true },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use litchi_iwa_text_wire::Error as TextError;
+
+    #[test]
+    fn storage_decode_limits_stay_limits() {
+        let limit = |kind, observed, maximum| Error::Limit {
+            kind,
+            observed,
+            maximum,
+        };
+        for (error, expected) in [
+            (
+                TextError::TooManyTextBytes {
+                    actual: 20,
+                    limit: 8,
+                },
+                limit(LimitKind::TextBytes, 25, 13),
+            ),
+            (
+                TextError::TextLengthOverflow,
+                limit(LimitKind::TextBytes, 14, 13),
+            ),
+            (
+                TextError::TooManyFragments {
+                    actual: 7,
+                    limit: 6,
+                },
+                limit(LimitKind::PayloadItems, 7, 6),
+            ),
+            (
+                TextError::Common(litchi_iwa_common::Error::LimitExceeded {
+                    kind: litchi_iwa_common::LimitKind::Nesting,
+                    observed: 65,
+                    limit: 64,
+                }),
+                limit(LimitKind::WireNesting, 65, 64),
+            ),
+            (
+                TextError::Common(litchi_iwa_common::Error::Allocation {
+                    resource: "fragments",
+                    amount: 9,
+                }),
+                Error::Allocation { amount: 9 },
+            ),
+            (
+                TextError::InvalidUtf8 {
+                    fragment: 0,
+                    valid_up_to: 1,
+                },
+                Error::InvalidSource,
+            ),
+        ] {
+            // Five bytes retained before this storage, eight admitted for
+            // it, thirteen overall.
+            assert_eq!(storage_error(error, 5, 100, 8), expected);
+        }
+        // The overall maximum caps the reported text maximum.
+        assert_eq!(
+            storage_error(TextError::TextLengthOverflow, 5, 10, 8),
+            limit(LimitKind::TextBytes, 11, 10)
+        );
+    }
 }
