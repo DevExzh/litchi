@@ -169,9 +169,10 @@ pub(super) fn open(
                 {
                     rendering.rtf_mark(&tracker.state);
                 }
-                status = tracker
-                    .visit(item, at, model, rec)
-                    .and_then(|()| tracker.main.flush(rec));
+                status = tracker.visit(item, at, model, rec);
+                if status.is_ok() && !tracker.main.placed.is_empty() {
+                    status = tracker.main.flush(rec);
+                }
                 rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
             }
         })
