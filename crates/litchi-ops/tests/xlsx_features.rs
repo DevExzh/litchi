@@ -967,6 +967,90 @@ fn features_compose_with_cell_writes() {
 }
 
 #[test]
+fn hyperlinks_on_a_new_sheet_add_set_and_remove() {
+    let file = workbook()
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Links ✓"),
+        )
+        .unwrap()
+        .file
+        .set(
+            "/Links ✓/A1",
+            props! { litchi_ops::Key::wire("value") => "Repo", litchi_ops::Key::wire("link") => "https://example.com/仓库", litchi_ops::Key::wire("tooltip") => "打开" },
+        )
+        .unwrap()
+        .add(
+            "/Links ✓",
+            NewNode::wire("hyperlink")
+                .prop(litchi_ops::Key::wire("ref"), "B2:C3")
+                .prop(litchi_ops::Key::wire("location"), "Sheet1!A1")
+                .prop(litchi_ops::Key::wire("display"), "Top"),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        assert_eq!(file.query("hyperlink").unwrap().count(), 2);
+        assert_eq!(
+            prop(&file, "/Links ✓/hyperlink[1]", "url").as_deref(),
+            Some("https://example.com/仓库")
+        );
+        assert_eq!(
+            prop(&file, "/Links ✓/hyperlink[1]", "tooltip").as_deref(),
+            Some("打开")
+        );
+        assert_eq!(
+            prop(&file, "/Links ✓/hyperlink[2]", "ref").as_deref(),
+            Some("B2:C3")
+        );
+        assert_eq!(
+            prop(&file, "/Links ✓/hyperlink[2]", "display").as_deref(),
+            Some("Top")
+        );
+    }
+    let file = file
+        .set(
+            "/Links ✓/hyperlink[1]",
+            props! { litchi_ops::Key::wire("url") => "https://example.com/new" },
+        )
+        .unwrap();
+    let file = reopen(&file, false);
+    assert_eq!(
+        prop(&file, "/Links ✓/hyperlink[1]", "url").as_deref(),
+        Some("https://example.com/new")
+    );
+    let file = file.remove("/Links ✓/hyperlink[1]").unwrap();
+    let file = file.remove("/Links ✓/hyperlink[1]").unwrap();
+    assert_eq!(reopen(&file, true).query("hyperlink").unwrap().count(), 0);
+}
+
+#[test]
+fn a_transaction_adds_a_sheet_and_links_it() {
+    let file = workbook();
+    let commit = file
+        .edit(|transaction| {
+            let added = transaction.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Data"),
+            )?;
+            transaction.add(
+                &added,
+                NewNode::wire("hyperlink")
+                    .prop(litchi_ops::Key::wire("ref"), "A1")
+                    .prop(litchi_ops::Key::wire("url"), "https://example.com/data"),
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let file = reopen(commit.file(), true);
+    assert_eq!(
+        prop(&file, "/Data/hyperlink[1]", "url").as_deref(),
+        Some("https://example.com/data")
+    );
+}
+
+#[test]
 fn a_new_cell_link_replaces_the_hyperlink_and_none_is_a_no_op_without_one() {
     let file = workbook()
         .set(

@@ -305,3 +305,413 @@ fn hyperlink_values_reject_non_stable_xml_whitespace() {
         assert!(Hyperlink::internal(HyperlinkReference::new("A1").unwrap(), location).is_err());
     }
 }
+
+fn sheet_links(workbook: &Package, name: &str) -> Vec<Hyperlink> {
+    workbook
+        .workbook_ref()
+        .sheet(name)
+        .unwrap()
+        .unwrap()
+        .hyperlinks()
+        .unwrap()
+}
+
+/// The part name of the one worksheet that is not `Sheet1`.
+fn added_sheet_part(raw: &litchi_opc::OpcPackage) -> PackURI {
+    let mut parts = raw.iter_parts().filter(|part| {
+        part.partname().as_str() != "/xl/worksheets/sheet1.xml"
+            && part.content_type() == litchi_opc::constants::content_type::SML_WORKSHEET
+    });
+    let part = parts.next().unwrap().partname().clone();
+    assert!(parts.next().is_none());
+    part
+}
+
+fn zip_member(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    soapberry_zip::office::ArchiveReader::new(
+        bytes,
+        soapberry_zip::office::ArchiveLimits::default(),
+    )
+    .unwrap()
+    .read(name)
+    .ok()
+}
+
+fn full(reference: &str, location: Option<&str>, url: Option<&str>) -> Hyperlink {
+    Hyperlink::new(
+        HyperlinkReference::new(reference).unwrap(),
+        location.map(str::to_owned),
+        url.map(str::to_owned),
+        Some(format!("Show {reference}")),
+        Some(format!("Tip {reference}")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn new_sheet_hyperlinks_commit_reopen_and_read_back() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    let staged = vec![
+        full("A1", Some("Sheet1!B2"), None),
+        full("B2:C3", None, Some("https://example.test/range?a=1&b=2")),
+        full(
+            "D4",
+            Some("frag"),
+            Some("https://example.test/with-location"),
+        ),
+    ];
+    {
+        let mut sheet = edit.add("Links").unwrap();
+        sheet.set("A1", "go").unwrap();
+        for link in &staged {
+            sheet.put_hyperlink(link.clone()).unwrap();
+        }
+    }
+    let commit = edit.commit().unwrap();
+    let recorded = commit
+        .patch()
+        .changes()
+        .iter()
+        .filter_map(|change| match change {
+            litchi_xlsx::Change::Hyperlink {
+                sheet,
+                before,
+                after,
+                ..
+            } => {
+                assert_eq!(&**sheet, "Links");
+                assert!(before.is_none());
+                after.clone()
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, staged);
+    let bytes = commit.into_package().to_plain_bytes().unwrap();
+
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(sheet_links(&reopened, "Links"), staged);
+    assert!(sheet_links(&reopened, "Sheet1").is_empty());
+
+    let raw = reopened.into_plain_opc();
+    let part = raw.get_part(&added_sheet_part(&raw)).unwrap();
+    let relationships = part.rels().iter().collect::<Vec<_>>();
+    assert_eq!(relationships.len(), 2);
+    for (index, target) in [
+        "https://example.test/range?a=1&b=2",
+        "https://example.test/with-location",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let relationship = part.rels().get(&format!("rId{}", index + 1)).unwrap();
+        assert_eq!(relationship.target_ref(), target);
+        assert_eq!(relationship.reltype(), rt::HYPERLINK);
+        assert_eq!(relationship.target_mode(), TargetMode::External);
+    }
+    let rels_name = format!(
+        "xl/worksheets/_rels/{}.rels",
+        part.partname().as_str().rsplit('/').next().unwrap()
+    );
+    assert!(zip_member(&bytes, &rels_name).is_some());
+    let types = String::from_utf8(zip_member(&bytes, "[Content_Types].xml").unwrap()).unwrap();
+    assert!(types.contains(
+        r#"Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml""#
+    ));
+}
+
+#[test]
+fn new_sheet_internal_hyperlinks_create_no_relationships_part() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    edit.add("Inner")
+        .unwrap()
+        .put_hyperlink(internal("C3", "Sheet1!A1"))
+        .unwrap();
+    let bytes = edit
+        .commit()
+        .unwrap()
+        .into_package()
+        .to_plain_bytes()
+        .unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        sheet_links(&reopened, "Inner"),
+        vec![internal("C3", "Sheet1!A1")]
+    );
+    let raw = reopened.into_plain_opc();
+    let part = added_sheet_part(&raw);
+    assert!(raw.get_part(&part).unwrap().rels().is_empty());
+    let name = part.as_str().rsplit('/').next().unwrap();
+    assert!(zip_member(&bytes, &format!("xl/worksheets/_rels/{name}.rels")).is_none());
+}
+
+#[test]
+fn new_sheet_hyperlink_replace_and_remove_in_the_same_session() {
+    let base = workbook();
+
+    let mut plain = base.edit().unwrap();
+    plain.add("Plain").unwrap().set("A1", 1_i32).unwrap();
+    let plain = plain
+        .commit()
+        .unwrap()
+        .into_package()
+        .to_plain_bytes()
+        .unwrap();
+
+    let mut edit = base.edit().unwrap();
+    {
+        let mut sheet = edit.add("Plain").unwrap();
+        sheet.set("A1", 1_i32).unwrap();
+        sheet
+            .put_hyperlink(external("A1", "https://example.test/first"))
+            .unwrap();
+        sheet
+            .put_hyperlink(external("A1", "https://example.test/second"))
+            .unwrap();
+        sheet.put_hyperlink(internal("B1:B4", "Sheet1!A1")).unwrap();
+        let removed = sheet
+            .remove_hyperlink(HyperlinkReference::new("B1:B4").unwrap())
+            .unwrap();
+        assert_eq!(removed, Some(internal("B1:B4", "Sheet1!A1")));
+        assert_eq!(
+            sheet
+                .remove_hyperlink(HyperlinkReference::new("B1:B4").unwrap())
+                .unwrap(),
+            None
+        );
+    }
+    let replaced = edit.commit().unwrap().into_package();
+    assert_eq!(
+        sheet_links(&replaced, "Plain"),
+        vec![external("A1", "https://example.test/second")]
+    );
+    let raw = Package::from_bytes(&replaced.to_plain_bytes().unwrap())
+        .unwrap()
+        .into_plain_opc();
+    let part = raw.get_part(&added_sheet_part(&raw)).unwrap();
+    assert_eq!(part.rels().len(), 1);
+    assert_eq!(
+        part.rels().get("rId1").unwrap().target_ref(),
+        "https://example.test/second"
+    );
+
+    // Staging and then removing every link leaves the same bytes as never
+    // staging one.
+    let mut edit = base.edit().unwrap();
+    {
+        let mut sheet = edit.add("Plain").unwrap();
+        sheet.set("A1", 1_i32).unwrap();
+        sheet
+            .put_hyperlink(external("A1", "https://example.test/gone"))
+            .unwrap();
+        sheet
+            .remove_hyperlink(HyperlinkReference::new("A1").unwrap())
+            .unwrap();
+    }
+    let removed = edit.commit().unwrap();
+    assert!(
+        !removed
+            .patch()
+            .changes()
+            .iter()
+            .any(|change| matches!(change, litchi_xlsx::Change::Hyperlink { .. }))
+    );
+    assert_eq!(removed.into_package().to_plain_bytes().unwrap(), plain);
+}
+
+#[test]
+fn hyperlinks_on_a_sheet_added_by_an_earlier_session() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    edit.add("Later")
+        .unwrap()
+        .put_hyperlink(external("A1", "https://example.test/one"))
+        .unwrap();
+    let first = edit.commit().unwrap().into_package();
+    let first_bytes = first.to_plain_bytes().unwrap();
+
+    // An equal value is no change and keeps the bytes.
+    let mut edit = first.edit().unwrap();
+    edit.sheet("Later")
+        .unwrap()
+        .unwrap()
+        .put_hyperlink(external("A1", "https://example.test/one"))
+        .unwrap();
+    let same = edit.commit().unwrap();
+    assert!(same.patch().is_noop());
+    assert_eq!(same.into_package().to_plain_bytes().unwrap(), first_bytes);
+
+    // Replace keeps the relationship ID; a second external link gets a new one.
+    let mut edit = first.edit().unwrap();
+    {
+        let mut sheet = edit.sheet("Later").unwrap().unwrap();
+        sheet
+            .put_hyperlink(external("A1", "https://example.test/two"))
+            .unwrap();
+        sheet
+            .put_hyperlink(external("C1", "https://example.test/three"))
+            .unwrap();
+    }
+    let second = edit.commit().unwrap().into_package();
+    let reopened = Package::from_bytes(&second.to_plain_bytes().unwrap()).unwrap();
+    assert_eq!(
+        sheet_links(&reopened, "Later"),
+        vec![
+            external("A1", "https://example.test/two"),
+            external("C1", "https://example.test/three"),
+        ]
+    );
+    let raw = reopened.into_plain_opc();
+    let part = raw.get_part(&added_sheet_part(&raw)).unwrap();
+    assert_eq!(
+        part.rels().get("rId1").unwrap().target_ref(),
+        "https://example.test/two"
+    );
+    assert_eq!(part.rels().len(), 2);
+
+    // Removing every link drops every relationship.
+    let mut edit = second.edit().unwrap();
+    {
+        let mut sheet = edit.sheet("Later").unwrap().unwrap();
+        for reference in ["A1", "C1"] {
+            assert!(
+                sheet
+                    .remove_hyperlink(HyperlinkReference::new(reference).unwrap())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+    let cleared = edit.commit().unwrap().into_package();
+    let reopened = Package::from_bytes(&cleared.to_plain_bytes().unwrap()).unwrap();
+    assert!(sheet_links(&reopened, "Later").is_empty());
+    let raw = reopened.into_plain_opc();
+    assert!(
+        raw.get_part(&added_sheet_part(&raw))
+            .unwrap()
+            .rels()
+            .is_empty()
+    );
+}
+
+#[test]
+fn new_sheet_unicode_hyperlinks_round_trip() {
+    let base = workbook();
+    let link = Hyperlink::new(
+        HyperlinkReference::new("B2").unwrap(),
+        Some("'Données ✓'!A1".to_owned()),
+        Some("https://例え.テスト/パス?名前=値#片".to_owned()),
+        Some("表示 — ñ 😀".to_owned()),
+        Some("ヒント «quote» & <tag>".to_owned()),
+    )
+    .unwrap();
+    let mut edit = base.edit().unwrap();
+    edit.add("Données ✓")
+        .unwrap()
+        .put_hyperlink(link.clone())
+        .unwrap();
+    let bytes = edit
+        .commit()
+        .unwrap()
+        .into_package()
+        .to_plain_bytes()
+        .unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(sheet_links(&reopened, "Données ✓"), vec![link]);
+}
+
+#[test]
+fn unrelated_edits_keep_a_linked_new_sheet_byte_identical() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    edit.add("Linked")
+        .unwrap()
+        .put_hyperlink(external("A1", "https://example.test/kept"))
+        .unwrap();
+    let linked = edit.commit().unwrap().into_package();
+    let before = Package::from_bytes(&linked.to_plain_bytes().unwrap())
+        .unwrap()
+        .into_plain_opc();
+    let part = added_sheet_part(&before);
+
+    let mut edit = linked.edit().unwrap();
+    edit.sheet("Sheet1")
+        .unwrap()
+        .unwrap()
+        .set("A1", "unrelated")
+        .unwrap();
+    let after = Package::from_bytes(
+        &edit
+            .commit()
+            .unwrap()
+            .into_package()
+            .to_plain_bytes()
+            .unwrap(),
+    )
+    .unwrap()
+    .into_plain_opc();
+    let old = before.get_part(&part).unwrap();
+    let new = after.get_part(&part).unwrap();
+    assert_eq!(new.blob(), old.blob());
+    assert_eq!(new.rels().len(), old.rels().len());
+    for relationship in old.rels().iter() {
+        let other = new.rels().get(relationship.r_id()).unwrap();
+        assert_eq!(other.target_ref(), relationship.target_ref());
+        assert_eq!(other.reltype(), relationship.reltype());
+        assert_eq!(other.target_mode(), relationship.target_mode());
+    }
+}
+
+#[test]
+fn new_sheet_hyperlink_patch_replays_and_inverts() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    {
+        let mut sheet = edit.add("Patched").unwrap();
+        sheet
+            .put_hyperlink(external("A1", "https://example.test/patch"))
+            .unwrap();
+        sheet.put_hyperlink(internal("B2", "Sheet1!A1")).unwrap();
+    }
+    let (after, patch) = edit.commit().unwrap().into_parts();
+
+    let replayed = base.apply(&patch).unwrap().into_package();
+    assert_eq!(
+        replayed.to_plain_bytes().unwrap(),
+        after.to_plain_bytes().unwrap()
+    );
+    let restored = after.apply(&patch.inverse()).unwrap().into_package();
+    assert_eq!(
+        restored.to_plain_bytes().unwrap(),
+        base.to_plain_bytes().unwrap()
+    );
+}
+
+#[test]
+fn strict_new_sheet_external_hyperlink_uses_strict_relationship() {
+    let base = strict_workbook();
+    let mut edit = base.edit().unwrap();
+    edit.add("Strict")
+        .unwrap()
+        .put_hyperlink(external("A1", "https://example.test/strict-new"))
+        .unwrap();
+    let bytes = edit
+        .commit()
+        .unwrap()
+        .into_package()
+        .to_plain_bytes()
+        .unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        sheet_links(&reopened, "Strict"),
+        vec![external("A1", "https://example.test/strict-new")]
+    );
+    let raw = reopened.into_plain_opc();
+    let part = raw.get_part(&added_sheet_part(&raw)).unwrap();
+    assert_eq!(
+        part.rels().get("rId1").unwrap().reltype(),
+        rt::STRICT_HYPERLINK
+    );
+}

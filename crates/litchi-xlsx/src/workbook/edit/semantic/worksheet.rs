@@ -35,8 +35,8 @@ use super::super::model::{
 };
 use super::super::svg::{PictureSelector, SvgInput};
 use super::super::validation::{
-    Added, FinalOrder, MergeIntent, MoveIntent, OrderPlan, PanesAction, Placement, SheetActions,
-    TabAction, Target, pending_merge,
+    Added, FinalOrder, HyperlinkAction, MergeIntent, MoveIntent, OrderPlan, PanesAction, Placement,
+    SheetActions, TabAction, Target, pending_merge,
 };
 use super::super::{
     ActiveTab, Change, Commit, Conflict, ConflictSet, JoinError, JoinFailure, PackageChange, Patch,
@@ -45,7 +45,10 @@ use super::super::{
 use super::super::{codec, package};
 
 use super::layout::{Column, Defaults, Row};
-use super::transaction::{AddedCaptureReservation, CaptureBudget, CaptureFacet, Edit};
+use super::transaction::{
+    AddedCaptureReservation, CaptureBudget, CaptureFacet, Edit, MAX_HYPERLINK_EDITS,
+    hyperlink_action_retained_bytes,
+};
 
 /// Transaction-scoped state editor for any workbook sheet tab.
 #[derive(Debug)]
@@ -2425,6 +2428,70 @@ impl NewSheet<'_> {
         selector: impl Into<crate::web::Selector<'key>>,
     ) -> Option<WebBinding> {
         self.added.actions.web.as_mut()?.remove(selector)
+    }
+
+    /// Insert or replace one typed hyperlink on this pending worksheet by its
+    /// checked range.
+    ///
+    /// External targets are inert strings. The worksheet's relationships part
+    /// is created at commit only when an external target needs it.
+    pub fn put_hyperlink(&mut self, hyperlink: crate::hyperlinks::Hyperlink) -> Result<&mut Self> {
+        let address = hyperlink.reference().range().start();
+        let key = crate::hyperlinks::model::reference_key(hyperlink.reference().range());
+        let hyperlinks = &self.added.actions.hyperlinks;
+        if !hyperlinks.contains_key(&key) && hyperlinks.len() >= MAX_HYPERLINK_EDITS {
+            return Err(invalid(format!(
+                "worksheet hyperlink edit exceeds the {MAX_HYPERLINK_EDITS}-operation limit"
+            )));
+        }
+        let action = HyperlinkAction::Put(hyperlink);
+        let retained = self
+            .hyperlink_bytes_at(address, Some(key))
+            .saturating_add(hyperlink_action_retained_bytes(&action));
+        if let Some(budget) = self.capture_budget.as_mut() {
+            budget.set_new_sheet_relationship(self.index, address, retained)?;
+        }
+        self.added.actions.hyperlinks.insert(key, action);
+        Ok(self)
+    }
+
+    /// Remove one pending hyperlink selected by its checked cell or range
+    /// reference, returning it. A new worksheet has no source hyperlinks, so
+    /// `Ok(None)` means none was staged for that range.
+    pub fn remove_hyperlink(
+        &mut self,
+        reference: crate::hyperlinks::HyperlinkReference,
+    ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
+        let address = reference.range().start();
+        let key = crate::hyperlinks::model::reference_key(reference.range());
+        let Some(action) = self.added.actions.hyperlinks.remove(&key) else {
+            return Ok(None);
+        };
+        let retained = self.hyperlink_bytes_at(address, None);
+        if let Some(budget) = self.capture_budget.as_mut()
+            && let Err(error) = budget.set_new_sheet_relationship(self.index, address, retained)
+        {
+            self.added.actions.hyperlinks.insert(key, action);
+            return Err(error);
+        }
+        Ok(match action {
+            HyperlinkAction::Put(value) => Some(value),
+            HyperlinkAction::Remove(_) => None,
+        })
+    }
+
+    /// Retained bytes of the staged hyperlinks anchored at one cell, leaving
+    /// out `skip`.
+    fn hyperlink_bytes_at(&self, address: Address, skip: Option<(u32, u32, u32, u32)>) -> usize {
+        self.added
+            .actions
+            .hyperlinks
+            .iter()
+            .filter(|(key, _)| {
+                Some(**key) != skip && Address::at(key.0, key.1).ok() == Some(address)
+            })
+            .map(|(_, action)| hyperlink_action_retained_bytes(action))
+            .fold(0, usize::saturating_add)
     }
 
     /// Borrow the pending worksheet's grid-default editor.
