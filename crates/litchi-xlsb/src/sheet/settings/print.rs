@@ -7,7 +7,7 @@ use crate::part_edit::{Unit, splice};
 use crate::raw::{Cursor, Kind};
 use litchi_sheet::print::Settings;
 
-fn one(layout: &SheetLayout, kind: Kind) -> Result<Option<&Unit>> {
+pub(super) fn one(layout: &SheetLayout, kind: Kind) -> Result<Option<&Unit>> {
     let mut units = layout.units_of(kind);
     let first = units.next();
     if units.next().is_some() {

@@ -1,6 +1,7 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use super::super::origin::{Branch, is_reference_syntax};
 use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_number};
 use super::helpers::{find_exact_match_index, is_1d};
 
@@ -9,11 +10,23 @@ pub(crate) fn eval_xlookup(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    let (branch, _) = xlookup_branch(ctx, current_sheet, args)?;
+    branch.evaluate(ctx, current_sheet)
+}
+
+/// The result XLOOKUP selects, and whether it is a cell of `return_array`.
+/// Without a match the result is the `if_not_found` argument, so it keeps
+/// that argument's origin rather than the return array's.
+pub(crate) fn xlookup_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<(Branch<'a>, bool)> {
+    let error = |message: &str| Ok((Branch::Value(CellValue::Error(message.to_string())), false));
     if args.len() < 3 || args.len() > 6 {
-        return Ok(CellValue::Error(
-            "XLOOKUP expects 3 to 6 arguments (lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode])"
-                .to_string(),
-        ));
+        return error(
+            "XLOOKUP expects 3 to 6 arguments (lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode])",
+        );
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
@@ -21,47 +34,31 @@ pub(crate) fn eval_xlookup(
     let return_array = flatten_range_expr(ctx, current_sheet, &args[2])?;
 
     if !is_1d(&lookup_array) || !is_1d(&return_array) {
-        return Ok(CellValue::Error(
-            "XLOOKUP lookup_array and return_array must be one-dimensional ranges".to_string(),
-        ));
+        return error("XLOOKUP lookup_array and return_array must be one-dimensional ranges");
     }
 
     if lookup_array.values.len() != return_array.values.len() {
-        return Ok(CellValue::Error(
-            "XLOOKUP lookup_array and return_array must have the same length".to_string(),
-        ));
+        return error("XLOOKUP lookup_array and return_array must have the same length");
     }
-
-    let if_not_found = if args.len() >= 4 {
-        Some(evaluate_expression(ctx, current_sheet, &args[3])?)
-    } else {
-        None
-    };
 
     if args.len() >= 5 {
         let mm_val = evaluate_expression(ctx, current_sheet, &args[4])?;
-        match to_number(&mm_val) {
-            Some(0.0) => {},
-            _ => {
-                return Ok(CellValue::Error(
-                    "XLOOKUP currently only supports match_mode = 0 (exact match)".to_string(),
-                ));
-            },
+        if to_number(&mm_val) != Some(0.0) {
+            return error("XLOOKUP currently only supports match_mode = 0 (exact match)");
         }
     }
 
     if args.len() == 6 {
-        return Ok(CellValue::Error(
-            "XLOOKUP search_mode is not supported in this evaluator".to_string(),
-        ));
+        return error("XLOOKUP search_mode is not supported in this evaluator");
     }
 
     if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {
-        Ok(return_array.values[idx].clone())
-    } else if let Some(not_found) = if_not_found {
-        Ok(not_found)
+        let value = return_array.values[idx].clone();
+        Ok((Branch::Value(value), is_reference_syntax(&args[2])))
+    } else if let Some(not_found) = args.get(3) {
+        Ok((Branch::Expr(not_found), false))
     } else {
-        Ok(CellValue::Error("XLOOKUP: value not found".to_string()))
+        error("XLOOKUP: value not found")
     }
 }
 

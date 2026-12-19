@@ -62,7 +62,7 @@ fn record_payload<'a>(
     Ok(Some(record.payload()))
 }
 
-fn parse_margins(payload: &[u8]) -> Result<Margins> {
+pub(crate) fn parse_margins(payload: &[u8]) -> Result<Margins> {
     if payload.len() != 48 {
         return Err(Error::InvalidLength {
             expected: 48,
