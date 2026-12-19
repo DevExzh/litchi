@@ -31,14 +31,6 @@ pub(crate) fn xlookup_branch<'a>(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    // An error lookup_value matches nothing: it gives if_not_found when
-    // that is supplied, and is itself the result otherwise.
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(match args.get(3) {
-            Some(not_found) => (Branch::Expr(not_found), false),
-            None => (Branch::Value(lookup_val), false),
-        });
-    }
     let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
     let return_array = flatten_range_expr(ctx, current_sheet, &args[2])?;
 
@@ -58,6 +50,16 @@ pub(crate) fn xlookup_branch<'a>(
         Ok(reverse) => reverse,
         Err(result) => return Ok((Branch::Value(result), false)),
     };
+
+    // Once the other arguments are valid, an error lookup_value matches
+    // nothing: it gives if_not_found when that is supplied, and is itself
+    // the result otherwise.
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(match args.get(3) {
+            Some(not_found) => (Branch::Expr(not_found), false),
+            None => (Branch::Value(lookup_val), false),
+        });
+    }
 
     if let Some(idx) = find_match(&lookup_val, &lookup_array.values, reverse) {
         let value = return_array.values[idx].clone();

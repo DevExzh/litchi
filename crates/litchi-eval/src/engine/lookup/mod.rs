@@ -161,6 +161,24 @@ mod tests {
         ] {
             assert_eq!(eval(&engine, formula), text("none"), "{formula}");
         }
+        // Invalid shapes and modes are reported before the error is
+        // considered.
+        for (formula, expected) in [
+            (r#"XLOOKUP(D1,A1:B3,B1:B3,"none")"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B2,"none")"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",7)"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",0,Z99)"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",0,#N/A)"#, error("#N/A")),
+            ("XLOOKUP(D1,A1:B3,B1:B3)", error("#VALUE!")),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        // A defined match_mode this evaluator does not implement is still
+        // reported, not replaced by if_not_found.
+        match eval(&engine, r#"XLOOKUP(D1,A1:A3,B1:B3,"none",1)"#) {
+            CellValue::Error(message) => assert!(message.starts_with("XLOOKUP"), "{message}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
