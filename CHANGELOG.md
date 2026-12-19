@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Source-backed XLSX hyperlink edits can add, retarget and remove external links. New links receive unused relationship IDs and removed links drop their relationships.
 - XLSB worksheet settings edits can change the paper size, scale, orientation, fit-to-page, margins and print options of an existing worksheet through `Edit::set_page_setup`, keeping unchanged records byte-identical.
+- PPTX edits write hover actions on shapes and text runs, and removing or replacing a click or hover action removes the hyperlink or slide relationship it no longer uses.
 - XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
 - Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
