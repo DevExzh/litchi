@@ -706,6 +706,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Source-backed edits that create a relationships part now give it a content-type Override when the package has no Default for `.rels` parts, so the edited package stays valid.
+- XLOOKUP returns #N/A when nothing matches and no `if_not_found` value is given, and Pages body shape text edits report an oversized text storage as a limit error instead of invalid source.
 - Pages page text fails with a limit error instead of skipping an oversized text box, and SUM converts typed text that XLOOKUP returns as its `if_not_found` value.
 - Pages omits a disabled text body, keeps inline shapes and tables in reading order and discards stale page layout and preview data after body edits. Character styling rejects positions inside UTF-16 surrogate pairs and checks the result of overlapping edits.
 - Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
