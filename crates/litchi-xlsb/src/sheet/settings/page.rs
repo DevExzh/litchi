@@ -7,7 +7,7 @@ use crate::part_edit::{record_with_limits, splice};
 use crate::raw::Kind;
 use std::ops::Range;
 
-// [MS-XLSB] 2.4.711 BrtPrintOptions: fHCenter, fVCenter, fPrintHeaders and
+// [MS-XLSB] 2.4.760 BrtPrintOptions: fHCenter, fVCenter, fPrintHeaders and
 // fPrintGrid; the remaining bits are kept.
 const PRINT_FLAGS: u16 = 0x000F;
 // [MS-XLSB] 2.4.722 BrtPageSetup: fLandscape and fNoOrient in the flags at
@@ -161,7 +161,7 @@ fn page(
     Ok(())
 }
 
-// [MS-XLSB] 2.4.825 BrtWsProp: fFitToPage is bit 8 of the leading flags.
+// [MS-XLSB] 2.4.875 BrtWsProp: fFitToPage is bit 8 of the leading flags.
 // The WORKSHEET grammar allows one BrtWsProp, before the cell table.
 fn fit_to_page(bytes: &[u8], limits: Limits, on: bool, edits: &mut Vec<Splice>) -> Result<()> {
     let mut records = Records::new(bytes, limits);

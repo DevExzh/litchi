@@ -648,7 +648,7 @@ impl Edit {
     /// Set (`Some`) or remove (`None`) the hover action of one text run:
     /// the `a:hlinkMouseOver` of the run at a zero-based position among the
     /// text runs (`a:r`) of a zero-based paragraph of a shape's text body
-    /// (ECMA-376 Part 1, 21.1.2.3.5). Returns whether the slide changed; an
+    /// (ECMA-376 Part 1, 21.1.2.3.6). Returns whether the slide changed; an
     /// equal action is an exact no-op.
     ///
     /// # Errors
