@@ -354,8 +354,6 @@ impl Cell {
     /// saved result, including an empty string, or its expression if absent.
     #[must_use]
     pub fn display_value(&self) -> CellText<'_> {
-        use FormulaCachedValue as Cache;
-
         if !matches!(self.value, Value::Formula(_)) {
             return self.value.display_text();
         }
@@ -363,11 +361,13 @@ impl Cell {
             None => self
                 .formula_error()
                 .map_or_else(|| self.value.display_text(), CellText::Error),
-            Some(Cache::Text(text)) => CellText::Text(text),
-            Some(Cache::Number(value)) => CellText::Number(*value),
-            Some(Cache::Date(value)) => CellText::Date(*value),
-            Some(Cache::Duration(value)) => CellText::Duration(*value),
-            Some(Cache::Boolean(value)) => CellText::Text(if *value { "true" } else { "false" }),
+            Some(FormulaCachedValue::Text(text)) => CellText::Text(text),
+            Some(FormulaCachedValue::Number(value)) => CellText::Number(*value),
+            Some(FormulaCachedValue::Date(value)) => CellText::Date(*value),
+            Some(FormulaCachedValue::Duration(value)) => CellText::Duration(*value),
+            Some(FormulaCachedValue::Boolean(value)) => {
+                CellText::Text(if *value { "true" } else { "false" })
+            },
         }
     }
 
