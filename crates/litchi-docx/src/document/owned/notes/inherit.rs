@@ -6,7 +6,7 @@
 use super::runs::{Run, WORD_2010};
 use crate::namespace::is_wordprocessing_namespace;
 use crate::styles::Type;
-use crate::styles::catalog::Catalog;
+use crate::styles::catalog::{Catalog, Entry};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -22,6 +22,12 @@ pub(super) struct Inherited {
     /// The document-default run properties paint the glyphs.
     defaults: bool,
     styles: Option<Styles>,
+}
+
+/// The type of `entry`: a style without `w:type` is a paragraph style
+/// (ECMA-376 Part 1 §17.7.4.17).
+fn kind(entry: &Entry) -> Type {
+    entry.kind().unwrap_or(Type::Paragraph)
 }
 
 /// Whether a style, through its `w:basedOn` chain, paints the glyphs.
@@ -97,10 +103,10 @@ impl Styles {
         let entries = catalog.entries();
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by(|a, b| entries[*a].id().cmp(entries[*b].id()));
-        let default = |kind| {
+        let default = |wanted| {
             entries
                 .iter()
-                .rposition(|entry| entry.is_default() && entry.kind() == Some(kind))
+                .rposition(|entry| entry.is_default() && kind(entry) == wanted)
         };
         Self {
             default_character: default(Type::Character),
@@ -126,17 +132,17 @@ impl Styles {
     }
 
     /// The style a first `w:rStyle` or `w:pStyle` element selects: the one
-    /// it names when that is of `kind`, otherwise `default`.
+    /// it names when that is of type `wanted`, otherwise `default`.
     fn named(
         &self,
         element: Option<&Option<String>>,
-        kind: Type,
+        wanted: Type,
         default: Option<usize>,
     ) -> Option<usize> {
         element
             .and_then(Option::as_deref)
             .and_then(|id| self.find(id))
-            .filter(|at| self.catalog.entries()[*at].kind() == Some(kind))
+            .filter(|at| kind(&self.catalog.entries()[*at]) == wanted)
             .or(default)
     }
 
@@ -174,7 +180,7 @@ impl Styles {
             current = entry
                 .based_on()
                 .and_then(|parent| self.find(parent))
-                .filter(|parent| self.catalog.entries()[*parent].kind() == entry.kind());
+                .filter(|parent| kind(&self.catalog.entries()[*parent]) == kind(entry));
         };
         for at in path {
             self.state[at] = State::Known(answer);

@@ -661,6 +661,33 @@ fn a_color_change_is_refused_where_an_inherited_text_effect_paints_the_glyphs() 
             char_run.clone(),
             false,
         ),
+        // A style without w:type is a paragraph style: a paragraph naming a
+        // plain one does not take the default, and one in a paragraph
+        // style's chain, or naming one, is followed.
+        (
+            r#"<w:style w:styleId="Para"/>"#.to_owned()
+                + &style("paragraph", "Normal", &painted)
+                    .replace("w:styleId", r#"w:default="1" w:styleId"#),
+            para(&run("")),
+            false,
+        ),
+        (
+            format!(r#"<w:style w:styleId="Para">{}</w:style>"#, based("Base"))
+                + &style("paragraph", "Base", &painted),
+            para(&run("")),
+            true,
+        ),
+        (
+            style("paragraph", "Para", &based("Base"))
+                + &format!(r#"<w:style w:styleId="Base">{painted}</w:style>"#),
+            para(&run("")),
+            true,
+        ),
+        (
+            format!(r#"<w:style w:default="1" w:styleId="Normal">{painted}</w:style>"#),
+            run(""),
+            true,
+        ),
         // Styles without text effects.
         (
             style("character", "Char", "<w:rPr><w:b/></w:rPr>")
