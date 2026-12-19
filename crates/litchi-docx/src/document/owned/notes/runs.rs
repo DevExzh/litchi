@@ -32,6 +32,10 @@ const fn ambiguous() -> Error {
 
 const MARKUP_COMPATIBILITY: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+/// The Word 2010 namespace, whose text fill and outline paint glyphs over
+/// `w:color`.
+const WORD_2010: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordml";
+
 /// The run properties a formatting change writes, counted per run so that a
 /// repeated element can be refused.
 pub(super) const PROPERTIES: [&[u8]; 9] = [
@@ -166,6 +170,9 @@ pub(super) struct Run {
     /// The run holds text, a tab or a break.
     content: bool,
     properties: bool,
+    /// The run's properties paint its glyphs with a Word 2010 text fill or
+    /// outline, which a reader shows in place of `w:color`.
+    pub paint: bool,
     /// Occurrences of each of [`PROPERTIES`] in the run's `w:rPr`.
     pub counts: [u8; 9],
 }
@@ -192,6 +199,8 @@ enum Frame {
     /// A property extension in another namespace, holding only such
     /// elements.
     Extension,
+    /// A property extension inside a run's own `w:rPr`.
+    RunExtension(usize),
     /// A run's `w:t`, holding only text.
     Text,
     /// An element that holds no elements and no text.
@@ -338,6 +347,7 @@ impl Scan {
                     mark: false,
                     content: false,
                     properties: false,
+                    paint: false,
                     counts: [0; 9],
                 });
                 Frame::Run(self.runs.len() - 1)
@@ -365,9 +375,17 @@ impl Scan {
                 }
                 frame
             },
-            Some(Frame::RunProperties(_) | Frame::OtherRunProperties) if foreign => {
-                Frame::Extension
+            Some(Frame::RunProperties(at) | Frame::RunExtension(at)) if foreign => {
+                if matches!(
+                    resolved,
+                    ResolveResult::Bound(namespace) if namespace.as_ref() == WORD_2010
+                ) && matches!(local, b"textFill" | b"textOutline")
+                {
+                    self.runs[at].paint = true;
+                }
+                Frame::RunExtension(at)
             },
+            Some(Frame::OtherRunProperties) if foreign => Frame::Extension,
             Some(Frame::RunProperties(at)) if is_word && RUN_PROPERTIES.contains(&local) => {
                 if let Some(slot) = PROPERTIES.iter().position(|name| *name == local) {
                     let count = &mut self.runs[at].counts[slot];

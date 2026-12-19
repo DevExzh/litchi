@@ -1848,6 +1848,14 @@ fn note_format_error(source: litchi_docx::document::Error) -> Error {
             },
             Refusal::ComplexRun => "the note has no run besides its reference mark",
             Refusal::DuplicateProperty => "a run of the note repeats a property this change writes",
+            Refusal::UnmodelledProperty => {
+                "a run of the note paints its text with a Word 2010 text fill or outline, which \
+                 would keep showing over the new color; remove the text effect to change the color"
+            },
+            Refusal::NamespaceBinding => {
+                "note formatting needs a prefix bound to the WordprocessingML namespace for the \
+                 attributes it writes; this note writes its Word markup in the default namespace"
+            },
             _ => return Error::from(source),
         },
         _ => return Error::from(source),

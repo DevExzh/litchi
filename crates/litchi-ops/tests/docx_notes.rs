@@ -452,6 +452,97 @@ fn a_repeated_property_refuses_only_the_writes_it_affects() {
 }
 
 #[test]
+fn a_color_change_is_refused_where_a_text_effect_paints_the_glyphs() {
+    const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+    let fill = |prefix: &str| {
+        format!(
+            "<{prefix}:textFill><{prefix}:solidFill><{prefix}:srgbClr {prefix}:val=\"00AA00\"/></{prefix}:solidFill></{prefix}:textFill>"
+        )
+    };
+    for kind in ["footnote", "endnote"] {
+        let painted = [
+            format!("<w:color w:val=\"EE0000\"/>{}", fill("w14")),
+            fill("w14"),
+            fill("q"),
+            "<w14:textOutline w14:w=\"9525\"><w14:solidFill><w14:srgbClr w14:val=\"00AA00\"/></w14:solidFill></w14:textOutline>".to_owned(),
+        ];
+        for properties in &painted {
+            let content = format!(
+                "<w:r><w:rPr>{properties}</w:rPr><w:t>First</w:t></w:r><w:r><w:t>Last</w:t></w:r>"
+            );
+            let xml = notes(kind, &content).replace(
+                "xmlns:mc=",
+                &format!("xmlns:w14=\"{W14}\" xmlns:q=\"{W14}\" xmlns:mc="),
+            );
+            let input = package(kind, &xml, false);
+            for path in [format!("/{kind}s/{kind}[1]"), format!("/{kind}[7]")] {
+                for eager in [false, true] {
+                    let file = open(eager, input.clone());
+                    for change in [
+                        &[("color", "#13579B")][..],
+                        &[("bold", "true"), ("size", "19pt"), ("color", "#13579B")][..],
+                    ] {
+                        let error = file.set(path.as_str(), props(change)).unwrap_err();
+                        assert_eq!(
+                            error.code(),
+                            litchi_ops::Code::UnsupportedCapability,
+                            "{kind} {path} {properties}"
+                        );
+                    }
+                    // Other properties do not compete with the effect.
+                    let edited = file
+                        .set(path.as_str(), props(&[("size", "19pt"), ("bold", "true")]))
+                        .unwrap();
+                    let bytes = edited.to_bytes().unwrap();
+                    let part = part(&bytes, &format!("word/{kind}s.xml"));
+                    assert!(part.contains("Fill") || part.contains("Outline"));
+                    assert_eq!(property(&edited, &path, "size").as_deref(), Some("19pt"));
+                }
+            }
+        }
+        // An effect that does not paint the glyphs leaves color writable.
+        let content =
+            "<w:r><w:rPr><w14:ligatures w14:val=\"standard\"/></w:rPr><w:t>First</w:t></w:r>";
+        let xml =
+            notes(kind, content).replace("xmlns:mc=", &format!("xmlns:w14=\"{W14}\" xmlns:mc="));
+        let file = open(false, package(kind, &xml, false));
+        let path = format!("/{kind}[7]");
+        let edited = file
+            .set(path.as_str(), props(&[("color", "#13579B")]))
+            .unwrap();
+        assert_eq!(
+            property(&edited, &path, "color").as_deref(),
+            Some("#13579B")
+        );
+    }
+}
+
+#[test]
+fn a_default_namespace_part_is_refused_with_the_note_formatting_reason() {
+    for kind in ["footnote", "endnote"] {
+        let plain = notes(kind, "<w:r><w:t>First</w:t></w:r>")
+            .replace("<w:", "<")
+            .replace("</w:", "</")
+            .replace(" w:", " ");
+        // Word markup in the default namespace, with and without a Word
+        // prefix also declared.
+        for root in [
+            format!("xmlns=\"{W}\""),
+            format!("xmlns=\"{W}\" xmlns:w=\"{W}\""),
+        ] {
+            let xml = plain.replace(&format!("xmlns:w=\"{W}\""), &root);
+            let file = open(false, package(kind, &xml, false));
+            let path = format!("/{kind}[7]");
+            let error = file
+                .set(path.as_str(), props(&[("size", "19pt")]))
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+            assert!(error.to_string().contains("note formatting"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn ordered_note_updates_invert_across_body_edits() {
     use litchi_ops::{BatchItem, BatchMode};
     let input = package(

@@ -118,8 +118,9 @@ impl Edit<Package> {
     /// [`Refusal::ComplexContent`] for any structure outside plain runs,
     /// [`Refusal::ComplexRun`] for a note without a run to format,
     /// [`Refusal::DuplicateProperty`] for a run repeating a property the
-    /// change writes, and [`Refusal::InvalidPropertyValue`] for an
-    /// unsupported value.
+    /// change writes, [`Refusal::UnmodelledProperty`] for a color change on
+    /// a run painted by a Word 2010 text fill or outline, and
+    /// [`Refusal::InvalidPropertyValue`] for an unsupported value.
     pub fn format_note(
         &mut self,
         kind: NoteKind,
@@ -146,6 +147,10 @@ impl Edit<Package> {
                 .any(|(name, count)| count > 1 && format.writes(name))
             {
                 return Err(refused(Refusal::DuplicateProperty));
+            }
+            // A text fill or outline would keep painting over the new color.
+            if run.paint && format.color.is_some() {
+                return Err(refused(Refusal::UnmodelledProperty));
             }
             let bytes = &xml[run.range.clone()];
             let current = properties::parse_run(bytes, &run.bindings)?;
