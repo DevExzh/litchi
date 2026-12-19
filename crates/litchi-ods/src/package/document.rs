@@ -177,20 +177,6 @@ impl Archive {
     pub(crate) fn open_workbook(archive: OwnedPackage) -> Result<(Arc<Self>, crate::Workbook)> {
         let package = family::Package::from_owned_package(archive, MIMETYPE, BODY_MARKER, "ODS")?;
         let xml = package.content_xml();
-        // Column declarations have no corresponding cell storage. Once they
-        // alone would consume a KiB of indices, use the original allocation
-        // order, including the archive owners, before projecting cells.
-        // Matches in text or attributes merely select the ordinary reader.
-        const COLUMN_BUDGET: usize = 1024;
-        if xml.len() <= crate::codec::names::MAX_CONTENT_BYTES
-            && xml.contains("table-column")
-            && xml.matches("table-column").take(COLUMN_BUDGET).count() == COLUMN_BUDGET
-        {
-            let limits = XmlStreamLimits::owner_default_value();
-            let archive = Arc::new(Self::from_family_package(package, limits)?);
-            let workbook = crate::Workbook::from_shared_package(Arc::clone(&archive), limits)?;
-            return Ok((archive, workbook));
-        }
         let (settings, outputs) = crate::open_parse::OpenParse::run_package(xml)?.finish()?;
         let archive = Arc::new(Self::validated(
             package,

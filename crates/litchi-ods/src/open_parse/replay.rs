@@ -78,8 +78,9 @@ const ESCAPE: u8 = u8::MAX;
 /// Each byte selects a previously seen range length, gap and event kind.
 /// Neither cell contents nor attribute values are shared across occurrences.
 /// Descriptors beyond the first 255 are written inline after an escape byte,
-/// so they share the byte budget rather than ending the recording. Fall back
-/// to the worksheet reader when the budget is exhausted.
+/// so they share the byte budget rather than ending the recording. When the
+/// budget is exhausted, the caller validates the rest of the document,
+/// replays the recorded prefix and reads the remaining events directly.
 pub(super) struct Tokens<'a> {
     xml: &'a str,
     indices: Vec<u8>,
@@ -90,6 +91,7 @@ pub(super) struct Tokens<'a> {
     end: usize,
     next_check: usize,
     root: Option<NamespaceResolver>,
+    root_end: usize,
 }
 
 impl<'a> Tokens<'a> {
@@ -112,6 +114,7 @@ impl<'a> Tokens<'a> {
             end: 0,
             next_check: 0,
             root: None,
+            root_end: 0,
         })
     }
 
@@ -139,12 +142,10 @@ impl<'a> Tokens<'a> {
         xml.get(start..end)?;
         let len = raw.len().try_into().ok()?;
         if self.root.is_none() && matches!(kind, Kind::Start(..)) {
-            // Only reuse the root resolver when no descendant can bind a
-            // prefix. A match in text or a comment just disables replay.
-            if xml[end..].contains("xmlns") {
-                return None;
-            }
+            // Replay reuses the root resolver. [`Tokens::project`] checks
+            // that no recorded descendant can bind a prefix.
             self.root = Some(resolver.clone());
+            self.root_end = end;
         }
         let token = Token {
             gap: start.checked_sub(self.end)?.try_into().ok()?,
@@ -194,7 +195,20 @@ impl<'a> Tokens<'a> {
         Some(())
     }
 
+    /// Only reuse the root resolver when no recorded descendant can bind a
+    /// prefix. A match in text or a comment just declines the replay.
+    pub(super) fn replayable(&self) -> bool {
+        self.root.is_some()
+            && self
+                .xml
+                .get(self.root_end..self.end)
+                .is_some_and(|recorded| !recorded.contains("xmlns"))
+    }
+
     pub(super) fn project(self, decoder: Decoder) -> Result<Option<WorksheetHandler>> {
+        if !self.replayable() {
+            return Ok(None);
+        }
         let Some(resolver) = self.root else {
             return Ok(None);
         };

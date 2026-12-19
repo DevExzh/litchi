@@ -38,6 +38,40 @@ use crate::worksheet::codec::WorksheetHandler;
 /// validation pass did, so a refusal costs little more than validation.
 const MAX_UNADMITTED_HOSTS: usize = 128;
 
+/// Column declarations recorded before structural admission. They have no
+/// cell storage, so a long run would otherwise fill the replay budget.
+const MAX_UNADMITTED_COLUMNS: usize = 1024;
+
+/// Replay the recorded worksheet prefix once cells may be allocated. Returns
+/// whether later worksheet events go to the handler directly; otherwise the
+/// worksheet is projected after the stream. A failed pass already decides
+/// the result and stopped the recording, so its partial stream is dropped.
+fn replay_prefix(
+    tokens: &mut Option<replay::Tokens<'_>>,
+    failed: bool,
+    decoder: quick_xml::encoding::Decoder,
+    worksheet: &mut WorksheetHandler,
+    worksheet_error: &mut Option<Error>,
+) -> bool {
+    let Some(buffer) = tokens.take() else {
+        return false;
+    };
+    if failed {
+        return true;
+    }
+    match buffer.project(decoder) {
+        Ok(Some(cells)) => {
+            *worksheet = cells;
+            true
+        },
+        Ok(None) => false,
+        Err(error) => {
+            *worksheet_error = Some(error);
+            true
+        },
+    }
+}
+
 /// The outputs of the fused open passes over `content.xml`.
 #[derive(Debug)]
 pub(crate) struct OpenOutputs {
@@ -135,6 +169,9 @@ impl<'a> OpenParse<'a> {
         let mut validate_error = None;
         let mut admitted = false;
         let mut hosts = 0_usize;
+        let mut columns = 0_usize;
+        // After admission, worksheet events go to the handler directly.
+        let mut live = false;
 
         loop {
             let pos_before = reader.buffer_position();
@@ -237,25 +274,34 @@ impl<'a> OpenParse<'a> {
                 && names_error.is_none()
                 && is_table
                 && match &event {
-                    Event::Start(tag) => match tag.local_name().as_ref() {
-                        b"named-expressions" => true,
-                        b"table" => {
+                    Event::Start(tag) | Event::Empty(tag) => match tag.local_name().as_ref() {
+                        b"named-expressions" if matches!(event, Event::Start(_)) => true,
+                        b"table" | b"named-expressions" => {
                             hosts += 1;
                             hosts >= MAX_UNADMITTED_HOSTS
                         },
+                        b"table-column" => {
+                            columns += 1;
+                            columns >= MAX_UNADMITTED_COLUMNS
+                        },
                         _ => false,
-                    },
-                    Event::Empty(tag) => {
-                        matches!(tag.local_name().as_ref(), b"table" | b"named-expressions") && {
-                            hosts += 1;
-                            hosts >= MAX_UNADMITTED_HOSTS
-                        }
                     },
                     _ => false,
                 }
             {
                 crate::authoring::validate_remaining(reader.clone(), &validate)?;
                 admitted = true;
+                let failed = calculation_error.is_some()
+                    || locate_error.is_some()
+                    || names_error.is_some()
+                    || worksheet_error.is_some();
+                live = replay_prefix(
+                    &mut tokens,
+                    failed,
+                    reader.decoder(),
+                    &mut worksheet,
+                    &mut worksheet_error,
+                );
             }
             if names_error.is_none()
                 && let Err(error) = named.on_event(
@@ -276,20 +322,39 @@ impl<'a> OpenParse<'a> {
                 && names_error.is_none()
                 && worksheet_error.is_none()
             {
-                if DEFER_CELLS {
+                if DEFER_CELLS && !live {
                     if let Some(buffer) = &mut tokens
                         && buffer
                             .record(reader.resolver(), worksheet_namespace, &event)
                             .is_none()
                     {
+                        // The recording is full. Admit here and read the rest
+                        // directly, which costs what separate validation did.
+                        if tokens.as_ref().is_some_and(replay::Tokens::replayable) {
+                            if !admitted {
+                                crate::authoring::validate_remaining(reader.clone(), &validate)?;
+                                admitted = true;
+                            }
+                            live = replay_prefix(
+                                &mut tokens,
+                                false,
+                                reader.decoder(),
+                                &mut worksheet,
+                                &mut worksheet_error,
+                            );
+                        }
                         tokens = None;
                     }
-                } else if let Err(error) = worksheet.on_event(
-                    worksheet_namespace,
-                    &event,
-                    reader.resolver(),
-                    reader.decoder(),
-                ) {
+                }
+                if (!DEFER_CELLS || live)
+                    && worksheet_error.is_none()
+                    && let Err(error) = worksheet.on_event(
+                        worksheet_namespace,
+                        &event,
+                        reader.resolver(),
+                        reader.decoder(),
+                    )
+                {
                     worksheet_error = Some(error);
                 }
             }
@@ -307,15 +372,20 @@ impl<'a> OpenParse<'a> {
         }
 
         if DEFER_CELLS
+            && !live
             && calculation_error.is_none()
             && locate_error.is_none()
             && names_error.is_none()
             && worksheet_error.is_none()
         {
-            let projected = match tokens {
+            let replayed = match tokens {
                 Some(buffer) => buffer.project(reader.decoder()),
-                None => WorksheetHandler::project_normalized(content_xml, xml_limits)
+                None => Ok(None),
+            };
+            let projected = match replayed {
+                Ok(None) => WorksheetHandler::project_normalized(content_xml, xml_limits)
                     .map(|value| value.map(|(cells, _)| cells)),
+                other => other,
             };
             match projected {
                 Ok(Some(cells)) => worksheet = cells,
@@ -762,6 +832,42 @@ mod tests {
             "<t:table t:name=\"T\"/>".repeat(1100)
         );
         assert_equivalent("many-hosts-unnamed", &unnamed);
+    }
+
+    #[test]
+    fn a_full_recording_admits_and_reads_the_rest_directly() {
+        let cell = r#"<t:table-cell o:value-type="string"><p:p>text</p:p></t:table-cell>"#;
+        let open = format!(
+            r#"<o:document-content xmlns:o="{OFFICE}" xmlns:t="{TABLE}" xmlns:p="{TEXT}"><o:body><o:spreadsheet><t:table t:name="S">"#
+        );
+        for body in [
+            format!(
+                "<t:table-row>{cell}{}{cell}</t:table-row>",
+                "<t:table-cell/>".repeat(4000)
+            ),
+            format!(
+                "{}<t:table-row>{cell}</t:table-row>",
+                "<t:table-column/>".repeat(1100)
+            ),
+            format!(
+                "<t:table-row><t:table-cell><p:p>xmlns</p:p></t:table-cell>{}{cell}</t:table-row>",
+                "<t:table-cell/>".repeat(4000)
+            ),
+        ] {
+            let xml =
+                format!("{open}{body}</t:table></o:spreadsheet></o:body></o:document-content>");
+            let source = fused(&xml).map_err(|e| e.to_string());
+            assert!(source.is_ok());
+            let package = OpenParse::run_package(&xml)
+                .and_then(compared)
+                .map_err(|e| e.to_string());
+            assert_eq!(source, package);
+            for cut in [format!("{open}{body}"), format!("{open}{body}<o:body/>")] {
+                let expected = crate::authoring::validate_content_xml(&cut).unwrap_err();
+                let error = OpenParse::run_package(&cut).err().unwrap();
+                assert_eq!(error.to_string(), expected.to_string());
+            }
+        }
     }
 
     #[test]
