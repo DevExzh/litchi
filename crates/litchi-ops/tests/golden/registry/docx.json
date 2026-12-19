@@ -3153,35 +3153,64 @@
         },
         "font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3259,35 +3288,64 @@
         },
         "font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

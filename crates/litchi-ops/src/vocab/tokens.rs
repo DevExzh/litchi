@@ -1194,6 +1194,7 @@ pub mod connector {
 
 pub mod endnote {
     pub use super::Class;
+    pub use super::Underline;
 }
 
 pub mod equation {
@@ -1210,6 +1211,7 @@ pub mod footer {
 
 pub mod footnote {
     pub use super::Class;
+    pub use super::Underline;
 }
 
 pub mod frame {

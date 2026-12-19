@@ -1414,15 +1414,35 @@ crate::registry::registry! {
 }
 
 // `/footnotes/footnote[N]` and `/endnotes/endnote[N]` (`FootnoteToNode`).
+const fn note_run(name: &'static str, from: &'static str, setter: S) -> Entry<PartSetter> {
+    let mut entry = run(name, from, setter);
+    entry.access = Access::Set(PartSetter::Run(setter));
+    entry.clear = false;
+    entry
+}
+
+// Underline is settable, but a note's properties list it no more than
+// before; a write still checks it through the internal projection.
+const fn note_run_write_only(
+    name: &'static str,
+    from: &'static str,
+    setter: S,
+) -> Entry<PartSetter> {
+    let mut entry = note_run(name, from, setter);
+    entry.spec.access.get = false;
+    entry
+}
+
 crate::registry::registry! {
     pub(crate) NOTE_PROPS, NOTE_REGISTRY: PartSetter {
     read("id", ValueType::Int),
     rsa("text", ValueType::Text, PartSetter::Text, Constraint::None),
-    read("font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")].ty),
-    read("size", RUN_PROPS[index_of(RUN_PROPS, "size")].ty),
-    read("bold", RUN_PROPS[index_of(RUN_PROPS, "bold")].ty),
-    read("italic", RUN_PROPS[index_of(RUN_PROPS, "italic")].ty),
-    read("color", RUN_PROPS[index_of(RUN_PROPS, "color")].ty),
+    note_run("font", "font.latin", S::RunFontLatin),
+    note_run("size", "size", S::RunSize),
+    note_run("bold", "bold", S::RunBold),
+    note_run("italic", "italic", S::RunItalic),
+    note_run("color", "color", S::RunColor),
+    note_run_write_only("underline", "underline", S::RunUnderline),
     }
 }
 
@@ -1787,6 +1807,15 @@ fn sourced<'a>(
 impl<'a> PartProps<'a> {
     /// The value of the property at `index` of the node kind's table.
     pub(crate) fn get(&self, index: usize) -> Option<NodeValue<'a>> {
+        // A write-only note property is projected only for write checks.
+        if matches!(self, Self::Note { .. }) && !NOTE_PROPS.get(index)?.access.get {
+            return None;
+        }
+        self.projected(index)
+    }
+
+    /// The value of the property at `index`, including a write-only one.
+    pub(crate) fn projected(&self, index: usize) -> Option<NodeValue<'a>> {
         match self {
             Self::None => None,
             Self::Count(first, second) => match index {

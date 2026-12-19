@@ -73,8 +73,8 @@ pub use limit::LimitKind;
 pub(crate) use owned::story_parts_of;
 pub use owned::{
     CommentChange, Commit, Edit, HyperlinkTarget, NewChart, NewComment, NewNote, NewPicture,
-    NewSmartArt, NewStory, NoteKind, ParagraphAppends, PictureChange, SmartArtParts, StoryTarget,
-    chart_workbook,
+    NewSmartArt, NewStory, NoteFormat, NoteKind, ParagraphAppends, PictureChange, SmartArtParts,
+    StoryTarget, chart_workbook,
 };
 #[cfg(feature = "equation")]
 pub use owned::{EquationContent, EquationSource};

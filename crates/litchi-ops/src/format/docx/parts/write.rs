@@ -311,7 +311,45 @@ impl Docx {
             };
             self.set_part(eager, value, props)?;
         }
-        Ok(Ok(edit.commit(self)?))
+        let commit = edit.commit(self)?;
+        // Text writes behave as before; formatting must read back through
+        // the note getter.
+        if props.iter().all(|(key, _)| key.as_str() == "text") {
+            return Ok(Ok(commit));
+        }
+        for node in nodes {
+            if let Value::Part(value @ PartValue::Note(kind, index)) = node.value {
+                let current = super::notes(self, kind)?.get(index as usize);
+                let updated = super::notes(commit.file(), kind)?.get(index as usize);
+                if current.map(litchi_docx::footnote::Note::id)
+                    != updated.map(litchi_docx::footnote::Note::id)
+                {
+                    return Err(refusal("the edited note changed identity"));
+                }
+                // Read back through the same catalog and property mapping as get.
+                let actual = super::props(commit.file(), value)?;
+                for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
+                    stage(&assignment, Operation::Set, |setter, expected| {
+                        if matches!(setter, PartSetter::Text) {
+                            return Ok(());
+                        }
+                        let index = super::index_of(super::NOTE_PROPS, assignment.entry.spec.name);
+                        if actual
+                            .projected(index)
+                            .as_ref()
+                            .map(crate::node::Value::as_scalar)
+                            != Some(expected.unwrap_or(Scalar::Text("")))
+                        {
+                            return Err(refusal(
+                                "the edited note does not read back the requested value",
+                            ));
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+        Ok(Ok(commit))
     }
 
     fn set_part(
@@ -384,14 +422,41 @@ impl Docx {
                     .map(litchi_docx::footnote::Note::id)
                     .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
                 let current = super::text(self, value)?;
+                let mut run = direct::Run::default();
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-                    let text = stage(&assignment, Operation::Set, |_, value| {
-                        Ok(text_of(value).unwrap_or_default())
+                    let text = stage(&assignment, Operation::Set, |setter, value| {
+                        let PartSetter::Run(setter) = setter else {
+                            return Ok(Some(text_of(value).unwrap_or_default()));
+                        };
+                        if let Some(Scalar::Length(length)) = value
+                            && length.emu() % 6350 != 0
+                        {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "note font sizes require whole half points",
+                            ));
+                        }
+                        setter.apply_run(&mut run, value)?;
+                        Ok(None)
                     })?;
                     // Writing a note's own text back is an exact no-op.
-                    if current.as_deref() != Some(text.as_str()) {
+                    if let Some(text) = text
+                        && current.as_deref() != Some(text.as_str())
+                    {
                         eager.set_note_text(kind, id, &text).map_err(Error::from)?;
                     }
+                }
+                if run != direct::Run::default() {
+                    let mut change = litchi_docx::document::NoteFormat::default();
+                    change.bold = run.bold;
+                    change.italic = run.italic;
+                    change.size = run.size;
+                    change.font = run.fonts.and_then(|fonts| fonts.ascii);
+                    change.color = run.color;
+                    change.underline = run.underline.map(|line| line.style);
+                    eager
+                        .format_note(kind, id, &change)
+                        .map_err(note_format_error)?;
                 }
                 Ok(())
             },
@@ -1761,4 +1826,39 @@ fn new_abstract_num(
         }
     }
     Ok(definition)
+}
+
+/// A typed refusal naming why note formatting does not admit the note.
+fn note_format_error(source: litchi_docx::document::Error) -> Error {
+    use litchi_docx::document::Refusal;
+    let reason = match &source {
+        litchi_docx::document::Error::Refused { reason, .. } => match reason {
+            Refusal::AmbiguousCompositeSelector => {
+                "the note's identifier is repeated in its part, a note element declares a \
+                 namespace, or the note is not the element the note list selects"
+            },
+            Refusal::StoryReference => {
+                "the notes part is also referenced from outside the main document"
+            },
+            Refusal::ComplexContent => {
+                "note formatting admits only plain runs of text, tabs and breaks; this note \
+                 holds fields, links, content controls, tracked changes, ruby, drawings, \
+                 nested runs, text beside its reference mark, or another structure, or its \
+                 part holds compatibility markup or escaped namespace declarations"
+            },
+            Refusal::ComplexRun => "the note has no run besides its reference mark",
+            Refusal::DuplicateProperty => "a run of the note repeats a property this change writes",
+            Refusal::UnmodelledProperty => {
+                "a run of the note paints its text with a Word 2010 text fill or outline, which \
+                 would keep showing over the new color; remove the text effect to change the color"
+            },
+            Refusal::NamespaceBinding => {
+                "note formatting needs a prefix bound to the WordprocessingML namespace for the \
+                 attributes it writes; this note writes its Word markup in the default namespace"
+            },
+            _ => return Error::from(source),
+        },
+        _ => return Error::from(source),
+    };
+    error(Code::UnsupportedCapability, reason).with_format(FileFormat::Docx)
 }

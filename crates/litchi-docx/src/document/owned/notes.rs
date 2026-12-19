@@ -6,6 +6,10 @@
 //! reference run as an inline insertion, so one commit publishes both, as
 //! comments do. Removal strips the note and every run holding its reference.
 
+mod format;
+mod runs;
+pub use format::NoteFormat;
+
 use litchi_core::Position;
 
 use super::super::{ElementPath, Error, Refusal, Result};
