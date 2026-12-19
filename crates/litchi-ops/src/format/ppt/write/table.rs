@@ -1,6 +1,6 @@
 //! Resolve structural table edits against one physical native table.
 use super::super::elements::{Element, table};
-use super::super::spec::CELL_WRITE_TABLE;
+use super::super::spec::{CELL_WRITE_TABLE, COLUMN_WRITE_TABLE, ROW_WRITE_TABLE};
 use super::{Kind, Node, Plan, Ppt, WriteCommit, elements::Action, unsupported_target};
 use crate::{
     Code, Error, Result,
@@ -61,20 +61,33 @@ pub(super) fn insert(
     kind: Kind,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    if parent.element() != Kind::Table || !node.props().is_empty() {
+    if parent.element() != Kind::Table {
         return Err(unsupported_target(
-            "insert a blank row or column under a native PPT table",
+            "insert a row or column under a native PPT table",
         ));
     }
     let table = table(parent)?;
-    let end = if kind == Kind::Row {
-        table.rows()
-    } else {
-        table.columns()
-    };
+    let row = kind == Kind::Row;
+    let target = target(parent)?;
+    let end = if row { table.rows() } else { table.columns() };
     let at = match node.placement() {
         None | Some(Placement::End) => Position::new(end),
         Some(Placement::Start) => Position::new(0),
+        Some(Placement::Position(p)) if row => Position::new(p.get().min(end)),
+        Some(Placement::Before(path) | Placement::After(path)) if row => {
+            let sibling = crate::path::resolve::get(&super::Nav::new(file), path)?;
+            let Some(Element::Row { row, .. }) = sibling
+                .element_item()
+                .filter(|_| sibling.native_shape_target() == Some(target))
+            else {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "select a sibling row in the same table",
+                )
+                .with_format(FileFormat::Ppt));
+            };
+            Position::new(*row + usize::from(matches!(node.placement(), Some(Placement::After(_)))))
+        },
         Some(Placement::Position(p)) if p.get() <= end => *p,
         Some(Placement::Position(_)) => {
             return Err(super::out_of_range("position is outside the table"));
@@ -85,11 +98,76 @@ pub(super) fn insert(
             ));
         },
     };
-    let change = if kind == Kind::Row {
-        TableChange::InsertRow(at)
-    } else {
-        TableChange::InsertColumn(at)
-    };
+    super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    let base = size_of_val(&target) + size_of::<TableChange>();
+    let authored = super::authored_charge(node.props(), 1, limits)?;
+    let mut staged = base.saturating_add(authored);
+    let mut size = None;
+    let mut texts = Vec::new();
+    let mut seen = 0u32;
+    for (key, value) in node.props().iter() {
+        let (index, entry) = if row {
+            ROW_WRITE_TABLE.resolve(key.as_str())
+        } else {
+            COLUMN_WRITE_TABLE.resolve(key.as_str())
+        }
+        .map_err(|e| {
+            e.with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned())
+        })?;
+        if seen & (1 << index) != 0 {
+            return Err(
+                Error::new(Code::InvalidArgument, "a table property was assigned twice")
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(entry.spec.name),
+            );
+        }
+        seen |= 1 << index;
+        entry
+            .prepare(Operation::Add, value, |col, v| {
+                match v {
+                    Some(Scalar::Length(len)) => {
+                        let units = super::master_from_emu(len.emu(), entry.spec.name)?;
+                        size = Some(i32::try_from(units).ok().filter(|n| *n > 0).ok_or_else(
+                            || super::invalid_geometry("expected a positive table dimension"),
+                        )?);
+                    },
+                    Some(Scalar::Int(n)) if usize::try_from(n).ok() != Some(table.columns()) => {
+                        return Err(super::invalid_geometry("cols must match the table grid"));
+                    },
+                    Some(Scalar::Text(text)) => {
+                        if col >= table.columns() {
+                            return Err(super::out_of_range("seed text is past the last column"));
+                        }
+                        if !row {
+                            staged = staged.saturating_add(
+                                text.len().saturating_mul(table.rows().saturating_sub(1)),
+                            );
+                        }
+                        super::bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+                        if texts.len() <= col {
+                            texts.resize(col + 1, String::new());
+                        }
+                        text.clone_into(&mut texts[col]);
+                    },
+                    _ => {},
+                }
+                Ok(())
+            })
+            .map_err(|e| {
+                e.with_format(FileFormat::Ppt)
+                    .with_property_wire(entry.spec.name)
+            })?;
+    }
+    super::bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+    let native = super::stage_structural(file, 1, limits, |edit| {
+        if row {
+            let seeds = texts.iter().map(String::as_str).collect::<Vec<_>>();
+            edit.insert_table_row(target, at, size, &seeds)
+        } else {
+            edit.insert_table_column(target, at, size, texts.first().map_or("", String::as_str))
+        }
+    })?;
     let path = crate::path::Path::from_steps(
         parent
             .steps()
@@ -100,7 +178,7 @@ pub(super) fn insert(
                 crate::node::PathStep::at(kind.name(), at).to_step(),
             )),
     );
-    Ok((publish(file, parent, change, limits)?, path))
+    Ok((super::finish_commit(file, native, limits)?, path))
 }
 
 pub(super) fn merge(nodes: &[Node<'_>], props: &crate::props::Props<'_>) -> Result<Vec<Plan>> {
