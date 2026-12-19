@@ -87,6 +87,30 @@ fn text_limit(limit: usize) -> PackageError {
     }
 }
 
+/// Map a shape-text decode failure. Resource limits fail the read, so a
+/// caller that skips malformed shapes never hides an oversized one.
+fn shape_text_error(error: litchi_iwa_text_wire::Error, max_text_bytes: usize) -> PackageError {
+    use litchi_iwa_text_wire::Error;
+    match error {
+        Error::TooManyTextBytes { .. } | Error::TextLengthOverflow => text_limit(max_text_bytes),
+        // Each fragment is one root field, so too many fragments usually
+        // surfaces as the wire field-count limit.
+        Error::TooManyFragments { actual, limit }
+        | Error::Common(litchi_iwa_common::Error::LimitExceeded {
+            observed: actual,
+            limit,
+            ..
+        }) => PackageError::PayloadLimit {
+            observed: actual,
+            limit,
+        },
+        Error::Common(litchi_iwa_common::Error::Allocation { amount, .. }) => {
+            PackageError::Allocation { amount }
+        },
+        _ => invalid(),
+    }
+}
+
 impl From<table_cells::Error> for PackageError {
     fn from(error: table_cells::Error) -> Self {
         match error {
@@ -256,12 +280,7 @@ impl Package {
         let limits = body_drawable_text::text_limits(self, message.data.len(), available)
             .map_err(|_| invalid())?;
         let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
-            .map_err(|error| match error {
-                litchi_iwa_text_wire::Error::TooManyTextBytes { .. } => {
-                    text_limit(retained.maximum_bytes)
-                },
-                _ => invalid(),
-            })?
+            .map_err(|error| shape_text_error(error, retained.maximum_bytes))?
             .into_text();
         retained.charge(text.len(), 0)?;
         Ok(text)

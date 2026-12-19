@@ -1255,6 +1255,79 @@ fn readers_skip_a_floating_drawable_whose_storage_cannot_be_proven() -> TestResu
     Ok(())
 }
 
+/// Append `count` empty text fragments to the storage that holds `marker`.
+fn with_padded_storage(source: &[u8], marker: &[u8], count: usize) -> TestResult<Vec<u8>> {
+    let catalog = Catalog::from_bytes(source, Default::default())?;
+    let entry = catalog
+        .iter()
+        .find(|entry| entry.name() == DOCUMENT_MEMBER)
+        .ok_or_else(|| io::Error::other("missing Pages document member"))?;
+    let mut archive = Archive::parse(
+        &SnappyStream::decompress(entry.data(), Default::default())?.into_bytes(),
+        Default::default(),
+    )?;
+    let (object, index) = archive
+        .objects
+        .iter_mut()
+        .find_map(|object| {
+            let index = object.messages.iter().position(|message| {
+                message.type_ == STORAGE_MESSAGE_TYPE
+                    && message
+                        .data
+                        .windows(marker.len())
+                        .any(|bytes| bytes == marker)
+            })?;
+            Some((object, index))
+        })
+        .ok_or_else(|| io::Error::other("missing marked storage"))?;
+    let mut data = object.messages[index].data.clone();
+    for _ in 0..count {
+        // Field 3, length-delimited, empty.
+        data.extend_from_slice(&[0x1a, 0x00]);
+    }
+    object.replace_message_preserving_header(
+        index,
+        RawMessage {
+            type_: STORAGE_MESSAGE_TYPE,
+            data,
+        },
+        Default::default(),
+    )?;
+    let compressed =
+        SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
+    Ok(catalog.reassemble_to_bytes(
+        &[litchi_iwa_archive::package::EntryEdit::new(
+            DOCUMENT_MEMBER,
+            compressed.as_slice(),
+        )],
+        Limits::default(),
+    )?)
+}
+
+#[test]
+fn page_text_box_over_the_fragment_limit_fails_the_read() -> TestResult<()> {
+    let source = include_bytes!("../../../test-data/iwork/pages/floating-text.pages");
+    // The default profile admits 100,000 root fields, and so as many text
+    // fragments, in one storage.
+    let bytes = with_padded_storage(source, b"TEXT_BOX_rot30", 100_000)?;
+    let package = Package::from_bytes(&bytes)?;
+    match package.page_drawables() {
+        Err(PackageError::PayloadLimit { observed, limit }) => {
+            assert_eq!(limit, 100_000);
+            assert!(observed > limit, "observed {observed}");
+        },
+        other => return Err(format!("expected a payload limit, got {other:?}").into()),
+    }
+    assert!(matches!(
+        package.page_text_blocks(),
+        Err(PackageError::PayloadLimit { .. })
+    ));
+    // A storage just under the limit still reads.
+    let bytes = with_padded_storage(source, b"TEXT_BOX_rot30", 99_000)?;
+    assert_page_text(&bytes, &["TEXT_BOX_rot30", "SHAPE_rot30"])?;
+    Ok(())
+}
+
 /// Point both storage slots of a floating drawable at `storage`.
 fn with_shape_storage(source: &[u8], identifier: u64, storage: u64) -> TestResult<Vec<u8>> {
     const SHAPE_INFO: u32 = 2_011;
