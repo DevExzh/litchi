@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB workbook nodes expose the leftmost tab through `firstSheet` and the calculation mode through `calc.mode`.
 - Excel conversions preserve supported font changes in shared and inline strings, including bold and italic runs when converting between XLSB and either XLS or XLSX. XLSX and XLSB exchange mapped pronunciation guides and their cell-specific visibility. The conversion report flags omitted readings.
 - Numbers formula cells expose the typed saved result through `cachedValue`. Selectors that match `text` keep using the stored expression or numeric seconds.
+- Insert or remove rows and columns in unrotated binary PowerPoint tables while retaining compatible merges, borders and gradient fills. New cells accept initial text and custom dimensions.
 - In binary PowerPoint (PPT) files, the `name` property now renames top-level slide placeholders, tables and media frames. LibreOffice may drop or replace these names on import.
 - OpenDocument Text supports editing body ruby at `/ruby[N]`, including pronunciation, inherited styles, position and alignment. Base replacements preserve embedded content by refusing edits that would remove it.
 - XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
