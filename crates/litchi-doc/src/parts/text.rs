@@ -112,20 +112,44 @@ impl CpOffsets {
         map.bases.reserve_exact(units / Self::BLOCK + 1);
         map.relative.reserve_exact(units + 1);
         let mut base = 0;
-        let mut push = |byte: usize| {
+        let mut push = |map: &mut Self, byte: usize| {
             if map.relative.len().is_multiple_of(Self::BLOCK) {
                 map.bases.push(byte);
                 base = byte;
             }
             map.relative.push((byte - base) as u16);
         };
-        for (byte, ch) in text.char_indices() {
-            push(byte);
-            if ch.len_utf16() == 2 {
-                push(byte);
+        let mut rest = text;
+        while !rest.is_empty() {
+            let start = text.len() - rest.len();
+            // Most blocks of a mixed document can still be entirely ASCII.
+            // In those blocks each byte occupies exactly one UTF-16 unit.
+            if map.relative.len().is_multiple_of(Self::BLOCK)
+                && rest
+                    .as_bytes()
+                    .first_chunk::<{ Self::BLOCK }>()
+                    .is_some_and(|block| block.is_ascii())
+            {
+                map.bases.push(start);
+                map.relative.extend(0..Self::BLOCK as u16);
+                rest = &rest[Self::BLOCK..];
+                continue;
             }
+            let mut chars = rest.char_indices();
+            for (offset, ch) in chars.by_ref() {
+                push(&mut map, start + offset);
+                if ch.len_utf16() == 2 {
+                    // A pair straddling a block boundary uses the same
+                    // absolute offset on both sides.
+                    push(&mut map, start + offset);
+                }
+                if map.relative.len().is_multiple_of(Self::BLOCK) {
+                    break;
+                }
+            }
+            rest = chars.as_str();
         }
-        push(text.len());
+        push(&mut map, text.len());
         map
     }
 
@@ -709,6 +733,30 @@ mod tests {
                 TextExtractor::build_cp_to_byte_map(extractor.text())
             );
             assert_eq!(offsets.relative.is_empty(), extractor.text().is_ascii());
+        }
+    }
+
+    #[test]
+    fn mixed_text_offsets_match_at_every_ascii_block_alignment() {
+        for prefix in 0..=256 {
+            for middle in ["é", "漢", "😀"] {
+                let text = format!(
+                    "{}{}{}😀{}",
+                    "x".repeat(prefix),
+                    middle,
+                    "y".repeat(768),
+                    "z".repeat(512 - prefix)
+                );
+                let reference = TextExtractor::build_cp_to_byte_map(&text);
+                let map = CpOffsets::new(&text, reference.len() - 1);
+                for (cp, expected) in reference.into_iter().enumerate() {
+                    assert_eq!(
+                        map.offset(cp),
+                        expected,
+                        "prefix {prefix}, middle {middle}, CP {cp}"
+                    );
+                }
+            }
         }
     }
 

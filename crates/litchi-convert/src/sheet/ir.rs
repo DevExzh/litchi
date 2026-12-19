@@ -185,6 +185,7 @@ fn write(
                 &workbook,
                 &model.iso_dates,
                 &model.storage,
+                &model.objects,
                 &mut recorder,
                 Default::default(),
             )?;
@@ -196,6 +197,7 @@ fn write(
                     &workbook,
                     &model.iso_dates,
                     &model.storage,
+                    &model.objects,
                     &mut checked,
                     page,
                 )?;
@@ -216,6 +218,7 @@ fn write(
             workbook,
             &model.indexed_operands,
             &model.external_links,
+            &model.objects,
             recorder,
         )?
         .try_map(|output| {
@@ -230,6 +233,7 @@ fn write(
                 &workbook,
                 &model.storage,
                 &model.indexed_operands,
+                &model.objects,
                 &mut recorder,
             )?;
             recorder.finish(package).try_map(|output| {

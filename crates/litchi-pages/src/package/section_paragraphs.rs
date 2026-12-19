@@ -1,7 +1,7 @@
 //! Paragraph-level transactions over one section's body text.
 //!
-//! A section's paragraphs are its body text split at the paragraph break
-//! (`\n`). An [`Edit`] stages paragraph operations — set a paragraph's text,
+//! Paragraphs follow the native text storage's boundaries. An [`Edit`]
+//! stages paragraph operations — set a paragraph's text,
 //! insert, remove, relocate, swap — against the section's immutable text and
 //! commits them through the exact-source section-text transaction
 //! ([`crate::section::text`]), which owns every native preservation and
@@ -29,14 +29,13 @@ use std::fmt;
 
 use litchi_core::Position;
 use litchi_iwa_text::TextSpan;
+use litchi_iwa_text::paragraph::is_break;
 use thiserror::Error as ThisError;
 
 use super::Package;
 use crate::SectionSelector;
 use crate::section::text as section_text;
 
-/// The paragraph break of Pages section text.
-const BREAK: char = '\n';
 /// The most operations one edit stages.
 const MAX_OPERATIONS: usize = 1 << 20;
 
@@ -144,7 +143,7 @@ const fn is_anchor(character: char) -> bool {
 
 /// The paragraphs of a section text.
 fn paragraphs(text: &str) -> Vec<String> {
-    text.split(BREAK).map(str::to_owned).collect()
+    text.split(is_break).map(str::to_owned).collect()
 }
 
 /// `paragraph` with its text replaced by `text`, keeping its anchors.
@@ -300,7 +299,7 @@ impl<'a> Edit<'a> {
     }
 
     fn checked_text(text: &str) -> Result<&str, Error> {
-        if text.contains(BREAK) {
+        if text.contains(is_break) {
             return Err(Error::Refused(Refusal::ParagraphBreak));
         }
         if text.contains(is_anchor) || text.contains('\u{0004}') {
@@ -399,8 +398,9 @@ impl<'a> Edit<'a> {
             position: self.position,
             package: self.source.clone(),
             steps: Vec::new(),
+            separators: Separators::from_text(self.before),
         };
-        if let Some(single) = self.single_splice()? {
+        if let Some(single) = self.single_splice(&publisher.separators)? {
             if let Some((span, replacement)) = single {
                 publisher.replace(span, &replacement)?;
             }
@@ -417,7 +417,7 @@ impl<'a> Edit<'a> {
                     &mut paragraphs,
                 )?;
                 publisher.each(std::slice::from_ref(operation), &mut paragraphs)?;
-                group = Group::new(paragraphs.join("\n"), index + 1);
+                group = Group::new(publisher.separators.join(&paragraphs), index + 1);
                 continue;
             };
             if index > group.start && !group.admits(&publisher, &paragraphs, *line)? {
@@ -426,7 +426,7 @@ impl<'a> Edit<'a> {
                     &operations[group.start..index],
                     &mut paragraphs,
                 )?;
-                group = Group::new(paragraphs.join("\n"), index);
+                group = Group::new(publisher.separators.join(&paragraphs), index);
             }
             group.touch(*line);
             let before = paragraphs.get(*line).cloned();
@@ -442,7 +442,10 @@ impl<'a> Edit<'a> {
     /// conditions of [`Self::commit`] for the whole sequence, checked
     /// without replaying it); `None` sends the commit to the per-group
     /// path.
-    fn single_splice(&self) -> Result<Option<Option<(TextSpan, String)>>, Error> {
+    fn single_splice(
+        &self,
+        separators: &Separators,
+    ) -> Result<Option<Option<(TextSpan, String)>>, Error> {
         let mut touched: Option<(usize, usize)> = None;
         for operation in &self.operations {
             let Operation::Set(line, _) = operation else {
@@ -458,7 +461,7 @@ impl<'a> Edit<'a> {
         // One set is its own transaction; an emptied single paragraph, a
         // splice that touches an anchor, or a sequence that ends where it
         // began takes the per-group path (which refuses or replays them).
-        let after = self.current.join("\n");
+        let after = separators.join(&self.current);
         let Some((span, replacement)) = splice(self.before, &after) else {
             return Ok((self.operations.len() == 1).then_some(None));
         };
@@ -474,7 +477,7 @@ impl<'a> Edit<'a> {
         }
         let mut unit = 0_usize;
         let mut hull = None;
-        for (line, paragraph) in self.before.split(BREAK).enumerate() {
+        for (line, paragraph) in self.before.split(is_break).enumerate() {
             let units = if paragraph.is_ascii() {
                 paragraph.len()
             } else {
@@ -498,11 +501,58 @@ impl<'a> Edit<'a> {
     }
 }
 
+/// Separators belong to the gaps between paragraphs. Swapping text
+/// keeps each gap intact. Inserting a paragraph adds one LF, removing
+/// one drops its following separator (or the last gap when removing
+/// the final paragraph). Ordinary LF-only sections need no side array.
+struct Separators(Vec<char>);
+
+impl Separators {
+    fn from_text(text: &str) -> Self {
+        if text.chars().any(|c| c != '\n' && is_break(c)) {
+            Self(text.chars().filter(|&c| is_break(c)).collect())
+        } else {
+            Self(Vec::new())
+        }
+    }
+
+    fn apply(&mut self, operation: &Operation) {
+        if self.0.is_empty() {
+            return;
+        }
+        match *operation {
+            Operation::Insert(index, _) => self.0.insert(index.min(self.0.len()), '\n'),
+            Operation::Remove(index) => {
+                self.0.remove(index.min(self.0.len() - 1));
+            },
+            _ => {},
+        }
+    }
+
+    fn join(&self, paragraphs: &[String]) -> String {
+        if self.0.is_empty() {
+            return paragraphs.join("\n");
+        }
+        debug_assert_eq!(self.0.len() + 1, paragraphs.len());
+        let bytes = paragraphs.iter().map(String::len).sum::<usize>()
+            + self.0.iter().map(|c| c.len_utf8()).sum::<usize>();
+        let mut result = String::with_capacity(bytes);
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            result.push_str(paragraph);
+            if let Some(&separator) = self.0.get(index) {
+                result.push(separator);
+            }
+        }
+        result
+    }
+}
+
 /// The package a paragraph commit publishes onto, step by step.
 struct Publisher {
     position: Position,
     package: Package,
     steps: Vec<section_text::Patch>,
+    separators: Separators,
 }
 
 impl Publisher {
@@ -547,9 +597,10 @@ impl Publisher {
         paragraphs: &mut Vec<String>,
     ) -> Result<(), Error> {
         for operation in operations {
-            let before = paragraphs.join("\n");
+            let before = self.separators.join(paragraphs);
             operation.apply(paragraphs)?;
-            self.splice(&before, &paragraphs.join("\n"))?;
+            self.separators.apply(operation);
+            self.splice(&before, &self.separators.join(paragraphs))?;
         }
         Ok(())
     }
@@ -615,7 +666,7 @@ impl Group {
         let offsets = self.offsets.get_or_insert_with(|| {
             let mut offsets = Vec::new();
             let mut unit = 0_usize;
-            for paragraph in self.base.split(BREAK) {
+            for paragraph in self.base.split(is_break) {
                 offsets.push(unit);
                 unit = unit
                     .saturating_add(paragraph.encode_utf16().count())
@@ -653,7 +704,7 @@ impl Group {
         if sets.is_empty() {
             return Ok(());
         }
-        let after = paragraphs.join("\n");
+        let after = publisher.separators.join(paragraphs);
         let anchored = splice(&self.base, &after)
             .is_some_and(|(span, replacement)| touches_anchor(&self.base, span, replacement));
         let cancelled = after == self.base && self.changed;
@@ -774,7 +825,7 @@ impl Package {
         &self,
         selector: impl Into<SectionSelector<'selector>>,
     ) -> Result<Vec<&str>, Error> {
-        Ok(self.section_text(selector)?.split(BREAK).collect())
+        Ok(self.section_text(selector)?.split(is_break).collect())
     }
 
     /// The body tables each paragraph of one section anchors: for every
@@ -804,7 +855,7 @@ impl Package {
             .unwrap_or_default();
         let mut ranges = Vec::new();
         let mut offset = start;
-        for paragraph in text.split(BREAK) {
+        for paragraph in text.split(is_break) {
             let length = paragraph.encode_utf16().count();
             ranges.push(offset..offset + length);
             offset += length + 1;

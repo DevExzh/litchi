@@ -795,6 +795,23 @@ fn custom_selectors_wrong_family_and_missing_selection_are_typed() -> TestResult
 }
 
 #[test]
+fn invalid_custom_reference_is_not_a_valid_sibling_family() -> TestResult {
+    use litchi_numbers::cell::data_format::number::transaction::Error as NumberError;
+
+    let source = fixture::corrupted_custom_package(
+        fixture::CustomFamily::Number,
+        fixture::CustomCorruption::ZeroUuid,
+    )?;
+    let package = Package::from_bytes(&source)?;
+    assert!(matches!(
+        package.table_cell_number_format(0usize, 0usize, selected_position()),
+        Err(NumberError::InvalidSource { .. })
+    ));
+    assert_eq!(source, package.exact_bytes());
+    Ok(())
+}
+
+#[test]
 fn custom_malformed_uuids_registries_entries_and_refcounts_refuse_atomically() -> TestResult {
     for corruption in [
         fixture::CustomCorruption::StaleUuid,

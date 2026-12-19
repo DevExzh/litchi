@@ -413,6 +413,7 @@ const SPECS: &[Spec] = &[
             // A native chart-grid fixture exercises the chart
             // get/find/query/view/set checklist cells on a real chart node.
             "iwork/pages/chart-grid-authored-native.pages",
+            "iwork/pages/floating-table.pages",
         ],
     },
     Spec {
@@ -1476,6 +1477,30 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
             }
             .unwrap_or_else(|error| panic!("{format}: seed step failed: {error}"));
         }
+        fixtures.push(Fixture {
+            label: "seed".to_owned(),
+            file,
+        });
+    }
+    if matches!(
+        spec.format,
+        FileFormat::Odt | FileFormat::Oth | FileFormat::Odm
+    ) {
+        use litchi_odf_common::constants::get_mime_type_from_extension;
+        use litchi_odf_common::core::{PackageWriter, StreamingArchiveLimits};
+
+        let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+        writer
+            .set_mimetype(get_mime_type_from_extension(spec.extension).unwrap())
+            .unwrap();
+        let content = concat!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">"#,
+            "<office:body><office:text><text:p><text:ruby><text:ruby-base>山</text:ruby-base>",
+            "<text:ruby-text>やま</text:ruby-text></text:ruby></text:p></office:text></office:body></office:document-content>",
+        );
+        writer.add_file("content.xml", content.as_bytes()).unwrap();
+        let file = open_bytes(writer.finish_to_bytes().unwrap()).unwrap();
+        assert_eq!(file.format(), Some(spec.format));
         fixtures.push(Fixture {
             label: "seed".to_owned(),
             file,

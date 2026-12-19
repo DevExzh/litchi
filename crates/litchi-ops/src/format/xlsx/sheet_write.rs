@@ -119,6 +119,20 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
+        if props
+            .iter()
+            .any(|(k, _)| super::layout::TABLE.lookup(k.as_str()).is_some())
+        {
+            let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
+                return Ok(None);
+            };
+            check_target_count(
+                positions.len(),
+                size_of::<xlsx::workbook::settings::SheetLayout>(),
+                limits,
+            )?;
+            return self.set_layout(&positions, props, limits).map(Some);
+        }
         let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsx)?;
         let Some(change) = change else {
             return try_set_sheet(self, target, props, limits);

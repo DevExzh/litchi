@@ -57,15 +57,13 @@ pub(crate) fn bounded_blip_len(body_len: u32, limits: Limits) -> io::Result<u32>
     Ok(body_len)
 }
 
-/// Computes the RFC1320 MD4 digest used for `OfficeArt` image UIDs.
+/// Computes the RFC 1320 MD4 digest used for `OfficeArt` image UIDs.
 #[must_use]
 pub fn digest(data: &[u8]) -> Uid {
     let mut state = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
     let (chunks, remainder) = data.as_chunks::<64>();
     for chunk in chunks {
-        let mut block = [0; 64];
-        block.copy_from_slice(chunk);
-        compress(&mut state, &block);
+        compress(&mut state, chunk);
     }
 
     let mut tail = [0; 128];
@@ -75,9 +73,7 @@ pub fn digest(data: &[u8]) -> Uid {
     let bit_len = (data.len() as u64).wrapping_mul(8);
     tail[padded - 8..padded].copy_from_slice(&bit_len.to_le_bytes());
     for chunk in tail[..padded].as_chunks::<64>().0 {
-        let mut block = [0; 64];
-        block.copy_from_slice(chunk);
-        compress(&mut state, &block);
+        compress(&mut state, chunk);
     }
 
     let mut digest = [0; 16];
@@ -87,49 +83,62 @@ pub fn digest(data: &[u8]) -> Uid {
     Uid::new(digest)
 }
 
+// Share the expanded rounds between the input and padding blocks.
+#[inline(never)]
 fn compress(state: &mut [u32; 4], block: &[u8; 64]) {
-    let mut words = [0u32; 16];
-    for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-        *word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    }
-    let [mut aa, mut bb, mut cc, mut dd] = *state;
+    let words = block.as_chunks::<4>().0;
+    let [mut a, mut b, mut c, mut d] = *state;
+
+    // Each group of four steps updates A, D, C, B in turn. Expand the
+    // schedule so both the word offsets and rotate counts are constants.
     macro_rules! round {
-        ($f:expr, $k:expr, [$($index:expr),*], [$($shift:expr),*]) => {{
-            let indices = [$($index),*];
-            let shifts = [$($shift),*];
-            for (step, (&index, &shift)) in indices.iter().zip(&shifts).enumerate() {
-                let value = match step & 3 {
-                    0 => aa.wrapping_add($f(bb, cc, dd)).wrapping_add(words[index]).wrapping_add($k).rotate_left(shift),
-                    1 => dd.wrapping_add($f(aa, bb, cc)).wrapping_add(words[index]).wrapping_add($k).rotate_left(shift),
-                    2 => cc.wrapping_add($f(dd, aa, bb)).wrapping_add(words[index]).wrapping_add($k).rotate_left(shift),
-                    _ => bb.wrapping_add($f(cc, dd, aa)).wrapping_add(words[index]).wrapping_add($k).rotate_left(shift),
-                };
-                match step & 3 { 0 => aa = value, 1 => dd = value, 2 => cc = value, _ => bb = value }
-            }
+        ($f:expr, $k:expr, [$s0:literal, $s1:literal, $s2:literal, $s3:literal],
+         $([$i:literal, $j:literal, $m:literal, $n:literal]),+ $(,)?) => {{
+            let step = |w: u32, x, y, z, index: usize, shift| {
+                w.wrapping_add($f(x, y, z))
+                    .wrapping_add(u32::from_le_bytes(words[index]))
+                    .wrapping_add($k)
+                    .rotate_left(shift)
+            };
+            $(
+                a = step(a, b, c, d, $i, $s0);
+                d = step(d, a, b, c, $j, $s1);
+                c = step(c, d, a, b, $m, $s2);
+                b = step(b, c, d, a, $n, $s3);
+            )+
         }};
     }
     round!(
-        |left: u32, mid: u32, right: u32| (left & mid) | (!left & right),
+        |x: u32, y, z| z ^ (x & (y ^ z)),
         0,
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-        [3, 7, 11, 19, 3, 7, 11, 19, 3, 7, 11, 19, 3, 7, 11, 19]
+        [3, 7, 11, 19],
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [8, 9, 10, 11],
+        [12, 13, 14, 15],
     );
     round!(
-        |left: u32, mid: u32, right: u32| (left & mid) | (left & right) | (mid & right),
+        |x: u32, y, z| (x & y) | ((x | y) & z),
         0x5A82_7999,
-        [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15],
-        [3, 5, 9, 13, 3, 5, 9, 13, 3, 5, 9, 13, 3, 5, 9, 13]
+        [3, 5, 9, 13],
+        [0, 4, 8, 12],
+        [1, 5, 9, 13],
+        [2, 6, 10, 14],
+        [3, 7, 11, 15],
     );
     round!(
-        |left: u32, mid: u32, right: u32| left ^ mid ^ right,
+        |x: u32, y, z| x ^ y ^ z,
         0x6ED9_EBA1,
-        [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15],
-        [3, 9, 11, 15, 3, 9, 11, 15, 3, 9, 11, 15, 3, 9, 11, 15]
+        [3, 9, 11, 15],
+        [0, 8, 4, 12],
+        [2, 10, 6, 14],
+        [1, 9, 5, 13],
+        [3, 11, 7, 15],
     );
-    state[0] = state[0].wrapping_add(aa);
-    state[1] = state[1].wrapping_add(bb);
-    state[2] = state[2].wrapping_add(cc);
-    state[3] = state[3].wrapping_add(dd);
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
 }
 
 pub(crate) fn invalid(error: impl Into<String>) -> io::Error {
@@ -144,20 +153,82 @@ mod tests {
 
     #[test]
     fn md4_matches_rfc_vectors() {
-        assert_eq!(
-            digest(b"").bytes(),
-            [
-                0x31, 0xD6, 0xCF, 0xE0, 0xD1, 0x6A, 0xE9, 0x31, 0xB7, 0x3C, 0x59, 0xD7, 0xE0, 0xC0,
-                0x89, 0xC0,
-            ]
-        );
-        assert_eq!(
-            digest(b"abc").bytes(),
-            [
-                0xA4, 0x48, 0x01, 0x7A, 0xAF, 0x21, 0xD8, 0x52, 0x5F, 0xC1, 0x0A, 0xE8, 0x7A, 0xA6,
-                0x72, 0x9D,
-            ]
-        );
+        for (input, expected) in [
+            ("", 0x31d6cfe0d16ae931b73c59d7e0c089c0_u128),
+            ("a", 0xbde52cb31de33e46245e05fbdbd6fb24),
+            ("abc", 0xa448017aaf21d8525fc10ae87aa6729d),
+            ("message digest", 0xd9130a8164549fe818874806e1c7014b),
+            (
+                "abcdefghijklmnopqrstuvwxyz",
+                0xd79e1c308aa5bbcdeea8ed63df412da9,
+            ),
+            (
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+                0x043f8582f241db351ce627e153e7f0e4,
+            ),
+            (
+                "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+                0xe33b4ddc9c38f2199c3e7b164fcc0536,
+            ),
+        ] {
+            assert_eq!(
+                digest(input.as_bytes()).bytes(),
+                expected.to_be_bytes(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn md4_padding_and_block_boundaries() {
+        for (len, expected) in [
+            (55, 0xc889c81dd86c4d2e025778944ea02881_u128),
+            (56, 0xd5f9a9e9257077a5f08b0b92f348b0ad),
+            (63, 0x7ea3da77432d44c323671097d1348fc8),
+            (64, 0x52f5076fabd22680234a3fa9f9dc5732),
+            (65, 0x330e377bf231f3cacfecc2c182fe7e5b),
+            (119, 0xe65dd227ccef97fa1d34d70189120f76),
+            (120, 0xb03ddbd470b47c013e0c7ab2ddd763db),
+            (128, 0xcb4a20a561558e29460190c91dced59f),
+        ] {
+            assert_eq!(
+                digest(&[b'a'; 128][..len]).bytes(),
+                expected.to_be_bytes(),
+                "{len}"
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_blip_shares_the_payload_and_retains_the_wire_format() {
+        let jpeg = BlipBuilder::bitmap(Kind::Jpeg, b"jpeg".to_vec())
+            .unwrap()
+            .jpeg_flavor(JpegFlavor::Alternate)
+            .unwrap()
+            .tag(12)
+            .two_uids();
+        let emf = BlipBuilder::meta(
+            Kind::Emf,
+            b"emf".to_vec(),
+            Rect {
+                left: 5,
+                top: 7,
+                right: 10,
+                bottom: 13,
+            },
+            Point { x: 20, y: 30 },
+        )
+        .unwrap();
+        for blip in [jpeg, emf] {
+            let borrowed = blip.as_borrowed();
+            assert!(std::ptr::eq(borrowed.data(), blip.data()));
+            assert_eq!(borrowed.uid(), blip.uid());
+            let mut original = Vec::new();
+            let mut copy = Vec::new();
+            blip.write(&mut original, Limits::default()).unwrap();
+            borrowed.write(&mut copy, Limits::default()).unwrap();
+            assert_eq!(copy, original);
+        }
     }
 
     #[test]

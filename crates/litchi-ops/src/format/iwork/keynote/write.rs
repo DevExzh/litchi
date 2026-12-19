@@ -18,6 +18,7 @@ use litchi_keynote::slide::drawable::{
     Created, Geometry, NewTable, Preset, Style, TableCellValue, TextSpan as DrawableSpan,
 };
 use litchi_keynote::slide::placeholder::Kind as Role;
+use litchi_keynote::slide::text::is_break;
 use litchi_keynote::{
     DrawableSelector, Package, SlideSelector, TableSelector, TextPosition, TextSpan,
 };
@@ -192,7 +193,7 @@ enum Staged {
 #[derive(Debug)]
 struct TextGroup {
     base: String,
-    /// The byte offset of each paragraph of `base`, then `base.len() + 1`.
+    /// Start of each paragraph and the byte length of `base`.
     starts: Vec<usize>,
     /// The UTF-16 offset of each paragraph of `base`, then its UTF-16
     /// length + 1.
@@ -211,14 +212,14 @@ impl TextGroup {
         let mut starts = vec![0];
         let mut units = vec![0];
         let mut unit = 0_usize;
-        for (at, byte) in base.char_indices() {
-            if byte == '\n' {
-                starts.push(at + 1);
+        for (at, character) in base.char_indices() {
+            if is_break(character) {
+                starts.push(at + character.len_utf8());
                 units.push(unit + 1);
             }
-            unit += byte.len_utf16();
+            unit += character.len_utf16();
         }
-        starts.push(base.len() + 1);
+        starts.push(base.len());
         units.push(unit + 1);
         let count = starts.len() - 1;
         Self {
@@ -240,7 +241,8 @@ impl TextGroup {
     /// Paragraph `line` of the base.
     fn base_line(&self, line: usize) -> Option<&str> {
         let (start, end) = (*self.starts.get(line)?, *self.starts.get(line + 1)?);
-        self.base.get(start..end - 1)
+        let raw = self.base.get(start..end)?;
+        Some(raw.strip_suffix(is_break).unwrap_or(raw))
     }
 
     /// Paragraph `line` of the staged text.
@@ -269,8 +271,10 @@ impl TextGroup {
         }
         let mut text = String::with_capacity(self.base.len());
         for line in 0..self.count() {
-            if line > 0 {
-                text.push('\n');
+            if line > 0
+                && let Some(separator) = self.base[..self.starts[line]].chars().next_back()
+            {
+                text.push(separator);
             }
             text.push_str(self.line(line).unwrap_or_default());
         }
@@ -408,14 +412,14 @@ fn cancels_text(base: &str, current: &str, touched: Touched, written: &str) -> b
     match touched {
         Touched::Whole => written == base && current != base,
         Touched::Lines(line, _) => {
-            base.split('\n').nth(line) == Some(written)
-                && current.split('\n').nth(line) != Some(written)
+            base.split(is_break).nth(line) == Some(written)
+                && current.split(is_break).nth(line) != Some(written)
                 && current
-                    .split('\n')
-                    .zip(base.split('\n'))
+                    .split(is_break)
+                    .zip(base.split(is_break))
                     .enumerate()
                     .all(|(at, (held, base))| at == line || held == base)
-                && current.split('\n').count() == base.split('\n').count()
+                && current.matches(is_break).eq(base.matches(is_break))
         },
     }
 }
@@ -551,13 +555,27 @@ fn degrees(value: &PropValue<'_>) -> Result<f32> {
     Ok(degrees)
 }
 
-/// The text of a paragraph value: a newline would split the paragraph.
+/// Keep the separator of each original gap when changing paragraph content.
+/// A structural edit supplies the adjusted sequence of separators.
+fn join_paragraphs<'a>(lines: &[&str], mut gaps: impl Iterator<Item = &'a str>) -> String {
+    let mut text =
+        String::with_capacity(lines.iter().map(|line| line.len()).sum::<usize>() + lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            text.push_str(gaps.next().unwrap_or("\n"));
+        }
+        text.push_str(line);
+    }
+    text
+}
+
+/// A paragraph value must keep its original boundaries.
 fn paragraph_text(value: &PropValue<'_>) -> Result<String> {
     let value = super::super::write::text(value, "text")?.unwrap_or_default();
-    if value.contains('\n') {
+    if value.contains(is_break) {
         return Err(refusal(
             Code::InvalidValue,
-            "a paragraph's text cannot contain a newline, which separates Keynote paragraphs",
+            "a paragraph's text cannot contain a Keynote paragraph break",
         )
         .with_property_wire("text".to_owned())
         .with_suggestion("add each paragraph separately, or set the whole text"));
@@ -674,10 +692,10 @@ impl Pending {
         match self.texts.get_mut(&text) {
             // A whole text staged before: replace its paragraph.
             Some((Staged::Text(current), at)) => {
-                let mut lines = current.split('\n').collect::<Vec<_>>();
+                let mut lines = current.split(is_break).collect::<Vec<_>>();
                 let slot = lines.get_mut(line).ok_or_else(missing)?;
                 *slot = &value;
-                *current = lines.join("\n");
+                *current = join_paragraphs(&lines, current.matches(is_break));
                 *at = index;
             },
             Some((Staged::Paragraphs, at)) => {
@@ -2015,12 +2033,14 @@ pub(crate) fn add(
             }
             let mut pending = Pending::default();
             let current = pending.current(file, text)?;
-            let mut lines = current.split('\n').collect::<Vec<_>>();
+            let mut lines = current.split(is_break).collect::<Vec<_>>();
             let line = insertion(lines.len(), node.placement(), |anchor| {
                 paragraph_line(file, text, anchor)
             })?;
             lines.insert(line, &value);
-            pending.stage_text(text, lines.join("\n"), 0);
+            let mut gaps = current.matches(is_break).collect::<Vec<_>>();
+            gaps.insert(line.min(gaps.len()), "\n");
+            pending.stage_text(text, join_paragraphs(&lines, gaps.into_iter()), 0);
             let (commit, _) = publish(file, package, pending, 1, limits)?;
             let container = text
                 .item(file)
@@ -2121,7 +2141,7 @@ pub(crate) fn remove(
         removed.dedup();
         let current = pending.current(file, text)?;
         let kept = current
-            .split('\n')
+            .split(is_break)
             .enumerate()
             .filter(|(line, _)| removed.binary_search(line).is_err())
             .map(|(_, paragraph)| paragraph)
@@ -2132,7 +2152,11 @@ pub(crate) fn remove(
                     .with_suggestion("set the text to empty instead"),
             );
         }
-        pending.stage_text(text, kept.join("\n"), 0);
+        let gaps = current
+            .matches(is_break)
+            .enumerate()
+            .filter_map(|(index, gap)| removed.binary_search(&index).is_err().then_some(gap));
+        pending.stage_text(text, join_paragraphs(&kept, gaps), 0);
     }
     let mut chain = Chain::new(package.clone());
     if !pending.is_empty() {
@@ -2281,13 +2305,13 @@ pub(crate) fn move_to(
             Text::of(&node).ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
         let mut pending = Pending::default();
         let current = pending.current(file, text)?;
-        let mut lines = current.split('\n').collect::<Vec<_>>();
+        let mut lines = current.split(is_break).collect::<Vec<_>>();
         let to = destination(line, lines.len(), placement, |anchor| {
             paragraph_line(file, text, anchor)
         })?;
         let moved = lines.remove(line);
         lines.insert(to, moved);
-        pending.stage_text(text, lines.join("\n"), 0);
+        pending.stage_text(text, join_paragraphs(&lines, current.matches(is_break)), 0);
         pending.flush(&mut chain).map_err(|(error, _)| error)?;
     } else if in_z_order(kind) {
         if drawable == NONE {
@@ -2372,12 +2396,12 @@ pub(crate) fn swap(
         let text = text.ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
         let mut pending = Pending::default();
         let current = pending.current(file, text)?;
-        let mut lines = current.split('\n').collect::<Vec<_>>();
+        let mut lines = current.split(is_break).collect::<Vec<_>>();
         if left_leaf[2] >= lines.len() || right_leaf[2] >= lines.len() {
             return Err(refusal(Code::PathNotFound, "the paragraph is missing"));
         }
         lines.swap(left_leaf[2], right_leaf[2]);
-        pending.stage_text(text, lines.join("\n"), 0);
+        pending.stage_text(text, join_paragraphs(&lines, current.matches(is_break)), 0);
         pending.flush(&mut chain).map_err(|(error, _)| error)?;
     } else if in_z_order(left_kind) && in_z_order(right_kind) {
         if left_leaf[0] != right_leaf[0] {
@@ -2434,6 +2458,20 @@ pub(crate) fn swap(
 #[cfg(test)]
 mod tests {
     use super::{TextGroup, Touched, cancels_text};
+
+    #[test]
+    fn paragraph_groups_preserve_byte_and_utf16_boundaries() {
+        let mut group = TextGroup::new("😀\u{2029}a\u{2028}b\r\n".to_owned());
+        assert_eq!(group.count(), 4);
+        assert_eq!(group.base_line(0), Some("😀"));
+        assert_eq!(group.base_line(1), Some("a\u{2028}b"));
+        assert_eq!(group.base_line(3), Some(""));
+        assert_eq!(group.hull(Touched::Lines(1, 1)), Some(3..6));
+        assert_eq!(group.hull(Touched::Lines(3, 3)), Some(8..8));
+        group.set_line(1, "replacement".to_owned());
+        assert_eq!(group.text(), "😀\u{2029}replacement\r\n");
+        assert!(!cancels_text("a\rb", "a\nc", Touched::Lines(1, 1), "b"));
+    }
 
     /// A paragraph group reads, replaces and joins paragraphs like splitting
     /// and joining the whole text, and its hulls are the base's UTF-16

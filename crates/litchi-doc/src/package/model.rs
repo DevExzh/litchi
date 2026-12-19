@@ -169,6 +169,8 @@ pub enum UnsupportedStructure {
     /// table the editor does not model, or a modeled one that does not
     /// parse.
     UnshiftableCpTable,
+    /// The proposed modifiers do not fit a one-byte CHPX length.
+    CharacterFormattingCapacity,
 }
 
 impl std::fmt::Display for UnsupportedStructure {
@@ -176,6 +178,9 @@ impl std::fmt::Display for UnsupportedStructure {
         formatter.write_str(match self {
             Self::PropertyModifiers => {
                 "the piece table carries property modifiers, as a fast-saved document does"
+            },
+            Self::CharacterFormattingCapacity => {
+                "DOC character formatting exceeds the 255-byte CHPX limit"
             },
             Self::UnshiftableCpTable => {
                 "the edit moves text past a CP-indexed table the editor cannot shift"

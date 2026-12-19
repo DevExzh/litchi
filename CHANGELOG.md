@@ -10,6 +10,30 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX edits can add, replace and remove hyperlinks on a worksheet created in the same edit through `NewSheet::put_hyperlink` and `NewSheet::remove_hyperlink`; the worksheet gets a relationships part only for external links.
+- Source-backed XLSX hyperlink edits can add, retarget and remove external links. New links receive unused relationship IDs and removed links drop their relationships.
+- XLSB worksheet settings edits can change the paper size, scale, orientation, fit-to-page, margins and print options of an existing worksheet through `Edit::set_page_setup`, keeping unchanged records byte-identical.
+- PPTX edits write hover actions on shapes and text runs, and removing or replacing a click or hover action removes the hyperlink or slide relationship it no longer uses.
+- XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
+- Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
+- Numbers reads controls and display formats in later row tiles and reads a stored decimal alongside a pop-up menu.
+- Numbers recognizes automatic display formats on saved formula results and distinguishes the active format from a retained Text or Number setting.
+- Markdown export supports Numbers worksheets and PPTX tables. Pages, Keynote and PowerPoint tables retain blank cells and empty grids. Merged cells use HTML row and column spans.
+- Pages Markdown export keeps footnote and endnote references in the body and places their definitions at the end.
+- Pages and Keynote cells expose their formula expressions through the read-only `formula` property.
+- `PresentationView::slide_texts()` returns one string per slide, including Keynote tables and speaker notes. Python includes Keynote tables in `Slide.text()`.
+- The CLI, Rust and Python APIs can export Excel workbooks to ODS when conversion and ODS support are enabled.
+- Python conversion reports identify worksheet objects by sheet and source index. They expose XLSB validation warnings and PivotTable losses, including rule counts and cache limits.
+- XLSB workbook nodes expose the leftmost tab through `firstSheet` and the calculation mode through `calc.mode`.
+- Excel conversions preserve supported font changes in shared and inline strings, including bold and italic runs when converting between XLSB and either XLS or XLSX. XLSX and XLSB exchange mapped pronunciation guides and their cell-specific visibility. The conversion report flags omitted readings.
+- Numbers formula cells expose the typed saved result through `cachedValue`. Selectors that match `text` keep using the stored expression or numeric seconds.
+- Insert or remove rows and columns in unrotated binary PowerPoint tables while retaining compatible merges, borders and gradient fills. New cells accept initial text and custom dimensions.
+- In binary PowerPoint (PPT) files, the `name` property now renames top-level slide placeholders, tables and media frames. LibreOffice may drop or replace these names on import.
+- OpenDocument Text supports editing body ruby at `/ruby[N]`, including pronunciation, inherited styles, position and alignment. Base replacements preserve embedded content by refusing edits that would remove it.
+- XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
+  Changing a restriction preserves the sheet’s protection state, and sheet renames rewrite print titles like other defined names. Dumps do not include these settings yet.
+- Binary Word (DOC) body runs now support single and double strikethrough, all caps, small caps, hidden text, highlighting, outline, shadow, emboss and imprint edits.
+  DOC edits verify effects across paragraph moves, text changes and run splits. Replay keeps paired effects in order and moves the saved caret consistently when a requested effect was already in place.
 - Keynote exports text from nested shapes and slide tables. Pages exports body tables, text boxes, footnotes, headers and footers to plain text, streamed text and Markdown. Pages Markdown preserves merged cells. Python’s `Document.tables()` exposes readable Pages tables in body order.
 - Keynote and Pages omit tables from these projections when their cell lists share segments with another table or use more than eight segment references in total. When no table qualifies, the reader skips the table catalog and cell data. Empty tables stay empty, and surrounding text and other readable tables keep their order. Both formats validate text references and report exhausted resource limits.
 - DOCX tables support width, indent, cell spacing, row and column band sizes, caption and description edits. Cells support text direction edits.
@@ -364,12 +388,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Keynote `Effect::unknown` refuses the transition identifiers that now decode to named effects, returning `NonCanonicalEffect`. Use `Effect::from_identifier` for arbitrary identifiers.
+- PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
 - ODS workbooks open faster from bytes by reusing validated XML tokens within a fixed memory budget.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
 - Opening XLS workbooks with many numbers, blank cells or shared string references uses less CPU.
-- Reading all cells in large XLSX workbooks uses less memory for explicitly addressed rows with simple values and cached numeric formulas. XLSX Markdown export reuses cell positions for style lookups.
+- Iterating over large XLSX worksheets opened from bytes uses less memory for simple values, shared strings and cached numeric formulas. Worksheets ending in an error or string result skip redundant parsing.
+  XLSX Markdown export reuses cell positions for style lookups.
 - Repeated DOCX paragraph and table edits and XLSX cell and font changes reuse unchanged content while preserving per-command batch results, error positions and snapshot limits.
+- iWork table text uses saved formula results when present and formats dates and durations in readable units. Pages and Keynote keep table text in document and slide order.
+- Numbers can refresh literal text, numeric and Boolean results of `IF` after a condition changes. Edits that cannot keep a dependent result accurate are refused.
 - ODS and FODS readers check document structure before loading cells and use less memory per cell. ODP and FODP readers avoid XML copies, and ODP text and Markdown extraction release completed slides.
   ODT and FODT filters and format iterators reuse each node's style and decode formatting groups only as needed. Reading the style name skips both groups. JSON serialization reuses preview text. Conversion borrows the original bytes of in-memory OpenDocument text, spreadsheet and presentation snapshots.
 - DOCX Markdown export reuses namespace bindings for hyperlinks and releases images as it writes. Word conversion uses a compact XML index for DOCX input and output verification.
@@ -680,6 +709,39 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Source-backed edits that create a relationships part now give it a content-type Override when the package has no Default for `.rels` parts, so the edited package stays valid.
+- XLOOKUP returns #N/A when nothing matches and no `if_not_found` value is given, and Pages body shape text edits report an oversized text storage as a limit error instead of invalid source.
+- Pages page text fails with a limit error instead of skipping an oversized text box, and SUM converts typed text that XLOOKUP returns as its `if_not_found` value.
+- Pages omits a disabled text body, keeps inline shapes and tables in reading order and discards stale page layout and preview data after body edits. Character styling rejects positions inside UTF-16 surrogate pairs and checks the result of overlapping edits.
+- Keynote recognizes native transition names, keeps slide numbers on otherwise empty slides and handles table frames whose size differs from the grid.
+- iWork line endpoints respect the saved path scale and rotation. Pages and Keynote keep paragraph breaks and literal cell punctuation during text extraction.
+- Numbers preserves existing formula errors during unrelated edits, resolves sparse cells and controls by their row within a tile and keeps embedded line breaks in CSV output.
+- Numbers opens tables with rejected formulas stored in separate text objects. Cell queries return the rejected input as error text and preserve valid cross-table formulas.
+- Numbers can edit tables whose metadata locators share a prefix with another archive member.
+- Numbers identifies chart dependencies that prevent cell edits in a valid workbook.
+- iWork table merges use the native range encoding for single rows and columns. Removing the final merge preserves the owner identity and next formula index.
+- Replacing plain text with a number in Numbers now selects the numeric format and keeps an explicit Text setting for later use. Cell comments work beyond the last stored column of a wide row.
+- Creating a table in an iWork document now gives it the row storage needed for its own size, including tables that span more than 256 rows.
+- iWork formula cells retain a saved error even when the app omits its message.
+- Word table cells keep paragraph breaks and inherited XML prefixes. PowerPoint XML text keeps adjacent styled runs together and preserves explicit breaks. PPTX table cells retain spaces and empty paragraphs.
+- DOCX text streaming includes text boxes in their anchor paragraphs. XLSX and XLSB plain text shows saved formula errors in both eager and source-backed reads.
+- Converting XLS and XLSB files to XLSX preserves literal escape sequences in text cells and saved formula results.
+- Conversions between XLS, XLSB and XLSX preserve explicit page numbers and multiline headers and footers. Missing print images produce a loss warning. Literal ampersands in text and font names no longer trigger a picture warning.
+- XLS conversion preserves array formulas that return references and avoids orphaned cells when a formula exceeds the XLS grid. Converting a workbook with hidden sheets keeps its initial visible tab.
+- Excel conversions preserve manual calculation and the leftmost tab independently of the active sheet. Conflicting XLS worksheet modes produce a loss finding.
+- Direct exports from Excel 4.0 and 5.0/95 report omitted charts, defined names and formulas reduced to cached results. Strict conversion refuses these losses.
+- XLSX exports report unresolved shared formulas even when a damaged group has a usable cached result.
+- The Python extension builds directly with Cargo on macOS.
+- XLSX cell queries and text exports normalize raw XML line endings in simple shared strings, formatted text and CDATA. Encoded carriage returns stay intact. Text edits preserve carriage returns and literal spreadsheet escapes. Cache refresh handles escaped control characters and simple arithmetic exported by Numbers as single-cell array formulas.
+- Spreadsheet formulas keep their saved results when array calculations or inputs to `SUM` cannot be evaluated. This includes formulas that read secondary values from an XLSX spill range or what-if table. `SUM` counts booleans and numeric text supplied directly and ignores them in referenced cells.
+- Spreadsheet `IF` propagates errors in the condition and recognizes `TRUE` and `FALSE` in text regardless of case.
+- Excel refresh preserves saved results for unresolved names and unavailable functions. It handles Unicode formula text, blank references, nested subtotals and single-cell arrays exported by Numbers. A small cell read limit also bounds memory use for large range references.
+- Excel formulas use the correct coordinates for `ATAN2`, recognize date and clock text, and preserve early calendar dates and decimal comparison boundaries. `FORMULATEXT` keeps spill operators and lambda parameters.
+- Excel statistics distinguish direct arguments from referenced text and keep the first mode in a tie. `PPMT` uses the full payment schedule, `MIRR` counts the initial cash flow at period zero, and paired sums keep their input positions aligned. Legacy `CONCATENATE` selects the intersecting cell. `LOOKUP` keeps exact matches. XLS workbooks with UK regional settings use pounds in `DOLLAR`.
+- Excel math functions coerce scalar inputs and preserve worksheet errors. Decimal rounding handles ties and extreme digit counts. Text searches and criteria recognize escaped wildcards. Long substring counts and joins stay bounded.
+- Numbers reads decimal cells without an intermediate rounding step. Setting a formula now rejects numeric literals that would silently change on save.
+- iWork table edits reject integers that would change when written to a cell or a Numbers formula cache.
+- Excel recalculation reports use the correct sheet names when a chart sheet precedes a worksheet.
 - In packaged ODT files, a single `replace_paragraph_at` call or a batch of these replacements preserves surrounding XML, including scripts, sections and date fields. Mixed transactions can still lose markup such as hyperlinks when they rebuild the body from the paragraph model. Replacement checks the XML encoding and refuses documents that use character references in namespace declarations for ODF paragraphs, lists, tables, note citations or the text body, even in excluded or removed subtrees.
 - Editing paragraphs in a flat ODT file with a UTF-8 byte order mark now preserves multibyte text without panicking. ODT and flat ODT readers preserve section boundaries and script contents and recognize document type declarations after the mark. Paragraph and run queries preserve a leading U+FEFF in the text and the requested number of spaces.
 - Streamed XLSB cells report the same grid bounds errors as worksheet drafts and reject oversized style indices and formula metadata on scalar values.

@@ -177,6 +177,62 @@ fn one_edit_can_hide_the_active_tab_and_reveal_the_next_visible_tab() {
         catalog_states(commit.package()),
         vec![State::Hidden, State::Visible]
     );
+    let view = commit.package().workbook().expect("updated workbook");
+    assert_eq!(view.active_catalog_position(), Some(1));
+    assert_eq!(view.first_catalog_position(), Some(1));
+}
+
+#[test]
+fn hiding_the_leftmost_tab_keeps_a_different_active_tab_and_restores_exactly() {
+    let mut builder = Builder::new();
+    for name in ["Active", "Left", "Tail"] {
+        builder.add_worksheet(builder::Worksheet::new(name));
+    }
+    builder.set_first_tab(1).set_active_tab(0);
+    assert_eq!(builder.first_tab(), Some(1));
+    let source = builder.build().unwrap();
+    let before = source.to_bytes().unwrap();
+    let original = source.workbook().unwrap();
+    assert_eq!(original.first_catalog_position(), Some(1));
+    assert_eq!(original.active_catalog_position(), Some(0));
+    let mut edit = source.edit().unwrap();
+    edit.set_sheet_state(1usize, State::VeryHidden).unwrap();
+    let (changed, patch) = edit.commit().unwrap().into_parts();
+    let view = changed.workbook().unwrap();
+    assert_eq!(view.active_catalog_position(), Some(0));
+    assert_eq!(view.first_catalog_position(), Some(2));
+    let saved = changed.to_bytes().unwrap();
+    let reopened = litchi_xlsb::SourceBackedWorkbook::from_reader(Cursor::new(saved)).unwrap();
+    assert_eq!(reopened.active_catalog_position().unwrap(), Some(0));
+    assert_eq!(reopened.first_catalog_position().unwrap(), Some(2));
+    let restored = changed.apply(&patch.inverse()).unwrap().into_package();
+    assert_eq!(restored.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn a_chart_counts_as_a_tab_when_scrolling_the_workbook() {
+    let source = chart_first_package();
+    let view = source.workbook().unwrap();
+    assert_eq!(view.first_catalog_position(), Some(0));
+    assert_eq!(view.active_catalog_position(), Some(1));
+    let mut edit = source.edit().unwrap();
+    edit.set_sheet_state("Chart", State::Hidden).unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    let view = changed.workbook().unwrap();
+    assert_eq!(view.first_catalog_position(), Some(1));
+    assert_eq!(view.active_catalog_position(), Some(1));
+}
+
+#[test]
+fn out_of_range_leftmost_tab_uses_the_first_slot() {
+    let mut builder = Builder::new();
+    builder.add_worksheet(builder::Worksheet::new("Only"));
+    builder.set_first_tab(usize::MAX);
+    let package = builder.build().unwrap();
+    assert_eq!(
+        package.workbook().unwrap().first_catalog_position(),
+        Some(0)
+    );
 }
 
 #[test]

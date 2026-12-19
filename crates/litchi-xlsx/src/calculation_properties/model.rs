@@ -12,6 +12,14 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub(crate) const fn xml_name(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Automatic => "auto",
+            Self::AutomaticExceptTables => "autoNoTable",
+        }
+    }
+
     pub(crate) fn parse(value: &str) -> Result<Self> {
         match value {
             "manual" => Ok(Self::Manual),

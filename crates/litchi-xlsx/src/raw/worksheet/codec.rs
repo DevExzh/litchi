@@ -14,7 +14,7 @@ use quick_xml::reader::NsReader;
 
 use super::super::formula::Range as FormulaRange;
 use super::super::namespace::is_spreadsheetml_name;
-use super::super::strings::{RichTextDefect, RichTextState, decode_spreadsheet_text};
+use super::super::strings::{RichTextDefect, RichTextState, TextBreaks};
 use super::lane;
 use super::model::{CellFields, LaneCell};
 use super::model::{
@@ -290,7 +290,7 @@ fn decode_cell_field(
 }
 
 impl<'c> Parser<'c> {
-    fn new(extensions: x14ac::Values, repairs: super::Repairs) -> Self {
+    fn new(extensions: x14ac::Values, repairs: super::Repairs, content: &[u8]) -> Self {
         Self {
             cells: Vec::new(),
             lane_cells: Vec::new(),
@@ -314,6 +314,7 @@ impl<'c> Parser<'c> {
             repairs,
             tolerance: ToleranceReport::default(),
             duplicate_rows: false,
+            carriage_returns: memchr::memchr(b'\r', content).is_some(),
         }
     }
 
@@ -351,7 +352,7 @@ impl<'c> Parser<'c> {
         let bytes = content.as_bytes();
         let mut reader = NsReader::from_reader(bytes);
         reader.config_mut().check_end_names = true;
-        let mut parser = Self::new(extensions, repairs);
+        let mut parser = Self::new(extensions, repairs, bytes);
         let mut stack = Vec::new();
         let mut closed_root = false;
 
@@ -445,6 +446,17 @@ impl<'c> Parser<'c> {
     fn lane_body(&mut self, content: &'c str, entry: lane::Entry) -> Result<Option<usize>> {
         let bytes = content.as_bytes();
         let name = entry.name(bytes)?;
+        // Formula children always decline the value-only lane. Avoid walking
+        // a long numeric prefix when the last rows contain a shared formula.
+        if self.repairs == super::Repairs::Apply && name == b"sheetData" {
+            let body = &bytes[entry.position..];
+            let start = body.len().saturating_sub(4096);
+            if let Some(offset) = memchr::memmem::find(&body[start..], b"<f ")
+                && memchr::memmem::find(&body[..start + offset], b"</sheetData>").is_none()
+            {
+                return Ok(None);
+            }
+        }
         let Some(summary) = lane::recognize(bytes, entry.position, name) else {
             return Ok(None);
         };
@@ -586,7 +598,12 @@ impl<'c> Parser<'c> {
     fn close_lane_cell(&mut self, cell: OpenLaneCell<'c>) -> Result<()> {
         let OpenLaneCell { row, fields, value } = cell;
         let inline = fields.cell_type.as_deref() == Some("inlineStr");
-        if value.is_some_and(|value| value.chars().count() > MAX_CELL_CHARACTERS) {
+        // Keep the compact record borrowed until materialization. Each
+        // literal CRLF contributes one character after XML normalization.
+        if value.is_some_and(|value| {
+            value.len() > MAX_CELL_CHARACTERS
+                && value.chars().count() - value.matches("\r\n").count() > MAX_CELL_CHARACTERS
+        }) {
             return Err(invalid(format!(
                 "worksheet value exceeds {MAX_CELL_CHARACTERS} characters"
             )));
@@ -666,9 +683,21 @@ impl<'c> Parser<'c> {
             super::Repairs::Apply => Some(&mut tolerance),
             super::Repairs::Refuse => None,
         };
-        for cell in self.lane_cells {
-            cells.push(materialize(cell.into_raw(), strings, sink.as_deref_mut())?);
+        for cell in self.lane_cells.drain(..) {
+            cells.push(materialize(
+                cell.into_raw(self.carriage_returns)?,
+                strings,
+                sink.as_deref_mut(),
+            )?);
         }
+        // The staging vector can be several MiB on a sheet that declined
+        // projection. Release it before building the grid indexes, without
+        // raising the allocation threshold for subsequent worksheet reads.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if repairs == super::Repairs::Apply {
+            super::scalar::read::release_buffer(&mut self.lane_cells);
+        }
+        drop(self.lane_cells);
         for cell in self.cells {
             cells.push(materialize(cell, strings, sink.as_deref_mut())?);
         }
@@ -767,10 +796,12 @@ impl<'c> Parser<'c> {
                     return Err(invalid("worksheet leaf property cannot contain text"));
                 }
                 if let Some(target) = text_target(stack) {
-                    self.push_text(
-                        target,
-                        &value.decode().map_err(|error| invalid(error.to_string()))?,
-                    )?;
+                    let text = if self.carriage_returns {
+                        value.xml10_content()
+                    } else {
+                        value.decode()
+                    };
+                    self.push_text(target, &text.map_err(|error| invalid(error.to_string()))?)?;
                 }
             },
             Event::CData(value) => {
@@ -778,10 +809,12 @@ impl<'c> Parser<'c> {
                     return Err(invalid("worksheet leaf property cannot contain CDATA"));
                 }
                 if let Some(target) = text_target(stack) {
-                    self.push_text(
-                        target,
-                        &value.decode().map_err(|error| invalid(error.to_string()))?,
-                    )?;
+                    let text = if self.carriage_returns {
+                        value.xml10_content()
+                    } else {
+                        value.decode()
+                    };
+                    self.push_text(target, &text.map_err(|error| invalid(error.to_string()))?)?;
                 }
             },
             Event::GeneralRef(value) => {
@@ -1275,7 +1308,7 @@ impl<'c> Parser<'c> {
             formula_characters: 0,
             formula_kind: None,
             inline: String::new(),
-            inline_bytes: 0,
+            inline_breaks: TextBreaks::default(),
             saw_inline: false,
             inline_state: RichTextState::Empty,
         });
@@ -1426,6 +1459,7 @@ impl<'c> Parser<'c> {
             .cell
             .as_mut()
             .ok_or_else(|| invalid("inline text outside a worksheet cell"))?;
+        cell.inline_breaks.before_text(&cell.inline)?;
         if in_run {
             cell.inline_state.run_text()
         } else {
@@ -1468,8 +1502,8 @@ impl<'c> Parser<'c> {
                 owned.push_str(value);
             },
             TextTarget::Inline => {
-                cell.inline_bytes = cell
-                    .inline_bytes
+                cell.inline
+                    .len()
                     .checked_add(value.len())
                     .filter(|length| *length <= MAX_ENCODED_CELL_BYTES)
                     .ok_or_else(|| invalid("worksheet inline text is too large"))?;
@@ -1585,7 +1619,7 @@ impl<'c> Parser<'c> {
             cell.formula_kind = None;
         }
         if cell.saw_inline {
-            cell.inline = decode_spreadsheet_text(&cell.inline)?;
+            cell.inline = cell.inline_breaks.decode(cell.inline, false)?.0;
             if cell.inline.chars().count() > MAX_CELL_CHARACTERS {
                 return Err(invalid(format!(
                     "inline string exceeds {MAX_CELL_CHARACTERS} characters"
@@ -1659,7 +1693,7 @@ where
     // Event spans become source facts: byte offsets into `content`, whose
     // leading byte-order mark precedes reader position zero.
     let origin = ReaderOrigin::of(content);
-    let mut parser = Parser::new(x14ac::Values::default(), repairs);
+    let mut parser = Parser::new(x14ac::Values::default(), repairs, content);
     let mut stack = Vec::new();
     let mut closed_root = false;
     let mut event_count = 0usize;

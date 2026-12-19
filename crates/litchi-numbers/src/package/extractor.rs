@@ -35,6 +35,7 @@ use litchi_iwa_common::formula::FormulaCachedValue;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 #[cfg(test)]
 use litchi_iwa_common::formula::render::{FormulaExpr, FormulaRenderer};
+use litchi_iwa_common::table::model::FormulaResult;
 use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
 use litchi_iwa_protos::comment_storage_codec;
@@ -44,8 +45,8 @@ use litchi_iwa_protos::table_info_codec;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
 use litchi_numbers_wire::cell_value::{
-    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
-    formula_cache,
+    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource,
+    decode_cell_value_with_cache,
 };
 use litchi_numbers_wire::formula_envelope::{
     self as shared_formula_envelope, FormulaEnvelopeLimits,
@@ -437,7 +438,7 @@ struct CellTables<'a> {
 struct ParsedCell {
     value: CellValue,
     comment_identifier: Option<u32>,
-    cached: Option<FormulaCachedValue>,
+    cached: Option<FormulaResult>,
 }
 
 #[derive(Debug)]
@@ -1935,11 +1936,15 @@ fn entry_matches_list_type_snapshot(
         return false;
     }
     match list_type {
-        value
-            if value == tst::table_data_list::ListType::String as i32
-                || value == tst::table_data_list::ListType::FormulaError as i32 =>
-        {
+        value if value == tst::table_data_list::ListType::String as i32 => {
             entry.string_value().is_some()
+        },
+        value if value == tst::table_data_list::ListType::FormulaError as i32 => {
+            entry.string_value().is_some()
+                || entry.reference().is_some_and(|reference| {
+                    reference.deprecated_type().is_none()
+                        && reference.deprecated_is_external().is_none()
+                })
         },
         value if value == tst::table_data_list::ListType::Formula as i32 => {
             entry.formula().is_some()
@@ -2694,7 +2699,13 @@ impl<'a> TableDataExtractor<'a> {
     ) -> Result<FormulaErrorTable> {
         let mut converter =
             |entry: numbers_table_cell_storage_codec::TableDataListEntrySnapshot<'_>,
-             _budget: &mut ProjectionBudget| {
+             budget: &mut ProjectionBudget| {
+                // For a rejected formula, the list can point directly to
+                // TSWP.StorageArchive. The list decoder counts this reference.
+                // Stage the text like an inline error until a cell retains it.
+                if let Some(storage) = entry.reference() {
+                    return self.extract_storage_text(storage.identifier(), budget, true);
+                }
                 let value = entry.string_value().ok_or_else(|| {
                     Error::InvalidFormat(
                         "Numbers formula-error entry has no string value".to_owned(),
@@ -2757,7 +2768,7 @@ impl<'a> TableDataExtractor<'a> {
                 // it is a tiny envelope whose only parse-relevant value is the local
                 // storage reference, and a generated decode would allocate an entire
                 // archive before the text-wire budgets have been applied.
-                self.extract_rich_text(projected_storage, budget)
+                self.extract_storage_text(projected_storage, budget, self.document_projection)
             };
         self.load_table_data_list_entries(
             object_id,
@@ -3330,7 +3341,7 @@ impl<'a> TableDataExtractor<'a> {
             )?;
             table.try_set_cell(row_index, column_index, parsed.value)?;
             if let Some(cache) = parsed.cached {
-                table.set_formula_cache(row_index, column_index, cache)?;
+                table.set_formula_result(row_index, column_index, cache)?;
             }
             if let Some(identifier) = parsed.comment_identifier
                 && let Some(comments) = cell_tables.comments
@@ -3366,8 +3377,9 @@ impl<'a> TableDataExtractor<'a> {
         row_count: usize,
         column_count: usize,
     ) -> Result<ParsedCell> {
-        let decoded = decode_cell_value(data, &crate::cell::wire::limits_for_source(data))
-            .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
+        let (decoded, cache) =
+            decode_cell_value_with_cache(data, &crate::cell::wire::limits_for_source(data))
+                .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
         let comment_identifier = decoded.comment_identifier;
         let mut cached = None;
         let value = match decoded.value {
@@ -3404,12 +3416,7 @@ impl<'a> TableDataExtractor<'a> {
                         "Numbers formula {identifier} at cell ({row}, {column}) is invalid: {error}"
                     ))
                 })?;
-                cached = Self::decode_formula_cache(
-                    formula_cache(data, &crate::cell::wire::limits_for_source(data))
-                        .map_err(|error| map_cell_value_decode_error(error, data, row, column))?,
-                    cell_tables,
-                    projection_budget,
-                )?;
+                cached = Self::decode_formula_cache(cache, cell_tables, projection_budget)?;
                 CellValue::Formula(rendered)
             },
             ValueSource::Error(identifier) => {
@@ -3430,7 +3437,7 @@ impl<'a> TableDataExtractor<'a> {
         source: Option<CachedValueSource>,
         cell_tables: &CellTables<'_>,
         projection_budget: &mut ProjectionBudget,
-    ) -> Result<Option<FormulaCachedValue>> {
+    ) -> Result<Option<FormulaResult>> {
         let Some(source) = source else {
             return Ok(None);
         };
@@ -3459,20 +3466,17 @@ impl<'a> TableDataExtractor<'a> {
                 retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
                     .map(FormulaCachedValue::Text)
             },
-            CachedValueSource::Error(identifier) => match identifier {
-                None => Some(FormulaCachedValue::Text("FORMULA".to_owned())),
-                Some(id) => Some(
-                    compact_table_get(cell_tables.formula_errors, id)
-                        .map(|text| FormulaCachedValue::Text(text.to_owned()))
-                        .ok_or_else(|| {
-                            Error::InvalidFormat(format!(
-                                "Numbers formula error table has no entry {id}"
-                            ))
-                        })?,
-                ),
+            CachedValueSource::Error(identifier) => {
+                let message = identifier
+                    .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
+                    .map(|text| retain_text(text, projection_budget))
+                    .transpose()?;
+                return Ok(Some(FormulaResult::Error(
+                    message.map(String::into_boxed_str),
+                )));
             },
         };
-        Ok(cached)
+        Ok(cached.map(FormulaResult::Value))
     }
 
     /// Render a formula through the bounded, non-copying expression arena.
@@ -3879,7 +3883,12 @@ impl<'a> TableDataExtractor<'a> {
     }
 
     /// Extract rich text from a storage reference
-    fn extract_rich_text(&self, storage_id: u64, budget: &mut ProjectionBudget) -> Result<String> {
+    fn extract_storage_text(
+        &self,
+        storage_id: u64,
+        budget: &mut ProjectionBudget,
+        stage_text: bool,
+    ) -> Result<String> {
         if storage_id == 0 {
             return Err(Error::InvalidFormat(
                 "Numbers rich-text storage has a null reference".to_owned(),
@@ -3903,7 +3912,7 @@ impl<'a> TableDataExtractor<'a> {
                 "Numbers rich-text storage has duplicate canonical messages".to_owned(),
             ));
         }
-        let remaining = if self.document_projection {
+        let remaining = if stage_text {
             budget.remaining_staging_text_bytes()
         } else {
             budget.remaining_output_text_bytes()
@@ -3925,7 +3934,7 @@ impl<'a> TableDataExtractor<'a> {
         .map_err(|_error| {
             Error::InvalidFormat("Numbers rich-text limits are invalid".to_owned())
         })?;
-        let validated_text_len = if self.document_projection {
+        let validated_text_len = if stage_text {
             let rewrite_limits = litchi_iwa_text_wire::RewriteLimits::new(
                 message.data.len().max(1),
                 budget.remaining_payload_fields().max(1),
@@ -3975,7 +3984,7 @@ impl<'a> TableDataExtractor<'a> {
         };
         let storage =
             litchi_iwa_text_wire::from_bytes(&message.data, limits).map_err(map_rich_text_error)?;
-        if self.document_projection {
+        if stage_text {
             if validated_text_len != Some(storage.len()) {
                 return Err(Error::InvalidFormat(
                     "Numbers rich-text storage failed strict text parity".to_owned(),
@@ -8622,6 +8631,146 @@ mod tests {
             ),
             "unexpected tight cumulative result: {tight:?}; exact={exact}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn formula_errors_stage_inline_and_referenced_text_once() -> super::Result<()> {
+        use tst::table_data_list::{ListEntry, ListType};
+
+        for document_projection in [false, true] {
+            let direct = ListEntry {
+                key: 2,
+                refcount: 1,
+                reference: Some(reference(92)),
+                ..Default::default()
+            };
+            let root = list_message(
+                ListType::FormulaError,
+                vec![string_list_entry(1, "inline")],
+                vec![91],
+            );
+            let segment = segment_message(ListType::FormulaError, 2, 1, vec![direct]);
+            let storage = RawMessage {
+                type_: super::STORAGE_MESSAGE_TYPE,
+                data: b"\x1a\x03SUM\x1a\x01(".to_vec(),
+            };
+            with_list_extractor(
+                vec![
+                    archive_object(90, vec![root])?,
+                    archive_object(91, vec![segment])?,
+                    archive_object(92, vec![storage])?,
+                ],
+                document_projection,
+                |extractor| {
+                    let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                    let errors = extractor.load_formula_error_table(90, &mut budget)?;
+                    assert_eq!(errors.as_ref(), &[(1, "inline".into()), (2, "SUM(".into())]);
+                    assert_eq!(budget.references, 2);
+                    assert_eq!(budget.staging_text_bytes, "inlineSUM(".len());
+                    assert_eq!(budget.output_text_bytes, 0);
+
+                    let mut tight = ProjectionBudget::new(SemanticLimits::default());
+                    tight.staging_text_bytes = MAX_TEXT_BYTES - budget.staging_text_bytes + 1;
+                    assert!(matches!(
+                        extractor.load_formula_error_table(90, &mut tight),
+                        Err(Error::SemanticLimit {
+                            kind: SemanticLimitKind::TextBytes,
+                            ..
+                        })
+                    ));
+                    let mut tight = ProjectionBudget::new(SemanticLimits::default());
+                    tight.max_references = budget.references - 1;
+                    assert!(matches!(
+                        extractor.load_formula_error_table(90, &mut tight),
+                        Err(Error::SemanticLimit {
+                            kind: SemanticLimitKind::References,
+                            ..
+                        })
+                    ));
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn formula_error_links_require_one_local_text_storage() -> super::Result<()> {
+        use tst::table_data_list::{ListEntry, ListType};
+
+        let storage = RawMessage {
+            type_: super::STORAGE_MESSAGE_TYPE,
+            data: b"\x1a\x03ERR".to_vec(),
+        };
+        for document_projection in [false, true] {
+            let rejects = |kind, target, inline, messages| -> super::Result<()> {
+                let entry = ListEntry {
+                    key: 1,
+                    refcount: 1,
+                    reference: Some(target),
+                    string: inline,
+                    ..Default::default()
+                };
+                let list = list_message(kind, vec![entry], Vec::new());
+                let result = with_list_extractor(
+                    vec![
+                        archive_object(90, vec![list])?,
+                        archive_object(91, messages)?,
+                    ],
+                    document_projection,
+                    |extractor| {
+                        let mut budget = ProjectionBudget::new(SemanticLimits::default());
+                        if kind == ListType::String {
+                            extractor.load_string_table(90, &mut budget)
+                        } else {
+                            extractor.load_formula_error_table(90, &mut budget)
+                        }
+                    },
+                );
+                assert!(result.is_err());
+                Ok(())
+            };
+            let kind = ListType::FormulaError;
+            for target in [
+                reference(0),
+                reference(99),
+                tsp::Reference {
+                    deprecated_type: Some(2_001),
+                    ..reference(91)
+                },
+                tsp::Reference {
+                    deprecated_is_external: Some(true),
+                    ..reference(91)
+                },
+                tsp::Reference {
+                    deprecated_is_external: Some(false),
+                    ..reference(91)
+                },
+            ] {
+                rejects(kind, target, None, vec![storage.clone()])?;
+            }
+            rejects(ListType::String, reference(91), None, vec![storage.clone()])?;
+            rejects(
+                kind,
+                reference(91),
+                Some("inline".into()),
+                vec![storage.clone()],
+            )?;
+            for messages in [
+                vec![storage.clone(), storage.clone()],
+                vec![RawMessage {
+                    type_: 6_218,
+                    ..storage.clone()
+                }],
+                vec![RawMessage {
+                    data: b"\x1a\x01\xff".to_vec(),
+                    ..storage.clone()
+                }],
+            ] {
+                rejects(kind, reference(91), None, messages)?;
+            }
+        }
         Ok(())
     }
 

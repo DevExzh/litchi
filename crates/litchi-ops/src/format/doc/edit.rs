@@ -17,8 +17,10 @@
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, CharacterValue, ParagraphValue, TextTarget};
-use litchi_doc::parts::chp::UnderlineStyle;
+use litchi_doc::body_text::{
+    CharacterEffect, CharacterProperty, CharacterValue, ParagraphValue, TextTarget,
+};
+use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -33,6 +35,8 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 /// One formatting assignment of a `set` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Format {
+    Effect(CharacterEffect, bool),
+    Highlight(HighlightColor),
     Bold(bool),
     Italic(bool),
     Underline(UnderlineStyle),
@@ -45,6 +49,10 @@ enum Format {
 }
 
 impl Format {
+    const fn is_effect(&self) -> bool {
+        matches!(self, Self::Effect(..) | Self::Highlight(_))
+    }
+
     fn font_names(&self) -> impl Iterator<Item = &str> {
         let names: &[String] = match self {
             Self::Font(name) => std::slice::from_ref(name),
@@ -62,6 +70,14 @@ impl Format {
         match self {
             // Dumps distinguish explicit false from an absent toggle.
             // Ordinary setters compare the effective boolean instead.
+            Self::Effect(effect, value) if replay => effect.value(run.properties()) == Some(*value),
+            Self::Highlight(value) if replay => run.properties().highlight == Some(*value),
+            Self::Effect(effect, value) => {
+                effect.value(run.properties()).unwrap_or(false) == *value
+            },
+            Self::Highlight(value) => {
+                run.properties().highlight.unwrap_or(HighlightColor::None) == *value
+            },
             Self::Bold(value) if replay => run.bold() == Some(*value),
             Self::Italic(value) if replay => run.italic() == Some(*value),
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
@@ -107,7 +123,9 @@ impl Format {
         replay: bool,
     ) -> Result<()> {
         let mut set_value = |value| {
-            if replay {
+            if self.is_effect() && replay {
+                edit.stage_explicit_run_effect(target, value)
+            } else if replay || self.is_effect() {
                 edit.stage_character_value(target, value)
             } else {
                 edit.set_character_value(target, value)
@@ -125,6 +143,8 @@ impl Format {
                 CharacterProperty::Underline,
                 *value == UnderlineStyle::Single,
             ),
+            Self::Effect(effect, enabled) => set_value(CharacterValue::Effect(*effect, *enabled)),
+            Self::Highlight(color) => set_value(CharacterValue::Highlight(*color)),
             Self::Size(value) => set_value(CharacterValue::Size(*value)),
             Self::Color(value) => set_value(CharacterValue::Color(*value)),
             // Older v2 batches use the builder's three modifiers. A slot
@@ -212,6 +232,8 @@ impl Assignment {
                     .filter(|font| !font.is_empty())
                     .ok_or_else(|| invalid("DOC font requires a non-empty font name", "font"))?;
                 assignment.formats.push(Format::Font(font.to_owned()));
+            } else if let Some(effect) = run_effect(name, value)? {
+                assignment.formats.push(effect);
             } else {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -220,6 +242,15 @@ impl Assignment {
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Doc));
             }
+        }
+        if assignment.formats.iter().any(Format::is_effect) {
+            if assignment.text.is_some() {
+                return Err(effect_target_error());
+            }
+            // Turn off an incompatible effect before enabling another.
+            assignment
+                .formats
+                .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
         }
         Ok(assignment)
     }
@@ -577,7 +608,7 @@ impl AppendedRun {
                 matches!(
                     key.as_str(),
                     "bold" | "italic" | "size" | "underline" | "color" | "font"
-                )
+                ) || (replay && super::run_effect_key(key.as_str()))
             })
         {
             return None;
@@ -606,7 +637,11 @@ impl AppendedRun {
         let target = &targets[0];
         let mut count = 0;
         for format in &self.formats {
-            if !target.holds(format, replay) {
+            if format.is_effect() {
+                let before = edit.changes()?.len();
+                format.stage(edit, target.effect_target(doc)?, replay)?;
+                count += usize::from(edit.changes()?.len() != before);
+            } else if !target.holds(format, replay) {
                 format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
@@ -649,6 +684,65 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
             _ => Err(invalid("DOC formatting requires a boolean", key)),
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
+}
+
+fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
+    use CharacterEffect as E;
+    use HighlightColor as H;
+    if name.eq_ignore_ascii_case("highlight") {
+        return value
+            .with_coerced(ValueType::Token(&super::spec::HIGHLIGHT), |value| {
+                let Some(Scalar::Token(token)) = value else {
+                    return Err(invalid(
+                        "DOC highlight requires a palette color",
+                        "highlight",
+                    ));
+                };
+                [
+                    H::None,
+                    H::Black,
+                    H::Blue,
+                    H::Cyan,
+                    H::Green,
+                    H::Magenta,
+                    H::Red,
+                    H::Yellow,
+                    H::White,
+                    H::DarkBlue,
+                    H::DarkCyan,
+                    H::DarkGreen,
+                    H::DarkMagenta,
+                    H::DarkRed,
+                    H::DarkYellow,
+                    H::DarkGray,
+                    H::LightGray,
+                ]
+                .into_iter()
+                .find(|&color| super::parts::highlight(color) == token)
+                .map(|color| Some(Format::Highlight(color)))
+                .ok_or_else(|| invalid("unknown DOC highlight color", "highlight"))
+            })
+            .map_err(|error| {
+                error
+                    .with_property_wire("highlight")
+                    .with_format(FileFormat::Doc)
+            });
+    }
+    [
+        E::Strike,
+        E::DoubleStrike,
+        E::Caps,
+        E::SmallCaps,
+        E::Vanish,
+        E::Outline,
+        E::Shadow,
+        E::Emboss,
+        E::Imprint,
+    ]
+    .into_iter()
+    .find(|effect| name.eq_ignore_ascii_case(effect.wire_name()))
+    .map(|effect| boolean(value, effect.wire_name()).map(|enabled| Format::Effect(effect, enabled)))
+    .transpose()
 }
 
 fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
@@ -806,6 +900,61 @@ impl Target {
         }
     }
 
+    /// The view includes standalone section marks. Translate to the native
+    /// editor's CR-terminated slots, keeping the original position for readback.
+    fn effect_target(&self, doc: &Doc) -> Result<TextTarget> {
+        let Self::Run {
+            paragraph,
+            start,
+            end,
+            ..
+        } = self
+        else {
+            return Err(effect_target_error());
+        };
+        Ok(TextTarget::BodySpan {
+            paragraph: doc.edit_position(*paragraph)?,
+            start: *start,
+            end: *end,
+        })
+    }
+
+    /// Rebuilding CHPX may merge adjacent equal runs. Verify the original
+    /// absolute CP interval instead of looking up a possibly new run ordinal.
+    fn verify_effects(&self, doc: &Doc, formats: &[Format], replay: bool) -> Result<()> {
+        let Self::Run { paragraph, run, .. } = self else {
+            return Err(effect_target_error());
+        };
+        let expected = run.cp_range().ok_or_else(effect_target_error)?;
+        let node = Node::paragraph(doc, *paragraph);
+        let native = node.native_paragraph()?.ok_or_else(effect_target_error)?;
+        let mut cursor = expected.start();
+        for actual in native.runs()? {
+            let range = actual.cp_range().ok_or_else(effect_target_error)?;
+            if range.end() <= cursor || range.start() >= expected.end() {
+                continue;
+            }
+            if range.start() > cursor {
+                return Err(effect_target_error());
+            }
+            for format in formats {
+                let matches = if format.is_effect() {
+                    format.holds(&actual, None, replay)
+                } else {
+                    format.matches_saved(doc.reader()?, &actual)?
+                };
+                if !matches {
+                    return Err(effect_target_error());
+                }
+            }
+            cursor = range.end().min(expected.end());
+        }
+        if cursor != expected.end() {
+            return Err(effect_target_error());
+        }
+        Ok(())
+    }
+
     /// Whether every run of the target already reads as `format`.
     fn holds(&self, format: &Format, replay: bool) -> bool {
         match self {
@@ -818,6 +967,14 @@ impl Target {
             Self::Run { run, font, .. } => format.holds(run, font.as_deref(), replay),
         }
     }
+}
+
+fn effect_target_error() -> Error {
+    Error::new(
+        Code::UnsupportedCapability,
+        "DOC run effects require an ordinary body run with stable text and formatting",
+    )
+    .with_format(FileFormat::Doc)
 }
 
 fn font_name(doc: &Doc, run: &litchi_doc::Run) -> Result<Option<String>> {
@@ -1049,6 +1206,7 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
+            let effects = assignment.formats.iter().any(Format::is_effect);
             let paragraph_style = assignment.resolve_styles(self)?;
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             let mut targets = resolve_targets(
@@ -1138,13 +1296,26 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                let leaf = if effects {
+                    target.effect_target(self)?
+                } else {
+                    target.leaf()
+                };
                 for format in &assignment.formats {
+                    // The native effect check also validates the CP span and
+                    // style cascade for equal assignments on sensitive text.
+                    if format.is_effect() {
+                        let before = edit.changes()?.len();
+                        format.stage(&mut edit, leaf, replay)?;
+                        operations += usize::from(edit.changes()?.len() != before);
+                        continue;
+                    }
                     if target.holds(format, replay)
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf(), replay)?;
+                    format.stage(&mut edit, leaf, replay)?;
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
@@ -1172,6 +1343,11 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
+            if effects {
+                for target in &targets {
+                    target.verify_effects(&candidate.after, &assignment.formats, replay)?;
+                }
+            }
             if let Some(style) = mixed_style {
                 for position in view_positions {
                     assignment.verify_styled(&candidate.after, position, style)?;

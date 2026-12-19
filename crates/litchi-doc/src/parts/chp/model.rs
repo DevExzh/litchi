@@ -357,7 +357,7 @@ pub enum UnderlineStyle {
 }
 
 /// Highlight colors available in DOC format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HighlightColor {
     None,
     Black,
@@ -376,6 +376,32 @@ pub enum HighlightColor {
     DarkYellow,
     DarkGray,
     LightGray,
+}
+
+impl HighlightColor {
+    /// The `ico` code of a highlight colour ([MS-DOC] 2.9.119).
+    pub(crate) const fn wire_code(self) -> u8 {
+        use crate::parts::chp::HighlightColor as H;
+        match self {
+            H::None => 0,
+            H::Black => 1,
+            H::Blue => 2,
+            H::Cyan => 3,
+            H::Green => 4,
+            H::Magenta => 5,
+            H::Red => 6,
+            H::Yellow => 7,
+            H::White => 8,
+            H::DarkBlue => 9,
+            H::DarkCyan => 10,
+            H::DarkGreen => 11,
+            H::DarkMagenta => 12,
+            H::DarkRed => 13,
+            H::DarkYellow => 14,
+            H::DarkGray => 15,
+            H::LightGray => 16,
+        }
+    }
 }
 
 impl UnderlineStyle {

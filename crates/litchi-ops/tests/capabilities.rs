@@ -908,19 +908,39 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "runs"
                         | "ref"
                 );
-            let write_only = (cell_write
-                && ((element.name() == "range" && property.name() != "merge")
-                    || matches!(
-                        property.name(),
-                        "value"
-                            | "clear"
-                            | "border"
-                            | "border.all"
-                            | "border.color"
-                            | "border.all.color"
-                            | "runs"
-                            | "ref"
-                    )))
+            let layout_write = element.name() == "sheet"
+                && matches!(
+                    property.name(),
+                    "direction"
+                        | "gridlines"
+                        | "headings"
+                        | "protection.formatCells"
+                        | "protection.insertRows"
+                        | "protection.sort"
+                        | "protection.autoFilter"
+                        | "margin.left"
+                        | "margin.right"
+                        | "margin.top"
+                        | "margin.bottom"
+                        | "margin.header"
+                        | "margin.footer"
+                        | "printTitleRows"
+                        | "printTitleCols"
+                );
+            let write_only = layout_write
+                || (cell_write
+                    && ((element.name() == "range" && property.name() != "merge")
+                        || matches!(
+                            property.name(),
+                            "value"
+                                | "clear"
+                                | "border"
+                                | "border.all"
+                                | "border.color"
+                                | "border.all.color"
+                                | "runs"
+                                | "ref"
+                        )))
                 || (matches!(element.name(), "row" | "column") && property.name() == "outline")
                 || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
@@ -937,6 +957,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     || sheet_write
                     || dimension_write
                     || link_write
+                    || layout_write
                     || sheet_setting
                     || (element.name() == "sheet" && property.name() == "merge"),
                 "{}",
@@ -1616,11 +1637,11 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     }
     for name in ["shape", "placeholder"] {
         let element = format.element_named(name).expect("shape element");
-        for key in ["flipH", "name"] {
-            let property = element.property(litchi_ops::Key::wire(key)).unwrap();
-            assert!(property.get());
-            assert_eq!(property.set(), name == "shape", "PPT {name}.{key}");
-        }
+        let flip = element.property(litchi_ops::Key::wire("flipH")).unwrap();
+        assert!(flip.get());
+        assert_eq!(flip.set(), name == "shape", "PPT {name}.flipH");
+        let label = element.property(litchi_ops::Key::wire("name")).unwrap();
+        assert!(label.get() && label.set(), "PPT {name}.name");
         for key in [
             "text", "x", "y", "width", "height", "flipV", "rotation", "alt", "fill", "align",
         ] {

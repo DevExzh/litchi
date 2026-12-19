@@ -407,8 +407,8 @@ class Document:
     def tables(self) -> List[Table]:
         """Get the readable tables in the document
 
-        Pages tables follow their anchors in the body story. Tables with
-        shared list segments or more than eight segment references are omitted.
+        Pages tables follow their body anchors and show saved formula results.
+        Tables with shared list segments or more than eight segment references are omitted.
 
         Returns:
             List of Table objects
@@ -421,7 +421,7 @@ class Document:
 class Slide:
     """A slide in a presentation
 
-    Represents a single slide with text and shapes.
+    Holds the text extracted from one slide.
     """
 
     def text(self) -> str:
@@ -486,7 +486,8 @@ class Presentation:
         ...
 
     def slides(self) -> List[Slide]:
-        """Get all slides in the presentation
+        """Get all slides in presentation order, including empty slides.
+        Keynote slides include table cells and speaker notes.
 
         Returns:
             List of Slide objects
@@ -773,6 +774,8 @@ class ConversionReason:
     limit: Optional[TargetLimit]
     value: Optional[int]
     maximum: Optional[int]
+    cache_index: Optional[int]
+    count: Optional[int]
     field: Optional[str]
     stream: Optional[str]
     dropped: Optional[PropertyGroup]

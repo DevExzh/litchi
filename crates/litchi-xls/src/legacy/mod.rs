@@ -122,9 +122,63 @@ pub(crate) struct LegacyOrigin {
     /// cannot hold, so they are kept here instead of in that image.
     pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
     pub(crate) pivot_table_count: usize,
+    pub(crate) omissions: Omissions,
 }
 
 pub(crate) use crate::upgrade::Change as Class;
+
+/// Content missing from the compatibility workbook. Keep a fixed number of
+/// groups even if a stream contains more repairs than the tolerance report
+/// retains. The first record in each group supplies the source location.
+#[derive(Debug, Default)]
+pub(crate) struct Omissions([Option<crate::upgrade::Record>; 13]);
+
+impl Omissions {
+    fn record(
+        &mut self,
+        class: Class,
+        defect: crate::Defect,
+        offset: usize,
+        observed: u32,
+        count: u32,
+    ) {
+        let group = match class {
+            Class::FormulaText => 0,
+            Class::DefinedNames => 1,
+            Class::EmbeddedChart => 2,
+            Class::DrawingObjects => 3,
+            Class::RichTextRuns => 4,
+            Class::VbaProject => 5,
+            Class::SheetPosition => 6,
+            // BOUNDSHEET sheet types and BOF substream types differ. Keep
+            // chart, macro and other tabs separate for each carrying record.
+            Class::SheetContent => match observed {
+                2 | 0x20 => 7,
+                1 | 6 | 0x40 => 8,
+                _ => 9,
+            },
+            Class::UnlistedSubstream => match observed {
+                0x20 => 10,
+                0x40 => 11,
+                _ => 12,
+            },
+            _ => return,
+        };
+        let record = self.0[group].get_or_insert_with(|| crate::upgrade::Record {
+            change: class,
+            description: defect.description(),
+            offset,
+            record_type: defect.record_type(),
+            observed,
+            count: 0,
+        });
+        record.count = record.count.saturating_add(count);
+    }
+
+    pub(crate) fn records(&self) -> impl Iterator<Item = &crate::upgrade::Record> {
+        self.0.iter().flatten()
+    }
+}
 
 impl Class {
     /// The Excel 5.0/95 defect, or `None` for the classes only an Excel 4.0
@@ -289,9 +343,10 @@ pub(crate) struct Reading {
     pub(crate) budget: Budget,
     pub(crate) audit: Option<Box<crate::upgrade::Audit>>,
     report: ToleranceReport,
+    omissions: Omissions,
+    pivot_table_count: usize,
     /// Classes recorded once per substream: the first offset and a count,
     /// keyed by class and, for [`Class::OtherRecord`], the record type.
-    pivot_table_count: usize,
     tally: std::collections::BTreeMap<(Class, u16), (usize, u32)>,
 }
 
@@ -303,6 +358,7 @@ impl Reading {
             budget,
             audit: None,
             report: ToleranceReport::default(),
+            omissions: Omissions::default(),
             tally: std::collections::BTreeMap::new(),
             pivot_table_count: 0,
         }
@@ -329,13 +385,18 @@ impl Reading {
         if let Some(audit) = &mut self.audit {
             audit.record(&mut self.budget, class, offset, observed, count);
         }
-        let ordinal = u32::try_from(offset).unwrap_or(u32::MAX);
-        if self.version == BiffVersion::Biff4 {
-            if let Some(defect) = class.biff4() {
-                self.report.record(defect, ordinal, observed);
+        let defect = if self.version == BiffVersion::Biff4 {
+            class.biff4().map(crate::Defect::Biff4)
+        } else {
+            class.biff5().map(crate::Defect::Biff5)
+        };
+        if let Some(defect) = defect {
+            self.report
+                .record(defect, u32::try_from(offset).unwrap_or(u32::MAX), observed);
+            if self.audit.is_none() {
+                self.omissions
+                    .record(class, defect, offset, observed, count);
             }
-        } else if let Some(defect) = class.biff5() {
-            self.report.record(defect, ordinal, observed);
         }
     }
 
@@ -500,6 +561,7 @@ pub(crate) fn encrypted(version: BiffVersion) -> Error {
 pub(crate) struct Lowered {
     pub(crate) book: Book,
     pub(crate) report: ToleranceReport,
+    pub(crate) omissions: Omissions,
     pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
     pub(crate) pivot_table_count: usize,
     /// The bytes the read charged against the aggregate limit.
@@ -510,7 +572,8 @@ impl Lowered {
     fn new(mut book: Book, reading: Reading) -> Self {
         let charged = reading.budget.used();
         let pivot_table_count = reading.pivot_table_count;
-        let report = reading.into_report();
+        let report = reading.report;
+        let omissions = reading.omissions;
         let notes = book
             .sheets
             .iter_mut()
@@ -531,6 +594,7 @@ impl Lowered {
         Self {
             book,
             report,
+            omissions,
             notes,
             charged,
             pivot_table_count,

@@ -6,9 +6,6 @@ pub use crate::package::slide_transition::{
     Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
 };
 
-const NONE_EFFECT: &str = "none";
-const DISSOLVE_EFFECT: &str = "apple:dissolve";
-const MAGIC_MOVE_EFFECT: &str = "apple:magic-move-implied-motion-path";
 const LINEAR_ACCELERATION: i32 = 1;
 const EASE_IN_ACCELERATION: i32 = 2;
 const EASE_OUT_ACCELERATION: i32 = 3;
@@ -52,22 +49,88 @@ impl TimingCurveSlot {
     pub const ALL: [Self; TIMING_CURVE_SLOT_COUNT] = [Self::First, Self::Second, Self::Third];
 }
 
-/// A slide-transition effect understood by Keynote.
-///
-/// Named variants cover identifiers verified in native Keynote documents.
-/// [`Effect::Unknown`] preserves identifiers introduced by future releases
-/// without reducing the semantic API to an untyped string.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Effect {
-    /// Keynote's native “No Transition Effect” representation.
-    None,
-    /// A dissolve transition.
-    Dissolve,
-    /// Keynote's Magic Move transition.
-    MagicMove,
-    /// An identifier introduced by a newer Keynote release.
-    Unknown { identifier: Box<str> },
+// Keep the exact, case-sensitive spelling for both read and write paths.
+macro_rules! transition_effects {
+    ($($variant:ident, $label:literal => $id:literal;)+) => {
+        /// A slide-transition effect understood by Keynote.
+        ///
+        /// Named variants cover identifiers verified in native Keynote documents.
+        /// [`Effect::Unknown`] preserves other identifiers verbatim.
+        #[non_exhaustive]
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub enum Effect {
+            $(
+                #[doc = concat!("Keynote’s “", $label, "” setting.")]
+                $variant,
+            )+
+            /// An identifier with no known mapping.
+            Unknown { identifier: Box<str> },
+        }
+
+        impl Effect {
+            fn named(identifier: &str) -> Option<Self> {
+                match identifier {
+                    $($id => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            /// Return the native Keynote effect identifier.
+            #[must_use]
+            pub fn identifier(&self) -> &str {
+                match self {
+                    $(Self::$variant => $id,)+
+                    Self::Unknown { identifier } => identifier,
+                }
+            }
+        }
+    };
+}
+
+transition_effects! {
+    None, "No Transition Effect" => "none";
+    Dissolve, "Dissolve" => "apple:dissolve";
+    MagicMove, "Magic Move" => "apple:magic-move-implied-motion-path";
+    Blinds, "Blinds" => "com.apple.iWork.Keynote.BLTBlinds";
+    Clothesline, "Clothesline" => "apple:ClotheslinePush";
+    ColorPlanes, "Color Planes" => "com.apple.iWork.Keynote.KLNColorPlanes";
+    Confetti, "Confetti" => "com.apple.iWork.Keynote.KLNConfetti";
+    Cube, "Cube" => "apple:3D-cube";
+    Doorway, "Doorway" => "apple:doorway";
+    Drop, "Drop" => "apple:bounce";
+    Droplet, "Droplet" => "apple:droplet";
+    FadeAndMove, "Fade and Move" => "apple:fade-and-move";
+    FadeThroughColor, "Fade Through Color" => "com.apple.iWork.Keynote.BLTFadeThruColor";
+    Fall, "Fall" => "apple:fall";
+    Flip, "Flip" => "apple:revolve";
+    Flop, "Flop" => "com.apple.iWork.Keynote.BUKFlop";
+    Grid, "Grid" => "apple:apple-grid";
+    Iris, "Iris" => "apple:wipe-iris";
+    Mosaic, "Mosaic" => "com.apple.iWork.Keynote.BLTMosaicFlip";
+    MoveIn, "Move In" => "apple:slide";
+    ObjectCube, "Object Cube" => "apple:ca-cube";
+    ObjectFlip, "Object Flip" => "apple:ca-dissolve-and-flip";
+    ObjectPop, "Object Pop" => "apple:ca-pop";
+    ObjectPush, "Object Push" => "apple:ca-push";
+    ObjectRevolve, "Object Revolve" => "apple:ca-revolve";
+    ObjectZoom, "Object Zoom" => "apple:ca-zoom";
+    PageFlip, "Page Flip" => "apple:pageflip";
+    Perspective, "Perspective" => "apple:ca-isometric";
+    Pivot, "Pivot" => "apple:pivot";
+    Push, "Push" => "apple:push";
+    Reflection, "Reflection" => "com.apple.iWork.Keynote.BLTReflection";
+    Reveal, "Reveal" => "apple:reveal";
+    RevolvingDoor, "Revolving Door" => "com.apple.iWork.Keynote.BLTRevolvingDoor";
+    Scale, "Scale" => "apple:scale";
+    Shimmer, "Shimmer" => "apple:ca-text-shimmer";
+    Sparkle, "Sparkle" => "apple:ca-text-sparkle";
+    Swap, "Swap" => "com.apple.iWork.Keynote.KLNSwap";
+    Swing, "Swing" => "apple:ca-swing";
+    Switch, "Switch" => "apple:FlipThrough";
+    Swoosh, "Swoosh" => "com.apple.iWork.Keynote.BLTSwoosh";
+    Twirl, "Twirl" => "apple:twirl";
+    Twist, "Twist" => "com.apple.iWork.Keynote.BUKTwist";
+    Wipe, "Wipe" => "apple:wipe";
 }
 
 impl Effect {
@@ -78,58 +141,35 @@ impl Effect {
     /// Returns a typed error when an unknown identifier is empty, contains a
     /// NUL byte, or exceeds the bounded semantic storage budget.
     pub fn from_identifier(identifier: &str) -> Result<Self> {
-        match identifier {
-            NONE_EFFECT => Ok(Self::None),
-            DISSOLVE_EFFECT => Ok(Self::Dissolve),
-            MAGIC_MOVE_EFFECT => Ok(Self::MagicMove),
-            other => Self::unknown(other),
+        if let Some(effect) = Self::named(identifier) {
+            return Ok(effect);
         }
-    }
-
-    /// Construct an unknown effect identifier while rejecting non-canonical
-    /// known identifiers and strings that cannot be written to native text
-    /// fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::NonCanonicalEffect`] when `identifier` names a known
-    /// effect, or [`crate::Error::NulString`] when it contains a NUL byte.
-    pub fn unknown(identifier: impl AsRef<str>) -> Result<Self> {
-        let identifier_text = identifier.as_ref();
-        Self::validate_identifier(identifier_text)?;
-        if matches!(
-            identifier_text,
-            NONE_EFFECT | DISSOLVE_EFFECT | MAGIC_MOVE_EFFECT
-        ) {
-            return Err(crate::Error::NonCanonicalEffect);
-        }
+        Self::validate_identifier(identifier)?;
         Ok(Self::Unknown {
-            identifier: identifier_text.into(),
+            identifier: identifier.into(),
         })
     }
 
-    /// Return the native Keynote effect identifier.
-    #[must_use]
-    pub fn identifier(&self) -> &str {
-        match self {
-            Self::None => NONE_EFFECT,
-            Self::Dissolve => DISSOLVE_EFFECT,
-            Self::MagicMove => MAGIC_MOVE_EFFECT,
-            Self::Unknown { identifier } => identifier,
+    /// Construct an identifier that has no known mapping.
+    ///
+    /// Use [`Self::from_identifier`] for arbitrary input so that newly recognized
+    /// identifiers decode to the corresponding named variants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::NonCanonicalEffect`] for a named effect and a
+    /// typed error for empty, oversized or NUL-containing identifiers.
+    pub fn unknown(identifier: impl AsRef<str>) -> Result<Self> {
+        match Self::from_identifier(identifier.as_ref())? {
+            effect @ Self::Unknown { .. } => Ok(effect),
+            _ => Err(crate::Error::NonCanonicalEffect),
         }
     }
 
     /// Return whether the value uses a named variant for a known identifier.
     #[must_use]
     pub fn is_canonical(&self) -> bool {
-        !matches!(
-            self,
-            Self::Unknown { identifier }
-                if matches!(
-                    &**identifier,
-                    NONE_EFFECT | DISSOLVE_EFFECT | MAGIC_MOVE_EFFECT
-                )
-        )
+        !matches!(self, Self::Unknown { identifier } if Self::named(identifier).is_some())
     }
 
     /// Validate the effect before it is published through a native adapter.
@@ -1146,6 +1186,67 @@ mod tests {
     use super::{
         AnimationParameters, CustomParameters, Effect, Settings, TextDelivery, TimingCurveSlot,
     };
+
+    #[test]
+    fn native_effect_ids_have_canonical_names() {
+        for identifier in [
+            "none",
+            "apple:magic-move-implied-motion-path",
+            "apple:ca-text-shimmer",
+            "apple:ca-text-sparkle",
+            "apple:ca-swing",
+            "apple:ca-cube",
+            "apple:ca-dissolve-and-flip",
+            "apple:ca-pop",
+            "apple:ca-push",
+            "apple:ca-revolve",
+            "apple:ca-zoom",
+            "apple:ca-isometric",
+            "apple:ClotheslinePush",
+            "com.apple.iWork.Keynote.KLNConfetti",
+            "apple:dissolve",
+            "apple:bounce",
+            "apple:droplet",
+            "com.apple.iWork.Keynote.BLTFadeThruColor",
+            "apple:apple-grid",
+            "apple:wipe-iris",
+            "apple:slide",
+            "apple:push",
+            "apple:reveal",
+            "apple:FlipThrough",
+            "apple:wipe",
+            "com.apple.iWork.Keynote.BLTBlinds",
+            "com.apple.iWork.Keynote.KLNColorPlanes",
+            "apple:3D-cube",
+            "apple:doorway",
+            "apple:fall",
+            "apple:revolve",
+            "com.apple.iWork.Keynote.BUKFlop",
+            "com.apple.iWork.Keynote.BLTMosaicFlip",
+            "apple:pageflip",
+            "apple:pivot",
+            "com.apple.iWork.Keynote.BLTReflection",
+            "com.apple.iWork.Keynote.BLTRevolvingDoor",
+            "apple:scale",
+            "com.apple.iWork.Keynote.KLNSwap",
+            "com.apple.iWork.Keynote.BLTSwoosh",
+            "apple:twirl",
+            "com.apple.iWork.Keynote.BUKTwist",
+            "apple:fade-and-move",
+        ] {
+            let effect = Effect::from_identifier(identifier).unwrap();
+            assert!(!matches!(effect, Effect::Unknown { .. }), "{identifier}");
+            assert_eq!(effect.identifier(), identifier);
+            assert_eq!(
+                Effect::unknown(identifier),
+                Err(crate::Error::NonCanonicalEffect)
+            );
+            let shadow = Effect::Unknown {
+                identifier: identifier.into(),
+            };
+            assert_eq!(shadow.validate(), Err(crate::Error::NonCanonicalEffect));
+        }
+    }
 
     #[test]
     fn effects_map_native_identifiers_losslessly() {

@@ -9,7 +9,7 @@
 //!
 //! The tree is the addressing model of the body edits staged on
 //! [`crate::transaction::Edit`] (`set_text`, `set_attribute`,
-//! `set_text_properties`, `set_paragraph_properties`, `insert`, `remove`,
+//! `set_text_properties`, `set_paragraph_properties`, `set_ruby`, `insert`, `remove`,
 //! `relocate`). Every edit names nodes of the tree of its source package, is
 //! applied as a byte splice of the exact source, and is published through one
 //! audited content-part replacement, so everything an edit does not touch
@@ -46,6 +46,7 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
+pub use edit::ruby::{Rubies, RubyUpdate};
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};

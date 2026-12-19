@@ -517,13 +517,20 @@ fn settings_at_target(
     settings_at_target_with_budget(package, target, &mut budget)
 }
 
-fn settings_at_target_with_budget(
+pub(super) fn settings_at_target_with_budget(
     package: &Package,
     target: &table_lock::BodyTableTarget,
     budget: &mut table_lock::WireBudget,
 ) -> Result<Settings, Error> {
     table_lock::validate_body_table_target(package, target, budget).map_err(map_lock_error)?;
     let message = model_message(package, target)?;
+    model_settings(message, budget)
+}
+
+pub(super) fn model_settings(
+    message: &RawMessage,
+    budget: &mut table_lock::WireBudget,
+) -> Result<Settings, Error> {
     let snapshot = decode_snapshot(&message.data, budget)?;
     Ok(Settings::new(
         snapshot.table_name_enabled(),

@@ -128,6 +128,29 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
 }
 
 #[test]
+fn an_error_placeholder_in_a_legacy_export_cannot_replace_the_saved_value() {
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = native("excel-formula-owners", "xls", mode);
+        let cached = file.evaluate("Sheet2!F4", &Options::new()).unwrap();
+        assert_eq!(cached.value(), &Value::Number(50.0));
+        assert_eq!(cached.origin(), Origin::Cached);
+        unsupported(&file, "Sheet2!F4");
+
+        let report = file.recalculate(&Options::new()).unwrap();
+        let entry = report
+            .formulas()
+            .iter()
+            .find(|f| {
+                report.sheet_names()[f.sheet()] == "Sheet2" && f.row() == 3 && f.column() == 5
+            })
+            .unwrap();
+        assert_eq!(entry.text(), "#VALUE!");
+        assert_eq!(entry.status(), Status::Unsupported);
+        assert_eq!(entry.computed(), None);
+    }
+}
+
+#[test]
 fn native_shared_formulas_and_error_caches_keep_exact_result_kinds() {
     use litchi_ops::calc::ErrorValue;
     for extension in ["xls", "xlsx", "xlsb"] {

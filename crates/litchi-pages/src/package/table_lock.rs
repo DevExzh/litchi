@@ -17,13 +17,19 @@ use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_protos::{table_model_discovery_codec, text_storage_codec};
 use thiserror::Error as ThisError;
 
+use super::body_table_catalog::Object;
 use super::{
     Package, PackageError, RootReferences, decode_body_storage, root_references_with_limits,
 };
+use crate::Position;
 use crate::selector::BodyTableSelector;
 use crate::table::lock::State;
 
 const DRAWABLE_ATTACHMENT_MESSAGE_TYPE: u32 = 2_003;
+const SHAPE_INFO_MESSAGE_TYPE: u32 = 2_011;
+const IMAGE_MESSAGE_TYPE: u32 = 3_005;
+const MOVIE_MESSAGE_TYPE: u32 = 3_007;
+const CHART_MESSAGE_TYPE: u32 = 5_021;
 const TABLE_INFO_MESSAGE_TYPE: u32 = 6_000;
 const LEGACY_TABLE_INFO_MESSAGE_TYPE: u32 = 6_003;
 const TABLE_MODEL_MESSAGE_TYPES: [u32; 2] = [6_000, 6_001];
@@ -201,7 +207,7 @@ pub struct Edit<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnedBodyTableSelector {
     Name(Box<str>),
-    Position(crate::Position),
+    Position(Position),
 }
 
 impl OwnedBodyTableSelector {
@@ -664,7 +670,7 @@ pub(crate) fn native_body_table_targets_with_budget(
     package: &Package,
     budget: &mut WireBudget,
 ) -> Result<Vec<BodyTableTarget>, Error> {
-    native_body_table_targets_with_budget_mode(package, budget, false)
+    native_body_table_targets_with_budget_mode(package, budget, false, None)
 }
 
 /// Discover the semantic body-table facts used by the focused read catalog.
@@ -677,13 +683,22 @@ pub(crate) fn body_table_catalog_with_budget(
     package: &Package,
     budget: &mut WireBudget,
 ) -> Result<Vec<BodyTableTarget>, Error> {
-    native_body_table_targets_with_budget_mode(package, budget, true)
+    native_body_table_targets_with_budget_mode(package, budget, true, None)
+}
+
+pub(crate) fn body_table_catalog_with_anchors(
+    package: &Package,
+    budget: &mut WireBudget,
+    anchors: &mut Vec<(Position, Object)>,
+) -> Result<Vec<BodyTableTarget>, Error> {
+    native_body_table_targets_with_budget_mode(package, budget, true, Some(anchors))
 }
 
 fn native_body_table_targets_with_budget_mode(
     package: &Package,
     budget: &mut WireBudget,
     allow_empty: bool,
+    anchors: Option<&mut Vec<(Position, Object)>>,
 ) -> Result<Vec<BodyTableTarget>, Error> {
     let source = physical_source(package)?;
     native_body_table_targets_from_components_with_budget_mode(
@@ -692,7 +707,7 @@ fn native_body_table_targets_with_budget_mode(
         budget,
         allow_empty,
         Some(package),
-        None,
+        anchors.map_or(AnchorSelection::All, AnchorSelection::Collect),
         |target, _| target,
     )
 }
@@ -713,17 +728,16 @@ pub(crate) fn body_table_targets_from_components_with_budget(
         budget,
         false,
         None,
-        None,
+        AnchorSelection::All,
         |target, _| target,
     )
 }
 
-/// The ownership walk validates the full native target. A read then
-/// needs just the selected model and its semantic position, not the
-/// physical addresses used to rewrite all of its owners.
-pub(super) struct InlineModel<'source> {
+/// A rooted table selected for projection. Its position is a UTF-16
+/// body anchor for an inline table or a drawing ordinal on the page list.
+pub(super) struct ProjectionModel<'source> {
     pub(super) message: &'source RawMessage,
-    pub(super) anchor_character_index: usize,
+    pub(super) position: usize,
     pub(super) table_name: Box<str>,
     pub(super) table_rows: u32,
     pub(super) table_columns: u32,
@@ -737,7 +751,7 @@ pub(super) fn inline_tables<'a>(
     package: &'a Package,
     budget: &mut WireBudget,
     positions: &std::collections::HashSet<usize>,
-) -> Result<Vec<InlineModel<'a>>, Error> {
+) -> Result<Vec<ProjectionModel<'a>>, Error> {
     let source = physical_source(package)?;
     budget.charge_source_catalog(source)?;
     let targets = native_body_table_targets_from_components_with_budget_mode(
@@ -746,10 +760,10 @@ pub(super) fn inline_tables<'a>(
         budget,
         true,
         Some(package),
-        Some(positions),
-        |target, message| InlineModel {
+        AnchorSelection::Only(positions),
+        |target, message| ProjectionModel {
             message,
-            anchor_character_index: target.anchor_character_index,
+            position: target.anchor_character_index,
             table_name: target.table_name,
             table_rows: target.table_rows,
             table_columns: target.table_columns,
@@ -762,15 +776,26 @@ pub(super) fn inline_tables<'a>(
     Ok(targets)
 }
 
+enum AnchorSelection<'a> {
+    All,
+    Only(&'a std::collections::HashSet<usize>),
+    Collect(&'a mut Vec<(Position, Object)>),
+}
+
 fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
     components: &'a ComponentCatalog,
     limits: Limits,
     budget: &mut WireBudget,
     allow_empty: bool,
     package: Option<&Package>,
-    positions: Option<&std::collections::HashSet<usize>>,
+    selection: AnchorSelection<'_>,
     project: impl Fn(BodyTableTarget, &'a RawMessage) -> T,
 ) -> Result<Vec<T>, Error> {
+    let (positions, mut anchors) = match selection {
+        AnchorSelection::All => (None, None),
+        AnchorSelection::Only(positions) => (Some(positions), None),
+        AnchorSelection::Collect(anchors) => (None, Some(anchors)),
+    };
     let object_index = index_objects(components, budget)?;
     let root_component_index = components
         .iter()
@@ -983,6 +1008,14 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         let body_validation = body_validation.ok_or(Error::InvalidSource)?;
         validate_body_placeholders_from_wire(body_payload, &entries, body_validation, budget)?;
     }
+    if let Some(output) = anchors.as_deref_mut() {
+        budget.charge_payload_items(entries.len())?;
+        output
+            .try_reserve_exact(entries.len())
+            .map_err(|_| Error::Allocation {
+                amount: entries.len(),
+            })?;
+    }
     for entry in entries {
         if positions.is_some_and(|set| !set.contains(&entry.character_index)) {
             continue;
@@ -1026,7 +1059,38 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         let Some((message_index, message)) =
             unique_table_info(drawable_location.object.messages.as_slice(), budget)?
         else {
-            return Err(Error::InvalidSource);
+            // The body attachment table includes other drawables. Require
+            // an unambiguous, recognised object and a proved edge to it
+            // before excluding it from the table index.
+            let object = drawable_location.object;
+            let [message] = object.messages.as_slice() else {
+                return Err(Error::InvalidSource);
+            };
+            validate_selected_metadata(object, 0)?;
+            let kind = other_body_object(message, body_identifier, budget)?;
+            let attachment = attachment_location.object;
+            let attachment_info = attachment
+                .archive_info
+                .message_infos
+                .get(attachment_message_index)
+                .ok_or(Error::InvalidSource)?;
+            if object.archive_info.identifier != Some(drawable_identifier.get())
+                || attachment.archive_info.identifier != Some(entry.identifier.get())
+                || !message_declares_reference(
+                    attachment_info,
+                    drawable_identifier.get(),
+                    &[DRAWABLE_FIELD],
+                    true,
+                    false,
+                    budget,
+                )?
+            {
+                return Err(Error::InvalidSource);
+            }
+            if let Some(output) = anchors.as_deref_mut() {
+                output.push((Position::new(entry.character_index), kind));
+            }
+            continue;
         };
         validate_selected_metadata(drawable_location.object, message_index)?;
         let snapshot = decode_table_info(&message.data, budget, body_identifier)?;
@@ -1065,6 +1129,12 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
         let (table_name, table_rows, table_columns) =
             decode_table_model_facts(budget, &model_message.data)?;
         let table_position = targets.len();
+        if let Some(output) = anchors.as_deref_mut() {
+            output.push((
+                Position::new(entry.character_index),
+                Object::Table(Position::new(table_position)),
+            ));
+        }
         let target = BodyTableTarget {
             table_position,
             table_name,
@@ -1303,7 +1373,7 @@ fn parse_drawable_attachment(budget: &mut WireBudget, source: &[u8]) -> Result<N
     parse_local_reference(budget, field.payload(), 3)
 }
 
-fn decode_table_model_facts(
+pub(super) fn decode_table_model_facts(
     budget: &mut WireBudget,
     source: &[u8],
 ) -> Result<(Box<str>, u32, u32), Error> {
@@ -1560,6 +1630,40 @@ fn role_identifiers_are_aliased(
         .iter()
         .enumerate()
         .any(|(index, identifier)| identifiers[..index].contains(identifier))
+}
+
+/// Recognise a non-table attachment only after checking that its wrapped
+/// drawable points back to this body. Shapes wrap the drawable twice.
+fn other_body_object(
+    message: &RawMessage,
+    body_identifier: NonZeroU64,
+    budget: &mut WireBudget,
+) -> Result<Object, Error> {
+    let kind = match message.type_ {
+        SHAPE_INFO_MESSAGE_TYPE => Object::Shape,
+        IMAGE_MESSAGE_TYPE => Object::Image,
+        MOVIE_MESSAGE_TYPE => Object::Media,
+        CHART_MESSAGE_TYPE => Object::Chart,
+        _ => return Err(Error::InvalidSource),
+    };
+    let view = budget.parse(&message.data, 0)?;
+    let outer = unique_field(budget, &view, DRAWABLE_FIELD, 2)?.ok_or(Error::InvalidSource)?;
+    let wrapper = budget.parse(outer.payload(), 1)?;
+    let shape;
+    let drawable = if kind == Object::Shape {
+        let inner =
+            unique_field(budget, &wrapper, DRAWABLE_FIELD, 2)?.ok_or(Error::InvalidSource)?;
+        shape = budget.parse(inner.payload(), 2)?;
+        &shape
+    } else {
+        &wrapper
+    };
+    let parent =
+        unique_field(budget, drawable, DRAWABLE_PARENT_FIELD, 2)?.ok_or(Error::InvalidSource)?;
+    if parse_local_reference(budget, parent.payload(), 3)? != body_identifier {
+        return Err(Error::InvalidSource);
+    }
+    Ok(kind)
 }
 
 fn decode_table_info(
@@ -2547,6 +2651,7 @@ fn fingerprint(bytes: &[u8], budget: &mut WireBudget) -> Result<u64, Error> {
     Ok(value)
 }
 
+#[derive(Clone)]
 pub(crate) struct WireBudget {
     limits: WireLimits,
     physical_limits: Limits,

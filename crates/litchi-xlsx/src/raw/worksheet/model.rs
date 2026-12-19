@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use litchi_sheet::{Cell as Address, Rect};
 
 use super::super::formula::Range as FormulaRange;
-use super::super::strings::RichTextState;
+use super::super::strings::{RichTextState, TextBreaks, xml_text};
 use super::x14ac;
 use crate::cell::SharedFormulaStorage;
 use crate::column::{self, Assignments};
@@ -156,7 +156,7 @@ pub(super) struct PendingCell<'c> {
     pub(super) formula_characters: usize,
     pub(super) formula_kind: Option<RawFormulaKind>,
     pub(super) inline: String,
-    pub(super) inline_bytes: usize,
+    pub(super) inline_breaks: TextBreaks,
     pub(super) saw_inline: bool,
     /// Content model of the cell's `<is>` item.
     pub(super) inline_state: RichTextState,
@@ -182,20 +182,24 @@ pub(super) struct LaneCell<'c> {
 
 impl<'c> LaneCell<'c> {
     /// The raw record the ordinary parser would have kept for this cell.
-    pub(super) fn into_raw(self) -> RawCell<'c> {
-        RawCell {
+    pub(super) fn into_raw(self, carriage_returns: bool) -> crate::Result<RawCell<'c>> {
+        let value = match self.value {
+            Some(value) if carriage_returns => Some(xml_text(value)?),
+            value => value.map(Cow::Borrowed),
+        };
+        Ok(RawCell {
             address: self.address,
             style: self.style,
             cell_metadata: self.cell_metadata,
             value_metadata: self.value_metadata,
             cell_type: self.cell_type,
-            value: self.value.map(Cow::Borrowed),
+            value,
             inline: self.inline.then(String::new),
             inline_rich: false,
             formula_range: None,
             shared_formula: None,
             formula: None,
-        }
+        })
     }
 }
 
@@ -293,4 +297,7 @@ pub(super) struct Parser<'c> {
     /// Whether a row index repeated (repaired last-wins when the parse
     /// finishes).
     pub(super) duplicate_rows: bool,
+    /// Whether the part contains a carriage return. Without one, XML line-end
+    /// normalization leaves every text value unchanged and is skipped.
+    pub(super) carriage_returns: bool,
 }

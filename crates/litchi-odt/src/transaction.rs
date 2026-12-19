@@ -1612,6 +1612,21 @@ impl Edit {
         self.stage_body(|edits, body| edits.set_field_text(body, range, text))
     }
 
+    /// Update a ruby annotation in content order. Position and alignment
+    /// changes derive an automatic style local to the selected annotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown annotation, invalid text or style,
+    /// or overlapping body edits.
+    pub fn set_ruby(
+        &mut self,
+        index: Position,
+        update: &crate::body::RubyUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_ruby(body, index.get(), update))
+    }
+
     /// Stages replacing the text of one master-page header or footer region
     /// ([`crate::body::parts::Region`] of this edit's source) with one
     /// paragraph that keeps the region's first paragraph start tag; spaces,
@@ -2119,10 +2134,12 @@ impl Edit {
                     OperationResult::Unit
                 },
                 Operation::ReplaceRubyAnnotation { index, annotation } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.replace_ruby_annotation(*index, annotation)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    if document.ruby_annotations()?.annotations.get(*index) != Some(annotation) {
+                        let mut mutable = MutableDocument::from_document(document)?;
+                        mutable.replace_ruby_annotation(*index, annotation)?;
+                        document =
+                            Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    }
                     OperationResult::Unit
                 },
                 Operation::RemoveRubyAnnotation { index } => {
@@ -2154,10 +2171,12 @@ impl Edit {
                     OperationResult::Unit
                 },
                 Operation::SetRubyStyle { style } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.set_ruby_style(style)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    if document.ruby_styles()?.get(&style.name) != Some(style) {
+                        let mut mutable = MutableDocument::from_document(document)?;
+                        mutable.set_ruby_style(style)?;
+                        document =
+                            Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    }
                     OperationResult::Unit
                 },
                 Operation::RemoveRubyStyle { name } => {

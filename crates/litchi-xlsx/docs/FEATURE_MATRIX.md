@@ -13,6 +13,7 @@
 | Custom Data and Custom Data Properties | 🟡 | 🟡 | 🟡 |
 | Cell values and cached results | ✅ | ✅ | ✅ |
 | Shared strings and rich text runs | ✅ | ✅ | ✅ |
+| Cell pronunciation guides | 🟡 | ✅ | 🟡 |
 | Formula text and cached formula results | 🟡 | ✅ | 🟡 |
 | Extension function names (`_xlfn`) | 🟡 | ✅ | 🟡 |
 | Array and shared formulas | 🟡 | ✅ | 🟡 |

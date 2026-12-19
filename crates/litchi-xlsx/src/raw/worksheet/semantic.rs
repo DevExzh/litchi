@@ -326,10 +326,8 @@ pub(super) fn resolve_shared_formulas(
         let cell = cells
             .get(cell_index)
             .ok_or_else(|| invalid("shared formula membership lost its cell"))?;
-        tolerance.record(
-            CellDefect::BrokenSharedFormulaGroup,
-            Location::Cell(cell.address),
-        );
+        let kept_expression = cell.formula.as_ref().is_some_and(|f| !f.text.is_empty());
+        tolerance.record_shared_formula_repair(cell.address, kept_expression);
         Ok::<(), crate::Error>(())
     };
 

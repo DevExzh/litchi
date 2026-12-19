@@ -60,6 +60,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+On an XLSB workbook, read `firstSheet` and `calc.mode` at `/`. Both are
+read-only. `firstSheet` is the zero-based position of the leftmost tab in
+the primary window, including chart tabs. It can differ from `activeTab`
+and is absent if there is no workbook view. `calc.mode` is `auto`, `manual`
+or `autoExceptTables`.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
@@ -141,6 +147,35 @@ It keeps `calc.mode`. The snapshot estimate covers some formatted text
 edits. For other edits, including formulas and fills, replay can reach
 the actual snapshot limit without an advance warning.
 
+## XLSX worksheet layout
+
+Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
+of these write-only properties. A dump does not include them yet.
+
+| Property | Value |
+|---|---|
+| `direction` | `ltr` or `rtl` for the direction of the sheet view |
+| `gridlines`, `headings` | Booleans controlling on-screen gridlines and row and column labels |
+| `margin.left`, `margin.right`, `margin.top`, `margin.bottom`, `margin.header`, `margin.footer` | Inches, from zero up to but excluding 49 |
+| `printTitleRows`, `printTitleCols` | Inclusive bands such as `1:2` and `A:C` to repeat on each printed page |
+| `protection.formatCells`, `protection.insertRows`, `protection.sort`, `protection.autoFilter` | Set to true to restrict the operation or false to allow it |
+
+Each restriction changes only its own flag. It leaves protection off on a
+new sheet and preserves any existing protection switch and credentials.
+To activate the restrictions, set `protect` to true in a separate command
+after editing cells. If the sheet has no page margins, setting one
+creates the complete set with defaults of 0.7 inches left and right,
+0.75 top and bottom and 0.3 for the header and footer.
+
+A print-title edit preserves the other band. It requires a simple
+sheet-local reference when titles already exist. Quote sheet names that
+contain spaces, commas or operators. A carriage return or a SpreadsheetML
+escape in a sheet name prevents a safe title assignment. An existing title
+reference can vary in letter case when the change works in both directions
+one character at a time. A sheet rename rewrites print titles like any
+other defined name. Layout edits refuse shared parts and conditional or
+duplicate targets.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range
@@ -181,7 +216,14 @@ fn main() -> litchi::Result<()> {
 (`/Sheet1`) or at an origin cell (`/Sheet1/B2`). Numbers, booleans and dates
 are inferred unless the options turn inference off; fields starting with `=`
 become formulas only when `formulas(true)` is set. Import is supported for
-XLSX, XLSB, XLS and ODS.
+XLSX, XLSB, XLS, ODS and Numbers.
+
+For Numbers, choose an existing table such as `/sheet[1]/table[1]` or an
+origin cell inside it. The imported fields must fit in that table. An
+inferred number or a formula literal must retain its decimal value in the
+shortest decimal representation of the stored number. Otherwise the whole
+import fails with `InvalidValue`. Use `infer_numbers(false)` to keep
+numeric fields as text.
 
 ```rust
 use litchi::FileFormat;
@@ -202,6 +244,8 @@ With the `eval` feature, `File::evaluate` returns one cell's value: its
 cached formula result, or a computed result when there is no cache or
 `recalculate(true)` is set. `File::recalculate` evaluates every formula and
 compares it with its cached value. Both work on XLSX, XLSB and XLS.
+`Formula::sheet` indexes the full list returned by `Report::sheet_names`,
+including chart sheets and other tabs with no cells.
 
 ```rust
 use litchi::calc::Options;
@@ -215,6 +259,10 @@ fn main() -> litchi::Result<()> {
     println!("{:?}", result.value());
 
     let report = book.recalculate(&Options::new())?;
+    for formula in report.formulas() {
+        let tab = &report.sheet_names()[formula.sheet()];
+        println!("{tab} row {} contains {}", formula.row() + 1, formula.text());
+    }
     println!("{} formulas, {} unsupported", report.formulas().len(), report.unsupported());
     Ok(())
 }
@@ -222,8 +270,41 @@ fn main() -> litchi::Result<()> {
 
 A formula the engine cannot evaluate, or a volatile formula (`NOW`, `RAND`,
 ...) without a cached value, fails with `unsupported_capability`.
+
 `File::refresh` with `write_cache(true)` writes recalculated results back as
 cached values (see [Editing](editing.md#refreshing-derived-content)).
+Spreadsheet errors such as `#DIV/0!` are valid results. If a calculation
+needs an unresolved name, an unavailable function or an unsupported array
+operation, refresh preserves the saved results for that cell and its
+dependents. To include a newly calculated value in Markdown, export the
+file returned by the refresh.
+
+Numbers can export simple arithmetic such as `B2*C2` as an XLSX array
+formula. Refresh can update an array formula when its output range is
+exactly its own cell and the inputs can be evaluated as follows.
+
+- Literals and single cells support arithmetic, comparisons, `IF`, `ATAN2`,
+  `IFERROR`, `DATE`, `PMT`, `IPMT`, `PPMT`, `NPER`, `SQRT`, `ACOS`,
+  `LN`, `ROUND`, `ROUNDUP`, `ROUNDDOWN` and `TRUNC`.
+- Text functions with scalar inputs include `LEN`, `LEFT`, `RIGHT`,
+  `MID`, `REPLACE`, `SUBSTITUTE`, `EXACT`, `REPT`, `FIND`, `SEARCH`
+  and `TEXTJOIN`. `COUNTIF` takes a range and a literal criterion.
+- `SUM`, `PRODUCT`, `AVERAGE`, `AVERAGEA`, `MIN`, `MINA`, `MAX`, `MAXA`,
+  `STDEV` and `STDEV.S` also accept whole ranges.
+- `COUNT` and `SUMPRODUCT` take cell or range references. `MODE` and
+  `MODE.SNGL` take literals or ranges. `MIRR` takes a cash-flow range
+  followed by two rates.
+
+Arrays covering multiple output cells and expressions that combine two
+ranges element by element keep their saved results. In XLSX, recalculation
+also skips formulas that read a secondary result of an array or what-if
+table. For example, if an array in `A4` fills `A4:B6`, refresh preserves the
+cached result of `SUM(B4:B6)`. Refresh also preserves the date attached to
+a `TIME` result exported as a single-cell array by Numbers.
+
+For XLS workbooks, `WorkbookTrait::current_country_code` reports the
+regional setting. `DOLLAR` uses the pound sign for UK workbooks and the
+dollar sign by default.
 
 The `litchi::sheet::FormulaEvaluator` evaluates over any `WorkbookTrait`
 implementation:

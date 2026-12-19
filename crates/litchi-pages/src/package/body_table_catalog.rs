@@ -2,8 +2,8 @@
 //!
 //! The catalog is a read-only semantic projection.  Native attachments,
 //! archive members, generated messages, and object identifiers remain inside
-//! the package owner; callers receive only source position, validated name,
-//! and checked dimensions.
+//! the package owner. Callers receive text positions, object kinds, validated
+//! table names and checked dimensions.
 
 use std::fmt;
 
@@ -186,10 +186,28 @@ impl Snapshot {
     }
 }
 
+/// An object anchored in the body's text. The position of a table here
+/// selects it in the same catalog, independently of intervening pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Object {
+    /// A table, addressed by its zero-based table index.
+    Table(Position),
+    /// A still image.
+    Image,
+    /// An audio or video object.
+    Media,
+    /// A chart.
+    Chart,
+    /// A shape or text box.
+    Shape,
+}
+
 /// Immutable, bounded semantic body-table catalog in rooted source order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     values: Vec<Snapshot>,
+    anchors: Vec<(Position, Object)>,
 }
 
 impl Catalog {
@@ -214,7 +232,18 @@ impl Catalog {
         for entry in entries {
             values.push(Snapshot::from_target(entry)?);
         }
-        Ok(Self { values })
+        Ok(Self {
+            values,
+            anchors: Vec::new(),
+        })
+    }
+
+    /// Objects in body-text order, each paired with the zero-based UTF-16
+    /// offset of its object-replacement character in the native body text.
+    /// The offsets include section breaks, footnote markers and other objects.
+    #[must_use]
+    pub fn anchors(&self) -> &[(Position, Object)] {
+        &self.anchors
     }
 
     /// Consume the catalog without cloning its validated snapshots.
@@ -320,9 +349,12 @@ impl Package {
         budget
             .charge_source_catalog(&self.state.source)
             .map_err(map_lock_error)?;
-        let entries = table_lock::body_table_catalog_with_budget(self, &mut budget)
+        let mut anchors = Vec::new();
+        let entries = table_lock::body_table_catalog_with_anchors(self, &mut budget, &mut anchors)
             .map_err(map_lock_error)?;
-        Catalog::from_targets(entries, &mut budget)
+        let mut catalog = Catalog::from_targets(entries, &mut budget)?;
+        catalog.anchors = anchors;
+        Ok(catalog)
     }
 }
 

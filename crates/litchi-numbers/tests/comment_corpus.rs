@@ -108,6 +108,18 @@ fn round_trip(
 }
 
 #[test]
+fn comments_reach_stored_and_unallocated_columns_of_wide_rows() -> TestResult {
+    let source = include_bytes!("../../../test-data/iwork/numbers/wide-text.numbers");
+    let package = Package::from_bytes(source)?;
+    for address in ["IV1", "IW2", "JD4", "JD1"] {
+        let at = At::from_a1(address)?;
+        assert!(package.table_cell_comment(0usize, 0usize, at)?.is_none());
+        round_trip(&package, 0, 0, at, address)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn every_corpus_table_takes_and_gives_back_a_cell_comment() -> TestResult {
     let mut summary = BTreeMap::<&str, usize>::new();
     for path in corpus()? {

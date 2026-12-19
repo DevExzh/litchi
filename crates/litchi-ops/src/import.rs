@@ -880,6 +880,18 @@ fn number_syntax(field: &str) -> bool {
 /// integer coefficient or a second floating-point conversion.
 #[cfg(feature = "numbers")]
 pub(crate) fn number_round_trips(token: &str, value: f64) -> bool {
+    matches_decimal(token, value, false)
+}
+
+/// Direct formula editing also supports exact binary64 literals whose
+/// shortest display differs, for example 123456789012345.125.
+#[cfg(feature = "numbers")]
+pub(crate) fn formula_number_round_trips(token: &str, value: f64) -> bool {
+    matches_decimal(token, value, true)
+}
+
+#[cfg(feature = "numbers")]
+fn matches_decimal(token: &str, value: f64, allow_exact: bool) -> bool {
     if !value.is_finite() {
         return false;
     }
@@ -902,18 +914,26 @@ pub(crate) fn number_round_trips(token: &str, value: f64) -> bool {
         .filter(|&b| b != b'.')
         .take_while(|&b| b == b'0')
         .count();
-    let shortest = format!("{:e}", value.abs());
-    let Some((digits, power)) = shortest.split_once('e') else {
-        return false;
+    let matches = |spelling: &str| {
+        let Some((digits, power)) = spelling.split_once('e') else {
+            return false;
+        };
+        // The callers bound the token length before parsing.
+        exponent.checked_add(integer_digits as i64 - leading as i64 - 1) == power.parse().ok()
+            && mantissa
+                .trim_end_matches(['.', '0'])
+                .bytes()
+                .filter(|&b| b != b'.')
+                .skip(leading)
+                .eq(digits
+                    .trim_end_matches(['.', '0'])
+                    .bytes()
+                    .filter(|&b| b != b'.'))
     };
-    // Both callers bound the token length before parsing.
-    exponent.checked_add(integer_digits as i64 - leading as i64 - 1) == power.parse().ok()
-        && mantissa
-            .trim_end_matches(['.', '0'])
-            .bytes()
-            .filter(|&b| b != b'.')
-            .skip(leading)
-            .eq(digits.bytes().filter(|&b| b != b'.'))
+    // Every finite binary64 is a multiple of 2^-1074. This fixed precision
+    // covers its exact expansion independently of the input length.
+    matches(&format!("{:e}", value.abs()))
+        || (allow_exact && matches(&format!("{:.1074e}", value.abs())))
 }
 
 fn digits(bytes: &[u8], index: &mut usize) -> usize {

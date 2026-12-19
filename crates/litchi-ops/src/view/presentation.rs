@@ -254,6 +254,29 @@ impl<'a> PresentationView<'a> {
         }
     }
 
+    /// Plain text for each slide in presentation order, including empty slides.
+    /// Keynote text includes body tables at their positions and speaker notes
+    /// after the body.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::slides`], and the format's typed error when the contents
+    /// of a Keynote table cannot be read.
+    pub fn slide_texts(&self) -> Result<Vec<String>> {
+        #[cfg(feature = "keynote")]
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "the Keynote-only feature set has one presentation variant"
+        )]
+        if let Inner::Keynote { package, .. } = self.0 {
+            return Ok(keynote_slides(package)?
+                .iter()
+                .map(litchi_keynote::Slide::plain_text)
+                .collect());
+        }
+        Ok(self.slides()?.into_iter().map(Slide::into_text).collect())
+    }
+
     /// The slide at zero-based `position`, or `None` past the last slide.
     /// A source-backed PPTX reads only the selected slide.
     ///
@@ -320,7 +343,8 @@ impl<'a> PresentationView<'a> {
         if let Inner::Keynote { package, .. } = self.0 {
             let mut writer = SequentialTextWriter::new(output, options);
             for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
-                writer.write_object(TextObjectKind::Slide, &slide.plain_text())?;
+                let text = slide.plain_text();
+                writer.write_object(TextObjectKind::Slide, &text)?;
             }
             return Ok(writer.finish());
         }

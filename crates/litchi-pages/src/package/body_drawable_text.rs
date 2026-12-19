@@ -457,6 +457,151 @@ impl Package {
     }
 }
 
+/// Read all shape storages with a single indexed walk. The table reader has
+/// already proved the drawable parents and the UTF-16 positions.
+pub(super) fn shape_texts(
+    package: &Package,
+    positions: impl Iterator<Item = Position>,
+) -> Result<Vec<(Position, String)>, Error> {
+    let mut budget = Budget::new(package)?;
+    let index = ObjectIndex::new(package, &mut budget)?;
+    let body = graph::resolve_body(&index, &mut budget)?;
+    let mut anchors = body.anchors.iter();
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    let maximum = super::effective_text_limit(package.state.source.limits())
+        .min(package.state.semantic_limits.max_text_bytes());
+    let mut bytes = package.state.document.text_len();
+    for position in positions {
+        let anchor = anchors
+            .find(|a| usize::try_from(a.character_index).ok() == Some(position.get()))
+            .ok_or(Error::InvalidSource)?;
+        let drawable = index.get(anchor.drawable)?;
+        let (shape_index, shape) =
+            graph::unique_optional_message(drawable.object, graph::SHAPE_INFO_MESSAGE_TYPE)?
+                .ok_or(Error::InvalidSource)?;
+        let Some(graph::ShapeStorage {
+            identifier: storage,
+            ..
+        }) = graph::readable_shape_storage(&shape.data, &mut budget)?
+        else {
+            continue;
+        };
+        let info = &drawable.object.archive_info.message_infos[shape_index];
+        budget.work(info.object_references.len())?;
+        budget.work(info.data_references.len())?;
+        if !info.object_references.contains(&storage.get())
+            || info.data_references.contains(&storage.get())
+        {
+            return Err(Error::InvalidSource);
+        }
+        let amount = seen.len().saturating_add(1);
+        seen.try_reserve(1)
+            .map_err(|_| Error::Allocation { amount })?;
+        if storage == body.root.body
+            || storage.get() == graph::ROOT_OBJECT_IDENTIFIER
+            || storage == anchor.drawable
+            || storage == anchor.attachment
+            || !seen.insert(storage)
+        {
+            return Err(Error::InvalidSource);
+        }
+        let located = index.get(storage)?;
+        let (storage_message, message) = storage_message(located.object)?;
+        graph::validate_message_metadata(located.object, storage_message)?;
+        budget.work(message.data.len())?;
+        let text = read_storage(package, message, bytes, maximum)?;
+        bytes = bytes.saturating_add(text.len());
+        if bytes > maximum {
+            return Err(Error::Limit {
+                kind: LimitKind::TextBytes,
+                observed: bytes as u64,
+                maximum: maximum as u64,
+            });
+        }
+        if !text.is_empty() {
+            result
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation { amount })?;
+            result.push((position, text));
+        }
+    }
+    Ok(result)
+}
+
+fn read_storage(
+    package: &Package,
+    message: &litchi_iwa_core::RawMessage,
+    retained: usize,
+    maximum: usize,
+) -> Result<String, Error> {
+    // The wire preflight checks the text size before materializing it.
+    // Its smallest limit is one byte. The caller also checks the sum so
+    // empty shapes remain readable at an exhausted budget.
+    let limits = text_limits(
+        package,
+        message.data.len(),
+        maximum.saturating_sub(retained),
+    )?;
+    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
+        .map_err(|error| storage_error(error, retained, maximum, limits.max_text_bytes()))?;
+    Ok(text.into_text())
+}
+
+/// Map a storage decode failure. Resource limits stay limits, as on the
+/// read path, so an oversized storage is never reported as malformed.
+fn storage_error(
+    error: litchi_iwa_text_wire::Error,
+    retained: usize,
+    maximum: usize,
+    max_text_bytes: usize,
+) -> Error {
+    use litchi_iwa_common::{Error as WireError, LimitKind as WireLimit};
+    use litchi_iwa_text_wire::Error as TextError;
+    let text_maximum = retained.saturating_add(max_text_bytes).min(maximum);
+    let limit = |kind, observed: usize, maximum: usize| Error::Limit {
+        kind,
+        observed: observed as u64,
+        maximum: maximum as u64,
+    };
+    match error {
+        TextError::TooManyTextBytes { actual, .. } => limit(
+            LimitKind::TextBytes,
+            retained.saturating_add(actual),
+            text_maximum,
+        ),
+        TextError::TextLengthOverflow => limit(
+            LimitKind::TextBytes,
+            text_maximum.saturating_add(1),
+            text_maximum,
+        ),
+        TextError::TooManyFragments { actual, limit: max } => {
+            limit(LimitKind::PayloadItems, actual, max)
+        },
+        TextError::Common(WireError::LimitExceeded {
+            kind,
+            observed,
+            limit: max,
+        }) => limit(
+            match kind {
+                WireLimit::InputBytes => LimitKind::InputBytes,
+                WireLimit::OutputBytes => LimitKind::OutputBytes,
+                WireLimit::Fields => LimitKind::WireFields,
+                WireLimit::Nesting => LimitKind::WireNesting,
+                WireLimit::RewriteWork => LimitKind::WireWork,
+                WireLimit::TableRows
+                | WireLimit::TableColumns
+                | WireLimit::TableCells
+                | WireLimit::MaterializedCells => LimitKind::PayloadItems,
+            },
+            observed,
+            max,
+        ),
+        TextError::Common(WireError::Allocation { amount, .. }) => Error::Allocation { amount },
+        _ => Error::InvalidSource,
+    }
+}
+
 fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc<str>), Error> {
     if !matches!(
         selector,
@@ -479,9 +624,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
     let located = index.get(storage)?;
     let (storage_message, message) = storage_message(located.object)?;
     graph::validate_message_metadata(located.object, storage_message)?;
-    let limits = text_limits(package, message.data.len())?;
-    let text = litchi_iwa_text_wire::from_bytes(&message.data, limits)
-        .map_err(|_| Error::InvalidSource)?;
+    let text = read_storage(package, message, 0, usize::MAX)?;
     let target = Target {
         selector,
         drawable: selected.anchor.drawable,
@@ -490,7 +633,7 @@ fn resolve(package: &Package, selector: DrawableSelector) -> Result<(Target, Arc
         storage_type: message.type_,
         storage_component: index.component_name(located.component_index)?,
     };
-    Ok((target, Arc::from(text.text())))
+    Ok((target, Arc::from(text)))
 }
 
 pub(super) fn storage_message(
@@ -508,6 +651,7 @@ pub(super) fn storage_message(
 pub(super) fn text_limits(
     package: &Package,
     payload: usize,
+    remaining: usize,
 ) -> Result<litchi_iwa_text_wire::Limits, Error> {
     let limits = super::storage_rewrite_limits(package.state.source.limits())
         .map_err(|_| Error::InvalidSource)?;
@@ -515,7 +659,7 @@ pub(super) fn text_limits(
         limits.max_message_bytes().max(payload).max(1),
         limits.max_fields(),
         limits.max_fragments(),
-        limits.max_text_bytes(),
+        limits.max_text_bytes().min(remaining.max(1)),
     )
     .map_err(|_| Error::InvalidSource)
 }
@@ -653,4 +797,70 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         },
         diagnostics: Diagnostics { changed: true },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use litchi_iwa_text_wire::Error as TextError;
+
+    #[test]
+    fn storage_decode_limits_stay_limits() {
+        let limit = |kind, observed, maximum| Error::Limit {
+            kind,
+            observed,
+            maximum,
+        };
+        for (error, expected) in [
+            (
+                TextError::TooManyTextBytes {
+                    actual: 20,
+                    limit: 8,
+                },
+                limit(LimitKind::TextBytes, 25, 13),
+            ),
+            (
+                TextError::TextLengthOverflow,
+                limit(LimitKind::TextBytes, 14, 13),
+            ),
+            (
+                TextError::TooManyFragments {
+                    actual: 7,
+                    limit: 6,
+                },
+                limit(LimitKind::PayloadItems, 7, 6),
+            ),
+            (
+                TextError::Common(litchi_iwa_common::Error::LimitExceeded {
+                    kind: litchi_iwa_common::LimitKind::Nesting,
+                    observed: 65,
+                    limit: 64,
+                }),
+                limit(LimitKind::WireNesting, 65, 64),
+            ),
+            (
+                TextError::Common(litchi_iwa_common::Error::Allocation {
+                    resource: "fragments",
+                    amount: 9,
+                }),
+                Error::Allocation { amount: 9 },
+            ),
+            (
+                TextError::InvalidUtf8 {
+                    fragment: 0,
+                    valid_up_to: 1,
+                },
+                Error::InvalidSource,
+            ),
+        ] {
+            // Five bytes retained before this storage, eight admitted for
+            // it, thirteen overall.
+            assert_eq!(storage_error(error, 5, 100, 8), expected);
+        }
+        // The overall maximum caps the reported text maximum.
+        assert_eq!(
+            storage_error(TextError::TextLengthOverflow, 5, 10, 8),
+            limit(LimitKind::TextBytes, 11, 10)
+        );
+    }
 }

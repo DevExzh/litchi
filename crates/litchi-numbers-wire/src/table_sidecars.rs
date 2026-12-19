@@ -14,13 +14,14 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 use litchi_iwa_common::table::cell::value::{FiniteF64, FormulaCachedValue, Value};
-use litchi_iwa_common::table::model::{At, Cell};
+use litchi_iwa_common::table::coordinate::At;
+use litchi_iwa_common::table::model::{Cell, FormulaResult};
 use litchi_iwa_common::table::read::{CellComment, Comment, CommentTimestamp};
 use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::numbers_formula_codec;
 use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 
-use crate::cell_value::{CellValueSource, ValueSource};
+use crate::cell_value::{CachedValueSource, CellValueSource, ValueSource};
 use crate::formula_envelope;
 use crate::formula_render::{self, FormulaEventRenderBudget, ReferenceResolver};
 use crate::table_data_list::{self, Message, RootOrSegment};
@@ -1403,37 +1404,59 @@ pub trait CellSidecarResolver {
 }
 
 impl SidecarTables {
-    /// Resolve a stored cell, preserving the formula and its typed result independently.
-    pub fn materialize_stored_cell<R: CellSidecarResolver>(
+    /// Resolve an entire table cell, preserving both the formula expression
+    /// and any stored display result. Cached strings use the same retention
+    /// budget as ordinary string cells.
+    pub fn materialize_stored_cell<Resolver: CellSidecarResolver>(
         &self,
         source: crate::table_cells::CellSource<'_>,
-        resolver: &mut R,
-    ) -> Result<(Cell, Option<Comment>), R::Error> {
-        use crate::cell_value::CachedValueSource as Cache;
-        let at = At::new(source.row(), source.column());
+        resolver: &mut Resolver,
+    ) -> Result<(Cell, Option<Comment>), Resolver::Error> {
+        let position = At::new(source.row(), source.column());
         let (value, comment) =
             self.materialize_cell(source.value(), source.row(), source.column(), resolver)?;
-        let cache = match source.cache {
-            Some(Cache::Number(n)) => FormulaCachedValue::Number(n),
-            Some(Cache::Date(n)) => FormulaCachedValue::Date(n),
-            Some(Cache::Duration(n)) => FormulaCachedValue::Duration(n),
-            Some(Cache::Boolean(b)) => FormulaCachedValue::Boolean(b),
-            Some(Cache::Text(key)) => {
+        let cache = match source.formula_cache() {
+            None => None,
+            Some(CachedValueSource::Number(value)) => Some(FormulaCachedValue::Number(value)),
+            Some(CachedValueSource::Boolean(value)) => Some(FormulaCachedValue::Boolean(value)),
+            Some(CachedValueSource::Date(value)) => Some(FormulaCachedValue::Date(value)),
+            Some(CachedValueSource::Duration(value)) => Some(FormulaCachedValue::Duration(value)),
+            Some(CachedValueSource::Text(key)) => {
                 let text = self
                     .string(key)
                     .ok_or_else(|| resolver.missing(SidecarKind::Strings, key))?;
-                FormulaCachedValue::Text(resolver.retain_text(SidecarKind::Strings, key, text)?)
+                Some(FormulaCachedValue::Text(resolver.retain_text(
+                    SidecarKind::Strings,
+                    key,
+                    text,
+                )?))
             },
-            Some(Cache::RichText(key)) => {
+            Some(CachedValueSource::RichText(key)) => {
                 let reference = self
                     .rich_text_reference(key)
                     .ok_or_else(|| resolver.missing(SidecarKind::RichTextPayloads, key))?;
-                FormulaCachedValue::Text(resolver.rich_text(reference)?)
+                Some(FormulaCachedValue::Text(resolver.rich_text(reference)?))
             },
-            // The scalar cache vocabulary has no error kind. Keep the formula.
-            Some(Cache::Error(_)) | None => return Ok((Cell::new(at, value), comment)),
+            Some(CachedValueSource::Error(key)) => {
+                let message = key
+                    .and_then(|id| self.formula_error(id).map(|text| (id, text)))
+                    .map(|(id, text)| resolver.retain_text(SidecarKind::FormulaErrors, id, text))
+                    .transpose()?;
+                return Ok((
+                    Cell::with_formula_result(
+                        position,
+                        value,
+                        FormulaResult::Error(message.map(String::into_boxed_str)),
+                    ),
+                    comment,
+                ));
+            },
         };
-        Ok((Cell::with_formula_cache(at, value, cache), comment))
+        let cell = match cache {
+            Some(cache) => Cell::with_formula_cache(position, value, cache),
+            None => Cell::new(position, value),
+        };
+        Ok((cell, comment))
     }
 
     /// Resolve one source-classified cell into a common value and optional

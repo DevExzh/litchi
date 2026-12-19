@@ -30,9 +30,9 @@ pub(crate) fn refresh(
 ) -> Result<(Vec<WriteCommit>, Summary)> {
     let report = file.recalculate(options.calc_options())?;
     if !options.writes_cache() {
-        return Ok((Vec::new(), workbook_summary(file, &report, false)?));
+        return Ok((Vec::new(), workbook_summary(&report)));
     }
-    let names = crate::calc::sheet_names(file)?;
+    let names = report.sheet_names();
     handle.check_source()?;
     let result = (|| {
         handle.admit_edit_for_write()?;
@@ -42,7 +42,7 @@ pub(crate) fn refresh(
             let stale = matches!(formula.status(), Calc::Mismatch | Calc::Uncached);
             let cache = formula.computed().and_then(cache_value);
             let (true, Some(cache)) = (stale, cache) else {
-                let field = formula_report(&names, formula, false);
+                let field = formula_report(names, formula, false);
                 fields.push(if stale {
                     field.with_status(Status::Unsupported, "the result cannot be stored")
                 } else {
@@ -61,7 +61,7 @@ pub(crate) fn refresh(
             let reference =
                 Reference::new(formula.row(), formula.column()).map_err(native_value_error)?;
             planned.push((formula.sheet(), reference, cache, fields.len()));
-            fields.push(formula_report(&names, formula, true));
+            fields.push(formula_report(names, formula, true));
         }
         let mut commits: Vec<WriteCommit> = Vec::new();
         for chunk in planned.chunks(CHUNK) {

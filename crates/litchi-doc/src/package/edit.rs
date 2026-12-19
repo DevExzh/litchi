@@ -761,7 +761,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(|error| (index, error))
     }
 
-    /// Set one valued direct character property (size, color or font).
+    /// Set one valued direct character property. Effects and highlights require
+    /// an ordinary body run addressed by [`body_text::TextTarget::BodySpan`].
     pub fn set_character_value(
         &mut self,
         target: body_text::TextTarget,
@@ -787,6 +788,23 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     ) -> Result<()> {
         self.inner_mut()?
             .set_character_value(target, value, true)
+            .map_err(Error::from)
+    }
+
+    /// Stage a direct effect or highlight, retaining an explicit off setting
+    /// when replaying a run that would otherwise inherit the same value.
+    ///
+    /// # Errors
+    ///
+    /// Refuses other character values and targets that cannot be formatted
+    /// exactly, as in [`Self::stage_character_value`].
+    pub fn stage_explicit_run_effect(
+        &mut self,
+        target: body_text::TextTarget,
+        value: body_text::CharacterValue<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .stage_explicit_run_effect(target, value)
             .map_err(Error::from)
     }
 

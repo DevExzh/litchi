@@ -246,7 +246,9 @@ pub(super) fn replace_revision_sprms(
         output.extend_from_slice(&encode_revision(kind, author, metadata)?);
     }
     if output.len() > 255 {
-        return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+        return Err(PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+        ));
     }
     Ok(output)
 }

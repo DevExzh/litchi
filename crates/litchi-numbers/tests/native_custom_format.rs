@@ -228,6 +228,44 @@ fn corrupt_document_route(source: &[u8], corruption: RouteCorruption) -> TestRes
 }
 
 #[test]
+fn ordinary_formats_recognize_registered_custom_families() -> TestResult {
+    use litchi_numbers::cell::data_format::{
+        date_time::transaction as date, number::transaction as number, text::transaction as text,
+    };
+    let cell = position();
+    let number = Package::open(fixture_path())?;
+    let before = exact_bytes(&number)?;
+    assert!(matches!(
+        number.table_cell_number_format(0, 0, cell),
+        Err(number::Error::Refused(
+            number::Refusal::WrongFormatFamily { .. }
+        ))
+    ));
+    assert!(matches!(
+        number.edit_table_cell_number_format(0, 0, cell),
+        Err(number::Error::Refused(
+            number::Refusal::WrongFormatFamily { .. }
+        ))
+    ));
+    assert_eq!(before, exact_bytes(&number)?);
+    let text = Package::open(fixture_path().with_file_name("custom-text-native.numbers"))?;
+    assert!(matches!(
+        text.table_cell_text_format(0, 0, cell),
+        Err(text::Error::Refused(
+            text::Refusal::WrongFormatFamily { .. }
+        ))
+    ));
+    let date = Package::open(fixture_path().with_file_name("custom-datetime-native.numbers"))?;
+    assert!(matches!(
+        date.table_cell_date_time_format(0, 0, cell),
+        Err(date::Error::Refused(
+            date::Refusal::WrongFormatFamily { .. }
+        ))
+    ));
+    Ok(())
+}
+
+#[test]
 fn native_custom_source_read_is_typed_and_exact_noop() -> TestResult {
     let source = std::fs::read(fixture_path())?;
     let package = Package::open(fixture_path())?;

@@ -462,10 +462,10 @@ impl TransactionBudget {
         })
     }
 
-    pub(super) fn preflight_archive_rewrite(
+    fn preflight_archive_rewrite(
         &mut self,
         source: &Package,
-        target: Target,
+        component_index: usize,
         original_message_bytes: usize,
         rewritten_message_bytes: usize,
         path: Path,
@@ -475,7 +475,7 @@ impl TransactionBudget {
             .source
             .components()
             .iter()
-            .nth(target.component_index)
+            .nth(component_index)
             .ok_or(Error::InvalidSource { path })?;
         let archive_limits = source
             .state
@@ -521,7 +521,7 @@ impl TransactionBudget {
             .map_err(map_core_error)?;
         self.charge_limit(LimitKind::WireOutputBytes, rewritten_message_bytes, path)?;
         self.observe_limit(LimitKind::PayloadBytes, archive_bound, path)?;
-        self.charge_limit(LimitKind::EntryBytes, compressed_bound, path)?;
+        self.observe_limit(LimitKind::EntryBytes, compressed_bound, path)?;
         self.charge_limit(
             LimitKind::TransactionWork,
             source_archive_bytes
@@ -1030,17 +1030,15 @@ pub(super) fn rewrite_package(
         .nth(target.component_index)
         .ok_or(Error::InvalidSource { path })?;
     let component_name = owned(component.name())?;
-    let source_layout_state = if invalidate_layout {
-        page_layout::view_state_layout_identifier(source).map_err(map_page_layout_error)?
-    } else {
-        None
-    };
     let source_preview_count = page_layout::preview_count(source);
     let view_location = if invalidate_layout {
         page_layout::view_state_location(source).map_err(map_page_layout_error)?
     } else {
         None
     };
+    let source_layout_state = view_location
+        .as_ref()
+        .map(|location| location.layout_identifier);
     let shared_view_component = view_location
         .as_ref()
         .is_some_and(|location| location.component_name == component_name);
@@ -1051,13 +1049,34 @@ pub(super) fn rewrite_package(
     // plan; this physical preflight owns the archive, Snappy, ZIP, and
     // candidate-reopen portions of the same transaction budget.
     let original_message_bytes = selected_message(source, target)?.data.len();
-    let (_archive_bound, compressed_bound) = budget.preflight_archive_rewrite(
+    let (_, mut compressed_bound) = budget.preflight_archive_rewrite(
         source,
-        target,
+        target.component_index,
         original_message_bytes,
         rewritten_payload.len(),
         path,
     )?;
+    if let Some(location) = &view_location
+        && !shared_view_component
+    {
+        let index = catalog
+            .components()
+            .iter()
+            .position(|component| component.name() == location.component_name)
+            .ok_or(Error::InvalidSource {
+                path: Path::Package,
+            })?;
+        // Pruning the layout reference can only shrink the payload. Include
+        // the entire second component in the compression and work bounds.
+        let (_, view_bound) =
+            budget.preflight_archive_rewrite(source, index, 0, 0, Path::Package)?;
+        compressed_bound =
+            compressed_bound
+                .checked_add(view_bound)
+                .ok_or(Error::InvalidSource {
+                    path: Path::Package,
+                })?;
+    }
     budget.preflight_package_bound(source, compressed_bound, Path::Package)?;
 
     let (mut archive, archive_limits) = editable_archive(source, &component_name)?;
@@ -1517,7 +1536,7 @@ pub(super) fn map_wire_error(error: litchi_iwa_common::Error) -> Error {
     }
 }
 
-fn map_page_layout_error(error: page_layout::Error) -> Error {
+pub(super) fn map_page_layout_error(error: page_layout::Error) -> Error {
     match error {
         page_layout::Error::Refused(
             crate::page_layout::transaction::Refusal::UnsupportedSource,

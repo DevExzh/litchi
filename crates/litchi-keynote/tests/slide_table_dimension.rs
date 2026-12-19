@@ -1131,6 +1131,65 @@ fn row_and_column_changes_update_geometry_and_round_trip_inverse() -> TestResult
 }
 
 #[test]
+fn explicit_default_header_contributes_the_model_size_to_the_frame() -> TestResult {
+    let source = rewrite_bucket_payload(
+        &synthetic_package(false, false)?,
+        ROW_BUCKETS[0],
+        bucket_payload(&[(0, 0.0), (1, 25.0)], false)?,
+    )?;
+    let package = Package::from_bytes(&source)?;
+    let change = package.edit_slide_table_dimension_size("Tables", 0usize, Dimension::Row(0))?;
+    let commit = change.set(points(32.0)?).commit()?;
+    assert_eq!(commit.patch().before(), Size::Default);
+    assert_eq!(
+        table_info_geometry(&exact_bytes(commit.package())?, TABLE_INFOS[0])?.height,
+        177.0
+    );
+    Ok(())
+}
+
+#[test]
+fn native_dimensions_follow_headers_without_resizing_the_saved_drawable() -> TestResult {
+    let source = include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
+    let package = Package::from_bytes(source)?;
+    let slide = SlideSelector::index(0);
+    let engine = "Index/CalculationEngine.iwa";
+    for (dimension, before, after) in [
+        (Dimension::Row(0), points(129.8)?, points(145.0)?),
+        (Dimension::Column(1), points(432.25)?, points(330.0)?),
+    ] {
+        assert_eq!(
+            package.slide_table_dimension_size(slide, 0usize, dimension)?,
+            before
+        );
+        let noop = package
+            .edit_slide_table_dimension_size(slide, 0usize, dimension)?
+            .set(before)
+            .commit()?;
+        assert_eq!(exact_bytes(noop.package())?, source.as_slice());
+
+        let commit = package
+            .edit_slide_table_dimension_size(slide, 0usize, dimension)?
+            .set(after)
+            .commit()?;
+        assert_eq!(commit.diagnostics().touched_components(), 1);
+        let target = exact_bytes(commit.package())?;
+        assert_eq!(
+            member_bytes(&target, engine)?,
+            member_bytes(source, engine)?
+        );
+        let reopened = Package::from_bytes(&target)?;
+        assert_eq!(
+            reopened.slide_table_dimension_size(slide, 0usize, dimension)?,
+            after
+        );
+        let restored = reopened.apply_slide_table_dimension_size(&commit.patch().inverse())?;
+        assert_eq!(exact_bytes(restored.package())?, source.as_slice());
+    }
+    Ok(())
+}
+
+#[test]
 fn unknown_model_bucket_and_header_fields_survive_rewrite() -> TestResult {
     let source = synthetic_package(false, true)?;
     let package = Package::from_bytes(&source)?;
@@ -1260,6 +1319,14 @@ fn bucket_role_alias_and_duplicate_slide_identity_fail_closed() -> TestResult {
 #[test]
 fn storage_and_global_archive_routes_fail_closed() -> TestResult {
     let source = synthetic_package(false, false)?;
+    let partial = rewrite_model_archive(&source, |archive| {
+        let model = archive.object_mut(MODELS[0]).unwrap();
+        model.archive_info.message_infos[0]
+            .field_infos
+            .retain(|field| field.path.as_slice() != [MODEL_STORAGE_FIELD, 2]);
+        Ok(())
+    })?;
+    assert_rejected_atomically(&partial, Dimension::Column(1))?;
     let duplicate_route = append_duplicate_row_bucket_route(&source, MODELS[0])?;
     assert_rejected_atomically(&duplicate_route, Dimension::Row(1))?;
     let missing_drawable_metadata = drop_unrelated_drawable_metadata(&source)?;

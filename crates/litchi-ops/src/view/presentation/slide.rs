@@ -54,9 +54,23 @@ pub enum Slide {
 }
 
 impl Slide {
+    pub(super) fn into_text(self) -> String {
+        match self {
+            #[cfg(feature = "ppt")]
+            Self::Ppt(data) => data.text,
+            #[cfg(feature = "pptx")]
+            Self::Pptx(data) => data.text,
+            #[cfg(feature = "odp")]
+            Self::Odp(slide) => slide.all_text(),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => keynote_text(&slide),
+        }
+    }
+
     /// The text content of the slide. A Keynote slide's text is its title,
     /// its text blocks and its non-empty text storages, one per line; its
-    /// speaker notes are [`Self::notes`].
+    /// speaker notes are [`Self::notes`]. For Keynote table cells, use
+    /// [`PresentationView::slide_texts`](crate::PresentationView::slide_texts).
     ///
     /// # Errors
     ///

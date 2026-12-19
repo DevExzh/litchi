@@ -49,7 +49,7 @@ const FIELD_LAYOUT: &[(u32, usize)] = &[
     (TEXT_FORMAT_IDENTIFIER_FLAG, 4),
     (0x0004_0000, 4), // checkbox format identifier
     (0x0008_0000, 4), // comment
-    (0x0010_0000, 4), // reserved known v5 field
+    (super::IMPORT_WARNING_FLAG, 4),
 ];
 
 const KNOWN_FLAGS: u32 = 0x001f_ffff;

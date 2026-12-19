@@ -1,3 +1,4 @@
+use crate::engine::origin::for_each_argument_value;
 use crate::engine::{
     EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, to_number,
 };
@@ -19,13 +20,12 @@ pub(crate) fn eval_median(
     }
 
     let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                numbers.push(n);
-            }
-            Ok(())
-        })?;
+    if let Some(error) =
+        crate::engine::aggregate::sum::for_each_number(ctx, current_sheet, args, |n| {
+            numbers.push(n)
+        })?
+    {
+        return Ok(error);
     }
 
     if numbers.is_empty() {
@@ -55,53 +55,43 @@ pub(crate) fn eval_mode_sngl(
         ));
     }
 
-    let mut numbers = Vec::new();
+    // Ties go to the value seen first, even if it reached its final
+    // count later. Count both signs of zero as one value.
+    let mut counts = std::collections::HashMap::new();
+    let mut best = (1_usize, usize::MAX);
+    let mut result = None;
     for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
+        let mut error = None;
+        // A blank cell referenced on its own, rather than within a range,
+        // is an invalid argument.
+        let single = !matches!(arg, Expr::Range(_) | Expr::Name(_));
+        for_each_argument_value(ctx, current_sheet, arg, |val, from_reference| {
+            if error.is_some() {
+                return Ok(());
+            }
             if let Some(n) = to_number(val) {
-                numbers.push(n);
+                let key = if n == 0.0 { 0 } else { n.to_bits() };
+                let order = counts.len();
+                let (count, first) = counts.entry(key).or_insert((0_usize, order));
+                *count += 1;
+                if *count > 1 && (*count > best.0 || (*count == best.0 && *first < best.1)) {
+                    best = (*count, *first);
+                    result = Some(n);
+                }
+            } else if matches!(val, CellValue::Error(_)) {
+                error = Some(val.clone());
+            } else if single && from_reference && matches!(val, CellValue::Empty) {
+                error = Some(CellValue::Error("#VALUE!".into()));
             }
             Ok(())
         })?;
-    }
-
-    if numbers.is_empty() {
-        return Ok(CellValue::Error("#N/A".to_string()));
-    }
-
-    // Sort to group duplicates
-    numbers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-
-    let mut max_count = 0;
-    let mut current_count = 0;
-    let mut current_val = numbers[0];
-    let mut mode_val = None;
-
-    for &n in &numbers {
-        if (n - current_val).abs() < 1e-12 {
-            current_count += 1;
-        } else {
-            if current_count > max_count {
-                max_count = current_count;
-                mode_val = Some(current_val);
-            }
-            current_val = n;
-            current_count = 1;
+        if let Some(error) = error {
+            return Ok(error);
         }
     }
-
-    // Final check
-    if current_count > max_count {
-        max_count = current_count;
-        mode_val = Some(current_val);
-    }
-
-    if max_count <= 1 {
-        // No duplicates found
-        Ok(CellValue::Error("#N/A".to_string()))
-    } else {
-        Ok(CellValue::Float(mode_val.unwrap()))
-    }
+    Ok(result
+        .map(CellValue::Float)
+        .unwrap_or_else(|| CellValue::Error("#N/A".into())))
 }
 
 pub(crate) fn eval_stdev_s(
@@ -109,7 +99,7 @@ pub(crate) fn eval_stdev_s(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance(ctx, current_sheet, args, true)? {
+    match eval_variance(ctx, current_sheet, args, true, false)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -120,7 +110,7 @@ pub(crate) fn eval_stdev_p(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance(ctx, current_sheet, args, false)? {
+    match eval_variance(ctx, current_sheet, args, false, false)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -131,7 +121,7 @@ pub(crate) fn eval_var_s(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance(ctx, current_sheet, args, true)
+    eval_variance(ctx, current_sheet, args, true, false)
 }
 
 pub(crate) fn eval_var_p(
@@ -139,7 +129,7 @@ pub(crate) fn eval_var_p(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance(ctx, current_sheet, args, false)
+    eval_variance(ctx, current_sheet, args, false, false)
 }
 
 pub(crate) fn eval_geomean(
@@ -382,7 +372,7 @@ pub(crate) fn eval_stdev_a(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance_a(ctx, current_sheet, args, true)? {
+    match eval_variance(ctx, current_sheet, args, true, true)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -393,7 +383,7 @@ pub(crate) fn eval_stdev_pa(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    match eval_variance_a(ctx, current_sheet, args, false)? {
+    match eval_variance(ctx, current_sheet, args, false, true)? {
         CellValue::Float(v) => Ok(CellValue::Float(v.sqrt())),
         other => Ok(other),
     }
@@ -404,7 +394,7 @@ pub(crate) fn eval_var_a(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance_a(ctx, current_sheet, args, true)
+    eval_variance(ctx, current_sheet, args, true, true)
 }
 
 pub(crate) fn eval_var_pa(
@@ -412,49 +402,7 @@ pub(crate) fn eval_var_pa(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_variance_a(ctx, current_sheet, args, false)
-}
-
-fn eval_variance_a(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-    sample: bool,
-) -> Result<CellValue> {
-    let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            match val {
-                CellValue::Empty => {}, // Skip empty cells
-                CellValue::Bool(b) => numbers.push(if *b { 1.0 } else { 0.0 }),
-                CellValue::String(_) => numbers.push(0.0),
-                CellValue::Error(_) => {
-                    return Err(SheetError::refused(
-                        RefusalKind::InvalidValue,
-                        "evaluate",
-                        "an argument is an error value",
-                    ));
-                },
-                _ => {
-                    if let Some(n) = to_number(val) {
-                        numbers.push(n);
-                    }
-                },
-            }
-            Ok(())
-        })?;
-    }
-
-    let n = numbers.len();
-    if n == 0 || (sample && n < 2) {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let mean = numbers.iter().sum::<f64>() / n as f64;
-    let sum_sq_diff: f64 = numbers.iter().map(|&x| (x - mean).powi(2)).sum();
-
-    let divisor = if sample { (n - 1) as f64 } else { n as f64 };
-    Ok(CellValue::Float(sum_sq_diff / divisor))
+    eval_variance(ctx, current_sheet, args, false, true)
 }
 
 fn eval_variance(
@@ -462,15 +410,17 @@ fn eval_variance(
     current_sheet: &str,
     args: &[Expr],
     sample: bool,
+    include_text_and_logical: bool,
 ) -> Result<CellValue> {
     let mut numbers = Vec::new();
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                numbers.push(n);
-            }
-            Ok(())
-        })?;
+    if let Some(error) = crate::engine::aggregate::sum::aggregate_numbers(
+        ctx,
+        current_sheet,
+        args,
+        include_text_and_logical,
+        |n| numbers.push(n),
+    )? {
+        return Ok(error);
     }
 
     let n = numbers.len();
@@ -854,6 +804,32 @@ mod tests {
             Expr::Literal(CellValue::Int(n as i64))
         } else {
             Expr::Literal(CellValue::Float(n))
+        }
+    }
+
+    #[test]
+    fn statistics_distinguish_direct_and_referenced_values() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::String("4".into()));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Error("#NUM!".into()));
+        for (formula, expected) in [
+            (r#"MEDIAN(TRUE,2,A1:A2)"#, CellValue::Float(1.5)),
+            (r#"DEVSQ("1","2",A1:A2)"#, CellValue::Float(0.5)),
+            (r#"VARP("1","2",A1:A2)"#, CellValue::Float(0.25)),
+            (r#"VARPA("1","2",A1:A2)"#, CellValue::Float(0.5)),
+            ("VAR(TRUE,FALSE)", CellValue::Float(0.5)),
+            ("STDEV(A1:A2)", CellValue::Error("#DIV/0!".into())),
+            ("STDEV(A1:A3)", CellValue::Error("#NUM!".into())),
+            ("STDEVA(A1:A3)", CellValue::Error("#NUM!".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 
@@ -1358,21 +1334,32 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_mode_sngl_tie_picks_lowest() {
+    fn mode_ties_prefer_the_first_value_and_distinct_small_numbers_stay_distinct() {
+        use crate::parser::parse_expression;
         let engine = crate::engine::test_helpers::TestEngine::new();
-        let ctx = engine.ctx();
-        // 1 and 2 both appear twice; the lowest-valued mode wins.
-        let args = vec![
-            num_expr(2.0),
-            num_expr(1.0),
-            num_expr(2.0),
-            num_expr(1.0),
-            num_expr(3.0),
-        ];
-        let result = eval_mode_sngl(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Float(v) => assert!((v - 1.0).abs() < 1e-9),
-            _ => panic!("Expected Float"),
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Int(0));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Int(0));
+        engine.set_cell("Sheet1", 4, 1, CellValue::Int(1));
+        engine.set_cell("Sheet1", 6, 1, CellValue::Error("#REF!".into()));
+        for (formula, expected) in [
+            ("MODE(2,1,2,1,3)", CellValue::Float(2.0)),
+            ("MODE.SNGL(A1:A5)", CellValue::Float(1.0)),
+            ("MODE(2,2,A5)", CellValue::Error("#VALUE!".into())),
+            (
+                "MODE(2,2,INDEX(A5:A6,1))",
+                CellValue::Error("#VALUE!".into()),
+            ),
+            ("MODE(A1:A6)", CellValue::Error("#REF!".into())),
+            ("MODE(0,0.0000000000001)", CellValue::Error("#N/A".into())),
+            ("MODE(0,-0)", CellValue::Float(0.0)),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 

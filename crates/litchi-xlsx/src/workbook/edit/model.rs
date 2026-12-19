@@ -2740,6 +2740,42 @@ impl PatchAuthority {
 }
 
 impl Patch {
+    /// Bytes of an inline string's escaped XML content, excluding element
+    /// tags. Uses the same SpreadsheetML escapes as the cell writer.
+    #[must_use]
+    pub fn inline_string_xml_len(text: &str) -> usize {
+        use crate::raw::strings::{needs_spreadsheet_escape, needs_underscore_escape};
+
+        text.char_indices().fold(0usize, |len, (at, character)| {
+            len.saturating_add(match character {
+                '&' => 5,
+                '<' | '>' => 4,
+                '"' | '\'' => 6,
+                '_' if needs_underscore_escape(&text[at..]) => 7,
+                c if needs_spreadsheet_escape(c) => 7 * c.len_utf16(),
+                c => c.len_utf8(),
+            })
+        })
+    }
+
+    /// Retained size of a sheet's catalog entry, excluding its variable
+    /// allocations. Used for arithmetic replay estimates.
+    #[must_use]
+    pub const fn sheet_entry_overhead() -> usize {
+        size_of::<crate::workbook::model::SheetData>()
+    }
+
+    /// Bytes retained for a sheet's normalized comparison key. Unicode
+    /// decomposition and case folding can change the length of the name.
+    #[must_use]
+    pub fn sheet_key_len(name: &str) -> usize {
+        if name.is_ascii() {
+            name.len()
+        } else {
+            crate::sheet::key(name).len()
+        }
+    }
+
     /// Fixed retained charge of one changed package part, excluding its
     /// before and after payload buffers. Used for arithmetic replay estimates.
     #[must_use]
@@ -3294,7 +3330,7 @@ pub(crate) fn workbook_retained_bytes(workbook: &Workbook, archive_hint: usize) 
 
     for sheet in &workbook.inner.sheets {
         bytes = bytes
-            .saturating_add(size_of_val(sheet.as_ref()))
+            .saturating_add(Patch::sheet_entry_overhead())
             .saturating_add(sheet.name.capacity())
             .saturating_add(sheet.name_key.len())
             .saturating_add(sheet.part_uri.as_str().len())

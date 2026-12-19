@@ -820,6 +820,8 @@ pub(super) fn native_footnotes_with_budget(
             })?;
     }
     let object_locations = FootnoteObjectLocations::new(components, budget)?;
+    let mut characters = body_storage.text().chars();
+    let mut offset = 0;
     let mut previous = None;
     for entry in entries {
         if previous.is_some_and(|position| position >= entry.character_index) {
@@ -831,7 +833,8 @@ pub(super) fn native_footnotes_with_budget(
         }
         seen_references.push(entry.identifier);
         super::validate_body_footnote_anchor(
-            body_storage.text(),
+            &mut characters,
+            &mut offset,
             body_identifier,
             entry.character_index,
         )

@@ -14,7 +14,7 @@ use self::engine::{ReferenceResolver, ResolvedName};
 use self::parser::{RangeRef, parse_range_reference, parse_single_cell_reference};
 use litchi_core::edit::RefusalKind;
 use litchi_core::sheet::{
-    CellValue, Error as SheetError, LimitKind, Result, WorkbookTrait, Worksheet as _,
+    Cell as _, CellValue, Error as SheetError, LimitKind, Result, WorkbookTrait, Worksheet as _,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -37,7 +37,9 @@ struct CellRef {
 }
 
 struct EvalState {
-    cache: HashMap<CellRef, CellValue>,
+    // None records a scalar operation that the evaluator cannot perform.
+    // A spreadsheet error and an empty cell are both ordinary Some values.
+    cache: HashMap<CellRef, Option<CellValue>>,
 }
 
 /// Where one cell stands in one evaluation pass.
@@ -50,7 +52,8 @@ struct EvalState {
 /// InProgress --value computed, no cycle through it----> Done(value)
 /// InProgress --value computed, inside a cycle---------> InProgress (waits for the cycle)
 /// InProgress --the cycle's first cell is computed-----> Done(circular error), whole cycle
-/// InProgress --evaluation fails, or the pass waits----> NotStarted
+/// InProgress --unsupported scalar, no cycle or wait---> Done(None)
+/// InProgress --other failure, or the pass waits-------> NotStarted
 ///              on a transport response
 /// ```
 ///
@@ -73,7 +76,7 @@ enum CellStatus {
     InProgress {
         index: usize,
     },
-    Done(CellValue),
+    Done(Option<CellValue>),
 }
 
 /// A cell that is [`CellStatus::InProgress`].
@@ -94,6 +97,9 @@ struct Traversal {
     /// Positions in `open` of the cells whose formula is running, outermost
     /// first.
     chain: Vec<usize>,
+    /// A result selected using a circular placeholder can depend on the
+    /// entry point of the traversal.
+    saw_cycle: bool,
 }
 
 impl Traversal {
@@ -167,6 +173,14 @@ const MISSING_TABLE: SheetError = SheetError::refused(
     "a structured reference requires a registered table",
 );
 
+// Returning an evaluator diagnostic as a cell error lets aggregates ignore
+// it, IFERROR substitute a value or a text function write it into the file.
+const UNSUPPORTED_FORMULA: SheetError = SheetError::refused(
+    RefusalKind::UnsupportedContent,
+    "evaluate",
+    "the formula requires an operation the scalar evaluator cannot perform",
+);
+
 impl EvalSession {
     /// Record a URL the pass needs.
     #[cfg(feature = "web_functions")]
@@ -212,7 +226,9 @@ impl EvalSession {
 
     /// The running formula read the in-progress cell at `index`.
     fn reach(&self, index: usize) {
-        lock(&self.traversal).reach(index);
+        let mut traversal = lock(&self.traversal);
+        traversal.saw_cycle = true;
+        traversal.reach(index);
     }
 
     /// The formula of the cell at `index` produced a value.
@@ -229,12 +245,13 @@ impl EvalSession {
         }
     }
 
-    /// `InProgress -> NotStarted`: the formula of the cell at `index` failed,
-    /// which also abandons the cells waiting on a cycle through it.
-    fn abandon(&self, index: usize) {
+    /// Discard the failed cell and any open cycle through it. Return whether
+    /// the pass has used a circular placeholder.
+    fn abandon(&self, index: usize) -> bool {
         let mut traversal = lock(&self.traversal);
         traversal.chain.pop();
         traversal.close(index);
+        traversal.saw_cycle
     }
 }
 
@@ -300,6 +317,14 @@ pub trait Fetch: Send + Sync {
 pub(crate) trait EngineCtx: Send + Sync {
     fn get_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue>;
 
+    fn requires_scalar(&self) -> bool {
+        false
+    }
+
+    fn in_array_formula(&self) -> bool {
+        false
+    }
+
     /// Returns the current evaluation position (sheet, row, col) if a formula is being
     /// evaluated. This is primarily used by functions such as ROW() or COLUMN() that need
     /// to know the location of the formula cell when no explicit reference is supplied.
@@ -313,6 +338,10 @@ pub(crate) trait EngineCtx: Send + Sync {
 
     /// Returns true if the workbook backing this context uses the 1904 date system.
     fn is_1904_date_system(&self) -> bool;
+
+    fn current_country_code(&self) -> Option<u16> {
+        None
+    }
 
     /// The response the caller's transport gave for `url`.
     ///
@@ -344,6 +373,8 @@ pub struct FormulaEvaluator<'a, W: WorkbookTrait + ?Sized> {
     local_names: HashMap<(String, String), String>,
     tables: HashMap<String, NamedTable>,
     max_depth: usize,
+    require_scalar: bool,
+    array_filter: Option<fn(&parser::Expr) -> bool>,
     #[cfg(feature = "web_functions")]
     fetch: Option<&'a dyn Fetch>,
     /// Transport responses by URL (`None`: the request failed or exceeded
@@ -356,7 +387,9 @@ pub struct FormulaEvaluator<'a, W: WorkbookTrait + ?Sized> {
 struct At<'e, 'w, W: WorkbookTrait + ?Sized> {
     evaluator: &'e FormulaEvaluator<'w, W>,
     session: &'e EvalSession,
-    position: (String, u32, u32),
+    sheet_name: &'e str,
+    position: CellRef,
+    is_array: bool,
 }
 
 #[derive(Clone)]
@@ -374,16 +407,48 @@ where
     SheetError: From<W::Error>,
 {
     fn get_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
+        // A range on the formula's own sheet can reuse its resolved index
+        // for every cell, including cells whose results are already cached.
+        if sheet_name == self.sheet_name {
+            return self.evaluator.value_at(
+                self.session,
+                sheet_name,
+                CellRef {
+                    row,
+                    col,
+                    ..self.position
+                },
+            );
+        }
         self.evaluator
             .get_cell_value_in(self.session, sheet_name, row, col)
     }
 
     fn current_position(&self) -> Option<(String, u32, u32)> {
-        Some(self.position.clone())
+        Some((
+            self.sheet_name.to_owned(),
+            self.position.row,
+            self.position.col,
+        ))
+    }
+
+    fn requires_scalar(&self) -> bool {
+        self.is_array || self.evaluator.require_scalar
+    }
+
+    fn in_array_formula(&self) -> bool {
+        self.is_array
     }
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
-        self.evaluator.stored(sheet_name, row, col)
+        // Inspect the record even if its result belongs to an array that
+        // cannot be interpreted as a scalar during recalculation.
+        let sheet = self.evaluator.workbook.worksheet_by_name(sheet_name)?;
+        Ok(sheet.cell(row, col)?.value().clone())
+    }
+
+    fn current_country_code(&self) -> Option<u16> {
+        self.evaluator.workbook.current_country_code()
     }
 
     fn is_1904_date_system(&self) -> bool {
@@ -416,7 +481,11 @@ where
     SheetError: From<W::Error>,
 {
     fn resolve_name(&self, current_sheet: &str, name: &str) -> Result<Option<ResolvedName>> {
-        self.evaluator.resolve_name(current_sheet, name)
+        let resolved = self.evaluator.resolve_name(current_sheet, name)?;
+        if self.requires_scalar() && resolved.is_none() {
+            return Err(UNSUPPORTED_FORMULA);
+        }
+        Ok(resolved)
     }
 }
 
@@ -481,6 +550,8 @@ where
             local_names: HashMap::new(),
             tables: HashMap::new(),
             max_depth: usize::MAX,
+            require_scalar: false,
+            array_filter: None,
             #[cfg(feature = "web_functions")]
             fetch: None,
             #[cfg(feature = "web_functions")]
@@ -497,12 +568,51 @@ where
         self
     }
 
+    fn clear_results(&mut self) {
+        self.eval_state
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cache
+            .clear();
+    }
+
+    /// Refuse unresolved names, unparsed expressions, unknown functions and
+    /// array operations that cannot be represented by a single value. These
+    /// refusals propagate through dependent formulas, including IFERROR.
+    /// Ordinary spreadsheet errors such as division by zero remain values.
+    /// Previously computed results are discarded.
+    #[must_use]
+    pub fn with_scalar_results(mut self) -> Self {
+        self.clear_results();
+        self.require_scalar = true;
+        self
+    }
+
+    /// Restrict which parsed array formulas may be computed, including
+    /// dependencies of other formulas. A rejected expression returns an
+    /// unsupported-content error. Stored values and raw formula inspection
+    /// remain available. Changing the filter clears computed results.
+    ///
+    /// A writer can use this to accept a smaller set of calculations when
+    /// updating persistent caches than when displaying a preview.
+    #[must_use]
+    pub fn with_array_formula_filter(mut self, accept: fn(&parser::Expr) -> bool) -> Self {
+        self.clear_results();
+        self.array_filter = Some(accept);
+        self
+    }
+
     /// Attach the transport used by functions such as `WEBSERVICE`.
     ///
     /// Evaluation is network-inert until a transport is explicitly supplied.
     #[cfg(feature = "web_functions")]
     #[must_use]
     pub fn with_fetch(mut self, fetch: &'a dyn Fetch) -> Self {
+        self.clear_results();
+        self.responses
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.fetch = Some(fetch);
         self
     }
@@ -533,10 +643,13 @@ where
             row,
             col,
         };
+        self.value_at(session, sheet_name, key)
+    }
 
+    fn value_at(&self, session: &EvalSession, sheet_name: &str, key: CellRef) -> Result<CellValue> {
         let circular = || CellValue::Error("Circular reference detected".to_string());
         let index = match self.status(session, key) {
-            CellStatus::Done(value) => return Ok(value),
+            CellStatus::Done(value) => return value.ok_or(UNSUPPORTED_FORMULA),
             CellStatus::InProgress { index } => {
                 self.check_depth(session)?;
                 session.reach(index);
@@ -549,7 +662,7 @@ where
         };
 
         let result = self
-            .stored(sheet_name, row, col)
+            .stored(sheet_name, key.row, key.col)
             .and_then(|stored| match stored {
                 // Prefer the cached result embedded in the file.
                 CellValue::Formula {
@@ -559,15 +672,30 @@ where
                 // No cached value: evaluate the formula text. Any parsing or
                 // semantic issue is reported as `CellValue::Error` rather
                 // than a hard failure.
-                CellValue::Formula { formula, .. } => {
-                    self.evaluate_formula(session, sheet_name, row, col, &formula)
-                },
+                CellValue::Formula {
+                    formula, is_array, ..
+                } => self.evaluate_formula(session, sheet_name, key, &formula, is_array),
                 other => Ok(other),
             });
         let value = match result {
             Ok(value) => value,
             Err(error) => {
-                session.abandon(index);
+                let saw_cycle = session.abandon(index);
+                // A dependent formula must propagate this refusal. Repeating
+                // the same unresolved dependency chain for every caller can
+                // otherwise exhaust the workbook read budget. Depth, read
+                // errors and computations using placeholders stay retryable.
+                if self.require_scalar
+                    && error == UNSUPPORTED_FORMULA
+                    && !saw_cycle
+                    && !session.is_suspended()
+                {
+                    self.eval_state
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .cache
+                        .insert(key, None);
+                }
                 return Err(error);
             },
         };
@@ -584,7 +712,7 @@ where
                         .write()
                         .unwrap_or_else(PoisonError::into_inner);
                     for cell in cells {
-                        state.cache.insert(cell, value.clone());
+                        state.cache.insert(cell, Some(value.clone()));
                     }
                 }
                 Ok(value)
@@ -622,11 +750,13 @@ where
     }
 
     pub fn define_name(&mut self, name: &str, reference: &str) {
+        self.clear_results();
         self.names
             .insert(name.trim().to_uppercase(), reference.trim().to_string());
     }
 
     pub fn define_name_local(&mut self, sheet_name: &str, name: &str, reference: &str) {
+        self.clear_results();
         self.local_names.insert(
             (sheet_name.to_string(), name.trim().to_uppercase()),
             reference.trim().to_string(),
@@ -634,6 +764,7 @@ where
     }
 
     pub fn define_table(&mut self, config: TableConfig<'_>) {
+        self.clear_results();
         let mut header_map = HashMap::new();
         for (i, h) in config.headers.iter().enumerate() {
             let col = config.start_col + i as u32;
@@ -844,6 +975,10 @@ where
     /// for it, and the cell is evaluated again (values already computed stay
     /// cached). Without the `web_functions` feature, or without a transport,
     /// the future completes on its first poll.
+    ///
+    /// A formula stored as an array can still use ordinary scalar arithmetic.
+    /// If it needs an unsupported array operation, evaluation returns an
+    /// unsupported-content error. This also stops dependent calculations.
     pub async fn evaluate_cell(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
         loop {
             let session = EvalSession::default();
@@ -922,17 +1057,19 @@ where
         &self,
         session: &EvalSession,
         sheet_name: &str,
-        row: u32,
-        col: u32,
+        position: CellRef,
         expr: &str,
+        is_array: bool,
     ) -> Result<CellValue> {
         let s = expr.trim();
-        if s.is_empty() {
-            return Ok(CellValue::Error("Empty formula".to_string()));
-        }
-
         let body = s.strip_prefix('=').unwrap_or(s);
         if body.is_empty() {
+            // A binary workbook can carry a cached formula result whose
+            // tokens have no text representation. Dependents cannot use
+            // that missing expression as a spreadsheet error value.
+            if is_array || self.require_scalar {
+                return Err(UNSUPPORTED_FORMULA);
+            }
             return Ok(CellValue::Error("Empty formula".to_string()));
         }
 
@@ -941,12 +1078,27 @@ where
         // and runtime engine. If parsing fails, fall back to returning an
         // Error cell rather than panicking.
         if let Some(expr) = parser::parse_expression(sheet_name, body) {
+            if is_array && self.array_filter.is_some_and(|accept| !accept(&expr)) {
+                return Err(UNSUPPORTED_FORMULA);
+            }
             let at = At {
                 evaluator: self,
                 session,
-                position: (sheet_name.to_owned(), row, col),
+                sheet_name,
+                position,
+                is_array,
             };
-            return engine::evaluate_expression(&at, sheet_name, &expr);
+            // A formula that points to an empty cell yields numeric zero.
+            // Convert the result before memoizing it, so a dependent formula
+            // sees the same value as a direct read of this cell.
+            return engine::evaluate_expression(&at, sheet_name, &expr).map(|value| match value {
+                CellValue::Empty => CellValue::Int(0),
+                other => other,
+            });
+        }
+
+        if is_array || self.require_scalar {
+            return Err(UNSUPPORTED_FORMULA);
         }
 
         // Unsupported or unrecognized formula in this MVP implementation.
@@ -1056,6 +1208,201 @@ mod evaluator_tests {
         fn worksheets(&self) -> Self::Worksheets<'_> {
             std::iter::once(Ok(self))
         }
+    }
+
+    #[tokio::test]
+    async fn array_evaluation_refuses_partial_results_but_allows_formula_inspection() {
+        let formula = |text: &str, is_array| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array,
+            array_range: None,
+        };
+        for expression in [
+            "SUM(A2:A3+B2:B3)",
+            "SUM({1,2,3})",
+            "SUM(SEQUENCE(3))",
+            "SUM(ISNUMBER(A2:A3))",
+            "CONCATENATE(A2:A3)",
+            "SUM(VSTACK(2,4))",
+            "IFERROR(UNSUPPORTEDMAP(B2),0)",
+            "B2#",
+        ] {
+            let book = Book {
+                names: vec!["Sheet1".into()],
+                cells: HashMap::from([
+                    ((1, 1), formula(expression, true)),
+                    ((1, 2), formula("A1*2", false)),
+                    ((1, 3), formula("ISFORMULA(A1)", false)),
+                    ((1, 4), formula("FORMULATEXT(A1)", false)),
+                ]),
+            };
+            let evaluator = FormulaEvaluator::new(&book);
+            for column in [1, 2] {
+                assert_eq!(
+                    evaluator.evaluate_cell("Sheet1", 1, column).await,
+                    Err(UNSUPPORTED_FORMULA),
+                    "{expression}"
+                );
+            }
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, 3).await,
+                Ok(CellValue::Bool(true))
+            );
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, 4).await,
+                Ok(CellValue::String(format!("={expression}")))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn referenced_blanks_are_zero_only_when_returned_by_a_formula() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 2), formula("A1")),
+                ((1, 3), formula("COUNT(A1:B1)")),
+                ((1, 4), formula("ISBLANK(A1)")),
+                ((1, 5), formula("ISBLANK(B1)")),
+                ((1, 6), formula("\"\"")),
+                ((1, 7), formula("ISBLANK(F1)")),
+                ((1, 8), formula("COUNTBLANK(F1)")),
+            ]),
+        };
+        let evaluator = FormulaEvaluator::new(&book);
+        for (column, expected) in [
+            (3, CellValue::Int(1)),
+            (2, CellValue::Int(0)),
+            (4, CellValue::Bool(true)),
+            (5, CellValue::Bool(false)),
+            (7, CellValue::Bool(false)),
+            (8, CellValue::Int(1)),
+        ] {
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", 1, column).await,
+                Ok(expected),
+                "column {column}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn scalar_results_keep_evaluation_failures_distinct_from_cell_errors() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), formula("IFERROR(UNREGISTERED(A2),0)")),
+                ((1, 2), formula("TRIM(A1)")),
+                ((1, 3), formula("IFERROR(1/0,TRUE)")),
+                ((1, 4), formula("ROWS(Global1)")),
+                ((1, 5), formula("IFERROR(A1:A2+1,2)")),
+                ((1, 6), formula("IFERROR(A7,2)")),
+                ((7, 1), formula("1^2")),
+                ((1, 7), formula("IFERROR(A8,1)")),
+                ((8, 1), formula("")),
+                ((1, 8), formula("COUNT(A8:A9)")),
+                ((1, 9), formula("=")),
+            ]),
+        };
+        let evaluator = FormulaEvaluator::new(&book);
+        assert!(evaluator.evaluate_cell("Sheet1", 1, 1).await.is_ok());
+        let strict = evaluator.with_scalar_results();
+        for column in [1, 2, 4, 5, 6, 7, 8, 9] {
+            assert_eq!(
+                strict.evaluate_cell("Sheet1", 1, column).await,
+                Err(UNSUPPORTED_FORMULA),
+                "column {column}"
+            );
+        }
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 3).await,
+            Ok(CellValue::Bool(true))
+        );
+    }
+
+    #[tokio::test]
+    async fn scalar_refusals_are_shared_until_the_named_inputs_change() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), formula("Price*2")),
+                ((1, 2), formula("IFERROR(A1,0)")),
+                ((2, 1), CellValue::Int(7)),
+                ((2, 2), CellValue::Int(9)),
+            ]),
+        };
+        let strict = FormulaEvaluator::new(&book)
+            .with_scalar_results()
+            .with_max_depth(1);
+        // The second read has room for the caller but no further recursion.
+        for column in [1, 2] {
+            assert_eq!(
+                strict.evaluate_cell("Sheet1", 1, column).await,
+                Err(UNSUPPORTED_FORMULA)
+            );
+        }
+        let mut strict = strict.with_max_depth(4);
+        strict.define_name("Price", "Sheet1!A2");
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(14.0))
+        );
+        strict.define_name_local("Sheet1", "Price", "Sheet1!B2");
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(18.0))
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_the_array_filter_discards_previously_computed_dependents() {
+        let formula = |text: &str, is_array| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), formula("2*3", true)),
+                ((1, 2), formula("A1+1", false)),
+                ((1, 3), formula("ISFORMULA(A1)", false)),
+            ]),
+        };
+        let evaluator = FormulaEvaluator::new(&book);
+        assert_eq!(
+            evaluator.evaluate_cell("Sheet1", 1, 2).await,
+            Ok(CellValue::Float(7.0))
+        );
+        let guarded = evaluator.with_array_formula_filter(|_| false);
+        assert_eq!(
+            guarded.evaluate_cell("Sheet1", 1, 2).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+        assert_eq!(
+            guarded.evaluate_cell("Sheet1", 1, 3).await,
+            Ok(CellValue::Bool(true))
+        );
     }
 
     #[test]
@@ -1176,6 +1523,29 @@ mod transport_tests {
     }
 
     #[tokio::test]
+    async fn pending_fetch_does_not_cache_an_unsupported_fallback() {
+        let book = Book {
+            names: vec!["Sheet1".to_owned()],
+            cells: HashMap::from([(
+                (1, 1),
+                formula(r#"IFERROR(WEBSERVICE("https://b/"),Missing)"#),
+            )]),
+        };
+        let transport = Chained::default();
+        let offline = FormulaEvaluator::new(&book).with_scalar_results();
+        assert_eq!(
+            offline.evaluate_cell("Sheet1", 1, 1).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+        let online = offline.with_fetch(&transport);
+        assert_eq!(
+            online.evaluate_cell("Sheet1", 1, 1).await,
+            Ok(CellValue::String("done".into()))
+        );
+        assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
     async fn webservice_fetches_through_the_transport_and_reevaluates() {
         let book = Book {
             names: vec!["Sheet1".to_owned()],
@@ -1277,6 +1647,25 @@ mod cycle_tests {
             }
         }
         expected.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_branch_selected_by_a_cycle_remains_retryable() {
+        let book = book(&[((1, 1), formula("IFERROR(A1,Missing)"))]);
+        let strict = FormulaEvaluator::new(&book).with_scalar_results();
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 1, 1).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+        let key = CellRef {
+            sheet_idx: 0,
+            row: 1,
+            col: 1,
+        };
+        assert!(matches!(
+            strict.status(&EvalSession::default(), key),
+            CellStatus::NotStarted
+        ));
     }
 
     #[tokio::test]

@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 
 use crate::{Error, HeaderKind, HeaderOperation, LimitKind, Limits, Result};
 
+mod compact_header;
 mod identity_clone;
 mod ingress;
 mod inventory;
@@ -4425,11 +4426,16 @@ impl Archive {
             let header_admission =
                 preflight_header_with_admission(header, HeaderKind::ArchiveInfo, limits)?;
             let (archive_info, archive_info_admission) =
-                ArchiveInfo::decode_with_preflight_and_admission(
-                    header,
-                    limits,
-                    header_admission.preflight,
-                )?;
+                if let Some(info) = compact_header::decode(header, limits)? {
+                    (info, None)
+                } else {
+                    let (info, admission) = ArchiveInfo::decode_with_preflight_and_admission(
+                        header,
+                        limits,
+                        header_admission.preflight,
+                    )?;
+                    (info, Some(admission))
+                };
             if let Some(identifiers) = discarded_identifiers.as_mut() {
                 let identifier = archive_info.identifier.ok_or_else(|| {
                     Error::invalid_archive(object_start, "object is missing its archive identifier")
@@ -4446,7 +4452,9 @@ impl Archive {
             }
             let selected = selected_identifier
                 .is_none_or(|identifier| archive_info.identifier == Some(identifier));
-            let source_provenance = if selected {
+            let source_provenance = if let Some(archive_info_admission) =
+                archive_info_admission.filter(|_| selected)
+            {
                 // Most headers are already canonical. Compare against the
                 // admitted fields in place, without building another codec
                 // object graph or allocating a serialization for each one.

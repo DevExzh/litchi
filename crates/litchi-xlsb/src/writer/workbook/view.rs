@@ -3,6 +3,19 @@
 use super::model::Builder;
 
 impl Builder {
+    /// Set the leftmost tab independently of the active tab. Positions count
+    /// all tabs in insertion order. A position past the last tab is ignored.
+    pub fn set_first_tab(&mut self, position: usize) -> &mut Self {
+        self.first_tab = Some(position);
+        self
+    }
+
+    /// The chosen leftmost tab, if any.
+    #[must_use]
+    pub const fn first_tab(&self) -> Option<usize> {
+        self.first_tab
+    }
+
     /// Makes the tab at complete-catalog position `position` (worksheets
     /// and chart sheets in the order they were added) the active tab. A
     /// position past the last tab is ignored when building.

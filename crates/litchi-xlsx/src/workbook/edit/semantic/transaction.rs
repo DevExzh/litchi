@@ -172,7 +172,7 @@ fn reduced_readback_store<'s>(
     let store = raw::worksheet::parse(&reduced, strings).ok()?;
     store.avoids_omitted_cells(&ranges).then_some(store)
 }
-const MAX_HYPERLINK_EDITS: usize = 4_096;
+pub(super) const MAX_HYPERLINK_EDITS: usize = 4_096;
 const MAX_SPARSE_VERIFICATION_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -1236,6 +1236,34 @@ impl CaptureBudget {
             next,
             active: true,
         })
+    }
+
+    /// Set the exact hyperlink payload retained for one pending new-sheet
+    /// cell. Several ranges may start at one cell, so the caller passes the
+    /// total over every staged hyperlink anchored there.
+    pub(super) fn set_new_sheet_relationship(
+        &mut self,
+        index: usize,
+        address: Address,
+        retained: usize,
+    ) -> Result<()> {
+        let key = (index, address);
+        let previous = self.added_cells.get(&key).copied();
+        let mut next = previous.unwrap_or_default();
+        next.clear(CaptureFacet::Relationship);
+        if retained != 0 {
+            next.apply(CaptureFacet::Relationship, retained);
+        }
+        self.replace(
+            previous.map_or(0, CellCapture::retained_bytes),
+            next.retained_bytes(),
+        )?;
+        if next.active {
+            self.added_cells.insert(key, next);
+        } else {
+            self.added_cells.remove(&key);
+        }
+        Ok(())
     }
 
     pub(super) fn rollback_added_cell(&mut self, mut reservation: AddedCaptureReservation) {
@@ -7131,7 +7159,7 @@ fn staged_cell_capture(
     capture.active.then_some(capture)
 }
 
-fn hyperlink_action_retained_bytes(action: &HyperlinkAction) -> usize {
+pub(super) fn hyperlink_action_retained_bytes(action: &HyperlinkAction) -> usize {
     match action {
         HyperlinkAction::Put(value) => {
             value.reference().as_str().len()

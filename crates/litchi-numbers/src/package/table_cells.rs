@@ -88,6 +88,8 @@ pub enum DependencyKind {
     HiddenState,
     /// Conditional-style formula ownership.
     ConditionalStyle,
+    /// Chart formulas or cached series linked to the calculation engine.
+    Chart,
 }
 
 /// Failure from a selector-first semantic table-cell operation.
@@ -197,6 +199,11 @@ impl fmt::Display for Refusal {
             Self::UnsupportedSource { .. } => {
                 formatter.write_str("the Numbers table-cell source is not safely writable")
             },
+            Self::UnsupportedDependency {
+                kind: DependencyKind::Chart,
+                ..
+            } => formatter
+                .write_str("Numbers cell edits cannot refresh this workbook's chart dependencies"),
             Self::UnsupportedDependency { .. } => {
                 formatter.write_str("the Numbers table-cell change has an unsupported dependency")
             },

@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::error::{Error, Result};
+use crate::raw::strings::needs_underscore_escape;
 
 fn invalid(value: impl std::fmt::Display) -> Error {
     crate::error::invalid(value.to_string())
@@ -35,14 +36,9 @@ pub(crate) fn escaped_xstring(value: &str) -> Vec<u8> {
 /// Return the encoded XML attribute length without constructing the encoded
 /// SpreadsheetML string or its escaped byte buffer.
 pub(crate) fn escaped_xstring_len(value: &str) -> Result<usize> {
-    let bytes = value.as_bytes();
     let mut length = 0usize;
     for (at, character) in value.char_indices() {
-        let added = if character == '_'
-            && bytes
-                .get(at..at.saturating_add(7))
-                .is_some_and(|slice| crate::raw::strings::spreadsheet_escape_at(slice, 0).is_some())
-        {
+        let added = if character == '_' && needs_underscore_escape(&value[at..]) {
             7
         } else if matches!(character, '\u{9}' | '\u{A}' | '\u{D}') || character >= '\u{20}' {
             match character {
@@ -85,13 +81,8 @@ pub(crate) fn append_escaped_xstring(output: &mut Vec<u8>, value: &str) {
 }
 
 fn append_escaped_xstring_direct(output: &mut Vec<u8>, value: &str) {
-    let bytes = value.as_bytes();
     for (at, character) in value.char_indices() {
-        if character == '_'
-            && bytes
-                .get(at..at.saturating_add(7))
-                .is_some_and(|slice| crate::raw::strings::spreadsheet_escape_at(slice, 0).is_some())
-        {
+        if character == '_' && needs_underscore_escape(&value[at..]) {
             output.extend_from_slice(b"_x005F_");
             continue;
         }

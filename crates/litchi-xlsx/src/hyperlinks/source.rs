@@ -4,8 +4,10 @@
 //! materializing any unselected part body; [`Edit::commit`] validates the
 //! edit and returns a [`Commit`] holding the new workbook, whose output is the
 //! byte-preserving splice the former stream publisher wrote (the selected
-//! worksheet XML is the only replaced member; every other ZIP member is
-//! raw-copied). An exact no-op returns the source workbook unchanged; a
+//! worksheet XML is the only replaced member, joined by its relationships
+//! member when an external hyperlink relationship is added, retargeted or
+//! removed; every other ZIP member is raw-copied). An exact no-op returns
+//! the source workbook unchanged; a
 //! changed edit of a signed source is refused at commit.
 //! [`SourceBackedWorkbook::apply_hyperlinks`] replays a [`Patch`] onto a workbook
 //! holding its before state.
@@ -65,13 +67,7 @@ impl crate::workbook::source::deferred::Change for super::Patch {
     fn write(&self, package: &SourceBackedPackage, writer: &mut dyn Write) -> Result<()> {
         package.check_execution()?;
         crate::workbook::source::deferred::Change::check(self, package)?;
-        validate_effective_publication_source(package, self.after().worksheet_part_name())?;
-        package.clone().write_part_overlay_shared_to_stream(
-            writer,
-            self.after().worksheet_part_name(),
-            self.after().source_arc()?,
-        )?;
-        Ok(())
+        publish(self, package, writer)
     }
 
     fn write_authenticated(
@@ -80,14 +76,32 @@ impl crate::workbook::source::deferred::Change for super::Patch {
         writer: &mut dyn Write,
     ) -> Result<()> {
         package.check_execution()?;
-        validate_effective_publication_source(package, self.after().worksheet_part_name())?;
+        publish(self, package, writer)
+    }
+}
+
+/// Publish the patch's after state. A patch that keeps the worksheet
+/// relationships replaces only the worksheet payload; one that adds,
+/// retargets or removes an external hyperlink relationship also regenerates
+/// the worksheet's relationships member.
+fn publish(
+    patch: &super::Patch,
+    package: &SourceBackedPackage,
+    writer: &mut dyn Write,
+) -> Result<()> {
+    let after = patch.after();
+    validate_effective_publication_source(package, after.worksheet_part_name())?;
+    if after.same_relationships(patch.before()) {
         package.clone().write_part_overlay_shared_to_stream(
             writer,
-            self.after().worksheet_part_name(),
-            self.after().source_arc()?,
+            after.worksheet_part_name(),
+            after.source_arc()?,
         )?;
-        Ok(())
+    } else {
+        let plan = after.topology_plan_from(patch.before())?;
+        package.clone().write_topology_to_stream(writer, plan)?;
     }
+    Ok(())
 }
 
 impl SourceBackedWorkbook {
@@ -160,8 +174,9 @@ impl Edit {
 
     /// Insert or replace one hyperlink by its checked reference.
     ///
-    /// New external relationships are rejected. Existing external links may
-    /// only retain their exact target and private relationship ID.
+    /// A link that keeps its external target keeps its relationship. At
+    /// commit a new external target receives a fresh relationship ID and a
+    /// changed one retargets the link's relationship.
     pub fn put(&mut self, value: super::Hyperlink) -> Result<bool> {
         self.replace_by_reference(value)
     }
@@ -201,8 +216,7 @@ impl Edit {
 
     /// Remove one hyperlink by its checked reference.
     ///
-    /// Removing an external hyperlink is stageable, but commit refuses it
-    /// because this focused overlay does not mutate worksheet relationships.
+    /// Commit removes the relationship of a removed external hyperlink.
     pub fn remove(
         &mut self,
         reference: super::HyperlinkReference,
@@ -237,10 +251,7 @@ impl Edit {
         Ok(true)
     }
 
-    /// Remove every hyperlink.
-    ///
-    /// A commit still refuses the edit if this would remove an external
-    /// relationship owner.
+    /// Remove every hyperlink, together with their relationships at commit.
     pub fn clear(&mut self) -> Result<bool> {
         if self.staged.is_empty() {
             return Ok(false);
@@ -256,7 +267,8 @@ impl Edit {
     /// Validate and freeze this isolated edit for source-backed publication.
     pub fn commit(self) -> Result<Commit> {
         self.before.check_execution()?;
-        let changed = self.mutations != 0 && !self.before.matches_entries_checked(&self.staged)?;
+        let staged = assign_relationship_ids(&self.before, &self.staged)?;
+        let changed = self.mutations != 0 && !self.before.matches_entries_checked(&staged)?;
         if !changed {
             let patch = super::Patch::new(self.before.clone(), self.before);
             return commit_change(&self.workbook, patch);
@@ -266,14 +278,13 @@ impl Edit {
                 feature: "protected XLSX hyperlink editing",
             });
         }
-        validate_entries(&self.staged, &self.before)?;
-        enforce_relationship_policy(&self.before, &self.staged)?;
-        let values = clone_values(&self.staged, &self.before)?;
+        validate_entries(&staged, &self.before)?;
+        let values = clone_values(&staged, &self.before)?;
         let mut relationship_ids = Vec::new();
         relationship_ids
-            .try_reserve_exact(self.staged.len())
+            .try_reserve_exact(staged.len())
             .map_err(|source| allocation("source-backed hyperlink relationship IDs", source))?;
-        for (index, entry) in self.staged.iter().enumerate() {
+        for (index, entry) in staged.iter().enumerate() {
             if index % EXECUTION_CHECK_INTERVAL == 0 {
                 self.before.check_execution()?;
             }
@@ -285,7 +296,7 @@ impl Edit {
             &relationship_ids,
             || self.before.check_execution(),
         )?;
-        let snapshot = Snapshot::from_rewritten_source(&self.before, output, &self.staged)?;
+        let snapshot = Snapshot::from_rewritten_source(&self.before, output, &staged)?;
         snapshot.check_execution()?;
         commit_change(&self.workbook, super::Patch::new(self.before, snapshot))
     }
@@ -391,65 +402,61 @@ fn validate_entries(entries: &[SourceEntry], before: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-fn enforce_relationship_policy(before: &Snapshot, candidate: &[SourceEntry]) -> Result<()> {
-    let mut original_external = HashMap::new();
-    original_external
-        .try_reserve(before.hyperlinks().len())
+/// Give each staged external hyperlink exactly one relationship ID.
+///
+/// A link keeps the source ID it carries unless an earlier link already
+/// claimed it; an internal link drops its ID. Every remaining external link
+/// receives a fresh `rIdN` that no source worksheet relationship uses, so a
+/// removed relationship's ID is never reused within one publication.
+fn assign_relationship_ids(before: &Snapshot, staged: &[SourceEntry]) -> Result<Vec<SourceEntry>> {
+    let mut used = HashSet::new();
+    used.try_reserve(staged.len())
         .map_err(|source| allocation("source-backed hyperlink relationship index", source))?;
-    for (index, entry) in before.source_entry_refs().enumerate() {
+    used.extend(before.worksheet_relationship_ids());
+    let mut claimed = HashSet::new();
+    claimed
+        .try_reserve(staged.len())
+        .map_err(|source| allocation("source-backed hyperlink relationship index", source))?;
+    let mut assigned = Vec::new();
+    assigned
+        .try_reserve_exact(staged.len())
+        .map_err(|source| allocation("source-backed worksheet hyperlinks", source))?;
+    for (index, entry) in staged.iter().enumerate() {
         if index % EXECUTION_CHECK_INTERVAL == 0 {
             before.check_execution()?;
         }
-        if let Some(id) = entry.relationship_id {
-            let target = entry.value.external_target();
-            let (_, count) = original_external.entry(id).or_insert((target, 0usize));
-            *count = count
-                .checked_add(1)
-                .ok_or_else(|| invalid("hyperlink relationship reference count overflows usize"))?;
-        }
+        let relationship_id = entry
+            .relationship_id
+            .as_deref()
+            .filter(|id| entry.value.external_target().is_some() && claimed.insert(*id))
+            .map(copy_boxed_relationship_id)
+            .transpose()?;
+        assigned.push(SourceEntry {
+            value: entry.value.clone(),
+            relationship_id,
+        });
     }
-    let mut candidate_external = HashMap::new();
-    candidate_external
-        .try_reserve(candidate.len())
-        .map_err(|source| allocation("source-backed hyperlink relationship index", source))?;
-    for (index, entry) in candidate.iter().enumerate() {
+    let mut next = 1_u32;
+    for (index, entry) in assigned.iter_mut().enumerate() {
         if index % EXECUTION_CHECK_INTERVAL == 0 {
             before.check_execution()?;
         }
-        if entry.relationship_id.is_none() && entry.value.external_target().is_some() {
-            return Err(relationship_policy_refusal());
+        if entry.relationship_id.is_some() || entry.value.external_target().is_none() {
+            continue;
         }
-        if let Some(id) = entry.relationship_id.as_deref() {
-            if entry.value.external_target().is_none() {
-                return Err(relationship_policy_refusal());
-            }
-            let Some((original_target, _)) = original_external.get(id) else {
-                return Err(relationship_policy_refusal());
-            };
-            if *original_target != entry.value.external_target() {
-                return Err(relationship_policy_refusal());
-            }
-            let count = candidate_external.entry(id).or_insert(0usize);
-            *count = count
+        let id = loop {
+            let candidate = format!("rId{next}");
+            next = next
                 .checked_add(1)
-                .ok_or_else(|| invalid("hyperlink relationship reference count overflows usize"))?;
-        }
-    }
-    if candidate_external.len() != original_external.len()
-        || original_external
-            .iter()
-            .any(|(id, (_, original_count))| candidate_external.get(id) != Some(original_count))
-    {
-        return Err(relationship_policy_refusal());
+                .ok_or_else(|| invalid("worksheet hyperlink relationship-ID space is exhausted"))?;
+            if !used.contains(candidate.as_str()) && !claimed.contains(candidate.as_str()) {
+                break candidate;
+            }
+        };
+        entry.relationship_id = Some(id.into_boxed_str());
     }
     before.check_execution()?;
-    Ok(())
-}
-
-fn relationship_policy_refusal() -> Error {
-    Error::Unsupported {
-        feature: "XLSX source-backed hyperlink relationship topology changes",
-    }
+    Ok(assigned)
 }
 
 fn assign_entries(

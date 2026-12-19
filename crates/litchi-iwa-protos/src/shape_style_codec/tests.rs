@@ -90,6 +90,46 @@ fn straight_lines_are_read() -> TestResult {
 }
 
 #[test]
+fn a_scaled_straight_path_keeps_its_local_points() -> TestResult {
+    use tsp::path::ElementType;
+    let horizontal = |x| {
+        shape(
+            200.0,
+            true,
+            vec![
+                element(ElementType::MoveTo, 0.0),
+                element(ElementType::LineTo, x),
+            ],
+        )
+    };
+    for bad in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+        assert!(line(&horizontal(bad), Limits::DEFAULT)?.is_none());
+    }
+    let data = horizontal(141.42136);
+    let original = line(&data, Limits::DEFAULT)?.ok_or("scaled line")?;
+    assert_eq!(original.natural_width, 200.0);
+    assert!(original.horizontal_flip);
+    let mut geometry = original.geometry;
+    geometry.size = Some([180.0, 0.0]);
+    geometry.angle = Some(90.0);
+    let output = rewrite_line(&data, geometry, 180.0, Limits::DEFAULT)?;
+    let updated = line(output.as_bytes(), Limits::DEFAULT)?.ok_or("resized line")?;
+    assert_eq!(updated.natural_width, 180.0);
+    assert_eq!(updated.geometry, geometry);
+    assert!(updated.horizontal_flip);
+    let points = |data: &[u8]| -> Result<tsp::Path, Box<dyn std::error::Error>> {
+        Ok(tswp::ShapeInfoArchive::decode(data)?
+            .super_
+            .pathsource
+            .and_then(|path| path.bezier_path_source)
+            .and_then(|bezier| bezier.path)
+            .ok_or("path")?)
+    };
+    assert_eq!(points(&data)?, points(output.as_bytes())?);
+    Ok(())
+}
+
+#[test]
 fn rewriting_a_line_patches_in_place() -> TestResult {
     let data = straight(100.0, false);
     let geometry = Geometry {

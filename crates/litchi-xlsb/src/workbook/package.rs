@@ -641,6 +641,7 @@ impl Workbook {
             worksheet_rel_ids: Vec::new(),
             sheet_tabs: Vec::new(),
             active_catalog_position: None,
+            first_catalog_position: None,
             formula_context: Context::default(),
             raw_limits,
             external_link_limits,
@@ -1052,6 +1053,7 @@ impl Workbook {
         self.worksheet_rel_ids = info.worksheet_rel_ids;
         self.sheet_tabs = sheet_tabs;
         self.active_catalog_position = active_catalog_position;
+        self.first_catalog_position = info.first_catalog_position;
         self.is_1904 = info.is_1904;
         self.calc = info.calc.unwrap_or_default();
         self.pivot_cache_definitions = pivot_cache_definitions;

@@ -1570,11 +1570,22 @@ fn strict_binary_export_checks_print_branches_and_first_page_numbers() {
         litchi_ops::open_bytes(result.output).unwrap();
     };
     let header = "<headerFooter><oddHeader>&amp;CInvoice &amp;P</oddHeader><oddFooter>&amp;CSigned</oddFooter></headerFooter>";
-    check(
-        &format!(
-            r#"<pageSetup firstPageNumber="12" useFirstPageNumber="1" orientation="portrait"/>{header}"#
-        ),
-        Category::PrintSettings,
+    let numbered = input(&format!(
+        r#"<pageSetup firstPageNumber="12" useFirstPageNumber="1" orientation="portrait"/>{header}"#
+    ));
+    let binary =
+        litchi_convert::convert(&numbered.to_bytes().unwrap(), FileFormat::Xlsb, &strict).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    let settings = package
+        .workbook()
+        .unwrap()
+        .sheet_features(0, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+        .unwrap();
+    assert_eq!(settings.starting_page_number, Some(12));
+    let read = litchi_ops::open_bytes(binary.output).unwrap();
+    assert_eq!(
+        property(&read, "/Sheet1", "header").as_deref(),
+        Some("&CInvoice &P")
     );
     let alternate = |choice: &str, fallback: &str| {
         format!(

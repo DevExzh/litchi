@@ -1,24 +1,39 @@
-use crate::engine::to_number;
-use litchi_core::sheet::CellValue;
+use crate::engine::{EvalCtx, evaluate_intersection, to_number};
+use crate::parser::Expr;
+use litchi_core::sheet::{CellValue, Result};
 
-pub(crate) fn to_non_negative_int(value: &CellValue) -> Option<usize> {
-    to_number(value).and_then(|n| {
-        if n >= 0.0 {
-            Some(n.trunc() as usize)
-        } else {
-            None
+/// Scalar text functions propagate worksheet errors before converting
+/// operands to strings. The caller checks arity and any optional arguments.
+pub(super) fn text_inputs<const N: usize>(
+    ctx: EvalCtx<'_>,
+    sheet: &str,
+    args: &[Expr],
+    apply: impl FnOnce([CellValue; N]) -> CellValue,
+) -> Result<CellValue> {
+    debug_assert!(args.len() <= N);
+    let mut values = [const { CellValue::Empty }; N];
+    for (arg, slot) in args.iter().zip(&mut values) {
+        let value = evaluate_intersection(ctx, sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
         }
-    })
+        *slot = value;
+    }
+    Ok(apply(values))
 }
 
-pub(crate) fn to_positive_int(value: &CellValue) -> Option<usize> {
-    to_number(value).and_then(|n| {
-        if n > 0.0 {
-            Some(n.trunc() as usize)
-        } else {
-            None
-        }
-    })
+pub(super) fn to_non_negative_int(value: &CellValue) -> Option<usize> {
+    let number = match value {
+        CellValue::Bool(value) => return Some(usize::from(*value)),
+        CellValue::Empty => return Some(0),
+        CellValue::String(text) => text.trim().parse::<f64>().ok()?,
+        other => to_number(other)?,
+    };
+    (number.is_finite() && number >= 0.).then_some(number as usize)
+}
+
+pub(super) fn to_positive_int(value: &CellValue) -> Option<usize> {
+    to_non_negative_int(value).filter(|&n| n > 0)
 }
 
 pub(crate) fn take_left(s: &str, count: usize) -> String {
@@ -26,23 +41,22 @@ pub(crate) fn take_left(s: &str, count: usize) -> String {
 }
 
 pub(crate) fn take_right(s: &str, count: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let len = chars.len();
-    let start = len.saturating_sub(count);
-    chars[start..].iter().collect()
-}
-
-pub(crate) fn take_mid(s: &str, start_num: usize, count: usize) -> String {
     if count == 0 {
         return String::new();
     }
-    let chars: Vec<char> = s.chars().collect();
-    if start_num == 0 || start_num > chars.len() {
+    let start = s
+        .char_indices()
+        .rev()
+        .nth(count - 1)
+        .map_or(0, |(offset, _)| offset);
+    s[start..].to_owned()
+}
+
+pub(crate) fn take_mid(s: &str, start_num: usize, count: usize) -> String {
+    if start_num == 0 || count == 0 {
         return String::new();
     }
-    let start_idx = start_num - 1;
-    let end_idx = (start_idx + count).min(chars.len());
-    chars[start_idx..end_idx].iter().collect()
+    s.chars().skip(start_num - 1).take(count).collect()
 }
 
 fn char_byte_width(ch: char) -> usize {
@@ -143,23 +157,19 @@ pub(crate) fn replace_chars_segment(
     num_chars: usize,
     replacement: &str,
 ) -> Option<String> {
-    if start_num == 0 {
-        return None;
-    }
-    let chars: Vec<char> = s.chars().collect();
-    if start_num > chars.len() {
-        return None;
-    }
-    let start_idx = start_num - 1;
-    let end_idx = (start_idx + num_chars).min(chars.len());
-    let mut out = String::new();
-    for ch in &chars[..start_idx] {
-        out.push(*ch);
-    }
+    let skip = start_num.checked_sub(1)?;
+    let mut chars = s.char_indices();
+    let (start, _) = chars.nth(skip)?;
+    // Count from the byte boundary rather than adding two untrusted
+    // character offsets. A large count replaces the rest of the string.
+    let end = s[start..]
+        .char_indices()
+        .nth(num_chars)
+        .map_or(s.len(), |(i, _)| start + i);
+    let mut out = String::with_capacity(s.len() - (end - start) + replacement.len());
+    out.push_str(&s[..start]);
     out.push_str(replacement);
-    for ch in &chars[end_idx..] {
-        out.push(*ch);
-    }
+    out.push_str(&s[end..]);
     Some(out)
 }
 
@@ -245,7 +255,15 @@ mod tests {
             to_non_negative_int(&CellValue::String("abc".to_string())),
             None
         );
-        assert_eq!(to_non_negative_int(&CellValue::Bool(true)), None);
+        assert_eq!(to_non_negative_int(&CellValue::String("NaN".into())), None);
+    }
+
+    #[test]
+    fn text_positions_allow_boolean_and_numeric_text() {
+        assert_eq!(to_non_negative_int(&CellValue::Bool(true)), Some(1));
+        assert_eq!(to_non_negative_int(&CellValue::Empty), Some(0));
+        assert_eq!(to_positive_int(&CellValue::String("3.9".into())), Some(3));
+        assert_eq!(to_positive_int(&CellValue::Float(0.5)), None);
     }
 
     // ===== to_positive_int tests =====

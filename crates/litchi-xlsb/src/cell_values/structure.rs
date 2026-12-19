@@ -6310,7 +6310,13 @@ fn apply_sheet_view_dependencies(
     let workbook_part = workbook.package.get_part(&workbook_uri)?;
     let mut workbook_output = workbook_source.clone();
     let raw_limits = workbook.raw_limits_value();
-    let transitions = rewrite_book_views(&mut workbook_output, final_states, raw_limits)?;
+    let transitions = rewrite_book_views(
+        &workbook_source,
+        &mut workbook_output,
+        final_states,
+        changed_states,
+        raw_limits,
+    )?;
     let mut relocated_target = None;
     for (_, new_active) in &transitions {
         if let Some(previous) = relocated_target
@@ -6430,8 +6436,10 @@ fn apply_sheet_view_dependencies(
 }
 
 fn rewrite_book_views(
+    source: &[u8],
     output: &mut [u8],
     final_states: &[State],
+    changed_states: &BTreeMap<usize, State>,
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<(usize, usize)>> {
     if final_states.is_empty() {
@@ -6441,98 +6449,61 @@ fn rewrite_book_views(
             "workbook must retain at least one visible sheet tab",
         ));
     }
-    let source = output.to_vec();
     let mut transitions = Vec::new();
-    let mut saw_book_view = false;
-    for item in Records::new(&source, raw_limits) {
+    let mut book_view_count = 0usize;
+    for item in Records::new(source, raw_limits) {
         let record = item?;
         if record.kind() != kind::BOOK_VIEW {
             continue;
         }
-        saw_book_view = true;
-        let payload = record.payload();
-        let current_bytes = payload.get(24..28).ok_or(Error::InvalidLength {
-            expected: 29,
-            found: payload.len(),
-        })?;
-        let current = usize::try_from(u32::from_le_bytes([
-            current_bytes[0],
-            current_bytes[1],
-            current_bytes[2],
-            current_bytes[3],
-        ]))
-        .map_err(|_error| Error::InvalidFormula("BrtBookView itabCur does not fit usize"))?;
-        if current >= final_states.len() {
-            return Err(Error::InvalidFormat(
-                "BrtBookView itabCur points outside the sheet catalog",
-            ));
+        book_view_count = book_view_count.saturating_add(1);
+        if record.len() != 29 {
+            return Err(Error::InvalidLength {
+                expected: 29,
+                found: record.len(),
+            });
         }
-        let next = if final_states[current] == State::Visible {
-            current
-        } else {
-            next_visible_sheet(current, final_states).ok_or_else(|| {
+        let (_, header_len) = Header::parse(&source[record.offset()..], raw_limits)?;
+        let payload_start = record.offset() + header_len;
+        for offset in [20usize, 24] {
+            let current = usize::try_from(litchi_core::binary::read_u32_le_at(
+                record.payload(),
+                offset,
+            )?)
+            .map_err(|_error| Error::InvalidFormula("BrtBookView index overflow"))?;
+            let state = final_states.get(current).ok_or(Error::InvalidFormat(
+                "BrtBookView points outside the sheet catalog",
+            ))?;
+            // Excel can retain a hidden itabFirst on input. Leave that
+            // position alone unless this edit hides the tab itself.
+            if *state == State::Visible || (offset == 20 && !changed_states.contains_key(&current))
+            {
+                continue;
+            }
+            let next = next_visible_sheet(current, final_states).ok_or_else(|| {
                 Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
                     "workbook must retain at least one visible sheet tab",
                 )
-            })?
-        };
-        if current == next {
-            continue;
+            })?;
+            let position = u32::try_from(next).map_err(|_error| Error::CapacityOverflow {
+                resource: "workbook view sheet index",
+            })?;
+            // The output starts as a copy of the validated record stream.
+            output[payload_start + offset..payload_start + offset + 4]
+                .copy_from_slice(&position.to_le_bytes());
+            if offset == 24 {
+                transitions.push((current, next));
+            }
         }
-        let header_source = source.get(record.offset()..).ok_or(Error::InvalidFormat(
-            "book-view record offset is outside workbook.bin",
-        ))?;
-        let (_, header_len) = Header::parse(header_source, raw_limits)?;
-        let payload_start = record
-            .offset()
-            .checked_add(header_len)
-            .and_then(|offset| offset.checked_add(24))
-            .ok_or(Error::CapacityOverflow {
-                resource: "BrtBookView itabCur offset",
-            })?;
-        let payload_end = payload_start
-            .checked_add(4)
-            .ok_or(Error::CapacityOverflow {
-                resource: "BrtBookView itabCur length",
-            })?;
-        let output_len = output.len();
-        let bytes = output
-            .get_mut(payload_start..payload_end)
-            .ok_or(Error::InvalidLength {
-                expected: payload_end,
-                found: output_len,
-            })?;
-        bytes.copy_from_slice(
-            &u32::try_from(next)
-                .map_err(|_error| Error::CapacityOverflow {
-                    resource: "active workbook sheet index",
-                })?
-                .to_le_bytes(),
-        );
-        transitions.push((current, next));
     }
-    if !saw_book_view {
-        return Ok(Vec::new());
-    }
-    if !transitions.is_empty() {
-        let book_view_count =
-            Records::new(&source, raw_limits).try_fold(0usize, |count, item| {
-                let record = item?;
-                Ok::<_, Error>(count.saturating_add(if record.kind() == kind::BOOK_VIEW {
-                    1
-                } else {
-                    0
-                }))
-            })?;
-        if book_view_count > 1 {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "active-tab relocation across multiple BrtBookView records is unsupported",
-            ));
-        }
+    if !transitions.is_empty() && book_view_count > 1 {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit",
+            "active-tab relocation across multiple BrtBookView records is unsupported",
+        ));
     }
     Ok(transitions)
 }

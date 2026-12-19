@@ -72,7 +72,7 @@ pub(crate) fn finish(upgraded: Upgraded, options: &Options) -> Result<Converted<
     Ok(recorder.finish(bytes))
 }
 
-fn record_loss(record: &Record, recorder: &mut Recorder<'_>) -> Result<()> {
+pub(super) fn record_loss(record: &Record, recorder: &mut Recorder<'_>) -> Result<()> {
     use Category as C;
     use Reason as R;
     let location = Location::BiffRecords {

@@ -42,7 +42,7 @@ element_kinds! {
     Database => "database",
     /// The `document` element (doc, docx, odm, odt, oth, pages, rtf).
     Document => "document",
-    /// The `drawing` element (odg).
+    /// The `drawing` element (odg, pages).
     Drawing => "drawing",
     /// The `element` element (odf).
     Element => "element",
@@ -138,6 +138,8 @@ element_kinds! {
     Row => "row",
     /// The `rowbreak` element (ods, xls, xlsb, xlsx).
     RowBreak => "rowbreak",
+    /// The `ruby` element (odm, odt, oth).
+    Ruby => "ruby",
     /// The `run` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Run => "run",
     /// The `sdt` element (docx).

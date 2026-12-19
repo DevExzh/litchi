@@ -222,6 +222,55 @@ pub(crate) mod wire {
             self.0.plan_scalar_rewrite(value.into_native())
         }
 
+        pub(crate) fn format_keys(&self) -> impl Iterator<Item = u32> + '_ {
+            self.0.format_keys()
+        }
+
+        pub(crate) fn literal_text_format_key(&self) -> Option<u32> {
+            self.0.literal_text_format_key()
+        }
+
+        pub(crate) fn explicit_format_flags(&self) -> u16 {
+            self.0.explicit_format_flags()
+        }
+
+        pub(crate) fn retained_text_keys(&self) -> Option<(u32, u32)> {
+            let native::InferredFormat::NumberWithText(text) = self.0.inferred_format()? else {
+                return None;
+            };
+            Some((self.0.format_identifier()?, text))
+        }
+
+        pub(crate) fn plan_restore_text(&self, string: Option<u32>) -> Result<RewritePlan, Error> {
+            self.0.plan_restore_text(string)
+        }
+
+        pub(crate) fn restore_text(
+            &self,
+            string: Option<u32>,
+            limits: &Limits,
+        ) -> Result<Vec<u8>, Error> {
+            self.0.restore_text(string, limits)
+        }
+
+        pub(crate) fn plan_number_from_text(
+            &self,
+            value: FiniteF64,
+            number_key: u32,
+        ) -> Result<RewritePlan, Error> {
+            self.0.plan_number_from_text(to_native(value), number_key)
+        }
+
+        pub(crate) fn rewrite_number_from_text(
+            &self,
+            value: FiniteF64,
+            number_key: u32,
+            limits: &Limits,
+        ) -> Result<Vec<u8>, Error> {
+            self.0
+                .rewrite_number_from_text(to_native(value), number_key, limits)
+        }
+
         pub(crate) fn plan_formula_rewrite(
             &self,
             identifier: u32,

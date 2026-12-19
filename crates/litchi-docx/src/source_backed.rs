@@ -790,7 +790,8 @@ impl Package {
     /// final object. The main-document declared size is checked before
     /// payload materialization; the payload reader still verifies its actual
     /// decoded length and source boundary. Only one bounded paragraph text
-    /// value is retained by the semantic parser.
+    /// value is retained by the semantic parser. Text box paragraphs share
+    /// their anchor's text and count as part of the same output object.
     ///
     /// Foreign text subtrees (OMML `m:t`, DrawingML `a:t`) are skipped as
     /// opaque and recorded as

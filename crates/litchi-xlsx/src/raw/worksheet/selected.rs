@@ -57,7 +57,7 @@ use quick_xml::reader::NsReader;
 
 use super::super::formula::Range as FormulaRange;
 use super::super::namespace::{SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE};
-use super::super::strings::decode_spreadsheet_text;
+use super::super::strings::{decode_spreadsheet_text, xml_text};
 use super::model::{
     MAX_CELL_CHARACTERS, MAX_CELL_STYLE, MAX_ENCODED_CELL_BYTES, MAX_FORMULA_CHARACTERS,
     SheetDataStage, merge_successor,
@@ -778,7 +778,9 @@ impl<'a> PlainScanner<'a> {
             }
             return Err(PlainScanError::Fallback);
         }
-        let decoded = value.decode().map_err(|_| PlainScanError::Fallback)?;
+        let decoded = value
+            .xml10_content()
+            .map_err(|_| PlainScanError::Fallback)?;
         self.append_value(decoded.as_ref())
     }
 
@@ -1413,7 +1415,9 @@ impl<'a> Scanner<'a> {
                 self.mark(NotEligibleReason::UnsupportedStructure);
                 Ok(())
             },
-            SemanticEvent::Text(text) | SemanticEvent::CData(text) => self.text(text.text()),
+            SemanticEvent::Text(text) | SemanticEvent::CData(text) => {
+                self.text(&xml_text(text.text())?)
+            },
             SemanticEvent::GeneralRef(reference) if self.in_payload() => {
                 self.general_reference(reference)
             },

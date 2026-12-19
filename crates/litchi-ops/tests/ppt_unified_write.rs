@@ -1040,55 +1040,116 @@ fn direct_style_edits_refuse_dual_storage() {
 }
 
 #[test]
-fn placeholder_names_are_read_only_on_both_paths_and_in_native_edits() {
+fn placeholder_names_round_trip_through_both_paths_and_owners() {
     use litchi_ops::Key;
-    use litchi_ppt::package::edit::{Error as EditError, Position, Target};
-    use litchi_ppt::slide_order::{DrawingChange, Error as NativeError, Refusal};
     let bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
-    let package = litchi_ppt::Package::from_bytes(bytes).unwrap();
-    let mut edit = package.edit().unwrap();
-    let err = edit
-        .set_drawing(
-            Target::new(Position::new(0), Position::new(0)),
-            None,
-            &[
-                DrawingChange::Description("Do not publish".into()),
-                DrawingChange::Name("New name".into()),
-            ],
-        )
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        EditError::Native(NativeError::Refused(Refusal::UnsupportedElement { .. }))
-    ));
-    assert!(edit.commit().unwrap().patch().is_noop());
-
     each_owner(bytes, |file| {
-        for path in [
-            "/slide[1]/placeholder[1]",
-            FIRST,
-            "/slide[1]/placeholder[2]",
+        for (path, alias, original) in [
+            ("/slide[1]/placeholder[1]", FIRST, "The Title"),
+            (
+                "/slide[1]/shape[2]",
+                "/slide[1]/placeholder[2]",
+                "Another Subtitle",
+            ),
         ] {
-            let before = property(&file, path, "name");
-            let err = file
+            let name = "Résumé 東京 📊";
+            let same = file
+                .set(path, props! {Key::wire("name")=>original})
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == bytes);
+            let edited = file
                 .set(
                     path,
-                    props! {Key::wire("alt")=>"Discard", Key::wire("name")=>"New name"},
+                    props! {Key::wire("alt")=>"Description", Key::wire("name")=>name},
                 )
-                .unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedProperty);
-            assert_eq!(file.to_bytes().unwrap(), bytes);
-            let edited = file
-                .set(path, props! {Key::wire("alt")=>"Description"})
                 .unwrap();
-            let reopened = eager(&edited.to_bytes().unwrap());
-            assert_eq!(property(&reopened, path, "name"), before);
-            assert_eq!(
-                property(&reopened, path, "alt").as_deref(),
-                Some("Description")
-            );
+            let updated = edited.to_bytes().unwrap();
+            let reopened = eager(&updated);
+            for selected in [path, alias] {
+                assert_eq!(property(&reopened, selected, "name").as_deref(), Some(name));
+                assert_eq!(
+                    property(&reopened, selected, "alt").as_deref(),
+                    Some("Description")
+                );
+                assert_eq!(
+                    property(&reopened, selected, "placeholderType"),
+                    property(&file, selected, "placeholderType")
+                );
+            }
+            let repeated = reopened
+                .set(alias, props! {Key::wire("name")=>name})
+                .unwrap();
+            assert!(repeated.to_bytes().unwrap() == updated);
+            assert_eq!(property(&file, alias, "name").as_deref(), Some(original));
         }
     });
+}
+
+#[test]
+fn existing_placeholder_names_and_bytes_after_the_terminator_survive() {
+    use litchi_ops::Key;
+    use litchi_ppt::package::edit::{Position, Target};
+    use litchi_ppt::slide_order::DrawingChange;
+
+    let mut bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt").to_vec();
+    let mut raw: Vec<_> = "The Title\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let start = bytes.windows(raw.len()).position(|w| w == raw).unwrap();
+    for (separator, name) in [(0, "The"), (b'\t', "The\tTitle")] {
+        // The reader stops at NUL but retains a tab in an existing name.
+        raw[6] = separator;
+        bytes[start..start + raw.len()].copy_from_slice(&raw);
+        let file = eager(&bytes);
+        assert_eq!(property(&file, FIRST, "name").as_deref(), Some(name));
+        let same = file
+            .set("/slide[1]/placeholder[1]", props! {Key::wire("name")=>name})
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == bytes);
+
+        let source = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        let mut edit = source.edit().unwrap();
+        let target = Target::new(Position::new(0), Position::new(0));
+        edit.set_drawing(target, None, &[DrawingChange::Name(name.into())])
+            .unwrap();
+        let committed = edit.commit().unwrap();
+        assert!(committed.patch().is_noop());
+        assert!(committed.package().to_bytes().unwrap() == bytes);
+
+        let edited = file
+            .set(FIRST, props! {Key::wire("alt")=>"Description"})
+            .unwrap();
+        let updated = edited.to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&updated).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let stored = drawing.shapes()[0]
+            .props()
+            .get_binary(litchi_ppt::odraw::prop::Id::GroupName);
+        assert_eq!(stored, Some(raw.as_slice()));
+    }
+}
+
+#[test]
+fn invalid_placeholder_names_discard_the_entire_assignment() {
+    use litchi_ops::Key;
+    let bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
+    let file = eager(bytes);
+    let long = "📊".repeat(16384);
+    for name in ["", "A\0B", "A\nB", "A\u{85}B", &long] {
+        let err = file
+            .set(
+                "/slide[1]/placeholder[1]",
+                props! {
+                    Key::wire("alt")=>"Discard", Key::wire("name")=>name
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
 }
 
 #[test]

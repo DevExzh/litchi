@@ -397,12 +397,15 @@ impl PackageMetadataVisitor for CollectVisitor<'_> {
 
 fn component_index(source: &Package, locator: &str) -> Option<usize> {
     let catalog = source.state.components.catalog();
+    // The catalog is sorted by complete member name. Stripping the suffix
+    // reverses the order of e.g. Tile-42.iwa and Tile.iwa.
+    let name = ["Index/", locator, ".iwa"].into_iter().flat_map(str::bytes);
     let mut low = 0usize;
     let mut high = catalog.len();
     while low < high {
         let middle = low + (high - low) / 2;
         let component = catalog.get_index(middle)?;
-        match super::super::metadata::normalized_locator(component.name()).cmp(locator) {
+        match component.name().bytes().cmp(name.clone()) {
             std::cmp::Ordering::Less => low = middle + 1,
             std::cmp::Ordering::Greater => high = middle,
             std::cmp::Ordering::Equal => return Some(middle),
@@ -481,5 +484,28 @@ fn map_error(error: RewriteError, path: Path) -> Error {
         }
     } else {
         Error::InvalidSource { path }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Package, component_index};
+    use crate::package::metadata::normalized_locator;
+
+    #[test]
+    fn every_component_resolves_by_its_physical_locator() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let book = Package::from_bytes(include_bytes!(
+            "../../../../../test-data/iwork/numbers/table-relocation-native.numbers"
+        ))?;
+        let catalog = book.state.components.catalog();
+        for (index, component) in catalog.iter().enumerate() {
+            let locator = normalized_locator(component.name());
+            assert_eq!(component_index(&book, locator), Some(index), "{locator}");
+        }
+        for missing in ["", "Tables/Til", "Tables/Tile-", "Tables/Tile.iwa"] {
+            assert_eq!(component_index(&book, missing), None, "{missing}");
+        }
+        Ok(())
     }
 }

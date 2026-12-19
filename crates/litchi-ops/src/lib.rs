@@ -64,20 +64,24 @@
 //!   spanning lines as new paragraphs. A field
 //!   shows its cached result, never its instruction; a field without a
 //!   result shows nothing, except the button text of a `MACROBUTTON` or
-//!   `GOTOBUTTON` field and the character of a `SYMBOL` field. A page or column break starts a new paragraph. A
-//!   Pages document includes body paragraphs, anchored tables and text
-//!   boxes, footnotes, and nonempty header and footer slots.
+//!   `GOTOBUTTON` field and the character of a `SYMBOL` field. A page or
+//!   column break starts a new paragraph. Pages places tables and text
+//!   boxes at their body anchors and includes notes and nonempty header
+//!   and footer slots.
 //! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
-//!   section per slide, separated by thematic breaks. Keynote includes
-//!   shapes and table text. Speaker notes stay in the separate notes view.
-//!   Keynote and Pages omit tables with shared list segments or more than
-//!   eight list segment references.
-//! - Excel and OpenDocument workbooks produce a section per tab. The first
+//!   section per slide, separated by thematic breaks. PPTX and Keynote
+//!   keep tables between the surrounding text blocks. Keynote includes
+//!   text boxes and omits speaker notes. Keynote and Pages omit tables
+//!   with shared list segments or more than eight list segment references.
+//! - Excel, OpenDocument and Numbers workbooks produce a section per
+//!   worksheet. Numbers gives each table its own worksheet. The first
 //!   row of the trimmed range is the header. Hidden tabs carry `(hidden)`,
 //!   and merged ranges use HTML row and column spans. Excel cells use en-US
 //!   number formats and stored formula results. ODS cells use their stored
-//!   display text. Charts and images appear as placeholders. Each table is
-//!   limited to four million cells and each export to 64 MiB of UTF-8.
+//!   display text. iWork tables show saved formula results or the expression
+//!   when no result is available. Charts and images appear as placeholders.
+//!   Each table is limited to four million cells and each export to
+//!   64 MiB of UTF-8.
 //! - A [`File::Locked`] is refused with [`Code::DocumentProtected`]; a
 //!   [`File::Signed`] converts the file it wraps.
 //!

@@ -158,10 +158,22 @@ fn read_workbook(
     // Both binary formats share plain strings.
     let mut plain_indices = matches!(target, FileFormat::Xls | FileFormat::Xlsb).then(HashMap::new);
     let mut storage = Vec::new();
+    let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
+        keep_text_metadata: target == FileFormat::Xlsb,
+        formatted: HashMap::new(),
     };
     let source = package.workbook();
+    match source.calculation_mode() {
+        Ok(Some(mode)) => objects.set_calculation_mode(mode),
+        Ok(None) => {},
+        Err(_) => recorder.degraded(
+            Category::Calculation,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?,
+    }
     let mut workbook = Workbook {
         date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
         ..Workbook::default()
@@ -177,6 +189,15 @@ fn read_workbook(
     }
     if let Some(active) = source.active_sheet() {
         workbook.active_sheet = active.position();
+    }
+    match source.first_sheet() {
+        Ok(Some(first)) => workbook.first_visible_sheet = first as usize,
+        Ok(None) => {},
+        Err(_) => recorder.degraded(
+            Category::SheetViews,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?,
     }
     if let Ok(Some(protection)) = source.workbook_protection_metadata() {
         workbook.protection.structure = protection.structure_locked();
@@ -196,7 +217,7 @@ fn read_workbook(
             .map(differential)
             .collect();
     }
-    let positions = styles.read(&source, &mut workbook.styles);
+    let positions = styles.read(&source, &mut workbook.styles, &mut objects);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
         .map(|table| {
@@ -232,6 +253,7 @@ fn read_workbook(
                 index,
                 &mut sheet,
                 &mut data,
+                &mut objects,
                 &mut workbook.strings,
                 plain_indices.as_mut(),
                 &mut record_date,
@@ -365,6 +387,7 @@ fn read_workbook(
     };
     check_consumers(&mut workbook, &bindings, destination, recorder)?;
     let mut model = crate::sheet::ir::Model::from(workbook);
+    model.objects = objects;
     model.external_links = external_links;
     model.storage = storage;
     Ok(model)
@@ -594,11 +617,51 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 #[derive(Default)]
 struct StyleReader {
     resolve_defaults: bool,
+    keep_text_metadata: bool,
+    formatted: HashMap<litchi_xlsx::workbook::readings::SharedTextKey, u32>,
 }
 
 impl StyleReader {
+    /// Intern a guide independently of the plain-string index. Its font
+    /// refers to the source font table, not to the table of cell XFs.
+    fn reading(
+        &mut self,
+        source: &litchi_xlsx::workbook::readings::CellReading<'_>,
+        text: &str,
+        strings: &mut Vec<RichText>,
+        styles: &mut Styles,
+        objects: &mut litchi_xlsx::authoring::ObjectParts,
+    ) -> u32 {
+        if let Some(index) = source.shared_key.and_then(|key| self.formatted.get(&key)) {
+            return *index;
+        }
+        let index = u32::try_from(strings.len()).unwrap_or(0);
+        let mut value = source.rich_text.map_or_else(
+            || RichText::plain(text),
+            |r| rich_text(r, styles, self.keep_text_metadata.then_some(&mut *objects)),
+        );
+        if self.keep_text_metadata {
+            let mut guide = source.guide.clone();
+            guide.font = source
+                .font
+                .map_or(0, |f| text_font(styles, objects, cell_font(f), f.scheme()));
+            value.phonetic = Some(guide);
+            objects.set_phonetic_format(index, source.kind, source.alignment);
+        }
+        strings.push(value);
+        if let Some(key) = source.shared_key {
+            self.formatted.insert(key, index);
+        }
+        index
+    }
+
     /// Fills `styles` and returns the model XF of each source XF index.
-    fn read(&mut self, workbook: &litchi_xlsx::Workbook, styles: &mut Styles) -> HashMap<u32, u32> {
+    fn read(
+        &mut self,
+        workbook: &litchi_xlsx::Workbook,
+        styles: &mut Styles,
+        objects: &mut litchi_xlsx::authoring::ObjectParts,
+    ) -> HashMap<u32, u32> {
         let mut map = HashMap::new();
         let Ok(source) = workbook.styles() else {
             return map;
@@ -622,7 +685,17 @@ impl StyleReader {
             }
             let protection = format.protection();
             let xf = Xf {
-                font: intern(&mut styles.fonts, font),
+                // An unformatted run can switch back to the default font.
+                font: if self.keep_text_metadata {
+                    text_font(
+                        styles,
+                        objects,
+                        font,
+                        format.font().and_then(cf::Font::scheme),
+                    )
+                } else {
+                    intern(&mut styles.fonts, font)
+                },
                 number_format: id,
                 fill: format
                     .fill()
@@ -829,6 +902,61 @@ pub(in crate::sheet) fn independent_formula(expr: &crate::sheet::formula::Expr) 
     independent
 }
 
+/// A broken shared group can leave a scalar expression on its master
+/// and only a cached value on its followers. The normal cell iterator
+/// sees the latter as ordinary values, so consult the reader's repairs.
+fn report_discarded_formulas(
+    worksheet: &litchi_xlsx::Worksheet,
+    index: usize,
+    sheet: &Sheet,
+    recorder: &mut Recorder<'_>,
+) -> std::result::Result<(), ReadError> {
+    use litchi_xlsx::{CellDefect, Defect, ToleranceLocation};
+
+    let repairs = worksheet.tolerance_report()?;
+    let mut remaining = repairs.discarded_shared_formulas();
+    if remaining == 0 {
+        return Ok(());
+    }
+    for repair in repairs {
+        let (Defect::Cell(CellDefect::BrokenSharedFormulaGroup), ToleranceLocation::Cell(at)) =
+            (&repair.defect, &repair.location)
+        else {
+            continue;
+        };
+        if matches!(worksheet.cell(*at)?.stored(), Some(XCell::Formula(_))) {
+            continue;
+        }
+        let row = at.row().get();
+        let column = at.column().get();
+        let cache = sheet
+            .cells
+            .binary_search_by_key(&(row, column), |cell| (cell.row, cell.column))
+            .map_or(&Value::Blank, |i| &sheet.cells[i].value);
+        crate::sheet::names::lost_formula(
+            recorder,
+            Location::Cell {
+                sheet: index,
+                row,
+                column,
+            },
+            cache,
+        )?;
+        remaining -= 1;
+        if remaining == 0 {
+            return Ok(());
+        }
+    }
+    // The defect sample is bounded. Do not let an unrecorded loss pass
+    // a strict export, or invent an address for it.
+    recorder.dropped(
+        Category::Formulas,
+        Location::Sheet { sheet: index },
+        Reason::UnreadableSource,
+    )?;
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the sheet reader threads the workbook-wide tables it fills"
@@ -838,6 +966,7 @@ fn read_sheet(
     index: usize,
     sheet: &mut Sheet,
     data: &mut crate::sheet::model::SheetStorage,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
     strings: &mut Vec<RichText>,
     mut plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
     record_date: &mut impl FnMut(u32),
@@ -850,22 +979,84 @@ fn read_sheet(
     let style_handles = xf_index;
     read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
     if let Some(extent) = worksheet.stored_extent()? {
+        let readings = worksheet.readings()?;
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
             let column = at.column().get();
             let xf = reader.style_index(worksheet, style_handles, at, sheet);
             let (cell_value, mut formula) = match cell {
                 XCell::Empty => (Value::Blank, None),
-                XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
-                    let rich = worksheet
-                        .rich_text(at)?
-                        .map(|rich| rich_text(&rich, styles))
-                        .unwrap_or_else(|| RichText::plain(text.as_str()));
-                    strings.push(rich);
-                    (
-                        Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0)),
-                        None,
-                    )
+                XCell::Value(source @ XValue::Text(text)) => {
+                    let location = Location::Cell {
+                        sheet: index,
+                        row,
+                        column,
+                    };
+                    let converted = match readings.get(at) {
+                        Ok(Some(reading)) => {
+                            if reader.keep_text_metadata {
+                                if reading.visible {
+                                    objects.show_phonetic(index, row, column);
+                                }
+                                if reading.font.is_none() {
+                                    recorder.degraded(
+                                        Category::CharacterFormatting,
+                                        location,
+                                        Reason::UnreadableSource,
+                                    )?;
+                                }
+                            } else if !reading.guide.text.is_empty() {
+                                recorder.dropped(
+                                    Category::CharacterFormatting,
+                                    location,
+                                    Reason::NotYetSupported,
+                                )?;
+                            }
+                            Value::Text(reader.reading(
+                                &reading,
+                                text.as_str(),
+                                strings,
+                                styles,
+                                objects,
+                            ))
+                        },
+                        Ok(None) if worksheet.has_rich_text(at)? => {
+                            let key = readings.shared_key(at);
+                            if let Some(id) = key.and_then(|key| reader.formatted.get(&key)) {
+                                Value::Text(*id)
+                            } else if let Some(rich) = worksheet.display_runs(at)? {
+                                let id = u32::try_from(strings.len()).unwrap_or(0);
+                                strings.push(rich_text(
+                                    &rich,
+                                    styles,
+                                    reader.keep_text_metadata.then_some(&mut *objects),
+                                ));
+                                if let Some(key) = key {
+                                    reader.formatted.insert(key, id);
+                                }
+                                Value::Text(id)
+                            } else {
+                                recorder.degraded(
+                                    Category::CharacterFormatting,
+                                    location,
+                                    Reason::UnreadableSource,
+                                )?;
+                                value(source, strings, plain_indices.as_deref_mut(), record_date)
+                            }
+                        },
+                        Ok(None) => {
+                            value(source, strings, plain_indices.as_deref_mut(), record_date)
+                        },
+                        Err(_) => {
+                            recorder.degraded(
+                                Category::CharacterFormatting,
+                                location,
+                                Reason::UnreadableSource,
+                            )?;
+                            value(source, strings, plain_indices.as_deref_mut(), record_date)
+                        },
+                    };
+                    (converted, None)
                 },
                 XCell::Value(source) => (
                     value(source, strings, plain_indices.as_deref_mut(), record_date),
@@ -937,6 +1128,7 @@ fn read_sheet(
         }
     }
     sheet.normalize();
+    report_discarded_formulas(worksheet, index, sheet, recorder)?;
     for merge in worksheet.merges()? {
         let start = merge.start();
         let (last_row, last_column) = merge.end();
@@ -987,7 +1179,7 @@ fn read_sheet(
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    read_features(worksheet, index, sheet, rules, recorder)?;
+    read_features(worksheet, index, sheet, objects, rules, recorder)?;
     let protection = worksheet.protection()?;
     if let Some(protection) = protection.sheet_protection() {
         sheet.protection.protected = protection.sheet_locked();
@@ -997,17 +1189,56 @@ fn read_sheet(
     Ok(())
 }
 
-pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> RichText {
+/// A theme can currently resolve to the same typeface as a fixed font.
+/// Keep the distinct selections when assigning the authored font index.
+fn text_font(
+    styles: &mut Styles,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+    font: Font,
+    scheme: Option<cf::Scheme>,
+) -> u32 {
+    let scheme = scheme.unwrap_or(cf::Scheme::None);
+    if let Some((index, _)) = styles
+        .fonts
+        .iter()
+        .enumerate()
+        .find(|(index, held)| **held == font && objects.font_scheme(*index as u32) == scheme)
+    {
+        return index as u32;
+    }
+    let index = styles.fonts.len() as u32;
+    styles.fonts.push(font);
+    objects.set_font_scheme(index, scheme);
+    index
+}
+
+fn rich_text(
+    rich: &litchi_xlsx::RichText,
+    styles: &mut Styles,
+    mut objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
+) -> RichText {
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut position = 0u32;
     for run in rich.runs() {
+        // Empty XML runs have no character to style. They would create
+        // duplicate offsets or an offset beyond the last character.
+        if run.text().is_empty() {
+            continue;
+        }
         if run.is_formatted()
             && let Ok(font) = run.font()
         {
+            let scheme = font.scheme;
+            let mut font = run_font(&font);
+            font.outline = run.outline().unwrap_or(false);
+            font.shadow = run.shadow().unwrap_or(false);
             runs.push(Run {
                 start: position,
-                font: intern(&mut styles.fonts, run_font(&font)),
+                font: match objects.as_deref_mut() {
+                    Some(parts) => text_font(styles, parts, font, scheme),
+                    None => intern(&mut styles.fonts, font),
+                },
             });
         } else if !runs.is_empty() || position > 0 {
             runs.push(Run {
@@ -1208,6 +1439,7 @@ fn read_features(
     worksheet: &litchi_xlsx::Worksheet,
     index: usize,
     sheet: &mut Sheet,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
     rules: &RuleSources,
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
@@ -1475,15 +1707,8 @@ fn read_features(
         )?;
     }
     if let Some(page) = page {
-        // The binary writer does not emit the first-page override. Keeping
-        // the literal &P field alone would change the printed page number.
-        if rules.to_xlsb
-            && (page.use_first_page == Some(true)
-                || page
-                    .first_page
-                    .is_some_and(|n| n != litchi_xlsx::page_setup::FirstPage::DEFAULT))
-        {
-            recorder.dropped(Category::PrintSettings, location, Reason::NotYetSupported)?;
+        if page.use_first_page == Some(true) {
+            objects.set_first_page_number(index, page.first_page.unwrap_or_default().into());
         }
         setup.paper_size = page.paper.and_then(|paper| u16::try_from(paper.get()).ok());
         setup.scale = page
@@ -1501,8 +1726,13 @@ fn read_features(
         };
     }
     if let Some(header_footer) = worksheet.header_footer()? {
-        setup.header = header_footer.odd_header().map(|text| text.raw().to_owned());
-        setup.footer = header_footer.odd_footer().map(|text| text.raw().to_owned());
+        (setup.header, setup.footer) = crate::sheet::model::repeating_sections(
+            header_footer.odd_header().map(|text| text.raw()),
+            header_footer.odd_footer().map(|text| text.raw()),
+            rules.to_xlsb,
+            location,
+            recorder,
+        )?;
         if header_footer.different_first()
             || header_footer.different_odd_even()
             || (rules.to_xlsb

@@ -237,6 +237,19 @@ impl Package {
         budget: &mut core::Budget,
     ) -> Result<Vec<Region>, Error> {
         let source = core::model_payload(self, &target).map_err(map_core_error)?;
+        self.decode_merge_regions(source, budget)
+    }
+
+    pub(super) fn display_table_merges(&self, source: &[u8]) -> Result<Vec<Region>, Error> {
+        let mut budget = core::Budget::new(self).map_err(map_core_error)?;
+        self.decode_merge_regions(source, &mut budget)
+    }
+
+    fn decode_merge_regions(
+        &self,
+        source: &[u8],
+        budget: &mut core::Budget,
+    ) -> Result<Vec<Region>, Error> {
         let wire = budget.residual(self).map_err(map_core_error)?;
         // The shared decoder reserves one pair-slice, one index vector, and
         // one region vector for the complete selected store before decoding

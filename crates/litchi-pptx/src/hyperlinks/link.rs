@@ -159,12 +159,25 @@ pub(crate) struct Element {
     pub(crate) insert: Option<usize>,
     /// The first direct `a:hlinkClick`'s action, as authored.
     pub(crate) click: Option<Click>,
+    /// The spans of the element's direct hover actions: `a:hlinkHover` in
+    /// `p:cNvPr`, `a:hlinkMouseOver` in `a:rPr`.
+    pub(crate) hovers: Vec<Range<usize>>,
+    /// Where a new hover action goes: before the first direct child that
+    /// must follow it, else before the end tag.
+    pub(crate) hover_insert: Option<usize>,
+    /// The first direct hover action, as authored.
+    pub(crate) hover: Option<Click>,
 }
 
 impl Element {
     /// Where a new click goes in a non-empty element.
     pub(crate) fn insertion(&self) -> Option<usize> {
         self.insert.or(self.end)
+    }
+
+    /// Where a new hover action goes in a non-empty element.
+    pub(crate) fn hover_insertion(&self) -> Option<usize> {
+        self.hover_insert.or(self.end)
     }
 }
 
@@ -207,6 +220,9 @@ pub(crate) struct ShapeLinks {
     /// PresentationML, as spelled or through a character reference) sits,
     /// recorded by an edit scan.
     clicks: Vec<ClickSite>,
+    /// Whether a hover action element is bound to DrawingML only through a
+    /// character reference, recorded by an edit scan.
+    pub(crate) decoded_hover: bool,
 }
 
 /// Where a click element sits in a shape fragment.
@@ -279,6 +295,20 @@ fn invalid(message: &str) -> Error {
 const AFTER_RUN_CLICK: [&[u8]; 3] = [b"hlinkMouseOver", b"rtl", b"extLst"];
 /// The children of `p:cNvPr` that follow `a:hlinkClick` (CT_NonVisualDrawingProps).
 const AFTER_SHAPE_CLICK: [&[u8]; 2] = [b"hlinkHover", b"extLst"];
+/// The children of `a:rPr` that follow `a:hlinkMouseOver`.
+const AFTER_RUN_HOVER: [&[u8]; 2] = [b"rtl", b"extLst"];
+/// The children of `p:cNvPr` that follow `a:hlinkHover`.
+const AFTER_SHAPE_HOVER: [&[u8]; 1] = [b"extLst"];
+
+/// The hover action element of a click slot: `a:hlinkHover` in `p:cNvPr`
+/// (CT_NonVisualDrawingProps), `a:hlinkMouseOver` in `a:rPr`
+/// (CT_TextCharacterProperties).
+fn hover_name(slot: Slot) -> &'static [u8] {
+    match slot {
+        Slot::NonVisual => b"hlinkHover",
+        Slot::Properties(..) => b"hlinkMouseOver",
+    }
+}
 
 /// Elements whose identity places a hyperlink: a shape's non-visual
 /// properties, its text body, paragraphs, runs, run properties and clicks,
@@ -577,6 +607,9 @@ impl ShapeLinks {
                         out.decoded
                             .push(Decoded::ParagraphText(out.paragraphs.len()));
                     }
+                    if decoded && matches!(local.as_slice(), b"hlinkHover" | b"hlinkMouseOver") {
+                        out.decoded_hover = true;
+                    }
                     if edit && local == b"hlinkClick" && (dml || pml || decoded) {
                         let non_visual = stack.get(1).is_some_and(|(name, ..)| {
                             matches!(
@@ -652,11 +685,20 @@ impl ShapeLinks {
                     // A direct child that must follow a new click.
                     if let Some((_, _, _, Some(parent_slot))) = &parent {
                         let target = out.element_mut(*parent_slot);
-                        let follows = match parent_slot {
-                            Slot::NonVisual => AFTER_SHAPE_CLICK.contains(&local.as_slice()),
-                            Slot::Properties(..) => AFTER_RUN_CLICK.contains(&local.as_slice()),
+                        let (follows, follows_hover) = match parent_slot {
+                            Slot::NonVisual => (
+                                AFTER_SHAPE_CLICK.contains(&local.as_slice()),
+                                AFTER_SHAPE_HOVER.contains(&local.as_slice()),
+                            ),
+                            Slot::Properties(..) => (
+                                AFTER_RUN_CLICK.contains(&local.as_slice()),
+                                AFTER_RUN_HOVER.contains(&local.as_slice()),
+                            ),
                         };
-                        let click = if dml && local == b"hlinkClick" {
+                        let hovering = dml && local == hover_name(*parent_slot);
+                        // A hover's attributes are read by edits alone, so a
+                        // read finds what it found before hovers were tracked.
+                        let click = if dml && (local == b"hlinkClick" || (hovering && edit)) {
                             Some(Click {
                                 relationship_id: attribute(&reader, element, b"id", true)?
                                     .filter(|id| !id.is_empty()),
@@ -667,18 +709,33 @@ impl ShapeLinks {
                             None
                         };
                         if let Some(target) = target {
-                            if let Some(click) = &click {
-                                // Spans are completed at the end event.
-                                target.clicks.push(before..after);
-                                if target.click.is_none() {
-                                    target.click = Some(click.clone());
-                                }
-                            } else if follows && target.insert.is_none() {
-                                target.insert = Some(before);
+                            match &click {
+                                Some(click) if !hovering => {
+                                    // Spans are completed at the end event.
+                                    target.clicks.push(before..after);
+                                    if target.click.is_none() {
+                                        target.click = Some(click.clone());
+                                    }
+                                },
+                                _ => {
+                                    if hovering {
+                                        target.hovers.push(before..after);
+                                        if target.hover.is_none() {
+                                            target.hover.clone_from(&click);
+                                        }
+                                    }
+                                    if follows && target.insert.is_none() {
+                                        target.insert = Some(before);
+                                    }
+                                    if follows_hover && target.hover_insert.is_none() {
+                                        target.hover_insert = Some(before);
+                                    }
+                                },
                             }
                         }
                         if *parent_slot == Slot::NonVisual
                             && out.shape_click.is_none()
+                            && !hovering
                             && let Some(click) = click
                         {
                             out.shape_click = Some(click);
@@ -761,12 +818,16 @@ impl ShapeLinks {
                         element.end = Some(before);
                     }
                     if dml
-                        && local == b"hlinkClick"
                         && let Some((_, _, _, Some(parent))) = stack.last()
+                        && (local == b"hlinkClick" || local == hover_name(*parent))
                         && let Some(element) = out.element_mut(*parent)
-                        && let Some(click) = element.clicks.last_mut()
+                        && let Some(span) = if local == b"hlinkClick" {
+                            element.clicks.last_mut()
+                        } else {
+                            element.hovers.last_mut()
+                        }
                     {
-                        click.end = after;
+                        span.end = after;
                     }
                     if pml && local == b"txBody" && stack.len() == 1 {
                         in_body = false;

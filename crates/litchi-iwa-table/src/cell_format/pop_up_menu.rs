@@ -14,14 +14,16 @@ use litchi_iwa_common::table::cell::data_format::{
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_protos::{
     numbers_table_cell_control_codec as control_codec,
+    numbers_table_cell_number_format_codec as number_codec,
     numbers_table_cell_pop_up_menu_codec as popup_codec,
     numbers_table_cell_storage_codec as storage_codec,
+    numbers_table_cell_text_format_codec as text_codec,
     package_metadata_codec::{
         AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
         RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
     },
 };
-use litchi_numbers_wire::BncCell;
+use litchi_numbers_wire::BncCellView;
 
 use super::{
     Error, LimitKind, Path, Refusal, Target, TransactionBudget, map_core_error,
@@ -99,10 +101,8 @@ pub fn rewrite_native_entry(
     )
     .map_err(|_| Error::InvalidSource { path })?;
     budget.charge_storage_decode_report(tile_report, true, path)?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, _) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let mut tile_matches = tiles
         .tiles
         .iter()
@@ -932,10 +932,8 @@ fn read_non_popup_control<'source>(
         &mut tiles,
     )
     .map_err(|_| Error::InvalidSource { path })?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let tile_ref = tiles
         .tiles
         .iter()
@@ -963,12 +961,10 @@ fn read_non_popup_control<'source>(
     let row = rows
         .rows
         .iter()
-        .find(|row| row.index == target.position.row())
+        .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
-    let cell_bytes = row
-        .cell(target.position.column())
-        .ok_or(Error::InvalidSource { path })?;
-    let cell = BncCell::parse(
+    let cell_bytes = row.cell(target.position.column(), path)?;
+    let cell = BncCellView::parse(
         cell_bytes,
         &crate::cell_format::bnc_limits_for_source(cell_bytes),
     )
@@ -981,7 +977,7 @@ fn read_non_popup_control<'source>(
     if format_identifier.is_none() {
         return Err(Error::InvalidSource { path });
     }
-    if cell.cell_format_kind() == Some(5) {
+    if cell.cell_format_kind() == Some(5) || cell.decimal_menu_text_identifier().is_some() {
         return Ok(None);
     }
     // A Date and Time (3) or Duration (4) cell without a control spec holds
@@ -1109,7 +1105,16 @@ fn read_non_popup_control<'source>(
                     .get(control_resolved.object_index)
             })
             .ok_or(Error::InvalidSource { path })?;
-        validate_control_list_metadata(object, message_index, &entries.entries, false, path)?;
+        // A separate Numbers control list can carry the exact aggregate
+        // of menu objects without per-entry paths. This affects scalar
+        // cells too when they share their list with a pop-up.
+        validate_control_list_metadata(
+            object,
+            message_index,
+            &entries.entries,
+            control_resolved.component_index != target.component_index,
+            path,
+        )?;
         for entry in &entries.entries {
             let spec = entry
                 .cell_spec
@@ -1486,10 +1491,8 @@ pub fn read_popup_with_policy<'source>(
         &mut tiles,
     )
     .map_err(|_| Error::InvalidSource { path })?;
-    let tile_size = tile_storage
-        .tile_size()
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target_row_tile(tile_size, target.position.row());
     let tile_ref = tiles
         .tiles
         .iter()
@@ -1517,12 +1520,10 @@ pub fn read_popup_with_policy<'source>(
     let row = rows
         .rows
         .iter()
-        .find(|row| row.index == target.position.row())
+        .find(|row| row.index == tile_row)
         .ok_or(Error::Refused(Refusal::CellNotFound))?;
-    let cell_buffer = row
-        .cell(target.position.column())
-        .ok_or(Error::InvalidSource { path })?;
-    let cell = BncCell::parse(
+    let cell_buffer = row.cell(target.position.column(), path)?;
+    let cell = BncCellView::parse(
         cell_buffer,
         &crate::cell_format::bnc_limits_for_source(cell_buffer),
     )
@@ -1532,7 +1533,8 @@ pub fn read_popup_with_policy<'source>(
     if format_id.is_none() && control_id.is_none() {
         return Ok(None);
     }
-    if cell.cell_format_kind() != Some(5) || control_id.is_none() {
+    let menu_text = cell.decimal_menu_text_identifier();
+    if (cell.cell_format_kind() != Some(5) && menu_text.is_none()) || control_id.is_none() {
         return Ok(None);
     }
     if format_id.is_none() {
@@ -1588,6 +1590,25 @@ pub fn read_popup_with_policy<'source>(
         .ok_or(Error::InvalidSource { path })?;
     if format_entry.ref_count == 0 || format_entry.format.is_none() {
         return Err(Error::InvalidSource { path });
+    }
+    if let Some(text_key) = menu_text {
+        if text_key == 0 || format_id == 0 || control_key == 0 || text_key == format_id {
+            return Err(Error::InvalidSource { path });
+        }
+        let number = format_entry
+            .format
+            .as_deref()
+            .ok_or(Error::InvalidSource { path })?;
+        let text = format_entries
+            .entries
+            .iter()
+            .find(|entry| entry.key == text_key && entry.ref_count > 0)
+            .and_then(|entry| entry.format.as_deref())
+            .ok_or(Error::InvalidSource { path })?;
+        number_codec::decode_number_format(number, number_codec::DecodeOptions::for_source(number))
+            .map_err(|_| Error::InvalidSource { path })?;
+        text_codec::decode_text_format(text, text_codec::DecodeOptions::for_source(text))
+            .map_err(|_| Error::InvalidSource { path })?;
     }
     let control_table_identifier = store
         .control_cell_spec_table()
@@ -1888,10 +1909,6 @@ fn popup_options(source: &[u8]) -> popup_codec::DecodeOptions {
         .with_max_text_bytes(bytes.saturating_mul(2).max(1))
 }
 
-fn target_row_tile(tile_size: u32, row: u32) -> u32 {
-    row / tile_size.max(1)
-}
-
 fn resolved_component_index(
     source: &dyn TableSource,
     identifier: u64,
@@ -2064,47 +2081,17 @@ struct RowFact {
 }
 
 impl RowFact {
-    fn cell(&self, column: u32) -> Option<&[u8]> {
-        let column = usize::try_from(column).ok()?;
-        let count = usize::try_from(self.cell_count).ok()?;
-        if count == 1 && self.offsets.is_empty() {
-            return (column == 0).then_some(self.storage.as_slice());
-        }
-        if !self.offsets.len().is_multiple_of(2) {
-            return None;
-        }
-        let slot_count = self.offsets.len() / 2;
-        if column >= slot_count || slot_count < count {
-            return None;
-        }
-        let unit = if self.wide_offsets { 4usize } else { 1usize };
-        let mut starts = Vec::with_capacity(slot_count);
-        let mut previous = None;
-        for encoded in self.offsets.chunks_exact(2) {
-            let raw = u16::from_le_bytes([encoded[0], encoded[1]]);
-            if raw == u16::MAX {
-                starts.push(None);
-                continue;
-            }
-            let start = usize::from(raw).checked_mul(unit)?;
-            if previous.is_some_and(|prior| prior >= start) {
-                return None;
-            }
-            starts.push(Some(start));
-            previous = Some(start);
-        }
-        if starts.iter().flatten().count() != count {
-            return None;
-        }
-        let start = starts.get(column).copied().flatten()?;
-        let end = starts
-            .iter()
-            .skip(column + 1)
-            .flatten()
-            .next()
-            .copied()
-            .unwrap_or(self.storage.len());
-        (start < end && end <= self.storage.len()).then_some(&self.storage[start..end])
+    fn cell(&self, column: u32, path: Path) -> Result<&[u8], Error> {
+        popup_native::select_row_cell(
+            &self.storage,
+            (!self.offsets.is_empty()).then_some(self.offsets.as_slice()),
+            self.wide_offsets,
+            u64::from(self.cell_count),
+            column,
+            false,
+        )
+        .map_err(|_| Error::InvalidSource { path })?
+        .ok_or(Error::Refused(Refusal::CellNotFound))
     }
 }
 

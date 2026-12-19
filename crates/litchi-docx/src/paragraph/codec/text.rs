@@ -33,7 +33,7 @@ const MAX_TEXT_DECODE_CHUNK_BYTES: usize = 4096;
 const MAX_TEXT_REFERENCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn extract_word_text(xml_bytes: &[u8]) -> Result<String> {
-    collect_word_text::<false>(xml_bytes, &[])
+    collect_word_text::<false, false>(xml_bytes, "", &[])
 }
 
 // Retained semantic owners know their root namespace. Only an unresolved
@@ -43,15 +43,16 @@ pub(crate) fn extract_word_text_with_bindings(
     xml_bytes: &[u8],
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<true>(xml_bytes, bindings)
+    collect_word_text::<false, true>(xml_bytes, "", bindings)
 }
 
-fn collect_word_text<const ROOT_ONLY: bool>(
+fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
     xml_bytes: &[u8],
+    separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
     let mut result = String::new();
-    scan_word_text::<false, ROOT_ONLY, _, _>(xml_bytes, "", bindings, |chunk| {
+    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(xml_bytes, separator, bindings, |chunk| {
         result
             .try_reserve(chunk.len())
             .map_err(|source| Error::Allocation {
@@ -75,18 +76,17 @@ fn collect_word_text<const ROOT_ONLY: bool>(
 /// paragraph texts joined by `separator`; malformed XML fails exactly as
 /// [`extract_word_text`] fails.
 pub(crate) fn extract_word_paragraph_text(xml_bytes: &[u8], separator: &str) -> Result<String> {
-    let mut result = String::new();
-    scan_word_text::<true, false, _, _>(xml_bytes, separator, &[], |chunk| {
-        result
-            .try_reserve(chunk.len())
-            .map_err(|source| Error::Allocation {
-                resource: "Word paragraph text",
-                source,
-            })?;
-        result.push_str(chunk);
-        Ok::<(), Error>(())
-    })?;
-    Ok(result)
+    collect_word_text::<true, false>(xml_bytes, separator, &[])
+}
+
+/// Visible paragraphs in a fragment whose ancestors may bind more than
+/// one prefix to the Word namespace.
+pub(crate) fn extract_word_paragraph_text_with_bindings(
+    xml_bytes: &[u8],
+    separator: &str,
+    bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<String> {
+    collect_word_text::<true, true>(xml_bytes, separator, bindings)
 }
 
 pub(crate) fn for_each_word_text_chunk<F, E>(
@@ -128,7 +128,16 @@ where
     // `extract_word_text_base_oracle`, the production loop before the change
     // with quick-xml's own resolver, pins the output.
     let mut reader = Reader::from_reader(xml_bytes);
-    let mut tracker = BindingTracker::with_bindings(bindings.iter().map(|(prefix, uri)| {
+    // A retained cell has already been identified as a Word element.
+    // Only inherited aliases for Word can contribute text. Avoid copying
+    // the document's unrelated declarations into every cell, but still
+    // process all declarations within the fragment, including rebinding.
+    let inherited = bindings.iter().filter(|(_, uri)| {
+        !PARAGRAPHS
+            || !ROOT_ONLY
+            || crate::namespace::is_wordprocessing_namespace(&ResolveResult::Bound(Namespace(uri)))
+    });
+    let mut tracker = BindingTracker::with_bindings(inherited.map(|(prefix, uri)| {
         (
             prefix.as_deref().map_or(
                 quick_xml::name::PrefixDeclaration::Default,
@@ -944,6 +953,10 @@ struct SemanticTextParser {
     declaration_seen: bool,
     document_event_seen: bool,
     paragraph_depth: Option<usize>,
+    // A Word text box can contain several paragraphs, including table cells.
+    // Their text belongs to the anchor, but none can itself contain a paragraph.
+    text_box_depth: Option<usize>,
+    text_box_paragraph_depth: Option<usize>,
     tabs_depth: Option<usize>,
     text_depth: Option<usize>,
     /// Depth of the outermost open foreign `*:t` element (OMML `m:t`,
@@ -1013,6 +1026,21 @@ impl SemanticTextParser {
         self.append(character.encode_utf8(&mut encoded))
     }
 
+    fn observe_paragraph(&mut self) -> Result<()> {
+        if self.paragraph_depth.is_some()
+            && (self.text_box_depth.is_none() || self.text_box_paragraph_depth.is_some())
+        {
+            return Err(Error::InvalidFormat(
+                "nested semantic DOCX paragraphs are not supported".into(),
+            ));
+        }
+        Self::increment(
+            &mut self.paragraphs,
+            MAX_SEMANTIC_TEXT_PARAGRAPHS,
+            "semantic DOCX paragraphs",
+        )
+    }
+
     fn start_element(
         &mut self,
         namespace: &ResolveResult<'_>,
@@ -1034,18 +1062,22 @@ impl SemanticTextParser {
             ));
         }
         if is_word_element(namespace, name, b"p") {
+            self.observe_paragraph()?;
             if self.paragraph_depth.is_some() {
-                return Err(Error::InvalidFormat(
-                    "nested semantic DOCX paragraphs are not supported".into(),
-                ));
+                self.text_box_paragraph_depth = Some(self.budget.depth);
+            } else {
+                self.paragraph_depth = Some(self.budget.depth);
+                let mut paragraph = std::mem::take(&mut self.paragraph_buffer);
+                paragraph.clear();
+                self.paragraph = Some(paragraph);
             }
-            Self::increment(
-                &mut self.paragraphs,
-                MAX_SEMANTIC_TEXT_PARAGRAPHS,
-                "semantic DOCX paragraphs",
-            )?;
         } else if is_word_element(namespace, name, b"r") {
             Self::increment(&mut self.runs, MAX_SEMANTIC_TEXT_RUNS, "semantic DOCX runs")?;
+        } else if is_word_element(namespace, name, b"txbxContent")
+            && self.paragraph_depth.is_some()
+            && self.text_box_depth.is_none()
+        {
+            self.text_box_depth = Some(self.budget.depth);
         }
         if self.text_depth.is_some() {
             return Err(Error::InvalidFormat(
@@ -1102,17 +1134,11 @@ impl SemanticTextParser {
             return Ok(());
         }
         if is_word_element(namespace, name, b"p") {
+            self.observe_paragraph()
+                .map_err(SemanticTextFailure::Document)?;
             if self.paragraph_depth.is_some() {
-                return Err(SemanticTextFailure::Document(Error::InvalidFormat(
-                    "nested semantic DOCX paragraphs are not supported".into(),
-                )));
+                return Ok(());
             }
-            Self::increment(
-                &mut self.paragraphs,
-                MAX_SEMANTIC_TEXT_PARAGRAPHS,
-                "semantic DOCX paragraphs",
-            )
-            .map_err(SemanticTextFailure::Document)?;
             operation_check().map_err(SemanticTextFailure::Document)?;
             writer
                 .write_object::<Error>(TextObjectKind::Paragraph, "")
@@ -1159,6 +1185,9 @@ impl SemanticTextParser {
         if self.tabs_depth == Some(self.budget.depth) {
             self.tabs_depth = None;
         }
+        if self.text_box_depth == Some(self.budget.depth) {
+            self.text_box_depth = None;
+        }
         // Inside an opaque foreign `*:t` subtree nothing needs a verdict: its
         // start tag was already recorded once as
         // `TextDefect::SkippedForeignMarkup`, and the reader's end-name check
@@ -1178,6 +1207,10 @@ impl SemanticTextParser {
             self.text_depth = None;
         }
         if is_word_element(namespace, name, b"p") {
+            if self.text_box_paragraph_depth == Some(self.budget.depth) {
+                self.text_box_paragraph_depth = None;
+                return Ok(());
+            }
             if self.paragraph_depth != Some(self.budget.depth) {
                 return Err(SemanticTextFailure::Document(Error::InvalidFormat(
                     "unbalanced semantic DOCX paragraph".into(),
@@ -1294,13 +1327,7 @@ impl SemanticTextParser {
                 }
                 self.start_element(&namespace, &element, tolerance, element_offset)
                     .map_err(SemanticTextFailure::Document)?;
-                let name = element.name();
-                if is_word_element(&namespace, name, b"p") {
-                    self.paragraph_depth = Some(self.budget.depth);
-                    let mut paragraph = std::mem::take(&mut self.paragraph_buffer);
-                    paragraph.clear();
-                    self.paragraph = Some(paragraph);
-                } else if is_word_text_name(&namespace, name) {
+                if is_word_text_name(&namespace, element.name()) {
                     if self.paragraph_depth.is_none() {
                         return Err(SemanticTextFailure::Document(Error::InvalidFormat(
                             "semantic DOCX w:t appears outside a paragraph".into(),

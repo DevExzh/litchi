@@ -9,7 +9,8 @@ use std::mem::{needs_drop, size_of};
 
 use litchi_iwa_common::formula::FiniteF64;
 use litchi_numbers_wire::cell_value::{
-    CellValueSource, DecodeError, ValueSource, decode_cell_value,
+    CachedValueSource, CellValueSource, DecodeError, ValueSource, decode_cell_value,
+    decode_cell_value_with_cache, formula_cache,
 };
 use litchi_numbers_wire::{Error, LimitKind, Limits};
 
@@ -254,6 +255,82 @@ fn bnc_cell(
         bytes.extend_from_slice(&field);
     }
     bytes
+}
+
+#[test]
+fn typed_formula_caches_respect_sidecar_kinds_and_preserve_zero_keys() {
+    use CachedValueSource::{Error, Number, RichText, Text};
+    for (kind, fields, expected) in [
+        (3, BNC_STRING | BNC_FORMULA_ERROR, Some(Text(0))),
+        (9, BNC_RICH_TEXT | BNC_STRING, Some(RichText(7))),
+        (9, BNC_STRING, Some(Text(0))),
+        (
+            9,
+            BNC_NUMBER | BNC_STRING,
+            Some(Number(FiniteF64::new(12.5).unwrap())),
+        ),
+        (8, BNC_FORMULA_ERROR | BNC_STRING, Some(Error(Some(0)))),
+        (8, BNC_STRING, Some(Error(None))),
+        (8, 0, Some(Error(None))),
+        (2, BNC_STRING, None),
+        (3, BNC_FORMULA_ERROR, None),
+        (6, 0, None),
+        (255, BNC_STRING, None),
+    ] {
+        let bytes = bnc_cell(
+            kind,
+            fields | BNC_FORMULA | BNC_COMMENT,
+            None,
+            None,
+            None,
+            Some(0),
+            Some(7),
+            Some(2),
+            Some(0),
+            Some(0),
+        );
+        let (value, cache) = decode_cell_value_with_cache(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(value.value, ValueSource::Formula(2));
+        assert_eq!(value.comment_identifier, Some(0));
+        assert_eq!(cache, expected, "cell type {kind}, fields {fields:#x}");
+        assert_eq!(formula_cache(&bytes, &TEST_LIMITS).unwrap(), expected);
+    }
+
+    for version in 0..=4 {
+        let bytes = pre_cell(
+            version,
+            3,
+            PRE_STRING | PRE_FORMULA,
+            None,
+            None,
+            Some(0),
+            None,
+            Some(1),
+            None,
+            None,
+        );
+        let (value, cache) = decode_cell_value_with_cache(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(value.value, ValueSource::Formula(1));
+        assert_eq!(cache, Some(Text(0)));
+    }
+    let literal = bnc_cell(
+        3,
+        BNC_STRING,
+        None,
+        None,
+        None,
+        Some(0),
+        None,
+        None,
+        None,
+        None,
+    );
+    assert_eq!(
+        decode_cell_value_with_cache(&literal, &TEST_LIMITS)
+            .unwrap()
+            .1,
+        None
+    );
 }
 
 #[test]

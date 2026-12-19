@@ -672,6 +672,71 @@ fn form_based_sheet_merge_rejects_a_flattened_ownership_path() -> TestResult {
 }
 
 #[test]
+fn unmerge_and_remerge_keep_the_native_owner_and_advance_the_index() -> TestResult {
+    let read_owner = |source: &[u8]| -> TestResult<tst::MergeOwnerArchive> {
+        let catalog = litchi_iwa_archive::ComponentCatalog::from_bytes(source, Default::default())?;
+        for component in catalog.iter() {
+            for object in &component.archive().objects {
+                for message in &object.messages {
+                    if message.type_ == TABLE_MODEL_MESSAGE_TYPE {
+                        let model = tst::TableModelArchive::decode(message.data.as_slice())?;
+                        if first_table_model(&model) {
+                            return model
+                                .merge_owner
+                                .ok_or_else(|| "missing merge owner".into());
+                        }
+                    }
+                }
+            }
+        }
+        Err("missing table".into())
+    };
+    let original = read_owner(NATIVE_SOURCE)?;
+    let source = Package::from_bytes(NATIVE_SOURCE)?;
+    let mut remove = source.edit_table_merges(SheetSelector::index(0), TableSelector::index(0))?;
+    assert!(remove.unmerge(Region::new(10, 1, 2, 2)?)?);
+    let removed = remove.commit()?;
+    let empty = exact_bytes(removed.package())?;
+    let owner = read_owner(&empty)?;
+    assert_eq!(owner.owner_id, original.owner_id);
+    let store = owner.formula_store.ok_or("no formula store")?;
+    assert!(store.formulas.is_empty());
+    assert_eq!(store.next_formula_index, 1);
+
+    let reopened = Package::from_bytes(&empty)?;
+    let mut add = reopened.edit_table_merges(SheetSelector::index(0), TableSelector::index(0))?;
+    add.merge(Region::new(1, 1, 1, 2)?)?;
+    add.merge(Region::new(4, 2, 2, 1)?)?;
+    let added = add.commit()?;
+    let owner = read_owner(&exact_bytes(added.package())?)?;
+    assert_eq!(owner.owner_id, original.owner_id);
+    let store = owner.formula_store.ok_or("no formula store")?;
+    assert_eq!(store.next_formula_index, 3);
+    assert_eq!(store.formulas.len(), 2);
+    for (pair, index, column_end, row_end) in [
+        (&store.formulas[0], 1, Some(2), None),
+        (&store.formulas[1], 2, None, Some(5)),
+    ] {
+        assert_eq!(pair.formula_index, index);
+        let tract = pair.formula.ast_node_array.ast_node[0]
+            .ast_colon_tract
+            .as_ref()
+            .ok_or("missing merge range")?;
+        assert_eq!(tract.absolute_column[0].range_end, column_end);
+        assert_eq!(tract.absolute_row[0].range_end, row_end);
+    }
+    let restored = added
+        .package()
+        .apply_table_merges(&added.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, empty);
+    let restored = restored
+        .package()
+        .apply_table_merges(&removed.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, NATIVE_SOURCE);
+    Ok(())
+}
+
+#[test]
 fn absent_merge_owner_is_a_valid_empty_result_and_preserves_source() -> TestResult {
     let package = Package::from_bytes(NO_MERGES_SOURCE)?;
     let before = exact_bytes(&package)?;

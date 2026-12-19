@@ -240,6 +240,28 @@ fn paragraph_removal_keeps_one_paragraph() {
 }
 
 #[test]
+fn native_table_cell_text_keeps_spaces_and_paragraph_boundaries() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    let target = "/slide[3]/table[1]/tr[4]/tc[3]";
+    let content = "  Café 🌾\n\n第二行  ";
+    for eager in [false, true] {
+        let source = open(bytes, eager);
+        let updated = source
+            .set(
+                target,
+                litchi_ops::props! { litchi_ops::Key::wire("text") => content },
+            )
+            .unwrap();
+        let saved = reopen(&updated, eager);
+        assert_eq!(text(&saved, target), content);
+        assert_eq!(text(&saved, "/slide[3]/table[1]/tr[1]/tc[1]"), "Item");
+        let last = saved.query("tc").unwrap().last().unwrap().unwrap();
+        assert_eq!(last.view().text().unwrap().as_deref(), Some(content));
+    }
+}
+
+#[test]
 fn cell_paragraphs_and_runs_are_addressable_and_writable() {
     let bytes = fixture();
     for eager in [false, true] {

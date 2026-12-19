@@ -58,7 +58,7 @@ pub(crate) fn cached_value(cell: &xlsx::cell::Cell, code: &str, date_1904: bool)
     convert_value(value)
 }
 
-fn convert_cell(cell: &xlsx::cell::Cell) -> CellValue {
+pub(super) fn convert_cell(cell: &xlsx::cell::Cell) -> CellValue {
     match cell {
         xlsx::cell::Cell::Empty => CellValue::Empty,
         xlsx::cell::Cell::Value(value) => convert_value(value),

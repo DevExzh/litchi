@@ -108,13 +108,25 @@ pub(super) fn build_to(
         .map_err(std::io::Error::other)
 }
 
-/// Escapes text for an XML element or attribute, dropping characters XML
-/// 1.0 cannot hold and writing the rest as `_xHHHH_` escapes where
-/// SpreadsheetML expects them.
+/// Escapes text for an XML element or attribute.
 pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    push_escaped(&mut out, text, false);
+    out
+}
+
+/// SpreadsheetML decodes literal escape sequences in string values a second
+/// time after XML decoding. Formula expressions use ordinary XML escaping.
+pub(super) fn push_cell_text(out: &mut String, text: &str) {
+    push_escaped(out, text, true);
+}
+
+fn push_escaped(out: &mut String, text: &str, cell_text: bool) {
+    for (at, c) in text.char_indices() {
         match c {
+            '_' if cell_text && crate::raw::strings::needs_underscore_escape(&text[at..]) => {
+                out.push_str("_x005F_");
+            },
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
@@ -128,7 +140,6 @@ pub(super) fn escape(text: &str) -> String {
             c => out.push(c),
         }
     }
-    out
 }
 
 /// A number as SpreadsheetML writes a cell value.

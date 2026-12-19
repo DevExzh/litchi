@@ -1275,6 +1275,17 @@ impl Slide {
         self.with_part(|part| crate::parts::SlidePart::from_part(part)?.text_with_line_breaks())
     }
 
+    /// Read text, explicit breaks and table cell positions on the effective slide.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source, XML and resource errors of the text projection.
+    pub fn text_with_tables(
+        &self,
+    ) -> Result<(crate::parts::SlideText, Vec<crate::parts::TextTable>)> {
+        self.with_part(crate::parts::SlidePart::read_text_with_tables)
+    }
+
     /// Return the authored `p:cSld@name`, without a physical part-name
     /// fallback.
     pub fn authored_name(&self) -> Result<Option<String>> {

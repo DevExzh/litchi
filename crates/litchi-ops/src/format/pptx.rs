@@ -914,6 +914,46 @@ impl Pptx {
         })
     }
 
+    /// Visit one slide at a time so table positions live only as long as
+    /// the text that owns them, including for a pending revision.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn visit_markdown_slides(
+        &self,
+        mut visit: impl FnMut(pptx::parts::SlideText, Vec<pptx::parts::TextTable>) -> Result<()>,
+    ) -> Result<()> {
+        self.finish(|| {
+            if let Some(revision) = &self.0.revision {
+                let presentation = revision.presentation()?;
+                for position in 0..presentation.slide_count()? {
+                    let (text, tables) = presentation.slide(position)?.text_with_tables()?;
+                    visit(text, tables)?;
+                }
+            } else {
+                match &self.0.owner {
+                    PptxOwner::Source(presentation) => {
+                        self.check_owner()?;
+                        for slide in presentation.slides() {
+                            let (text, tables) = slide.text_with_tables()?;
+                            visit(text, tables)?;
+                        }
+                    },
+                    PptxOwner::Eager(package) => {
+                        for position in 0..self.eager_catalog(package)?.len() {
+                            let slide = eager_slide(self, package, position)?.ok_or_else(|| {
+                                Error::from(pptx::Error::Invalid(
+                                    "validated eager slide catalog lost its selected part".into(),
+                                ))
+                            })?;
+                            let (text, tables) = slide.part().text_with_tables()?;
+                            visit(text, tables)?;
+                        }
+                    },
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The text and name of every slide, in presentation order.
     ///
     /// # Errors

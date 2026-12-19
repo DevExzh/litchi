@@ -176,30 +176,6 @@ fn info_payload(
     put_bytes(&data, 2, &references::reference_payload(model)?)
 }
 
-/// The objects a model payload references, sorted, as the host editor's
-/// `table_model_references` lists them: its style and owner references, and its
-/// data store's headers, tiles and lists.
-fn model_references(model: &[u8]) -> FaultResult<Vec<u64>> {
-    const MODEL_FIELDS: [u32; 43] = [
-        3, 24, 25, 26, 27, 18, 19, 20, 21, 30, 36, 48, 5, 34, 35, 38, 46, 49, 60, 61, 62, 63, 64,
-        65, 66, 67, 68, 69, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 85, 86, 87, 88, 89,
-    ];
-    const STORE_FIELDS: [u32; 15] = [2, 4, 5, 6, 11, 12, 16, 13, 15, 17, 18, 19, 20, 21, 22];
-    let mut output = Vec::new();
-    for field in MODEL_FIELDS {
-        output.extend(references::identifiers(model, &[field])?);
-    }
-    output.extend(references::identifiers(model, &[4, 1, 2])?);
-    output.extend(references::identifiers(model, &[4, 3, 1, 2])?);
-    for field in STORE_FIELDS {
-        output.extend(references::identifiers(model, &[4, field])?);
-    }
-    output.retain(|identifier| *identifier != 0);
-    output.sort_unstable();
-    output.dedup();
-    Ok(output)
-}
-
 /// Whether `data` holds a `TSP.Reference` to `identifier` anywhere in its
 /// nested messages.
 fn references_payload(data: &[u8], identifier: u64) -> bool {
@@ -242,7 +218,9 @@ pub fn clone_template<P: TableLeaf>(
     {
         return Err(Fault::Unsupported);
     }
-    let owned = table_create::owned_storage(&model_object.messages[0].data).map_err(write_fault)?;
+    let (model_template, owned) =
+        table_create::template_storage(&model_object.messages[0].data, request.rows)
+            .map_err(write_fault)?;
 
     // The host editor's order: the drawable, the model and the owned
     // storage in source-identifier order.
@@ -286,7 +264,7 @@ pub fn clone_template<P: TableLeaf>(
     }
 
     let model_data = table_create::model_payload(
-        &model_object.messages[0].data,
+        &model_template,
         &|identifier| remap.get(&identifier).copied(),
         &uuid,
         &Shape {
@@ -300,7 +278,7 @@ pub fn clone_template<P: TableLeaf>(
     .map_err(write_fault)?;
     let geometry =
         OwnerGeometry::of(&model_data, request.rows, request.columns).map_err(write_fault)?;
-    let declared = model_references(&model_data)?;
+    let declared = table_create::model_references(&model_data).map_err(write_fault)?;
     let new_model_object = new_object(
         new_model,
         Some(&model_object),
