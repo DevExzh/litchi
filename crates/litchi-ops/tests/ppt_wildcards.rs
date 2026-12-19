@@ -149,6 +149,13 @@ fn wildcard_results_on_tracked_presentations() {
         assert_eq!(names(&file, "*").len(), all, "{name}");
         assert_eq!(names(&file, "*[type=shape]").len(), shapes, "{name}");
     }
+    for name in ["table-options.ppt", "table-gradient.ppt"] {
+        let path = root.join("test-data/ole/ppt").join(name);
+        let i = paths.iter().position(|p| p == &path).unwrap();
+        let file = litchi_ops::open_bytes(std::fs::read(paths.swap_remove(i)).unwrap()).unwrap();
+        assert_eq!(names(&file, "*"), ["/slide[1]/table[1]"], "{name}");
+        assert!(names(&file, "*[type=shape]").is_empty(), "{name}");
+    }
     paths.sort();
     assert_eq!(paths.len(), 64);
     assert_eq!(

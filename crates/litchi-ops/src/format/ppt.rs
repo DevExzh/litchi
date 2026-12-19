@@ -126,6 +126,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "comment" => COMMENT_CAPABILITY_PROPS,
         "tr" => const { &spec::ROW_WRITE_TABLE.readable() },
+        "col" => const { &spec::COLUMN_WRITE_TABLE.readable() },
         "tc" => CELL_CAPABILITY_PROPS,
         "hyperlink" => HYPERLINK_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
@@ -357,8 +358,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert one empty row or column at a position, start or end",
-        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
+        follow_up: "Insert at a grid edge outside merged cells",
+        reason: "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -367,8 +368,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Insert one empty row or column at a position, start or end",
-        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
+        follow_up: "Insert at a grid edge outside merged cells",
+        reason: "The table needs a top-level rectangular grid, independent shapes and room in its drawing cluster. Insertion cannot split a merged cell.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -377,8 +378,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column of an unmerged rectangular table",
-        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
+        follow_up: "Select a single row or column that leaves a visible grid",
+        reason: "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -387,8 +388,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Select a single row or column of an unmerged rectangular table",
-        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
+        follow_up: "Select a single row or column that leaves a visible grid",
+        reason: "Each remaining row and column needs a visible cell origin. Dependent records and ambiguous merges prevent removal.",
     },
     GapSpec {
         subject: Subject::OperationWire {
