@@ -984,26 +984,26 @@ fn write_workbook(
         if sheet.page_setup != crate::sheet::model::PageSetup::default() || first_page.is_some() {
             let setup = &sheet.page_setup;
             target.set_first_page_number(first_page);
-            target.set_page_setup(litchi_xlsb::PageSetup {
-                paper_size: setup.paper_size.map(u32::from),
-                scale: setup.scale.map(u32::from),
-                fit_width: setup.fit_width.map(u32::from),
-                fit_height: setup.fit_height.map(u32::from),
-                landscape: setup.landscape,
-                margins: setup.margins.map(|margins| litchi_xlsb::Margins {
-                    left: margins[0],
-                    right: margins[1],
-                    top: margins[2],
-                    bottom: margins[3],
-                    header: margins[4],
-                    footer: margins[5],
-                }),
-                center_horizontally: setup.center_horizontally,
-                center_vertically: setup.center_vertically,
-                print_gridlines: setup.print_gridlines,
-                print_headings: setup.print_headings,
-                fit_to_page: setup.fit_to_page,
+            let mut page_setup = litchi_xlsb::PageSetup::default();
+            page_setup.paper_size = setup.paper_size.map(u32::from);
+            page_setup.scale = setup.scale.map(u32::from);
+            page_setup.fit_width = setup.fit_width.map(u32::from);
+            page_setup.fit_height = setup.fit_height.map(u32::from);
+            page_setup.landscape = setup.landscape;
+            page_setup.margins = setup.margins.map(|margins| litchi_xlsb::Margins {
+                left: margins[0],
+                right: margins[1],
+                top: margins[2],
+                bottom: margins[3],
+                header: margins[4],
+                footer: margins[5],
             });
+            page_setup.center_horizontally = setup.center_horizontally;
+            page_setup.center_vertically = setup.center_vertically;
+            page_setup.print_gridlines = setup.print_gridlines;
+            page_setup.print_headings = setup.print_headings;
+            page_setup.fit_to_page = setup.fit_to_page;
+            target.set_page_setup(page_setup);
             recorder.converted(Category::PrintSettings, 1);
             // Calc imports the XLSB landscape flag but can keep the portrait
             // paper dimensions. Never set BrtPageSetup's reserved bit to
