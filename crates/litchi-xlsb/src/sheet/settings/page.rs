@@ -383,9 +383,34 @@ mod tests {
             .write_record(kind::WS_PROP, &[0xC9, 0x04, 0x02])
             .unwrap();
         twice.splice(end..end, extra);
-        assert!(matches!(
-            edited(&twice, Limits::DEFAULT, &PageSetup::default()),
-            Err(Error::InvalidFormat(_))
-        ));
+        // Misplaced after the cell table, then duplicated before it.
+        let mut before = Vec::new();
+        let mut writer = Encoder::new(&mut before, Limits::DEFAULT);
+        writer.write_record(kind::BEGIN_SHEET, &[]).unwrap();
+        for _ in 0..2 {
+            writer
+                .write_record(kind::WS_PROP, &[0xC9, 0x04, 0x02])
+                .unwrap();
+        }
+        for k in [
+            kind::BEGIN_SHEET_DATA,
+            kind::END_SHEET_DATA,
+            kind::END_SHEET,
+        ] {
+            writer.write_record(k, &[]).unwrap();
+        }
+        for stream in [twice, before] {
+            assert_eq!(
+                kinds(&stream)
+                    .iter()
+                    .filter(|k| **k == kind::WS_PROP)
+                    .count(),
+                2
+            );
+            assert!(matches!(
+                edited(&stream, Limits::DEFAULT, &PageSetup::default()),
+                Err(Error::InvalidFormat(_))
+            ));
+        }
     }
 }
