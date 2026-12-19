@@ -47,7 +47,7 @@ use super::super::{codec, package};
 use super::layout::{Column, Defaults, Row};
 use super::transaction::{
     AddedCaptureReservation, CaptureBudget, CaptureFacet, Edit, MAX_HYPERLINK_EDITS,
-    hyperlink_action_retained_bytes,
+    border_staged_entry_bytes, enforce_style_staged_memory, hyperlink_action_retained_bytes,
 };
 
 /// Transaction-scoped state editor for any workbook sheet tab.
@@ -2328,9 +2328,48 @@ pub struct NewSheet<'a> {
     pub(super) capture_budget: &'a mut Option<CaptureBudget>,
     pub(super) index: usize,
     pub(super) position: usize,
+    /// Staged-memory ceiling shared by every deferred fill and border request.
+    pub(super) style_memory_limit: usize,
+    /// Fill and border bytes staged on every other worksheet of the edit.
+    pub(super) other_staged_style_bytes: usize,
 }
 
 impl NewSheet<'_> {
+    fn has_typed_style(&self, address: Address) -> bool {
+        let actions = &self.added.actions;
+        actions.fonts.contains_key(&address)
+            || actions.alignments.contains_key(&address)
+            || actions.fills.contains_key(&address)
+            || actions.borders.contains_key(&address)
+            || actions.protections.contains_key(&address)
+            || actions.quote_prefixes.contains_key(&address)
+            || actions.number_formats.contains_key(&address)
+    }
+
+    /// Drop every deferred property-level style request for one cell, as a
+    /// later complete style, style reset, or removal supersedes them.
+    fn discard_typed_style(&mut self, address: Address) -> Result<()> {
+        let actions = &mut self.added.actions;
+        if let Some(fill) = actions.fills.remove(&address) {
+            actions.staged_fill_bytes = actions
+                .staged_fill_bytes
+                .checked_sub(fill.retained_bytes())
+                .ok_or_else(|| invalid("worksheet fill retained bytes underflow"))?;
+        }
+        if actions.borders.remove(&address).is_some() {
+            actions.staged_border_bytes = actions
+                .staged_border_bytes
+                .checked_sub(border_staged_entry_bytes())
+                .ok_or_else(|| invalid("worksheet border retained bytes underflow"))?;
+        }
+        actions.fonts.remove(&address);
+        actions.alignments.remove(&address);
+        actions.protections.remove(&address);
+        actions.quote_prefixes.remove(&address);
+        actions.number_formats.remove(&address);
+        Ok(())
+    }
+
     fn preflight_capture(
         &mut self,
         address: Address,
@@ -2625,7 +2664,14 @@ impl NewSheet<'_> {
             return Err(Error::ForeignStyle);
         }
         let address = at.into().resolve()?;
-        self.preflight_capture(address, CaptureFacet::Style, size_of::<StyleEffect>())?;
+        let capture =
+            self.preflight_capture(address, CaptureFacet::Style, size_of::<StyleEffect>())?;
+        // An explicit shared-style assignment is the later, complete style
+        // operation and supersedes any deferred property-level request.
+        if let Err(error) = self.discard_typed_style(address) {
+            self.rollback_capture(capture);
+            return Err(error);
+        }
         let effect = StyleEffect::Set(style.raw());
         match self.added.actions.cells.entry(address) {
             Entry::Vacant(entry) => {
@@ -2636,14 +2682,19 @@ impl NewSheet<'_> {
         Ok(self)
     }
 
-    /// Remove an explicit local style reference from the pending cell.
+    /// Remove an explicit local style reference from the pending cell, along
+    /// with any pending property-level style request for it.
     pub fn reset_style<'a>(&mut self, at: impl Into<At<'a>>) -> Result<&mut Self> {
         let address = at.into().resolve()?;
-        if !self.added.actions.cells.contains_key(&address) {
+        if !self.added.actions.cells.contains_key(&address) && !self.has_typed_style(address) {
             return Ok(self);
         }
         let capture =
             self.preflight_capture(address, CaptureFacet::Style, size_of::<StyleEffect>())?;
+        if let Err(error) = self.discard_typed_style(address) {
+            self.rollback_capture(capture);
+            return Err(error);
+        }
         match self.added.actions.cells.entry(address) {
             Entry::Vacant(entry) => {
                 entry.insert(Action::reset_style());
@@ -2664,10 +2715,11 @@ impl NewSheet<'_> {
         Ok(self)
     }
 
-    /// Remove the pending cell record without shifting surrounding cells.
+    /// Remove the pending cell record, including any pending property-level
+    /// style request, without shifting surrounding cells.
     pub fn remove<'a>(&mut self, at: impl Into<At<'a>>) -> Result<&mut Self> {
         let address = at.into().resolve()?;
-        if !self.added.actions.cells.contains_key(&address) {
+        if !self.added.actions.cells.contains_key(&address) && !self.has_typed_style(address) {
             return Ok(self);
         }
         let capture = self.preflight_capture(address, CaptureFacet::Remove, size_of::<Action>())?;
@@ -2675,9 +2727,233 @@ impl NewSheet<'_> {
             self.rollback_capture(capture);
             return Ok(self);
         }
+        if let Err(error) = self.discard_typed_style(address) {
+            self.rollback_capture(capture);
+            return Err(error);
+        }
         self.added.actions.cells.remove(&address);
         self.rollback_capture(capture);
         self.release_capture(address);
+        Ok(self)
+    }
+
+    /// Stage typed font properties for one cell of the new worksheet.
+    ///
+    /// The request is resolved against the workbook's shared stylesheet at
+    /// commit, exactly as on an existing worksheet: equal formats share one
+    /// native cell format, and no native identifier is exposed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use litchi_xlsx::{FontChange, Package};
+    ///
+    /// let workbook = Package::new()?;
+    /// let mut edit = workbook.edit()?;
+    /// edit.add("Report")?
+    ///     .set("A1", "Total")?
+    ///     .font("A1", &FontChange::new().bold(Some(true)))?
+    ///     .number_format("B1", Some("0.00"))?;
+    /// let committed = edit.commit()?.into_package();
+    /// let sheet = committed.workbook_ref().sheet("Report")?.expect("created worksheet");
+    /// let format = sheet.style("A1")?.expect("formatted cell").format()?;
+    /// assert_eq!(format.font().and_then(|font| font.bold()), Some(true));
+    /// # Ok::<(), litchi_xlsx::Error>(())
+    /// ```
+    pub fn font<'a>(&mut self, at: impl Into<At<'a>>, change: &FontChange) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if change.is_empty() {
+            return Ok(self);
+        }
+        let previous = self.added.actions.fonts.get(&address);
+        let mut merged = previous.cloned().unwrap_or_default();
+        merged.merge(change);
+        if previous == Some(&merged) {
+            return Ok(self);
+        }
+        self.preflight_capture(address, CaptureFacet::Font, merged.retained_bytes())?;
+        self.added.actions.fonts.insert(address, merged);
+        Ok(self)
+    }
+
+    /// Stage typed cell-alignment properties for one cell of the new
+    /// worksheet, composed at commit with the other pending style requests.
+    pub fn alignment<'a>(
+        &mut self,
+        at: impl Into<At<'a>>,
+        change: &AlignmentChange,
+    ) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if change.is_empty() {
+            return Ok(self);
+        }
+        let previous = self.added.actions.alignments.get(&address).copied();
+        let mut merged = previous.unwrap_or_default();
+        merged.merge(change);
+        if previous == Some(merged) {
+            return Ok(self);
+        }
+        self.preflight_capture(address, CaptureFacet::Alignment, merged.retained_bytes())?;
+        self.added.actions.alignments.insert(address, merged);
+        Ok(self)
+    }
+
+    /// Stage typed cell-fill properties for one cell of the new worksheet.
+    ///
+    /// Fill payloads share the transaction's staged-style memory ceiling with
+    /// fills and borders staged on every other worksheet.
+    pub fn fill<'a>(&mut self, at: impl Into<At<'a>>, change: &FillChange) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if let Some(replacement) = change.replacement() {
+            replacement.validate()?;
+        }
+        if change.is_empty() {
+            return Ok(self);
+        }
+        let actions = &self.added.actions;
+        let previous = actions.fills.get(&address);
+        let previous_bytes = previous.map_or(0, FillChange::retained_bytes);
+        let mut merged = previous.cloned().unwrap_or_else(FillChange::new);
+        merged.merge(change);
+        if previous == Some(&merged) {
+            return Ok(self);
+        }
+        enforce_style_staged_memory(
+            change.retained_bytes(),
+            self.style_memory_limit,
+            "worksheet fill staged bytes",
+        )?;
+        let merged_bytes = merged.retained_bytes();
+        let sheet_fill_bytes = actions
+            .staged_fill_bytes
+            .checked_sub(previous_bytes)
+            .and_then(|bytes| bytes.checked_add(merged_bytes))
+            .ok_or_else(|| invalid("worksheet fill retained bytes overflow"))?;
+        let retained = self
+            .other_staged_style_bytes
+            .checked_add(sheet_fill_bytes)
+            .and_then(|bytes| bytes.checked_add(actions.staged_border_bytes))
+            .ok_or_else(|| invalid("worksheet fill retained bytes overflow"))?;
+        enforce_style_staged_memory(
+            retained,
+            self.style_memory_limit,
+            "worksheet style staged bytes",
+        )?;
+        self.preflight_capture(address, CaptureFacet::Fill, merged_bytes)?;
+        let actions = &mut self.added.actions;
+        actions.fills.insert(address, merged);
+        actions.staged_fill_bytes = sheet_fill_bytes;
+        Ok(self)
+    }
+
+    /// Stage typed cell-border properties for one cell of the new worksheet.
+    pub fn border<'a>(
+        &mut self,
+        at: impl Into<At<'a>>,
+        change: &BorderChange,
+    ) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if change.is_empty() {
+            return Ok(self);
+        }
+        let actions = &self.added.actions;
+        let previous = actions.borders.get(&address);
+        let is_new = previous.is_none();
+        let mut merged = previous.cloned().unwrap_or_else(BorderChange::new);
+        merged.merge(change);
+        if previous == Some(&merged) {
+            return Ok(self);
+        }
+        let sheet_border_bytes = if is_new {
+            let bytes = actions
+                .staged_border_bytes
+                .checked_add(border_staged_entry_bytes())
+                .ok_or_else(|| invalid("worksheet border retained bytes overflow"))?;
+            let retained = self
+                .other_staged_style_bytes
+                .checked_add(actions.staged_fill_bytes)
+                .and_then(|retained| retained.checked_add(bytes))
+                .ok_or_else(|| invalid("worksheet border retained bytes overflow"))?;
+            enforce_style_staged_memory(
+                retained,
+                self.style_memory_limit,
+                "worksheet style staged bytes",
+            )?;
+            bytes
+        } else {
+            actions.staged_border_bytes
+        };
+        self.preflight_capture(address, CaptureFacet::Border, merged.retained_bytes())?;
+        let actions = &mut self.added.actions;
+        actions.borders.insert(address, merged);
+        actions.staged_border_bytes = sheet_border_bytes;
+        Ok(self)
+    }
+
+    /// Stage typed cell-protection properties for one cell of the new
+    /// worksheet.
+    pub fn protection<'a>(
+        &mut self,
+        at: impl Into<At<'a>>,
+        change: &ProtectionChange,
+    ) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if change.is_empty() {
+            return Ok(self);
+        }
+        let previous = self.added.actions.protections.get(&address).copied();
+        let mut merged = previous.unwrap_or_default();
+        merged.merge(change);
+        if previous == Some(merged) {
+            return Ok(self);
+        }
+        self.preflight_capture(address, CaptureFacet::Protection, merged.retained_bytes())?;
+        self.added.actions.protections.insert(address, merged);
+        Ok(self)
+    }
+
+    /// Stage the authored `quotePrefix` value for one cell of the new
+    /// worksheet. `None` removes an authored attribute; `Some(false)` remains
+    /// distinct from removal.
+    pub fn quote_prefix<'a>(
+        &mut self,
+        at: impl Into<At<'a>>,
+        value: Option<bool>,
+    ) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        if self.added.actions.quote_prefixes.get(&address) == Some(&value) {
+            return Ok(self);
+        }
+        self.preflight_capture(
+            address,
+            CaptureFacet::QuotePrefix,
+            size_of::<Option<bool>>(),
+        )?;
+        self.added.actions.quote_prefixes.insert(address, value);
+        Ok(self)
+    }
+
+    /// Stage an authored number-format code for one cell of the new
+    /// worksheet. `None` removes the local number-format attribute.
+    pub fn number_format<'a>(
+        &mut self,
+        at: impl Into<At<'a>>,
+        code: Option<&str>,
+    ) -> Result<&mut Self> {
+        let address = at.into().resolve()?;
+        let code = code
+            .map(crate::style::validate_number_format_code)
+            .transpose()?;
+        if self.added.actions.number_formats.get(&address) == Some(&code) {
+            return Ok(self);
+        }
+        self.preflight_capture(
+            address,
+            CaptureFacet::NumberFormat,
+            size_of::<Option<Arc<str>>>()
+                .saturating_add(code.as_ref().map_or(0, |value| value.len())),
+        )?;
+        self.added.actions.number_formats.insert(address, code);
         Ok(self)
     }
 }

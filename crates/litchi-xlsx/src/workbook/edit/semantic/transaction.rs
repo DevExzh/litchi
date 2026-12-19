@@ -4070,7 +4070,7 @@ impl Edit {
         let mut svg_parts = Vec::new();
         let mut content_types = None;
         let (styles_part_changed, projected_style_count) =
-            lower_style_requests(&base, &mut sheets, &mut parts)?;
+            lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 
         // Commit reads only the ledger's maximum from here on (`check_patch`
         // measures the published patch), so the style lowering above needs no
@@ -5109,6 +5109,7 @@ impl Edit {
             added,
             &final_order.added_positions,
             active_added,
+            projected_style_count,
             &mut changes,
             &mut needs_recalculation,
             || strings.strings(),
@@ -6005,6 +6006,18 @@ impl Edit {
             });
         }
         let index = self.added.len();
+        let style_memory_limit = style_staged_memory_limit(&self.base);
+        let other_staged_style_bytes =
+            self.added
+                .iter()
+                .try_fold(staged_style_bytes(&self.sheets)?, |retained, added| {
+                    retained
+                        .checked_add(added.actions.staged_fill_bytes)
+                        .and_then(|retained| {
+                            retained.checked_add(added.actions.staged_border_bytes)
+                        })
+                        .ok_or_else(|| invalid("worksheet style retained bytes overflow"))
+                })?;
         if let Some(budget) = &mut self.capture_budget {
             budget.charge_new_sheet(index, name.as_str().len())?;
         }
@@ -6049,6 +6062,8 @@ impl Edit {
             capture_budget,
             index,
             position,
+            style_memory_limit,
+            other_staged_style_bytes,
         })
     }
 
@@ -7197,20 +7212,20 @@ fn action_has_style_effect(action: &Action) -> bool {
     )
 }
 
-fn style_staged_memory_limit(base: &Workbook) -> usize {
+pub(super) fn style_staged_memory_limit(base: &Workbook) -> usize {
     let read_limit =
         usize::try_from(base.inner.package.read_limits().max_part_bytes()).unwrap_or(usize::MAX);
     read_limit.min(raw::styles_edit::StyleEditLimits::default().max_staged_bytes)
 }
 
-fn border_staged_entry_bytes() -> usize {
+pub(super) fn border_staged_entry_bytes() -> usize {
     size_of::<BorderChange>()
         .saturating_add(size_of::<Address>())
         .saturating_mul(BORDER_STAGED_COPY_HEADROOM)
         .saturating_add(BORDER_STAGED_NODE_BYTES)
 }
 
-fn staged_style_bytes(sheets: &BTreeMap<usize, SheetActions>) -> Result<usize> {
+pub(super) fn staged_style_bytes(sheets: &BTreeMap<usize, SheetActions>) -> Result<usize> {
     sheets.values().try_fold(0usize, |retained, actions| {
         retained
             .checked_add(actions.staged_fill_bytes)
@@ -7284,7 +7299,11 @@ fn projected_border_staged_bytes(
     Ok(retained)
 }
 
-fn enforce_style_staged_memory(observed: usize, maximum: usize, scope: &str) -> Result<()> {
+pub(super) fn enforce_style_staged_memory(
+    observed: usize,
+    maximum: usize,
+    scope: &str,
+) -> Result<()> {
     if observed > maximum {
         return Err(Error::ResourceLimit(litchi_core::ResourceLimit {
             resource: litchi_core::Resource::Memory,
@@ -7333,76 +7352,59 @@ fn snapshot_join_resource_limit(observed: usize, maximum: usize) -> litchi_core:
 }
 
 #[derive(Debug, Clone, Copy)]
+enum StyleTarget {
+    /// A worksheet of the source workbook, by source position.
+    Base(usize),
+    /// A worksheet created by this edit, by creation index.
+    Added(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
 struct PendingStyleRequest {
-    position: usize,
+    target: StyleTarget,
     address: Address,
     source_style: u32,
     request_index: usize,
 }
 
-/// Lower all property-level style requests before any worksheet part is
-/// rewritten. The stylesheet codec allocates/deduplicates the private native
-/// records in one bounded pass; worksheet actions then carry only final
-/// `StyleEffect::Set` values into the existing lossless worksheet writer.
-fn lower_style_requests(
-    base: &Workbook,
-    sheets: &mut BTreeMap<usize, SheetActions>,
-    parts: &mut Vec<PartChange>,
-) -> Result<(bool, Option<u32>)> {
-    let retained_style_bytes = retained_fill_bytes(sheets)?
-        .checked_add(sheets.values().try_fold(0usize, |retained, actions| {
-            retained
-                .checked_add(actions.staged_border_bytes)
-                .ok_or_else(|| invalid("worksheet border retained bytes overflow"))
-        })?)
-        .ok_or_else(|| invalid("worksheet style retained bytes overflow"))?;
-    enforce_style_staged_memory(
-        retained_style_bytes,
-        style_staged_memory_limit(base),
-        "worksheet style staged bytes",
-    )?;
-    let mut requests = Vec::new();
-    let mut pending = Vec::new();
-    let mut request_indices = HashMap::<
-        (
-            u32,
-            FontChange,
-            AlignmentChange,
-            FillChange,
-            BorderChange,
-            ProtectionChange,
-            Option<Option<bool>>,
-            Option<Option<Arc<str>>>,
-        ),
-        usize,
-    >::new();
-    for (position, actions) in sheets.iter() {
-        if actions.fonts.is_empty()
-            && actions.alignments.is_empty()
-            && actions.fills.is_empty()
-            && actions.borders.is_empty()
-            && actions.protections.is_empty()
-            && actions.quote_prefixes.is_empty()
-            && actions.number_formats.is_empty()
-        {
-            continue;
-        }
-        let data = base
-            .inner
-            .sheets
-            .get(*position)
-            .ok_or_else(|| invalid("style edit worksheet disappeared during planning"))?;
-        if data.kind != WorksheetKind::Worksheet {
-            return Err(Error::NotWorksheet {
-                sheet: data.name.clone(),
-            });
-        }
-        let sheet = Worksheet {
-            owner: Arc::clone(&base.inner),
-            data: Arc::clone(data),
-            policy: None,
-        };
-        let store = sheet.store()?;
+type StyleRequestKey = (
+    u32,
+    FontChange,
+    AlignmentChange,
+    FillChange,
+    BorderChange,
+    ProtectionChange,
+    Option<Option<bool>>,
+    Option<Option<Arc<str>>>,
+);
+
+#[derive(Default)]
+struct StyleRequestPlan {
+    requests: Vec<raw::styles_edit::StyleRequest>,
+    pending: Vec<PendingStyleRequest>,
+    indices: HashMap<StyleRequestKey, usize>,
+}
+
+fn has_typed_style_requests(actions: &SheetActions) -> bool {
+    !(actions.fonts.is_empty()
+        && actions.alignments.is_empty()
+        && actions.fills.is_empty()
+        && actions.borders.is_empty()
+        && actions.protections.is_empty()
+        && actions.quote_prefixes.is_empty()
+        && actions.number_formats.is_empty())
+}
+
+impl StyleRequestPlan {
+    /// Queue one worksheet's property-level requests. `store` is the source
+    /// grid of an existing worksheet; a created worksheet has none, so its
+    /// cells start from the default cell format.
+    fn add_sheet(
+        &mut self,
+        target: StyleTarget,
+        actions: &SheetActions,
+        store: Option<&crate::cell::Store>,
+    ) -> Result<()> {
         let request_count = actions
             .fonts
             .len()
@@ -7426,13 +7428,13 @@ fn lower_style_requests(
         addresses.extend(actions.number_formats.keys().copied());
         addresses.sort_unstable();
         addresses.dedup();
-        requests
+        self.requests
             .try_reserve(addresses.len())
             .map_err(|source| allocation("style edit requests", source))?;
-        pending
+        self.pending
             .try_reserve(addresses.len())
             .map_err(|source| allocation("style edit request locations", source))?;
-        request_indices
+        self.indices
             .try_reserve(addresses.len())
             .map_err(|source| allocation("style edit request index", source))?;
         for address in addresses {
@@ -7446,7 +7448,7 @@ fn lower_style_requests(
                     ..
                 }) => 0,
                 _ => store
-                    .entry(address)
+                    .and_then(|store| store.entry(address))
                     .and_then(|stored| stored.style)
                     .unwrap_or(0),
             };
@@ -7487,13 +7489,13 @@ fn lower_style_requests(
                 quote_prefix,
                 number_format.clone(),
             );
-            let request_index = if let Some(index) = request_indices.get(&key).copied() {
+            let request_index = if let Some(index) = self.indices.get(&key).copied() {
                 index
             } else {
-                let index = requests.len();
-                requests.push(raw::styles_edit::StyleRequest {
+                let index = self.requests.len();
+                self.requests.push(raw::styles_edit::StyleRequest {
                     style: source_style,
-                    change: change.clone(),
+                    change,
                     alignment,
                     fill,
                     border,
@@ -7501,17 +7503,86 @@ fn lower_style_requests(
                     quote_prefix,
                     number_format,
                 });
-                request_indices.insert(key, index);
+                self.indices.insert(key, index);
                 index
             };
-            pending.push(PendingStyleRequest {
-                position: *position,
+            self.pending.push(PendingStyleRequest {
+                target,
                 address,
                 source_style,
                 request_index,
             });
         }
+        Ok(())
     }
+}
+
+/// Lower all property-level style requests before any worksheet part is
+/// rewritten. The stylesheet codec allocates/deduplicates the private native
+/// records in one bounded pass; worksheet actions then carry only final
+/// `StyleEffect::Set` values into the existing lossless worksheet writer.
+/// Existing and newly created worksheets share that one pass, so equal
+/// formats on either kind reuse one cell format.
+fn lower_style_requests(
+    base: &Workbook,
+    sheets: &mut BTreeMap<usize, SheetActions>,
+    added: &mut [Added],
+    parts: &mut Vec<PartChange>,
+) -> Result<(bool, Option<u32>)> {
+    let added_retained_style_bytes = added.iter().try_fold(0usize, |retained, added| {
+        added
+            .actions
+            .fills
+            .values()
+            .try_fold(retained, |retained, fill| {
+                retained.checked_add(fill.retained_bytes())
+            })
+            .and_then(|retained| retained.checked_add(added.actions.staged_border_bytes))
+            .ok_or_else(|| invalid("worksheet style retained bytes overflow"))
+    })?;
+    let retained_style_bytes = retained_fill_bytes(sheets)?
+        .checked_add(sheets.values().try_fold(0usize, |retained, actions| {
+            retained
+                .checked_add(actions.staged_border_bytes)
+                .ok_or_else(|| invalid("worksheet border retained bytes overflow"))
+        })?)
+        .and_then(|retained| retained.checked_add(added_retained_style_bytes))
+        .ok_or_else(|| invalid("worksheet style retained bytes overflow"))?;
+    enforce_style_staged_memory(
+        retained_style_bytes,
+        style_staged_memory_limit(base),
+        "worksheet style staged bytes",
+    )?;
+    let mut plan = StyleRequestPlan::default();
+    for (position, actions) in sheets.iter() {
+        if !has_typed_style_requests(actions) {
+            continue;
+        }
+        let data = base
+            .inner
+            .sheets
+            .get(*position)
+            .ok_or_else(|| invalid("style edit worksheet disappeared during planning"))?;
+        if data.kind != WorksheetKind::Worksheet {
+            return Err(Error::NotWorksheet {
+                sheet: data.name.clone(),
+            });
+        }
+        let sheet = Worksheet {
+            owner: Arc::clone(&base.inner),
+            data: Arc::clone(data),
+            policy: None,
+        };
+        plan.add_sheet(StyleTarget::Base(*position), actions, Some(sheet.store()?))?;
+    }
+    for (index, added) in added.iter().enumerate() {
+        if has_typed_style_requests(&added.actions) {
+            plan.add_sheet(StyleTarget::Added(index), &added.actions, None)?;
+        }
+    }
+    let StyleRequestPlan {
+        requests, pending, ..
+    } = plan;
     if requests.is_empty() {
         return Ok((false, None));
     }
@@ -7550,9 +7621,11 @@ fn lower_style_requests(
             .styles
             .get(pending.request_index)
             .ok_or_else(|| invalid("style stylesheet planning returned an invalid result index"))?;
-        let actions = sheets
-            .get_mut(&pending.position)
-            .ok_or_else(|| invalid("style edit worksheet disappeared after planning"))?;
+        let actions = match pending.target {
+            StyleTarget::Base(position) => sheets.get_mut(&position),
+            StyleTarget::Added(index) => added.get_mut(index).map(|added| &mut added.actions),
+        }
+        .ok_or_else(|| invalid("style edit worksheet disappeared after planning"))?;
         actions.fonts.remove(&pending.address);
         actions.alignments.remove(&pending.address);
         actions.fills.remove(&pending.address);
@@ -7591,7 +7664,10 @@ fn lower_style_requests(
     Ok((true, Some(projected_style_count)))
 }
 
-fn validate_store_style_count(store: &crate::cell::Store, len: u32) -> Result<()> {
+pub(in crate::workbook::edit) fn validate_store_style_count(
+    store: &crate::cell::Store,
+    len: u32,
+) -> Result<()> {
     if let Some(entry) = store
         .entries()
         .iter()
