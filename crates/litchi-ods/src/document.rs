@@ -303,11 +303,7 @@ impl Package {
             password.as_str(),
             options,
         )?;
-        Self::from_opened(
-            Archive::from_owned_package_with_xml_limits(owned, options.xml_limits_value())?,
-            true,
-            options,
-        )
+        Self::from_opened(owned, true, options)
     }
 
     /// Open an ODS package from bytes (the bytes are copied).
@@ -332,16 +328,10 @@ impl Package {
         // once; a matching ODS result transfers its indexed archive and a
         // rejected probe recovers the allocation for the ordinary owner.
         let archive = match litchi_odf_common::detect::prepared_or_original(bytes, limits) {
-            Ok(prepared) => Archive::from_prepared_package_with_xml_limits(
-                prepared,
-                options.xml_limits_value(),
-            )?,
-            Err(bytes) => Archive::from_owned_package_with_xml_limits(
-                litchi_odf_common::OwnedPackage::from_bytes_with_options(
-                    bytes,
-                    OpenOptions::new().source_limits(limits),
-                )?,
-                options.xml_limits_value(),
+            Ok(prepared) => Archive::take_prepared(prepared)?,
+            Err(bytes) => litchi_odf_common::OwnedPackage::from_bytes_with_options(
+                bytes,
+                OpenOptions::new().source_limits(limits),
             )?,
         };
         Self::from_opened(archive, false, options)
@@ -378,11 +368,7 @@ impl Package {
             password.as_str(),
             OpenOptions::new().source_limits(limits),
         )?;
-        Self::from_opened(
-            Archive::from_owned_package_with_xml_limits(owned, options.xml_limits_value())?,
-            true,
-            options,
-        )
+        Self::from_opened(owned, true, options)
     }
 
     /// Open an ODS package from a reader with the default [`OpenOptions`].
@@ -405,11 +391,7 @@ impl Package {
         options: OpenOptions,
     ) -> FamilyResult<Self> {
         let owned = litchi_odf_common::OwnedPackage::from_reader_with_options(reader, options)?;
-        Self::from_opened(
-            Archive::from_owned_package_with_xml_limits(owned, options.xml_limits_value())?,
-            false,
-            options,
-        )
+        Self::from_opened(owned, false, options)
     }
 
     /// Adopt a packaged ODF result prepared by smart detection, reusing its
@@ -442,31 +424,36 @@ impl Package {
             }
             .into());
         }
-        Self::from_opened(
-            Archive::from_prepared_package_with_xml_limits(prepared, options.xml_limits_value())?,
-            false,
-            options,
-        )
+        Self::from_opened(prepared.into_package(), false, options)
     }
 
     fn from_opened(
-        archive: Archive,
+        owned: litchi_odf_common::OwnedPackage,
         credentialed: bool,
         options: OpenOptions,
     ) -> FamilyResult<Self> {
         let semantic = options.semantic_limits_value();
-        if !semantic.is_default() {
-            let reader = archive.package().package()?;
-            if let Some(size) = reader.member_materialized_size("content.xml")? {
-                semantic.check(litchi_odf_common::SemanticLimitKind::ContentBytes, size)?;
-            }
-            if let Some(size) = reader.member_materialized_size("styles.xml")? {
-                semantic.check(litchi_odf_common::SemanticLimitKind::StylesBytes, size)?;
-            }
-        }
-        let archive = Arc::new(archive);
         let xml_limits = options.xml_limits_value();
-        let workbook = crate::Workbook::from_shared_package(Arc::clone(&archive), xml_limits)?;
+        let (archive, workbook) = if semantic.is_default()
+            && xml_limits == XmlStreamLimits::owner_default_value()
+        {
+            Archive::open_workbook(owned)?
+        } else {
+            let archive = Arc::new(Archive::from_owned_package_with_xml_limits(
+                owned, xml_limits,
+            )?);
+            if !semantic.is_default() {
+                let reader = archive.package().package()?;
+                if let Some(size) = reader.member_materialized_size("content.xml")? {
+                    semantic.check(litchi_odf_common::SemanticLimitKind::ContentBytes, size)?;
+                }
+                if let Some(size) = reader.member_materialized_size("styles.xml")? {
+                    semantic.check(litchi_odf_common::SemanticLimitKind::StylesBytes, size)?;
+                }
+            }
+            let workbook = crate::Workbook::from_shared_package(Arc::clone(&archive), xml_limits)?;
+            (archive, workbook)
+        };
         if !semantic.is_default() {
             semantic.check(
                 litchi_odf_common::SemanticLimitKind::Units,
@@ -489,11 +476,7 @@ impl Package {
         owned: litchi_odf_common::OwnedPackage,
         options: OpenOptions,
     ) -> CoreResult<Self> {
-        Ok(Self::from_opened(
-            Archive::from_owned_package_with_xml_limits(owned, options.xml_limits_value())?,
-            true,
-            options,
-        )?)
+        Ok(Self::from_opened(owned, true, options)?)
     }
 
     /// Adopt complete bytes written by the crate's own authoring codecs. The

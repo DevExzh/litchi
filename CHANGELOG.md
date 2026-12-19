@@ -392,6 +392,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Keynote `Effect::unknown` refuses the transition identifiers that now decode to named effects, returning `NonCanonicalEffect`. Use `Effect::from_identifier` for arbitrary identifiers.
 - PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
+- ODS workbooks open faster from bytes by reusing validated XML tokens within a fixed memory budget.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
 - Opening XLS workbooks with many numbers, blank cells or shared string references uses less CPU.
 - Iterating over large XLSX worksheets opened from bytes uses less memory for simple values, shared strings and cached numeric formulas. Worksheets ending in an error or string result skip redundant parsing.

@@ -13,7 +13,7 @@ use quick_xml::reader::NsReader;
 
 const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EVENTS: usize = 1_000_000;
 const MAX_DEPTH: usize = 256;
 
@@ -361,6 +361,11 @@ impl LocateHandler {
                     CalculationMember::Owned => validate_attributes(element, resolver)?,
                     CalculationMember::Unknown => self.opaque = true,
                     CalculationMember::Outside => {},
+                }
+                // Empty column declarations can dominate a sheet. After the
+                // checks above, only these two hosts have spans to record.
+                if !matches!(kind, Kind::Workbook | Kind::Calculation) {
+                    return Ok(());
                 }
                 let qname = qualified_name(element, kind)?;
                 let span = Span {
