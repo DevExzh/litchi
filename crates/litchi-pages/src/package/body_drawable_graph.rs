@@ -1359,13 +1359,6 @@ fn drawable_payload<'a>(
     Ok(drawable)
 }
 
-/// The owned storage of an ordinary body shape (`text_box == false`: an
-/// explicit non-text-box flag and one storage recorded in both storage
-/// slots) or of a body text box (`text_box == true`: the text-box flag, an
-/// owned storage and a deprecated slot that is absent or names the same
-/// storage, the host editor's text-box ownership proof). `None` for a shape
-/// of the other role or without the explicit flag. A reader accepting both
-/// roles can also encounter a decorative shape without any storage.
 /// The storage a read path projects for a shape. A shape whose storage
 /// links cannot be proven contributes no text, so the reader skips it as
 /// it does a shape without storage. Edit selectors keep the strict check.
@@ -1379,6 +1372,13 @@ pub(super) fn readable_shape_storage(
     }
 }
 
+/// The owned storage of an ordinary body shape (`text_box == false`: an
+/// explicit non-text-box flag and one storage recorded in both storage
+/// slots) or of a body text box (`text_box == true`: the text-box flag, an
+/// owned storage and a deprecated slot that is absent or names the same
+/// storage, the host editor's text-box ownership proof). `None` for a shape
+/// of the other role or without the explicit flag. A reader accepting both
+/// roles can also encounter a decorative shape without any storage.
 pub(super) fn shape_storage(
     payload: &[u8],
     expected_text_box: Option<bool>,

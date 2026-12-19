@@ -27,7 +27,9 @@ impl Package {
     /// # Errors
     ///
     /// Invalid drawing references and exceeded text or graph limits prevent
-    /// delivery of a partial list.
+    /// delivery of a partial list. A shape whose text storage cannot be
+    /// read is skipped, and a storage shared by linked frames is read once,
+    /// under the first frame.
     pub fn page_drawables(&self) -> PackageResult<&[(Position, PageDrawable)]> {
         Ok(&self.floating()?.items)
     }
@@ -132,14 +134,30 @@ impl Package {
             else {
                 continue;
             };
+            // A storage that is the body or the drawable itself holds no
+            // shape text. Linked frames share one storage, so its text
+            // belongs to the first frame only.
+            if Some(storage.identifier) == body || storage.identifier == drawable {
+                continue;
+            }
             storage_ids
                 .try_reserve(1)
                 .map_err(|_| PackageError::Allocation { amount: 1 })?;
-            if Some(storage.identifier) == body || !storage_ids.insert(storage.identifier) {
-                return Err(invalid());
+            if !storage_ids.insert(storage.identifier) {
+                continue;
             }
-            let text =
-                self.read_shape_text(storage.identifier, &index, &mut budget, &mut retained)?;
+            // A missing or malformed storage object skips this shape only.
+            // Resource limits still stop the read.
+            let text = match self.read_shape_text(
+                storage.identifier,
+                &index,
+                &mut budget,
+                &mut retained,
+            ) {
+                Ok(text) => text,
+                Err(PackageError::InvalidFormat(_)) => continue,
+                Err(error) => return Err(error),
+            };
             if !text.is_empty() {
                 let item = if storage.text_box {
                     PageDrawable::TextBox(text)
