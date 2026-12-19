@@ -615,6 +615,52 @@ fn a_color_change_is_refused_where_an_inherited_text_effect_paints_the_glyphs() 
             ),
             false,
         ),
+        // The last of several default styles is the default.
+        (
+            style("paragraph", "First", &painted).replace("w:styleId", r#"w:default="1" w:styleId"#)
+                + &style("paragraph", "Last", "").replace("w:styleId", r#"w:default="1" w:styleId"#),
+            run(""),
+            false,
+        ),
+        (
+            style("paragraph", "First", "").replace("w:styleId", r#"w:default="1" w:styleId"#)
+                + &style("paragraph", "Last", &painted)
+                    .replace("w:styleId", r#"w:default="1" w:styleId"#),
+            run(""),
+            true,
+        ),
+        // A run style naming a paragraph style, and a character style based
+        // on one, apply none of its properties.
+        (style("paragraph", "Char", &painted), char_run.clone(), false),
+        (
+            style("character", "Char", &based("Para")) + &style("paragraph", "Para", &painted),
+            char_run.clone(),
+            false,
+        ),
+        // Only a run's first rStyle applies, as the run reader reads it.
+        (
+            style("character", "A", "") + &style("character", "Char", &painted),
+            run(r#"<w:rPr><w:rStyle w:val="A"/><w:rStyle w:val="Char"/></w:rPr>"#),
+            false,
+        ),
+        (
+            style("character", "A", "") + &style("character", "Char", &painted),
+            run(r#"<w:rPr><w:rStyle w:val="Char"/><w:rStyle w:val="A"/></w:rPr>"#),
+            true,
+        ),
+        // Word ignores the children of the DefaultParagraphFont style.
+        (
+            style("character", "DefaultParagraphFont", &painted)
+                .replace("w:styleId", r#"w:default="1" w:styleId"#),
+            run(""),
+            false,
+        ),
+        (
+            style("character", "Char", &based("DefaultParagraphFont"))
+                + &style("character", "DefaultParagraphFont", &painted),
+            char_run.clone(),
+            false,
+        ),
         // Styles without text effects.
         (
             style("character", "Char", "<w:rPr><w:b/></w:rPr>")
@@ -664,6 +710,35 @@ fn a_color_change_is_refused_where_an_inherited_text_effect_paints_the_glyphs() 
             }
         }
     }
+}
+
+#[test]
+fn a_color_change_reads_each_style_once_however_many_runs_share_it() {
+    // A 4,000-style basedOn chain, below Word's limit on styles, and a note
+    // whose 250 runs all start it.
+    let styles: String = (0..4000)
+        .map(|i| {
+            format!(
+                r#"<w:style w:type="character" w:styleId="S{i}"><w:basedOn w:val="S{}"/><w:rPr><w:b/></w:rPr></w:style>"#,
+                i + 1
+            )
+        })
+        .collect();
+    let content = r#"<w:r><w:rPr><w:rStyle w:val="S0"/></w:rPr><w:t>x</w:t></w:r>"#.repeat(250);
+    let input = package_with(
+        "footnote",
+        &notes("footnote", &content),
+        false,
+        None,
+        Some(&styles),
+    );
+    let file = open(false, input);
+    let started = std::time::Instant::now();
+    file.set("/footnote[7]", props(&[("color", "#13579B")]))
+        .unwrap();
+    // Linear work takes milliseconds; a walk per run took seconds in a
+    // release build and far longer unoptimised.
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 
 #[test]

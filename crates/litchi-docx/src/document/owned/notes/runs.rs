@@ -175,8 +175,9 @@ pub(super) struct Run {
     pub paint: bool,
     /// Occurrences of each of [`PROPERTIES`] in the run's `w:rPr`.
     pub counts: [u8; 9],
-    /// The character styles the run's `w:rStyle` elements name.
-    pub styles: Vec<String>,
+    /// The run's first `w:rStyle`, which the run property reader reads,
+    /// and the style it names, if any.
+    pub style: Option<Option<String>>,
     /// The index of the run's paragraph in [`Note::paragraphs`].
     pub paragraph: usize,
 }
@@ -214,8 +215,9 @@ enum Frame {
 /// The admitted note: its direct runs.
 pub(super) struct Note {
     pub runs: Vec<Run>,
-    /// The paragraph styles each paragraph's own `w:pStyle` elements name.
-    pub paragraphs: Vec<Vec<String>>,
+    /// Each paragraph's first own `w:pStyle`, which the paragraph property
+    /// reader reads, and the style it names, if any.
+    pub paragraphs: Vec<Option<Option<String>>>,
 }
 
 struct Scan {
@@ -231,7 +233,7 @@ struct Scan {
     /// identifier.
     found: Vec<usize>,
     runs: Vec<Run>,
-    paragraphs: Vec<Vec<String>>,
+    paragraphs: Vec<Option<Option<String>>>,
 }
 
 /// Whether a raw attribute value holds a character or entity reference.
@@ -343,7 +345,7 @@ impl Scan {
             },
             Some(Frame::Root | Frame::Other) => Frame::Other,
             Some(Frame::Note) if is_word && local == b"p" => {
-                self.paragraphs.push(Vec::new());
+                self.paragraphs.push(None);
                 Frame::Paragraph
             },
             Some(Frame::Note | Frame::Paragraph) if is_word && INERT.contains(&local) => {
@@ -359,7 +361,7 @@ impl Scan {
                     properties: false,
                     paint: false,
                     counts: [0; 9],
-                    styles: Vec::new(),
+                    style: None,
                     paragraph: self.paragraphs.len().saturating_sub(1),
                 });
                 Frame::Run(self.runs.len() - 1)
@@ -403,10 +405,8 @@ impl Scan {
                     let count = &mut self.runs[at].counts[slot];
                     *count = count.saturating_add(1);
                 }
-                if local == b"rStyle"
-                    && let Some(style) = Self::style(tag, resolver)?
-                {
-                    self.runs[at].styles.push(style);
+                if local == b"rStyle" && self.runs[at].style.is_none() {
+                    self.runs[at].style = Some(Self::style(tag, resolver)?);
                 }
                 Self::property(local)
             },
@@ -421,10 +421,9 @@ impl Scan {
                 // change snapshot's do not.
                 if local == b"pStyle"
                     && matches!(self.frames.iter().rev().nth(1), Some(Frame::Paragraph))
-                    && let Some(style) = Self::style(tag, resolver)?
-                    && let Some(styles) = self.paragraphs.last_mut()
+                    && let Some(slot @ None) = self.paragraphs.last_mut()
                 {
-                    styles.push(style);
+                    *slot = Some(Self::style(tag, resolver)?);
                 }
                 match local {
                     b"rPr" => Frame::OtherRunProperties,

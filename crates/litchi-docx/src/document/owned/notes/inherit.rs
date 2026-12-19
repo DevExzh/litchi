@@ -6,7 +6,7 @@
 use super::runs::{Run, WORD_2010};
 use crate::namespace::is_wordprocessing_namespace;
 use crate::styles::Type;
-use crate::styles::catalog::{Catalog, Entry};
+use crate::styles::catalog::Catalog;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -14,11 +14,39 @@ use quick_xml::reader::NsReader;
 /// The deepest element nesting the effect scan follows.
 const MAX_DEPTH: usize = 256;
 
+/// Styles whose child elements Word ignores ([MS-OI29500] 2.1.242a).
+const IGNORED: [&str; 3] = ["DefaultParagraphFont", "NoList", "TableNormal"];
+
 /// The text effects of a styles part, for the runs of one note.
 pub(super) struct Inherited {
     /// The document-default run properties paint the glyphs.
     defaults: bool,
-    catalog: Option<Catalog>,
+    styles: Option<Styles>,
+}
+
+/// Whether a style, through its `w:basedOn` chain, paints the glyphs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Unknown,
+    /// On the chain being walked; meeting it again closes a cycle.
+    Visiting,
+    Known(bool),
+}
+
+/// The styles of the part, each answered at most once.
+struct Styles {
+    catalog: Catalog,
+    /// Style positions ordered by identifier, then by position, so the first
+    /// style of an identifier is found as [`Catalog::get`] finds it.
+    order: Vec<usize>,
+    /// The default character and paragraph styles: the last of each type
+    /// marked `w:default`, as ECMA-376 Part 1 §17.7.4.17 specifies.
+    default_character: Option<usize>,
+    default_paragraph: Option<usize>,
+    state: Vec<State>,
+    /// Run property fragments scanned, for the cost tests.
+    #[cfg(test)]
+    scans: usize,
 }
 
 impl Inherited {
@@ -28,7 +56,7 @@ impl Inherited {
         let Some(xml) = xml else {
             return Self {
                 defaults: false,
-                catalog: None,
+                styles: None,
             };
         };
         Self {
@@ -37,60 +65,122 @@ impl Inherited {
                 &[],
                 &[b"styles", b"docDefaults", b"rPrDefault", b"rPr"],
             ),
-            catalog: Catalog::from_xml(xml).ok(),
+            styles: Catalog::from_xml(xml).ok().map(Styles::new),
         }
     }
 
-    /// Whether `run`, in a paragraph whose `w:pStyle` elements name
+    /// Whether `run`, in a paragraph whose first own `w:pStyle` is
     /// `paragraph`, inherits a text fill or outline. A run naming no
-    /// character style, or only missing ones, takes the default character
-    /// style, and a paragraph likewise the default paragraph style.
-    pub(super) fn paints(&self, run: &Run, paragraph: &[String]) -> bool {
+    /// character style, a missing one or one of another type takes the
+    /// default character style, and a paragraph likewise the default
+    /// paragraph style.
+    pub(super) fn paints(&mut self, run: &Run, paragraph: Option<&Option<String>>) -> bool {
         if self.defaults {
             return true;
         }
-        let Some(catalog) = &self.catalog else {
+        let Some(styles) = &mut self.styles else {
             return false;
         };
-        [
-            (&run.styles[..], Type::Character),
-            (paragraph, Type::Paragraph),
-        ]
-        .into_iter()
-        .any(|(names, kind)| {
-            let mut named = names.iter().filter_map(|name| catalog.get(name)).peekable();
-            if named.peek().is_some() {
-                named.any(|entry| chain_paints(catalog, entry))
-            } else {
-                catalog
-                    .entries()
-                    .iter()
-                    .find(|entry| entry.is_default() && entry.kind() == Some(kind))
-                    .is_some_and(|entry| chain_paints(catalog, entry))
-            }
-        })
+        let character = styles.named(
+            run.style.as_ref(),
+            Type::Character,
+            styles.default_character,
+        );
+        let paragraph = styles.named(paragraph, Type::Paragraph, styles.default_paragraph);
+        character.is_some_and(|at| styles.resolve(at))
+            || paragraph.is_some_and(|at| styles.resolve(at))
     }
 }
 
-/// Whether `entry` or a style it is based on paints the glyphs. A
-/// `w:basedOn` cycle ends the walk at the first style seen twice.
-fn chain_paints(catalog: &Catalog, entry: &Entry) -> bool {
-    let mut seen: Vec<&str> = Vec::new();
-    let mut current = Some(entry);
-    while let Some(entry) = current {
-        if seen.contains(&entry.id()) {
-            return false;
+impl Styles {
+    fn new(catalog: Catalog) -> Self {
+        let entries = catalog.entries();
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        order.sort_by(|a, b| entries[*a].id().cmp(entries[*b].id()));
+        let default = |kind| {
+            entries
+                .iter()
+                .rposition(|entry| entry.is_default() && entry.kind() == Some(kind))
+        };
+        Self {
+            default_character: default(Type::Character),
+            default_paragraph: default(Type::Paragraph),
+            state: vec![State::Unknown; entries.len()],
+            order,
+            catalog,
+            #[cfg(test)]
+            scans: 0,
         }
-        seen.push(entry.id());
-        if catalog
-            .run_properties_xml(entry)
-            .is_some_and(|(xml, bindings)| paints(&xml, &bindings, &[b"r", b"rPr"]))
-        {
-            return true;
-        }
-        current = entry.based_on().and_then(|parent| catalog.get(parent));
     }
-    false
+
+    /// The position of the first style with identifier `id`.
+    fn find(&self, id: &str) -> Option<usize> {
+        let entries = self.catalog.entries();
+        let at = self
+            .order
+            .partition_point(|position| entries[*position].id() < id);
+        self.order
+            .get(at)
+            .copied()
+            .filter(|position| entries[*position].id() == id)
+    }
+
+    /// The style a first `w:rStyle` or `w:pStyle` element selects: the one
+    /// it names when that is of `kind`, otherwise `default`.
+    fn named(
+        &self,
+        element: Option<&Option<String>>,
+        kind: Type,
+        default: Option<usize>,
+    ) -> Option<usize> {
+        element
+            .and_then(Option::as_deref)
+            .and_then(|id| self.find(id))
+            .filter(|at| self.catalog.entries()[*at].kind() == Some(kind))
+            .or(default)
+    }
+
+    /// Whether the style at `start` or a style it is based on paints the
+    /// glyphs. The chain follows `w:basedOn` to styles of the same type and
+    /// ends at a cycle; every style walked keeps the answer, so each style's
+    /// properties are scanned at most once.
+    fn resolve(&mut self, start: usize) -> bool {
+        let mut path = Vec::new();
+        let mut current = Some(start);
+        let answer = loop {
+            let Some(at) = current else { break false };
+            match self.state[at] {
+                State::Known(answer) => break answer,
+                State::Visiting => break false,
+                State::Unknown => {},
+            }
+            self.state[at] = State::Visiting;
+            path.push(at);
+            let entry = &self.catalog.entries()[at];
+            if IGNORED.contains(&entry.id()) {
+                break false;
+            }
+            #[cfg(test)]
+            {
+                self.scans += 1;
+            }
+            if self
+                .catalog
+                .run_properties_xml(entry)
+                .is_some_and(|(xml, bindings)| paints(&xml, &bindings, &[b"r", b"rPr"]))
+            {
+                break true;
+            }
+            current = entry
+                .based_on()
+                .and_then(|parent| self.find(parent))
+                .filter(|parent| self.catalog.entries()[*parent].kind() == entry.kind());
+        };
+        for at in path {
+            self.state[at] = State::Known(answer);
+        }
+        answer
+    }
 }
 
 /// Whether the run properties reached through the WordprocessingML elements
@@ -203,5 +293,34 @@ mod tests {
             assert!(!defaults(&wrap(&inner)), "{inner}");
         }
         assert!(!defaults("<not-xml"));
+    }
+
+    fn styles(chain: &str) -> Styles {
+        let xml = format!(r#"<w:styles xmlns:w="{W}">{chain}</w:styles>"#);
+        Styles::new(Catalog::from_xml(std::sync::Arc::new(xml.into_bytes())).unwrap())
+    }
+
+    #[test]
+    fn each_style_is_scanned_once_however_many_runs_ask() {
+        let link = |i: usize, parent: usize| {
+            format!(
+                r#"<w:style w:type="character" w:styleId="S{i}"><w:basedOn w:val="S{parent}"/><w:rPr><w:b/></w:rPr></w:style>"#
+            )
+        };
+        let chain: String = (0..4000).map(|i| link(i, i + 1)).collect();
+        let mut chain = styles(&chain);
+        let start = chain.find("S0").unwrap();
+        for _ in 0..250 {
+            assert!(!chain.resolve(start));
+        }
+        assert_eq!(chain.scans, 4000);
+        // A cycle is walked once too, from any of its styles.
+        let cycle: String = (0..3000).map(|i| link(i, (i + 1) % 3000)).collect();
+        let mut cycle = styles(&cycle);
+        for i in (0..3000).step_by(7) {
+            let at = cycle.find(&format!("S{i}")).unwrap();
+            assert!(!cycle.resolve(at));
+        }
+        assert_eq!(cycle.scans, 3000);
     }
 }

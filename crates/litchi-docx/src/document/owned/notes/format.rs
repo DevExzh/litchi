@@ -142,7 +142,7 @@ impl Edit<Package> {
             return Err(refused(Refusal::ComplexRun));
         }
         // Only a color change reads the styles part.
-        let inherited = match format.color {
+        let mut inherited = match format.color {
             Some(_) => Some(Inherited::new(self.styles_payload()?)),
             None => None,
         };
@@ -158,13 +158,11 @@ impl Edit<Package> {
             }
             // A text fill or outline, the run's own or an inherited one,
             // would keep painting over the new color.
-            if let Some(inherited) = &inherited
+            if let Some(inherited) = &mut inherited
                 && (run.paint
                     || inherited.paints(
                         run,
-                        note.paragraphs
-                            .get(run.paragraph)
-                            .map_or(&[], Vec::as_slice),
+                        note.paragraphs.get(run.paragraph).and_then(Option::as_ref),
                     ))
             {
                 return Err(refused(Refusal::UnmodelledProperty));
