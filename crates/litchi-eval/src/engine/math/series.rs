@@ -3,23 +3,70 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 use rand::RngExt;
 
-use super::helpers::flatten_numeric_values;
+use crate::engine::aggregate::sum::for_each_number;
 
 pub(crate) fn eval_sumsq(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    let mut total = 0.0f64;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |value| {
-            if let Some(n) = to_number(value) {
-                total += n * n;
-            }
-            Ok(())
-        })?;
+    let mut total = 0.0;
+    let error = for_each_number(ctx, current_sheet, args, |n| total += n * n)?;
+    Ok(error.unwrap_or(CellValue::Float(total)))
+}
+
+/// Pair by position and skip a pair containing a non-numeric member.
+/// Materialize only the first input, as cells are read.
+fn paired_sum(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    term: fn(f64, f64) -> f64,
+) -> Result<CellValue> {
+    let [left, right] = args else {
+        return Ok(CellValue::Error("#VALUE!".to_owned()));
+    };
+    let mut error = None;
+    let mut inputs = Vec::new();
+    for_each_value_in_expr(ctx, current_sheet, left, |v| {
+        if matches!(v, CellValue::Error(_)) {
+            error.get_or_insert_with(|| v.clone());
+        }
+        inputs.push(to_number(v));
+        Ok(())
+    })?;
+    if let Some(error) = error {
+        return Ok(error);
     }
-    Ok(CellValue::Float(total))
+    let mut inputs = inputs.into_iter();
+    let mut total = None;
+    for_each_value_in_expr(ctx, current_sheet, right, |v| {
+        match inputs.next() {
+            None => {
+                error.get_or_insert_with(|| CellValue::Error("#N/A".to_owned()));
+            },
+            Some(_) if matches!(v, CellValue::Error(_)) => {
+                error.get_or_insert_with(|| v.clone());
+            },
+            Some(Some(x)) => {
+                if let Some(y) = to_number(v) {
+                    total = Some(total.unwrap_or(0.0) + term(x, y));
+                }
+            },
+            Some(None) => {},
+        }
+        Ok(())
+    })?;
+    if !inputs.as_slice().is_empty() {
+        return Ok(CellValue::Error("#N/A".to_owned()));
+    }
+    if let Some(error) = error {
+        return Ok(error);
+    }
+    Ok(match total {
+        Some(total) => CellValue::Float(total),
+        None => CellValue::Error("#DIV/0!".to_owned()),
+    })
 }
 
 pub(crate) fn eval_sumx2my2(
@@ -27,23 +74,7 @@ pub(crate) fn eval_sumx2my2(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 2 {
-        return Ok(CellValue::Error(
-            "SUMX2MY2 expects 2 arguments (array_x, array_y)".to_string(),
-        ));
-    }
-    let x_vals = flatten_numeric_values(ctx, current_sheet, &args[0])?;
-    let y_vals = flatten_numeric_values(ctx, current_sheet, &args[1])?;
-    if x_vals.len() != y_vals.len() {
-        return Ok(CellValue::Error(
-            "SUMX2MY2 requires arrays of the same size".to_string(),
-        ));
-    }
-    let total = x_vals
-        .iter()
-        .zip(y_vals.iter())
-        .fold(0.0, |acc, (&x, &y)| acc + x * x - y * y);
-    Ok(CellValue::Float(total))
+    paired_sum(ctx, current_sheet, args, |x, y| x * x - y * y)
 }
 
 pub(crate) fn eval_sumx2py2(
@@ -51,23 +82,7 @@ pub(crate) fn eval_sumx2py2(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 2 {
-        return Ok(CellValue::Error(
-            "SUMX2PY2 expects 2 arguments (array_x, array_y)".to_string(),
-        ));
-    }
-    let x_vals = flatten_numeric_values(ctx, current_sheet, &args[0])?;
-    let y_vals = flatten_numeric_values(ctx, current_sheet, &args[1])?;
-    if x_vals.len() != y_vals.len() {
-        return Ok(CellValue::Error(
-            "SUMX2PY2 requires arrays of the same size".to_string(),
-        ));
-    }
-    let total = x_vals
-        .iter()
-        .zip(y_vals.iter())
-        .fold(0.0, |acc, (&x, &y)| acc + x * x + y * y);
-    Ok(CellValue::Float(total))
+    paired_sum(ctx, current_sheet, args, |x, y| x * x + y * y)
 }
 
 pub(crate) fn eval_sumxmy2(
@@ -75,23 +90,7 @@ pub(crate) fn eval_sumxmy2(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 2 {
-        return Ok(CellValue::Error(
-            "SUMXMY2 expects 2 arguments (array_x, array_y)".to_string(),
-        ));
-    }
-    let x_vals = flatten_numeric_values(ctx, current_sheet, &args[0])?;
-    let y_vals = flatten_numeric_values(ctx, current_sheet, &args[1])?;
-    if x_vals.len() != y_vals.len() {
-        return Ok(CellValue::Error(
-            "SUMXMY2 requires arrays of the same size".to_string(),
-        ));
-    }
-    let total = x_vals.iter().zip(y_vals.iter()).fold(0.0, |acc, (&x, &y)| {
-        let diff = x - y;
-        acc + diff * diff
-    });
-    Ok(CellValue::Float(total))
+    paired_sum(ctx, current_sheet, args, |x, y| (x - y) * (x - y))
 }
 
 pub(crate) fn eval_seriessum(
@@ -187,6 +186,9 @@ pub(crate) fn eval_sequence(
     }
 
     let _step = step; // Avoid unused warning for now
+    if ctx.requires_scalar() && (rows != 1 || cols != 1) {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
     // Since CellValue doesn't support arrays yet, return the first value (start)
     Ok(CellValue::Float(start))
 }
@@ -390,6 +392,34 @@ mod tests {
     }
 
     #[test]
+    fn paired_sums_keep_numeric_pairs_and_surface_input_errors() {
+        use crate::parser::parse_expression;
+        let engine = TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(3));
+        engine.set_cell("Sheet1", 2, 1, CellValue::String("7".into()));
+        engine.set_cell("Sheet1", 3, 1, CellValue::Int(10));
+        engine.set_cell("Sheet1", 1, 2, CellValue::Int(2));
+        engine.set_cell("Sheet1", 2, 2, CellValue::Int(8));
+        engine.set_cell("Sheet1", 4, 2, CellValue::Error("#REF!".into()));
+        for (name, expected) in [("SUMX2MY2", 5.0), ("SUMX2PY2", 13.0), ("SUMXMY2", 1.0)] {
+            for (right, want) in [
+                ("A1:A3,B1:B3", CellValue::Float(expected)),
+                ("A2:A3,B2:B3", CellValue::Error("#DIV/0!".into())),
+                ("A1:A2,B1:B3", CellValue::Error("#N/A".into())),
+                ("A1:A4,B1:B4", CellValue::Error("#REF!".into())),
+                ("B1:B4,A1:A4", CellValue::Error("#REF!".into())),
+            ] {
+                let expr = parse_expression("Sheet1", &format!("{name}({right})")).unwrap();
+                assert_eq!(
+                    evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                    want,
+                    "{name} {right}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn test_eval_sumx2my2() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();
@@ -470,7 +500,7 @@ mod tests {
         ];
         let result = eval_sumxmy2(ctx, "Sheet1", &args).unwrap();
         match result {
-            CellValue::Error(e) => assert!(e.contains("same size")),
+            CellValue::Error(e) => assert_eq!(e, "#N/A"),
             _ => panic!("Expected Error result"),
         }
     }

@@ -193,7 +193,7 @@ pub(crate) fn resolve<'f, F: Flavor>(
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::<F>::new(file), query.clone())?;
         #[cfg(feature = "pages")]
-        super::pages::check_note_query(file, walk.plan())?;
+        super::pages::check_query(file, walk.plan())?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(refusal(
                 Code::InvalidSelector,
@@ -320,6 +320,24 @@ pub(crate) fn font_property(
     Ok(true)
 }
 
+/// The decimal stored by iWork is the shortest spelling of the binary64
+/// value. A cast back to an integer would accept 2^60 even though that
+/// spelling is a different integer, and reject 1000000000000000100 even
+/// though the decimal survives.
+#[cfg(any(feature = "pages", feature = "keynote", feature = "numbers"))]
+pub(super) fn cell_integer(value: i64) -> Result<f64> {
+    let number = value as f64;
+    if value.unsigned_abs() > 1 << f64::MANTISSA_DIGITS
+        && number.to_string().parse::<i64>() != Ok(value)
+    {
+        return Err(refusal(
+            Code::InvalidValue,
+            "the iWork cell cannot store this integer without rounding",
+        ));
+    }
+    Ok(number)
+}
+
 /// A table-cell value of a `text` or `value` key: text, a finite number,
 /// a boolean, or `None` (clear) for `null`.
 #[cfg(any(feature = "keynote", feature = "pages"))]
@@ -341,7 +359,7 @@ pub(crate) fn cell_scalar(key: &str, value: &PropValue<'_>) -> Result<CellScalar
                 None => CellScalar::Empty,
                 Some(Scalar::Text(text)) => CellScalar::Text(text.to_owned()),
                 Some(Scalar::Bool(flag)) => CellScalar::Boolean(flag),
-                Some(Scalar::Int(number)) => CellScalar::Number(number as f64),
+                Some(Scalar::Int(number)) => CellScalar::Number(cell_integer(number)?),
                 Some(Scalar::Number(number)) if number.is_finite() => CellScalar::Number(number),
                 Some(other) => {
                     return Err(refusal(

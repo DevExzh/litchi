@@ -221,6 +221,11 @@ impl ConversionLocation {
                 column: Some(column as usize),
                 ..Self::empty(LocationKind::Column)
             },
+            Core::SheetObject { sheet, index } => Self {
+                sheet: Some(sheet),
+                index: Some(index),
+                ..Self::empty(LocationKind::SheetObject)
+            },
             Core::DefinedName { index } => Self {
                 index: Some(index),
                 ..Self::empty(LocationKind::DefinedName)
@@ -270,10 +275,14 @@ pub struct ConversionReason {
     chart_feature: Option<ChartFeature>,
     /// The target ceiling for an `ExceedsTargetLimit` finding.
     limit: Option<TargetLimit>,
-    /// The observed value or producer-supplied value.
+    /// The observed value, required attribute count or producer-supplied value.
     value: Option<u64>,
     /// The largest value accepted by the target.
     maximum: Option<u64>,
+    /// Zero-based source PivotCache index for a saved-records limit.
+    cache_index: Option<u16>,
+    /// Number of affected PivotTable formatting or selection rules.
+    count: Option<u16>,
     /// The ignored producer field or qualified unmapped source item.
     field: Option<String>,
     /// The unreadable property-set stream or the omitted compound-file entry.
@@ -284,7 +293,7 @@ pub struct ConversionReason {
     source_image: Option<ImageKind>,
     /// The target image encoding, when applicable.
     target_image: Option<ImageKind>,
-    /// Debug detail retained only for a future core variant.
+    /// The PivotTable explanation, or debug detail for an unknown variant.
     detail: Option<String>,
 }
 
@@ -299,6 +308,8 @@ impl ConversionReason {
             limit: None,
             value: None,
             maximum: None,
+            cache_index: None,
+            count: None,
             field: None,
             stream: None,
             dropped: None,
@@ -328,6 +339,19 @@ impl ConversionReason {
                 result.value = Some(u64::from(*value));
             },
             Core::AssumedImageDpi { dpi } => result.value = Some(u64::from(*dpi)),
+            Core::PivotCacheRecordsAttributeLimit {
+                cache_index,
+                required,
+                maximum,
+            } => {
+                result.cache_index = Some(*cache_index);
+                result.value = Some(*required as u64);
+                result.maximum = Some(*maximum as u64);
+            },
+            Core::PivotFormattingRules { count } | Core::PivotSelectionRules { count } => {
+                result.count = Some(*count);
+            },
+            Core::PivotTable { detail } => result.detail = Some((*detail).to_owned()),
             Core::UnmappedSourceItem { name } => result.field = Some(name.clone()),
             Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
@@ -547,4 +571,63 @@ pub(crate) fn target(object: &Bound<'_, PyAny>) -> PyResult<FileFormat> {
             .extract();
     }
     object.extract()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use litchi_convert::{Reason, TargetLimit as CoreLimit};
+
+    #[test]
+    fn pivot_limits_retain_the_source_cache_and_attribute_counts() {
+        let records = ConversionReason::from_core(&Reason::PivotCacheRecordsAttributeLimit {
+            cache_index: 3,
+            required: 900,
+            maximum: 800,
+        });
+        assert_eq!(records.kind, ReasonKind::PivotCacheRecordsAttributeLimit);
+        assert_eq!(records.cache_index, Some(3));
+        assert_eq!((records.value, records.maximum), (Some(900), Some(800)));
+
+        for (limit, expected) in [
+            (
+                CoreLimit::PivotCacheDefinitionAttributes,
+                TargetLimit::PivotCacheDefinitionAttributes,
+            ),
+            (
+                CoreLimit::PivotTableAttributes,
+                TargetLimit::PivotTableAttributes,
+            ),
+        ] {
+            let reason = ConversionReason::from_core(&Reason::ExceedsTargetLimit {
+                limit,
+                value: 500,
+                maximum: 400,
+            });
+            assert_eq!(reason.limit, Some(expected));
+            assert_eq!((reason.value, reason.maximum), (Some(500), Some(400)));
+            assert_eq!(reason.detail, None);
+        }
+    }
+
+    #[test]
+    fn pivot_format_and_selection_losses_retain_their_rule_counts() {
+        for (source, kind, count) in [
+            (
+                Reason::PivotFormattingRules { count: 2 },
+                ReasonKind::PivotFormattingRules,
+                Some(2),
+            ),
+            (
+                Reason::PivotSelectionRules { count: 1 },
+                ReasonKind::PivotSelectionRules,
+                Some(1),
+            ),
+            (Reason::PivotCellStyles, ReasonKind::PivotCellStyles, None),
+            (Reason::PivotTableStyle, ReasonKind::PivotTableStyle, None),
+        ] {
+            let reason = ConversionReason::from_core(&source);
+            assert_eq!((reason.kind, reason.count), (kind, count));
+        }
+    }
 }

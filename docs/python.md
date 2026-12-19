@@ -342,6 +342,9 @@ with open("presentation.pptx", "rb") as f:
 - Word sources can target DOC, DOCX, ODT and RTF. For example,
   `open("draft.odt").convert_to("rtf").output` contains the RTF bytes.
   The target accepts a `FileFormat` member or text understood by `FileFormat.parse`.
+- Export XLS, XLSX or XLSB workbooks to ODS with
+  `open("budget.xlsx").convert_to("ods")`. Check `report.findings` on the
+  result before using its `output` bytes.
 - Pass `upgrade_biff8=True` to `File.convert_to(FileFormat.Xls, ...)` or
   `File.export("editable.xls", ...)` to upgrade an Excel 4.0 worksheet or Excel
   5.0/95 workbook. The export requires a new path. Inspect `report.findings`
@@ -364,9 +367,19 @@ with open("presentation.pptx", "rb") as f:
   `detail`. `ConversionLocation` exposes `kind`, optional story/index/sheet,
   table/row/column and range coordinates, shape-container metadata, slide and
   detail fields.
+  For a `LocationKind.SheetObject` finding, `location.sheet` is the zero-based
+  worksheet index. Within that sheet, `location.index` counts objects of
+  the affected category in source order, starting at zero.
 - **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
   `maximum`, producer `field`, the unreadable `stream` and the
   `PropertyGroup` it `dropped`, source/target image kinds and detail.
+  For `ReasonKind.XlsbValidationOrigin`, spreadsheet readers disagree about
+  the origin of a relative validation formula. For a missing PivotTable,
+  `ReasonKind.PivotTable` gives the cause in `reason.detail`. PivotTable
+  formatting and selection findings expose the affected rule `count`.
+  `ReasonKind.PivotCacheRecordsAttributeLimit` identifies the source
+  `cache_index`, the required XML attribute count in `value` and the
+  configured `maximum`.
 - `ReasonKind.CommentAuthorNormalized`: an XLSX note had no author. XLS output
   retains its text and cell coordinates while using one neutral space for the
   required BIFF author field. `OnLoss.Fail` refuses this degraded conversion.
@@ -405,7 +418,7 @@ with open("presentation.pptx", "rb") as f:
 - **`Document.open(path)`**: Open a Word document
 - **`Document.text()`**: Extract all text
 - **`Document.paragraphs()`**: Get all paragraphs
-- **`Document.tables()`**: Get all tables
+- **`Document.tables()`** includes Pages body tables with their saved formula results.
 - **`Paragraph.text()`**: Get paragraph text
 - **`Paragraph.runs()`**: Get text runs
 - **`Run.text()`**: Get run text
@@ -423,7 +436,7 @@ with open("presentation.pptx", "rb") as f:
 - **`Presentation.text()`**: Extract all text
 - **`Presentation.slide_count()`**: Get number of slides
 - **`Presentation.slides()`**: Get all slides
-- **`Slide.text()`**: Get slide text
+- **`Slide.text()`** includes Keynote table cells in body order and speaker notes at the end.
 
 ### Workbook API
 

@@ -3758,7 +3758,6 @@ fn cell_ranges(
     scan_work: &mut usize,
 ) -> Result<Vec<Option<std::ops::Range<usize>>>, Error> {
     if !offsets.len().is_multiple_of(2)
-        || column_count > offsets.len() / 2
         || expected_cells > offsets.len() / 2
         || expected_cells > column_count
     {
@@ -3772,11 +3771,14 @@ fn cell_ranges(
     charge_scan_work(scan_work, slot_count, path)?;
     let width = if wide { 4 } else { 1 };
     let mut populated = 0usize;
+    // A wide row can end its offsets at its last occupied column.
+    // Keep trailing holes implicit, without allocating to the table width.
+    let represented = slot_count.min(column_count);
     let mut ranges = Vec::new();
     ranges
-        .try_reserve_exact(column_count)
+        .try_reserve_exact(represented)
         .map_err(|_| Error::Allocation {
-            amount: column_count,
+            amount: represented,
             path,
         })?;
     let mut previous = None;
@@ -3844,10 +3846,7 @@ fn cell_range(
         path,
         &mut scan_work,
     )?;
-    ranges
-        .get(column)
-        .cloned()
-        .ok_or(Error::InvalidSource { path })
+    Ok(ranges.get(column).cloned().flatten())
 }
 
 fn copy_bytes(bytes: &[u8], path: Path) -> Result<Arc<[u8]>, Error> {
@@ -5687,7 +5686,7 @@ mod tests {
     use super::{
         ArchiveMutation, CensusBudget, Comment, CommentAuthor, CommentOwnershipCensus,
         CommentReply, CommentStorageFact, CommentTimestamp, Error, LimitKind, MessageRoute, Path,
-        WireLimits, cell_ranges, census_alias_checks, map_core_error,
+        WireLimits, cell_range, cell_ranges, census_alias_checks, map_core_error,
     };
 
     #[test]
@@ -5822,6 +5821,24 @@ mod tests {
             }
         ));
         assert_eq!(scan_work, 3);
+    }
+
+    #[test]
+    fn short_offset_vectors_end_in_implicit_holes() {
+        let offsets = [0, 0, 3, 0];
+        let mut work = 0;
+        assert_eq!(
+            cell_ranges(&offsets, 28, 2, true, 264, Path::Package, &mut work).unwrap(),
+            [Some(0..12), Some(12..28)]
+        );
+        assert_eq!(work, 2);
+        assert_eq!(
+            cell_range(&offsets, 28, 263, 2, true, 264, Path::Package).unwrap(),
+            None
+        );
+        assert!(cell_range(&offsets, 28, 264, 2, true, 264, Path::Package).is_err());
+        assert!(cell_range(&offsets, 28, 263, 3, true, 264, Path::Package).is_err());
+        assert!(cell_range(&[4, 0, 2, 0], 28, 263, 2, true, 264, Path::Package).is_err());
     }
 
     #[test]

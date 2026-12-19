@@ -903,9 +903,10 @@ impl Sheet<'_> {
         Ok(self)
     }
 
-    /// Store `value` as the cached result of an existing scalar formula
-    /// cell, keeping its formula markup (shared-formula members included)
-    /// byte for byte; the cell type follows the value.
+    /// Store `value` as the cached result of an existing single-cell formula,
+    /// keeping its formula markup byte for byte. This includes shared-formula
+    /// members and array formulas whose explicit range is exactly this cell.
+    /// The cell type follows the value.
     ///
     /// ```
     /// # fn main() -> litchi_xlsx::Result<()> {
@@ -927,7 +928,7 @@ impl Sheet<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-input error when the stored cell is not a scalar
+    /// Returns an invalid-input error when the cell lacks a single-cell
     /// formula, the value cannot be written, or the same cell already has a
     /// payload change in this edit.
     pub fn set_cached<'a>(
@@ -943,24 +944,22 @@ impl Sheet<'_> {
             Ok(None) => return Err(invalid("worksheet edit target disappeared")),
             Err(error) => return Err(error),
         };
-        let (scalar, source_same) = match sheet.store() {
+        let (single_result, source_same) = match sheet.store() {
             Ok(store) => match store.entry(address).map(|stored| &stored.cell) {
-                Some(Cell::Formula(formula))
-                    if matches!(formula.kind(), crate::formula::Kind::Scalar) =>
-                {
-                    (
-                        true,
-                        formula
-                            .cached()
-                            .is_some_and(|cache| cache.value() == &value),
-                    )
-                },
+                Some(Cell::Formula(formula)) if formula.kind().has_single_result_at(address) => (
+                    true,
+                    formula
+                        .cached()
+                        .is_some_and(|cache| cache.value() == &value),
+                ),
                 _ => (false, false),
             },
             Err(error) => return Err(error),
         };
-        if !scalar {
-            return Err(invalid("a formula cache needs a stored scalar formula"));
+        if !single_result {
+            return Err(invalid(
+                "a formula cache needs a stored single-cell formula",
+            ));
         }
         let pending_payload = self
             .edit

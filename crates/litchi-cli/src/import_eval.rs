@@ -238,7 +238,7 @@ pub(crate) fn evaluate(args: &Evaluate, json: bool, out: &mut impl Write) -> Res
 pub(crate) fn recalculate(args: &Recalculate, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
     let report = file.recalculate(&CalcOptions::new())?;
-    let names = file.workbook()?.worksheet_names()?;
+    let names = report.sheet_names();
     let listed: Vec<Json> = report
         .formulas()
         .iter()

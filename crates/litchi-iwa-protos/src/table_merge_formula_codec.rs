@@ -22,7 +22,7 @@ use crate::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_WORK_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_FIELDS: usize = 64;
-const MERGE_FORMULA_FIELD_COUNT: usize = 26;
+const MAX_MERGE_FORMULA_FIELDS: usize = 26;
 const MERGE_FORMULA_ALLOCATION_COUNT: usize = 10;
 
 /// Finite resources for one fresh native merge formula.
@@ -231,6 +231,7 @@ impl EncodeError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MergeFormulaPlan {
+    fields: usize,
     cfuuid_bytes: usize,
     cross_table_bytes: usize,
     sticky_bytes: usize,
@@ -248,7 +249,8 @@ struct MergeFormulaPlan {
 /// merge.
 ///
 /// Coordinates are inclusive and are kept as unsigned values all the way to
-/// the generated `AbsoluteRangeArchive` messages. In particular,
+/// the generated `AbsoluteRangeArchive` messages. A single row or column
+/// has a begin coordinate and no end coordinate on that axis. In particular,
 /// `u32::MAX` is a valid endpoint and never causes an `end + 1` calculation.
 /// The output is constant-size with respect to the rectangle's area.
 ///
@@ -300,13 +302,13 @@ pub fn encode_merge_formula(
 
     let column_range = projection::AbsoluteRangeArchive {
         begin: begin_column,
-        end: Some(end_column),
+        end: (end_column != begin_column).then_some(end_column),
     };
     let column_range_bytes = encode_message(&column_range, plan.column_range_bytes, options)?;
 
     let row_range = projection::AbsoluteRangeArchive {
         begin: begin_row,
-        end: Some(end_row),
+        end: (end_row != begin_row).then_some(end_row),
     };
     let row_range_bytes = encode_message(&row_range, plan.row_range_bytes, options)?;
 
@@ -356,7 +358,7 @@ pub fn encode_merge_formula(
 
     let report = EncodeReport {
         output_bytes: plan.formula_bytes,
-        fields: MERGE_FORMULA_FIELD_COUNT,
+        fields: plan.fields,
         work_bytes: plan.work_bytes,
         allocations: MERGE_FORMULA_ALLOCATION_COUNT,
     };
@@ -384,11 +386,15 @@ fn plan_merge_formula(
         varint_field_len(3, 1),
         varint_field_len(4, 1),
     ])?;
-    let column_range_bytes = sum([
-        varint_field_len(1, begin_column),
-        varint_field_len(2, end_column),
-    ])?;
-    let row_range_bytes = sum([varint_field_len(1, begin_row), varint_field_len(2, end_row)])?;
+    let axis_bytes = |begin, end| {
+        if begin == end {
+            Ok(varint_field_len(1, begin))
+        } else {
+            sum([varint_field_len(1, begin), varint_field_len(2, end)])
+        }
+    };
+    let column_range_bytes = axis_bytes(begin_column, end_column)?;
+    let row_range_bytes = axis_bytes(begin_row, end_row)?;
     let colon_tract_bytes = sum([
         bytes_field_len(3, column_range_bytes)?,
         bytes_field_len(4, row_range_bytes)?,
@@ -445,6 +451,9 @@ fn plan_merge_formula(
     ])?;
 
     Ok(MergeFormulaPlan {
+        fields: MAX_MERGE_FORMULA_FIELDS
+            - usize::from(begin_column == end_column)
+            - usize::from(begin_row == end_row),
         cfuuid_bytes,
         cross_table_bytes,
         sticky_bytes,
@@ -466,9 +475,9 @@ fn enforce_limits(plan: &MergeFormulaPlan, options: EncodeOptions) -> Result<(),
             maximum: options.max_output_bytes,
         }));
     }
-    if MERGE_FORMULA_FIELD_COUNT > options.max_fields {
+    if plan.fields > options.max_fields {
         return Err(EncodeError::Limit(EncodeLimit::Fields {
-            observed: MERGE_FORMULA_FIELD_COUNT,
+            observed: plan.fields,
             maximum: options.max_fields,
         }));
     }
@@ -579,7 +588,7 @@ fn verify_generated_shape(
     let options = buffa::DecodeOptions::new()
         .with_recursion_limit(8)
         .with_max_message_size(source.len())
-        .with_unknown_field_limit(MERGE_FORMULA_FIELD_COUNT)
+        .with_unknown_field_limit(MAX_MERGE_FORMULA_FIELDS)
         .with_element_memory_limit(crate::lazy_view_element_memory_limit(source.len()));
     let root: projection::FormulaArchiveLazyView<'_> = options
         .decode_lazy_view(source)
@@ -812,14 +821,19 @@ fn verify_colon_tract(
 fn verify_absolute_range(source: &[u8], begin: u32, end: u32) -> Result<(), EncodeError> {
     let mut fields = source;
     let actual_begin = read_u32(&mut fields, 1)?;
-    let actual_end = read_u32(&mut fields, 2)?;
-    if !fields.is_empty() || actual_begin != begin || actual_end != end {
+    let expected_end = (begin != end).then_some(end);
+    let actual_end = if fields.is_empty() {
+        None
+    } else {
+        Some(read_u32(&mut fields, 2)?)
+    };
+    if !fields.is_empty() || actual_begin != begin || actual_end != expected_end {
         return Err(EncodeError::GeneratedOracle);
     }
     let view: projection::AbsoluteRangeArchiveLazyView<'_> =
         projection::AbsoluteRangeArchiveLazyView::decode_lazy(source)
             .map_err(|_| EncodeError::GeneratedOracle)?;
-    if !view.has_begin() || view.begin != begin || view.end != Some(end) {
+    if !view.has_begin() || view.begin != begin || view.end != expected_end {
         return Err(EncodeError::GeneratedOracle);
     }
     Ok(())
@@ -928,6 +942,34 @@ mod tests {
         assert!(huge.len() < 128);
         assert_eq!(huge_report.fields(), report.fields());
         assert!(huge_report.work_bytes() > report.work_bytes());
+    }
+
+    #[test]
+    fn single_axis_tracts_omit_the_end_and_charge_only_stored_fields() {
+        for (r, c, fields) in [(4, 2, 24), (4, 8, 25), (9, 2, 25), (9, 8, 26)] {
+            let (data, report) =
+                encode_merge_formula(OWNER, 4, r, 2, c, EncodeOptions::default()).unwrap();
+            assert_eq!(report.fields(), fields);
+            let exact = EncodeOptions::new(data.len(), fields, report.work_bytes());
+            let (again, measured) = encode_merge_formula(OWNER, 4, r, 2, c, exact).unwrap();
+            assert_eq!(again, data);
+            assert_eq!(measured, report);
+            assert!(matches!(
+                encode_merge_formula(OWNER, 4, r, 2, c, exact.with_max_fields(fields - 1)),
+                Err(EncodeError::Limit(EncodeLimit::Fields { observed, .. })) if observed == fields
+            ));
+            assert!(matches!(
+                encode_merge_formula(
+                    OWNER,
+                    4,
+                    r,
+                    2,
+                    c,
+                    exact.with_max_work_bytes(report.work_bytes() - 1)
+                ),
+                Err(EncodeError::Limit(EncodeLimit::WorkBytes { .. }))
+            ));
+        }
     }
 
     #[test]

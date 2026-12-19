@@ -929,7 +929,7 @@ PAGES_TRANSACTION_FAMILIES: tuple[
         "body_table_catalog",
         "BodyTableCatalog",
         ("table", "catalog"),
-        ("Catalog", "Error", "LimitKind", "Snapshot"),
+        ("Catalog", "Error", "LimitKind", "Object", "Snapshot"),
         {"Catalog": "BodyTableCatalog", "Snapshot": "BodyTableSnapshot"},
     ),
     ("body_table_deletion", "BodyTableDeletion", ("table", "deletion"), PAGES_TRANSACTION_SIX, {}),

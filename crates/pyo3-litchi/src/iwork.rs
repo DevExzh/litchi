@@ -1,15 +1,5 @@
-//! Apple iWork inputs (Pages, Keynote, Numbers) for the read classes.
-//!
-//! `litchi::open` opens iWork packages and package directories as
-//! `File::Pages`, `File::Keynote` and `File::Numbers`, and `litchi_py.open`
-//! returns them as unified files. The family views (`File::document`,
-//! `presentation`, `workbook`) cover iWork in the Rust facade. The
-//! `Document`, `Presentation` and `Workbook` read classes still hold the
-//! opened `File` and project the leaf package it retains: Pages text and one paragraph per
-//! text block, Keynote text and each slide's text, Numbers sheet names and
-//! the sheet/table/cell text layout. These are the projections the classes
-//! made before, now read from the one `File` open instead of a second,
-//! semantic-only open.
+//! Pages text storages and Numbers worksheets for the Python read classes.
+//! Table cells and presentation text use the unified family views.
 
 use litchi::{Code, File, FileFormat};
 
@@ -32,15 +22,6 @@ pub(crate) fn pages(file: &File) -> Result<&litchi::pages::Package, Failure> {
     .ok_or_else(|| not_iwork(FileFormat::Pages))
 }
 
-/// The Keynote package an opened `File::Keynote` retains.
-pub(crate) fn keynote(file: &File) -> Result<&litchi::keynote::Package, Failure> {
-    match file {
-        File::Keynote(handle) => handle.keynote(),
-        _ => None,
-    }
-    .ok_or_else(|| not_iwork(FileFormat::Keynote))
-}
-
 /// The Numbers package an opened `File::Numbers` retains.
 pub(crate) fn numbers(file: &File) -> Result<&litchi::numbers::Package, Failure> {
     match file {
@@ -48,23 +29,6 @@ pub(crate) fn numbers(file: &File) -> Result<&litchi::numbers::Package, Failure>
         _ => None,
     }
     .ok_or_else(|| not_iwork(FileFormat::Numbers))
-}
-
-/// Keep the same categories as the unified text and query readers.
-pub(crate) fn pages_failure(error: litchi::pages::PackageError) -> Failure {
-    Failure::read(&error.into())
-}
-
-/// Classify a Keynote slide read error.
-pub(crate) fn keynote_failure(error: &litchi::keynote::ReadError) -> Failure {
-    use litchi::keynote::ReadError;
-    let code = match error {
-        ReadError::Io(_) => Code::IoError,
-        ReadError::SemanticLimit { .. } | ReadError::PayloadLimit { .. } => Code::LimitExceeded,
-        ReadError::Allocation { .. } => Code::InternalError,
-        _ => Code::CorruptFile,
-    };
-    Failure::new(code, error.to_string())
 }
 
 /// The paragraph-like text values of a Pages document, in section order:
@@ -111,7 +75,7 @@ mod tests {
                 Code::CorruptFile,
             ),
         ] {
-            assert_eq!(super::pages_failure(error).code(), code);
+            assert_eq!(super::Failure::read(&error.into()).code(), code);
         }
     }
 }

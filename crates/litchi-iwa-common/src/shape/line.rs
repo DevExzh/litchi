@@ -86,6 +86,8 @@ impl Segment {
 
     /// The native drawable geometry of this line: the unrotated position,
     /// the `(length, 0)` size and the rotation angle in `0°..360°`.
+    /// The canvas has a downward Y axis. A positive angle rotates the
+    /// local X axis towards the top of the canvas.
     #[must_use]
     pub fn geometry(self) -> (Point, Size, f32) {
         let delta_x = self.end.x - self.start.x;
@@ -93,7 +95,14 @@ impl Segment {
         let length = delta_x.hypot(delta_y);
         let center_x = self.start.x + delta_x / 2.0;
         let center_y = self.start.y + delta_y / 2.0;
-        let angle = (delta_y.atan2(delta_x) * DEGREES_PER_RADIAN).rem_euclid(FULL_ROTATION_DEGREES);
+        let angle =
+            ((-delta_y).atan2(delta_x) * DEGREES_PER_RADIAN).rem_euclid(FULL_ROTATION_DEGREES);
+        // Normalize negative zero and small turns rounded up to 360°.
+        let angle = if angle == 0.0 || angle >= FULL_ROTATION_DEGREES {
+            0.0
+        } else {
+            angle
+        };
         (
             Point {
                 x: center_x - length / 2.0,
@@ -123,13 +132,14 @@ impl Segment {
             || size.width <= 0.0
             || !natural_width.is_finite()
             || natural_width <= 0.0
-            || (size.height - 0.0).abs() > COMPARISON_EPSILON
+            || !size.height.is_finite()
+            || size.height.abs() > COMPARISON_EPSILON
         {
             return Err(Error::InvalidGeometry);
         }
         let radians = angle / DEGREES_PER_RADIAN;
         let half_x = radians.cos() * natural_width / 2.0;
-        let half_y = radians.sin() * natural_width / 2.0;
+        let half_y = -radians.sin() * natural_width / 2.0;
         let center = Point {
             x: position.x + natural_width / 2.0,
             y: position.y,
@@ -212,6 +222,35 @@ mod tests {
 #[cfg(test)]
 mod segment_tests {
     use super::{Error, Point, Segment};
+
+    #[test]
+    fn rotation_uses_a_downward_canvas_y_axis() {
+        let center = Point { x: 40.0, y: 60.0 };
+        for (dx, dy, degrees) in [
+            (20.0, 0.0, 0.0),
+            (0.0, -20.0, 90.0),
+            (-20.0, 0.0, 180.0),
+            (0.0, 20.0, 270.0),
+            (20.0, -20.0, 45.0),
+            (-20.0, 20.0, 225.0),
+        ] {
+            let directed = Segment::new(
+                Point {
+                    x: center.x - dx,
+                    y: center.y - dy,
+                },
+                Point {
+                    x: center.x + dx,
+                    y: center.y + dy,
+                },
+            )
+            .unwrap();
+            let (position, size, angle) = directed.geometry();
+            assert!((angle - degrees).abs() < 0.001);
+            let back = Segment::from_geometry(position, size, degrees, size.width).unwrap();
+            assert!(directed.matches(back));
+        }
+    }
 
     #[test]
     fn segments_round_trip_through_their_geometry() {

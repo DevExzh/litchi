@@ -413,6 +413,7 @@ const SPECS: &[Spec] = &[
             // A native chart-grid fixture exercises the chart
             // get/find/query/view/set checklist cells on a real chart node.
             "iwork/pages/chart-grid-authored-native.pages",
+            "iwork/pages/floating-table.pages",
         ],
     },
     Spec {

@@ -83,7 +83,13 @@ pub(crate) fn eval_dollar(
 
     let rounded = round_to_decimal_places(number, decimals);
     let display_decimals = decimals.max(0) as usize;
-    let text = format_currency_text(rounded, display_decimals, "$");
+    // DOLLAR follows the workbook's regional currency. Both UK and
+    // US English use the same decimal and thousands separators.
+    let symbol = match ctx.current_country_code() {
+        Some(44) => "£",
+        _ => "$",
+    };
+    let text = format_currency_text(rounded, display_decimals, symbol);
     Ok(CellValue::String(text))
 }
 
@@ -172,6 +178,11 @@ pub(crate) fn eval_text(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let value = match value {
         CellValue::Empty => CellValue::Int(0),
         CellValue::Error(_) => return Ok(value),
+        CellValue::String(ref text) if !format_text.contains('@') => {
+            crate::engine::date_time::serial_from_text(text, ctx.is_1904_date_system())
+                .map(CellValue::DateTime)
+                .unwrap_or(value)
+        },
         CellValue::Bool(_) | CellValue::Formula { .. } => {
             return Ok(CellValue::Error("#VALUE!".into()));
         },

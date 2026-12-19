@@ -24,7 +24,7 @@
 //! `litchi_iwa_table::structure::duplicate` engine, and anchors the
 //! copy in the body story the same way.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 
 use litchi_core::Position;
@@ -37,8 +37,7 @@ use litchi_iwa_core::{ArchiveObject, RawMessage};
 use litchi_iwa_text_wire::{RewriteBehavior, StorageRewriteExecutionLimits};
 use litchi_numbers_wire::table_create::{
     self, CALCULATION_ENGINE_MESSAGE_TYPE, FORMULA_OWNER_MESSAGE_TYPE, FORMULA_OWNER_VERSIONS,
-    Frame, OwnerGeometry, Role, Shape, TABLE_INFO_MESSAGE_TYPE, TABLE_MODEL_MESSAGE_TYPE,
-    TableUuid,
+    Frame, OwnerGeometry, Shape, TABLE_INFO_MESSAGE_TYPE, TABLE_MODEL_MESSAGE_TYPE, TableUuid,
 };
 use thiserror::Error as ThisError;
 
@@ -652,47 +651,6 @@ fn declared(template: &ArchiveObject, data: &[u8], remap: &dyn Fn(u64) -> Option
     output
 }
 
-/// The objects a model payload references, sorted, as the host editor's
-/// `table_model_references` lists them: its style and owner references, and its
-/// data store's headers, tiles and lists.
-fn model_references(model: &[u8]) -> Result<Vec<u64>, Error> {
-    const MODEL_FIELDS: [u32; 43] = [
-        3, 24, 25, 26, 27, 18, 19, 20, 21, 30, 36, 48, 5, 34, 35, 38, 46, 49, 60, 61, 62, 63, 64,
-        65, 66, 67, 68, 69, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 85, 86, 87, 88, 89,
-    ];
-    const STORE_FIELDS: [u32; 15] = [2, 4, 5, 6, 11, 12, 16, 13, 15, 17, 18, 19, 20, 21, 22];
-    fn at(data: &[u8], path: &[u32], output: &mut Vec<u64>) -> Result<(), Error> {
-        match path {
-            [] => Ok(()),
-            [last] => {
-                output.extend(table_create::references(data, *last).map_err(storage)?);
-                Ok(())
-            },
-            [first, rest @ ..] => {
-                for payload in repeated_length_delimited_payloads(data, *first)
-                    .map_err(|_error| Error::InvalidSource)?
-                {
-                    at(payload, rest, output)?;
-                }
-                Ok(())
-            },
-        }
-    }
-    let mut output = Vec::new();
-    for field in MODEL_FIELDS {
-        at(model, &[field], &mut output)?;
-    }
-    at(model, &[4, 1, 2], &mut output)?;
-    at(model, &[4, 3, 1, 2], &mut output)?;
-    for field in STORE_FIELDS {
-        at(model, &[4, field], &mut output)?;
-    }
-    output.retain(|identifier| *identifier != 0);
-    output.sort_unstable();
-    output.dedup();
-    Ok(output)
-}
-
 /// The calculation engine (identifier, message index), when the document
 /// has one.
 fn engine(source: &Package) -> Result<Option<(u64, usize)>, Error> {
@@ -1053,9 +1011,11 @@ fn create(source: &Package, anchor: usize, table: &NewTable) -> Result<Commit, E
         .map_err(storage)?
         .ok_or(Error::Refused(Refusal::Unsupported))?;
     let model_object = working.object(template_model)?.clone();
-    let model_template = single(&model_object, TABLE_MODEL_MESSAGE_TYPE)?.to_vec();
-    let owned: BTreeMap<u64, Role> =
-        table_create::owned_storage(&model_template).map_err(storage)?;
+    let (model_template, owned) = table_create::template_storage(
+        single(&model_object, TABLE_MODEL_MESSAGE_TYPE)?,
+        table.rows,
+    )
+    .map_err(storage)?;
     let attachment_object = working.object(template_attachment)?.clone();
     let [attachment_message] = attachment_object.messages.as_slice() else {
         return Err(Error::Refused(Refusal::Unsupported));
@@ -1129,7 +1089,7 @@ fn create(source: &Package, anchor: usize, table: &NewTable) -> Result<Commit, E
     let column_width = double(&model_data, 17)
         .filter(|value| *value > 0.0)
         .ok_or(Error::Refused(Refusal::Unsupported))?;
-    let model_references = model_references(&model_data)?;
+    let model_references = table_create::model_references(&model_data).map_err(storage)?;
     let model_member = working
         .locate(template_model)?
         .ok_or(Error::InvalidSource)?;

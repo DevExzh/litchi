@@ -15,6 +15,7 @@
 | Workbook and sheet directory | ✅ | ✅ | ✅ |
 | Cell values and cached results | ✅ | ✅ | ✅ |
 | Shared strings | ✅ | ✅ | ✅ |
+| Shared-string formatting and pronunciation guides | 🟡 | ✅ | 🟡 |
 | Formula tokens and cached formula values | 🟡 | ✅ | 🟡 |
 | Array, shared, and dynamic-array formulas | 🟡 | ✅ | 🟡 |
 | Defined names and named ranges | ✅ | ✅ | ✅ |

@@ -16,6 +16,9 @@ use crate::{LimitKind, Limits};
 /// The native owner kind of a table's primary calculation-engine owner.
 pub const TABLE_OWNER_KIND: u32 = 1;
 
+/// The calculation owner for a table's merge formulas.
+pub(crate) const MERGE_OWNER_KIND: u64 = 5;
+
 /// A UUID in the two 64-bit words of a native `TSP.UUID`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Uuid {

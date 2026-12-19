@@ -77,19 +77,21 @@ pub(crate) fn eval_lookup(
         lookup_vector.values.clone()
     };
 
-    // Approximate match: the vector is assumed ascending; the result is the
-    // position of the largest value <= lookup_value. A linear scan keeps this
-    // deterministic even when the assumption is violated (Excel's binary
-    // search result is unspecified in that case). Error cells never match.
-    let mut candidate: Option<usize> = None;
+    // For an ascending vector the last smaller item is the closest.
+    // A later smaller item must never displace an exact match.
+    let mut exact = None;
+    let mut approximate = None;
     for (idx, v) in lookup_vector.values.iter().enumerate() {
         if matches!(v, CellValue::Error(_)) {
             continue;
         }
-        if lookup_cmp(v, &lookup_val) != Ordering::Greater {
-            candidate = Some(idx);
+        match lookup_cmp(v, &lookup_val) {
+            Ordering::Equal => exact = Some(idx),
+            Ordering::Less => approximate = Some(idx),
+            Ordering::Greater => {},
         }
     }
+    let candidate = exact.or(approximate);
 
     match candidate {
         Some(idx) => Ok(result_values[idx].clone()),
@@ -173,6 +175,22 @@ mod tests {
             CellValue::Error(e) => assert_eq!(e, "#N/A"),
             _ => panic!("Expected #N/A, got {:?}", result),
         }
+    }
+
+    #[test]
+    fn lookup_retains_the_last_exact_match_before_smaller_values() {
+        let engine = TestEngine::new();
+        engine.add_range("Sheet1", 1, 1, 5, 1, ints(&[1, 4, 4, 7, 2]));
+        engine.add_range("Sheet1", 1, 2, 5, 1, ints(&[10, 20, 30, 40, 50]));
+        let args = vec![
+            num_expr(4.0),
+            range_expr("Sheet1", 1, 1, 5, 1),
+            range_expr("Sheet1", 1, 2, 5, 2),
+        ];
+        assert_eq!(
+            eval_lookup(engine.ctx(), "Sheet1", &args).unwrap(),
+            CellValue::Int(30)
+        );
     }
 
     #[test]

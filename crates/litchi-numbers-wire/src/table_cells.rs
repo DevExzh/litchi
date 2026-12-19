@@ -11,35 +11,12 @@ use std::collections::HashSet;
 
 use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 
-use crate::cell_value::{self, CellValueSource};
+use crate::cell_value::{self, CachedValueSource, CellValueSource};
 pub use crate::table_data_list::Message;
 use crate::{LimitKind, Limits};
 
 /// Native message type for one table tile.
 pub const TILE_MESSAGE_KIND: u32 = 6_002;
-
-// The focused Pages and Keynote projections also resolve textual
-// results stored as sidecar keys on modern formula cells.
-fn stored_result(
-    source: &[u8],
-    limits: &Limits,
-) -> Result<Option<cell_value::CachedValueSource>, cell_value::DecodeError> {
-    use cell_value::CachedValueSource;
-    let result = cell_value::formula_cache(source, limits)?;
-    if result.is_some() || source.first() != Some(&5) {
-        return Ok(result);
-    }
-    let cell = crate::BncCellView::parse(source, limits).map_err(cell_value::DecodeError::Bnc)?;
-    Ok(match cell.cached_scalar() {
-        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_TEXT)) => {
-            cell.formula_text_key().map(CachedValueSource::Text)
-        },
-        Some(crate::CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER)) => {
-            cell.rich_text_identifier().map(CachedValueSource::RichText)
-        },
-        _ => None,
-    })
-}
 
 /// Dimensions and tile geometry already selected by a format adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +97,7 @@ pub struct CellSource<'source> {
     column: u32,
     bytes: &'source [u8],
     value: CellValueSource,
-    pub(crate) cache: Option<cell_value::CachedValueSource>,
+    cache: Option<CachedValueSource>,
 }
 
 impl<'source> CellSource<'source> {
@@ -146,6 +123,12 @@ impl<'source> CellSource<'source> {
     #[must_use]
     pub const fn value(self) -> CellValueSource {
         self.value
+    }
+
+    /// Return the stored result of a formula, before resolving sidecar keys.
+    #[must_use]
+    pub const fn formula_cache(self) -> Option<CachedValueSource> {
+        self.cache
     }
 }
 
@@ -965,20 +948,9 @@ where
                 self.record_budget_error(error);
                 continue;
             }
-            let value = match cell_value::decode_cell_value(cell_bytes, &self.limits) {
-                Ok(value) => value,
-                Err(error) => {
-                    self.record_semantic(TableCellIssue::CellValueDecode {
-                        row: global_row,
-                        column: column_u32,
-                        error,
-                    });
-                    continue;
-                },
-            };
-            let cache = if matches!(value.value, cell_value::ValueSource::Formula(_)) {
-                match stored_result(cell_bytes, &self.limits) {
-                    Ok(cache) => cache,
+            let (value, cache) =
+                match cell_value::decode_cell_value_with_cache(cell_bytes, &self.limits) {
+                    Ok(value) => value,
                     Err(error) => {
                         self.record_semantic(TableCellIssue::CellValueDecode {
                             row: global_row,
@@ -987,10 +959,7 @@ where
                         });
                         continue;
                     },
-                }
-            } else {
-                None
-            };
+                };
             if let Some(physical) = &mut self.recording
                 && let Err(error) = physical.record(
                     CellSource {

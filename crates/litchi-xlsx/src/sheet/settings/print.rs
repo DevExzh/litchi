@@ -239,7 +239,7 @@ fn edited(xml: &[u8], change: &Settings) -> Result<Option<Vec<u8>>> {
             if !Settings::valid_text(text) {
                 return Err(invalid("invalid Excel header or footer"));
             }
-            if old.is_some_and(|s| s.raw().contains("&G")) {
+            if old.is_some_and(|s| Settings::picture_fields(s.raw()).next().is_some()) {
                 return Err(crate::Error::Unsupported {
                     feature: "replacing a header or footer picture",
                 });

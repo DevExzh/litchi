@@ -34,6 +34,112 @@ fn fixture(relative: &str) -> PathBuf {
 
 fn assert_send_sync<T: Send + Sync>() {}
 
+#[test]
+fn stored_results_determine_plain_text_stream_and_byte_limits() -> TestResult {
+    let path = fixture("numbers/formula-events-native.numbers");
+    let expected = "Sheet 1\nshared-model\nKind\nValue\nNote\nNumber\n42.5\n6\nBoolean\ntrue\n北京\nCafé北京\n48.5";
+    let book = Workbook::open(path)?;
+    // Isolate the final text limit from the cost of retaining the source
+    // expressions and the table's shared strings at package ingress.
+    let render = |limit| {
+        let limits = litchi_numbers::SemanticLimits::builder()
+            .max_output_text_bytes(limit)
+            .unwrap()
+            .build()
+            .unwrap();
+        Workbook::from_sheets_with_options(
+            book.sheets().to_vec(),
+            options(litchi_numbers::SourceLimits::DEFAULT, limits),
+        )
+    };
+    assert_eq!(render(expected.len())?.plain_text()?, expected);
+    assert_eq!(book.plain_text()?, expected);
+    assert_eq!(book.text_len(), expected.len());
+    let mut lines = Vec::new();
+    book.for_each_plain_text_line(|line| {
+        lines.push(line.to_owned());
+        true
+    });
+    assert_eq!(lines.join("\n"), expected);
+    assert!(matches!(render(expected.len() - 1),
+        Err(litchi_numbers::workbook::Error::TextTooLarge { observed, limit })
+            if observed == expected.len() && limit == observed - 1));
+    Ok(())
+}
+
+#[test]
+fn empty_cached_text_suppresses_the_expression_but_a_missing_cache_keeps_it() -> TestResult {
+    use litchi_numbers::table::FormulaCachedValue;
+
+    let mut table = TableBuilder::new("Results", Dimensions::new(1, 7));
+    for column in 0..7 {
+        table
+            .set(At::new(0, column), Value::Formula("=A2".to_owned()))
+            .unwrap();
+    }
+    for (column, cache) in [
+        (0, FormulaCachedValue::Text(String::new())),
+        (1, FormulaCachedValue::Boolean(false)),
+        (2, FormulaCachedValue::date(120.0)?),
+        (3, FormulaCachedValue::duration(90.0)?),
+        (4, FormulaCachedValue::duration(60.0)?),
+        (5, FormulaCachedValue::duration(86_400.123)?),
+    ] {
+        table.set_formula_cache(At::new(0, column), cache)?;
+    }
+    let mut sheet = SheetBuilder::new("Summary", 0);
+    assert!(sheet.push_table(table.finish()?).is_ok());
+    let book = Workbook::from_sheets(vec![sheet.finish()])?;
+    let expected =
+        "Summary\nResults\nfalse\n2001-01-01 00:02:00\n1m 30s\n1m 0s\n24h 0m 0.123s\n=A2";
+    assert_eq!(book.plain_text()?, expected);
+    assert_eq!(book.text_len(), expected.len());
+    Ok(())
+}
+
+#[test]
+fn native_error_marker_without_a_message_identifies_the_failing_formula() -> TestResult {
+    let book = Workbook::open(fixture("numbers/cell-value-native.numbers"))?;
+    let table = book.table(0, 0)?.unwrap();
+    let cell = table.stored_cell(At::from_a1("B7")?).unwrap();
+    assert_eq!(cell.value(), &Value::Formula("=(1/0)".into()));
+    assert_eq!(
+        cell.formula_result(),
+        Some(&litchi_numbers::table::FormulaResult::Error(None))
+    );
+    assert_eq!(cell.formula_error(), Some("=(1/0)"));
+    assert_eq!(cell.formula_cache(), None);
+    let text = book.plain_text()?;
+    assert!(text.lines().any(|line| line == "ERROR: =(1/0)"));
+    assert_eq!(book.text_len(), text.len());
+    let mut lines = Vec::new();
+    book.for_each_plain_text_line(|line| {
+        lines.push(line.to_owned());
+        true
+    });
+    assert_eq!(lines.join("\n"), text);
+    Ok(())
+}
+
+#[test]
+fn native_formulas_retain_numeric_and_text_results() -> TestResult {
+    use litchi_numbers::table::FormulaCachedValue;
+
+    let book = Workbook::open(fixture("numbers/formula-events-native.numbers"))?;
+    let table = book.table(0, 0)?.unwrap();
+    for (address, result) in [
+        ("C2", FormulaCachedValue::number(6.0)?),
+        ("C3", FormulaCachedValue::Text("北京".into())),
+        ("B4", FormulaCachedValue::Text("Café北京".into())),
+        ("C4", FormulaCachedValue::number(48.5)?),
+    ] {
+        let position = At::from_a1(address)?;
+        assert!(matches!(table.get(position), Some(Value::Formula(_))));
+        assert_eq!(table.formula_cache(position), Some(&result), "{address}");
+    }
+    Ok(())
+}
+
 fn assert_content_free(error: &DocumentReadError, sentinels: &[&str]) {
     let renderings = [error.to_string(), format!("{error:?}")];
     for sentinel in sentinels {
@@ -674,7 +780,8 @@ fn zip_input_limit_is_exact_across_path_borrowed_and_shared_sources() -> TestRes
 #[test]
 fn semantic_text_is_deterministic_and_excludes_empty_values_and_headers() -> TestResult {
     let document = semantic_document()?;
-    let expected = "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n12.25\n-3.5\nERROR: bad";
+    let expected =
+        "Summary\nTypes\nalpha\n=SUM(A1,2)\n42.5\ntrue\n2001-01-01 00:00:12.250\n-3.5s\nERROR: bad";
     let text = document.plain_text()?;
     assert_eq!(text, expected);
     assert_eq!(document.text_len(), expected.len());
@@ -686,7 +793,7 @@ fn semantic_text_is_deterministic_and_excludes_empty_values_and_headers() -> Tes
 }
 
 #[test]
-fn rooted_formula_source_is_materialized_once_in_semantic_text() -> TestResult {
+fn rooted_formula_keeps_its_source_and_displays_its_stored_zero() -> TestResult {
     let bytes = synthetic_formula_source()?;
     Package::from_bytes(&bytes)?;
     for document in [
@@ -700,7 +807,13 @@ fn rooted_formula_source_is_materialized_once_in_semantic_text() -> TestResult {
             .ok_or_else(|| std::io::Error::other("synthetic formula table is missing"))?;
         assert!(matches!(table.get_a1("A1")?, Some(Value::Formula(value)) if value == "=203"));
         assert!(matches!(table.get_a1("B1")?, Some(Value::Text(value)) if value == "Rich cell"));
-        let expected = "Formula sheet\nFormula table\n=203\nRich cell";
+        // BncCell::set_formula_reference seeds the empty cell with a valid
+        // zero cache. Display it without evaluating the expression.
+        assert_eq!(
+            table.formula_cache(At::new(0, 0)),
+            Some(&litchi_numbers::table::FormulaCachedValue::number(0.0)?)
+        );
+        let expected = "Formula sheet\nFormula table\n0\nRich cell";
         assert_eq!(document.plain_text()?, expected);
         assert_eq!(document.text_len(), expected.len());
         assert_eq!(document.stats().map(|stats| stats.sheet_count), Some(1));

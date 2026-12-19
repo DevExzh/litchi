@@ -4534,7 +4534,19 @@ IWA_NUMBERS_WIRE_CELL_VALUE_PUBLIC_DECODER = re.compile(
     r"[ \t\r\n]*\([^)]*&[ \t\r\n]*\[[ \t\r\n]*u8[ \t\r\n]*\][^)]*\)"
     r"[ \t\r\n]*->[^{;]*\bCellValueSource\b"
 )
+IWA_NUMBERS_WIRE_CELL_VALUE_CACHE_DECODER = re.compile(
+    r"(?ms)^[ \t]*pub[ \t]+fn[ \t]+(?:r#)?decode_cell_value_with_cache\b"
+    r"\s*\([^)]*&\s*\[\s*u8\s*\][^)]*\)"
+    r"\s*->[^{;]*\bCellValueSource\b[^{;]*\bCachedValueSource\b"
+)
 IWA_NUMBERS_WIRE_CELL_VALUE_PUBLIC_TYPES = (
+    (
+        "CachedValueSource",
+        re.compile(
+            r"(?m)^[ \t]*pub[ \t]+(?:enum|struct|union|type)[ \t]+"
+            r"(?:r#)?CachedValueSource\b"
+        ),
+    ),
     (
         "ValueSource",
         re.compile(
@@ -4573,7 +4585,7 @@ IWA_NUMBERS_CELL_VALUE_READER_IMPORT = re.compile(
     r"[^;]*\bcell_value\b[^;]*;"
 )
 IWA_NUMBERS_CELL_VALUE_READER_CALL = re.compile(
-    r"\b(?:r#)?decode_cell_value[ \t\r\n]*\("
+    r"\b(?:r#)?decode_cell_value_with_cache[ \t\r\n]*\("
 )
 IWA_NUMBERS_CELL_VALUE_READER_LEGACY_TYPES = (
     (
@@ -16495,6 +16507,11 @@ def audit_iwa_numbers_wire_cell_value_ownership(
             "Numbers wire cell-value owner must expose a borrowed typed decoder: "
             f"{IWA_NUMBERS_WIRE_CELL_VALUE_SOURCE}"
         )
+    if IWA_NUMBERS_WIRE_CELL_VALUE_CACHE_DECODER.search(wire_code) is None:
+        violations.append(
+            "Numbers wire cell-value owner must decode the value and cache together: "
+            f"{IWA_NUMBERS_WIRE_CELL_VALUE_SOURCE}"
+        )
 
     for label, declaration in IWA_NUMBERS_WIRE_CELL_VALUE_PUBLIC_TYPES:
         match = declaration.search(wire_code)
@@ -16581,8 +16598,7 @@ def audit_iwa_numbers_wire_cell_value_ownership(
             )
         if IWA_NUMBERS_CELL_VALUE_READER_CALL.search(production_code) is None:
             violations.append(
-                "Numbers cell-value reader is missing the shared typed decoder "
-                f"call: {relative}"
+                f"Numbers cell-value reader must call decode_cell_value_with_cache: {relative}"
             )
         for label, pattern in (
             *IWA_NUMBERS_CELL_VALUE_READER_LEGACY_TYPES,
@@ -18972,7 +18988,7 @@ IWA_NUMBERS_WIRE_TABLE_CELLS_REQUIRED_IMPORTS = (
 )
 IWA_NUMBERS_WIRE_TABLE_CELLS_REQUIRED_MARKERS = (
     "decode_tile_with_visitor",
-    "decode_cell_value",
+    "decode_cell_value_with_cache",
     "TableCellIssue",
 )
 
@@ -19407,9 +19423,10 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
             "same_region_set",
         ),
         "owner lifecycle": (
-            ("RemoveOwner", "RootAction::Remove"),
             ("ReplaceOwner", "RootAction::Replace"),
             ("AppendOwner", "RootAction::Append"),
+            ("rewrite_store",),
+            ("replacement_next",),
             ("next_index",),
         ),
         "bounded output": (
@@ -19433,6 +19450,12 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
                 f"Numbers wire table-merge writer is missing {label} marker: "
                 f"{writer_path}"
             )
+
+    # Removing the last formula preserves the native owner and its index cursor.
+    if _table_merge_transaction_has_marker(code, ("RemoveOwner", "RootAction::Remove")):
+        violations.append(
+            f"Numbers wire table-merge writer must preserve the empty owner: {writer_path}"
+        )
 
     if owner_absolute.is_file():
         owner_source = _mask_rust_cfg_test_items(

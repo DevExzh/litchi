@@ -41,7 +41,38 @@ fn preserves_ampersands_and_unrecognized_formatting() {
 }
 
 #[test]
+fn cell_cdata_is_independent_of_header_line_breaks() {
+    let package = OpcPackage::open(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
+        ),
+        litchi_opc::SourceLimits::default(),
+    )
+    .unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let sheet = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    let updated = sheet
+        .replacen("<v>0</v>", "<v><![CDATA[0]]></v>", 1)
+        .replace("Native Excel print fixture", "A\r\nB<![CDATA[\rC]]>&#13;D");
+    assert!(updated.contains("<![CDATA[0]]>"));
+    let header = parse_worksheet_header_footer(updated.as_bytes())
+        .unwrap()
+        .unwrap();
+    assert!(header.odd_header().unwrap().raw().contains("A\nB\nC\rD"));
+    assert_eq!(
+        header.odd_footer(),
+        parse_worksheet_header_footer(sheet.as_bytes())
+            .unwrap()
+            .unwrap()
+            .odd_footer()
+    );
+}
+
+#[test]
 fn rejects_duplicates_order_and_nested_markup() {
+    assert!(parse("<headerFooter><![CDATA[unwrapped]]></headerFooter>").is_err());
+    assert!(parse("<![CDATA[unwrapped]]>").is_err());
     assert!(parse("<headerFooter><oddFooter/><oddHeader/></headerFooter>").is_err());
     assert!(parse("<headerFooter><oddHeader/><oddHeader/></headerFooter>").is_err());
     assert!(parse("<headerFooter><oddHeader><b/></oddHeader></headerFooter>").is_err());

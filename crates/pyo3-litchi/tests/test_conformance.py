@@ -17,7 +17,7 @@ import os
 import unittest
 from typing import Dict, List, Tuple
 
-from _support import TEST_DATA, L
+from _support import TEST_DATA, L, fixture
 from _typecheck import violations
 from litchi_py import File, FileFormat, LitchiError, ViewMode
 from litchi_py.types import (
@@ -96,6 +96,15 @@ class ConformanceTests(unittest.TestCase):
                 continue
             with self.subTest(format=format):
                 self.assertConforms(file.capabilities(), Capabilities, f"create({format})")
+
+    def test_pages_floating_table_exposes_its_page(self) -> None:
+        file = L.open(fixture("iwork/pages/floating-table.pages"))
+        self.assertConforms(file.capabilities(), Capabilities, "Pages drawing properties")
+        table = file.get("/drawing[2]", 0)
+        self.assertConforms(table, NodeView, "Pages floating table")
+        self.assertEqual(table["format"]["page"], 1)
+        self.assertEqual(table["format"]["name"], "TinyFloatingTable")
+        self.assertEqual(file.query("drawing[type=table]", depth=0), [table])
 
     def test_results_of_every_extension(self) -> None:
         opened_any = 0

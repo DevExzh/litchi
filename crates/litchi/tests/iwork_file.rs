@@ -261,12 +261,10 @@ fn the_numbers_compatibility_fixture_reads_its_rooted_tables() {
     assert_eq!(error.code(), Code::InvalidInput, "{error:?}");
 }
 
-/// Markdown goes through `File`: Pages paragraphs, one `# Slide N`
-/// section per Keynote slide; a Numbers workbook is refused like every
-/// workbook.
+/// Markdown through the file facade for all three iWork formats.
 #[cfg(feature = "markdown")]
 #[test]
-fn pages_and_keynote_convert_to_markdown_through_file() {
+fn iwork_converts_to_markdown_through_file() {
     use litchi::markdown::ToMarkdown;
 
     let pages = litchi::open(fixture("pages/basic.pages")).unwrap();
@@ -292,8 +290,10 @@ fn pages_and_keynote_convert_to_markdown_through_file() {
     );
 
     let numbers = litchi::open(fixture("numbers/basic.numbers")).unwrap();
-    assert_eq!(
-        numbers.to_markdown().unwrap_err().code(),
-        Code::UnsupportedCapability
-    );
+    let markdown = numbers.to_markdown().unwrap();
+    assert!(markdown.starts_with("# Sheet 1\n\n"), "{markdown}");
+    assert!(markdown.contains("| Litchi native Numbers fixture |\n|----------|\n| 42 |"));
+    assert_eq!(numbers.workbook().unwrap().to_markdown().unwrap(), markdown);
+    let directory = litchi::open(fixture("directory/numbers/basic.numbers")).unwrap();
+    assert_eq!(directory.to_markdown().unwrap(), markdown);
 }

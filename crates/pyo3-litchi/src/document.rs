@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use litchi::FileFormat as CoreFormat;
 use litchi::view::document as word;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -20,14 +19,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<TableRow>()?;
     m.add_class::<TableCell>()?;
     Ok(())
-}
-
-/// What a `Document` reads: a unified file of the word-processing family,
-/// including a Pages file whose binding-specific projections use its leaf
-/// package.
-enum Source {
-    File(litchi::File),
-    Pages(litchi::File),
 }
 
 /// Unified Word document interface
@@ -57,21 +48,15 @@ enum Source {
 /// ```
 #[pyclass(frozen, module = "litchi_py")]
 pub struct Document {
-    source: Source,
+    file: litchi::File,
 }
 
 impl Document {
-    fn read(path: &std::path::Path) -> Result<Source, Failure> {
-        match litchi::open(path) {
-            // Keep the binding's existing leaf-backed Pages projection. The
-            // Rust facade also exposes a Pages family view.
-            Ok(file) if file.format() == Some(CoreFormat::Pages) => Ok(Source::Pages(file)),
-            Ok(file) => match file.document() {
-                Ok(_) => Ok(Source::File(file)),
-                Err(error) => Err(Failure::open(&error, Opener::Document)),
-            },
-            Err(error) => Err(Failure::open(&error, Opener::Document)),
-        }
+    fn read(path: &std::path::Path) -> Result<Self, Failure> {
+        let file = litchi::open(path).map_err(|error| Failure::open(&error, Opener::Document))?;
+        file.document()
+            .map_err(|error| Failure::open(&error, Opener::Document))?;
+        Ok(Self { file })
     }
 }
 
@@ -97,8 +82,7 @@ impl Document {
     ///     ProtectedError: (a ValueError) If the document is encrypted
     #[staticmethod]
     fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let source = py.detach(|| Self::read(&path))?;
-        Ok(Document { source })
+        py.detach(|| Self::read(&path)).map_err(PyErr::from)
     }
 
     /// Extract all text from the document
@@ -109,12 +93,8 @@ impl Document {
     /// Raises:
     ///     IoError: (an OSError) If the file changed after it was opened
     fn text(&self, py: Python<'_>) -> PyResult<String> {
-        py.detach(|| match &self.source {
-            Source::File(file) | Source::Pages(file) => {
-                file.text().map_err(|error| Failure::read(&error))
-            },
-        })
-        .map_err(PyErr::from)
+        py.detach(|| self.file.text().map_err(|error| Failure::read(&error)))
+            .map_err(PyErr::from)
     }
 
     /// Get all paragraphs in the document
@@ -122,16 +102,19 @@ impl Document {
     /// Returns:
     ///     List of Paragraph objects
     fn paragraphs(&self, py: Python<'_>) -> PyResult<Vec<Paragraph>> {
-        let paragraphs = py.detach(|| match &self.source {
-            Source::File(file) => file
+        let paragraphs = py.detach(|| {
+            // Pages keeps the Python convention of a paragraph per text storage.
+            if let litchi::File::Pages(_) = &self.file {
+                return Ok(iwork::pages_paragraphs(iwork::pages(&self.file)?)
+                    .into_iter()
+                    .map(ParagraphInner::Pages)
+                    .collect::<Vec<_>>());
+            }
+            self.file
                 .document()
                 .and_then(|document| document.paragraphs())
                 .map(|paragraphs| paragraphs.into_iter().map(ParagraphInner::Word).collect())
-                .map_err(|error| Failure::read(&error)),
-            Source::Pages(file) => Ok(iwork::pages_paragraphs(iwork::pages(file)?)
-                .into_iter()
-                .map(ParagraphInner::Pages)
-                .collect::<Vec<_>>()),
+                .map_err(|error| Failure::read(&error))
         })?;
         Ok(paragraphs
             .into_iter()
@@ -141,32 +124,17 @@ impl Document {
 
     /// Get the readable tables in the document
     ///
-    /// Pages tables follow their anchors in the body story. Tables with
-    /// shared list segments or more than eight segment references are omitted.
+    /// Pages tables follow their body anchors and show saved formula results.
+    /// Tables with shared list segments or more than eight segment references are omitted.
     ///
     /// Returns:
     ///     List of Table objects
     fn tables(&self, py: Python<'_>) -> PyResult<Vec<Table>> {
-        let tables = py.detach(|| match &self.source {
-            Source::File(file) => file
+        let tables = py.detach(|| {
+            self.file
                 .document()
                 .and_then(|document| document.tables())
-                .map_err(|error| Failure::read(&error)),
-            Source::Pages(file) => {
-                use litchi::pages::body::Attachment;
-                let attachments = iwork::pages(file)?
-                    .body_attachments()
-                    .map_err(iwork::pages_failure)?;
-                Ok(attachments
-                    .iter()
-                    .filter_map(|(_, item)| match item {
-                        Attachment::Table(table) => {
-                            Some(word::Table::Pages(Box::new(table.clone())))
-                        },
-                        _ => None,
-                    })
-                    .collect())
-            },
+                .map_err(|error| Failure::read(&error))
         })?;
         Ok(tables.into_iter().map(|inner| Table { inner }).collect())
     }

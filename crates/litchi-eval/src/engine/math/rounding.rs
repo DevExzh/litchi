@@ -1,8 +1,69 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::helpers::{EPS, is_even, number_result, round_away_from_zero};
-use crate::engine::{EvalCtx, evaluate_expression, to_number};
+use crate::engine::{
+    EvalCtx, bin_op::decimal_equal, evaluate_expression, numeric_inputs, to_number,
+};
 use crate::parser::Expr;
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Nearest,
+    Down,
+    Up,
+}
+
+/// Round the magnitude so that ties move away from zero for either sign.
+/// Binary arithmetic can put a decimal tie or integer just across a
+/// rounding boundary, as in 1.005 * 100 or 1.15 * 100.
+fn round_decimal(value: f64, digits: f64, direction: Direction) -> CellValue {
+    let places = digits.trunc();
+    if places > 308.0 || value == 0.0 {
+        return CellValue::Float(value);
+    }
+    if places < -308.0 {
+        return match direction {
+            Direction::Up => CellValue::Error("#NUM!".into()),
+            _ => CellValue::Float(0.0),
+        };
+    }
+    let scale = 10f64.powi(places.abs() as i32);
+    let scaled = if places >= 0.0 {
+        value.abs() * scale
+    } else {
+        value.abs() / scale
+    };
+    // At and above 2^52 the scaled binary64 has no fractional bits.
+    // This also handles overflow of the intermediate product.
+    if scaled >= (1_u64 << 52) as f64 {
+        return CellValue::Float(value);
+    }
+    let boundary = match direction {
+        Direction::Nearest => scaled.floor() + 0.5,
+        Direction::Down | Direction::Up => scaled.round(),
+    };
+    // Only compensate when the integer and half-integer boundaries
+    // remain distinct at the worksheet's decimal precision.
+    let adjusted = if scaled < 1e14 && decimal_equal(scaled, boundary) {
+        boundary
+    } else {
+        scaled
+    };
+    let rounded = match direction {
+        Direction::Nearest => adjusted.round(),
+        Direction::Down => adjusted.floor(),
+        Direction::Up => adjusted.ceil().max(1.0),
+    };
+    if rounded == 0.0 {
+        return CellValue::Float(0.0);
+    }
+    let result = if places >= 0.0 {
+        rounded / scale
+    } else {
+        rounded * scale
+    };
+    CellValue::Float(result.copysign(value))
+}
 
 pub(crate) fn eval_round(
     ctx: EvalCtx<'_>,
@@ -12,23 +73,9 @@ pub(crate) fn eval_round(
     if args.len() != 2 {
         return Ok(CellValue::Error("ROUND expects 2 arguments".to_string()));
     }
-    let num = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let digits = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let x = match to_number(&num) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("ROUND number is not numeric".to_string())),
-    };
-    let d = match to_number(&digits) {
-        Some(n) => n as i32,
-        None => return Ok(CellValue::Error("ROUND digits is not numeric".to_string())),
-    };
-    let factor = 10f64.powi(d.abs());
-    let result = if d >= 0 {
-        (x * factor).round() / factor
-    } else {
-        (x / factor).round() * factor
-    };
-    Ok(CellValue::Float(result))
+    numeric_inputs(ctx, current_sheet, args, |[value, digits]| {
+        round_decimal(value, digits, Direction::Nearest)
+    })
 }
 
 pub(crate) fn eval_rounddown(
@@ -41,31 +88,9 @@ pub(crate) fn eval_rounddown(
             "ROUNDDOWN expects 2 arguments".to_string(),
         ));
     }
-    let num = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let digits = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let x = match to_number(&num) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "ROUNDDOWN number is not numeric".to_string(),
-            ));
-        },
-    };
-    let d = match to_number(&digits) {
-        Some(n) => n as i32,
-        None => {
-            return Ok(CellValue::Error(
-                "ROUNDDOWN digits is not numeric".to_string(),
-            ));
-        },
-    };
-    let factor = 10f64.powi(d.abs());
-    let result = if d >= 0 {
-        (x * factor).trunc() / factor
-    } else {
-        (x / factor).trunc() * factor
-    };
-    Ok(CellValue::Float(result))
+    numeric_inputs(ctx, current_sheet, args, |[value, digits]| {
+        round_decimal(value, digits, Direction::Down)
+    })
 }
 
 pub(crate) fn eval_roundup(
@@ -76,37 +101,9 @@ pub(crate) fn eval_roundup(
     if args.len() != 2 {
         return Ok(CellValue::Error("ROUNDUP expects 2 arguments".to_string()));
     }
-    let num = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let digits = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let x = match to_number(&num) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "ROUNDUP number is not numeric".to_string(),
-            ));
-        },
-    };
-    let d = match to_number(&digits) {
-        Some(n) => n as i32,
-        None => {
-            return Ok(CellValue::Error(
-                "ROUNDUP digits is not numeric".to_string(),
-            ));
-        },
-    };
-    let factor = 10f64.powi(d.abs());
-    let scaled = if d >= 0 { x * factor } else { x / factor };
-    let rounded = if scaled >= 0.0 {
-        scaled.ceil()
-    } else {
-        scaled.floor()
-    };
-    let result = if d >= 0 {
-        rounded / factor
-    } else {
-        rounded * factor
-    };
-    Ok(CellValue::Float(result))
+    numeric_inputs(ctx, current_sheet, args, |[value, digits]| {
+        round_decimal(value, digits, Direction::Up)
+    })
 }
 
 pub(crate) fn eval_floor(
@@ -531,32 +528,15 @@ pub(crate) fn eval_trunc(
             "TRUNC expects 1 or 2 arguments (number, [num_digits])".to_string(),
         ));
     }
-    let num = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let x = match to_number(&num) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("TRUNC number is not numeric".to_string())),
-    };
-    let digits = if args.len() == 2 {
-        let d_expr = evaluate_expression(ctx, current_sheet, &args[1])?;
-        match to_number(&d_expr) {
-            Some(n) => n.trunc() as i32,
-            None => {
-                return Ok(CellValue::Error(
-                    "TRUNC num_digits must be numeric".to_string(),
-                ));
-            },
-        }
-    } else {
-        0
-    };
-    let factor = 10f64.powi(digits.abs());
-    let result = if digits >= 0 {
-        (x * factor).trunc() / factor
-    } else {
-        let d = digits.abs();
-        (x / 10f64.powi(d)).trunc() * 10f64.powi(d)
-    };
-    Ok(number_result(result))
+    numeric_inputs(
+        ctx,
+        current_sheet,
+        args,
+        |[value, digits]| match round_decimal(value, digits, Direction::Down) {
+            CellValue::Float(result) => number_result(result),
+            error => error,
+        },
+    )
 }
 
 pub(crate) fn eval_even(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -669,6 +649,61 @@ mod tests {
         } else {
             Expr::Literal(CellValue::Float(n))
         }
+    }
+
+    #[test]
+    fn rounding_distinguishes_decimal_ties_from_nearby_values() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let ctx = engine.ctx();
+        let round = |number, digits| {
+            eval_round(ctx, "Sheet1", &[num_expr(number), num_expr(digits)]).unwrap()
+        };
+        for (number, digits, expected) in [
+            (305.71 / 400.0, 5., 0.76428),
+            (-6460.95 / 6000.0, 5., -1.07683),
+            (1.005, 2., 1.01),
+            (-1.005, 2., -1.01),
+            (1.0049999999, 2., 1.0),
+            (149.99999999, -2., 100.0),
+            (150., -2., 200.0),
+            (150., -2.5, 200.0),
+            (100_000_000_000_002.0, 0., 100_000_000_000_002.0),
+            (1_000_000_000_000_000.5, 0., 1_000_000_000_000_001.0),
+        ] {
+            assert_eq!(round(number, digits), CellValue::Float(expected));
+        }
+    }
+
+    #[test]
+    fn extreme_digit_counts_do_not_overflow_or_drop_the_number() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let ctx = engine.ctx();
+        for function in [eval_round, eval_rounddown, eval_roundup, eval_trunc] {
+            for high in [309., 2_147_483_648., 1e100] {
+                let check = |value: f64, digits: f64| {
+                    let args = [value, digits].map(|n| Expr::Literal(CellValue::Float(n)));
+                    function(ctx, "Sheet1", &args).unwrap()
+                };
+                assert_eq!(check(3.75, high), CellValue::Float(3.75));
+                assert_eq!(check(f64::MAX, 2.), CellValue::Float(f64::MAX));
+                assert!(matches!(
+                    check(0., -high),
+                    CellValue::Float(0.) | CellValue::Int(0)
+                ));
+            }
+        }
+        let args = [num_expr(3.75), num_expr(-2_147_483_648.)];
+        assert_eq!(eval_trunc(ctx, "Sheet1", &args).unwrap(), CellValue::Int(0));
+        for function in [eval_round, eval_rounddown] {
+            assert_eq!(
+                function(ctx, "Sheet1", &args).unwrap(),
+                CellValue::Float(0.)
+            );
+        }
+        assert_eq!(
+            eval_roundup(ctx, "Sheet1", &args).unwrap(),
+            CellValue::Error("#NUM!".into())
+        );
     }
 
     #[test]

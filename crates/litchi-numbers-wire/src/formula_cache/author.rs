@@ -340,11 +340,18 @@ fn lower<'e>(
             },
         )?,
         FormulaExpression::Function { name, arguments } => {
-            for argument in arguments {
-                lower(argument, output, depth)?;
-            }
             let identifier = function_map::function_identifier(name)
                 .ok_or(Error::UnsupportedDependency(Unsupported::Formula))?;
+            for (index, argument) in arguments.iter().enumerate() {
+                let deferred = codec::is_deferred_argument(identifier, index);
+                if deferred {
+                    push(output, FormulaWriteNode::BeginThunk)?;
+                }
+                lower(argument, output, depth)?;
+                if deferred {
+                    push(output, FormulaWriteNode::EndThunk)?;
+                }
+            }
             push(
                 output,
                 FormulaWriteNode::Function {
@@ -971,5 +978,83 @@ fn map_list(error: formula_list::Error) -> Error {
         },
         formula_list::Error::Allocation { requested } => Error::Allocation { amount: requested },
         _ => Error::InvalidSource,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_formula_writers_delimit_only_deferred_arguments() {
+        use FormulaExpression as E;
+        use FormulaWriteNode as N;
+
+        for (name, id, count, branch_count) in [
+            ("IF", 62, 2, 1),
+            ("IF", 62, 3, 2),
+            ("IFS", 313, 6, 5),
+            ("CHOOSE", 19, 4, 3),
+            ("IFERROR", 235, 2, 0),
+            ("AND", 7, 2, 0),
+            ("OR", 102, 2, 0),
+        ] {
+            let expression = E::Function {
+                name: name.into(),
+                arguments: vec![E::Boolean(true); count],
+            };
+            let mut nodes = Vec::new();
+            lower(&expression, &mut nodes, 0).unwrap();
+            let mut expected = vec![N::Boolean(true)];
+            for index in 1..count {
+                if index <= branch_count {
+                    expected.extend([N::BeginThunk, N::Boolean(true), N::EndThunk]);
+                } else {
+                    expected.push(N::Boolean(true));
+                }
+            }
+            expected.push(N::Function {
+                identifier: id,
+                argument_count: u32::try_from(count).unwrap(),
+            });
+            assert_eq!(nodes, expected, "{name}");
+        }
+
+        let nested = E::Function {
+            name: "IF".into(),
+            arguments: vec![
+                E::Boolean(true),
+                E::Function {
+                    name: "IF".into(),
+                    arguments: vec![E::Boolean(false), E::Text("x".into())],
+                },
+                E::Text("y".into()),
+            ],
+        };
+        let mut nodes = Vec::new();
+        lower(&nested, &mut nodes, 0).unwrap();
+        assert_eq!(
+            nodes,
+            [
+                N::Boolean(true),
+                N::BeginThunk,
+                N::Boolean(false),
+                N::BeginThunk,
+                N::Text("x"),
+                N::EndThunk,
+                N::Function {
+                    identifier: 62,
+                    argument_count: 2
+                },
+                N::EndThunk,
+                N::BeginThunk,
+                N::Text("y"),
+                N::EndThunk,
+                N::Function {
+                    identifier: 62,
+                    argument_count: 3
+                },
+            ]
+        );
     }
 }

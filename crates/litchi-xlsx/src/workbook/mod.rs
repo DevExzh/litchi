@@ -8,6 +8,7 @@
 pub mod comments;
 pub mod data_model;
 pub mod edit;
+pub mod readings;
 pub mod settings;
 pub mod source;
 pub mod worksheet;

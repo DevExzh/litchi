@@ -171,9 +171,9 @@ fn not_found(message: &'static str) -> Error {
     Error::new(Code::NotFound, message).with_format(FileFormat::Numbers)
 }
 
-/// The [`CellValue`] of a Numbers value.
-pub(crate) fn convert(value: &Value, cache: Option<&FormulaCachedValue>) -> CellValue {
-    match value {
+/// The [`CellValue`] of a stored cell, including a saved calculation error.
+fn convert(cell: &litchi_numbers::Cell) -> CellValue {
+    match cell.value() {
         Value::Empty => CellValue::Empty,
         Value::Text(text) => CellValue::String(text.clone()),
         Value::Number(number) => CellValue::Float(number.get()),
@@ -184,7 +184,14 @@ pub(crate) fn convert(value: &Value, cache: Option<&FormulaCachedValue>) -> Cell
         Value::Duration(seconds) => CellValue::Float(seconds.get() / SECONDS_PER_DAY),
         Value::Formula(formula) => CellValue::Formula {
             formula: formula.strip_prefix('=').unwrap_or(formula).to_owned(),
-            cached_value: cache.map(|cache| Box::new(convert_cache(cache))),
+            cached_value: cell
+                .formula_cache()
+                .map(convert_cache)
+                .or_else(|| {
+                    cell.formula_error()
+                        .map(|message| CellValue::Error(message.to_owned()))
+                })
+                .map(Box::new),
             is_array: false,
             array_range: None,
         },
@@ -218,12 +225,8 @@ impl<'a> NumbersSheet<'a> {
 
     fn value_at(&self, row: u32, column: u32) -> CellValue {
         self.table
-            .and_then(|table| {
-                let position = At::new(row, column);
-                table
-                    .get(position)
-                    .map(|value| convert(value, table.formula_cache(position)))
-            })
+            .and_then(|table| table.stored_cell(At::new(row, column)))
+            .map(convert)
             .unwrap_or(CellValue::Empty)
     }
 
@@ -249,7 +252,6 @@ impl<'a> NumbersSheet<'a> {
     /// The stored cells, row-major, straight from the leaf table.
     pub(crate) fn cells(&self) -> Cells<'a> {
         Cells {
-            table: self.table,
             cells: self.table.map(
                 |table| -> Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a> {
                     Box::new(table.iter_cells())
@@ -306,7 +308,6 @@ impl<'a> NumbersSheet<'a> {
 
 /// The stored cells of a [`NumbersSheet`].
 pub(crate) struct Cells<'a> {
-    table: Option<&'a litchi_numbers::Table>,
     cells: Option<Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a>>,
 }
 
@@ -319,10 +320,7 @@ impl Iterator for Cells<'_> {
         Some(Ok(OwnedCell::new(
             position.row() + 1,
             position.column() + 1,
-            convert(
-                cell.value(),
-                self.table.and_then(|table| table.formula_cache(position)),
-            ),
+            convert(cell),
         )))
     }
 }
@@ -359,10 +357,11 @@ mod tests {
     #[test]
     fn dates_and_durations_convert_to_day_serials() {
         let date = Value::Date(litchi_numbers::cell::FiniteF64::new(86_400.0).unwrap());
-        assert_eq!(convert(&date, None), CellValue::DateTime(36_893.0));
+        let value = |v| convert(&litchi_numbers::Cell::new(At::new(0, 0), v));
+        assert_eq!(value(date), CellValue::DateTime(36_893.0));
         let duration = Value::Duration(litchi_numbers::cell::FiniteF64::new(43_200.0).unwrap());
-        assert_eq!(convert(&duration, None), CellValue::Float(0.5));
-        let formula = convert(&Value::Formula("=A1+1".to_owned()), None);
+        assert_eq!(value(duration), CellValue::Float(0.5));
+        let formula = value(Value::Formula("=A1+1".to_owned()));
         assert!(
             matches!(formula, CellValue::Formula { ref formula, cached_value: None, .. } if formula == "A1+1")
         );

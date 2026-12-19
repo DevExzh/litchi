@@ -1,6 +1,6 @@
 //! Serializes the neutral model as a SpreadsheetML (XLSX) package.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write;
 
@@ -9,7 +9,9 @@ use super::model::{
     Border, Cell, Color, Fill, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern,
     RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
+use super::objects::PhoneticFormat;
 use super::opc::{self, PartSpec, Rel, escape};
+use crate::style::cell_format::Scheme;
 
 const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -119,7 +121,10 @@ pub fn write_to_with_parts<W: Write>(
             })
         })?;
     let mut parts = Vec::new();
-    let mut strings = SharedStrings::default();
+    let mut strings = SharedStrings {
+        formats: std::mem::take(&mut objects.phonetic_formats),
+        ..Default::default()
+    };
     let mut workbook_rels = Vec::new();
     let mut dxfs = workbook.styles.dxfs.clone();
     let mut drawings = super::drawing::Parts::default();
@@ -267,9 +272,14 @@ pub fn write_to_with_parts<W: Write>(
     parts.push(PartSpec {
         name: "/xl/styles.xml".to_owned(),
         content_type: CT_STYLES,
-        data: styles_xml(&workbook.styles, &dxfs, workbook.palette.as_deref())
-            .into_bytes()
-            .into(),
+        data: styles_xml(
+            &workbook.styles,
+            &dxfs,
+            workbook.palette.as_deref(),
+            &objects,
+        )
+        .into_bytes()
+        .into(),
         rels: Vec::new(),
     });
     workbook_rels.push(Rel {
@@ -283,7 +293,7 @@ pub fn write_to_with_parts<W: Write>(
         parts.push(PartSpec {
             name: "/xl/sharedStrings.xml".to_owned(),
             content_type: CT_SST,
-            data: strings.xml(&workbook.styles).into_bytes().into(),
+            data: strings.xml(workbook, &objects).into_bytes().into(),
             rels: Vec::new(),
         });
         workbook_rels.push(Rel {
@@ -321,6 +331,7 @@ pub fn write_to_with_parts<W: Write>(
         data: workbook_xml(
             workbook,
             objects.workbook_code_name.as_deref(),
+            objects.calculation_mode,
             &external_ids,
             &pivot_caches,
         )
@@ -366,32 +377,58 @@ pub fn write_to_with_parts<W: Write>(
 /// The shared string table, deduplicated.
 #[derive(Default)]
 struct SharedStrings<'a> {
-    list: Vec<&'a RichText>,
+    list: Vec<u32>,
     index: HashMap<&'a RichText, usize>,
+    formats: BTreeMap<u32, PhoneticFormat>,
+    with_format: HashMap<(&'a RichText, PhoneticFormat), usize>,
     count: usize,
 }
 
+fn text_of(workbook: &Workbook, index: u32) -> &RichText {
+    static EMPTY: RichText = RichText {
+        text: String::new(),
+        runs: Vec::new(),
+        phonetic: None,
+    };
+    workbook.strings.get(index as usize).unwrap_or(&EMPTY)
+}
+
 impl<'a> SharedStrings<'a> {
-    fn add(&mut self, text: &'a RichText) -> usize {
+    fn add(&mut self, source: u32, text: &'a RichText) -> usize {
         self.count += 1;
-        if let Some(index) = self.index.get(text) {
-            return *index;
+        // Keep the common key small. Two otherwise identical strings with
+        // different reading styles require separate shared-string items.
+        let insert = || {
+            self.list.push(source);
+            self.list.len() - 1
+        };
+        if text.phonetic.is_some()
+            && let Some(&format) = self.formats.get(&source)
+        {
+            *self
+                .with_format
+                .entry((text, format))
+                .or_insert_with(insert)
+        } else {
+            *self.index.entry(text).or_insert_with(insert)
         }
-        let index = self.list.len();
-        self.list.push(text);
-        self.index.insert(text, index);
-        index
     }
 
-    fn xml(&self, styles: &Styles) -> String {
+    fn xml(&self, workbook: &Workbook, objects: &super::ObjectParts) -> String {
         let mut xml = format!(
             "{HEADER}<sst xmlns=\"{MAIN_NS}\" count=\"{}\" uniqueCount=\"{}\">",
             self.count,
             self.list.len()
         );
-        for text in &self.list {
+        for &source in &self.list {
             xml.push_str("<si>");
-            rich_text_xml(&mut xml, text, styles);
+            rich_text_xml(
+                &mut xml,
+                text_of(workbook, source),
+                &workbook.styles,
+                self.formats.get(&source).copied(),
+                objects,
+            );
             xml.push_str("</si>");
         }
         xml.push_str("</sst>");
@@ -400,7 +437,13 @@ impl<'a> SharedStrings<'a> {
 }
 
 /// The `<t>` or `<r>` runs (and phonetic runs) of a string item.
-fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
+fn rich_text_xml(
+    xml: &mut String,
+    text: &RichText,
+    styles: &Styles,
+    format: Option<PhoneticFormat>,
+    objects: &super::ObjectParts,
+) {
     if text.runs.is_empty() {
         push_t(xml, &text.text);
     } else {
@@ -427,7 +470,7 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
             xml.push_str("<r>");
             if let Some(font) = styles.fonts.get(run.font as usize) {
                 xml.push_str("<rPr>");
-                font_body(xml, font, true);
+                font_body(xml, font, true, objects.font_scheme(run.font));
                 xml.push_str("</rPr>");
             }
             push_t(xml, &String::from_utf16_lossy(&units[start..end]));
@@ -435,8 +478,8 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
         }
     }
     if let Some(phonetic) = &text.phonetic {
+        let units: Vec<u16> = phonetic.text.encode_utf16().collect();
         for (base_start, base_end, start, end) in &phonetic.runs {
-            let units: Vec<u16> = phonetic.text.encode_utf16().collect();
             let piece = units
                 .get(*start as usize..(*end as usize).min(units.len()))
                 .map(String::from_utf16_lossy)
@@ -445,7 +488,16 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
             push_t(xml, &piece);
             xml.push_str("</rPh>");
         }
-        let _ = write!(xml, "<phoneticPr fontId=\"{}\"/>", phonetic.font);
+        let _ = write!(xml, "<phoneticPr fontId=\"{}\"", phonetic.font);
+        if let Some((kind, alignment)) = format {
+            let _ = write!(
+                xml,
+                " type=\"{}\" alignment=\"{}\"",
+                kind.as_str(),
+                alignment.as_str()
+            );
+        }
+        xml.push_str("/>");
     }
 }
 
@@ -455,13 +507,14 @@ fn push_t(xml: &mut String, text: &str) {
     } else {
         xml.push_str("<t>");
     }
-    xml.push_str(&escape(text));
+    opc::push_cell_text(xml, text);
     xml.push_str("</t>");
 }
 
 fn workbook_xml(
     workbook: &Workbook,
     code_name: Option<&str>,
+    calculation_mode: crate::calculation_properties::Mode,
     external_ids: &[String],
     pivot_caches: &str,
 ) -> String {
@@ -547,7 +600,11 @@ fn workbook_xml(
         }
         xml.push_str("</definedNames>");
     }
-    xml.push_str("<calcPr calcId=\"191029\"/>");
+    xml.push_str("<calcPr calcId=\"191029\"");
+    if calculation_mode != crate::calculation_properties::Mode::Automatic {
+        let _ = write!(xml, " calcMode=\"{}\"", calculation_mode.xml_name());
+    }
+    xml.push_str("/>");
     xml.push_str(pivot_caches);
     xml.push_str("</workbook>");
     xml
@@ -591,7 +648,7 @@ pub(crate) fn color_attributes(color: &Color) -> String {
 }
 
 /// The child elements of a font (`<font>` or `<rPr>`).
-fn font_body(xml: &mut String, font: &Font, run: bool) {
+fn font_body(xml: &mut String, font: &Font, run: bool, scheme: Scheme) {
     if font.bold {
         xml.push_str("<b/>");
     }
@@ -630,6 +687,9 @@ fn font_body(xml: &mut String, font: &Font, run: bool) {
     }
     if font.charset != 0 {
         let _ = write!(xml, "<charset val=\"{}\"/>", font.charset);
+    }
+    if scheme != Scheme::None {
+        let _ = write!(xml, "<scheme val=\"{scheme}\"/>");
     }
 }
 
@@ -745,6 +805,7 @@ fn styles_xml(
     styles: &Styles,
     dxfs: &[super::model::Dxf],
     palette: Option<&[litchi_core::RGBColor]>,
+    objects: &super::ObjectParts,
 ) -> String {
     let mut xml = format!("{HEADER}<styleSheet xmlns=\"{MAIN_NS}\">");
     if !styles.number_formats.is_empty() {
@@ -759,9 +820,9 @@ fn styles_xml(
         xml.push_str("</numFmts>");
     }
     let _ = write!(xml, "<fonts count=\"{}\">", styles.fonts.len());
-    for font in &styles.fonts {
+    for (index, font) in styles.fonts.iter().enumerate() {
         xml.push_str("<font>");
-        font_body(&mut xml, font, false);
+        font_body(&mut xml, font, false, objects.font_scheme(index as u32));
         xml.push_str("</font>");
     }
     let _ = write!(xml, "</fonts><fills count=\"{}\">", styles.fills.len());
@@ -1081,7 +1142,7 @@ fn sheet_xml<'a>(
         }
         xml.push_str("</hyperlinks>");
     }
-    page_setup_xml(&mut xml, sheet);
+    page_setup_xml(&mut xml, sheet, extra.first_page);
     if !extra.drawings.is_empty() {
         super::drawing::reference(&mut xml, index + 1, rels);
     }
@@ -1277,7 +1338,14 @@ fn sheet_data_xml<'a>(
                 }
             } else {
                 let prepared = formulas.next_if(|(index, _, _)| *index == i);
-                cell_xml(xml, workbook, cell, strings, prepared);
+                cell_xml(
+                    xml,
+                    workbook,
+                    cell,
+                    strings,
+                    prepared,
+                    extra.visible_guides.contains(&(row, cell.column)),
+                );
             }
         }
         xml.push_str("</row>");
@@ -1291,12 +1359,15 @@ fn cell_xml<'a>(
     cell: &Cell,
     strings: &mut SharedStrings<'a>,
     prepared: Option<&(usize, FormulaKind, String)>,
+    show_guide: bool,
 ) {
     let _ = write!(xml, "<c r=\"{}\"", cell_ref(cell.row, cell.column));
     if cell.xf != 0 {
         let _ = write!(xml, " s=\"{}\"", cell.xf);
     }
-    let text_of = |index: u32| workbook.strings.get(index as usize);
+    if show_guide {
+        xml.push_str(" ph=\"1\"");
+    }
     let rendered;
     let formula = if let Some((_, kind, text)) = prepared {
         Some((kind, text.as_str()))
@@ -1334,16 +1405,13 @@ fn cell_xml<'a>(
             let _ = write!(xml, "<v>{}</v>", opc::number(*number));
         },
         Value::Text(index) => {
-            static EMPTY: RichText = RichText {
-                text: String::new(),
-                runs: Vec::new(),
-                phonetic: None,
-            };
-            let text = text_of(*index).unwrap_or(&EMPTY);
+            let text = text_of(workbook, *index);
             if formula.is_some() {
-                let _ = write!(xml, "<v>{}</v>", escape(&text.text));
+                xml.push_str("<v>");
+                opc::push_cell_text(xml, &text.text);
+                xml.push_str("</v>");
             } else {
-                let _ = write!(xml, "<v>{}</v>", strings.add(text));
+                let _ = write!(xml, "<v>{}</v>", strings.add(*index, text));
             }
         },
         Value::Bool(flag) => {
@@ -1356,7 +1424,11 @@ fn cell_xml<'a>(
     xml.push_str("</c>");
 }
 
-fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
+fn page_setup_xml(
+    xml: &mut String,
+    sheet: &Sheet,
+    first_page: Option<litchi_sheet::print::PageNumber>,
+) {
     let setup = &sheet.page_setup;
     if setup.print_gridlines
         || setup.print_headings
@@ -1385,6 +1457,7 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
         "<pageMargins left=\"{left}\" right=\"{right}\" top=\"{top}\" bottom=\"{bottom}\" header=\"{header}\" footer=\"{footer}\"/>"
     );
     let has_setup = setup.paper_size.is_some()
+        || first_page.is_some()
         || setup.scale.is_some()
         || setup.fit_width.is_some()
         || setup.fit_height.is_some()
@@ -1396,6 +1469,13 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
         }
         if let Some(scale) = setup.scale {
             let _ = write!(xml, " scale=\"{scale}\"");
+        }
+        if let Some(first_page) = first_page {
+            let number = crate::page_setup::FirstPage::from(first_page).wire();
+            let _ = write!(
+                xml,
+                " firstPageNumber=\"{number}\" useFirstPageNumber=\"1\""
+            );
         }
         if let Some(width) = setup.fit_width {
             let _ = write!(xml, " fitToWidth=\"{width}\"");
@@ -1628,6 +1708,88 @@ fn validations_xml(xml: &mut String, sheet: &Sheet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_styles_distinguish_strings_while_visibility_belongs_to_cells() {
+        use crate::authoring::{ObjectParts, Phonetic};
+        let mut text = RichText::plain("風");
+        text.phonetic = Some(Phonetic {
+            text: "かぜ".to_owned(),
+            font: 0,
+            runs: vec![(0, 1, 0, 2)],
+        });
+        let mut sheet = Sheet::new("Readings");
+        for (column, index) in [2, 0, 1, 2].into_iter().enumerate() {
+            sheet.cells.push(Cell {
+                row: 0,
+                column: column as u32,
+                value: Value::Text(index),
+                xf: 0,
+                formula: None,
+            });
+        }
+        let workbook = Workbook {
+            sheets: vec![sheet],
+            strings: vec![text; 3],
+            ..Default::default()
+        };
+        let mut parts = ObjectParts::default();
+        for index in [1, 2] {
+            parts.set_phonetic_format(
+                index,
+                crate::PhoneticType::Hiragana,
+                crate::PhoneticAlignment::Center,
+            );
+        }
+        parts.show_phonetic(0, 0, 0);
+        let mut output = Vec::new();
+        write_to_with_parts(
+            &workbook,
+            &Options::new(),
+            Default::default(),
+            parts,
+            &mut output,
+        )
+        .unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&output, Default::default()).unwrap();
+        let xml = |path: &str| {
+            let part = package
+                .get_part(&litchi_opc::PackURI::new(path).unwrap())
+                .unwrap();
+            String::from_utf8(part.blob().to_vec()).unwrap()
+        };
+        let strings = xml("/xl/sharedStrings.xml");
+        assert!(strings.contains(r#"count="4" uniqueCount="2""#));
+        assert_eq!(
+            strings
+                .matches(r#"type="Hiragana" alignment="center""#)
+                .count(),
+            1
+        );
+        let cells = xml("/xl/worksheets/sheet1.xml");
+        assert!(cells.contains(r#"<c r="A1" ph="1" t="s"><v>0</v>"#));
+        assert!(cells.contains(r#"<c r="B1" t="s"><v>1</v>"#));
+        for cell in ["C1", "D1"] {
+            assert!(cells.contains(&format!(r#"<c r="{cell}" t="s"><v>0</v>"#)));
+        }
+        let reopened = crate::Package::from_bytes(&output).unwrap();
+        let sheet = reopened.workbook().sheet("Readings").unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        let at = |column| {
+            readings
+                .get(crate::Address::at(0, column).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(at(0).guide.text, "かぜ");
+        assert_eq!(at(0).guide.runs, [(0, 1, 0, 2)]);
+        assert_eq!(at(0).shared_key, at(2).shared_key);
+        assert_ne!(at(0).shared_key, at(1).shared_key);
+        assert!(at(0).visible && !at(2).visible);
+        assert_eq!(at(2).alignment, crate::PhoneticAlignment::Center);
+        assert_eq!(at(1).alignment, crate::PhoneticAlignment::Left);
+        assert_eq!(at(3).kind, crate::PhoneticType::Hiragana);
+    }
 
     #[test]
     fn rendered_formulas_keep_cache_types_escaping_and_array_ranges() {

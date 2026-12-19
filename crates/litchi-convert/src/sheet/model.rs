@@ -2,6 +2,66 @@
 
 pub(crate) use litchi_xlsx::authoring::model::*;
 
+/// Carry only enabled overrides. An automatic page number has no literal
+/// starting value, even if the producer stored one in the setup record.
+pub(super) fn project_first_page(
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+    sheet: usize,
+    number: Option<i32>,
+    recorder: &mut crate::report::Recorder<'_>,
+) -> crate::error::Result<()> {
+    use crate::report::{Category, Location, Reason};
+    let Some(value) = number else { return Ok(()) };
+    if let Some(first) = litchi_sheet::print::PageNumber::new(value) {
+        objects.set_first_page_number(sheet, first);
+        Ok(())
+    } else {
+        recorder.dropped(
+            Category::PrintSettings,
+            Location::Sheet { sheet },
+            Reason::UnreadableSource,
+        )
+    }
+}
+
+/// Picture fields need a print drawing that the writers cannot copy. Keep
+/// the raw codes where possible. The XLSB writer rejects unlinked pictures,
+/// so remove just those fields when writing an XLSB package.
+pub(super) fn repeating_sections(
+    header: Option<&str>,
+    footer: Option<&str>,
+    to_xlsb: bool,
+    location: crate::report::Location,
+    recorder: &mut crate::report::Recorder<'_>,
+) -> crate::error::Result<(Option<String>, Option<String>)> {
+    use crate::report::{Category, Reason};
+    let mut pictures = false;
+    let mut copy = |source: &str| {
+        let mut text = String::with_capacity(source.len());
+        let mut start = 0;
+        for range in litchi_sheet::print::Settings::picture_fields(source) {
+            pictures = true;
+            if !to_xlsb {
+                break;
+            }
+            text.push_str(&source[start..range.start]);
+            start = range.end;
+        }
+        text.push_str(&source[start..]);
+        (!text.is_empty()).then_some(text)
+    };
+    let header = header.and_then(&mut copy);
+    let footer = footer.and_then(copy);
+    if pictures {
+        if header.is_some() || footer.is_some() {
+            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        } else {
+            recorder.dropped(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        }
+    }
+    Ok((header, footer))
+}
+
 /// Supplemental storage indexed by position in the row-major cell list.
 #[derive(Default)]
 pub(crate) struct SheetStorage {

@@ -1,6 +1,7 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use super::super::origin::Branch;
 use super::super::{EvalCtx, evaluate_expression};
 
 pub(crate) fn eval_choose(
@@ -8,31 +9,39 @@ pub(crate) fn eval_choose(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    choose_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The value CHOOSE selects by its index argument.
+pub(crate) fn choose_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 2 {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "CHOOSE expects at least 2 arguments (index_num, value1, ...)".to_string(),
-        ));
+        )));
     }
 
     let index_val = evaluate_expression(ctx, current_sheet, &args[0])?;
     let index = match super::super::to_number(&index_val) {
         Some(n) if n >= 1.0 => n.trunc() as usize,
         _ => {
-            return Ok(CellValue::Error(
+            return Ok(Branch::Value(CellValue::Error(
                 "CHOOSE index_num must be a positive number".to_string(),
-            ));
+            )));
         },
     };
 
     let choices = args.len() - 1;
     if index == 0 || index > choices {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "CHOOSE index_num out of range".to_string(),
-        ));
+        )));
     }
 
-    let choice_expr = &args[index];
-    evaluate_expression(ctx, current_sheet, choice_expr)
+    Ok(Branch::Expr(&args[index]))
 }
 
 #[cfg(test)]

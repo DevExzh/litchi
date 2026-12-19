@@ -37,6 +37,38 @@ fn owners(bytes: &[u8]) -> impl Iterator<Item = File> + '_ {
         })
 }
 
+#[test]
+fn slide_text_joins_styled_runs_and_keeps_cell_paragraphs() {
+    let chart = include_bytes!("../../../../test-data/ooxml/pptx/line-chart.pptx");
+    for file in owners(chart) {
+        assert_eq!(file.text().unwrap(), "My Line Chart");
+    }
+
+    let table = include_bytes!("../../../../test-data/poi/test-data/slideshow/bug62513.pptx");
+    for file in owners(table) {
+        for (path, expected) in [
+            ("/slide[12]/table[1]/tr[2]/tc[3]", "$36,553.39 "),
+            (
+                "/slide[12]/table[1]/tr[8]/tc[2]",
+                "CNIA Rep Travel -\nANIA – Caring Conf =  \n$2551.85",
+            ),
+        ] {
+            let cell = file.get(path).unwrap();
+            assert_eq!(cell.view().text().unwrap().as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn markdown_keeps_table_headers_and_rows_together() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    for file in owners(bytes) {
+        let markdown = file.to_markdown().unwrap();
+        assert!(markdown.contains("| North | South |\n"));
+        assert!(markdown.contains("| 12 | 18 |\n"));
+    }
+}
+
 fn display(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()

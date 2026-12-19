@@ -686,6 +686,51 @@ pub(crate) static WORD: Vocabulary = Vocabulary {
 }
 .indexed();
 
+/// Pages uses the Word path rules and has independent drawings on the page.
+/// Keep the additional path out of the other word-processing formats.
+#[cfg(feature = "pages")]
+pub(crate) static PAGES: Vocabulary = {
+    const DRAWING: &str = "drawing";
+    const fn after_drawing(name: &str) -> usize {
+        matches!(
+            cmp_ascii_ci(name.as_bytes(), DRAWING.as_bytes()),
+            Ordering::Greater
+        ) as usize
+    }
+    const ALIASES: [(&str, &str); WORD.aliases.len() + 1] = {
+        let mut aliases = [(DRAWING, DRAWING); WORD.aliases.len() + 1];
+        let mut i = 0;
+        while i < WORD.aliases.len() {
+            let alias = WORD.aliases[i];
+            aliases[i + after_drawing(alias.0)] = alias;
+            i += 1;
+        }
+        aliases
+    };
+    const ELEMENTS: [ElementRule; WORD.elements.len() + 1] = {
+        let mut rules = [ElementRule::new(DRAWING); WORD.elements.len() + 1];
+        let mut i = 0;
+        while i < WORD.elements.len() {
+            let rule = WORD.elements[i];
+            rules[i + after_drawing(rule.name)] = rule;
+            i += 1;
+        }
+        rules
+    };
+    Vocabulary {
+        family: WORD.family,
+        root: WORD.root,
+        aliases: &ALIASES,
+        elements: &ELEMENTS,
+        roots: "/body, /section[N], /drawing[N], /footnotes or /endnotes",
+        index: AliasIndex::EMPTY,
+    }
+    .indexed()
+};
+
+#[cfg(feature = "pages")]
+const _: () = assert!(well_formed(&PAGES) && names_are_aliases(&PAGES));
+
 /// OpenDocument text: the Word family names plus the elements ODF has as
 /// their own concepts (`h` headings, `list`/`listItem`, `frame`, the
 /// `/metadata` node), with `annotation` and `span` as aliases of `comment`
@@ -1267,6 +1312,8 @@ mod index_tests {
             &super::WORD,
             &super::PRESENTATION,
             &super::WORKBOOK,
+            #[cfg(feature = "pages")]
+            &super::PAGES,
             #[cfg(feature = "odt")]
             &super::ODT,
             #[cfg(feature = "odg")]

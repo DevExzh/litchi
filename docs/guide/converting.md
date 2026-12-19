@@ -120,7 +120,9 @@ For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
-The `litchi-convert` crate’s `ods` feature enables Excel to ODS export.
+With both `conversion` and `ods`, `File::convert_to(FileFormat::Ods)` and
+`File::export` can export XLS, XLSX and XLSB workbooks to ODS. The
+`litchi-convert` crate also provides this exporter through its `ods` feature.
 With `OnLoss::Fail`, the exporter accepts a narrow XLSX subset whose printed
 cells fit on a single page. The occupied grid must stay within A1:C16.
 Cells must have explicit addresses and short, plain decimal values. Supported
@@ -218,7 +220,38 @@ Grouped BIFF findings include the occurrence count and first source offset.
 Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
 Password-to-open encryption and unsupported legacy BIFF versions return errors.
 
+Direct exports from Excel 4.0 and Excel 5.0/95 to XLSX, XLSB and ODS use
+the saved formula results. The report identifies formula records replaced
+by their cached values and omitted content such as chart tabs and defined
+names. A shared formula definition and its member cells count as separate
+records. To keep supported formulas, upgrade to BIFF8 first.
+
 ## Fidelity findings
+
+Conversions between XLS, XLSX and XLSB preserve the calculation mode and
+the position of the leftmost tab independently of the active sheet. If
+worksheets in an XLS file specify different calculation modes, the
+converter uses the first worksheet's mode and reports each conflicting
+sheet. ODS export reports the loss of a non-default calculation mode.
+
+If an XLSX shared formula has no usable source expression, conversion
+keeps its saved result when available and reports the lost formula.
+Strict conversion refuses the loss. Cells with their own usable
+expressions can still be exported as individual formulas.
+
+Excel conversions preserve supported character formatting in shared and
+inline strings. An unformatted prefix stays separate from later font changes.
+Between XLSX and XLSB, formatted text and pronunciation guides keep their
+choice of a fixed typeface, the theme heading font or the theme body font.
+XLSB export reports approximations such as a double underline rendered as
+a single underline.
+
+XLSX and XLSB can exchange pronunciation guides. Each guide ties a reading
+to a range of the base text, and each cell controls whether to show it.
+Reading text stays separate from the cell value. If an XLSB reading has
+no mapping to the base text, XLSX export reports a `CharacterFormatting`
+loss. XLS and ODS exports also report omitted readings. Use
+`ConversionOnLoss::Fail` to refuse those conversions.
 
 Conversion reports distinguish a retained value from a value that had to be
 normalized for the target format. For XLSX → XLS, a note with an empty author

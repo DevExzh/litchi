@@ -63,6 +63,7 @@ pub struct Builder {
     pub(super) theme_family: Option<crate::theme::Family>,
     /// The complete-catalog position of the active tab, when chosen.
     pub(super) active_tab: Option<usize>,
+    pub(super) first_tab: Option<usize>,
     #[cfg(feature = "vba-inspection")]
     pub(super) vba: Option<Arc<Vec<u8>>>,
 }
@@ -123,6 +124,7 @@ impl Builder {
             theme: None,
             theme_family: None,
             active_tab: None,
+            first_tab: None,
             #[cfg(feature = "vba-inspection")]
             vba: None,
         }

@@ -18718,6 +18718,39 @@ fn rewrite_movie_title_operation(
                 violations,
             )
 
+    def test_cell_readers_must_keep_the_shared_formula_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            add_iwa_table_cell_read_scaffold(root)
+            cells = root / boundaries.IWA_NUMBERS_WIRE_TABLE_CELLS_SOURCE
+            cells.write_text(
+                cells.read_text(encoding="utf-8").replace(
+                    "decode_cell_value_with_cache", "decode_cell_value"
+                ),
+                encoding="utf-8",
+            )
+            violations = boundaries.audit_iwa_numbers_wire_table_cells_source_topology(root)
+            self.assertTrue(any("decode_cell_value_with_cache" in v for v in violations), violations)
+
+            for relative in (
+                boundaries.IWA_NUMBERS_WIRE_CELL_VALUE_SOURCE,
+                boundaries.IWA_NUMBERS_WIRE_CELL_VALUE_LIB_SOURCE,
+                boundaries.NUMBERS_EXTRACTOR_SOURCE,
+            ):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((boundaries.ROOT / relative).read_bytes())
+            audit = boundaries.audit_iwa_numbers_wire_cell_value_ownership
+            self.assertEqual(audit(root), [])
+            reader = root / boundaries.NUMBERS_EXTRACTOR_SOURCE
+            reader.write_text(
+                reader.read_text(encoding="utf-8").replace(
+                    "decode_cell_value_with_cache", "decode_cell_value"
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("decode_cell_value_with_cache" in v for v in audit(root)))
+
     def test_numbers_wire_table_cell_owners_retain_shared_routes_and_peer_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -19458,6 +19491,20 @@ fn rewrite_movie_title_operation(
                 destination.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
             writer = root / boundaries.IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE
             original = writer.read_text(encoding="utf-8")
+            audit = boundaries.audit_iwa_numbers_wire_table_merge_writer_source_topology
+            self.assertEqual(audit(root), [])
+            writer.write_text(
+                original + "\nfn clear() { let action = RootAction::Remove; }\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(any("preserve the empty owner" in item for item in audit(root)))
+
+            writer.write_text(
+                original.replace("replacement_next", "discarded_cursor"),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("owner lifecycle" in item for item in audit(root)))
+
             writer.write_text(
                 original.replace("gather_source", "gather_source_removed")
                 + "\nuse litchi_pages::Package;\n",

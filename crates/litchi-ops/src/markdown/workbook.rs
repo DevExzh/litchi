@@ -5,17 +5,18 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use litchi_core::text_output::{DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS};
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use litchi_markdown::ToMarkdown;
 use litchi_markdown::{MarkdownOptions, TableStyle};
 
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
-use crate::WorkbookView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
-use crate::view::workbook::Inner;
 use crate::{Code, Error, Result};
+#[cfg(workbook_view)]
+use crate::{WorkbookView, view::workbook::Inner};
 
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(feature = "numbers")]
+mod numbers;
+
+#[cfg(workbook_view)]
 impl ToMarkdown for WorkbookView<'_> {
     type Error = Error;
 
@@ -23,17 +24,15 @@ impl ToMarkdown for WorkbookView<'_> {
     /// trimmed range supplies the table header, and hidden rows and columns
     /// are included. Merges select HTML; of overlapping merges the first in
     /// row and column order is kept. Hidden tabs carry a marker. Excel
-    /// formulas use their stored results.
+    /// formulas use their stored results. Numbers uses one section per
+    /// worksheet, showing saved results or the formula when there is none.
     ///
     /// # Errors
     ///
     /// Returns the format's read error, or [`Code::LimitExceeded`] if a
     /// sheet's table or the complete output exceeds its budget.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        let mut book = Book {
-            options,
-            out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
-        };
+        let mut book = Book::new(options);
         let result = (|| {
             if options.include_metadata {
                 #[cfg(not(feature = "yaml"))]
@@ -50,7 +49,9 @@ impl ToMarkdown for WorkbookView<'_> {
                         #[cfg(feature = "ods")]
                         Inner::Ods(file) => file.metadata()?,
                         #[cfg(feature = "numbers")]
-                        Inner::Numbers { .. } => None,
+                        Inner::Numbers { package, .. } => {
+                            package.workbook_ref().metadata().cloned()
+                        },
                     };
                     if let Some(metadata) = metadata {
                         book.out
@@ -69,48 +70,14 @@ impl ToMarkdown for WorkbookView<'_> {
                 #[cfg(feature = "ods")]
                 Inner::Ods(file) => file.finish(|| file.write_markdown(&mut book))?,
                 #[cfg(feature = "numbers")]
-                Inner::Numbers { .. } => {
-                    return Err(super::unsupported_format(Some(self.format())));
+                Inner::Numbers { package, catalog } => {
+                    numbers::render(package, catalog, &mut book)?
                 },
             }
-            Ok(book.out.text)
+            Ok(book.finish())
         })();
         result.map_err(|error| super::in_format(error, self.format()))
     }
-}
-
-#[cfg(feature = "pages")]
-pub(super) fn pages_table(
-    markdown: &mut String,
-    options: &MarkdownOptions,
-    table: &litchi_pages::table::read::TableRead,
-    merges: &[litchi_pages::table::merge::Region],
-) -> Result<()> {
-    let mut book = Book {
-        options,
-        out: Limited::new((DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize).saturating_sub(markdown.len())),
-    };
-    let mut grid = book.grid();
-    for region in merges {
-        grid.iwork_merge(
-            region.row(),
-            region.column(),
-            region.end_row(),
-            region.end_column(),
-        )?;
-    }
-    for cell in table.iter_cells() {
-        let at = cell.position();
-        grid.cell(at.row(), at.column(), cell.display_text())?;
-    }
-    book.table(grid)?;
-    markdown.push_str(&book.out.text);
-    Ok(())
-}
-
-#[cfg(feature = "pages")]
-pub(super) fn missing_merges() -> Error {
-    Error::new(Code::CorruptFile, "missing table merge inventory")
 }
 
 struct Limited {
@@ -151,15 +118,12 @@ impl Write for Limited {
 fn byte_limit(_: fmt::Error) -> Error {
     Error::new(
         Code::LimitExceeded,
-        "workbook Markdown exceeds the output byte limit",
+        "Markdown exceeds the output byte limit",
     )
 }
 
 fn cell_limit() -> Error {
-    Error::new(
-        Code::LimitExceeded,
-        "worksheet exceeds the Markdown table cell limit",
-    )
+    Error::new(Code::LimitExceeded, "table exceeds the Markdown cell limit")
 }
 
 pub(crate) struct Book<'a> {
@@ -167,8 +131,24 @@ pub(crate) struct Book<'a> {
     out: Limited,
 }
 
-impl Book<'_> {
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+impl<'a> Book<'a> {
+    pub(super) fn new(options: &'a MarkdownOptions) -> Self {
+        Self {
+            options,
+            out: Limited::new(DEFAULT_MAX_TEXT_OUTPUT_BYTES as usize),
+        }
+    }
+
+    #[cfg(any(feature = "pages", feature = "keynote", feature = "pptx"))]
+    pub(super) fn push(&mut self, value: impl fmt::Display) -> Result<()> {
+        write!(self.out, "{value}").map_err(byte_limit)
+    }
+
+    pub(super) fn finish(self) -> String {
+        self.out.text
+    }
+
+    #[cfg(workbook_view)]
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
         self.out
@@ -191,7 +171,7 @@ impl Book<'_> {
         }
     }
 
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+    #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)
     }
@@ -345,6 +325,18 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
+    /// Document and slide tables have physical bounds, including blank cells.
+    #[cfg(any(feature = "pptx", feature = "pages", feature = "keynote"))]
+    pub(super) fn include_cell(&mut self, r: u32, c: u32) -> Result<()> {
+        let cell = Rectangle {
+            r,
+            c,
+            end_r: r,
+            end_c: c,
+        };
+        self.bounds.get_or_insert(cell).include(cell)
+    }
+
     pub(crate) fn cell(&mut self, r: u32, c: u32, text: impl fmt::Display) -> Result<()> {
         let start = self.arena.text.len();
         write!(self.arena, "{text}").map_err(byte_limit)?;
@@ -383,8 +375,8 @@ impl Grid {
 
     // Include empty anchors before trimming. Otherwise a stored value in a
     // covered cell could become the first visible value of a clipped span.
-    #[cfg(feature = "pages")]
-    fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
+    #[cfg(any(feature = "keynote", feature = "pages"))]
+    pub(super) fn iwork_merge(&mut self, r: u32, c: u32, end_r: u32, end_c: u32) -> Result<()> {
         let rect = Rectangle { r, c, end_r, end_c };
         self.bounds.get_or_insert(rect).include(rect)?;
         self.merge(r, c, end_r, end_c)
@@ -580,7 +572,7 @@ impl Book<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, workbook_view))]
 mod tests {
     use super::*;
 

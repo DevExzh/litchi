@@ -306,16 +306,23 @@ class PagesReadTests(unittest.TestCase):
         tables = document.tables()
         self.assertEqual([table.row_count() for table in tables], [5, 3])
         self.assertEqual(
-            [cell.text() for cell in tables[0].rows()[1].cells()],
-            ["Alpha", "12.5", "true", "北京"],
+            [[[cell.text() for cell in row.cells()] for row in table.rows()] for table in tables],
+            [
+                [
+                    ["Label", "Value", "Flag", "Note"],
+                    ["Alpha", "12.5", "true", "北京"],
+                    ["Beta", "-7", "false", "Café"],
+                    ["Total", "5.5", "", ""],
+                    ["Tail", "0", "", ""],
+                ],
+                [["2026-09-09", "1h 30m"], ["ERROR: =(1/0)", ""], ["", ""]],
+            ],
         )
-        self.assertEqual(tables[0].rows()[3].cells()[1].text(), "=SUM(B2:B3)")
         self.assertEqual(
             document.text(),
-            "Pages hidden-axis native oracle — 2026-09-05\n\ufffc\n"
-            "Label\tValue\tFlag\tNote\nAlpha\t12.5\tTRUE\t北京\n"
-            "Beta\t-7\tFALSE\tCafé\nTotal\t5.5\nTail\t0\n\ufffc\n"
-            "2026-09-09\t1h 30m\n=(1/0)",
+            "Pages hidden-axis native oracle — 2026-09-05\nLabel\tValue\tFlag\tNote\n"
+            "Alpha\t12.5\tTRUE\t北京\nBeta\t-7\tFALSE\tCafé\nTotal\t5.5\nTail\t0\n"
+            "2026-09-09\t1h 30m\nERROR: =(1/0)",
         )
         self.assertEqual(L.Document.open(fixture(self.BASIC)).tables(), [])
 
@@ -358,7 +365,7 @@ class PptxReadTests(unittest.TestCase):
         self.assertEqual(presentation.slide_count(), 6)
         self.assertEqual(len(texts), 6)
         self.assertEqual(texts[0].split("\n")[:2], ["Learning PPTX", "Cloud"])
-        self.assertEqual(texts[1], "PPTX \nTitle\nSubtitle\nAnd second line")
+        self.assertEqual(texts[1], "PPTX Title\nSubtitle\nAnd second line")
         self.assertEqual((texts[2], texts[5]), ("", ""))
         self.assertIn("B3 and C3 are merged", texts[3].split("\n"))  # table cells
         self.assertIn("http://poi.apache.org/", texts[4].split("\n"))
@@ -429,13 +436,19 @@ class KeynoteReadTests(unittest.TestCase):
         self.assertEqual(slide_texts(presentation), [self.TEXT])
         self.assertEqual(presentation.text(), self.TEXT)
 
-    def test_slide_text_includes_table_values_and_the_cached_result(self) -> None:
+    def test_slide_text_includes_table_cells_in_place(self) -> None:
         presentation = L.Presentation.open(fixture(self.TABLE))
         self.assertEqual(presentation.slide_count(), 1)
-        title, body = self.TEXT.split("\n", 1)
-        expected = f"{title}\nBuffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5\n{body}"
+        expected = self.TEXT + "\nBuffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5"
         self.assertEqual(slide_texts(presentation), [expected])
         self.assertEqual(presentation.text(), expected)
+
+    def test_slide_text_keeps_notes_and_skipped_slides(self) -> None:
+        presentation = L.Presentation.open(fixture("iwork/keynote/multi-slide.key"))
+        texts = slide_texts(presentation)
+        self.assertEqual(len(texts), 5)
+        self.assertTrue(texts[0].endswith("\nWelcome everyone."))
+        self.assertEqual(texts[2], "Hidden section")
 
 
 # ---------------------------------------------------------------------------
@@ -626,8 +639,8 @@ class NumbersReadTests(unittest.TestCase):
                 "Boolean", "true", "Text line one", "line two",
                 "Date", "2026-09-10", "Native date",
                 "Duration", "1h 2m 3s", "Native duration",
-                "Formula", "=(B2+1)", "Cached number",
-                "Error", "=(1/0)", "Cached error",
+                "Formula", "43.5", "Cached number",
+                "Error", "ERROR: =(1/0)", "Cached error",
                 "Empty", "Blank value",
             ],
         )

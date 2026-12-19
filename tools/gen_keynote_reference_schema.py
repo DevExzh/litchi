@@ -14,12 +14,9 @@ message.  This tool derives that from the tracked iWork schema in
 * a ``root`` function mapping the native IWA message-type identifiers that the
   Keynote owner admits to their message entries.
 
-The message-type identifiers are the native Keynote registry values.  Each
-was checked against every Keynote package under ``test-data/iwork/keynote``:
-for every object, every identifier listed in its archive ``MessageInfo``
-``object_references`` is found by walking the payload with this schema.
-Re-run with ``--check`` in CI-like contexts to prove the
-committed file is current.
+The native Keynote registry is separate from the protobuf declarations.
+Some payload references, including a style's stylesheet, need not appear
+in the owning message's ``object_references`` list.
 
 Usage::
 
@@ -40,7 +37,6 @@ PROTOS = ROOT / "crates" / "litchi-iwa-protos" / "src" / "protos"
 OUTPUT = ROOT / "crates" / "litchi-keynote" / "src" / "package" / "structure" / "schema.rs"
 
 # Native Keynote message-type registry values admitted by structural edits.
-# Every pair was verified against the tracked Keynote corpus (see docstring).
 ROOT_TYPES: dict[int, str] = {
     1: ".KN.DocumentArchive",
     2: ".KN.ShowArchive",
@@ -87,7 +83,7 @@ ROOT_TYPES: dict[int, str] = {
     5029: ".TSCH.ChartSeriesNonStyleArchive",
     5030: ".TSCH.ReferenceLineStyleArchive",
     5031: ".TSCH.ReferenceLineNonStyleArchive",
-    10024: ".TSWP.TextStylePresetArchive",
+    10024: ".TSWP.DropCapStyleArchive",
 }
 
 SCALARS = {

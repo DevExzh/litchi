@@ -289,6 +289,181 @@ fn writes_formulas_through_the_formula_parser() {
 }
 
 #[test]
+fn typed_dates_and_durations_show_calendar_values_and_keep_stored_seconds() {
+    for (name, address, kind, raw, shown) in [
+        (
+            "chart-arrangement-native.numbers",
+            "B1",
+            "date",
+            "796694400",
+            "2026-04-01",
+        ),
+        (
+            "custom-datetime-native.numbers",
+            "B2",
+            "date",
+            "725900645",
+            "2024-01-02 15:04:05",
+        ),
+        (
+            "duration-native.numbers",
+            "B2",
+            "duration",
+            "5025",
+            "1h 23m 45s",
+        ),
+    ] {
+        let file = read(name);
+        let path = format!("/sheet[1]/table[1]/{address}");
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some(kind));
+        assert_eq!(prop(&file, &path, "value").as_deref(), Some(raw));
+        assert_eq!(
+            file.get(&path).unwrap().view().text().unwrap().as_deref(),
+            Some(raw)
+        );
+        assert!(
+            file.query(format!("cell[text={raw}]").as_str())
+                .unwrap()
+                .any(|node| node.unwrap().path().to_string() == path)
+        );
+        assert!(file.text().unwrap().lines().any(|line| line == shown));
+        assert!(file.view(Mode::Text).unwrap().contains(shown));
+        #[cfg(feature = "markdown")]
+        {
+            use litchi_ops::markdown::ToMarkdown;
+            let markdown = file.to_markdown().unwrap();
+            assert!(markdown.contains(&shown.replace('-', "\\-")), "{markdown}");
+        }
+    }
+}
+
+#[test]
+fn failed_formula_is_an_error_in_both_worksheet_reads() {
+    use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait, Worksheet as _};
+
+    let file = read("cell-value-native.numbers");
+    let workbook = file.workbook().unwrap();
+    let sheet = WorkbookTrait::worksheet_by_index(&workbook, 0).unwrap();
+    let b7 = sheet.cell(7, 2).unwrap();
+    assert!(matches!(
+        b7.value(),
+        CellValue::Formula {formula, cached_value: Some(error), ..}
+            if formula == "(1/0)" && error.as_ref() == &CellValue::Error("=(1/0)".into())
+    ));
+    let iterated = sheet
+        .cells()
+        .map(Result::unwrap)
+        .find(|cell| cell.coordinate() == "B7")
+        .unwrap();
+    assert_eq!(iterated.value(), b7.value());
+    assert_eq!(
+        prop(&file, "/sheet[1]/table[1]/B7", "formula").as_deref(),
+        Some("=(1/0)")
+    );
+    assert!(
+        file.view(Mode::Text)
+            .unwrap()
+            .lines()
+            .any(|line| line == "ERROR: =(1/0)")
+    );
+}
+
+#[test]
+fn a_scalar_edit_keeps_an_independent_formula_error_visible() {
+    let file = read("cell-value-native.numbers");
+    let edited = file
+        .set(
+            "/sheet[1]/table[1]/B2",
+            props! { litchi_ops::Key::wire("value") => 90.5 },
+        )
+        .unwrap();
+    let reopened = reopen(&edited);
+    assert_eq!(
+        prop(&reopened, "/sheet[1]/table[1]/B6", "cachedValue").as_deref(),
+        Some("91.5")
+    );
+    assert!(
+        reopened
+            .view(Mode::Text)
+            .unwrap()
+            .lines()
+            .any(|line| line == "ERROR: =(1/0)")
+    );
+    assert!(
+        reopened
+            .set(
+                "/sheet[1]/table[1]/C3",
+                props! { litchi_ops::Key::wire("formula") => "=2" },
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn formula_selectors_keep_the_expression_and_can_match_the_saved_result() {
+    let file = read("formula-events-native.numbers");
+    for (address, shown) in [
+        ("C2", "6"),
+        ("C3", "北京"),
+        ("B4", "Café北京"),
+        ("C4", "48.5"),
+    ] {
+        let path = format!("/sheet[1]/table[1]/{address}");
+        let node = file.get(&path).unwrap();
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some("formula"));
+        let expression = prop(&file, &path, "formula").unwrap();
+        assert!(expression.starts_with('='));
+        assert_eq!(
+            node.view().text().unwrap().as_deref(),
+            Some(expression.as_str())
+        );
+        assert_eq!(prop(&file, &path, "cachedValue").as_deref(), Some(shown));
+        assert!(
+            file.view(Mode::Text)
+                .unwrap()
+                .lines()
+                .any(|line| line == shown)
+        );
+    }
+    for (predicate, matches) in [("text=6", false), ("cachedValue=6", true)] {
+        let selector = format!("cell[{predicate}]");
+        assert_eq!(
+            file.query(selector.as_str())
+                .unwrap()
+                .any(|node| node.unwrap().path().to_string() == "/sheet[1]/table[1]/C2"),
+            matches
+        );
+    }
+}
+
+#[test]
+fn decimal_formula_results_keep_their_value_and_display_after_reopening() {
+    let source = read("formula-budget-native.numbers");
+    let target = "/sheet[1]/table[1]/C3";
+    for (formula, cached) in [("=115/100", 1.15), ("=76428/100000", 0.76428)] {
+        let edited = source
+            .set(
+                target,
+                props! {
+                    litchi_ops::Key::wire("formula") => formula,
+                    litchi_ops::Key::wire("cachedValue") => cached
+                },
+            )
+            .unwrap();
+        let file = reopen(&edited);
+        let expected = cached.to_string();
+        assert_eq!(prop(&file, target, "cachedValue"), Some(expected.clone()));
+        assert!(file.text().unwrap().lines().any(|line| line == expected));
+        assert!(
+            file.view(Mode::Text)
+                .unwrap()
+                .lines()
+                .any(|line| line == expected)
+        );
+    }
+}
+
+#[test]
 fn writes_cached_formulas_through_the_unified_route() {
     let source = read("formula-budget-native.numbers");
     let source_bytes = source.to_bytes().expect("source bytes");
@@ -542,6 +717,22 @@ fn cached_formula_inputs_refuse_without_mutation() {
         .expect_err("non-finite cache");
     assert_eq!(non_finite.code(), Code::InvalidValue);
     assert_eq!(source.to_bytes().expect("unchanged source"), before);
+}
+
+#[test]
+fn custom_number_format_is_a_different_family() {
+    let file = read("custom-number-native.numbers");
+    let original = file.to_bytes().expect("original");
+    for code in ["General", "0.00", "0%"] {
+        let error = file
+            .set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("numberFormat") => code },
+            )
+            .expect_err("custom format must be edited through the custom format API");
+        assert_eq!(error.code(), Code::UnsupportedType, "{code}");
+    }
+    assert_eq!(file.to_bytes().expect("preserved"), original);
 }
 
 #[test]
@@ -1848,16 +2039,7 @@ fn mixed_rows_skip_unchanged_formula_slots_and_refresh_dependents() {
             .get(litchi_numbers::At::new(0, 0))
             .map(|v| v.as_text())
             .unwrap_or_default();
-        // The legacy reader scales the coefficient by an integer power
-        // of ten, including when a formula shares the edited row.
-        assert_eq!(
-            scalar,
-            if replacement == "0.3" {
-                "0.30000000000000004"
-            } else {
-                replacement
-            }
-        );
+        assert_eq!(scalar, replacement);
         assert_eq!(cached_number(table, 0, 1), 2.0);
     }
     let first = csv_import(&file, "1,=A1+1,=B1+1");
@@ -2100,13 +2282,16 @@ fn range_mirrors_survive_overlaps_duplicate_ranges_and_replacements() {
 }
 
 #[test]
-fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
+fn formula_import_and_refresh_keep_large_decimal_values() {
     let blank = create(FileFormat::Numbers).unwrap();
     let a = "/sheet[1]/table[1]/A1";
     let b = "/sheet[1]/table[1]/B1";
     for (expr, expected) in [
         ("=1000000000000000+1/4", 1_000_000_000_000_000.0 + 0.25),
         ("=1000000000000000+2/4", 1000000000000000.5),
+        ("=1000000000000000+3/4", 1_000_000_000_000_000.0 + 0.75),
+        ("=1000000000000+1/512", 1_000_000_000_000.0 + 1.0 / 512.0),
+        ("=1000000000000000100", 1_000_000_000_000_000_100.0),
         ("=123456789012345+1/8", 123_456_789_012_345.0 + 0.125),
         ("=123456789012345+1/4", 123456789012345.25),
         ("=987654312098761/8", 987654312098761.0 / 8.0),
@@ -2131,24 +2316,6 @@ fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
             );
         }
     }
-    for expr in [
-        "=1000000000000000+3/4",
-        "=1000000000000+1/512",
-        "=1000000000000000100",
-    ] {
-        let direct = blank
-            .set(a, props! {litchi_ops::Key::wire("formula")=>expr})
-            .unwrap_err();
-        let imported = blank
-            .import(
-                a,
-                expr.as_bytes(),
-                &litchi_ops::import::Options::csv().formulas(true),
-            )
-            .unwrap_err();
-        assert_eq!(direct.code(), Code::InvalidInput, "{expr}");
-        assert_eq!(imported.code(), direct.code(), "{expr}");
-    }
     let source = csv_import(&blank, "=1000000000000000+B1/4");
     for i in 1..=4 {
         let setter = source
@@ -2162,9 +2329,7 @@ fn formula_import_and_refresh_match_native_cache_and_refusal_behavior() {
             )
             .unwrap();
         assert!(setter.to_bytes().unwrap() == data.file().to_bytes().unwrap());
-        // The native cache stores the shortest decimal and decodes it by
-        // scaling the coefficient, so three quarters reads as seven eighths.
-        let fraction = if i == 3 { 0.875 } else { f64::from(i) / 4.0 };
+        let fraction = f64::from(i) / 4.0;
         for file in [&setter, data.file()] {
             let pkg = leaf(file);
             assert_eq!(
@@ -2243,6 +2408,35 @@ fn randomized_csv_formula_replacements_preserve_every_dependent_cache() {
             }
         }
     }
+}
+
+#[test]
+fn formula_writes_refuse_literals_that_would_change_the_requested_number() {
+    let source = read("formula-budget-native.numbers");
+    let original = source.to_bytes().unwrap();
+    let target = "/sheet[1]/table[1]/C3";
+    for expr in [
+        "=1000000000000000101",
+        "=9007199254740993",
+        "=SUM(B3,0.10000000000000001)",
+        "=1e-400+1",
+    ] {
+        let direct = source
+            .set(target, props! {litchi_ops::Key::wire("formula")=>expr})
+            .unwrap_err();
+        let cached = source
+            .set(
+                target,
+                props! {
+                    litchi_ops::Key::wire("formula") => expr,
+                    litchi_ops::Key::wire("cachedValue") => 42
+                },
+            )
+            .unwrap_err();
+        assert_eq!(direct.code(), Code::InvalidValue, "{expr}");
+        assert_eq!(cached.code(), direct.code(), "{expr}");
+    }
+    assert!(source.to_bytes().unwrap() == original);
 }
 
 #[test]

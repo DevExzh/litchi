@@ -58,6 +58,65 @@ fn sheet_directions_reopen() {
 }
 
 #[test]
+#[cfg(feature = "ods")]
+fn excel_exports_to_ods_preserve_cached_values_and_respect_loss_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    for extension in ["xls", "xlsx", "xlsb"] {
+        let data = fixture(&format!(
+            "microsoft-office/excel/excel-values-formulas-chart.{extension}"
+        ));
+        let file = open_bytes(data.clone()).unwrap();
+        let converted = file.convert_to(FileFormat::Ods).unwrap();
+        assert_eq!(converted.target, FileFormat::Ods);
+        assert!(!converted.report.findings().is_empty());
+        let package = litchi_ods::Package::from_bytes(&converted.output).unwrap();
+        let workbook = package.workbook().unwrap();
+        let line = &workbook.sheets()[1].rows[1];
+        let cell = &line.cells[3];
+        assert_eq!(cell.formula.as_deref(), Some("of:=[.B2]*[.C2]"));
+        assert_eq!(cell.value, litchi_ods::CellValue::Number(3.75));
+        let path = dir.path().join(format!("{extension}.ODS"));
+        let written = file.export(&path).unwrap();
+        assert_eq!(written.report, converted.report);
+        assert_eq!(std::fs::read(&path).unwrap(), converted.output);
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let error = file.export_with(&path, &strict).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), converted.output);
+        assert_eq!(file.to_bytes().unwrap(), data);
+    }
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn edited_excel_snapshot_exports_to_ods_under_the_callers_limits() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "Revised" },
+        )
+        .unwrap();
+    let limited =
+        Options::new().limits(litchi_ops::conversion::Limits::new().max_xml_attributes(0));
+    let error = file.convert_to_with(FileFormat::Ods, &limited).unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+    let output = file.convert_to(FileFormat::Ods).unwrap().output;
+    let reopened = open_bytes(output).unwrap();
+    assert_eq!(reopened.format(), Some(FileFormat::Ods));
+    assert_eq!(
+        reopened
+            .get("/sheet[1]/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("Revised")
+    );
+}
+
+#[test]
 fn slide_directions_reopen() {
     let pptx = convert_fixture("ole/ppt/SampleShow.ppt", FileFormat::Pptx);
     assert_eq!(pptx.format(), Some(FileFormat::Pptx));

@@ -1,7 +1,9 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
-use super::{EvalCtx, ResolvedName, evaluate_expression, is_blank, to_number};
+use super::{EvalCtx, ResolvedName, evaluate_expression, evaluate_intersection, to_number};
+
+mod formula_text;
 
 const EPS: f64 = 1e-12;
 
@@ -97,6 +99,11 @@ pub(crate) fn classify_reference(
                 name
             )))),
         },
+        // A dynamic spill may refer to an entire range. Its shape is
+        // unavailable to the scalar evaluator, even for ISREF.
+        Expr::FunctionCall { name, .. } if ctx.requires_scalar() && name == "ANCHORARRAY" => {
+            Err(crate::UNSUPPORTED_FORMULA)
+        },
         _ => Ok(ReferenceKind::None),
     }
 }
@@ -149,8 +156,10 @@ pub(crate) fn eval_isblank(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISBLANK expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    Ok(CellValue::Bool(is_blank(&v)))
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
+    // COUNTBLANK also counts an empty string, but ISBLANK distinguishes
+    // it from a cell that contains no value.
+    Ok(CellValue::Bool(matches!(v, CellValue::Empty)))
 }
 
 pub(crate) fn eval_iserror(
@@ -161,7 +170,7 @@ pub(crate) fn eval_iserror(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISERROR expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     Ok(CellValue::Bool(error_code(&v).is_some()))
 }
 
@@ -173,7 +182,7 @@ pub(crate) fn eval_iserr(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISERR expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     let result = error_code(&v).is_some_and(|code| !is_na_error(code));
     Ok(CellValue::Bool(result))
 }
@@ -182,7 +191,7 @@ pub(crate) fn eval_isna(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     if args.len() != 1 {
         return Ok(CellValue::Error("ISNA expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     let result = error_code(&v).is_some_and(is_na_error);
     Ok(CellValue::Bool(result))
 }
@@ -195,7 +204,7 @@ pub(crate) fn eval_isnumber(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISNUMBER expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     let result = matches!(
         v,
         CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_)
@@ -211,7 +220,7 @@ pub(crate) fn eval_istext(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISTEXT expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     Ok(CellValue::Bool(matches!(v, CellValue::String(_))))
 }
 
@@ -223,7 +232,7 @@ pub(crate) fn eval_islogical(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISLOGICAL expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     Ok(CellValue::Bool(matches!(v, CellValue::Bool(_))))
 }
 
@@ -235,7 +244,7 @@ pub(crate) fn eval_isnontext(
     if args.len() != 1 {
         return Ok(CellValue::Error("ISNONTEXT expects 1 argument".to_string()));
     }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     Ok(CellValue::Bool(!matches!(v, CellValue::String(_))))
 }
 
@@ -337,11 +346,9 @@ pub(crate) fn eval_formulatext(
 
     let raw = ctx.raw_cell_value(sheet.as_str(), row, col)?;
     match raw {
-        CellValue::Formula { formula, .. } => {
-            let mut result = String::from("=");
-            result.push_str(&formula);
-            Ok(CellValue::String(result))
-        },
+        CellValue::Formula {
+            formula, is_array, ..
+        } => Ok(CellValue::String(formula_text::display(&formula, is_array))),
         _ => Ok(CellValue::Error("#N/A".to_string())),
     }
 }

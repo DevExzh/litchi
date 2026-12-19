@@ -34,6 +34,7 @@
 pub(crate) mod coalesce;
 pub(crate) mod import;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -51,7 +52,7 @@ use litchi_numbers::sheet::chart::font::{
 use litchi_numbers::table::cells::{Change, Edit, Input};
 use litchi_numbers::table::merge::Region;
 use litchi_numbers::table::topology::{ColumnDeletion, ColumnInsertion, RowDeletion, RowInsertion};
-use litchi_numbers::table::{Area, At};
+use litchi_numbers::table::{Area, At, FormulaCachedValue};
 use litchi_numbers::{Package, SheetSelector, TableSelector};
 
 use super::tree::{count, text};
@@ -131,7 +132,7 @@ pub(crate) const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("type", ValueType::Text),
     writable("value", ValueType::Scalar),
     writable("formula", ValueType::Text),
-    set_only("cachedValue", ValueType::Scalar),
+    writable("cachedValue", ValueType::Scalar),
     clearable_writable("comment", ValueType::Text),
     PropSpec::new("merge", ValueType::Text),
     PropSpec::new("mergeAnchor", ValueType::Bool),
@@ -533,7 +534,8 @@ fn cells_error(error: litchi_numbers::table::cells::Error) -> crate::Error {
 
 // --------------------------------------------------------------------- reads
 
-/// The `type` token, typed value and display text of a stored cell value.
+/// Cell selectors compare stored text, including formula expressions and
+/// numeric seconds. A display change must not retarget a selector edit.
 fn cell_value(value: &CellValue) -> (&'static str, Option<Value<'static>>, Option<String>) {
     match value {
         CellValue::Empty => ("empty", None, None),
@@ -556,6 +558,36 @@ fn cell_value(value: &CellValue) -> (&'static str, Option<Value<'static>>, Optio
             Some(Value::Text(error.clone().into())),
             Some(error.clone()),
         ),
+    }
+}
+
+fn stored_result(value: &FormulaCachedValue) -> Option<Value<'static>> {
+    match value {
+        FormulaCachedValue::Number(n)
+        | FormulaCachedValue::Date(n)
+        | FormulaCachedValue::Duration(n) => Value::number(n.get()),
+        FormulaCachedValue::Text(s) => text(Some(s)),
+        FormulaCachedValue::Boolean(b) => Some(Value::Bool(*b)),
+    }
+}
+
+/// Use the sparse cell slot from `Cells::cell` for the rendered view. This
+/// avoids parsing the selector string or making another copy for every item.
+pub(super) fn content_text<'a>(file: &Iwork, item: &'a super::tree::Item) -> Option<Cow<'a, str>> {
+    let [sheet, table, ..] = item.leaf();
+    let cell = file
+        .numbers()?
+        .sheets()
+        .get(sheet as usize)?
+        .tables()
+        .nth(table as usize)?
+        .iter_cells()
+        .nth(item.ordinal() as usize)?;
+    match cell.value() {
+        CellValue::Date(_) | CellValue::Duration(_) | CellValue::Formula(_) => {
+            Some(Cow::Owned(cell.display_value().to_string()))
+        },
+        _ => item.text().map(Cow::Borrowed),
     }
 }
 
@@ -891,6 +923,7 @@ impl Cells {
             .prop("type", text(Some(kind)))
             .prop("value", value)
             .prop("formula", formula)
+            .prop("cachedValue", cell.formula_cache().and_then(stored_result))
             .prop("comment", text(comment))
             .prop("merge", region.map(|region| region_ref(*region).into()))
             .prop(
@@ -1096,7 +1129,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
                 Some(Scalar::Text(text)) => Some(Input::text(text).map_err(staging)?),
                 Some(Scalar::Bool(value)) => Some(Input::boolean(value)),
                 Some(Scalar::Int(value)) => {
-                    let number = value as f64;
+                    let number = super::write::cell_integer(value)?;
                     Some(Input::number(number).map_err(|_| non_finite())?)
                 },
                 Some(Scalar::Number(value)) => {
@@ -1118,9 +1151,13 @@ fn formula_expression(value: &PropValue<'_>) -> Result<Option<Expression>> {
     let text = super::write::text(value, "formula")?;
     match text {
         None => Ok(None),
-        Some(text) => Expression::parse(&text).map(Some).map_err(|error| {
-            edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
-        }),
+        Some(text) => {
+            Expression::parse_with_number_check(&text, crate::import::formula_number_round_trips)
+                .map(Some)
+                .map_err(|error| {
+                    edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
+                })
+        },
     }
 }
 
@@ -1143,7 +1180,7 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
             },
             Some(Scalar::Bool(value)) => Ok(CachedValue::boolean(value)),
             Some(Scalar::Int(value)) => {
-                let value = value as f64;
+                let value = super::write::cell_integer(value)?;
                 CachedValue::number(value).map_err(|error| edit_error(EditError::Formula(error)))
             },
             Some(Scalar::Number(value)) => {

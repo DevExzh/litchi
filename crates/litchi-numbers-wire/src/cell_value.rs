@@ -115,6 +115,17 @@ impl std::error::Error for DecodeError {
 /// package adapter. Formula identifiers take precedence over cached scalar
 /// values in both storage generations.
 pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
+    decode_cell_value_with_cache(source, limits).map(|(value, _)| value)
+}
+
+/// Decode the value, comment reference and optional formula cache in one pass.
+///
+/// A cached result is returned only alongside a formula. Its string and error
+/// identifiers refer to the same sidecar tables as ordinary cell values.
+pub fn decode_cell_value_with_cache(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<(CellValueSource, Option<CachedValueSource>), DecodeError> {
     limits
         .check_input(source.len())
         .map_err(|error| DecodeError::Bnc(error.into()))?;
@@ -151,24 +162,20 @@ pub fn formula_cache(
             if !matches!(cell.stored_value(), StoredValue::Formula(_)) {
                 return Ok(None);
             }
-            formula_cache_from_bnc(&cell)
+            Ok(formula_cache_from_bnc(&cell))
         },
         Some(version) => Err(DecodeError::UnsupportedVersion(version)),
     }
 }
 
-fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
+fn decode_bnc(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<(CellValueSource, Option<CachedValueSource>), DecodeError> {
     let cell = BncCellView::parse(source, limits).map_err(DecodeError::Bnc)?;
     let comment_identifier = cell.comment_identifier();
-    let stored_value = cell.stored_value();
-    if let StoredValue::Formula(identifier) = stored_value {
-        return Ok(CellValueSource {
-            value: ValueSource::Formula(identifier),
-            comment_identifier,
-        });
-    }
-
-    let value = match stored_value {
+    let mut cache = None;
+    let value = match cell.stored_value() {
         StoredValue::Empty => ValueSource::Empty,
         StoredValue::Number => decode_bnc_number(cell.cached_scalar())?,
         StoredValue::Text(identifier) => ValueSource::Text(identifier),
@@ -177,15 +184,21 @@ fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeE
         StoredValue::Boolean => ValueSource::Boolean(decode_bnc_boolean(cell.cached_scalar())),
         StoredValue::Duration => ValueSource::Duration(decode_bnc_duration(cell.cached_scalar())?),
         StoredValue::Error => ValueSource::Error(cell.formula_error_identifier()),
-        StoredValue::Formula(identifier) => ValueSource::Formula(identifier),
+        StoredValue::Formula(identifier) => {
+            cache = formula_cache_from_bnc(&cell);
+            ValueSource::Formula(identifier)
+        },
         StoredValue::Unsupported(cell_type) => {
             return Err(DecodeError::UnsupportedCellType(cell_type));
         },
     };
-    Ok(CellValueSource {
-        value,
-        comment_identifier,
-    })
+    Ok((
+        CellValueSource {
+            value,
+            comment_identifier,
+        },
+        cache,
+    ))
 }
 
 fn decode_bnc_number(cached_scalar: Option<CachedScalar>) -> Result<ValueSource, DecodeError> {
@@ -228,14 +241,20 @@ fn decode_bnc_duration(cached_scalar: Option<CachedScalar>) -> Result<FiniteF64,
     }
 }
 
-fn decode_pre_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeError> {
+fn decode_pre_bnc(
+    source: &[u8],
+    limits: &Limits,
+) -> Result<(CellValueSource, Option<CachedValueSource>), DecodeError> {
     let cell = PreBncCellView::parse(source, limits).map_err(DecodeError::PreBnc)?;
     let comment_identifier = cell.comment_identifier();
     if let Some(identifier) = cell.formula_identifier() {
-        return Ok(CellValueSource {
-            value: ValueSource::Formula(identifier),
-            comment_identifier,
-        });
+        return Ok((
+            CellValueSource {
+                value: ValueSource::Formula(identifier),
+                comment_identifier,
+            },
+            pre_bnc_formula_cache(&cell),
+        ));
     }
 
     let value = match cell.cell_type() {
@@ -253,33 +272,45 @@ fn decode_pre_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, Dec
             .map_or(ValueSource::Empty, ValueSource::RichText),
         cell_type => return Err(DecodeError::UnsupportedCellType(cell_type)),
     };
-    Ok(CellValueSource {
-        value,
-        comment_identifier,
-    })
+    Ok((
+        CellValueSource {
+            value,
+            comment_identifier,
+        },
+        None,
+    ))
 }
 
-fn formula_cache_from_bnc(
-    cell: &BncCellView<'_>,
-) -> Result<Option<CachedValueSource>, DecodeError> {
-    if let Some(cache) = cell.cached_scalar() {
-        let cache = match cache {
-            CachedScalar::Number(value) => CachedValueSource::Number(value),
-            CachedScalar::Boolean(value) => CachedValueSource::Boolean(value),
-            CachedScalar::Date(value) => CachedValueSource::Date(value),
-            CachedScalar::Duration(value) => CachedValueSource::Duration(value),
-            CachedScalar::Unsupported(_) => return Ok(None),
-        };
-        return Ok(Some(cache));
+fn formula_cache_from_bnc(cell: &BncCellView<'_>) -> Option<CachedValueSource> {
+    // String and error results have sidecar keys instead of inline scalars.
+    // Consult only keys compatible with the native result type.
+    match cell.cached_scalar() {
+        Some(CachedScalar::Number(value)) => Some(CachedValueSource::Number(value)),
+        Some(CachedScalar::Boolean(value)) => Some(CachedValueSource::Boolean(value)),
+        Some(CachedScalar::Date(value)) => Some(CachedValueSource::Date(value)),
+        Some(CachedScalar::Duration(value)) => Some(CachedValueSource::Duration(value)),
+        Some(CachedScalar::Unsupported(crate::CELL_TYPE_TEXT)) => {
+            cell.formula_text_key().map(CachedValueSource::Text)
+        },
+        Some(CachedScalar::Unsupported(crate::CELL_TYPE_RICH_TEXT_OR_NUMBER)) => cell
+            .rich_text_identifier()
+            .map(CachedValueSource::RichText)
+            .or_else(|| cell.formula_text_key().map(CachedValueSource::Text)),
+        // Type 8 itself marks a failed calculation. Native files can omit
+        // the optional key that describes the failure.
+        Some(CachedScalar::Unsupported(crate::CELL_TYPE_ERROR)) => {
+            Some(CachedValueSource::Error(cell.formula_error_identifier()))
+        },
+        Some(CachedScalar::Unsupported(_)) => None,
+        None => cell
+            .formula_text_key()
+            .map(CachedValueSource::Text)
+            .or_else(|| cell.rich_text_identifier().map(CachedValueSource::RichText))
+            .or_else(|| {
+                cell.formula_error_identifier()
+                    .map(|id| CachedValueSource::Error(Some(id)))
+            }),
     }
-    Ok(cell
-        .formula_text_key()
-        .map(CachedValueSource::Text)
-        .or_else(|| cell.rich_text_identifier().map(CachedValueSource::RichText))
-        .or_else(|| {
-            cell.formula_error_identifier()
-                .map(|identifier| CachedValueSource::Error(Some(identifier)))
-        }))
 }
 
 fn pre_bnc_formula_cache(cell: &PreBncCellView<'_>) -> Option<CachedValueSource> {

@@ -53,6 +53,8 @@ pub struct Workbook {
     pub(super) sheet_tabs: Vec<TabMetadata>,
     /// Primary `BrtBookView.itabCur` position in full workbook sheet order.
     pub(super) active_catalog_position: Option<usize>,
+    /// Leftmost tab in the primary book view, in full workbook sheet order.
+    pub(super) first_catalog_position: Option<usize>,
     pub(crate) formula_context: Context,
     /// Caller-selected raw BIFF12 policy retained for lazy workbook reads.
     pub(super) raw_limits: crate::raw::Limits,
@@ -587,6 +589,13 @@ impl Workbook {
     #[must_use]
     pub fn active_catalog_position(&self) -> Option<usize> {
         self.active_catalog_position
+    }
+
+    /// Zero-based catalog position of the leftmost tab in the primary view.
+    /// Includes chart and other non-worksheet tabs. Absent without a book view.
+    #[must_use]
+    pub fn first_catalog_position(&self) -> Option<usize> {
+        self.first_catalog_position
     }
 
     /// Return the primary workbook view's public worksheet ordinal, when it

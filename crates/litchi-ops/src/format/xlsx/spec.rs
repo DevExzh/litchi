@@ -1,6 +1,6 @@
 //! The SpreadsheetML specialization of the shared workbook vocabulary.
 
-use crate::format::workbook::spec as workbook;
+use crate::format::workbook::{settings::WORKBOOK_PROPS as EXCEL_PROPS, spec as workbook};
 use crate::node::spec::{
     Access as ReadAccess, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
@@ -18,33 +18,26 @@ pub(crate) use workbook::{
     SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
 
-static CALC_MODE: Tokens = Tokens::new(
-    "calculation mode",
-    &["auto", "manual", "autoExceptTables"],
-    &[],
-);
 pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); workbook::WORKBOOK_PROPS.len() + 14];
+    let mut props = [PropSpec::new("", ValueType::Text); EXCEL_PROPS.len() + 12];
     let mut i = 0;
-    while i < workbook::WORKBOOK_PROPS.len() {
-        props[i] = workbook::WORKBOOK_PROPS[i];
+    while i < EXCEL_PROPS.len() {
+        props[i] = EXCEL_PROPS[i];
         i += 1;
     }
-    props[i] = PropSpec::new("firstSheet", ValueType::Int);
-    props[i + 1] = PropSpec::new("calc.mode", ValueType::Token(&CALC_MODE));
-    props[i + 2] = PropSpec::new("calc.iterate", ValueType::Bool);
-    props[i + 3] = PropSpec::new("calc.iterateCount", ValueType::Int);
-    props[i + 4] = PropSpec::new("calc.iterateDelta", ValueType::Number);
-    props[i + 5] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
+    props[i] = PropSpec::new("calc.iterate", ValueType::Bool);
+    props[i + 1] = PropSpec::new("calc.iterateCount", ValueType::Int);
+    props[i + 2] = PropSpec::new("calc.iterateDelta", ValueType::Number);
+    props[i + 3] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
     let color = ValueType::Color(ColorContext::Drawing);
-    props[i + 6] = PropSpec::new("theme.color.accent1", color);
-    props[i + 7] = PropSpec::new("theme.color.accent2", color);
-    props[i + 8] = PropSpec::new("theme.color.accent3", color);
-    props[i + 9] = PropSpec::new("theme.color.accent4", color);
-    props[i + 10] = PropSpec::new("theme.color.accent5", color);
-    props[i + 11] = PropSpec::new("theme.color.accent6", color);
-    props[i + 12] = PropSpec::new("theme.color.hlink", color);
-    props[i + 13] = PropSpec::new("theme.color.folHlink", color);
+    props[i + 4] = PropSpec::new("theme.color.accent1", color);
+    props[i + 5] = PropSpec::new("theme.color.accent2", color);
+    props[i + 6] = PropSpec::new("theme.color.accent3", color);
+    props[i + 7] = PropSpec::new("theme.color.accent4", color);
+    props[i + 8] = PropSpec::new("theme.color.accent5", color);
+    props[i + 9] = PropSpec::new("theme.color.accent6", color);
+    props[i + 10] = PropSpec::new("theme.color.hlink", color);
+    props[i + 11] = PropSpec::new("theme.color.folHlink", color);
     props
 };
 pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();

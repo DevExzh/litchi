@@ -607,28 +607,33 @@ impl Display for Measure {
     }
 }
 
-// The caller validates the i16 range before retaining these low bytes.
-const fn checked_i32_to_i16(value: i32) -> i16 {
-    let bytes = value.to_le_bytes();
-    i16::from_le_bytes([bytes[0], bytes[1]])
-}
-
 /// Signed first printed page number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
-pub struct FirstPage(i16);
+pub struct FirstPage(litchi_sheet::print::PageNumber);
+
+impl From<FirstPage> for litchi_sheet::print::PageNumber {
+    fn from(value: FirstPage) -> Self {
+        value.0
+    }
+}
+
+impl From<litchi_sheet::print::PageNumber> for FirstPage {
+    fn from(value: litchi_sheet::print::PageNumber) -> Self {
+        Self(value)
+    }
+}
 
 impl FirstPage {
-    pub const MIN: i16 = -32_767;
-    pub const MAX: i16 = 32_767;
-    pub const DEFAULT: Self = Self(1);
+    pub const MIN: i16 = litchi_sheet::print::PageNumber::MIN;
+    pub const MAX: i16 = litchi_sheet::print::PageNumber::MAX;
+    pub const DEFAULT: Self = Self(litchi_sheet::print::PageNumber::ONE);
 
     /// Construct a first-page number in Office's interoperable range.
     pub const fn new(value: i32) -> Result<Self, RangeError> {
-        if (value >= Self::MIN as i32 && value < 0) || (value >= 1 && value <= Self::MAX as i32) {
-            Ok(Self(checked_i32_to_i16(value)))
-        } else {
-            Err(RangeError::new(RangeKind::FirstPage, value as i64))
+        match litchi_sheet::print::PageNumber::new(value) {
+            Some(number) => Ok(Self(number)),
+            None => Err(RangeError::new(RangeKind::FirstPage, value as i64)),
         }
     }
 
@@ -649,15 +654,13 @@ impl FirstPage {
     /// Return the semantic signed page number.
     #[must_use]
     pub const fn get(self) -> i16 {
-        self.0
+        self.0.get()
     }
 
     /// Return the `SpreadsheetML` `unsignedInt` representation.
     #[must_use]
     pub const fn wire(self) -> u32 {
-        let bytes = self.0.to_le_bytes();
-        let sign = if self.0 < 0 { 0xFF } else { 0x00 };
-        i32::from_le_bytes([bytes[0], bytes[1], sign, sign]).cast_unsigned()
+        (self.get() as i32).cast_unsigned()
     }
 }
 

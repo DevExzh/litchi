@@ -23,11 +23,12 @@ pub(crate) fn refresh(
     options: &Options,
     limits: &SemanticLimits,
 ) -> Result<(Option<Commit>, Summary)> {
-    let report = file.recalculate(options.calc_options())?;
     if !options.writes_cache() {
-        return Ok((None, workbook_summary(file, &report, false)?));
+        let report = file.recalculate(options.calc_options())?;
+        return Ok((None, workbook_summary(&report)));
     }
-    let names = crate::calc::sheet_names(file)?;
+    let report = file.recalculate_with_array_filter(options.calc_options(), Some(scalar_inputs))?;
+    let names = report.sheet_names();
     handle.check_source()?;
     let result = (|| {
         let source = handle.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -50,12 +51,12 @@ pub(crate) fn refresh(
                 let (Some(worksheet), true, Some(computed)) =
                     (worksheet.as_mut(), stale, formula.computed())
                 else {
-                    fields.push(formula_report(&names, formula, false));
+                    fields.push(formula_report(names, formula, false));
                     continue;
                 };
                 let Some(value) = cache_value(computed) else {
                     fields.push(
-                        formula_report(&names, formula, false)
+                        formula_report(names, formula, false)
                             .with_status(Status::Unsupported, "the result cannot be stored"),
                     );
                     continue;
@@ -82,9 +83,9 @@ pub(crate) fn refresh(
                 match worksheet.set_cached(address.as_str(), value) {
                     Ok(_) => {},
                     Err(error) if cache_target_is_unsupported(&error) => {
-                        fields.push(formula_report(&names, formula, false).with_status(
+                        fields.push(formula_report(names, formula, false).with_status(
                             Status::Unsupported,
-                            "the cell's formula is not a scalar formula",
+                            "the formula has no independently writable cell result",
                         ));
                         continue;
                     },
@@ -92,7 +93,7 @@ pub(crate) fn refresh(
                 }
                 writes = next_writes;
                 staged = next_staged;
-                fields.push(formula_report(&names, formula, true));
+                fields.push(formula_report(names, formula, true));
             }
         }
         let summary = Summary {
@@ -118,11 +119,63 @@ pub(crate) fn refresh(
     freshness.and(result)
 }
 
+// Numbers exports ordinary arithmetic, totals and conditions as arrays.
+// An output range of one cell does not imply scalar inputs. Check before
+// evaluation so dependent formulas cannot persist a partial result either.
+fn scalar_inputs(expression: &litchi_eval::parser::Expr) -> bool {
+    use litchi_eval::parser::Expr;
+
+    let mut pending = vec![expression];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Literal(_) | Expr::Reference { .. } => {},
+            Expr::UnaryMinus(inner) => pending.push(inner),
+            Expr::Binary { left, right, .. } => {
+                pending.push(left);
+                pending.push(right);
+            },
+            Expr::FunctionCall { name, args } => match name.as_str() {
+                "IF" | "IFERROR" | "ATAN2" | "DATE" | "LEN" | "PMT" | "IPMT" | "PPMT" | "NPER"
+                | "SQRT" | "ACOS" | "LN" | "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "TRUNC" | "LEFT"
+                | "RIGHT" | "MID" | "REPLACE" | "SUBSTITUTE" | "EXACT" | "REPT" | "FIND"
+                | "SEARCH" | "TEXTJOIN" => pending.extend(args),
+                "COUNTIF" => match args.as_slice() {
+                    [Expr::Range(_), Expr::Literal(_)] => {},
+                    _ => return false,
+                },
+                "MIRR" => match args.as_slice() {
+                    [Expr::Range(_), finance, reinvest] => pending.extend([finance, reinvest]),
+                    _ => return false,
+                },
+                // A single reference to text or a blank can have a different
+                // result from the same cell inside a MODE range.
+                "MODE" | "MODE.SNGL"
+                    if args
+                        .iter()
+                        .all(|arg| matches!(arg, Expr::Range(_) | Expr::Literal(_))) => {},
+                // Direct scalar operands are coerced by the aggregate.
+                // A range is safe only here, as a whole argument.
+                "SUM" | "PRODUCT" | "AVERAGE" | "AVERAGEA" | "MIN" | "MINA" | "MAX" | "MAXA"
+                | "STDEV" | "STDEV.S" => {
+                    pending.extend(args.iter().filter(|arg| !matches!(arg, Expr::Range(_))))
+                },
+                "COUNT" | "SUMPRODUCT"
+                    if args
+                        .iter()
+                        .all(|arg| matches!(arg, Expr::Reference { .. } | Expr::Range(_))) => {},
+                _ => return false,
+            },
+            Expr::Range(_) | Expr::Name(_) => return false,
+        }
+    }
+    true
+}
+
 fn cache_target_is_unsupported(error: &xlsx::Error) -> bool {
     matches!(
         error,
         xlsx::Error::Invalid(message)
-            if message == "a formula cache needs a stored scalar formula"
+            if message == "a formula cache needs a stored single-cell formula"
     )
 }
 

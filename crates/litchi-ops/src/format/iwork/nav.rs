@@ -81,6 +81,10 @@ impl<'f, F: Flavor> Navigate<'f> for Nav<'f, F> {
     ) -> Result<Lookup<Node<'f>, GapSpec>> {
         let kind = step.kind;
         #[cfg(feature = "pages")]
+        if F::FORMAT == FileFormat::Pages && kind.name() == "drawing" {
+            super::pages::check_drawings(self.file)?;
+        }
+        #[cfg(feature = "pages")]
         if F::FORMAT == FileFormat::Pages
             && matches!(
                 kind.name(),

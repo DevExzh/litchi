@@ -366,6 +366,73 @@ fn native_slide_number_hidden_noop_show_apply_and_inverse_are_exact() -> TestRes
     Ok(())
 }
 
+fn without_drawable_lists(fields: &[u32]) -> TestResult<Vec<u8>> {
+    rewrite_slide_payload(&std::fs::read(fixture())?, |payload| {
+        let view = WireView::parse(payload, litchi_iwa_common::WireLimits::DEFAULT)?;
+        let mut rewritten = Vec::new();
+        for field in view.fields() {
+            if !fields.contains(&field.number()) {
+                rewritten.extend_from_slice(field.raw());
+            }
+        }
+        Ok(rewritten)
+    })
+}
+
+#[test]
+fn showing_a_number_refuses_a_single_missing_drawable_list() -> TestResult<()> {
+    for field in [OWNED_DRAWABLES_FIELD, DRAWABLES_Z_ORDER_FIELD] {
+        let source = without_drawable_lists(&[field])?;
+        let package = Package::from_bytes(&source)?;
+        let result = package
+            .edit_slide_placeholder_visibility(0usize, Kind::SlideNumber)
+            .and_then(|edit| edit.show().commit());
+        assert!(matches!(
+            result,
+            Err(Error::Refused(_) | Error::InvalidSource)
+        ));
+        assert_eq!(bytes(&package)?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn slide_number_can_be_the_only_visible_drawable() -> TestResult<()> {
+    // Keynote omits both repeated lists when the slide has no visible
+    // objects. Each placeholder still has its own role reference.
+    let source = without_drawable_lists(&[OWNED_DRAWABLES_FIELD, DRAWABLES_Z_ORDER_FIELD])?;
+    let package = Package::from_bytes(&source)?;
+    let shown = package
+        .edit_slide_placeholder_visibility(0usize, Kind::SlideNumber)?
+        .show()
+        .commit()?;
+    let reopened = Package::from_bytes(&bytes(shown.package())?)?;
+    assert_eq!(reopened.show_settings()?.slide_numbers_visible(), None);
+    for (kind, state) in [
+        (Kind::Title, State::Hidden),
+        (Kind::Body, State::Hidden),
+        (Kind::SlideNumber, State::Visible),
+    ] {
+        assert_eq!(
+            reopened.slide_placeholder_visibility(0usize, kind)?,
+            Some(state)
+        );
+    }
+    let restored = reopened.apply_slide_placeholder_visibility(&shown.patch().inverse())?;
+    assert_eq!(bytes(restored.package())?, source);
+    let hidden = reopened
+        .edit_slide_placeholder_visibility(0usize, Kind::SlideNumber)?
+        .hide()
+        .commit()?;
+    assert_eq!(
+        hidden
+            .package()
+            .slide_placeholder_visibility(0usize, Kind::SlideNumber)?,
+        Some(State::Hidden)
+    );
+    Ok(())
+}
+
 #[test]
 fn slide_number_role_reference_corruption_is_atomic() -> TestResult<()> {
     let native = Package::open(fixture())?;

@@ -56,7 +56,26 @@ impl Builder {
     /// build failure.
     pub fn build_with_cells<I>(
         &mut self,
+        cells: impl FnMut(usize) -> Option<(u32, u32, I)>,
+    ) -> Result<crate::Package>
+    where
+        I: Iterator<Item = (u32, u32, CellData)>,
+    {
+        self.build_with_cell_text(cells, crate::builder::CellTextFormats::new())
+    }
+
+    /// Like [`Self::build_with_cells`], with runs and guides for individual
+    /// string cells in either the draft grid or a row stream. These apply
+    /// only to this build. A plain prefix can precede the first run.
+    ///
+    /// # Errors
+    ///
+    /// In addition to the ordinary build errors, rejects empty formats,
+    /// invalid ranges, missing fonts and entries without a matching string cell.
+    pub fn build_with_cell_text<I>(
+        &mut self,
         mut cells: impl FnMut(usize) -> Option<(u32, u32, I)>,
+        formats: crate::builder::CellTextFormats,
     ) -> Result<crate::Package>
     where
         I: Iterator<Item = (u32, u32, CellData)>,
@@ -64,7 +83,9 @@ impl Builder {
         // String indices and occurrence counts describe this build's cells,
         // not prior successful builds. Keep the previous scratch state only
         // so a failed attempt leaves the builder available for correction.
-        let previous_strings = std::mem::take(&mut self.shared_strings);
+        let strings =
+            crate::writer::SharedStringsWriter::with_formats(formats, self.styles.font_count())?;
+        let previous_strings = std::mem::replace(&mut self.shared_strings, strings);
         let result = self.build_package(&mut |index| {
             cells(index).map(|(last_row, last_column, cells)| CellStream {
                 last_row,
@@ -127,6 +148,7 @@ impl Builder {
         // Add shared strings table only if non-empty. Excel-generated empty XLSB
         // workbooks omit sharedStrings.bin entirely, and the corresponding
         // relationship from the workbook.
+        self.shared_strings.check_run_targets()?;
         if !self.shared_strings.is_empty() {
             self.add_shared_strings_part(&mut package)?;
         }
@@ -863,6 +885,7 @@ impl Builder {
                 let mut sheet_data = Vec::new();
                 let worksheet_write_result = {
                     let mut writer = Encoder::new(&mut sheet_data, crate::raw::Limits::DEFAULT);
+                    self.shared_strings.begin_worksheet(i);
                     worksheet.write_with_sparkline_block(
                         &mut writer,
                         &mut self.shared_strings,

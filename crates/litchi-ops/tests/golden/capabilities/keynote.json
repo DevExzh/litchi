@@ -1063,6 +1063,12 @@
           "set": true,
           "get": true
         },
+        "formula": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "type": {
           "type": "string",
           "add": false,

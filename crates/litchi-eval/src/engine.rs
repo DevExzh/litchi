@@ -9,7 +9,7 @@
 use litchi_core::sheet::{CellValue, Result};
 
 pub(crate) use super::EngineCtx;
-use super::parser::Expr;
+use super::parser::{Expr, RangeRef};
 pub(crate) use registry::DispatchCtx;
 
 pub(crate) type EvalCtx<'a> = &'a dyn DispatchCtx;
@@ -17,7 +17,7 @@ pub(crate) type EvalCtx<'a> = &'a dyn DispatchCtx;
 #[derive(Debug, Clone)]
 pub(crate) enum ResolvedName {
     Cell { sheet: String, row: u32, col: u32 },
-    Range(super::parser::RangeRef),
+    Range(RangeRef),
 }
 pub(crate) trait ReferenceResolver {
     fn resolve_name(&self, _current_sheet: &str, _name: &str) -> Result<Option<ResolvedName>> {
@@ -38,6 +38,7 @@ mod info;
 mod logical;
 mod lookup;
 mod math;
+mod origin;
 mod registry;
 mod statistical;
 mod text;
@@ -180,6 +181,72 @@ pub(crate) mod test_helpers {
     impl ReferenceResolver for TestEngine {}
 }
 
+/// Legacy scalar functions take the one value in a range that shares the
+/// formula's row or column. An ambiguous intersection yields #VALUE!.
+/// An array formula must see the full range or remain unsupported.
+pub(crate) fn evaluate_intersection(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    arg: &Expr,
+) -> Result<CellValue> {
+    match arg {
+        Expr::Range(range) => intersect(ctx, range),
+        Expr::Name(name) => match ctx.resolve_name(current_sheet, name)? {
+            Some(ResolvedName::Range(range)) => intersect(ctx, &range),
+            Some(ResolvedName::Cell { sheet, row, col }) => ctx.get_cell_value(&sheet, row, col),
+            None => Ok(CellValue::Error("#NAME?".into())),
+        },
+        _ => evaluate_expression(ctx, current_sheet, arg),
+    }
+}
+
+fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
+    let row = range.start_row;
+    let col = range.start_col;
+    if row == range.end_row && col == range.end_col {
+        return ctx.get_cell_value(&range.sheet, row, col);
+    }
+    if ctx.in_array_formula() {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
+    if let Some((_, r, c)) = ctx.current_position() {
+        if row == range.end_row && (col.min(range.end_col)..=col.max(range.end_col)).contains(&c) {
+            return ctx.get_cell_value(&range.sheet, row, c);
+        }
+        if col == range.end_col && (row.min(range.end_row)..=row.max(range.end_row)).contains(&r) {
+            return ctx.get_cell_value(&range.sheet, r, col);
+        }
+    }
+    Ok(CellValue::Error("#VALUE!".into()))
+}
+
+/// Evaluate the scalar arguments of a numeric function once, in order.
+/// Callers check arity and supply any nonzero defaults. Omitted trailing
+/// arguments default to zero. Errors propagate before computation.
+pub(crate) fn numeric_inputs<const N: usize>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    compute: impl FnOnce([f64; N]) -> CellValue,
+) -> Result<CellValue> {
+    let mut values = [0.0; N];
+    for (arg, slot) in args.iter().zip(&mut values) {
+        let value = evaluate_intersection(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
+        }
+        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        };
+        *slot = n;
+    }
+    let result = compute(values);
+    if matches!(result, CellValue::Float(n) if !n.is_finite()) {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    Ok(result)
+}
+
 /// Evaluate a parsed expression in the context of an evaluation engine.
 pub(crate) fn evaluate_expression(
     ctx: &dyn DispatchCtx,
@@ -196,12 +263,18 @@ pub(crate) fn evaluate_expression(
             Some(ResolvedName::Cell { sheet, row, col }) => {
                 ctx.get_cell_value(sheet.as_str(), row, col)?
             },
+            Some(ResolvedName::Range(_)) if ctx.requires_scalar() => {
+                return Err(crate::UNSUPPORTED_FORMULA);
+            },
             Some(ResolvedName::Range(_range)) => CellValue::Error(format!(
                 "Named range '{}' cannot be used as a scalar expression",
                 name
             )),
             None => CellValue::Error(format!("Unknown name: {}", name)),
         },
+        // Range-aware functions consume their arguments directly. A range
+        // here is a scalar operand, as in the addition in SUM(A1:A2+B1:B2).
+        Expr::Range(_) if ctx.requires_scalar() => return Err(crate::UNSUPPORTED_FORMULA),
         Expr::Range(_) => {
             // A bare range used as a scalar expression is not supported in this
             // MVP engine. Ranges are currently only meaningful as arguments to
@@ -219,7 +292,10 @@ pub(crate) fn evaluate_expression(
         Expr::Binary { op, left, right } => {
             let left_val = evaluate_expression(ctx, current_sheet, left)?;
             let right_val = evaluate_expression(ctx, current_sheet, right)?;
-            bin_op::eval_binary_op(*op, left_val, right_val)
+            let date1904 = (matches!(left_val, CellValue::String(_))
+                || matches!(right_val, CellValue::String(_)))
+                && ctx.is_1904_date_system();
+            bin_op::eval_binary_op(*op, left_val, right_val, date1904)
         },
         Expr::FunctionCall { name, args } => {
             dispatch::eval_function(ctx, current_sheet, name, args)?
@@ -351,31 +427,7 @@ pub(crate) fn flatten_range_expr(
     expr: &Expr,
 ) -> Result<FlatRange> {
     match expr {
-        Expr::Range(range) => {
-            let (sr, er) = if range.start_row <= range.end_row {
-                (range.start_row, range.end_row)
-            } else {
-                (range.end_row, range.start_row)
-            };
-            let (sc, ec) = if range.start_col <= range.end_col {
-                (range.start_col, range.end_col)
-            } else {
-                (range.end_col, range.start_col)
-            };
-
-            let rows = (er - sr + 1) as usize;
-            let cols = (ec - sc + 1) as usize;
-            let mut values = Vec::with_capacity(rows * cols);
-
-            for row in sr..=er {
-                for col in sc..=ec {
-                    let v = ctx.get_cell_value(range.sheet.as_str(), row, col)?;
-                    values.push(v);
-                }
-            }
-
-            Ok(FlatRange { values, rows, cols })
-        },
+        Expr::Range(range) => flatten_reference(ctx, range),
         Expr::Name(name) => match ctx.resolve_name(current_sheet, name.as_str())? {
             Some(ResolvedName::Cell { sheet, row, col }) => {
                 let v = ctx.get_cell_value(sheet.as_str(), row, col)?;
@@ -385,31 +437,7 @@ pub(crate) fn flatten_range_expr(
                     cols: 1,
                 })
             },
-            Some(ResolvedName::Range(range)) => {
-                let (sr, er) = if range.start_row <= range.end_row {
-                    (range.start_row, range.end_row)
-                } else {
-                    (range.end_row, range.start_row)
-                };
-                let (sc, ec) = if range.start_col <= range.end_col {
-                    (range.start_col, range.end_col)
-                } else {
-                    (range.end_col, range.start_col)
-                };
-
-                let rows = (er - sr + 1) as usize;
-                let cols = (ec - sc + 1) as usize;
-                let mut values = Vec::with_capacity(rows * cols);
-
-                for row in sr..=er {
-                    for col in sc..=ec {
-                        let v = ctx.get_cell_value(range.sheet.as_str(), row, col)?;
-                        values.push(v);
-                    }
-                }
-
-                Ok(FlatRange { values, rows, cols })
-            },
+            Some(ResolvedName::Range(range)) => flatten_reference(ctx, &range),
             None => {
                 let v = CellValue::Error(format!("Unknown name: {}", name));
                 Ok(FlatRange {
@@ -428,4 +456,24 @@ pub(crate) fn flatten_range_expr(
             })
         },
     }
+}
+
+fn flatten_reference(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<FlatRange> {
+    let sr = range.start_row.min(range.end_row);
+    let er = range.start_row.max(range.end_row);
+    let sc = range.start_col.min(range.end_col);
+    let ec = range.start_col.max(range.end_col);
+    let rows = (er - sr) as usize;
+    let cols = (ec - sc) as usize;
+    let rows = rows.checked_add(1).ok_or(crate::UNSUPPORTED_FORMULA)?;
+    let cols = cols.checked_add(1).ok_or(crate::UNSUPPORTED_FORMULA)?;
+    // The workbook enforces its read budget as we visit cells. A reference
+    // can span the entire sheet even when that budget is only a few cells.
+    let mut values = Vec::with_capacity(rows.saturating_mul(cols).min(4096));
+    for row in sr..=er {
+        for col in sc..=ec {
+            values.push(ctx.get_cell_value(&range.sheet, row, col)?);
+        }
+    }
+    Ok(FlatRange { values, rows, cols })
 }

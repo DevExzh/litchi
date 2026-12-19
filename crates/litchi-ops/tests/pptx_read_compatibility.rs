@@ -2,6 +2,7 @@
 //! Each entry is the SHA-256 of an ordered stream of public values. The
 //! per-deck lists identify the fields actually returned by each getter.
 //! Additive fields have their own independent write and readback tests.
+//! Regenerate value hashes with `LITCHI_BLESS=1` after reviewing a change.
 #![cfg(all(
     feature = "pptx",
     feature = "markdown",
@@ -534,6 +535,36 @@ fn existing_presentation_reads_match_the_frozen_fixture_values() {
     collect(&root, &root, &golden, &mut cases);
     let actual = json!(cases);
     let expected = &golden["decks"];
+    if std::env::var("LITCHI_BLESS").as_deref() == Ok("1") {
+        // Only refresh the values of existing getters. Keep the field masks,
+        // visit order and theme availability independent of the new results.
+        let keys = |value: &Value| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(keys(&actual), keys(expected));
+        for (name, values) in &cases {
+            assert_eq!(keys(values), keys(&expected[name]), "{name}");
+        }
+        let decks = serde_json::to_string_pretty(&actual)
+            .unwrap()
+            .replace('\n', "\n  ");
+        let fields = golden["fields"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, values)| format!("    {}: {values}", json!(name)))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let output = format!("{{\n  \"decks\": {decks},\n  \"fields\": {{\n{fields}\n  }}\n}}\n");
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/pptx_read.json");
+        std::fs::write(target, output).unwrap();
+        return;
+    }
     let mut differences = Vec::new();
     for (name, results) in cases {
         for (api, hash) in results.as_object().unwrap() {

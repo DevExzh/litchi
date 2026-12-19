@@ -738,6 +738,8 @@ fn managed_cancellation_is_checked_for_catalog_selectors_state_and_handles() {
     assert_cancelled(workbook.worksheet_by_name(&worksheet_name));
     assert_cancelled(workbook.worksheet_by_name("missing"));
     assert_cancelled(workbook.active_catalog_position());
+    assert_cancelled(workbook.first_catalog_position());
+    assert_cancelled(workbook.calculation_mode());
     assert_cancelled(workbook.active_worksheet_index());
     assert_cancelled(workbook.source_version());
     assert_cancelled(workbook.is_1904_date_system());
@@ -794,6 +796,14 @@ fn stale_source_preflight_remains_source_changed_without_cancellation() {
     let selected = workbook.sheet(0_usize).unwrap().unwrap();
     source.change();
 
+    assert!(matches!(
+        workbook.first_catalog_position(),
+        Err(PackageError::Opc(OpcError::SourceChanged { .. }))
+    ));
+    assert!(matches!(
+        workbook.calculation_mode(),
+        Err(PackageError::Opc(OpcError::SourceChanged { .. }))
+    ));
     assert!(matches!(
         workbook.sheet_count(),
         Err(PackageError::Opc(OpcError::SourceChanged { .. }))

@@ -91,6 +91,72 @@ fn body_spans_take_character_styles_and_invert_exactly() -> TestResult {
 }
 
 #[test]
+fn overlapping_styles_use_the_last_value_of_each_property() -> TestResult {
+    let package = Package::open(fixture("basic.pages"))?;
+    let mut outer = CharacterProperties::new();
+    outer.bold = Some(true);
+    outer.color = Some([25, 40, 130]);
+    let mut inner = CharacterProperties::new();
+    inner.bold = Some(false);
+    inner.italic = Some(true);
+    let mut tail = CharacterProperties::new();
+    tail.color = Some([255, 0, 100]);
+
+    let mut edit = package.edit_section_text_style(0)?;
+    edit.set(span(1, 9)?, outer.clone())?;
+    edit.set(span(3, 7)?, inner)?;
+    edit.set(span(5, 9)?, tail.clone())?;
+    let commit = edit.commit()?;
+    let reopened = Package::from_bytes(&bytes(commit.package())?)?;
+    let runs = reopened.section_text_runs(0)?;
+    for (start, bold, italic, color) in [
+        (1, true, None, outer.color),
+        (3, false, Some(true), outer.color),
+        (5, false, Some(true), tail.color),
+        (7, true, None, tail.color),
+    ] {
+        let wanted = span(start, start + 2)?;
+        let run = runs
+            .iter()
+            .find(|r| r.span() == wanted)
+            .expect("styled run");
+        assert_eq!(run.style().bold, Some(bold));
+        assert_eq!(run.style().italic, italic);
+        assert_eq!(run.style().color, color);
+    }
+    Ok(())
+}
+
+#[test]
+fn style_boundaries_keep_supplementary_characters_whole() -> TestResult {
+    use litchi_pages::section::text_style::Refusal;
+    let package = Package::open(fixture("basic.pages"))?
+        .set_section_text(0, "L🪴R")?
+        .into_package();
+    let before = bytes(&package)?;
+    let mut bold = CharacterProperties::new();
+    bold.bold = Some(true);
+    let mut edit = package.edit_section_text_style(0)?;
+    for invalid in [span(1, 2)?, span(2, 3)?] {
+        assert!(matches!(
+            edit.set(invalid, bold.clone()),
+            Err(Error::Refused(Refusal::InvalidSpan))
+        ));
+    }
+    edit.set(span(1, 3)?, bold.clone())?;
+    let commit = edit.commit()?;
+    let reopened = Package::from_bytes(&bytes(commit.package())?)?;
+    assert_eq!(reopened.sections()[0].body_text(), Some("L🪴R"));
+    let runs = reopened.section_text_runs(0)?;
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].span(), span(1, 3)?);
+    assert_eq!(*runs[1].style(), bold);
+    let restored = reopened.apply_section_text_style(&commit.patch().inverse())?;
+    assert_eq!(bytes(restored.package())?, before);
+    Ok(())
+}
+
+#[test]
 fn refusals_are_typed() -> TestResult {
     let package = Package::open(fixture("basic.pages"))?;
     let mut bold = CharacterProperties::new();

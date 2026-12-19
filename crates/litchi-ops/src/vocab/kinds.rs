@@ -42,7 +42,7 @@ element_kinds! {
     Database => "database",
     /// The `document` element (doc, docx, odm, odt, oth, pages, rtf).
     Document => "document",
-    /// The `drawing` element (odg).
+    /// The `drawing` element (odg, pages).
     Drawing => "drawing",
     /// The `element` element (odf).
     Element => "element",

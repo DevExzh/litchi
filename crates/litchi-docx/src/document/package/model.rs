@@ -82,7 +82,9 @@ impl Document {
     ///
     /// The parser walks the document once in XML order, including paragraphs
     /// nested in table cells, and retains only the current bounded paragraph
-    /// while it is decoded. Formatting and unsupported payloads are omitted;
+    /// while it is decoded. Paragraphs in a text box contribute to their
+    /// anchor paragraph in XML order, without extra separators or objects.
+    /// Formatting and unsupported payloads are omitted.
     /// `w:tab`, line breaks, and the two Word hyphen controls retain their
     /// established text projection. Paragraph separators and empty-object
     /// handling are selected by `options`.

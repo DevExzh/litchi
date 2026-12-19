@@ -53,6 +53,28 @@ fn last_table(package: &Package, slide: usize) -> TestResult<usize> {
 }
 
 #[test]
+fn native_table_formula_retains_its_number_and_comment() -> TestResult {
+    use litchi_keynote::slide::table::formula::FormulaCachedValue;
+
+    let package = Package::open(keynote_dir().join("slide-table-read-native.key"))?;
+    let read = package.slide_table_cells(0, 0)?;
+    let position = At::from_a1("D2")?;
+    assert_eq!(
+        read.table().get(position),
+        Some(&Value::Formula("=(B2+1)".into()))
+    );
+    assert_eq!(
+        read.table().formula_cache(position),
+        Some(&FormulaCachedValue::number(13.5)?)
+    );
+    assert!(
+        read.comments()
+            .any(|comment| comment.position() == position)
+    );
+    Ok(())
+}
+
+#[test]
 fn tables_are_created_read_back_reopened_and_inverted() -> TestResult {
     let package = Package::open(keynote_dir().join("slide-table-read-native.key"))?;
     let source = bytes(&package)?;

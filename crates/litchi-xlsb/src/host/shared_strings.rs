@@ -122,6 +122,59 @@ pub struct PhoneticString {
     pub alignment: PhoneticAlignment,
 }
 
+/// Advance only forward through the text. Numeric bounds alone cannot tell
+/// whether a run boundary splits a surrogate pair.
+fn valid_offsets(text: &str, offsets: impl Iterator<Item = usize>) -> bool {
+    let mut chars = text.chars();
+    let mut position = 0usize;
+    for offset in offsets {
+        while position < offset {
+            let Some(c) = chars.next() else { return false };
+            position += c.len_utf16();
+        }
+        if position != offset {
+            return false;
+        }
+    }
+    true
+}
+
+impl PhoneticString {
+    /// Check that the base ranges and pronunciation offsets are ordered,
+    /// nonempty and aligned to UTF-16 character boundaries in the two strings.
+    /// A guide with no explicit mappings is allowed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a format error for an invalid range or offset.
+    pub fn validate_ranges(&self, base: &str) -> Result<()> {
+        let base_offsets = self.runs.iter().flat_map(|r| {
+            let start = usize::from(r.base_character_index);
+            [start, start + usize::from(r.base_character_count)]
+        });
+        let offsets = self
+            .runs
+            .iter()
+            .map(|r| usize::from(r.phonetic_character_index));
+        if self.runs.iter().any(|r| r.base_character_count == 0)
+            || self
+                .runs
+                .windows(2)
+                .any(|pair| pair[0].phonetic_character_index >= pair[1].phonetic_character_index)
+            || self.runs.last().is_some_and(|last| {
+                usize::from(last.phonetic_character_index) >= self.text.encode_utf16().count()
+            })
+            || !valid_offsets(base, base_offsets)
+            || !valid_offsets(&self.text, offsets)
+        {
+            return Err(Error::InvalidFormat(
+                "invalid UTF-16 range in an XLSB pronunciation guide",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// An XLSB shared-string entry with optional formatting and pronunciation data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedString {

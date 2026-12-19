@@ -1179,6 +1179,40 @@ fn excel5_reports_an_unreadable_stream_of_its_container() {
 }
 
 #[test]
+fn excel5_keeps_omitted_charts_macros_and_dialogs_in_separate_groups() {
+    use crate::upgrade::Change;
+    let stream = biff5_stream(
+        &[],
+        &[
+            (0, b"Data", biff5_worksheet(0x0010, &[])),
+            (2, b"Chart", biff5_worksheet(0x0020, &[])),
+            (1, b"Macro", biff5_worksheet(0x0040, &[])),
+            (2, b"AnotherChart", biff5_worksheet(0x0020, &[])),
+            (
+                0,
+                b"Dialog",
+                biff5_worksheet(0x0010, &record(0x0081, &0x0010_u16.to_le_bytes())),
+            ),
+        ],
+    );
+    let bytes = compound_file(stream, true);
+    let package = open(&bytes);
+    let mut groups = package
+        .legacy_content_omissions()
+        .filter(|record| record.change == Change::SheetContent)
+        .map(|record| (record.observed, record.count))
+        .collect::<Vec<_>>();
+    groups.sort_unstable();
+    assert_eq!(groups, [(0, 1), (1, 1), (2, 2)]);
+    assert!(
+        package
+            .legacy_content_omissions()
+            .any(|record| record.change == Change::VbaProject)
+    );
+    assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
+#[test]
 fn legacy_pivot_count_survives_lowering_to_the_compatibility_workbook() {
     let body = [
         record(crate::pivot_table::SXVIEW_TYPE, &[0; 44]),

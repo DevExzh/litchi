@@ -30,6 +30,24 @@ fn tolerant_parse_drops_optional_zero_values_but_strict_parse_rejects_them() {
     );
 }
 
+#[test]
+fn tolerant_parse_accepts_signed_first_pages_within_the_wire_domain() {
+    for number in ["-1", "-32767"] {
+        let xml = format!(r#"{START}<pageSetup firstPageNumber="{number}"/></worksheet>"#);
+        assert!(parse_worksheet_page_setup(xml.as_bytes()).is_err());
+        let (setup, defects) = parse_worksheet_page_setup_tolerant(xml.as_bytes()).unwrap();
+        assert!(defects.is_empty());
+        let first = setup.unwrap().first_page.unwrap();
+        assert_eq!(first.get().to_string(), number);
+        let canonical = format!(r#"<pageSetup firstPageNumber="{}"/>"#, first.wire());
+        assert_eq!(parse(&canonical).unwrap().unwrap().first_page, Some(first));
+    }
+    for invalid in ["-0", "-32768", "-2147483649", "--1", "-1.1"] {
+        let xml = format!(r#"{START}<pageSetup firstPageNumber="{invalid}"/></worksheet>"#);
+        assert!(parse_worksheet_page_setup_tolerant(xml.as_bytes()).is_err());
+    }
+}
+
 fn parse_fixture(path: &str) -> Result<Setup> {
     let package = OpcPackage::open(path, litchi_opc::SourceLimits::default()).unwrap();
     let uri = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();

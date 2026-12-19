@@ -2,8 +2,69 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::statistical::{eval_stdev_p, eval_stdev_s, eval_var_p, eval_var_s};
-use super::super::{EvalCtx, evaluate_expression, to_number};
+use super::super::{
+    EngineCtx, EvalCtx, ReferenceResolver, ResolvedName, evaluate_expression, to_number,
+};
 use super::{eval_average, eval_count, eval_counta, eval_max, eval_min, eval_product, eval_sum};
+
+/// Hide nested subtotals only while walking this aggregate's input cells.
+/// Keep ordinary formula evaluation and its cached results unmodified.
+struct SubtotalInputs<'a>(EvalCtx<'a>);
+
+impl EngineCtx for SubtotalInputs<'_> {
+    fn get_cell_value(&self, sheet: &str, row: u32, col: u32) -> Result<CellValue> {
+        match self.0.raw_cell_value(sheet, row, col)? {
+            CellValue::Formula { formula, .. } if crate::parser::expr::calls_subtotal(&formula) => {
+                Ok(CellValue::Empty)
+            },
+            CellValue::Formula { .. } => self.0.get_cell_value(sheet, row, col),
+            value => Ok(value),
+        }
+    }
+
+    fn raw_cell_value(&self, sheet: &str, row: u32, col: u32) -> Result<CellValue> {
+        self.0.raw_cell_value(sheet, row, col)
+    }
+
+    fn requires_scalar(&self) -> bool {
+        self.0.requires_scalar()
+    }
+
+    fn in_array_formula(&self) -> bool {
+        self.0.in_array_formula()
+    }
+
+    fn current_position(&self) -> Option<(String, u32, u32)> {
+        self.0.current_position()
+    }
+
+    fn current_country_code(&self) -> Option<u16> {
+        self.0.current_country_code()
+    }
+
+    fn is_1904_date_system(&self) -> bool {
+        self.0.is_1904_date_system()
+    }
+
+    #[cfg(feature = "web_functions")]
+    fn fetched(&self, url: &str) -> crate::Fetched {
+        self.0.fetched(url)
+    }
+
+    fn get_sheet_index(&self, name: &str) -> Option<usize> {
+        self.0.get_sheet_index(name)
+    }
+
+    fn get_sheet_count(&self) -> usize {
+        self.0.get_sheet_count()
+    }
+}
+
+impl ReferenceResolver for SubtotalInputs<'_> {
+    fn resolve_name(&self, sheet: &str, name: &str) -> Result<Option<ResolvedName>> {
+        self.0.resolve_name(sheet, name)
+    }
+}
 
 /// SUBTOTAL(function_num, ref1, [ref2], ...) — aggregates the given
 /// references with the function selected by `function_num`:
@@ -15,9 +76,6 @@ use super::{eval_average, eval_count, eval_counta, eval_max, eval_min, eval_prod
 ///   `EngineCtx`/`WorkbookTrait` surface does not expose row visibility, so
 ///   hidden rows cannot be excluded; 101..111 currently aggregate the same
 ///   values as 1..11.
-/// - Excel also ignores cells containing nested SUBTOTAL formulas inside the
-///   referenced ranges. Cells arrive here as plain values, so nested
-///   subtotals cannot be detected and are counted like any other value.
 pub(crate) fn eval_subtotal(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -45,6 +103,7 @@ pub(crate) fn eval_subtotal(
     };
 
     let sub_args = &args[1..];
+    let ctx = &SubtotalInputs(ctx);
     match base {
         1 => eval_average(ctx, current_sheet, sub_args),
         2 => eval_count(ctx, current_sheet, sub_args),
@@ -101,6 +160,34 @@ mod tests {
             ],
         );
         engine
+    }
+
+    #[test]
+    fn nested_subtotals_are_excluded_from_sums_counts_and_averages() {
+        let engine = sample_engine();
+        engine.set_cell(
+            "Sheet1",
+            3,
+            1,
+            CellValue::Formula {
+                formula: "SUBTOTAL(9,A1:A2)".to_owned(),
+                cached_value: Some(Box::new(CellValue::Int(3))),
+                is_array: false,
+                array_range: None,
+            },
+        );
+        for (num, expected) in [
+            (9.0, CellValue::Float(7.0)),
+            (102.0, CellValue::Int(3)),
+            (3.0, CellValue::Int(3)),
+            (1.0, CellValue::Float(7.0 / 3.0)),
+        ] {
+            let args = [num_expr(num), range_expr("Sheet1", 1, 1, 4, 1)];
+            assert_eq!(
+                eval_subtotal(engine.ctx(), "Sheet1", &args).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

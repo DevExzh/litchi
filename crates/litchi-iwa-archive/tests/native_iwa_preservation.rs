@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit, ReassemblyPatchError};
-use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_core::{Archive, ArchiveInfo, SnappyStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CorpusSummary {
@@ -61,6 +61,22 @@ fn verify_fixture(name: &str) -> Result<CorpusSummary, Box<dyn Error>> {
         );
         let stream = SnappyStream::decompress(entry.data(), Default::default())?;
         let archive = Archive::parse(stream.as_bytes(), Default::default())?;
+        for object in &archive.objects {
+            let framed =
+                &stream.as_bytes()[object.header_offset as usize..object.data_offset as usize];
+            let prefix = framed
+                .iter()
+                .position(|byte| *byte < 128)
+                .ok_or("missing header length")?
+                + 1;
+            let expected = ArchiveInfo::decode(&framed[prefix..], Default::default())?;
+            assert_eq!(
+                object.archive_info,
+                expected,
+                "header in {} of {name}",
+                entry.name()
+            );
+        }
         let encoded = archive.to_bytes(Default::default())?;
         assert_eq!(
             encoded,
