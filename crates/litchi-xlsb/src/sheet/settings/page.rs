@@ -2,7 +2,10 @@
 
 use super::print::one;
 use super::{Edit, Encoder, Error, Limits, Rank, Records, Result, SheetLayout, kind};
-use crate::page_setup::{PageSetup, parse_page_setup, read_layout};
+use crate::page_setup::{
+    PageSetup, check_copies, check_first_page_number, check_fit, check_margin, check_margins,
+    check_paper_size, check_scale, parse_page_setup, read_layout, same_margin,
+};
 use crate::part_edit::{record_with_limits, splice};
 use crate::raw::Kind;
 use std::ops::Range;
@@ -10,8 +13,9 @@ use std::ops::Range;
 // [MS-XLSB] 2.4.760 BrtPrintOptions: fHCenter, fVCenter, fPrintHeaders and
 // fPrintGrid; the remaining bits are kept.
 const PRINT_FLAGS: u16 = 0x000F;
-// [MS-XLSB] 2.4.722 BrtPageSetup: fLandscape and fNoOrient in the flags at
-// byte 32.
+// [MS-XLSB] 2.4.722 BrtPageSetup: the flags at byte 32 hold fLeftToRight
+// (bit 0), fLandscape (1), fNoColor (3), fDraft (4), fNoOrient (6) and
+// fUsePage (7).
 const ORIENTATION_FLAGS: u8 = 0x42;
 const PAGE_FLAGS_AT: usize = 32;
 
@@ -25,10 +29,11 @@ fn payload_of(record: &[u8], limits: Limits) -> Result<&[u8]> {
         .payload())
 }
 
-/// The records `setup` would author, keyed by kind; validates its domain.
+/// The records `setup` would author, keyed by kind. Field domains are
+/// checked where a value is inserted or changed.
 fn fresh(setup: &PageSetup, limits: Limits) -> Result<Vec<(Kind, Vec<u8>)>> {
     let mut bytes = Vec::new();
-    setup.write(&mut Encoder::new(&mut bytes, limits))?;
+    setup.encode(&mut Encoder::new(&mut bytes, limits), None)?;
     Records::new(&bytes, limits)
         .map(|record| {
             let record = record?;
@@ -97,15 +102,33 @@ fn margins(
     else {
         return Ok(());
     };
-    let record = record_with_limits(kind::MARGINS, payload, limits)?;
     if let Some(unit) = stored {
         let old = payload_of(&bytes[unit.span.clone()], limits)?;
-        if crate::page_setup::parse_margins(old)? != wanted {
-            edits.push((unit.span.clone(), record));
+        let current = crate::page_setup::parse_margins(old)?;
+        // Patch and check only the margins that change, so a stored value
+        // outside the domain keeps its bytes.
+        let mut payload = old.to_vec();
+        for (at, (was, value)) in current
+            .values()
+            .into_iter()
+            .zip(wanted.values())
+            .enumerate()
+        {
+            if !same_margin(was, value) {
+                check_margin(value)?;
+                payload[at * 8..at * 8 + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        if payload != old {
+            edits.push((
+                unit.span.clone(),
+                record_with_limits(kind::MARGINS, &payload, limits)?,
+            ));
         }
     } else {
+        check_margins(&wanted)?;
         let at = layout.insertion(Rank::Margins);
-        edits.push((at..at, record));
+        edits.push((at..at, record_with_limits(kind::MARGINS, payload, limits)?));
     }
     Ok(())
 }
@@ -123,8 +146,17 @@ fn page(
             || setup.scale.is_some()
             || setup.landscape.is_some()
             || setup.fit_width.is_some()
-            || setup.fit_height.is_some();
+            || setup.fit_height.is_some()
+            || setup.over_then_down.is_some()
+            || setup.black_and_white.is_some()
+            || setup.draft.is_some()
+            || setup.copies.is_some()
+            || setup.horizontal_dpi.is_some()
+            || setup.vertical_dpi.is_some()
+            || setup.first_page_number.is_some()
+            || setup.use_first_page_number.is_some();
         if assigned && let Some(payload) = fresh_payload(authored, kind::PAGE_SETUP) {
+            setup.check_page_fields(false)?;
             let at = layout.insertion(Rank::PageSetup);
             edits.push((
                 at..at,
@@ -135,23 +167,56 @@ fn page(
     };
     let old = payload_of(&bytes[unit.span.clone()], limits)?;
     parse_page_setup(old)?;
-    // Patch only the assigned fields so printer data, copies, the starting
-    // page and the other flags keep their stored bytes.
+    // Patch only the assigned fields so printer data and the other flags
+    // keep their stored bytes. A value is checked only when it changes, so
+    // a stored setup outside the authoring domain can be written back.
     let mut payload = old.to_vec();
-    for (value, at) in [
-        (setup.paper_size, 0),
-        (setup.scale, 4),
-        (setup.fit_width, 24),
-        (setup.fit_height, 28),
-    ] {
+    fn any(_: u32) -> Result<()> {
+        Ok(())
+    }
+    fn first_page(value: u32) -> Result<()> {
+        check_first_page_number(i32::from_le_bytes(value.to_le_bytes()))
+    }
+    let fields: [(Option<u32>, usize, fn(u32) -> Result<()>); 8] = [
+        (setup.paper_size, 0, check_paper_size),
+        (setup.scale, 4, check_scale),
+        (setup.horizontal_dpi, 8, any),
+        (setup.vertical_dpi, 12, any),
+        (setup.copies, 16, check_copies),
+        (
+            setup
+                .first_page_number
+                .map(|number| u32::from_le_bytes(number.to_le_bytes())),
+            20,
+            first_page,
+        ),
+        (setup.fit_width, 24, check_fit),
+        (setup.fit_height, 28, check_fit),
+    ];
+    for (value, at, check) in fields {
         if let Some(value) = value {
-            payload[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            let new = value.to_le_bytes();
+            if payload[at..at + 4] != new {
+                check(value)?;
+                payload[at..at + 4].copy_from_slice(&new);
+            }
         }
     }
+    let mut flags = payload[PAGE_FLAGS_AT];
     if let Some(landscape) = setup.landscape {
-        let flags = payload[PAGE_FLAGS_AT];
-        payload[PAGE_FLAGS_AT] = (flags & !ORIENTATION_FLAGS) | (u8::from(landscape) << 1);
+        flags = (flags & !ORIENTATION_FLAGS) | (u8::from(landscape) << 1);
     }
+    for (on, bit) in [
+        (setup.over_then_down, 0x01),
+        (setup.black_and_white, 0x08),
+        (setup.draft, 0x10),
+        (setup.use_first_page_number, 0x80),
+    ] {
+        if let Some(on) = on {
+            flags = if on { flags | bit } else { flags & !bit };
+        }
+    }
+    payload[PAGE_FLAGS_AT] = flags;
     if payload != old {
         edits.push((
             unit.span.clone(),
@@ -219,7 +284,35 @@ fn applied(after: &PageSetup, setup: &PageSetup) -> bool {
             .scale
             .is_none_or(|v| after.scale == (v != 0).then_some(v))
         && setup.landscape.is_none_or(|v| after.landscape == Some(v))
-        && setup.margins.is_none_or(|v| after.margins == Some(v))
+        && setup.margins.is_none_or(|v| {
+            after.margins.is_some_and(|found| {
+                found
+                    .values()
+                    .into_iter()
+                    .zip(v.values())
+                    .all(|(a, b)| same_margin(a, b))
+            })
+        })
+        && setup
+            .over_then_down
+            .is_none_or(|v| after.over_then_down == Some(v))
+        && setup
+            .black_and_white
+            .is_none_or(|v| after.black_and_white == Some(v))
+        && setup.draft.is_none_or(|v| after.draft == Some(v))
+        && setup.copies.is_none_or(|v| after.copies == Some(v))
+        && setup
+            .horizontal_dpi
+            .is_none_or(|v| after.horizontal_dpi == Some(v))
+        && setup
+            .vertical_dpi
+            .is_none_or(|v| after.vertical_dpi == Some(v))
+        && setup
+            .first_page_number
+            .is_none_or(|v| after.first_page_number == Some(v))
+        && setup
+            .use_first_page_number
+            .is_none_or(|v| after.use_first_page_number == Some(v))
         && fit(setup.fit_width, after.fit_width)
         && fit(setup.fit_height, after.fit_height)
         && after.fit_to_page == setup.fit_to_page
@@ -274,8 +367,12 @@ impl Edit {
     /// Fields that are `None` keep their stored values, and the flags are
     /// always written, so a setup read from
     /// [`Features::page_setup`](crate::sheet::Features::page_setup) and
-    /// changed in place edits only what changed. Printer data, copies, the
-    /// starting page number and other worksheet records keep their bytes.
+    /// changed in place edits only what changed. Printer data and other
+    /// worksheet records keep their bytes.
+    ///
+    /// Only values that differ from the stored ones are checked against
+    /// their BIFF12 domain, so a stored setup outside the authoring domain
+    /// can be passed back unchanged.
     ///
     /// Fit counts are stored even when `fit_to_page` is false, but reads
     /// report them only while it is true. A scale of `0` is stored as
