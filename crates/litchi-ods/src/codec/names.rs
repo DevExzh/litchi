@@ -380,20 +380,22 @@ pub(crate) fn classify(namespace: &ResolveResult<'_>) -> (bool, bool) {
 /// and error messages at the same events.
 #[derive(Debug, Default)]
 pub(crate) struct NamesHandler {
-    tables: Vec<Host>,
     table_stack: Vec<TableFrame>,
-    containers: Vec<Span>,
     definitions: Vec<Definition>,
-    active: Option<(usize, Scope)>,
-    spreadsheet: Option<Host>,
+    active: Option<Scope>,
+    spreadsheet_seen: bool,
 }
 
 impl NamesHandler {
-    /// Process one resolved event at byte positions `pos_before`/`pos_after`.
+    /// Process one resolved event.
     ///
     /// `is_table`/`is_office` are the caller-classified namespace flags; the
     /// resolved value borrows the reader mutably, so callers classify it
     /// immediately after the read exactly as the historical loop body did.
+    ///
+    /// Opening only returns the definitions, so the handler keeps no host or
+    /// container positions. Those are needed only to rewrite the catalog,
+    /// which [`replace`] scans for separately.
     pub(crate) fn on_event(
         &mut self,
         is_table: bool,
@@ -401,67 +403,35 @@ impl NamesHandler {
         event: &Event<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
-        pos_before: u64,
-        pos_after: u64,
     ) -> Result<()> {
-        let start =
-            usize::try_from(pos_before).map_err(|_error| invalid_error("XML position overflow"))?;
-        let end =
-            usize::try_from(pos_after).map_err(|_error| invalid_error("XML position overflow"))?;
-
         match event {
-            Event::Start(element)
+            Event::Start(element) | Event::Empty(element)
                 if is_office && element.local_name().as_ref() == b"spreadsheet" =>
             {
-                if self.spreadsheet.is_some() {
+                if self.spreadsheet_seen {
                     return invalid("multiple office:spreadsheet elements");
                 }
-                self.spreadsheet = Some(host(element, start, end, Some(end), None)?);
-            },
-            Event::Empty(element)
-                if is_office && element.local_name().as_ref() == b"spreadsheet" =>
-            {
-                if self.spreadsheet.is_some() {
-                    return invalid("multiple office:spreadsheet elements");
-                }
-                self.spreadsheet = Some(host(element, start, end, None, None)?);
+                check_host_name(element)?;
+                self.spreadsheet_seen = true;
             },
             Event::Start(element) if is_table && element.local_name().as_ref() == b"table" => {
                 let name = table_attribute(resolver, decoder, element, b"name")?;
-                self.tables
-                    .push(host(element, start, end, Some(end), name.clone())?);
+                check_host_name(element)?;
                 self.table_stack.push(TableFrame { name });
             },
             Event::Empty(element) if is_table && element.local_name().as_ref() == b"table" => {
-                let name = table_attribute(resolver, decoder, element, b"name")?;
-                self.tables.push(host(element, start, end, None, name)?);
+                table_attribute(resolver, decoder, element, b"name")?;
+                check_host_name(element)?;
             },
             Event::Start(element) if is_table => match element.local_name().as_ref() {
                 b"named-expressions" => {
                     if self.active.is_some() {
                         return invalid("nested table:named-expressions element");
                     }
-                    let scope = scope(&self.table_stack)?;
-                    let index = self.containers.len();
-                    self.containers.push(Span {
-                        start,
-                        end,
-                        scope: scope.clone(),
-                    });
-                    self.active = Some((index, scope));
+                    self.active = Some(scope(&self.table_stack)?);
                 },
                 b"named-range" | b"named-expression" => {
-                    if let Some((_, scope)) = &self.active {
-                        if self.definitions.len() >= MAX_DEFINITIONS {
-                            return invalid("named-definition count exceeds the safety limit");
-                        }
-                        self.definitions.push(parse_definition(
-                            resolver,
-                            decoder,
-                            element,
-                            scope.clone(),
-                        )?);
-                    }
+                    self.definition(resolver, decoder, element)?
                 },
                 _ => {},
             },
@@ -470,30 +440,18 @@ impl NamesHandler {
                     if self.active.is_some() {
                         return invalid("nested table:named-expressions element");
                     }
-                    let scope = scope(&self.table_stack)?;
-                    self.containers.push(Span { start, end, scope });
+                    check_scope(&self.table_stack)?;
                 },
                 b"named-range" | b"named-expression" => {
-                    if let Some((_, scope)) = &self.active {
-                        if self.definitions.len() >= MAX_DEFINITIONS {
-                            return invalid("named-definition count exceeds the safety limit");
-                        }
-                        self.definitions.push(parse_definition(
-                            resolver,
-                            decoder,
-                            element,
-                            scope.clone(),
-                        )?);
-                    }
+                    self.definition(resolver, decoder, element)?
                 },
                 _ => {},
             },
             Event::End(element) if is_table => match element.local_name().as_ref() {
                 b"named-expressions" => {
-                    let Some((index, _)) = self.active.take() else {
+                    if self.active.take().is_none() {
                         return invalid("unmatched table:named-expressions end element");
-                    };
-                    self.containers[index].end = end;
+                    }
                 },
                 b"table" => {
                     if self.active.is_some() {
@@ -520,18 +478,36 @@ impl NamesHandler {
         Ok(())
     }
 
-    /// Validate the end-of-document state and build the scan result.
-    pub(crate) fn finish(self) -> Result<Scan> {
+    fn definition(
+        &mut self,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+        element: &BytesStart<'_>,
+    ) -> Result<()> {
+        if let Some(scope) = &self.active {
+            if self.definitions.len() >= MAX_DEFINITIONS {
+                return invalid("named-definition count exceeds the safety limit");
+            }
+            self.definitions
+                .push(parse_definition(resolver, decoder, element, scope.clone())?);
+        }
+        Ok(())
+    }
+
+    /// Validate the end-of-document state and return the definitions.
+    pub(crate) fn finish(self) -> Result<Vec<Definition>> {
         if self.active.is_some() || !self.table_stack.is_empty() {
             return invalid("ODS content.xml contains an unclosed named-definition host");
         }
-        Ok(Scan {
-            definitions: self.definitions,
-            containers: self.containers,
-            spreadsheet: self.spreadsheet,
-            tables: self.tables,
-        })
+        Ok(self.definitions)
     }
+}
+
+/// Apply the element-name check of [`host`] without keeping a copy.
+fn check_host_name(element: &BytesStart<'_>) -> Result<()> {
+    std::str::from_utf8(element.name().as_ref())
+        .map(drop)
+        .map_err(|_error| invalid_error("ODS element name is not UTF-8"))
 }
 
 fn host(
@@ -559,6 +535,16 @@ fn scope(tables: &[TableFrame]) -> Result<Scope> {
             invalid("sheet-local named definitions require table:name")
         },
         None => Ok(Scope::Global),
+    }
+}
+
+/// Apply the checks of [`scope`] without cloning the sheet name.
+fn check_scope(tables: &[TableFrame]) -> Result<()> {
+    match tables.last() {
+        Some(TableFrame { name: None }) => {
+            invalid("sheet-local named definitions require table:name")
+        },
+        _ => Ok(()),
     }
 }
 

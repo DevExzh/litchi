@@ -33,6 +33,9 @@ use crate::settings::codec::{self, LocateHandler, Location};
 use crate::worksheet::Sheet;
 use crate::worksheet::codec::WorksheetHandler;
 
+/// Sheet hosts and empty catalogs read before structural admission.
+const MAX_UNADMITTED_HOSTS: usize = 1024;
+
 /// The outputs of the fused open passes over `content.xml`.
 #[derive(Debug)]
 pub(crate) struct OpenOutputs {
@@ -129,6 +132,7 @@ impl<'a> OpenParse<'a> {
         };
         let mut validate_error = None;
         let mut admitted = false;
+        let mut hosts = 0_usize;
 
         loop {
             let pos_before = reader.buffer_position();
@@ -223,12 +227,30 @@ impl<'a> OpenParse<'a> {
             // A definition can allocate a name, a range and a formula.
             // Validate the unread suffix once before entering the first
             // catalog. Keep the semantic reader at the original position.
+            // Each sheet host and empty catalog also costs the names pass an
+            // attribute decode that a refusal by validation alone does not
+            // pay, so admit once their number is no longer small.
             if DEFER_CELLS
                 && !admitted
                 && names_error.is_none()
                 && is_table
-                && let Event::Start(tag) = &event
-                && tag.local_name().as_ref() == b"named-expressions"
+                && match &event {
+                    Event::Start(tag) => match tag.local_name().as_ref() {
+                        b"named-expressions" => true,
+                        b"table" => {
+                            hosts += 1;
+                            hosts >= MAX_UNADMITTED_HOSTS
+                        },
+                        _ => false,
+                    },
+                    Event::Empty(tag) => {
+                        matches!(tag.local_name().as_ref(), b"table" | b"named-expressions") && {
+                            hosts += 1;
+                            hosts >= MAX_UNADMITTED_HOSTS
+                        }
+                    },
+                    _ => false,
+                }
             {
                 crate::authoring::validate_remaining(reader.clone(), &validate)?;
                 admitted = true;
@@ -240,8 +262,6 @@ impl<'a> OpenParse<'a> {
                     &event,
                     reader.resolver(),
                     reader.decoder(),
-                    pos_before,
-                    pos_after,
                 )
             {
                 names_error = Some(error);
@@ -342,8 +362,8 @@ impl<'a> OpenParse<'a> {
         if let Some(error) = self.names_error {
             return Err(error);
         }
-        let scan = self.named.finish()?;
-        validate_collection(&scan.definitions)?;
+        let definitions = self.named.finish()?;
+        validate_collection(&definitions)?;
         if let Some(error) = self.worksheet_error {
             return Err(error);
         }
@@ -368,7 +388,7 @@ impl<'a> OpenParse<'a> {
             calculation,
             OpenOutputs {
                 location,
-                definitions: scan.definitions,
+                definitions,
                 sheets,
                 tolerance,
             },
@@ -482,6 +502,9 @@ mod tests {
             ),
             format!(r#"{cell}<t:table-cell o:value="&unknown;"/>"#),
             format!(r#"{cell}<t:table-cell unbound:name="x"/><o:body/>"#),
+            (1..=300)
+                .map(|n| format!("<t:table-cell><p:p>{}</p:p></t:table-cell>", "b".repeat(n)))
+                .collect(),
         ] {
             let xml = format!(
                 r#"<o:document-content xmlns:o="{}" xmlns:t="{TABLE}" xmlns:p="{TEXT}"><o:body><o:spreadsheet><t:table t:name="Sheet"><t:table-row>{cells}</t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#,
@@ -707,6 +730,36 @@ mod tests {
             let error = OpenParse::run_package(&xml).err().unwrap();
             assert_eq!(error.to_string(), expected.to_string());
         }
+    }
+
+    #[test]
+    fn many_sheet_hosts_and_empty_catalogs_admit_early_with_the_same_results() {
+        let tables = r#"<t:table t:name="T"><t:named-expressions/></t:table><t:table t:name="E"/>"#
+            .repeat(700);
+        let catalogs = "<t:named-expressions/>".repeat(1100);
+        let named = r#"<t:named-expressions><t:named-range t:name="A" t:cell-range-address="T.A1:T.B1"/></t:named-expressions>"#;
+        let open = format!(
+            r#"<o:document-content xmlns:o="{OFFICE}" xmlns:t="{TABLE}"><o:body><o:spreadsheet>"#
+        );
+        for body in [
+            format!("{tables}{named}"),
+            format!("{catalogs}{named}"),
+            format!(r#"{tables}<t:table t:name="X"><t:named-expressions/>{catalogs}</t:table>"#),
+        ] {
+            let xml = format!("{open}{body}</o:spreadsheet></o:body></o:document-content>");
+            assert_equivalent("many-hosts", &xml);
+            for cut in [format!("{open}{body}"), format!("{open}{body}<o:body/>")] {
+                let expected = crate::authoring::validate_content_xml(&cut).unwrap_err();
+                let error = OpenParse::run_package(&cut).err().unwrap();
+                assert_eq!(error.to_string(), expected.to_string());
+            }
+        }
+        // Without a table name, the scope error still wins after admission.
+        let unnamed = format!(
+            "{open}{}<t:table><t:named-expressions/></t:table></o:spreadsheet></o:body></o:document-content>",
+            "<t:table t:name=\"T\"/>".repeat(1100)
+        );
+        assert_equivalent("many-hosts-unnamed", &unnamed);
     }
 
     #[test]
