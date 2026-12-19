@@ -753,6 +753,10 @@ impl<R: Read + Seek + std::fmt::Debug + Send + Sync> litchi_core::sheet::Workboo
         self.active_worksheet_position().unwrap_or(0)
     }
 
+    fn current_country_code(&self) -> Option<u16> {
+        Some(self.environment().current_country_code())
+    }
+
     fn is_1904_date_system(&self) -> bool {
         self.is_1904_date_system
     }

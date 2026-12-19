@@ -20,7 +20,11 @@
     reason = "the ordinary immutable DOC root uses checked conversions and propagated typed errors"
 )]
 
+mod effects;
 mod equations;
+use crate::parts::chp::HighlightColor;
+pub use effects::CharacterEffect;
+pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 
@@ -350,6 +354,10 @@ pub enum CharacterProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// A script-independent effect on an ordinary body run.
+    Effect(CharacterEffect, bool),
+    /// A Word palette highlight on an ordinary body run.
+    Highlight(HighlightColor),
     /// Font size in half-points (`sprmCHps`), from 2 through 3276.
     Size(u16),
     /// Direct RGB text color (`sprmCCv`, plus `sprmCIco` when the color is
@@ -377,6 +385,8 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::Effect(effect, _) => CharacterValueProperty::Effect(*effect),
+            Self::Highlight(_) => CharacterValueProperty::Highlight,
             Self::Size(_) => CharacterValueProperty::Size,
             Self::Color(_) => CharacterValueProperty::Color,
             Self::Font(_) => CharacterValueProperty::Font,
@@ -391,6 +401,10 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// A script-independent effect.
+    Effect(CharacterEffect),
+    /// Highlight color.
+    Highlight,
     /// Font size.
     Size,
     /// Text color.
@@ -408,6 +422,8 @@ pub enum CharacterValueProperty {
 impl CharacterValueProperty {
     const fn wire_name(self) -> &'static str {
         match self {
+            Self::Effect(effect) => effect.wire_name(),
+            Self::Highlight => "highlight",
             Self::Size => "size",
             Self::Color => "color",
             Self::Font => "font",
@@ -420,6 +436,8 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Effect(effect) => effect.opcodes(),
+            Self::Highlight => &[crate::sprm_operations::SPRM_C_ICO_HIGHLIGHT],
             Self::Size => &[SPRM_C_HPS],
             Self::Color => &[SPRM_C_ICO, SPRM_C_CV],
             Self::Font => &[SPRM_C_RG_FTC0],
@@ -559,6 +577,15 @@ fn editor_open_error(error: PackageError) -> Error {
     }
 }
 
+fn character_edit_error(error: PackageError) -> Error {
+    match error {
+        PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+        ) => Error::Refused(Refusal::CharacterFormattingCapacity),
+        other => Error::Invalid(other),
+    }
+}
+
 /// A reason why an edit is outside this intentionally small safe closure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -590,6 +617,8 @@ pub enum Refusal {
     /// Character formatting or another CP-bound dependency is not uniform or
     /// cannot be shifted without changing its meaning.
     FormattingDependency,
+    /// The resulting CHPX would exceed the one-byte length field.
+    CharacterFormattingCapacity,
     /// Physical text ownership or competing paragraph settings prevent
     /// an isolated change to the selected paragraph's layout.
     ParagraphLayoutDependency,
@@ -728,6 +757,7 @@ impl Refusal {
             | Self::TrackedText
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
+            | Self::CharacterFormattingCapacity
             | Self::FormattingDependency
             | Self::ParagraphLayoutDependency
             | Self::PositionDependency { .. }
@@ -781,6 +811,7 @@ impl std::fmt::Display for Refusal {
             Self::ParagraphLayoutDependency => formatter.write_str(
                 "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",
             ),
+            Self::CharacterFormattingCapacity => std::fmt::Display::fmt(&crate::package::UnsupportedStructure::CharacterFormattingCapacity,formatter),
             Self::FormattingDependency => formatter.write_str(
                 "body paragraph has character formatting or CP-bound dependencies that cannot be resized losslessly",
             ),
@@ -2106,6 +2137,23 @@ impl Edit {
         Ok(editor)
     }
 
+    /// Embedded object edits use a separate transaction. Adding a field
+    /// appends it after the main story and changing its display moves no
+    /// text. Only removal shifts existing main-story CPs.
+    fn adopt_object_edit(
+        &mut self,
+        bytes: Vec<u8>,
+        removed: Option<std::ops::Range<u32>>,
+    ) -> Result<()> {
+        let mut editor = self.reopen_editor(bytes)?;
+        editor.pending_effects = std::mem::take(&mut self.editor.pending_effects);
+        if let Some(range) = removed {
+            editor.pending_effects.splice(range.start, range.end, 0);
+        }
+        self.editor = editor;
+        Ok(())
+    }
+
     fn with_transaction_limits<T>(
         &mut self,
         incoming: TransactionLimits,
@@ -2189,6 +2237,7 @@ impl Edit {
                 return Err(Error::Refused(Refusal::SignedSource));
             }
         }
+        self.verify_saved_effects(&bytes)?;
         Ok(bytes)
     }
 
@@ -2490,6 +2539,7 @@ impl Edit {
                     .editor
                     .has_uniform_character_format(span.start_cp, span.end_cp)
                     .map_err(Error::Invalid)?;
+            let mut remapped_effects = None;
             let changes = if anchored || mixed {
                 // A paragraph assignment can change parts of a formatted run
                 // sequence. Keep unchanged words in their original pieces
@@ -2497,6 +2547,13 @@ impl Edit {
                 // its own position.
                 segments::splices(span.start_cp, &span.text, replacement)?
             } else {
+                // Equal requests are absent from durable patches. Keep the
+                // same physical splice (including saved caret movement) on
+                // replay and track retained text separately for verification.
+                remapped_effects = self
+                    .editor
+                    .pending_effects
+                    .remap_replacement(&span, replacement)?;
                 vec![segments::Splice {
                     cps: span.start_cp..span.end_cp,
                     text: replacement,
@@ -2558,6 +2615,9 @@ impl Edit {
             self.editor
                 .replace_plain_texts(&splices)
                 .map_err(Error::Invalid)?;
+            if let Some(effects) = remapped_effects {
+                self.editor.pending_effects = effects;
+            }
         } else {
             let expected = span.text.encode_utf16().count();
             if actual != expected {
@@ -2644,12 +2704,35 @@ impl Edit {
         defer_pages: bool,
     ) -> Result<()> {
         let fragment = self.character_value_fragment(value)?;
-        self.set_character_fragment(target, value.property(), fragment, defer_pages)
+        self.set_character_fragment(target, value.property(), fragment, defer_pages, false)
+    }
+
+    pub(crate) fn stage_explicit_run_effect(
+        &mut self,
+        target: TextTarget,
+        value: CharacterValue<'_>,
+    ) -> Result<()> {
+        if !matches!(
+            value,
+            CharacterValue::Effect(..) | CharacterValue::Highlight(_)
+        ) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let fragment = self.character_value_fragment(value)?;
+        self.set_character_fragment(target, value.property(), fragment, true, true)
     }
 
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         match value {
+            CharacterValue::Effect(_, enabled) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(u8::from(enabled));
+            },
+            CharacterValue::Highlight(color) => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(color.wire_code());
+            },
             CharacterValue::Size(half_points) => {
                 if !(2..=3276).contains(&half_points) {
                     return Err(Error::Refused(Refusal::InvalidFontSize));
@@ -2808,8 +2891,9 @@ impl Edit {
         &mut self,
         target: TextTarget,
         property: CharacterValueProperty,
-        fragment: Vec<u8>,
+        mut fragment: Vec<u8>,
         defer_pages: bool,
+        explicit: bool,
     ) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
@@ -2821,15 +2905,33 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
-            return Err(Error::Refused(Refusal::TrackedText));
-        }
+        let range = crate::CpRange {
+            start: span.start_cp,
+            end: span.end_cp,
+        };
+        let request = if matches!(
+            property,
+            CharacterValueProperty::Effect(_) | CharacterValueProperty::Highlight
+        ) {
+            let request = self.effect_request(range, property, &fragment, explicit)?;
+            if self.check_run_effect(&span, property, &mut fragment, request)? {
+                self.editor.pending_effects.record(range, property, request);
+                return Ok(());
+            }
+            Some(request)
+        } else {
+            if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            None
+        };
         let before = self
             .editor
             .uniform_character_sprms(span.start_cp, span.end_cp, property.opcodes())
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::FormattingDependency))?;
-        if before == fragment {
+        // Identical effect bytes may still have to move past a style switch.
+        if request.is_none() && before == fragment {
             return Ok(());
         }
         self.ensure_operation_capacity()?;
@@ -2848,7 +2950,10 @@ impl Edit {
                 &fragment,
             )
         }
-        .map_err(Error::Invalid)?;
+        .map_err(character_edit_error)?;
+        if let Some(request) = request {
+            self.editor.pending_effects.record(range, property, request);
+        }
         self.changes.push(Change::CharacterValue {
             target,
             property,
@@ -3004,8 +3109,13 @@ impl Edit {
         }
         self.ensure_structural_capacity()?;
         let candidate = self.editor.clone();
-        let copy = self.detach_paragraph(&paragraphs, from)?;
         let result = (|| {
+            let paragraph = &paragraphs[from.get()];
+            let moved = self.editor.pending_effects.detach(crate::CpRange {
+                start: paragraph.start_cp,
+                end: paragraph.end_cp,
+            });
+            let copy = self.detach_paragraph(&paragraphs, from)?;
             let remaining = source_paragraphs(&self.editor)?;
             let at = match remaining.get(to.get()) {
                 Some(paragraph) => paragraph.start_cp,
@@ -3018,7 +3128,8 @@ impl Edit {
             };
             self.editor
                 .insert_paragraph_copy(at, &copy)
-                .map_err(Error::Invalid)
+                .map_err(Error::Invalid)?;
+            self.editor.pending_effects.attach(moved, at)
         })();
         if let Err(error) = result {
             self.editor = candidate;
@@ -3288,7 +3399,7 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        self.adopt_object_edit(bytes, None)?;
         self.changes.push(Change::EmbeddedObject {
             storage_id,
             before: None,
@@ -3321,7 +3432,7 @@ impl Edit {
             .map_err(Error::Invalid)?;
         self.ensure_operation_capacity()?;
         let mut transaction = snapshot.edit();
-        transaction
+        let removed = transaction
             .remove(storage_id)
             .map_err(|error| Error::Invalid(error.into()))?;
         let bytes = transaction
@@ -3329,7 +3440,8 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        let end = removed.end_cp.checked_add(1).ok_or_else(cp_overflow)?;
+        self.adopt_object_edit(bytes, Some(removed.start_cp..end))?;
         self.changes.push(Change::EmbeddedObject {
             storage_id,
             before: Some(before),
@@ -3505,7 +3617,7 @@ impl Edit {
             .map_err(|error| Error::Invalid(error.into()))?
             .snapshot()
             .finish();
-        self.editor = self.reopen_editor(bytes)?;
+        self.adopt_object_edit(bytes, None)?;
         self.changes.push(Change::EmbeddedDisplay {
             storage_id,
             before,
@@ -3565,6 +3677,7 @@ impl Edit {
         // Each object has its own bounded insertion. The following section
         // edits share their operation budget, as in a package transaction.
         self.changes.clear();
+        self.editor.pending_effects = PendingEffects::default();
         self.replacement_units = 0;
         Ok(())
     }
@@ -3776,7 +3889,7 @@ impl Edit {
             property,
             value,
         )
-        .map_err(Error::Invalid)?;
+        .map_err(character_edit_error)?;
         self.changes.push(Change::Format {
             target,
             property,
@@ -5673,7 +5786,7 @@ fn apply_change_after(edit: &mut Edit, change: &Change) -> Result<()> {
             property,
             after,
             ..
-        } => edit.set_character_fragment(*target, *property, after.clone(), false),
+        } => edit.set_character_fragment(*target, *property, after.clone(), false, true),
         Change::Paragraph {
             position,
             before: None,
@@ -8326,6 +8439,94 @@ mod tests {
             assert_eq!(paragraph.properties().justification, Justification::Left);
             assert!(!paragraph.properties().keep_on_page);
         }
+        assert_formatting_streams(&source, bytes, 13);
+    }
+
+    #[test]
+    fn replay_writes_the_enabled_member_of_a_pair_last() {
+        use super::{CharacterEffect as E, CharacterValue};
+
+        let target = TextTarget::BodySpan {
+            paragraph: Position::new(0),
+            start: 0,
+            end: 4,
+        };
+        for (left, right) in [
+            (E::Strike, E::DoubleStrike),
+            (E::Caps, E::SmallCaps),
+            (E::Emboss, E::Imprint),
+        ] {
+            for (on, off) in [(left, right), (right, left)] {
+                for order in [[(on, true), (off, false)], [(off, false), (on, true)]] {
+                    let source = Snapshot::from_bytes(doc(&["text"])).unwrap();
+                    let mut edit = source.edit().unwrap();
+                    for (effect, value) in order {
+                        edit.stage_explicit_run_effect(
+                            target,
+                            CharacterValue::Effect(effect, value),
+                        )
+                        .unwrap();
+                    }
+                    let commit = edit.commit().unwrap();
+                    let saved =
+                        RevisionEditor::open(commit.package().bytes().to_vec(), Limits::default())
+                            .unwrap();
+                    let direct = saved.character_grpprl_at(0).unwrap();
+                    let mut expected = off.opcodes()[0].to_le_bytes().to_vec();
+                    expected.push(0);
+                    expected.extend_from_slice(&on.opcodes()[0].to_le_bytes());
+                    expected.push(1);
+                    assert!(direct.ends_with(&expected), "{on:?} {off:?}: {direct:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn character_effects_preserve_piece_and_position_tables_and_invert_exactly() {
+        use super::{CharacterEffect, CharacterValue};
+
+        let source =
+            Snapshot::from_bytes(doc_with_opaque_stream(&["one", "a😀b", "last"])).unwrap();
+        let mut edit = source.edit().unwrap();
+        let target = TextTarget::BodySpan {
+            paragraph: Position::new(1),
+            start: 1,
+            end: 3,
+        };
+        edit.set_character_value(
+            target,
+            CharacterValue::Effect(CharacterEffect::Outline, true),
+            false,
+        )
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        let bytes = commit.package().bytes();
+        assert_formatting_streams(&source, bytes, 12);
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
+        let runs = doc
+            .body_paragraph(Position::new(1))
+            .unwrap()
+            .unwrap()
+            .runs()
+            .unwrap();
+        assert_eq!(runs[1].text().unwrap(), "😀");
+        assert_eq!(runs[1].properties().is_outline, Some(true));
+        assert_eq!(runs[0].properties().is_outline, None);
+        assert_eq!(runs[2].properties().is_outline, None);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.package())
+                .unwrap()
+                .bytes(),
+            source.bytes()
+        );
+    }
+
+    fn assert_formatting_streams(source: &Snapshot, bytes: &[u8], index_slot: usize) {
+        let doc = crate::Package::from_bytes(bytes).unwrap().document();
         let mut old = OleFile::open(
             Cursor::new(source.bytes()),
             litchi_cfb::OleFileLimits::default(),
@@ -8348,18 +8549,18 @@ mod tests {
                     doc.fib().word_document_size().unwrap() as usize,
                     after.len()
                 );
-                // Only fcMac, cbMac and the PlcfBtePapx pointer may change
+                // Only fcMac, cbMac and the selected BTE pointer may change
                 // in the old prefix, including all old formatting pages.
                 for (index, &byte) in before.iter().enumerate() {
                     if !(28..32).contains(&index)
                         && !(64..68).contains(&index)
-                        && !(154 + 13 * 8..154 + 14 * 8).contains(&index)
+                        && !(154 + index_slot * 8..154 + (index_slot + 1) * 8).contains(&index)
                     {
                         assert_eq!(byte, after[index], "offset {index}");
                     }
                 }
             } else if path == [table] {
-                // CLX and CHPX are still at their original offsets.
+                // CLX and the other BTE are still at their original offsets.
                 assert!(after.starts_with(&before));
             } else {
                 assert_eq!(before, after);

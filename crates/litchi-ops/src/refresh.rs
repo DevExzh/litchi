@@ -948,21 +948,16 @@ pub(crate) fn formula_report(
     feature = "eval",
     any(feature = "xlsx", feature = "xlsb", feature = "xls")
 ))]
-pub(crate) fn workbook_summary(
-    file: &crate::File,
-    report: &crate::calc::Report,
-    written: bool,
-) -> Result<Summary> {
-    let names = crate::calc::sheet_names(file)?;
-    Ok(Summary {
+pub(crate) fn workbook_summary(report: &crate::calc::Report) -> Summary {
+    Summary {
         fields: report
             .formulas()
             .iter()
-            .map(|formula| formula_report(&names, formula, written))
+            .map(|formula| formula_report(report.sheet_names(), formula, false))
             .collect(),
         bookmarks: 0,
         missing_page_numbers: 0,
-    })
+    }
 }
 
 /// Why a field was not computed.

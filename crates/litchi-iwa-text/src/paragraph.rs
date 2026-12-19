@@ -16,3 +16,13 @@ pub use format::{
     LineSpacingPoints, Spacing, SpacingPoints,
 };
 pub use tabs::{Alignment, DecimalCharacter, DefaultInterval, Leader, Position, Stop, Stops};
+
+/// Whether a character ends a paragraph in native iWork text storage.
+///
+/// Each separator occupies one UTF-16 unit. CR followed by LF leaves
+/// an empty paragraph between the two boundaries. U+2028 starts a new
+/// line inside the current paragraph.
+#[must_use]
+pub const fn is_break(character: char) -> bool {
+    matches!(character, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{2029}')
+}

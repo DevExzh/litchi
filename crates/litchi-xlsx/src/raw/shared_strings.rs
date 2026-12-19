@@ -165,7 +165,7 @@ impl SharedStringParser {
                 Event::Text(text) => {
                     if let Some(target) = current_text_target(&stack) {
                         let value = text
-                            .decode()
+                            .xml10_content()
                             .map_err(|error| Error::Invalid(error.to_string()))?;
                         parser.push_text(target, &value)?;
                     }
@@ -173,7 +173,7 @@ impl SharedStringParser {
                 Event::CData(text) => {
                     if let Some(target) = current_text_target(&stack) {
                         let value = text
-                            .decode()
+                            .xml10_content()
                             .map_err(|error| Error::Invalid(error.to_string()))?;
                         parser.push_text(target, &value)?;
                     }
@@ -858,6 +858,16 @@ mod tests {
 
     const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     const STRICT_S: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+    #[test]
+    fn rich_text_runs_normalize_literal_crlf_but_keep_encoded_cr() {
+        let xml = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><r><t>A\r\nB</t></r><r><t><![CDATA[C\rD]]>&#13;E_x000D_F</t></r></si></sst>";
+        let strings = Table::parse(xml, &litchi_opc::SourceLimits::default()).unwrap();
+        assert_eq!(strings.strings(), &["A\nBC\nD\rE\rF"]);
+        let runs = strings.rich_text_runs(0).unwrap();
+        assert_eq!(runs[0].text, "A\nB");
+        assert_eq!(runs[1].text, "C\nD\rE\rF");
+    }
 
     #[test]
     fn preserves_indexes_and_decodes_plain_and_rich_text() {

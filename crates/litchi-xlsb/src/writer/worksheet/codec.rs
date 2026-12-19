@@ -21,7 +21,10 @@ use super::model::{CellData, Worksheet};
 impl Worksheet {
     pub(super) fn write_page_setup<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         if let Some(setup) = &self.page_setup {
-            setup.write(writer)?;
+            setup.write_with_first_page(writer, self.first_page)?;
+        } else if self.first_page.is_some() {
+            crate::page_setup::PageSetup::default()
+                .write_with_first_page(writer, self.first_page)?;
         }
         if let Some(sections) = &self.header_footer {
             writer.write_encoded_records(&sections.encode(writer.limits())?)?;
@@ -507,7 +510,7 @@ impl Worksheet {
     pub(super) fn write_cell<W: Write>(
         &self,
         writer: &mut Encoder<W>,
-        _row: u32,
+        row: u32,
         col: u32,
         cell_data: &CellData,
         shared_strings: &mut crate::writer::SharedStringsWriter,
@@ -515,7 +518,8 @@ impl Worksheet {
         match &cell_data.value {
             CellValue::Empty => self.write_blank_cell(writer, col, cell_data.style)?,
             CellValue::String(s) => {
-                self.write_shared_string_cell(writer, col, s, cell_data.style, shared_strings)?
+                let (index, show) = shared_strings.add_cell_string(row, col, s)?;
+                self.write_shared_string_cell(writer, col, index, cell_data.style, show)?
             },
             CellValue::Int(i) => self.write_number_cell(writer, col, *i as f64, cell_data.style)?,
             CellValue::Float(f) => self.write_number_cell(writer, col, *f, cell_data.style)?,
@@ -676,19 +680,17 @@ impl Worksheet {
         &self,
         writer: &mut Encoder<W>,
         col: u32,
-        value: &str,
+        string_index: u32,
         style: u32,
-        shared_strings: &mut crate::writer::SharedStringsWriter,
+        show_phonetic: bool,
     ) -> Result<()> {
-        // Add string to shared strings table and get index
-        let string_index = shared_strings.add_string(value);
-
         let mut data = [0; 12];
         let mut temp_writer = Encoder::new(&mut data[..], crate::raw::Limits::DEFAULT);
 
         // Cell structure (8 bytes) + isst index (4 bytes) = 12 bytes
         Self::write_cell_structure(&mut temp_writer, col, style)?;
         temp_writer.write_u32(string_index)?;
+        data[7] |= u8::from(show_phonetic);
 
         writer.write_record(kind::CELL_ISST, &data)?;
         Ok(())

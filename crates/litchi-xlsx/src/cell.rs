@@ -737,6 +737,24 @@ impl RichRun {
         rich_font::read(self.properties.as_deref().unwrap_or_default())
     }
 
+    /// Whether the run explicitly outlines its characters.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed outline flag.
+    pub fn outline(&self) -> Result<bool> {
+        rich_font::effect(self.properties.as_deref().unwrap_or_default(), "outline")
+    }
+
+    /// Whether the run explicitly draws a character shadow.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed shadow flag.
+    pub fn shadow(&self) -> Result<bool> {
+        rich_font::effect(self.properties.as_deref().unwrap_or_default(), "shadow")
+    }
+
     /// Apply `change` to the run's properties: each property the change
     /// mentions is replaced (`Some`) or removed (`None`); the others, and
     /// properties the change has no setter for, keep their markup. A new
@@ -833,6 +851,13 @@ mod rich_font {
                     .map_err(|_| invalid(format!("invalid run property {name} value '{text}'")))
             })
             .transpose()
+    }
+
+    pub(super) fn effect(properties: &[Property], name: &str) -> Result<bool> {
+        let Some((_, raw)) = properties.iter().rev().find(|(key, _)| &**key == name) else {
+            return Ok(false);
+        };
+        flag(&attributes(raw)?, name)
     }
 
     pub(super) fn read(properties: &[Property]) -> Result<Font> {

@@ -88,6 +88,7 @@ pub struct Worksheet {
     pub(crate) view: Option<View>,
     /// Optional worksheet page and print settings.
     pub(crate) page_setup: Option<PageSetup>,
+    pub(crate) first_page: Option<litchi_sheet::print::PageNumber>,
     pub(crate) header_footer: Option<crate::sheet::settings::HeaderFooter>,
     /// Data validation rules.
     pub(crate) data_validations: Vec<Validation>,
@@ -178,6 +179,7 @@ impl Worksheet {
             sheet_protection: None,
             view: None,
             page_setup: None,
+            first_page: None,
             header_footer: None,
             data_validations: Vec::new(),
             validation_payloads: Vec::new(),
@@ -219,9 +221,15 @@ impl Worksheet {
         self.page_setup = Some(setup);
     }
 
+    /// Override the first page number or restore automatic numbering.
+    pub fn set_first_page_number(&mut self, number: Option<litchi_sheet::print::PageNumber>) {
+        self.first_page = number;
+    }
+
     /// Remove worksheet page and print settings.
     pub fn clear_page_setup(&mut self) {
         self.page_setup = None;
+        self.first_page = None;
     }
 
     /// Set the same header and footer on every page. Excel format codes

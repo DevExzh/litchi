@@ -2,28 +2,17 @@
 
 use std::path::PathBuf;
 
-use litchi::FileFormat as CoreFormat;
-use litchi::view::presentation as slide;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use crate::common::preview;
-use crate::errors::{Failure, Opener, to_py_err};
-use crate::iwork;
+use crate::errors::{Failure, Opener};
 
 /// Registers presentation types with the Python module
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Presentation>()?;
     m.add_class::<Slide>()?;
     Ok(())
-}
-
-/// What a `Presentation` reads: a unified file of the presentation family,
-/// including a Keynote file whose binding-specific projections use its leaf
-/// package.
-enum Source {
-    File(litchi::File),
-    Keynote(litchi::File),
 }
 
 /// Unified PowerPoint presentation interface
@@ -56,34 +45,23 @@ enum Source {
 /// ```
 #[pyclass(frozen, module = "litchi_py")]
 pub struct Presentation {
-    source: Source,
+    file: litchi::File,
 }
 
 impl Presentation {
-    fn read(path: &std::path::Path) -> Result<Source, Failure> {
-        match litchi::open(path) {
-            // Keep the binding's existing leaf-backed Keynote projection. The
-            // Rust facade also exposes a Keynote family view.
-            Ok(file) if file.format() == Some(CoreFormat::Keynote) => Ok(Source::Keynote(file)),
-            Ok(file) => match file.presentation() {
-                Ok(_) => Ok(Source::File(file)),
-                Err(error) => Err(Failure::open(&error, Opener::Presentation)),
-            },
-            Err(error) => Err(Failure::open(&error, Opener::Presentation)),
-        }
+    fn read(path: &std::path::Path) -> Result<Self, Failure> {
+        let file =
+            litchi::open(path).map_err(|error| Failure::open(&error, Opener::Presentation))?;
+        file.presentation()
+            .map_err(|error| Failure::open(&error, Opener::Presentation))?;
+        Ok(Self { file })
     }
 
     fn count(&self) -> Result<usize, Failure> {
-        match &self.source {
-            Source::File(file) => file
-                .presentation()
-                .and_then(|presentation| presentation.slide_count())
-                .map_err(|error| Failure::read(&error)),
-            Source::Keynote(file) => iwork::keynote(file)?
-                .slides()
-                .map(<[_]>::len)
-                .map_err(|error| iwork::keynote_failure(&error)),
-        }
+        self.file
+            .presentation()
+            .and_then(|presentation| presentation.slide_count())
+            .map_err(|error| Failure::read(&error))
     }
 }
 
@@ -109,8 +87,7 @@ impl Presentation {
     ///     ProtectedError: (a ValueError) If the presentation is encrypted
     #[staticmethod]
     fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let source = py.detach(|| Self::read(&path))?;
-        Ok(Presentation { source })
+        py.detach(|| Self::read(&path)).map_err(PyErr::from)
     }
 
     /// Extract all text from the presentation
@@ -121,11 +98,8 @@ impl Presentation {
     /// Raises:
     ///     IoError: (an OSError) If the file changed after it was opened
     fn text(&self, py: Python<'_>) -> PyResult<String> {
-        py.detach(|| match &self.source {
-            Source::File(file) => file.text().map_err(|error| Failure::read(&error)),
-            Source::Keynote(file) => file.text().map_err(|error| Failure::read(&error)),
-        })
-        .map_err(PyErr::from)
+        py.detach(|| self.file.text().map_err(|error| Failure::read(&error)))
+            .map_err(PyErr::from)
     }
 
     /// Get the number of slides in the presentation
@@ -136,28 +110,20 @@ impl Presentation {
         py.detach(|| self.count()).map_err(PyErr::from)
     }
 
-    /// Get all slides in the presentation
+    /// Get all slides in presentation order, including empty slides.
+    /// Keynote slides include table cells and speaker notes.
     ///
     /// Returns:
     ///     List of Slide objects
     fn slides(&self, py: Python<'_>) -> PyResult<Vec<Slide>> {
-        let slides = py.detach(|| match &self.source {
-            Source::File(file) => file
+        py.detach(|| {
+            self.file
                 .presentation()
-                .and_then(|presentation| presentation.slides())
-                .map(|slides| slides.into_iter().map(SlideInner::Compat).collect())
-                .map_err(|error| Failure::read(&error)),
-            Source::Keynote(file) => iwork::keynote(file)?
-                .slides()
-                .map(|slides| {
-                    slides
-                        .iter()
-                        .map(|slide| SlideInner::Keynote(slide.plain_text()))
-                        .collect::<Vec<_>>()
-                })
-                .map_err(|error| iwork::keynote_failure(&error)),
-        })?;
-        Ok(slides.into_iter().map(|inner| Slide { inner }).collect())
+                .and_then(|presentation| presentation.slide_texts())
+                .map(|texts| texts.into_iter().map(|text| Slide { text }).collect())
+                .map_err(|error| Failure::read(&error))
+        })
+        .map_err(PyErr::from)
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -166,22 +132,12 @@ impl Presentation {
     }
 }
 
-#[allow(
-    clippy::large_enum_variant,
-    reason = "each value is the payload of one Python object, and all but the iWork case hold the large variant, so boxing it would add an allocation per element and save nothing"
-)]
-enum SlideInner {
-    Compat(slide::Slide),
-    /// The text of a Keynote slide.
-    Keynote(String),
-}
-
 /// A slide in a presentation
 ///
-/// Represents a single slide with text and shapes.
+/// Holds the text extracted from one slide.
 #[pyclass(frozen, module = "litchi_py")]
 pub struct Slide {
-    inner: SlideInner,
+    text: String,
 }
 
 #[pymethods]
@@ -190,15 +146,11 @@ impl Slide {
     ///
     /// Returns:
     ///     All text content as a single string
-    fn text(&self) -> PyResult<String> {
-        match &self.inner {
-            SlideInner::Compat(slide) => slide.text().map_err(to_py_err),
-            SlideInner::Keynote(text) => Ok(text.clone()),
-        }
+    fn text(&self) -> &str {
+        &self.text
     }
 
-    fn __repr__(&self) -> PyResult<String> {
-        let text = self.text().unwrap_or_default();
-        Ok(format!("<Slide: '{}'>", preview(&text, 50)))
+    fn __repr__(&self) -> String {
+        format!("<Slide: '{}'>", preview(&self.text, 50))
     }
 }

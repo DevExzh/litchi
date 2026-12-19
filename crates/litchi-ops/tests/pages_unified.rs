@@ -238,6 +238,238 @@ fn anchored_objects_survive_paragraph_writes_and_go_with_their_paragraph() {
 }
 
 #[test]
+fn native_paragraph_boundaries_agree_across_pages_views_and_edits() {
+    let package = litchi_pages::Package::open(fixture("pages/basic.pages")).unwrap();
+    let source = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+    let commit = package.set_section_text(0_usize, source).unwrap();
+    let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
+    assert_eq!(prop(&file, "/", "paragraphCount").as_deref(), Some("7"));
+    assert_eq!(file.document().unwrap().paragraph_count().unwrap(), 7);
+    assert_eq!(
+        paragraphs(&file),
+        ["A😀", "", "B\u{2028}C", "D", "E", "F", ""]
+    );
+    for value in ["\r", "\n", "\u{2029}", "\u{b}", "\u{c}"] {
+        assert!(
+            file.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => value }
+            )
+            .is_err()
+        );
+    }
+    let updated = file
+        .edit(|tx| {
+            tx.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => "inserted" },
+            )?;
+            tx.set(
+                "/body/p[5]",
+                props! { litchi_ops::Key::wire("text") => "changed" },
+            )
+        })
+        .unwrap();
+    let updated = updated.into_file();
+    let reopened = reopen(&updated);
+    assert_eq!(text(&reopened, "/body/p[5]").as_deref(), Some("changed"));
+    assert_eq!(text(&reopened, "/body/p[3]").as_deref(), Some("B\u{2028}C"));
+    let package = litchi_pages::Package::from_bytes(&updated.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        package.section_text(0_usize).unwrap(),
+        "A😀\rinserted\nB\u{2028}C\u{2029}D\u{b}changed\u{c}F\r"
+    );
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = reopened.to_markdown().unwrap();
+        assert!(markdown.contains("D\n\nchanged\n\nF"));
+        assert!(!markdown.contains(['\r', '\u{2029}', '\u{b}', '\u{c}']));
+    }
+}
+
+#[test]
+fn page_layout_exports_table_cells_in_page_order() {
+    let file = read("pages/floating-table.pages");
+    let text = file.text().unwrap();
+    for value in [
+        "LAYOUT_TABLE_PAGE_MARKER",
+        "TINY_A1",
+        "TINY_B1",
+        "TINY_A2",
+        "TINY_B2",
+    ] {
+        assert_eq!(text.matches(value).count(), 1, "{text:?}");
+    }
+    assert!(text.starts_with("LAYOUT_TABLE_PAGE_MARKER\nTINY_A1\tTINY_B1\nTINY_A2\tTINY_B2"));
+    assert!(!text.contains("TinyFloatingTable"));
+    assert!(file.get("/body/tbl[1]").is_err());
+    assert_eq!(file.query("tc").unwrap().count(), 0);
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert_eq!(streamed, text.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = file.to_markdown().unwrap().replace("\\_", "_");
+        assert!(markdown.starts_with("LAYOUT_TABLE_PAGE_MARKER"));
+        assert!(markdown.contains("| TINY_A1 | TINY_B1 |"), "{markdown:?}");
+        assert!(markdown.contains("| TINY_A2 | TINY_B2 |"), "{markdown:?}");
+        assert!(!markdown.contains("TinyFloatingTable"));
+    }
+}
+
+#[test]
+fn page_layout_exports_floating_text_without_a_body() {
+    let file = read("pages/floating-text.pages");
+    let expected = "TEXT_BOX_rot30\nSHAPE_rot30";
+    assert_eq!(file.text().unwrap(), expected);
+    assert!(file.get("/body").is_err());
+    let document = file.document().unwrap();
+    assert_eq!(document.paragraph_count().unwrap(), 0);
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert_eq!(streamed, expected.as_bytes());
+    streamed.clear();
+    document
+        .write_text_to(&mut streamed, Default::default())
+        .unwrap();
+    assert_eq!(streamed, expected.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = file.to_markdown().unwrap().replace("\\_", "_");
+        assert_eq!(markdown.trim(), "TEXT_BOX_rot30\n\nSHAPE_rot30");
+    }
+}
+
+#[test]
+fn text_view_and_read_only_paths_include_page_drawings() {
+    use litchi_ops::view::Mode;
+
+    let file = read("pages/floating-text.pages");
+    let before = file.to_bytes().unwrap();
+    let view = file.view(Mode::Text).unwrap();
+    assert_eq!(view, "TEXT_BOX_rot30\nSHAPE_rot30\n");
+    for (index, kind, expected) in [
+        (1, "textbox", "TEXT_BOX_rot30"),
+        (2, "shape", "SHAPE_rot30"),
+    ] {
+        let path = format!("/drawing[{index}]");
+        assert_eq!(text(&file, &path).as_deref(), Some(expected));
+        assert_eq!(prop(&file, &path, "type").as_deref(), Some(kind));
+        assert_eq!(prop(&file, &path, "page").as_deref(), Some("1"));
+        assert_eq!(prop(&file, &path, "text").as_deref(), Some(expected));
+        assert!(file.view(Mode::Annotated).unwrap().contains(&path));
+    }
+    assert_eq!(file.query("drawing[page=1]").unwrap().count(), 2);
+    assert_eq!(file.query("drawing[type=textbox]").unwrap().count(), 1);
+    assert_eq!(file.query("drawing[page=2]").unwrap().count(), 0);
+    assert!(file.get("/body").is_err());
+    assert!(file.get("/drawing[3]").is_err());
+    assert!(
+        file.set(
+            "/drawing[1]",
+            props! { litchi_ops::Key::wire("text") => "x" }
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn a_page_table_has_a_drawing_path_and_no_body_cell_paths() {
+    use litchi_ops::keys::drawing;
+    use litchi_ops::view::Mode;
+
+    let file = read("pages/floating-table.pages");
+    let path = "/drawing[2]";
+    let node = file.get(path).unwrap();
+    assert_eq!(node.get(drawing::PAGE).unwrap(), Some(1));
+    assert_eq!(node.get(drawing::ROWS).unwrap(), Some(2));
+    assert_eq!(node.get(drawing::COLUMNS).unwrap(), Some(2));
+    let table = "TINY_A1\tTINY_B1\nTINY_A2\tTINY_B2";
+    assert_eq!(text(&file, path).as_deref(), Some(table));
+    assert_eq!(prop(&file, path, "type").as_deref(), Some("table"));
+    assert_eq!(
+        prop(&file, path, "name").as_deref(),
+        Some("TinyFloatingTable")
+    );
+    assert_eq!(prop(&file, path, "rows").as_deref(), Some("2"));
+    assert_eq!(prop(&file, path, "columns").as_deref(), Some("2"));
+    assert_eq!(prop(&file, "/drawing[1]", "rows"), None);
+    assert_eq!(file.query("drawing[type=table]").unwrap().count(), 1);
+    assert_eq!(file.query("tc").unwrap().count(), 0);
+    assert!(file.get("/body/tbl[1]").is_err());
+    assert_eq!(
+        file.view(Mode::Text).unwrap(),
+        format!("LAYOUT_TABLE_PAGE_MARKER\n{table}\n")
+    );
+}
+
+#[test]
+fn page_layout_keeps_stored_body_content_out_of_reads_and_edits() {
+    let package =
+        litchi_pages::Package::open(fixture("pages/body-table-cells-native.pages")).unwrap();
+    let edit = package.edit_document_settings().unwrap();
+    let mut settings = edit.settings();
+    let mut options = settings.options();
+    options.set_body_enabled(Some(false));
+    settings.set_options(options);
+    let layout = edit.set(settings).commit().unwrap().into_package();
+    let bytes = layout.to_bytes().unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+
+    assert!(!layout.sections().is_empty());
+    assert!(!layout.body_tables().unwrap().is_empty());
+    for key in ["sectionCount", "paragraphCount", "tableCount"] {
+        assert_eq!(prop(&file, "/", key).as_deref(), Some("0"));
+    }
+    for path in ["/body", "/body/p[1]", "/section[1]", "/body/tbl[1]"] {
+        assert!(file.get(path).is_err(), "{path}");
+    }
+    for selector in ["p", "section", "tc"] {
+        assert_eq!(file.query(selector).unwrap().count(), 0);
+    }
+    let document = file.document().unwrap();
+    assert_eq!(document.paragraph_count().unwrap(), 0);
+    assert!(document.tables().unwrap().is_empty());
+    assert_eq!(file.text().unwrap(), "");
+    let mut streamed = Vec::new();
+    file.text_to(&mut streamed, Default::default()).unwrap();
+    assert!(streamed.is_empty());
+    document
+        .write_text_to(&mut streamed, Default::default())
+        .unwrap();
+    assert!(streamed.is_empty());
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        assert!(file.to_markdown().unwrap().trim().is_empty());
+    }
+    for path in ["/body/p[1]", "/body/tbl[1]/tr[1]/tc[1]"] {
+        assert!(
+            file.set(path, props! {litchi_ops::Key::wire("text") => "hidden"})
+                .is_err()
+        );
+        assert!(
+            file.edit(|tx| tx.set(path, props! {litchi_ops::Key::wire("text") => "hidden"}))
+                .is_err()
+        );
+    }
+    assert!(file.add("/", NewNode::wire("section")).is_err());
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+
+    let edit = layout.edit_document_settings().unwrap();
+    options.set_body_enabled(Some(true));
+    settings.set_options(options);
+    let restored = edit.set(settings).commit().unwrap();
+    let file = open_bytes(restored.package().to_bytes().unwrap()).unwrap();
+    assert!(file.get("/body/tbl[1]").is_ok());
+    assert!(file.get("/body/p[1]").is_ok());
+}
+
+#[test]
 fn tables_read_cells_and_remove() {
     let file = read("pages/body-table-cells-native.pages");
     let rows = prop(&file, "/body/tbl[1]", "rows").expect("rows");
@@ -833,6 +1065,44 @@ fn headers_and_footers_are_read_and_written() {
 }
 
 #[test]
+fn text_blocks_keep_tables_notes_and_page_regions_together() {
+    use litchi_core::TextOutputOptions;
+
+    let source = read("pages/body-table-read-native.pages");
+    let noted = source
+        .add(
+            "/body/p[1]",
+            NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Source note"),
+        )
+        .unwrap()
+        .file;
+    let file = reopen(
+        &noted
+            .set(
+                "/section[1]/footer[3]",
+                props! { litchi_ops::Key::wire("text") => "Footer slot" },
+            )
+            .unwrap(),
+    );
+    let text = file.text().unwrap();
+    for expected in ["Alpha", "Source note", "Footer slot"] {
+        assert_eq!(text.matches(expected).count(), 1, "{text}");
+    }
+    assert!(!text.contains('\u{fffc}'));
+    let mut raw = Vec::new();
+    let options = TextOutputOptions::new("\n", "\n", text.len() as u64, 16);
+    file.text_to(&mut raw, options).unwrap();
+    assert_eq!(raw, text.as_bytes());
+    #[cfg(feature = "markdown")]
+    {
+        let md = litchi_ops::markdown::ToMarkdown::to_markdown(&file).unwrap();
+        for expected in ["Alpha", "Source note", "Footer slot"] {
+            assert_eq!(md.matches(expected).count(), 1, "{md}");
+        }
+    }
+}
+
+#[test]
 fn footnotes_are_added_written_and_removed() {
     let file = read("pages/basic.pages");
     assert_eq!(prop(&file, "/footnotes", "count").as_deref(), Some("0"));
@@ -1159,7 +1429,7 @@ fn body_table_cells_take_values() {
 }
 
 #[test]
-fn chart_lookup_survives_unrelated_table_catalog_damage() {
+fn a_native_chart_is_not_a_broken_table() {
     let file = read("pages/chart-grid-authored-native.pages");
     assert_eq!(
         file.get("/body/chart[1]").unwrap().kind(),
@@ -1174,15 +1444,14 @@ fn chart_lookup_survives_unrelated_table_catalog_damage() {
         )
         .unwrap();
     assert!(edited.get("/body/chart[1]").is_ok());
-    assert_eq!(
-        file.get("/body/tbl[1]").unwrap_err().code(),
-        Code::CorruptFile
-    );
-    assert_eq!(file.query("table").unwrap_err().code(), Code::CorruptFile);
-    assert_eq!(
-        file.document().unwrap().tables().unwrap_err().code(),
-        Code::CorruptFile
-    );
+    for document in [&file, &edited] {
+        assert_eq!(
+            document.get("/body/tbl[1]").unwrap_err().code(),
+            Code::PathNotFound
+        );
+        assert_eq!(document.query("table").unwrap().count(), 0);
+        assert!(document.document().unwrap().tables().unwrap().is_empty());
+    }
 }
 
 #[test]
@@ -1504,6 +1773,11 @@ fn unknown_note_placement_refuses_note_reads_only() {
         let plan = Plan::compile(&query, FileFormat::Pages).unwrap();
         refused(file.query(&plan).err().unwrap());
     }
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        refused(file.to_markdown().unwrap_err());
+    }
     assert!(file.get("/body/p[1]").is_ok());
     assert_eq!(file.query("p").unwrap().count(), 1);
     assert_eq!(file.query("p:contains(endnote)").unwrap().count(), 0);
@@ -1528,6 +1802,7 @@ fn inline_text_boxes_are_read_at_the_body_anchor() {
     let commit = edit.commit().unwrap();
     let file = open_bytes(commit.package().to_bytes().unwrap()).unwrap();
     assert!(file.text().unwrap().contains("Inline text"));
+    assert_eq!(file.query("drawing").unwrap().count(), 0);
     #[cfg(feature = "markdown")]
     assert!(
         litchi_ops::markdown::ToMarkdown::to_markdown(&file)

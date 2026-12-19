@@ -106,6 +106,13 @@ pub(crate) const FORMULA_FLAG: u32 = 0x0000_0200;
 const CONTROL_CELL_SPEC_FLAG: u32 = 0x0000_0400;
 pub(crate) const FORMULA_ERROR_FLAG: u32 = 0x0000_0800;
 pub(crate) const COMMENT_FLAG: u32 = 0x0008_0000;
+// Independent of value and display family. A Text-to-Number assignment
+// preserves these keys byte for byte.
+const STYLE_AND_COMMENT_FLAGS: u32 = STYLE_FLAG
+    | TEXT_STYLE_FLAG
+    | CONDITIONAL_STYLE_FLAG
+    | CONDITIONAL_STYLE_APPLIED_RULE_FLAG
+    | COMMENT_FLAG;
 const CELL_FORMAT_KIND_FLAG: u32 = 0x0000_1000;
 const CELL_FORMAT_IDENTIFIER_FLAG: u32 = 0x0000_2000;
 const CURRENCY_FORMAT_IDENTIFIER_FLAG: u32 = 0x0000_4000;
@@ -199,9 +206,9 @@ pub(crate) const FIELD_LAYOUT: &[(u32, usize)] = &[
     (0x0002_0000, 4),
     (0x0004_0000, 4),
     (0x0008_0000, 4),
-    (0x0010_0000, 4),
+    (IMPORT_WARNING_FLAG, 4),
 ];
-const RESERVED_KNOWN_FIELD_FLAG: u32 = 0x0010_0000;
+const IMPORT_WARNING_FLAG: u32 = 0x0010_0000;
 const FIELD_COUNT: usize = FIELD_LAYOUT.len();
 
 /// Conservative allocation count for one owned [`BncCell::parse`].
@@ -311,6 +318,26 @@ pub enum CellDataFormatKind {
     NumericControlCurrency,
     Text,
     PopUpMenu,
+}
+
+/// An implicit display family selected by the stored value in a native cell.
+/// The format key still has to resolve to a matching live table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InferredFormat {
+    /// A Boolean value without a checkbox control.
+    Boolean,
+    /// A date or date and time, possibly the saved result of a formula.
+    DateTime,
+    /// A duration, possibly the saved result of a formula.
+    Duration,
+    /// The saved string result of a formula.
+    FormulaText,
+    /// A decimal whose previous explicit Text format is still referenced.
+    /// The enclosed key is the retained Text entry.
+    NumberWithText(u32),
+    /// A formula string paired with an explicit Number entry.
+    /// The enclosed key is the retained Number entry.
+    FormulaTextWithNumber(u32),
 }
 
 /// The table data list a BNC cell key indexes.
@@ -476,11 +503,21 @@ impl BncCell {
     /// version, contains an unknown field flag, or decodes a non-finite
     /// scalar.
     pub fn parse(data: &[u8], limits: &Limits) -> Result<Self> {
-        limits.check_input(data.len())?;
         let view = BncCellView::parse(data, limits)?;
+        Self::from_view(&view)
+    }
+
+    /// Copy an already parsed cell, including any unknown trailing bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the view's item limit is exceeded or a copy cannot
+    /// be allocated.
+    pub fn from_view(view: &BncCellView<'_>) -> Result<Self> {
         let mut prefix = [0; BNC_PREFIX_LEN];
-        prefix.copy_from_slice(&data[..BNC_PREFIX_LEN]);
-        limits.check_items(view.fields.iter().flatten().count())?;
+        prefix.copy_from_slice(view.prefix);
+        view.limits
+            .check_items(view.fields.iter().flatten().count())?;
         let mut fields = BTreeMap::new();
         for ((flag, _size), field_bytes) in FIELD_LAYOUT.iter().zip(view.fields.iter()) {
             if let Some(bytes) = field_bytes {
@@ -886,6 +923,15 @@ impl BncCell {
         self.u32_field(COMMENT_FLAG)
     }
 
+    /// Returns the raw v5 word present on formulas with an import or
+    /// transpose warning. It is separate from both the formula identifier
+    /// and the calculation error. Its encoding as a data-list key is
+    /// unconfirmed, so callers must preserve it verbatim.
+    #[must_use]
+    pub fn import_warning_word(&self) -> Option<u32> {
+        self.u32_field(IMPORT_WARNING_FLAG)
+    }
+
     /// Returns the raw rich-text key carried by the cell, regardless of its
     /// native cell type. Presence is reported even when the key is zero.
     #[must_use]
@@ -1121,7 +1167,7 @@ impl BncCell {
     ///
     /// The operation is deliberately fail-closed.  An automatic Date/Time
     /// tuple, a different format family, a secondary/control reference, a
-    /// reserved known field, an ambiguous value/cache shape, or a malformed
+    /// warning word, an ambiguous value/cache shape, or a malformed
     /// reference is rejected before any mutation.  The format identifier is
     /// also required to be non-zero.
     pub fn set_date_time_format_identifier_preserving_value(
@@ -1179,9 +1225,9 @@ impl BncCell {
             }
         }
 
-        if self.fields.contains_key(&RESERVED_KNOWN_FIELD_FLAG) {
+        if self.fields.contains_key(&IMPORT_WARNING_FLAG) {
             return Err(Error::InvalidFormat(
-                "Date/Time metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Date/Time metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
 
@@ -1325,9 +1371,9 @@ impl BncCell {
             ));
         }
         validate_duration_field_storage(&self.fields)?;
-        if self.fields.contains_key(&RESERVED_KNOWN_FIELD_FLAG) {
+        if self.fields.contains_key(&IMPORT_WARNING_FLAG) {
             return Err(Error::InvalidFormat(
-                "Duration metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Duration metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
         if self.fields.keys().any(|field| {
@@ -2088,6 +2134,239 @@ impl<'a> BncCellView<'a> {
         self.cached_scalar
     }
 
+    /// Recognize a value-selected format without an explicit setting for
+    /// the active family. A different family can have its own marker and
+    /// key when a value changes type or a formula produces a text result.
+    /// The active kind alone is insufficient. In particular a plain Boolean
+    /// and a checkbox both use kind 6, and a formula can store a string key.
+    #[must_use]
+    pub fn inferred_format(&self) -> Option<InferredFormat> {
+        let primary = self.format_identifier().filter(|key| *key != 0)?;
+        if self.u32_field(FORMULA_FLAG) == Some(0) || !self.tail.is_empty() {
+            return None;
+        }
+        match self.explicit_format_flags() {
+            EXPLICIT_TEXT_FORMAT => {
+                let text = self.decimal_text_key(self.flags & STYLE_AND_COMMENT_FLAGS)?;
+                return (text != 0 && text != primary)
+                    .then_some(InferredFormat::NumberWithText(text));
+            },
+            EXPLICIT_DECIMAL_FORMAT
+                if self.cell_type == CELL_TYPE_TEXT
+                    && self.cell_format_kind() == Some(TEXT_CELL_FORMAT_KIND)
+                    && self.flags
+                        == STRING_FLAG
+                            | FORMULA_FLAG
+                            | CELL_FORMAT_KIND_FLAG
+                            | CELL_FORMAT_IDENTIFIER_FLAG
+                            | TEXT_FORMAT_IDENTIFIER_FLAG
+                    && self.formula_text_key().is_some_and(|key| key != 0) =>
+            {
+                let number = self.u32_field(CELL_FORMAT_IDENTIFIER_FLAG)?;
+                return (number != 0 && number != primary)
+                    .then_some(InferredFormat::FormulaTextWithNumber(number));
+            },
+            0 => {},
+            _ => return None,
+        }
+        let meta = self.flags & FORMAT_METADATA_FLAGS;
+        let value = self.flags & (VALUE_FLAGS & !FORMULA_FLAG);
+        match (self.cell_type, self.cell_format_kind()?, value) {
+            (CELL_TYPE_BOOLEAN, CHECKBOX_CELL_FORMAT_KIND, NUMBER_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | CHECKBOX_FORMAT_IDENTIFIER_FLAG =>
+            {
+                let bits = u64::from_le_bytes(self.field(NUMBER_FLAG)?.try_into().ok()?);
+                (bits == 0 || bits == 1.0_f64.to_bits()).then_some(InferredFormat::Boolean)
+            },
+            (CELL_TYPE_DATE, DATE_TIME_CELL_FORMAT_KIND, DATE_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | DATE_TIME_FORMAT_IDENTIFIER_FLAG =>
+            {
+                Some(InferredFormat::DateTime)
+            },
+            (CELL_TYPE_DURATION, DURATION_CELL_FORMAT_KIND, NUMBER_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | DURATION_FORMAT_IDENTIFIER_FLAG =>
+            {
+                Some(InferredFormat::Duration)
+            },
+            (CELL_TYPE_TEXT, TEXT_CELL_FORMAT_KIND, STRING_FLAG)
+                if meta == CELL_FORMAT_KIND_FLAG | TEXT_FORMAT_IDENTIFIER_FLAG
+                    && self.formula_text_key().is_some_and(|key| key != 0) =>
+            {
+                Some(InferredFormat::FormulaText)
+            },
+            _ => None,
+        }
+    }
+
+    /// A stored date result with its own explicit Date and Time format.
+    /// Display readers can resolve the entry without treating the formula
+    /// as an editable date literal.
+    #[must_use]
+    pub fn has_explicit_date_formula_result(&self) -> bool {
+        self.cell_type == CELL_TYPE_DATE
+            && self.flags & VALUE_FLAGS == DATE_FLAG | FORMULA_FLAG
+            && self.flags & FORMAT_METADATA_FLAGS
+                == CELL_FORMAT_KIND_FLAG | DATE_TIME_FORMAT_IDENTIFIER_FLAG
+            && self.explicit_format_flags() == EXPLICIT_DATE_TIME_FORMAT
+            && self.cell_format_kind() == Some(DATE_TIME_CELL_FORMAT_KIND)
+            && self.format_identifier().is_some_and(|key| key != 0)
+            && self.u32_field(FORMULA_FLAG).is_some_and(|key| key != 0)
+            && matches!(self.cached_scalar, Some(CachedScalar::Date(_)))
+            && self.tail.is_empty()
+    }
+
+    /// The active Text key of a literal that can receive an automatic
+    /// Number format when its value changes. A control, formula or extra
+    /// format slot has separate ownership rules.
+    #[must_use]
+    pub fn literal_text_format_key(&self) -> Option<u32> {
+        if self.cell_type == CELL_TYPE_TEXT
+            && self.flags & !STYLE_AND_COMMENT_FLAGS
+                == STRING_FLAG | CELL_FORMAT_KIND_FLAG | TEXT_FORMAT_IDENTIFIER_FLAG
+            && self.cell_format_kind() == Some(TEXT_CELL_FORMAT_KIND)
+            && matches!(self.explicit_format_flags(), 0 | EXPLICIT_TEXT_FORMAT)
+            && self.u32_field(STRING_FLAG).is_some_and(|key| key != 0)
+            && self.tail.is_empty()
+        {
+            self.format_identifier().filter(|key| *key != 0)
+        } else {
+            None
+        }
+    }
+
+    /// Every present format key, including those retained for a different
+    /// family. A table owner counts each occurrence independently.
+    pub fn format_keys(&self) -> impl Iterator<Item = u32> + '_ {
+        LIST_KEY_FLAGS.iter().filter_map(|(flag, kind)| {
+            if *kind == ListKind::Format {
+                self.u32_field(*flag)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn text_assignment_flags(&self, number_key: u32) -> Result<u32> {
+        if number_key == 0
+            || self
+                .literal_text_format_key()
+                .is_none_or(|key| key == number_key)
+        {
+            return Err(Error::InvalidFormat(
+                "Numbers decimal assignment requires separate Text and Number keys".to_owned(),
+            ));
+        }
+        // An explicit Text setting stays live. Only an automatic Text
+        // assignment releases the old key.
+        let text = if self.explicit_format_flags() == 0 {
+            TEXT_FORMAT_IDENTIFIER_FLAG
+        } else {
+            0
+        };
+        Ok(VALUE_FLAGS | CELL_FORMAT_KIND_FLAG | text)
+    }
+
+    /// Size a decimal assignment to a literal Text cell. The caller owns
+    /// the Number key and both format-list reference counts.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a different cell shape, unusable keys, or a value or output
+    /// outside the wire limits.
+    pub fn plan_number_from_text(&self, value: FiniteF64, number_key: u32) -> Result<RewritePlan> {
+        let removed = self.text_assignment_flags(number_key)?;
+        decimal128_le(value.get())?;
+        let size = self.selected_fields_length(
+            removed,
+            &[
+                (DECIMAL_FLAG, 16),
+                (CELL_FORMAT_KIND_FLAG, 4),
+                (CELL_FORMAT_IDENTIFIER_FLAG, 4),
+            ],
+        )?;
+        Ok(RewritePlan {
+            output_len: Some(size),
+        })
+    }
+
+    /// Write a decimal in place of a literal Text value, retaining an
+    /// explicit Text key and preserving the other non-value fields.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::plan_number_from_text`], or an output allocation failure.
+    pub fn rewrite_number_from_text(
+        &self,
+        value: FiniteF64,
+        number_key: u32,
+        limits: &Limits,
+    ) -> Result<Vec<u8>> {
+        let removed = self.text_assignment_flags(number_key)?;
+        self.rewrite_selected_fields_many(
+            CELL_TYPE_NUMBER,
+            removed,
+            &[
+                (DECIMAL_FLAG, &decimal128_le(value.get())?),
+                (
+                    CELL_FORMAT_KIND_FLAG,
+                    &DECIMAL_CELL_FORMAT_KIND.to_le_bytes(),
+                ),
+                (CELL_FORMAT_IDENTIFIER_FLAG, &number_key.to_le_bytes()),
+            ],
+            limits,
+        )
+    }
+
+    fn text_restore_flags(&self, string_key: Option<u32>) -> Result<u32> {
+        if !matches!(
+            self.inferred_format(),
+            Some(InferredFormat::NumberWithText(_))
+        ) || string_key == Some(0)
+        {
+            return Err(Error::InvalidFormat(
+                "Numbers Text restoration requires a decimal with a retained Text key".to_owned(),
+            ));
+        }
+        Ok(VALUE_FLAGS | CELL_FORMAT_KIND_FLAG | CELL_FORMAT_IDENTIFIER_FLAG)
+    }
+
+    /// Size a plain string or an empty cell using the explicit Text key
+    /// retained by a decimal. The Number entry loses one reference.
+    ///
+    /// # Errors
+    ///
+    /// Rejects another cell shape, a zero string key or an oversized record.
+    pub fn plan_restore_text(&self, string_key: Option<u32>) -> Result<RewritePlan> {
+        let removed = self.text_restore_flags(string_key)?;
+        let fields = [(CELL_FORMAT_KIND_FLAG, 4), (STRING_FLAG, 4)];
+        let count = 1 + usize::from(string_key.is_some());
+        Ok(RewritePlan {
+            output_len: Some(self.selected_fields_length(removed, &fields[..count])?),
+        })
+    }
+
+    /// Restore the cell's explicit Text setting, dropping the automatic
+    /// Number key. Use `None` for a blank that keeps the setting.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::plan_restore_text`], or an output allocation failure.
+    pub fn restore_text(&self, string_key: Option<u32>, limits: &Limits) -> Result<Vec<u8>> {
+        let removed = self.text_restore_flags(string_key)?;
+        let family = TEXT_CELL_FORMAT_KIND.to_le_bytes();
+        let string = string_key.unwrap_or_default().to_le_bytes();
+        let fields = [
+            (CELL_FORMAT_KIND_FLAG, family.as_slice()),
+            (STRING_FLAG, string.as_slice()),
+        ];
+        let (cell_type, count) = if string_key.is_some() {
+            (CELL_TYPE_TEXT, 2)
+        } else {
+            (CELL_TYPE_EMPTY, 1)
+        };
+        self.rewrite_selected_fields_many(cell_type, removed, &fields[..count], limits)
+    }
+
     /// Returns the native numeric representation when this cell is numeric.
     ///
     /// The alternate-number representation is used by native Currency cells;
@@ -2181,6 +2460,33 @@ impl<'a> BncCellView<'a> {
             Some(TEXT_CELL_FORMAT_KIND) => self.u32_field(TEXT_FORMAT_IDENTIFIER_FLAG),
             Some(CHECKBOX_CELL_FORMAT_KIND) => self.u32_field(CHECKBOX_FORMAT_IDENTIFIER_FLAG),
             _ => self.u32_field(CELL_FORMAT_IDENTIFIER_FLAG),
+        }
+    }
+
+    /// Numbers can apply a text menu without replacing a saved decimal. In
+    /// that layout the primary key still describes the decimal, and this
+    /// extra Text key describes the menu. Callers must also resolve the
+    /// control key to a pop-up and check both format entries before use.
+    #[must_use]
+    pub fn decimal_menu_text_identifier(&self) -> Option<u32> {
+        self.decimal_text_key(CONTROL_CELL_SPEC_FLAG)
+    }
+
+    fn decimal_text_key(&self, extra_flags: u32) -> Option<u32> {
+        const FIELDS: u32 = DECIMAL_FLAG
+            | CELL_FORMAT_KIND_FLAG
+            | CELL_FORMAT_IDENTIFIER_FLAG
+            | TEXT_FORMAT_IDENTIFIER_FLAG;
+        if self.cell_type == CELL_TYPE_NUMBER
+            && self.flags == FIELDS | extra_flags
+            && self.explicit_format_flags() == EXPLICIT_TEXT_FORMAT
+            && self.cell_format_kind() == Some(DECIMAL_CELL_FORMAT_KIND)
+            && matches!(self.cached_scalar, Some(CachedScalar::Number(_)))
+            && self.tail.is_empty()
+        {
+            self.u32_field(TEXT_FORMAT_IDENTIFIER_FLAG)
+        } else {
+            None
         }
     }
 
@@ -2364,14 +2670,11 @@ impl<'a> BncCellView<'a> {
         self.tail
     }
 
-    /// Reports whether the cell carries the reserved known BNC v5 field.
-    ///
-    /// The parser retains this fixed-width field for byte preservation, but
-    /// its semantics are intentionally unmodeled.  Focused physical owners
-    /// should reject it unless they have a producer-specific proof.
+    /// Reports the presence of the v5 import-warning slot.
+    /// See [`Self::import_warning_word`] for its unmodified value.
     #[must_use]
     pub const fn has_reserved_known_field(&self) -> bool {
-        self.flags & RESERVED_KNOWN_FIELD_FLAG != 0
+        self.flags & IMPORT_WARNING_FLAG != 0
     }
 
     /// Return whether applying one scalar replacement would leave the public
@@ -2650,6 +2953,15 @@ impl<'a> BncCellView<'a> {
         self.u32_field(COMMENT_FLAG)
     }
 
+    /// Returns the raw v5 word present on formulas with an import or
+    /// transpose warning. It is separate from both the formula identifier
+    /// and the calculation error. Its encoding as a data-list key is
+    /// unconfirmed, so callers must preserve it verbatim.
+    #[must_use]
+    pub fn import_warning_word(&self) -> Option<u32> {
+        self.u32_field(IMPORT_WARNING_FLAG)
+    }
+
     /// Returns the raw rich-text key carried by the cell, regardless of its
     /// native cell type. Presence is reported even when the key is zero.
     #[must_use]
@@ -2668,9 +2980,9 @@ impl<'a> BncCellView<'a> {
             self.u32_field(CELL_FORMAT_IDENTIFIER_FLAG),
             identifier,
         )?;
-        if self.flags & RESERVED_KNOWN_FIELD_FLAG != 0 {
+        if self.flags & IMPORT_WARNING_FLAG != 0 {
             return Err(Error::InvalidFormat(
-                "Duration metadata cannot rewrite a reserved BNC field".to_owned(),
+                "Duration metadata cannot rewrite a BNC import warning".to_owned(),
             ));
         }
         if self.flags
@@ -3143,25 +3455,51 @@ pub fn read_decimal128_le(data: &[u8]) -> Result<f64> {
 }
 
 fn decode_decimal128_le(data: &[u8]) -> Result<FiniteF64> {
-    if data.len() != 16 {
-        return Err(Error::ParseError(
-            "Expected a sixteen-byte Numbers decimal128 field".to_owned(),
-        ));
-    }
-    let exponent = (u16::from(data[15] & 0x7f) << 7) | u16::from(data[14] >> 1);
-    let mut coefficient = f64::from(data[14] & 1);
-    for byte in data[..14].iter().rev() {
-        coefficient = coefficient * 256.0 + f64::from(*byte);
-    }
-    let signed_coefficient = if data[15] & 0x80 != 0 {
-        -coefficient
-    } else {
-        coefficient
-    };
-    let value = signed_coefficient * 10f64.powi(i32::from(exponent) - DECIMAL128_EXPONENT_BIAS);
-    FiniteF64::new(value).map_err(|_error| {
+    let bytes: [u8; 16] = data.try_into().map_err(|_| {
+        Error::ParseError("Expected a sixteen-byte Numbers decimal128 field".to_owned())
+    })?;
+    let bits = u128::from_le_bytes(bytes);
+    let coefficient = bits & ((1u128 << DECIMAL128_COEFFICIENT_BITS) - 1);
+    let biased = ((bits >> DECIMAL128_COEFFICIENT_BITS) & 0x3fff) as i32;
+    let exponent = biased - DECIMAL128_EXPONENT_BIAS;
+    let invalid = || {
         Error::ParseError("Numbers BNC decimal128 field must decode to a finite value".to_owned())
-    })
+    };
+    // The high exponent patterns include infinity and NaN, even with a
+    // zero coefficient. They are outside the finite layout written here.
+    if biased >= 0x3000 {
+        return Err(invalid());
+    }
+    // A binary64 can represent both operands exactly in this range.
+    // Divide by an integer power of ten to avoid rounding the reciprocal
+    // and then rounding again when multiplying it by the coefficient.
+    let magnitude = if coefficient <= (1 << 53) && (-22..=22).contains(&exponent) {
+        let digits = coefficient as u64 as f64;
+        if exponent < 0 {
+            digits / 10f64.powi(-exponent)
+        } else {
+            digits * 10f64.powi(exponent)
+        }
+    } else {
+        // Let the decimal parser perform the single rounding for wide
+        // coefficients and for exponents near the limits of binary64.
+        use std::io::Write as _;
+        let mut bytes = [0; 48];
+        let capacity = bytes.len();
+        let mut output = &mut bytes[..];
+        write!(output, "{coefficient}e{exponent}").map_err(|_| invalid())?;
+        let length = capacity - output.len();
+        std::str::from_utf8(&bytes[..length])
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok())
+            .ok_or_else(invalid)?
+    };
+    let value = if bits >> DECIMAL128_SIGN_BIT == 0 {
+        magnitude
+    } else {
+        -magnitude
+    };
+    FiniteF64::new(value).map_err(|_| invalid())
 }
 
 /// Encode the finite `f64`'s shortest round-tripping decimal spelling into
@@ -3273,6 +3611,38 @@ mod tests {
     use super::*;
 
     const TEST_LIMITS: Limits = Limits::DEFAULT;
+
+    #[test]
+    fn decimal_fields_round_trip_without_a_second_rounding_step() {
+        for number in [
+            0.0,
+            -0.0,
+            1.15,
+            -1.15,
+            0.76428,
+            -1.07683,
+            9_007_199_254_740_992.0,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+        ] {
+            let bytes = decimal128_le(number).unwrap();
+            let decoded = read_decimal128_le(&bytes).unwrap();
+            assert_eq!(decoded.to_bits(), number.to_bits(), "{number:?}");
+        }
+        // A native cell can keep more digits than the shortest f64 spelling.
+        let wide = 1_234_567_890_123_456_789_012_345_678_901_234_u128
+            | (0x17ff_u128 << DECIMAL128_COEFFICIENT_BITS);
+        assert_eq!(
+            read_decimal128_le(&wide.to_le_bytes()).unwrap(),
+            1.234_567_890_123_456_7
+        );
+        for high_byte in [0x78, 0x7c, 0xf8, 0xfc] {
+            let mut bytes = [0; 16];
+            bytes[15] = high_byte;
+            assert!(read_decimal128_le(&bytes).is_err());
+        }
+    }
 
     fn finite(value: f64) -> FiniteF64 {
         FiniteF64::new(value).expect("finite test scalar")
@@ -3909,6 +4279,141 @@ mod tests {
     }
 
     #[test]
+    fn decimal_assignment_keeps_independent_metadata_with_exact_limits() {
+        let mut source = BncCell::minimal();
+        source.set_string(7);
+        source
+            .set_data_format_identifier(1, CellDataFormatKind::Text, None)
+            .unwrap();
+        source.set_style_identifier(Some(3));
+        source.set_text_style_identifier(Some(5));
+        source.set_conditional_style(Some(6), Some(2));
+        source.set_comment_identifier(Some(9));
+        let bytes = source.encode(&TEST_LIMITS).unwrap();
+        let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(view.literal_text_format_key(), Some(1));
+        let value = finite(42.5);
+        for bad in [0, 1] {
+            assert!(view.plan_number_from_text(value, bad).is_err());
+            assert!(
+                view.rewrite_number_from_text(value, bad, &TEST_LIMITS)
+                    .is_err()
+            );
+        }
+        let len = view
+            .plan_number_from_text(value, 2)
+            .unwrap()
+            .output_len()
+            .unwrap();
+        let exact = TEST_LIMITS.with_output_bytes(len).unwrap();
+        let output = view.rewrite_number_from_text(value, 2, &exact).unwrap();
+        assert_eq!(output.len(), len);
+        let less = TEST_LIMITS.with_output_bytes(len - 1).unwrap();
+        assert!(view.rewrite_number_from_text(value, 2, &less).is_err());
+        let edited = BncCellView::parse(&output, &TEST_LIMITS).unwrap();
+        assert_eq!(
+            edited.inferred_format(),
+            Some(InferredFormat::NumberWithText(1))
+        );
+        assert_eq!(edited.format_keys().collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(edited.style_identifier(), Some(3));
+        assert_eq!(edited.text_style_identifier(), Some(5));
+        assert_eq!(edited.conditional_style_identifier(), Some(6));
+        assert_eq!(edited.conditional_style_applied_rule(), Some(2));
+        assert_eq!(edited.comment_identifier(), Some(9));
+        assert_eq!(edited.cached_scalar(), Some(CachedScalar::Number(value)));
+        assert!(edited.plan_number_from_text(value, 3).is_err());
+        assert!(edited.plan_restore_text(Some(0)).is_err());
+        assert!(view.plan_restore_text(Some(7)).is_err());
+        let plan = edited.plan_restore_text(Some(7)).unwrap();
+        assert_eq!(plan.output_len(), Some(bytes.len()));
+        let exact = TEST_LIMITS.with_output_bytes(bytes.len()).unwrap();
+        assert_eq!(edited.restore_text(Some(7), &exact).unwrap(), bytes);
+        let less = TEST_LIMITS.with_output_bytes(bytes.len() - 1).unwrap();
+        assert!(edited.restore_text(Some(7), &less).is_err());
+    }
+
+    #[test]
+    fn retained_text_and_number_keys_require_exact_markers_and_distinct_live_keys() {
+        // Numbers v5 decimal 42.5 with explicit Text, and the string result
+        // of IF with an explicit Number key. Both use Number 2 and Text 1.
+        let decimal = [
+            5, 2, 0, 0, 0, 0, 0x80, 0, 1, 0x30, 2, 0, 0xa9, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0x3e, 0x30, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0,
+        ];
+        let formula = [
+            5, 3, 0, 0, 0, 0, 1, 0, 8, 0x32, 2, 0, 20, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0,
+            0, 1, 0, 0, 0,
+        ];
+        for (source, expected) in [
+            (decimal.as_slice(), InferredFormat::NumberWithText(1)),
+            (formula.as_slice(), InferredFormat::FormulaTextWithNumber(2)),
+        ] {
+            let view = BncCellView::parse(source, &TEST_LIMITS).unwrap();
+            assert_eq!(view.inferred_format(), Some(expected));
+            assert_eq!(view.decimal_menu_text_identifier(), None);
+            let end = source.len();
+            for (index, value) in [(6, 0), (6, 0x81), (end - 8, 0), (end - 4, 0), (end - 8, 1)] {
+                let mut bad = source.to_vec();
+                bad[index] = value;
+                let parsed = BncCellView::parse(&bad, &TEST_LIMITS).unwrap();
+                assert_eq!(parsed.inferred_format(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn inferred_boolean_requires_a_boolean_value_and_a_nonzero_key() {
+        let mut bytes = vec![5, 6, 0, 0, 0, 0, 0, 0];
+        let fields = NUMBER_FLAG | CELL_FORMAT_KIND_FLAG | CHECKBOX_FORMAT_IDENTIFIER_FLAG;
+        bytes.extend_from_slice(&fields.to_le_bytes());
+        bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&CHECKBOX_CELL_FORMAT_KIND.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(view.inferred_format(), Some(InferredFormat::Boolean));
+        assert_eq!(
+            BncCell::from_view(&view)
+                .unwrap()
+                .encode(&TEST_LIMITS)
+                .unwrap(),
+            bytes
+        );
+        for (offset, value) in [(1, 2), (6, 0x20), (20, 1), (24, 0)] {
+            let mut wrong = bytes.clone();
+            wrong[offset] = value;
+            let parsed = BncCellView::parse(&wrong, &TEST_LIMITS).unwrap();
+            assert_eq!(parsed.inferred_format(), None);
+        }
+        bytes[12..20].copy_from_slice(&2.0_f64.to_le_bytes());
+        let parsed = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        assert_eq!(parsed.inferred_format(), None);
+    }
+
+    #[test]
+    fn transposed_formula_retains_its_independent_warning_word() {
+        // Numbers v5 SUM with cached Decimal128 5 and a transpose warning.
+        let mut data = vec![
+            5, 2, 0, 0, 0, 0, 0, 0, 0x01, 0x32, 0x10, 0x00, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0x40, 0x30, 6, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0,
+        ];
+        let view = BncCellView::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(view.stored_value(), StoredValue::Formula(6));
+        assert_eq!(view.import_warning_word(), Some(1));
+        assert_eq!(view.formula_error_identifier(), None);
+        let owned = BncCell::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(owned.import_warning_word(), Some(1));
+        assert_eq!(owned.encode(&TEST_LIMITS).unwrap(), data);
+        data.truncate(40);
+        assert!(BncCellView::parse(&data, &TEST_LIMITS).is_err());
+        assert!(BncCell::parse(&data, &TEST_LIMITS).is_err());
+        data[10] = 0;
+        let other = BncCellView::parse(&data, &TEST_LIMITS).unwrap();
+        assert_eq!(other.stored_value(), StoredValue::Formula(6));
+        assert_eq!(other.import_warning_word(), None);
+    }
+
+    #[test]
     fn borrowed_view_distinguishes_currency_secondary_and_reserved_metadata() {
         let mut cell = BncCell::minimal();
         cell.set_number(42.25).unwrap();
@@ -3919,7 +4424,7 @@ mod tests {
         cell.prefix[EXPLICIT_FORMAT_FLAGS_START..EXPLICIT_FORMAT_FLAGS_END]
             .copy_from_slice(&EXPLICIT_CURRENCY_WITH_NUMBER_FORMAT.to_le_bytes());
         cell.fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 29u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 29u32.to_le_bytes().to_vec());
 
         let bytes = cell.encode(&TEST_LIMITS).unwrap();
         let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
@@ -3935,6 +4440,8 @@ mod tests {
         assert_eq!(view.format_identifier(), Some(23));
         assert_eq!(view.secondary_format_identifier(), Some(19));
         assert!(view.has_reserved_known_field());
+        assert_eq!(cell.import_warning_word(), Some(29));
+        assert_eq!(view.import_warning_word(), cell.import_warning_word());
         assert!(!view.has_only_decimal_format_metadata());
     }
 
@@ -4840,7 +5347,7 @@ mod tests {
         reserved.set_duration(7.0).unwrap();
         reserved
             .fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 239u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 239u32.to_le_bytes().to_vec());
         let before = reserved.encode(&TEST_LIMITS).unwrap();
         assert!(
             reserved
@@ -5860,7 +6367,7 @@ mod tests {
         reserved.set_date(7.0).unwrap();
         reserved
             .fields
-            .insert(RESERVED_KNOWN_FIELD_FLAG, 41u32.to_le_bytes().to_vec());
+            .insert(IMPORT_WARNING_FLAG, 41u32.to_le_bytes().to_vec());
         let before = reserved.encode(&TEST_LIMITS).unwrap();
         assert!(
             reserved

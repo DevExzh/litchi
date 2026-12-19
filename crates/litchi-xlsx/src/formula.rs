@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::cell::{Text, Value};
 use crate::error::{Result, invalid};
+use crate::{Address, Rect};
 
 const MAX_FORMULA_CHARACTERS: usize = 8_192;
 
@@ -118,6 +119,56 @@ pub enum Kind {
     Unknown(Text),
 }
 
+impl Kind {
+    /// The declared result rectangle of an array or what-if table, when valid.
+    #[must_use]
+    pub fn result_range(&self) -> Option<Rect> {
+        match self {
+            Self::Array { range: Some(range) } | Self::DataTable { range: Some(range) } => {
+                Rect::from_a1(range.as_str()).ok()
+            },
+            _ => None,
+        }
+    }
+
+    /// A cache-only edit cannot update a spill range or a what-if table.
+    /// Numbers also writes scalar formulas as arrays with a one-cell ref.
+    pub(crate) fn has_single_result_at(&self, address: Address) -> bool {
+        match self {
+            Self::Scalar => true,
+            Self::Array { .. } => self.result_range() == Some(Rect::single(address)),
+            Self::DataTable { .. } | Self::Unknown(_) => false,
+        }
+    }
+}
+
+/// Indexed output rectangles for one sheet's arrays and what-if tables.
+/// Their cells can contain cached results even when only the anchor has a formula.
+#[derive(Debug)]
+pub struct ResultRanges(crate::merge::Index);
+
+impl ResultRanges {
+    /// Index disjoint output ranges without expanding them into cells.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if ranges overlap or the index cannot be allocated.
+    pub fn new(ranges: Vec<Rect>) -> Result<Self> {
+        crate::merge::Index::new(ranges)
+            .map(Self)
+            .map_err(|error| match error {
+                crate::Error::Invalid(_) => invalid("invalid or overlapping formula result ranges"),
+                other => other,
+            })
+    }
+
+    /// The result rectangle covering this address, including the anchor.
+    #[must_use]
+    pub fn containing(&self, address: Address) -> Option<Rect> {
+        self.0.containing(address)
+    }
+}
+
 /// One formula result cache with explicit provenance and freshness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
@@ -185,6 +236,46 @@ impl fmt::Display for Formula {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_cell_cache_edits_require_an_exact_owner() {
+        let at = Address::from_a1("D2").unwrap();
+        let array = |range: &str| Kind::Array {
+            range: Some(range.into()),
+        };
+        for range in ["D2", "D2:D2"] {
+            assert!(array(range).has_single_result_at(at));
+        }
+        for range in ["", "D3", "D2:D3", "B2:D2", "D2:E2", "D2:", "D2:D2:D2"] {
+            assert!(!array(range).has_single_result_at(at));
+        }
+        assert!(!Kind::Array { range: None }.has_single_result_at(at));
+        assert!(
+            !Kind::DataTable {
+                range: Some("D2".into())
+            }
+            .has_single_result_at(at)
+        );
+    }
+
+    #[test]
+    fn result_ranges_cover_implicit_cells_and_reject_overlaps() {
+        let array = Kind::Array {
+            range: Some("G6:XFD1048576".into()),
+        };
+        let table = Kind::DataTable {
+            range: Some("B5:C10".into()),
+        };
+        let wide = array.result_range().unwrap();
+        let small = table.result_range().unwrap();
+        let ranges = ResultRanges::new(vec![wide, small]).unwrap();
+        let at = |cell| ranges.containing(Address::from_a1(cell).unwrap());
+        assert_eq!(at("C10"), Some(small));
+        assert_eq!(at("F6"), None);
+        assert_eq!(at("G6"), Some(wide));
+        assert_eq!(at("XFD1048576"), Some(wide));
+        assert!(ResultRanges::new(vec![wide, Rect::from_a1("D4:G6").unwrap()]).is_err());
+    }
 
     #[test]
     fn explicit_formula_construction_is_checked() {

@@ -76,10 +76,7 @@ pub(crate) enum Inner<'a> {
 }
 
 impl<'a> WorkbookView<'a> {
-    #[cfg(all(
-        feature = "markdown",
-        any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods")
-    ))]
+    #[cfg(feature = "markdown")]
     pub(crate) fn inner(&self) -> Inner<'a> {
         self.0
     }
@@ -398,6 +395,20 @@ impl WorkbookTrait for WorkbookView<'_> {
             Inner::Numbers { package, catalog } => {
                 catalog.sheet(package, 0).map(Worksheet::numbers)
             },
+        }
+    }
+
+    #[cfg(feature = "xls")]
+    fn current_country_code(&self) -> Option<u16> {
+        match self.0 {
+            Inner::Xls(handle) => WorkbookTrait::current_country_code(handle),
+            #[cfg(any(
+                feature = "xlsx",
+                feature = "xlsb",
+                feature = "ods",
+                feature = "numbers"
+            ))]
+            _ => None,
         }
     }
 

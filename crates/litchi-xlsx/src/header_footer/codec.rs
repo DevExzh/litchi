@@ -171,7 +171,7 @@ fn parse_selected(xml: &[u8]) -> Result<Option<Settings>> {
             },
             Event::Text(value) => {
                 if let Some((_, _, output)) = text.as_mut() {
-                    let decoded = value.decode().map_err(xml_error)?;
+                    let decoded = value.xml10_content().map_err(xml_error)?;
                     let decoded = unescape(&decoded).map_err(xml_error)?;
                     append_bounded(output, &decoded)?;
                 } else if header_footer.is_some()
@@ -182,8 +182,8 @@ fn parse_selected(xml: &[u8]) -> Result<Option<Settings>> {
             },
             Event::CData(value) => {
                 if let Some((_, _, output)) = text.as_mut() {
-                    append_bounded(output, &value.decode().map_err(xml_error)?)?;
-                } else {
+                    append_bounded(output, &value.xml10_content().map_err(xml_error)?)?;
+                } else if header_footer.is_some() || depth < 2 {
                     return Err(invalid("CDATA is outside header/footer text"));
                 }
             },

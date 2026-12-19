@@ -94,7 +94,7 @@ use std::fs::{Metadata as FileMetadata, OpenOptions};
 use std::io::{Read, Write};
 use std::num::NonZeroU64;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog};
@@ -504,11 +504,13 @@ impl fmt::Debug for Package {
 struct State {
     source: SourceCatalog,
     document: Document,
+    body_enabled: OnceLock<Result<bool, document_settings::Error>>,
     metadata: Metadata,
     object_count: usize,
     semantic_limits: crate::SemanticLimits,
     body_tables: BodyReferenceTables,
-    projection: std::sync::OnceLock<projection::TextProjection>,
+    projection: OnceLock<projection::TextProjection>,
+    floating: OnceLock<projection::Floating>,
 }
 
 #[derive(Debug, Default)]
@@ -840,11 +842,13 @@ impl Package {
             state: Arc::new(State {
                 source,
                 document,
+                body_enabled: OnceLock::new(),
                 metadata,
                 object_count,
                 semantic_limits: semantic,
                 body_tables,
-                projection: std::sync::OnceLock::new(),
+                projection: OnceLock::new(),
+                floating: OnceLock::new(),
             }),
         })
     }
@@ -981,8 +985,8 @@ impl Package {
         directory::save_bundle(&self.state.source, path.as_ref())
     }
 
-    /// Render body text, keeping the original markers and including readable
-    /// inline tables, text boxes, notes and header/footer slots.
+    /// Render stored body text with the original markers, readable inline
+    /// objects, page drawings, notes and header/footer slots.
     ///
     /// # Errors
     ///
@@ -992,7 +996,9 @@ impl Package {
         self.project_text()
     }
 
-    /// Borrow semantic Pages sections in stable source order.
+    /// Borrow the stored sections in source order. Page-layout documents
+    /// can retain inactive sections. Check [the body setting](Self::body_is_enabled)
+    /// before presenting them as flowing text.
     #[must_use]
     pub fn sections(&self) -> &[Section] {
         self.state.document.sections()
@@ -2025,7 +2031,10 @@ fn project_body_footnotes_with_budget(
             }
         }
     }
-    let mut units = body_storage.text().encode_utf16().enumerate();
+    // Note positions must increase. Resume at the preceding anchor instead
+    // of rescanning the entire body for every note near the end of a document.
+    let mut characters = body_storage.text().chars();
+    let mut offset = 0;
     let mut previous_position = None;
     for entry in entries {
         if previous_position.is_some_and(|previous| previous >= entry.character_index) {
@@ -2043,12 +2052,12 @@ fn project_body_footnotes_with_budget(
             .into());
         }
         seen_references.insert(entry.identifier);
-        let at = entry.character_index as usize;
-        if units.find(|(offset, _)| *offset == at) != Some((at, FOOTNOTE_ANCHOR_UNIT)) {
-            return Err(PackageError::InvalidFormat(format!(
-                "Pages body object {body_identifier} has no U+000E footnote anchor at UTF-16 index {at}"
-            )).into());
-        }
+        validate_body_footnote_anchor(
+            &mut characters,
+            &mut offset,
+            body_identifier,
+            entry.character_index,
+        )?;
         let (footnote, storage_identifier, marker_identifier) =
             project_one_body_footnote(&objects, limits, max_text_bytes, entry, semantic_budget)?;
         if entry.identifier == storage_identifier
@@ -2284,7 +2293,8 @@ fn try_owned_footnote_string(value: &str) -> PackageResult<Box<str>> {
 }
 
 fn validate_body_footnote_anchor(
-    text: &str,
+    characters: &mut std::str::Chars<'_>,
+    offset: &mut usize,
     body_identifier: NonZeroU64,
     requested: u32,
 ) -> PackageResult<()> {
@@ -2293,9 +2303,11 @@ fn validate_body_footnote_anchor(
             "Pages body object {body_identifier} footnote position exceeds the platform index range"
         ))
     })?;
-    let mut offset = 0usize;
-    for character in text.chars() {
-        if offset == requested {
+    for character in characters {
+        let start = *offset;
+        // Each character uses at most as many UTF-16 units as UTF-8 bytes.
+        *offset += character.len_utf16();
+        if start == requested {
             if character as u32 == u32::from(FOOTNOTE_ANCHOR_UNIT) {
                 return Ok(());
             }
@@ -2303,12 +2315,7 @@ fn validate_body_footnote_anchor(
                 "Pages body object {body_identifier} has no U+000E footnote anchor at UTF-16 index {requested}"
             )));
         }
-        offset = offset.checked_add(character.len_utf16()).ok_or_else(|| {
-            PackageError::InvalidFormat(format!(
-                "Pages body object {body_identifier} UTF-16 length overflows usize"
-            ))
-        })?;
-        if offset > requested {
+        if *offset > requested {
             return Err(PackageError::InvalidFormat(format!(
                 "Pages body object {body_identifier} footnote position {requested} splits a UTF-16 surrogate pair"
             )));
@@ -4265,6 +4272,24 @@ mod tests {
     }
 
     #[test]
+    fn later_footnote_positions_still_use_absolute_utf16_indices() -> PackageResult<()> {
+        let body = NonZeroU64::MIN;
+        for (position, diagnostic) in [
+            (2, "splits a UTF-16 surrogate pair"),
+            (3, "has no U+000E footnote anchor"),
+            (5, "exceeds body UTF-16 length"),
+        ] {
+            let mut characters = "\u{e}😀A\u{e}".chars();
+            let mut offset = 0;
+            validate_body_footnote_anchor(&mut characters, &mut offset, body, 0)?;
+            let error = validate_body_footnote_anchor(&mut characters, &mut offset, body, position)
+                .unwrap_err();
+            assert!(error.to_string().contains(diagnostic), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn package_projects_body_footnotes_in_source_order_without_mutating_source() -> PackageResult<()>
     {
         let package_bytes = body_footnote_package_bytes()?;
@@ -4693,6 +4718,7 @@ mod tests {
     fn package_empty_root_has_no_synthetic_section() -> PackageResult<()> {
         let package = Package::from_bytes(&package_bytes(None, false, false)?)?;
 
+        assert_eq!(package.body_is_enabled(), Ok(true));
         assert!(package.sections().is_empty());
         assert!(package.document_ref().is_empty());
         assert_eq!(package.text()?, "");

@@ -1,6 +1,7 @@
 //! Streaming parser for the workbook shared-string table.
 
 pub(crate) mod edit;
+use std::borrow::Cow;
 use std::io::BufRead;
 
 use litchi_ooxml_common::mce::{
@@ -27,6 +28,19 @@ const MAX_ENCODED_TEXT_BYTES: usize = MAX_CELL_CHARACTERS * 14;
 const MAX_RUNS: u32 = 32_767;
 const MAX_OFFICE_COUNT: u64 = 2_147_483_647;
 const MAX_PREALLOCATED_STRINGS: usize = 4_096;
+
+/// The MCE stream and the simple shared string reader supply literal
+/// text before XML line-end handling.
+/// Normalize literal text events only. A numeric reference or an encoded
+/// SpreadsheetML carriage return must survive the later decoding steps.
+pub(crate) fn xml_text(text: &str) -> Result<Cow<'_, str>> {
+    if !text.as_bytes().contains(&b'\r') {
+        return Ok(Cow::Borrowed(text));
+    }
+    quick_xml::events::BytesText::from_escaped(text)
+        .xml10_content()
+        .map_err(|error| invalid(error.to_string()))
+}
 
 /// Content model of one string item (`CT_Rst`): a shared-string `<si>` or a
 /// cell's inline `<is>`. An item holds either one simple `<t>` or any number
@@ -159,7 +173,7 @@ enum Context {
 #[derive(Debug, Default)]
 struct Item {
     text: String,
-    encoded_bytes: usize,
+    breaks: TextBreaks,
     runs: u32,
     phonetic_runs: u32,
     state: RichTextState,
@@ -287,7 +301,7 @@ impl<'a> SelectedParser<'a> {
             SemanticEvent::Text(text) | SemanticEvent::CData(text)
                 if self.stack.last() == Some(&Context::Text) =>
             {
-                self.push_text(text.text())
+                self.push_text(&xml_text(text.text())?)
             },
             SemanticEvent::GeneralRef(reference) if self.stack.last() == Some(&Context::Text) => {
                 let name = std::str::from_utf8(reference.name.as_ref()).map_err(|error| {
@@ -424,7 +438,13 @@ impl<'a> SelectedParser<'a> {
                 self.closed_root = true;
                 Ok(())
             },
-            Context::Run | Context::Text | Context::Phonetic | Context::Other => Ok(()),
+            Context::Text => self
+                .item
+                .as_mut()
+                .ok_or_else(|| invalid("shared-string text outside an item"))?
+                .text_state
+                .end_text(),
+            Context::Run | Context::Phonetic | Context::Other => Ok(()),
         }
     }
 
@@ -612,12 +632,20 @@ impl SpreadsheetTextState {
         self.add_decoded_chars(1)
     }
 
+    fn end_text(&mut self) -> Result<()> {
+        if self.candidate_len != 0 {
+            if self.high_surrogate.is_some() {
+                self.unpaired()?;
+            }
+            self.flush_candidate_literal()?;
+        }
+        Ok(())
+    }
+
     fn finish(&mut self) -> Result<()> {
+        self.end_text()?;
         if self.high_surrogate.is_some() {
             self.unpaired()?;
-        }
-        if self.candidate_len != 0 {
-            self.flush_candidate_literal()?;
         }
         Ok(())
     }
@@ -761,12 +789,18 @@ impl<'r> Parser<'r> {
                     parser.finish(child)?;
                 },
                 Event::Text(value) if stack.last() == Some(&Context::Text) => {
-                    parser
-                        .push_text(&value.decode().map_err(|error| invalid(error.to_string()))?)?;
+                    parser.push_text(
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
+                    )?;
                 },
                 Event::CData(value) if stack.last() == Some(&Context::Text) => {
-                    parser
-                        .push_text(&value.decode().map_err(|error| invalid(error.to_string()))?)?;
+                    parser.push_text(
+                        &value
+                            .xml10_content()
+                            .map_err(|error| invalid(error.to_string()))?,
+                    )?;
                 },
                 Event::GeneralRef(value) if stack.last() == Some(&Context::Text) => {
                     parser.push_text(&decode_xml_reference(&value)?)?;
@@ -838,16 +872,27 @@ impl<'r> Parser<'r> {
                 let Ok(text) = std::str::from_utf8(literal) else {
                     break;
                 };
-                if text.contains("_x") || text.contains("&#") || text.contains('>') {
+                if text.contains("_x") {
                     break;
                 }
-                // Only the five XML predefined entities are accepted.
-                let Ok(text) =
-                    quick_xml::escape::unescape_with(text, quick_xml::escape::resolve_xml_entity)
-                else {
-                    break;
-                };
-                Text::from(text.as_ref())
+                if memchr::memchr3(b'\r', b'&', b'>', literal).is_none() {
+                    Text::from(text)
+                } else {
+                    if text.contains("&#") || text.contains('>') {
+                        break;
+                    }
+                    let Ok(text) = xml_text(text) else {
+                        break;
+                    };
+                    // Only the five XML predefined entities are accepted.
+                    let Ok(text) = quick_xml::escape::unescape_with(
+                        &text,
+                        quick_xml::escape::resolve_xml_entity,
+                    ) else {
+                        break;
+                    };
+                    Text::from(text.as_ref())
+                }
             } else if literal
                 .iter()
                 .all(|&b| (b' '..=b'~').contains(&b) && !matches!(b, b'&' | b'_' | b'>'))
@@ -938,6 +983,7 @@ impl<'r> Parser<'r> {
                 .item
                 .as_mut()
                 .ok_or_else(|| invalid("shared-string text outside an item"))?;
+            item.breaks.before_text(&item.text)?;
             if item.state.text().is_err() {
                 self.tolerate_run_structure(invalid(
                     "shared-string item mixes or duplicates simple and rich text",
@@ -971,6 +1017,7 @@ impl<'r> Parser<'r> {
                 .item
                 .as_mut()
                 .ok_or_else(|| invalid("shared-string run text outside an item"))?;
+            item.breaks.before_text(&item.text)?;
             if item.state.run_text().is_err() {
                 self.tolerate_run_structure(invalid("shared-string run has duplicate text"))?;
             }
@@ -996,8 +1043,8 @@ impl<'r> Parser<'r> {
             .item
             .as_mut()
             .ok_or_else(|| invalid("shared-string text outside an item"))?;
-        item.encoded_bytes = item
-            .encoded_bytes
+        item.text
+            .len()
             .checked_add(value.len())
             .filter(|length| *length <= MAX_ENCODED_TEXT_BYTES)
             .ok_or_else(|| invalid("shared-string encoded text is too large"))?;
@@ -1016,7 +1063,7 @@ impl<'r> Parser<'r> {
             .item
             .take()
             .ok_or_else(|| invalid("missing shared-string item"))?;
-        let (text, replaced) = decode_spreadsheet_text_with(&item.text, self.tolerance.is_some())?;
+        let (text, replaced) = item.breaks.decode(item.text, self.tolerance.is_some())?;
         let location = self.item_location();
         if replaced && let Some(tolerance) = self.tolerance.as_deref_mut() {
             tolerance.record(SharedStringsDefect::UnpairedEscape, location);
@@ -1059,15 +1106,59 @@ fn parse_count_hint_value(value: &str, name: &[u8]) -> Result<usize> {
 }
 
 pub(crate) fn decode_spreadsheet_text(value: &str) -> Result<String> {
-    decode_spreadsheet_text_with(value, false).map(|(decoded, _)| decoded)
+    decode_spreadsheet_text_with(value, false, &[]).map(|(decoded, _)| decoded)
+}
+
+/// An escape belongs to a single SpreadsheetML text element. XML references
+/// and CDATA can split the token within that element. Separate tokens for
+/// the two halves of a UTF-16 pair can still be adjacent across runs.
+#[derive(Debug, Default)]
+pub(crate) struct TextBreaks(Vec<usize>);
+
+impl TextBreaks {
+    pub(crate) fn before_text(&mut self, value: &str) -> Result<()> {
+        // Only an underscore in the last six bytes can start a split token.
+        let start = value
+            .len()
+            .saturating_sub(6)
+            .max(self.0.last().copied().unwrap_or(0));
+        if value.as_bytes()[start..].contains(&b'_') {
+            self.0
+                .try_reserve(1)
+                .map_err(|source| allocation("text boundaries", source))?;
+            self.0.push(value.len());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn decode(self, value: String, lossy: bool) -> Result<(String, bool)> {
+        if value.len() < 7 || !value.as_bytes().contains(&b'_') {
+            return Ok((value, false));
+        }
+        decode_spreadsheet_text_with(&value, lossy, &self.0)
+    }
 }
 
 /// Decode `_xHHHH_` escapes. With `lossy`, an escape encoding an unpaired
 /// surrogate decodes to U+FFFD instead of failing, and
 /// the returned flag reports whether any such replacement was made.
-fn decode_spreadsheet_text_with(value: &str, lossy: bool) -> Result<(String, bool)> {
+fn decode_spreadsheet_text_with(
+    value: &str,
+    lossy: bool,
+    mut breaks: &[usize],
+) -> Result<(String, bool)> {
     let mut replaced = false;
     let bytes = value.as_bytes();
+    let mut escape_at = |start| {
+        let (unit, end) = spreadsheet_escape_at(bytes, start)?;
+        while breaks.first().is_some_and(|&at| at <= start) {
+            breaks = &breaks[1..];
+        }
+        breaks
+            .first()
+            .is_none_or(|&at| end <= at)
+            .then_some((unit, end))
+    };
     let mut decoded = String::new();
     decoded
         .try_reserve(value.len())
@@ -1080,14 +1171,13 @@ fn decode_spreadsheet_text_with(value: &str, lossy: bool) -> Result<(String, boo
             break;
         };
         index += offset;
-        let Some((unit, end)) = spreadsheet_escape_at(bytes, index) else {
+        let Some((unit, end)) = escape_at(index) else {
             index += 1;
             continue;
         };
         decoded.push_str(&value[copied_until..index]);
         if (0xD800..=0xDBFF).contains(&unit) {
-            let low = spreadsheet_escape_at(bytes, end)
-                .filter(|(low, _)| (0xDC00..=0xDFFF).contains(low));
+            let low = escape_at(end).filter(|(low, _)| (0xDC00..=0xDFFF).contains(low));
             let Some((low, pair_end)) = low else {
                 if !lossy {
                     return Err(invalid(format!(
@@ -1134,21 +1224,31 @@ fn decode_spreadsheet_text_with(value: &str, lossy: bool) -> Result<(String, boo
     Ok((decoded, replaced))
 }
 
-/// Encode XML-illegal control characters and protect literal `_xHHHH_`
-/// sequences from `SpreadsheetML`'s second decoding layer.
+/// A literal `_xHHHH` may already end in an underscore, or gain one when
+/// the next character is encoded as a SpreadsheetML escape.
+pub(crate) fn needs_underscore_escape(tail: &str) -> bool {
+    let Some((digits, rest)) = tail.strip_prefix("_x").and_then(|s| s.split_at_checked(4)) else {
+        return false;
+    };
+    digits.bytes().all(|b| b.is_ascii_hexdigit())
+        && rest.starts_with(|c| c == '_' || needs_spreadsheet_escape(c))
+}
+
+pub(crate) fn needs_spreadsheet_escape(c: char) -> bool {
+    matches!(c, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+}
+
+/// Encode XML-illegal controls and carriage returns (which XML otherwise
+/// normalizes to LF). Protect literal `_xHHHH_` sequences from
+/// `SpreadsheetML`'s second decoding layer.
 pub(crate) fn encode_spreadsheet_text(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for (at, character) in value.char_indices() {
-        if character == '_'
-            && value
-                .as_bytes()
-                .get(at..at.saturating_add(7))
-                .is_some_and(|bytes| spreadsheet_escape_at(bytes, 0).is_some())
-        {
+        if character == '_' && needs_underscore_escape(&value[at..]) {
             encoded.push_str("_x005F_");
             continue;
         }
-        if matches!(character, '\u{9}' | '\u{A}' | '\u{D}') || character >= '\u{20}' {
+        if !needs_spreadsheet_escape(character) {
             encoded.push(character);
             continue;
         }
@@ -1221,7 +1321,13 @@ mod tests {
     #[test]
     fn large_simple_tables_observe_decoding_and_per_item_limits() {
         let prefix = "<si><t>A_B &amp; 東京 &lt; C</t></si>".repeat(1000);
-        for last in ["&quot;last&apos;", "_x0041_", "&#65;", "bad &unknown;"] {
+        for last in [
+            "&quot;last&apos;",
+            "a\r\nb\rc",
+            "_x0041_",
+            "&#65;",
+            "bad &unknown;",
+        ] {
             let xml = format!(
                 r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{prefix}<si><t>{last}</t></si></sst>"#
             );
@@ -1285,6 +1391,39 @@ mod tests {
         assert_eq!(
             references.requested.first().map(|(_, text)| text.as_str()),
             Some("A&B!")
+        );
+    }
+
+    #[test]
+    fn rich_text_limits_count_split_escape_fragments_as_literal_text() {
+        let xml = |prefix: &str, left: &str, right: &str| {
+            format!(
+                r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><r><t>{prefix}{left}</t></r><r><t>{right}</t></r></si></sst>"#
+            )
+        };
+        let escape = "_x000D_";
+        let prefix = "a".repeat(MAX_CELL_CHARACTERS - escape.len());
+        for at in 1..escape.len() {
+            let (left, right) = escape.split_at(at);
+            let exact = xml(&prefix, left, right);
+            let parsed = parse(exact.as_bytes()).unwrap();
+            assert_eq!(parsed[0].as_str(), format!("{prefix}{escape}"));
+            let selected = streaming_default(exact.as_bytes(), &[0]).unwrap();
+            assert!(selected.unsupported_rich && !selected.irregular);
+
+            let over = xml(&prefix, left, &format!("{right}!"));
+            assert!(parse(over.as_bytes()).is_err());
+            assert!(streaming_default(over.as_bytes(), &[]).is_err());
+        }
+        let pair = xml("a", "_xD83D_", "_xDE00_");
+        assert_eq!(parse(pair.as_bytes()).unwrap()[0].as_str(), "a😀");
+        assert!(!streaming_default(pair.as_bytes(), &[]).unwrap().irregular);
+        let fragment = xml("a", "_xD83D__xDE", "00_");
+        assert!(parse(fragment.as_bytes()).is_err());
+        assert!(
+            streaming_default(fragment.as_bytes(), &[])
+                .unwrap()
+                .irregular
         );
     }
 
@@ -1426,6 +1565,33 @@ mod tests {
             .iter()
             .map(|(index, text)| (*index, text.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn simple_shared_strings_normalize_only_literal_carriage_returns() {
+        for (text, expected) in [
+            ("A\r\nB\rC\nD", "A\nB\nC\nD"),
+            ("東京\r&amp;\r\nZ", "東京\n&\nZ"),
+            ("&#13;\r\n_x000D_", "\r\n\r"),
+        ] {
+            let xml = item_table(&format!(r#"<t xml:space="preserve">{text}</t>"#));
+            let mut report = ToleranceReport::default();
+            let repaired = parse_repairing(xml.as_bytes(), &mut report).unwrap();
+            assert_eq!(repaired[0].as_str(), expected);
+            assert!(report.is_clean());
+            assert_eq!(repaired, parse(xml.as_bytes()).unwrap());
+            let selected = streaming_default(xml.as_bytes(), &[0]).unwrap();
+            assert_eq!(streaming_entries(&selected), [(0, expected)]);
+        }
+    }
+
+    #[test]
+    fn literal_newlines_are_normalized_before_reference_and_string_decoding() {
+        let xml = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>A\r\nB\rC<![CDATA[D\rE]]>&#13;F_x000D_G</t></si></sst>";
+        let expected = "A\nB\nCD\nE\rF\rG";
+        assert_eq!(parse(xml.as_bytes()).unwrap()[0].as_str(), expected);
+        let selected = streaming_default(xml.as_bytes(), &[0]).unwrap();
+        assert_eq!(streaming_entries(&selected), [(0, expected)]);
     }
 
     #[test]
@@ -1613,13 +1779,42 @@ mod tests {
 
     #[test]
     fn text_encoding_round_trips_controls_and_literal_escape_syntax() {
-        let original = "literal _x0041_\u{1} and 😀";
+        let original = "literal _x0041_\u{1} and 😀\r\n";
         let encoded = encode_spreadsheet_text(original);
-        assert_eq!(encoded, "literal _x005F_x0041__x0001_ and 😀");
+        assert_eq!(encoded, "literal _x005F_x0041__x0001_ and 😀_x000D_\n");
         assert_eq!(
             decode_spreadsheet_text(&encoded).expect("decode encoded text"),
             original
         );
+    }
+
+    #[test]
+    fn encoded_controls_cannot_complete_a_literal_escape() {
+        use crate::source_attributes::{escaped_xstring, escaped_xstring_len, try_escaped_xstring};
+
+        for original in [
+            "_x0041\u{b}",
+            "_x0041\r",
+            "_xD800\u{fffe}",
+            "_x0000\u{ffff}",
+            "_x0041_x005F_",
+            "_x00😀_\t&<_x004A\n",
+        ] {
+            let encoded = encode_spreadsheet_text(original);
+            assert_eq!(
+                crate::workbook::Patch::inline_string_xml_len(original),
+                litchi_core::xml::escape_xml(&encoded).len()
+            );
+            assert!(!encoded.contains(['\u{b}', '\r', '\u{fffe}', '\u{ffff}']));
+            assert_eq!(decode_spreadsheet_text(&encoded).unwrap(), original);
+
+            let attribute = try_escaped_xstring(original).unwrap();
+            assert_eq!(attribute.len(), escaped_xstring_len(original).unwrap());
+            assert_eq!(attribute, escaped_xstring(original));
+            let xml = std::str::from_utf8(&attribute).unwrap();
+            let unescaped = quick_xml::escape::unescape(xml).unwrap();
+            assert_eq!(decode_spreadsheet_text(&unescaped).unwrap(), original);
+        }
     }
 
     fn scalar_decode_spreadsheet_text(value: &str) -> Result<String> {

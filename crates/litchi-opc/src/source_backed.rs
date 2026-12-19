@@ -9407,6 +9407,11 @@ impl SourceBackedPackage {
             }
         }
         let physical_members = self.build_affected_physical_member_lookup(&affected_members)?;
+        let created_relationships_overrides = self.created_relationships_overrides(
+            &relationships,
+            &raw_relationships,
+            &physical_members,
+        )?;
         for restore in &raw_relationships {
             let member_name = restore
                 .owner
@@ -9506,11 +9511,12 @@ impl SourceBackedPackage {
             && !raw_relationships
                 .iter()
                 .any(|restore| restore.replacement.is_none())
+            && created_relationships_overrides.is_empty()
         {
             usize::try_from(self.declared_content_types_uncompressed_size()?)
                 .map_err(|_| overlay_unavailable("content-types metadata length exceeds usize"))?
         } else {
-            let mut override_additions = Vec::new();
+            let mut override_additions = created_relationships_overrides;
             override_additions
                 .try_reserve(additions.len())
                 .map_err(|source| OpcError::Allocation {
@@ -10069,6 +10075,11 @@ impl SourceBackedPackage {
         // removal/insertion ranges and final bytes/mappings, so the aggregate
         // admission below can reject changed manifests before output
         // allocation.
+        let created_relationships_overrides = self.created_relationships_overrides(
+            &relationships,
+            &raw_relationships,
+            &physical_members,
+        )?;
         let (
             content_types_xml,
             content_types_reservation,
@@ -10081,6 +10092,7 @@ impl SourceBackedPackage {
                 .iter()
                 .any(|restore| restore.replacement.is_none())
             && raw_content_types.is_none()
+            && created_relationships_overrides.is_empty()
         {
             (None, None, None, None, None)
         } else {
@@ -10206,6 +10218,13 @@ impl SourceBackedPackage {
                 addition.content_type.as_str().to_string(),
             ));
         }
+        required_content_type_overrides
+            .try_reserve(created_relationships_overrides.len())
+            .map_err(|source| OpcError::Allocation {
+                resource: "source-backed OPC topology content-type overrides",
+                source,
+            })?;
+        required_content_type_overrides.extend(created_relationships_overrides);
         required_content_type_overrides
             .sort_unstable_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
         let mut removed_content_type_overrides = Vec::new();
@@ -14314,6 +14333,71 @@ impl SourceBackedPackage {
         }
         self.check_topology_progress()?;
         Ok(PhysicalMemberLookup { by_folded_name })
+    }
+
+    /// Content-type Overrides for the relationships members a plan creates.
+    ///
+    /// A relationships member is a Part and needs a content type
+    /// (ECMA-376 Part 2 §10.1.2.2). When an owner with no source
+    /// relationships member gains a relationship and no Default or Override
+    /// already maps the new member to the relationships content type, the
+    /// manifest gains an Override for it. A package with the usual `rels`
+    /// Default therefore keeps its manifest unchanged.
+    fn created_relationships_overrides(
+        &self,
+        relationships: &[TopologyRelationshipChange],
+        raw_relationships: &[RawRelationshipsRestore],
+        physical_members: &PhysicalMemberLookup,
+    ) -> Result<Vec<(PackURI, String)>> {
+        let owners = relationships
+            .iter()
+            .filter(|change| matches!(change.operation, TopologyRelationshipOperation::Add { .. }))
+            .map(|change| &change.owner)
+            .chain(
+                raw_relationships
+                    .iter()
+                    .filter(|restore| restore.expected.is_none() && restore.replacement.is_some())
+                    .map(|restore| &restore.owner),
+            );
+        let mut overrides: Vec<(PackURI, String)> = Vec::new();
+        for owner in owners {
+            let relationships_uri = owner.rels_uri().map_err(OpcError::InvalidPackUri)?;
+            if overrides
+                .iter()
+                .any(|(existing, _)| existing.is_equivalent_to(&relationships_uri))
+                || self
+                    .source_entry_id_case_insensitive(
+                        relationships_uri.membername(),
+                        physical_members,
+                    )?
+                    .is_some()
+            {
+                continue;
+            }
+            let content_types = &self.catalog.content_types;
+            if content_types
+                .lookup(&relationships_uri)
+                .is_some_and(|existing| existing.as_str() == content_type::OPC_RELATIONSHIPS)
+            {
+                continue;
+            }
+            if content_types.override_for(&relationships_uri).is_some() {
+                return Err(overlay_unavailable(format!(
+                    "existing content-type override for '{relationships_uri}' conflicts"
+                )));
+            }
+            overrides
+                .try_reserve(1)
+                .map_err(|source| OpcError::Allocation {
+                    resource: "source-backed OPC relationships content-type overrides",
+                    source,
+                })?;
+            overrides.push((
+                relationships_uri,
+                content_type::OPC_RELATIONSHIPS.to_owned(),
+            ));
+        }
+        Ok(overrides)
     }
 
     fn source_entry_id_case_insensitive(

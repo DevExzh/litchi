@@ -97,6 +97,18 @@ impl FormulaCachedValue {
     }
 }
 
+impl From<FormulaCachedValue> for Value {
+    fn from(cache: FormulaCachedValue) -> Self {
+        match cache {
+            FormulaCachedValue::Number(number) => Self::Number(number),
+            FormulaCachedValue::Text(text) => Self::Text(text),
+            FormulaCachedValue::Boolean(value) => Self::Boolean(value),
+            FormulaCachedValue::Date(date) => Self::Date(date),
+            FormulaCachedValue::Duration(duration) => Self::Duration(duration),
+        }
+    }
+}
+
 /// Seconds between the Unix epoch and Apple's 2001-01-01 UTC epoch.
 pub const APPLE_EPOCH_UNIX_OFFSET_SECONDS: f64 = 978_307_200.0;
 
@@ -205,7 +217,8 @@ impl Value {
         }
     }
 
-    /// Returns the display text used by CSV and text projections.
+    /// Returns the stored text used by CSV, including raw seconds and
+    /// formula expressions. For calendar dates use [`Self::display_text`].
     #[must_use]
     pub fn as_text(&self) -> String {
         match self {
@@ -264,7 +277,7 @@ impl Value {
 impl fmt::Display for Value {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = self.as_text();
-        if text.contains([',', '"', '\n']) {
+        if text.contains([',', '"', '\n', '\r']) {
             write!(formatter, "\"{}\"", text.replace('"', "\"\""))
         } else {
             formatter.write_str(&text)
@@ -358,6 +371,7 @@ mod tests {
 
     #[test]
     fn display_escapes_csv_values() {
+        assert_eq!(Value::Text("A\rB".to_owned()).to_string(), "\"A\rB\"");
         assert_eq!(Value::Text("Simple".to_owned()).to_string(), "Simple");
         assert_eq!(
             Value::Text("Hello, World".to_owned()).to_string(),

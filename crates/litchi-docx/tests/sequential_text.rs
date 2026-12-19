@@ -133,8 +133,7 @@ fn separators_and_empty_paragraph_policy_are_explicit() {
 }
 
 /// The in-memory paragraph-separated text agrees with the semantic sink on
-/// both owners, and keeps a nested paragraph inside its anchor where the sink
-/// refuses it.
+/// both owners, including text boxes within an anchor paragraph.
 #[test]
 fn paragraph_separated_text_matches_the_sink_on_both_owners() {
     let bytes = package_bytes(
@@ -165,6 +164,9 @@ fn paragraph_separated_text_matches_the_sink_on_both_owners() {
         ),
         false,
     );
+    let (eager, report) = eager_text(&nested, parity_options(true));
+    assert_eq!(eager, b"anchor box\nafter");
+    assert_eq!(report.objects_written(), 2);
     let source = SourceBackedPackage::from_read_at(Arc::new(OwnedSource::new(nested)))
         .expect("source-backed package")
         .document()
@@ -172,6 +174,57 @@ fn paragraph_separated_text_matches_the_sink_on_both_owners() {
         .extract_text_with_paragraph_separator("\n")
         .expect("nested paragraphs stay in their anchor");
     assert_eq!(source, "anchor box\nafter");
+}
+
+#[test]
+fn inline_text_boxes_stream_once_in_their_anchor() {
+    let bytes = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/layout/data/inline-textbox-position.docx"
+    );
+    let options = parity_options(true);
+    let (text, report) = eager_text(bytes, options);
+    assert_eq!(text, b"SHORT BOX TEXTTALL BOX TEXT");
+    assert_eq!(report.objects_written(), 1);
+    assert_eq!(source_text(bytes.to_vec(), options), (text, report));
+}
+
+#[test]
+fn text_box_paragraphs_share_the_anchor_buffer_and_object_budget() {
+    let bytes = package_bytes(
+        &strict_document_xml(concat!(
+            r#"<w:p><w:r><w:t>before</w:t><w:pict><w:txbxContent>"#,
+            r#"<w:p/><w:p><w:r><w:t>A</w:t><w:br/></w:r></w:p>"#,
+            r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"</w:txbxContent></w:pict><w:t>after</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>last</w:t></w:r></w:p>"#,
+        )),
+        false,
+    );
+    let options = TextOutputOptions::new("::", "unused", u64::MAX, 2);
+    let (text, report) = eager_text(&bytes, options);
+    assert_eq!(text, b"beforeA\nBafter::last");
+    assert_eq!(report.objects_written(), 2);
+    assert_eq!(source_text(bytes, options), (text, report));
+}
+
+#[test]
+fn only_word_text_box_content_permits_inner_paragraphs() {
+    for invalid in [
+        r#"<x:txbxContent xmlns:x="urn:other"><w:p/></x:txbxContent>"#,
+        r#"<w:txbxContent><w:p><w:p/></w:p></w:txbxContent>"#,
+        r#"<w:txbxContent><w:p/></w:txbxContent><w:p></w:p>"#,
+    ] {
+        let body = format!("<w:p><w:r><w:t>anchor</w:t>{invalid}</w:r></w:p>");
+        let bytes = package_bytes(&document_xml(&body), false);
+        let mut output = Vec::new();
+        let package = eager_package(&bytes);
+        let doc = package.document().expect("document");
+        assert!(matches!(
+            doc.write_text_to(&mut output, parity_options(true)),
+            Err(TextOutputError::Document { .. })
+        ));
+        assert!(output.is_empty());
+    }
 }
 
 #[test]

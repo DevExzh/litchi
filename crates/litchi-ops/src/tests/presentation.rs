@@ -351,17 +351,17 @@ mod source_pptx_path {
             assert!(
                 file.to_markdown()
                     .unwrap()
-                    .starts_with("# Slide 1 Title\n\nA\nB\nC\n\n")
+                    .starts_with("# Slide 1 Title\n\nA\nBC\n\n")
             );
             assert!(
                 file.to_markdown_with_options(&hard)
                     .unwrap()
-                    .starts_with("# Slide 1 Title\n\nA\\\n\\\nB\nC\n\n")
+                    .starts_with("# Slide 1 Title\n\nA\\\n\\\nBC\n\n")
             );
             let slide = file.presentation().unwrap().slide(0usize).unwrap().unwrap();
             assert_eq!(
                 slide.to_markdown_with_options(&hard).unwrap(),
-                "Title\nA\\\n\\\nB\nC"
+                "Title\nA\\\n\\\nBC"
             );
         }
     }

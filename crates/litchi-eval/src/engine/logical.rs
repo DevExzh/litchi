@@ -1,80 +1,122 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
-use super::{EvalCtx, evaluate_expression, for_each_value_in_expr, to_bool};
+use super::origin::{Branch, for_each_argument_value};
+use super::{EvalCtx, evaluate_expression, to_bool};
+
+/// Scalar logical tests accept TRUE and FALSE as text. Other text is
+/// invalid. A spreadsheet error remains an error in the enclosing formula.
+pub(super) fn logical(value: CellValue) -> std::result::Result<bool, CellValue> {
+    match value {
+        CellValue::Error(_) => Err(value),
+        CellValue::String(s) if s.eq_ignore_ascii_case("TRUE") => Ok(true),
+        CellValue::String(s) if s.eq_ignore_ascii_case("FALSE") => Ok(false),
+        CellValue::String(_) => Err(CellValue::Error("#VALUE!".to_owned())),
+        other => Ok(to_bool(&other)),
+    }
+}
 
 pub(crate) fn eval_if(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    if_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The argument IF selects, so a caller can tell whether it is a reference.
+pub(crate) fn if_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 2 || args.len() > 3 {
-        return Ok(CellValue::Error("IF expects 2 or 3 arguments".to_string()));
+        return Ok(Branch::Value(CellValue::Error(
+            "IF expects 2 or 3 arguments".to_string(),
+        )));
     }
 
-    // Condition
     let cond_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let cond = to_bool(&cond_val);
+    let cond = match logical(cond_val) {
+        Ok(cond) => cond,
+        Err(error) => return Ok(Branch::Value(error)),
+    };
 
-    if cond {
-        evaluate_expression(ctx, current_sheet, &args[1])
-    } else if args.len() == 3 {
-        evaluate_expression(ctx, current_sheet, &args[2])
+    Ok(if cond {
+        Branch::Expr(&args[1])
+    } else if let Some(otherwise) = args.get(2) {
+        Branch::Expr(otherwise)
     } else {
-        Ok(CellValue::Bool(false))
-    }
+        Branch::Value(CellValue::Bool(false))
+    })
 }
 
 pub(crate) fn eval_ifs(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+    ifs_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The result IFS selects: the value paired with the first true condition.
+pub(crate) fn ifs_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 2 || !args.len().is_multiple_of(2) {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "IFS expects an even number of arguments (condition/result pairs)".to_string(),
-        ));
+        )));
     }
     for pair in args.chunks(2) {
         let condition = evaluate_expression(ctx, current_sheet, &pair[0])?;
-        if let CellValue::Error(_) = condition {
-            return Ok(condition);
-        }
-        if to_bool(&condition) {
-            return evaluate_expression(ctx, current_sheet, &pair[1]);
+        match logical(condition) {
+            Ok(true) => return Ok(Branch::Expr(&pair[1])),
+            Ok(false) => {},
+            Err(error) => return Ok(Branch::Value(error)),
         }
     }
-    Ok(CellValue::Error("#N/A".to_string()))
+    Ok(Branch::Value(CellValue::Error("#N/A".to_string())))
+}
+
+/// Logical aggregates ignore text and blanks in referenced cells. Keep
+/// looking for errors even after a boolean alone would decide the result.
+fn logical_aggregate(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    mut result: bool,
+    combine: fn(bool, bool) -> bool,
+) -> Result<CellValue> {
+    let mut seen = false;
+    for arg in args {
+        let mut error = None;
+        for_each_argument_value(ctx, current_sheet, arg, |value, from_reference| {
+            let direct = !from_reference;
+            let input = match value {
+                CellValue::Error(_) => {
+                    error.get_or_insert_with(|| value.clone());
+                    return Ok(());
+                },
+                CellValue::String(s) if direct && s.eq_ignore_ascii_case("TRUE") => true,
+                CellValue::String(s) if direct && s.eq_ignore_ascii_case("FALSE") => false,
+                CellValue::Empty | CellValue::String(_) => return Ok(()),
+                _ => to_bool(value),
+            };
+            seen = true;
+            result = combine(result, input);
+            Ok(())
+        })?;
+        if let Some(error) = error {
+            return Ok(error);
+        }
+    }
+    if !seen && !args.is_empty() {
+        return Ok(CellValue::Error("#VALUE!".to_owned()));
+    }
+    Ok(CellValue::Bool(result))
 }
 
 pub(crate) fn eval_and(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.is_empty() {
-        return Ok(CellValue::Bool(true));
-    }
-    for arg in args {
-        let mut all_true = true;
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if !to_bool(v) {
-                all_true = false;
-            }
-            Ok(())
-        })?;
-        if !all_true {
-            return Ok(CellValue::Bool(false));
-        }
-    }
-    Ok(CellValue::Bool(true))
+    logical_aggregate(ctx, current_sheet, args, true, |a, b| a && b)
 }
 
 pub(crate) fn eval_or(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.is_empty() {
-        return Ok(CellValue::Bool(false));
-    }
-    let mut any_true = false;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if to_bool(v) {
-                any_true = true;
-            }
-            Ok(())
-        })?;
-        if any_true {
-            return Ok(CellValue::Bool(true));
-        }
-    }
-    Ok(CellValue::Bool(false))
+    logical_aggregate(ctx, current_sheet, args, false, |a, b| a || b)
 }
 
 pub(crate) fn eval_xor(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -83,16 +125,7 @@ pub(crate) fn eval_xor(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
             "XOR expects at least 1 argument".to_string(),
         ));
     }
-    let mut parity = false;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if to_bool(v) {
-                parity = !parity;
-            }
-            Ok(())
-        })?;
-    }
-    Ok(CellValue::Bool(parity))
+    logical_aggregate(ctx, current_sheet, args, false, |a, b| a ^ b)
 }
 
 pub(crate) fn eval_not(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -100,7 +133,10 @@ pub(crate) fn eval_not(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
         return Ok(CellValue::Error("NOT expects 1 argument".to_string()));
     }
     let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    Ok(CellValue::Bool(!to_bool(&v)))
+    Ok(match logical(v) {
+        Ok(value) => CellValue::Bool(!value),
+        Err(error) => error,
+    })
 }
 
 pub(crate) fn eval_true(_: EvalCtx<'_>, _: &str, args: &[Expr]) -> Result<CellValue> {
@@ -122,38 +158,65 @@ pub(crate) fn eval_switch(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    switch_branch(ctx, current_sheet, args)?.evaluate(ctx, current_sheet)
+}
+
+/// The result SWITCH selects: the first matching case or the default.
+pub(crate) fn switch_branch<'a>(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &'a [Expr],
+) -> Result<Branch<'a>> {
     if args.len() < 3 {
-        return Ok(CellValue::Error(
+        return Ok(Branch::Value(CellValue::Error(
             "SWITCH expects at least 3 arguments (expression, value1, result1, ...)".to_string(),
-        ));
+        )));
     }
 
     let target = evaluate_expression(ctx, current_sheet, &args[0])?;
     if let CellValue::Error(_) = target {
-        return Ok(target);
+        return Ok(Branch::Value(target));
     }
 
     let mut i = 1;
     while i + 1 < args.len() {
         let val = evaluate_expression(ctx, current_sheet, &args[i])?;
         if val == target {
-            return evaluate_expression(ctx, current_sheet, &args[i + 1]);
+            return Ok(Branch::Expr(&args[i + 1]));
         }
         i += 2;
     }
 
     // Default value if exists (odd number of arguments total)
-    if args.len().is_multiple_of(2) {
-        evaluate_expression(ctx, current_sheet, &args[args.len() - 1])
+    Ok(if args.len().is_multiple_of(2) {
+        Branch::Expr(&args[args.len() - 1])
     } else {
-        Ok(CellValue::Error("#N/A".to_string()))
-    }
+        Branch::Value(CellValue::Error("#N/A".to_string()))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parser::Expr;
+
+    #[test]
+    fn direct_text_that_is_not_logical_is_skipped() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (formula, expected) in [
+            (r#"AND("1",1)"#, CellValue::Bool(true)),
+            (r#"OR("TRUE",0)"#, CellValue::Bool(true)),
+            (r#"AND("1")"#, CellValue::Error("#VALUE!".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
+        }
+    }
 
     fn bool_expr(b: bool) -> Expr {
         Expr::Literal(CellValue::Bool(b))
@@ -204,6 +267,24 @@ mod tests {
         match result {
             CellValue::Bool(v) => assert!(!v),
             _ => panic!("Expected Bool(false)"),
+        }
+    }
+
+    #[test]
+    fn if_requires_a_logical_condition_and_evaluates_only_one_branch() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        for (text, expected) in [
+            ("IF(1/0,1,2)", CellValue::Error("#DIV/0!".to_owned())),
+            (r#"IF("fAlSe",1/0,FALSE)"#, CellValue::Bool(false)),
+            (r#"IF("TRUE",TRUE,1/0)"#, CellValue::Bool(true)),
+            (r#"IF("other",1,2)"#, CellValue::Error("#VALUE!".to_owned())),
+        ] {
+            let expr = crate::parser::parse_expression("Sheet1", text).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{text}"
+            );
         }
     }
 
@@ -280,6 +361,42 @@ mod tests {
             CellValue::Error(e) => assert!(e.contains("even number")),
             _ => panic!("Expected Error"),
         }
+    }
+
+    #[test]
+    fn logical_functions_check_all_inputs_and_retain_errors() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let ctx = engine.ctx();
+        let error = CellValue::Error("#DIV/0!".into());
+        let single = Expr::Literal(error.clone());
+        let arg = std::slice::from_ref(&single);
+        assert_eq!(eval_not(ctx, "Sheet1", arg).unwrap(), error);
+        for function in [eval_and, eval_or, eval_xor] {
+            let args = [bool_expr(false), bool_expr(true), single.clone()];
+            assert_eq!(function(ctx, "Sheet1", &args).unwrap(), error);
+            assert_eq!(
+                function(ctx, "Sheet1", &[str_expr("x")]).unwrap(),
+                CellValue::Error("#VALUE!".into())
+            );
+        }
+        assert_eq!(
+            eval_not(ctx, "Sheet1", &[str_expr("false")]).unwrap(),
+            CellValue::Bool(true)
+        );
+        assert_eq!(
+            eval_ifs(
+                ctx,
+                "Sheet1",
+                &[
+                    str_expr("FALSE"),
+                    num_expr(1.0),
+                    bool_expr(true),
+                    num_expr(2.0)
+                ]
+            )
+            .unwrap(),
+            CellValue::Int(2)
+        );
     }
 
     #[test]

@@ -1126,7 +1126,7 @@ fn invalid_inherited_font_index_is_not_silently_assigned_to_the_blank_font() {
 }
 
 #[test]
-fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties() {
+fn dump_carries_inherited_formatting_including_strike() {
     let mut writer = Builder::new();
     let parent = writer
         .add_style(
@@ -1159,7 +1159,8 @@ fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties(
     let source = built(writer);
     let dump = source.dump().unwrap();
     assert!(
-        dump.warnings()
+        !dump
+            .warnings()
             .iter()
             .any(|error| error.property_wire() == Some("strike"))
     );
@@ -1172,7 +1173,7 @@ fn dump_carries_inherited_formatting_and_warns_about_read_only_style_properties(
         ("/body/p[1]", &["align", "spaceAfter", "keepLines"][..]),
         (
             "/body/p[1]/r[1]",
-            &["bold", "italic", "size", "underline", "color"][..],
+            &["bold", "italic", "size", "underline", "color", "strike"][..],
         ),
     ] {
         for key in keys {
@@ -1454,4 +1455,107 @@ fn malformed_doc_font_lists_are_atomic_and_confined_to_blank_replay() {
         Code::InvalidValue
     );
     assert_eq!(blank.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn replay_keeps_explicit_off_run_effects_and_groups_overrides() {
+    for count in [2, 340, 500] {
+        let mut writer = Builder::new();
+        for i in 0..count {
+            writer
+                .add_paragraph_with_format(
+                    &format!("P{i}"),
+                    CharacterFormatting {
+                        bold: Some(true),
+                        strike: Some(true),
+                        ..Default::default()
+                    },
+                    ParagraphFormatting {
+                        alignment: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let file = built(writer);
+        let dump = file.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        if count == 340 {
+            assert!(dump.items().len() <= 348);
+        }
+        let blank = create(litchi_core::FileFormat::Doc).unwrap();
+        let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let back = reopen(commit.file());
+        assert_eq!(
+            prop(&back, &format!("/body/p[{count}]/r[1]"), "strike").as_deref(),
+            Some("true")
+        );
+        assert_eq!(back.dump().unwrap().items(), dump.items());
+    }
+
+    let mut writer = Builder::new();
+    writer.add_paragraph("body").unwrap();
+    let file = built(writer);
+    let path = "/body/p[1]/r[1]";
+    for key in [
+        "caps",
+        "smallcaps",
+        "strike",
+        "dstrike",
+        "vanish",
+        "outline",
+        "shadow",
+        "emboss",
+        "imprint",
+        "highlight",
+    ] {
+        let (on, off) = if key == "highlight" {
+            ("yellow", "none")
+        } else {
+            ("true", "false")
+        };
+        let enabled = file.set(path, props! {Key::wire(key) => on}).unwrap();
+        let cleared = enabled.set(path, props! {Key::wire(key) => off}).unwrap();
+        let back = strict_doc_roundtrip(&cleared);
+        assert_eq!(prop(&back, path, key).as_deref(), Some(off), "{key}");
+        assert_eq!(
+            back.dump().unwrap().items(),
+            cleared.dump().unwrap().items()
+        );
+    }
+}
+
+#[test]
+fn successive_replay_items_preserve_both_members_of_exclusive_pairs() {
+    use litchi_ops::BatchItem;
+    let run = "/body/p[1]/r[1]";
+    let set = |path: &'static str, props| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        item
+    };
+    for (first, second) in [("strike", "dstrike"), ("caps", "smallcaps")] {
+        for (on, off) in [(first, second), (second, first)] {
+            for enable_first in [true, false] {
+                let mut meta = BatchItem::new("meta");
+                meta.dump_version = Some(2);
+                let mut items = [
+                    meta,
+                    set("/body/p[1]", Props::new().with(Key::wire("text"), "sample")),
+                    set(run, Props::new().with(Key::wire(on), true)),
+                    set(run, Props::new().with(Key::wire(off), false)),
+                ];
+                if !enable_first {
+                    items.swap(2, 3);
+                }
+                let blank = create(litchi_core::FileFormat::Doc).unwrap();
+                let result = blank.batch(&items, BatchMode::Atomic).unwrap();
+                let back = reopen(result.file());
+                assert_eq!(prop(&back, run, on).as_deref(), Some("true"));
+                assert_eq!(prop(&back, run, off).as_deref(), Some("false"));
+                strict_doc_roundtrip(&back);
+            }
+        }
+    }
 }

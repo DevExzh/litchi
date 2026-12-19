@@ -1,5 +1,6 @@
 use crate::engine::{
-    EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, to_bool, to_number,
+    EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, numeric_inputs,
+    to_bool, to_number,
 };
 use crate::parser::Expr;
 use litchi_core::sheet::CellValue;
@@ -678,6 +679,18 @@ pub(crate) fn eval_xirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     }
 }
 
+fn payment(rate: f64, periods: f64, present: f64, future: f64, due: f64) -> f64 {
+    if rate == 0.0 {
+        return -(present + future) / periods;
+    }
+    let growth = if rate > -1.0 {
+        (periods * rate.ln_1p()).exp_m1()
+    } else {
+        (1.0 + rate).powf(periods) - 1.0
+    };
+    -(present * (growth + 1.0) + future) * rate / growth / (1.0 + rate * due)
+}
+
 pub(crate) fn eval_pmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
     if args.len() < 3 || args.len() > 5 {
         return Ok(CellValue::Error(
@@ -685,43 +698,25 @@ pub(crate) fn eval_pmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
         ));
     }
 
-    let rate = match number_arg(ctx, current_sheet, &args[0])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let nper = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let pv = match number_arg(ctx, current_sheet, &args[2])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let fv = if args.len() >= 4 {
-        match number_arg(ctx, current_sheet, &args[3])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
-        }
-    } else {
-        0.0
-    };
-    let typ = if args.len() == 5 {
-        match number_arg(ctx, current_sheet, &args[4])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
-        }
-    } else {
-        0.0
-    };
-
-    let pmt = if rate == 0.0 {
-        -(pv + fv) / nper
-    } else {
-        let factor = (1.0 + rate).powf(nper);
-        -(pv * factor + fv) * rate / (factor - 1.0) / (1.0 + rate * typ)
-    };
-
-    Ok(CellValue::Float(pmt))
+    numeric_inputs(
+        ctx,
+        current_sheet,
+        args,
+        |[rate, periods, present, future, typ]| {
+            // Zero periods divide by zero without interest; with interest
+            // Excel reports #NUM!.
+            if periods == 0.0 {
+                return CellValue::Error(if rate == 0.0 { "#DIV/0!" } else { "#NUM!" }.into());
+            }
+            CellValue::Float(payment(
+                rate,
+                periods,
+                present,
+                future,
+                f64::from(typ != 0.0),
+            ))
+        },
+    )
 }
 
 pub(crate) fn eval_ipmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -731,63 +726,7 @@ pub(crate) fn eval_ipmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         ));
     }
 
-    let rate = match number_arg(ctx, current_sheet, &args[0])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let per = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let nper = match number_arg(ctx, current_sheet, &args[2])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let pv = match number_arg(ctx, current_sheet, &args[3])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let fv = if args.len() >= 5 {
-        match number_arg(ctx, current_sheet, &args[4])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
-        }
-    } else {
-        0.0
-    };
-    let typ = if args.len() == 6 {
-        match number_arg(ctx, current_sheet, &args[5])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
-        }
-    } else {
-        0.0
-    };
-
-    if per < 1.0 || per > nper {
-        return Ok(CellValue::Error("#NUM!".to_string()));
-    }
-
-    let pmt_args = [
-        Expr::Literal(CellValue::Float(rate)),
-        Expr::Literal(CellValue::Float(nper)),
-        Expr::Literal(CellValue::Float(pv)),
-        Expr::Literal(CellValue::Float(fv)),
-        Expr::Literal(CellValue::Float(typ)),
-    ];
-    let pmt = match eval_pmt(ctx, current_sheet, &pmt_args)? {
-        CellValue::Float(v) => v,
-        _ => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let interest = if per == 1.0 && typ == 1.0 {
-        0.0
-    } else {
-        let fv_prev = future_value(rate, per - 1.0, pmt, pv, typ);
-        fv_prev * rate
-    };
-
-    Ok(CellValue::Float(interest))
+    payment_part(ctx, current_sheet, args, false)
 }
 
 pub(crate) fn eval_ppmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -797,18 +736,36 @@ pub(crate) fn eval_ppmt(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         ));
     }
 
-    let pmt = match eval_pmt(ctx, current_sheet, args)? {
-        CellValue::Float(v) => v,
-        other => return Ok(other),
-    };
+    payment_part(ctx, current_sheet, args, true)
+}
 
-    let ipmt_args = args; // IPMT has same args as PPMT
-    let ipmt = match eval_ipmt(ctx, current_sheet, ipmt_args)? {
-        CellValue::Float(v) => v,
-        other => return Ok(other),
-    };
-
-    Ok(CellValue::Float(pmt - ipmt))
+fn payment_part(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    principal: bool,
+) -> Result<CellValue> {
+    // IPMT and PPMT insert the current period before the total number
+    // of periods. Both portions must use the same scheduled payment.
+    numeric_inputs(
+        ctx,
+        current_sheet,
+        args,
+        |[rate, period, periods, present, future, typ]| {
+            if period < 1.0 || period > periods {
+                return CellValue::Error("#NUM!".into());
+            }
+            let due = f64::from(typ != 0.0);
+            let pmt = payment(rate, periods, present, future, due);
+            let interest = if period == 1.0 && due == 1.0 {
+                0.0
+            } else {
+                let balance = future_value(rate, period - 1.0, pmt, present, due);
+                balance * rate / (1.0 + rate * due)
+            };
+            CellValue::Float(if principal { pmt - interest } else { interest })
+        },
+    )
 }
 
 pub(crate) fn eval_ispmt(
@@ -851,51 +808,22 @@ pub(crate) fn eval_nper(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         ));
     }
 
-    let rate = match number_arg(ctx, current_sheet, &args[0])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let pmt = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let pv = match number_arg(ctx, current_sheet, &args[2])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let fv = if args.len() >= 4 {
-        match number_arg(ctx, current_sheet, &args[3])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
+    numeric_inputs(ctx, current_sheet, args, |[rate, pmt, pv, fv, typ]| {
+        if rate == 0.0 {
+            return if pmt == 0.0 {
+                CellValue::Error("#DIV/0!".into())
+            } else {
+                CellValue::Float(-(pv + fv) / pmt)
+            };
         }
-    } else {
-        0.0
-    };
-    let typ = if args.len() == 5 {
-        match number_arg(ctx, current_sheet, &args[4])? {
-            Some(v) => v,
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
+        let amount = pmt * (1.0 + rate * f64::from(typ != 0.0));
+        // Either sign convention is valid when the ratio is positive.
+        let ratio = (amount - fv * rate) / (amount + pv * rate);
+        if ratio <= 0.0 || rate <= -1.0 {
+            return CellValue::Error("#NUM!".into());
         }
-    } else {
-        0.0
-    };
-
-    if rate == 0.0 {
-        if pmt == 0.0 {
-            return Ok(CellValue::Error("#DIV/0!".to_string()));
-        }
-        return Ok(CellValue::Float(-(pv + fv) / pmt));
-    }
-
-    let num = pmt * (1.0 + rate * typ) - fv * rate;
-    let den = pmt * (1.0 + rate * typ) + pv * rate;
-
-    if num <= 0.0 || den <= 0.0 {
-        return Ok(CellValue::Error("#NUM!".to_string()));
-    }
-
-    let nper = (num / den).ln() / (1.0 + rate).ln();
-    Ok(CellValue::Float(nper))
+        CellValue::Float(ratio.ln() / rate.ln_1p())
+    })
 }
 
 pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -905,54 +833,52 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         ));
     }
 
-    let range = flatten_range_expr(ctx, current_sheet, &args[0])?;
-    let mut cash_flows = Vec::new();
-    for v in range.values {
-        if let Some(n) = to_number(&v) {
-            cash_flows.push(n);
+    let mut rates = [0.0; 2];
+    for (arg, slot) in args[1..].iter().zip(&mut rates) {
+        let value = evaluate_expression(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
         }
+        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.is_1904_date_system())
+        else {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        };
+        *slot = rate;
     }
-
-    if cash_flows.len() < 2 {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let has_pos = cash_flows.iter().any(|v| *v > 0.0);
-    let has_neg = cash_flows.iter().any(|v| *v < 0.0);
-    if !has_pos || !has_neg {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
-    }
-
-    let finance_rate = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let reinvest_rate = match number_arg(ctx, current_sheet, &args[2])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let mut npv_pos = 0.0;
-    let mut npv_neg = 0.0;
-    for (i, &cf) in cash_flows.iter().enumerate() {
-        if cf >= 0.0 {
-            npv_pos += cf / (1.0 + reinvest_rate).powi(i as i32);
-        } else {
-            npv_neg += cf / (1.0 + finance_rate).powi(i as i32);
+    let [finance_rate, reinvest_rate] = rates;
+    // Each numeric cell advances the period, including a zero cash flow.
+    // The first outflow is already at the start and receives no discount.
+    let mut periods = 0_usize;
+    let mut discount = 1.0;
+    let mut present_cost = 0.0;
+    let mut future_income = 0.0;
+    let mut error = None;
+    for_each_value_in_expr(ctx, current_sheet, &args[0], |value| {
+        if let Some(flow) = to_number(value) {
+            future_income *= 1.0 + reinvest_rate;
+            if flow < 0.0 {
+                present_cost -= flow / discount;
+            } else {
+                future_income += flow;
+            }
+            discount *= 1.0 + finance_rate;
+            periods += 1;
+        } else if matches!(value, CellValue::Error(_)) && error.is_none() {
+            error = Some(value.clone());
         }
+        Ok(())
+    })?;
+    if let Some(error) = error {
+        return Ok(error);
     }
-
-    if npv_neg == 0.0 {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
+    if periods < 2 || present_cost == 0.0 || finance_rate == -1.0 || reinvest_rate == -1.0 {
+        return Ok(CellValue::Error("#DIV/0!".into()));
     }
-
-    let n = cash_flows.len() as f64;
-    let mirr = ((-npv_pos * (1.0 + reinvest_rate).powf(n - 1.0))
-        / (npv_neg * (1.0 + finance_rate)))
-        .powf(1.0 / (n - 1.0))
-        - 1.0;
-
-    Ok(CellValue::Float(mirr))
+    let result = (future_income / present_cost).powf(1.0 / (periods - 1) as f64) - 1.0;
+    if !result.is_finite() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    Ok(CellValue::Float(result))
 }
 
 pub(crate) fn eval_fvschedule(
@@ -1485,6 +1411,53 @@ mod tests {
     }
 
     #[test]
+    fn principal_and_interest_add_up_to_the_payment() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::Error("#N/A".into()));
+        let calculate = |formula: &str| {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap()
+        };
+        for (formula, expected) in [
+            ("PPMT(1.1,2,2,4)", -2.7096774193548385),
+            ("PPMT(0,2,4,100,20,1)", -30.0),
+            ("IPMT(0.04,1,10,100,0,TRUE)", 0.0),
+            (r#"PMT("0.01","12","200","-300",TRUE)"#, 5.82661274042987),
+            (r#"NPER("0.01",TRUE,"10",-20)"#, 8.744571238244413),
+            ("NPER(0.01,PMT(0.01,12,200),200)", 12.0),
+        ] {
+            let result = calculate(formula);
+            let n = to_number(&result).unwrap_or_else(|| panic!("{formula}: {result:?}"));
+            assert!((n - expected).abs() < 1e-10, "{formula}: {n}");
+        }
+        for due in [0, 1] {
+            for period in 1..=4 {
+                let part = format!("0.07,{period},4,100,10,{due}");
+                let check = format!("PPMT({part})+IPMT({part})-PMT(0.07,4,100,10,{due})");
+                assert!(
+                    to_number(&calculate(&check)).unwrap().abs() < 1e-10,
+                    "{check}"
+                );
+            }
+        }
+        for (formula, error) in [
+            ("PMT(0,0,20)", "#DIV/0!"),
+            ("PMT(0.1,0,100)", "#NUM!"),
+            ("PPMT(0,0,4,20)", "#NUM!"),
+            ("IPMT(0,5,4,20)", "#NUM!"),
+            ("NPER(0.01,A1,-200,300)", "#N/A"),
+            (r#"PMT(0.01,12,200,-300,"TRUE")"#, "#VALUE!"),
+        ] {
+            assert_eq!(
+                calculate(formula),
+                CellValue::Error(error.into()),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
     fn test_eval_ppmt() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
@@ -1878,7 +1851,62 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_mirr_requires_mixed_cash_flows() {
+    fn mirr_discounts_from_the_first_period_and_reinvests_through_the_last() {
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.add_range(
+            "Sheet1",
+            1,
+            1,
+            4,
+            1,
+            [-100, 40, 70, 0].into_iter().map(CellValue::Int).collect(),
+        );
+        engine.set_cell("Sheet1", 5, 1, CellValue::Error("#N/A".into()));
+        for (formula, expected) in [
+            ("MIRR(A1:A4,0.1,0.12)", 0.087_393_260_321_242_4),
+            ("MIRR(A1:A4,0.5,0.12)", 0.087_393_260_321_242_4),
+            ("MIRR(A1:A3,0.1,0.12)", (114.8_f64 / 100.0).sqrt() - 1.0),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            let value = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+            assert!(
+                (to_number(&value).unwrap() - expected).abs() < 1e-12,
+                "{formula}"
+            );
+        }
+        let expr = parse_expression("Sheet1", "MIRR(A1:A5,0.1,0.12)").unwrap();
+        assert_eq!(
+            evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+            CellValue::Error("#N/A".into())
+        );
+    }
+
+    #[test]
+    fn mirr_without_a_positive_flow_is_minus_one() {
+        // Excel compounds no income, so the rate is -100%.
+        use crate::parser::parse_expression;
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        engine.add_range(
+            "Sheet1",
+            1,
+            1,
+            3,
+            1,
+            [-100, -50, 0].into_iter().map(CellValue::Int).collect(),
+        );
+        for formula in ["MIRR(A1:A2,0.1,0.1)", "MIRR(A1:A3,0.1,0.1)"] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                CellValue::Float(-1.0),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_eval_mirr_requires_an_outflow() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
         // Set up cells with all positive cash flows

@@ -199,6 +199,80 @@ fn sheet_property(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|property| property.value().to_string())
 }
 
+#[test]
+fn native_workbook_settings_agree_for_file_and_memory_reads() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb");
+    let bytes = std::fs::read(&path).unwrap();
+    for file in [
+        litchi_ops::open(&path).unwrap(),
+        open_owner(&bytes, true),
+        open_owner(&bytes, false),
+    ] {
+        assert_eq!(
+            sheet_property(&file, "/", "firstSheet").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            sheet_property(&file, "/", "activeTab").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            sheet_property(&file, "/", "calc.mode").as_deref(),
+            Some("auto")
+        );
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn leftmost_tab_and_calculation_mode_use_the_excel_property_names() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    use litchi_xlsb::calc::Mode;
+    for (mode, expected) in [
+        (Mode::Manual, "manual"),
+        (Mode::AutoNoTables, "autoExceptTables"),
+    ] {
+        let mut writer = Builder::new();
+        for name in ["First", "Selected", "Scrolled"] {
+            writer.add_worksheet(Worksheet::new(name));
+        }
+        writer.set_active_tab(1).set_first_tab(2);
+        writer.calc_mut().set_mode(mode);
+        let bytes = writer.build().unwrap().to_bytes().unwrap();
+        for eager in [false, true] {
+            let file = open_owner(&bytes, eager);
+            assert_eq!(
+                sheet_property(&file, "/", "firstSheet").as_deref(),
+                Some("2")
+            );
+            assert_eq!(
+                sheet_property(&file, "/", "activeTab").as_deref(),
+                Some("1")
+            );
+            assert_eq!(
+                sheet_property(&file, "/", "calc.mode").as_deref(),
+                Some(expected)
+            );
+            let changed = file
+                .set(THIRD, props! { litchi_ops::Key::wire("hidden") => true })
+                .unwrap();
+            assert_eq!(
+                sheet_property(&changed, "/", "firstSheet").as_deref(),
+                Some("0")
+            );
+            assert_eq!(
+                sheet_property(&changed, "/", "activeTab").as_deref(),
+                Some("1")
+            );
+            assert_eq!(
+                sheet_property(&changed, "/", "calc.mode").as_deref(),
+                Some(expected)
+            );
+        }
+    }
+}
+
 fn scoped_sheet_query(selector: &str) -> Query<'_> {
     Query::parse(selector)
         .expect("parse sheet selector")

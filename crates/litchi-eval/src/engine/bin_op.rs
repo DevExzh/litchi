@@ -3,7 +3,12 @@ use litchi_core::sheet::CellValue;
 use super::super::parser::BinaryOp;
 use super::{to_number, to_text};
 
-pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
+pub(crate) fn eval_binary_op(
+    op: BinaryOp,
+    left: CellValue,
+    right: CellValue,
+    date1904: bool,
+) -> CellValue {
     // A spreadsheet error operand propagates, the left one first.
     if let CellValue::Error(error) = &left {
         return CellValue::Error(error.clone());
@@ -13,7 +18,8 @@ pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) ->
     }
     match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-            let (Some(ln), Some(rn)) = (arithmetic(&left), arithmetic(&right)) else {
+            let (Some(ln), Some(rn)) = (arithmetic(&left, date1904), arithmetic(&right, date1904))
+            else {
                 return CellValue::Error("#VALUE!".to_string());
             };
 
@@ -44,14 +50,67 @@ pub(crate) fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) ->
 }
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
-/// 0, and text only when it spells a number.
-fn arithmetic(value: &CellValue) -> Option<f64> {
+/// 0, and recognized numeric, time and date text become numbers.
+pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
     match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+        CellValue::String(text) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .or_else(|| formatted_number(text))
+            .filter(|n| n.is_finite())
+            .or_else(|| super::date_time::serial_from_text(text, date1904)),
         other => to_number(other),
     }
+}
+
+/// Numeric text in the default US English format: an optional sign, an
+/// optional leading dollar sign, thousands separators in groups of three
+/// and an optional trailing percent sign, as in `-$1,234.5` or `50%`.
+fn formatted_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let (text, divisor) = match text.strip_suffix('%') {
+        Some(rest) => (rest.trim_end(), 100.0),
+        None => (text, 1.0),
+    };
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let text = text.strip_prefix('$').unwrap_or(text);
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let mut groups = whole.split(',');
+    let first = groups.next()?;
+    let grouped = whole.contains(',');
+    let digits = |group: &str| group.bytes().all(|b| b.is_ascii_digit());
+    if first.is_empty() && fraction.is_empty()
+        || !digits(first)
+        || grouped && (first.is_empty() || first.len() > 3)
+        || !groups.all(|group| group.len() == 3 && digits(group))
+        || !digits(fraction)
+        || whole.is_empty() && fraction.is_empty()
+    {
+        return None;
+    }
+    let mut plain = String::with_capacity(text.len());
+    plain.extend(whole.chars().filter(|c| *c != ','));
+    if !fraction.is_empty() {
+        plain.push('.');
+        plain.push_str(fraction);
+    }
+    let value = plain.parse::<f64>().ok()? / divisor;
+    Some(if negative { -value } else { value })
+}
+
+/// Compare at 15 significant decimal digits. A fixed tolerance would
+/// make distinct small values equal to zero. Only close, unequal numbers
+/// need decimal conversion.
+pub(super) fn decimal_equal(left: f64, right: f64) -> bool {
+    left == right
+        || ((left - right).abs() <= left.abs().max(right.abs()) * 1e-14
+            && format!("{left:.14e}") == format!("{right:.14e}"))
 }
 
 /// Excel's comparison: numbers sort before text, text before booleans; text
@@ -91,7 +150,13 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
 
     let (lk, rk) = (key(&left, &right), key(&right, &left));
     let ordering = match (&lk, &rk) {
-        (Key::Number(l), Key::Number(r)) => l.partial_cmp(r).unwrap_or(Ordering::Equal),
+        (Key::Number(l), Key::Number(r)) => {
+            if decimal_equal(*l, *r) {
+                Ordering::Equal
+            } else {
+                l.partial_cmp(r).unwrap_or(Ordering::Equal)
+            }
+        },
         (Key::Text(l), Key::Text(r)) => l.cmp(r),
         (Key::Bool(l), Key::Bool(r)) => l.cmp(r),
         _ => rank(&lk).cmp(&rank(&rk)),
@@ -111,9 +176,12 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::parser::BinaryOp;
     use litchi_core::sheet::CellValue;
+
+    fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
+        super::eval_binary_op(op, left, right, false)
+    }
 
     #[test]
     fn excel_coercion_and_ordering() {
@@ -238,6 +306,37 @@ mod tests {
         match result {
             CellValue::Error(e) => assert_eq!(e, "#VALUE!"),
             _ => panic!("Expected Error result"),
+        }
+    }
+
+    #[test]
+    fn comparisons_preserve_significant_digits_at_decimal_boundaries() {
+        for (left, right, expected) in [
+            (0.1 + 0.2, 0.3, true),
+            (99.999_999_999_999_96, 100.0, true),
+            (99.999_999_999_999_94, 100.0, false),
+            (100.000_000_000_000_4, 100.0, true),
+            (100.000_000_000_000_6, 100.0, false),
+            (1e-24, 0.0, false),
+            (-1e20, -1e20 + 16_384.0, true),
+        ] {
+            let a = CellValue::Float(left);
+            let b = CellValue::Float(right);
+            assert_eq!(
+                eval_binary_op(BinaryOp::Eq, a.clone(), b.clone()),
+                CellValue::Bool(expected),
+                "{left} = {right}"
+            );
+            assert_eq!(
+                eval_binary_op(BinaryOp::Ne, b.clone(), a.clone()),
+                CellValue::Bool(!expected),
+                "{right} <> {left}"
+            );
+            assert_eq!(
+                eval_binary_op(BinaryOp::Gt, a, b),
+                CellValue::Bool(!expected && left > right),
+                "{left} > {right}"
+            );
         }
     }
 

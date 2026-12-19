@@ -406,6 +406,14 @@ fn strict_exports_use_the_original_bytes_or_refuse_unverified_displays() {
 
 #[test]
 fn native_strings_and_formula_caches_keep_their_excel_spelling() {
+    fn stored(bytes: &[u8]) -> litchi_xlsx::Cell {
+        let package = litchi_xlsx::Package::from_bytes(bytes).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        sheet.cell("A1").unwrap().stored().unwrap().clone()
+    }
+
+    let recording = std::env::var("LITCHI_BLESS").as_deref() == Ok("1");
+    let mut hashes = String::from("kind\tvalue\txls\txlsb\n");
     let mut count = 0;
     for line in include_str!("goldens/native_string_hashes.tsv")
         .lines()
@@ -415,7 +423,9 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
         let [kind, literal, xls, xlsb] = fields[..] else {
             panic!("invalid row {line:?}")
         };
-        let value = literal.replace("\\r", "\r").replace("\\t", "\t");
+        // XML parsers normalize a raw CR to LF. Use a character reference
+        // here so the native formats still exercise a literal CR.
+        let value = literal.replace("\\r", "&#13;").replace("\\t", "\t");
         let row = match kind {
             "plain" => format!(
                 r#"<row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row>"#,
@@ -427,19 +437,60 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
             _ => panic!("unknown control type {kind}"),
         };
         let source = workbook("string", "", &row);
+        let original = stored(&source);
+        hashes.push_str(kind);
+        hashes.push('\t');
+        hashes.push_str(literal);
         for (format, expected) in [(FileFormat::Xls, xls), (FileFormat::Xlsb, xlsb)] {
             let native = convert(&source, format, &Options::new()).unwrap().output;
-            for verify in [true, false] {
-                let actual = outcome(&native, FileFormat::Xlsx, verify);
-                assert_eq!(
-                    actual, expected,
-                    "{format:?} {kind} {literal}, verify={verify}"
-                );
-                count += 1;
+            let export = |verify| {
+                let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+                convert(&native, FileFormat::Xlsx, &opts).unwrap().output
+            };
+            let output = export(true);
+            assert_eq!(stored(&output), original, "{format:?} {kind} {literal}");
+            let actual = fingerprint(&output);
+            assert_eq!(fingerprint(&export(false)), actual);
+            if !recording {
+                assert_eq!(actual, expected, "{format:?} {kind} {literal}");
             }
+            hashes.push('\t');
+            hashes.push_str(&actual);
+            count += 2;
         }
+        hashes.push('\n');
     }
     assert_eq!(count, 64);
+    if recording {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::write(dir.join("tests/goldens/native_string_hashes.tsv"), hashes).unwrap();
+    }
+}
+
+#[test]
+fn native_strings_follow_xml_line_end_normalization() {
+    let input = |end: &str| {
+        let row = format!(
+            r#"<row r="1">
+                <c r="A1" t="inlineStr"><is><t>Line{end}Break</t></is></c>
+                <c r="B1" t="str"><f>A1</f><v>Line{end}Break</v></c>
+                <c r="C1" t="inlineStr"><is><r><rPr><b/></rPr><t>Line{end}Break</t></r><r><t>tail</t></r></is></c>
+            </row>"#
+        );
+        workbook("string", "", &row)
+    };
+    for target in [FileFormat::Xls, FileFormat::Xlsb, FileFormat::Ods] {
+        let native = |end| {
+            convert(&input(end), target, &Options::new())
+                .unwrap()
+                .output
+        };
+        let lf = native("\n");
+        assert_eq!(fingerprint(&native("\r")), fingerprint(&lf));
+        assert_eq!(fingerprint(&native("\r\n")), fingerprint(&lf));
+        assert_eq!(fingerprint(&native("<![CDATA[\r\n]]>")), fingerprint(&lf));
+        assert_ne!(fingerprint(&native("&#13;")), fingerprint(&lf));
+    }
 }
 
 #[test]

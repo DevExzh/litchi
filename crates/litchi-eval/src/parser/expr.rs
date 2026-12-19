@@ -54,6 +54,17 @@ pub fn parse_expression(current_sheet: &str, input: &str) -> Option<Expr> {
     Some(expr)
 }
 
+/// Recognize a call even within another expression, without treating a
+/// quoted string, a worksheet name or a longer identifier as a call.
+pub(crate) fn calls_subtotal(input: &str) -> bool {
+    input.as_bytes().windows(8).any(|part| part.eq_ignore_ascii_case(b"SUBTOTAL"))
+        && tokenize(input).is_some_and(|tokens| {
+            tokens.windows(2).any(|pair| {
+                matches!(pair, [Token::Atom(name), Token::LParen] if name.eq_ignore_ascii_case("SUBTOTAL"))
+            })
+        })
+}
+
 fn tokenize(input: &str) -> Option<Vec<Token>> {
     let mut tokens = Vec::new();
     let mut chars = input.chars().peekable();
@@ -158,6 +169,15 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
                 // Collect an atom until we hit whitespace or an operator/paren.
                 let mut buf = String::new();
                 while let Some(c) = chars.peek().copied() {
+                    // The slash in #N/A or #DIV/0! belongs to the error
+                    // constant. A subsequent slash is still division.
+                    if c == '/'
+                        && (buf.eq_ignore_ascii_case("#N") || buf.eq_ignore_ascii_case("#DIV"))
+                    {
+                        buf.push(c);
+                        chars.next();
+                        continue;
+                    }
                     if c.is_whitespace()
                         || matches!(c, '+' | '-' | '*' | '/' | '(' | ')' | ',' | '<' | '>' | '=')
                     {
@@ -406,6 +426,38 @@ impl<'a> ExprParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::{parse_expression, tokenize};
+
+    #[test]
+    fn error_literals_can_be_divided_or_quoted() {
+        use crate::parser::{BinaryOp, Expr};
+        use litchi_core::sheet::CellValue;
+
+        for code in ["#N/A", "#DIV/0!", "#NAME?", "#REF!", "#VALUE!", "#NUM!"] {
+            let input = format!("{}/2", code.to_ascii_lowercase());
+            let Some(Expr::Binary {
+                op: BinaryOp::Div,
+                left,
+                ..
+            }) = parse_expression("Sheet1", &input)
+            else {
+                panic!("expected division in {input}");
+            };
+            assert!(matches!(*left, Expr::Literal(CellValue::Error(ref text)) if text == code));
+            assert!(matches!(
+                parse_expression("Sheet1", &format!("\"{code}\"")),
+                Some(Expr::Literal(CellValue::String(ref text))) if text == code
+            ));
+        }
+    }
+
+    #[test]
+    fn subtotal_calls_are_distinct_from_labels_and_names() {
+        assert!(super::calls_subtotal("=1+subtotal(9,A1:A3)"));
+        assert!(super::calls_subtotal("IF(B4,SUBTOTAL(2,A1:A3),0)"));
+        assert!(!super::calls_subtotal(r#"LEN("SUBTOTAL(9,A1)")"#));
+        assert!(!super::calls_subtotal("MY_SUBTOTAL(9,A1)"));
+        assert!(!super::calls_subtotal("'SUBTOTAL(9)'!A1"));
+    }
 
     #[test]
     fn parses_function_with_range_arguments() {

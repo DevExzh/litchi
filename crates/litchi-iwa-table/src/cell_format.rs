@@ -99,6 +99,13 @@ impl Target {
     }
 }
 
+/// A cell address uses a table row. Tile records store the row within
+/// that strip and can omit all preceding rows of the strip.
+fn tile_position(row: u32, size: Option<u32>) -> Option<(u32, u32)> {
+    let size = size.filter(|&value| value != 0)?;
+    Some((row / size, row % size))
+}
+
 /// A finite resource governed by a table-cell format transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LimitKind {

@@ -26,6 +26,8 @@ use crate::cell::{
 
 const MISSING_OFFSET: u16 = u16::MAX;
 const BNC_STORAGE_VERSION: u32 = 5;
+// Numbers writes this marker in both legacy buffers of a new wide row.
+const WIDE_LEGACY_MARKER: &[u8; 4] = b"\xf0\x9f\xa4\xa0";
 const MINIMAL_BNC_CELL: [u8; 12] = [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 #[cfg(test)]
@@ -68,6 +70,15 @@ pub(crate) enum ScalarInput {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BncChange {
     Set(ScalarInput),
+    /// The list owner has accounted for the active Number key and the
+    /// release or retention of a literal's former Text key.
+    NumberFromText {
+        value: FiniteF64,
+        number_key: u32,
+    },
+    /// Resume the explicit Text setting of a decimal after the list
+    /// owner has released its automatic Number reference.
+    RestoreText(Option<u32>),
     Clear,
     /// Clear value/reference fields while retaining an explicit empty BNC
     /// slot. Formula removal uses this so the public stored-empty state is
@@ -89,8 +100,17 @@ pub(crate) enum BncChange {
 /// The cache subset admitted by the formula planner and raw BNC writer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum CacheScalarInput {
-    Number(FiniteF64),
-    Boolean(bool),
+    Scalar(CachedScalar),
+    Text(CacheTextKeys),
+}
+
+/// The existing formula and saved display key must match before changing
+/// a string reference accounted for by the shared-string planner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CacheTextKeys {
+    pub(crate) formula: u32,
+    pub(crate) old: u32,
+    pub(crate) new: u32,
 }
 
 /// One sorted tile-local change.  `row` is the tile's native row index (not a
@@ -107,7 +127,42 @@ pub(crate) struct TileChange {
 pub(crate) struct CacheChange {
     pub(crate) row: u32,
     pub(crate) column: u32,
-    pub(crate) value: FormulaCachedValue,
+    pub(crate) value: PlannedCacheValue,
+}
+
+/// The list planner resolves text before a tile is admitted. Reuse the
+/// storage for the pending string when replacing it with native keys.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PlannedCacheValue {
+    PendingText(String),
+    Ready(CacheScalarInput),
+}
+
+impl PlannedCacheValue {
+    pub(crate) fn prepare(value: FormulaCachedValue) -> Option<Self> {
+        let scalar = match value {
+            FormulaCachedValue::Number(value) => {
+                CachedScalar::Number(FiniteF64::new(value.get()).ok()?)
+            },
+            FormulaCachedValue::Boolean(value) => CachedScalar::Boolean(value),
+            FormulaCachedValue::Text(text) => return Some(Self::PendingText(text)),
+            FormulaCachedValue::Date(_) | FormulaCachedValue::Duration(_) => return None,
+        };
+        Some(Self::Ready(CacheScalarInput::Scalar(scalar)))
+    }
+}
+
+impl CacheChange {
+    fn input(&self) -> Result<CacheScalarInput> {
+        match self.value {
+            PlannedCacheValue::Ready(input) => Ok(input),
+            PlannedCacheValue::PendingText(_) => Err(TileError::UnsupportedValue {
+                row: self.row,
+                column: self.column,
+                kind: 3,
+            }),
+        }
+    }
 }
 
 /// Independent limits used before allocating a rewritten tile payload.
@@ -198,8 +253,8 @@ pub(crate) enum CellValue {
 }
 
 /// Reference-bearing BNC fields which a higher transaction layer must
-/// refcount or reject.  Style/format/comment fields are intentionally not
-/// rewritten and remain in the original BNC bytes.
+/// refcount or reject. Format-list changes are planned separately for
+/// numeric assignments to Text cells. Styles are preserved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CellReferences {
     pub(crate) string: Option<u32>,
@@ -245,6 +300,8 @@ pub(crate) enum FormulaCacheValue {
     Date(FiniteF64),
     Duration(FiniteF64),
     TextKey(u32),
+    /// Native kind 8 without a text cache. The engine can carry the detail.
+    Error,
 }
 
 /// One formula cell discovered by a complete occupied-slot scan.
@@ -1005,7 +1062,7 @@ pub(crate) fn scan_formula_cells(
         limits.max_cells,
         limits.max_output_bytes,
     );
-    let mut count = FormulaScanVisitor::new(columns, limits.max_rows, None);
+    let mut count = SlotScanVisitor::new(columns, limits.max_rows, None);
     let (tile, first) = storage::decode_tile_with_visitor(source, first_options, &mut count)
         .map_err(|_| TileError::InvalidSource)?;
     count.ensure_complete()?;
@@ -1093,7 +1150,7 @@ pub(crate) fn scan_formula_cells(
         });
     }
     let (second, collected_work, collected_rows, collected_slots) = {
-        let mut collect = FormulaScanVisitor::new(columns, limits.max_rows, Some(&mut cells));
+        let mut collect = SlotScanVisitor::new(columns, limits.max_rows, Some(&mut cells));
         let (_, second) = storage::decode_tile_with_visitor(source, second_options, &mut collect)
             .map_err(|_| TileError::InvalidSource)?;
         collect.ensure_complete()?;
@@ -1145,10 +1202,43 @@ pub(crate) fn scan_formula_cells(
     })
 }
 
-struct FormulaScanVisitor<'cells> {
+type SlotCallback<'a> = dyn FnMut(u32, u32, &BncCellView<'_>) -> Result<()> + 'a;
+
+/// Visit each occupied slot once, using the formula reader's checks for
+/// modern tiles, sparse rows, wide offsets and populated-cell counts.
+pub(super) fn visit_cells(
+    source: &[u8],
+    columns: u32,
+    rows: usize,
+    options: storage::DecodeOptions,
+    mut visit: impl FnMut(u32, u32, &BncCellView<'_>) -> Result<()>,
+) -> Result<TileReport> {
+    let mut visitor = SlotScanVisitor::new(columns, rows, None);
+    visitor.visit = Some(&mut visit);
+    let (tile, report) = storage::decode_tile_with_visitor(source, options, &mut visitor)
+        .map_err(|_| TileError::InvalidSource)?;
+    if tile.storage_version() != Some(BNC_STORAGE_VERSION) || tile.last_saved_in_bnc() != Some(true)
+    {
+        return Err(TileError::InvalidSource);
+    }
+    visitor.ensure_complete()?;
+    Ok(TileReport {
+        wire_bytes: u64_from_usize(report.source_bytes())?,
+        wire_fields: u64_from_usize(report.fields())?,
+        wire_work: u64_from_usize(report.work_bytes())?
+            .checked_add(visitor.work)
+            .ok_or(TileError::InvalidSource)?,
+        rows_read: visitor.rows,
+        cell_slots_scanned: visitor.slots,
+        ..TileReport::default()
+    })
+}
+
+struct SlotScanVisitor<'cells> {
     columns: u32,
     max_rows: usize,
     cells: Option<&'cells mut Vec<ScannedFormulaCell>>,
+    visit: Option<&'cells mut SlotCallback<'cells>>,
     formulas: usize,
     rows: u64,
     slots: u64,
@@ -1157,7 +1247,7 @@ struct FormulaScanVisitor<'cells> {
     previous_row: Option<u32>,
 }
 
-impl<'cells> FormulaScanVisitor<'cells> {
+impl<'cells> SlotScanVisitor<'cells> {
     const fn new(
         columns: u32,
         max_rows: usize,
@@ -1167,6 +1257,7 @@ impl<'cells> FormulaScanVisitor<'cells> {
             columns,
             max_rows,
             cells,
+            visit: None,
             formulas: 0,
             rows: 0,
             slots: 0,
@@ -1185,22 +1276,22 @@ impl<'cells> FormulaScanVisitor<'cells> {
     }
 }
 
-impl storage::StorageVisitor for FormulaScanVisitor<'_> {
+impl storage::StorageVisitor for SlotScanVisitor<'_> {
     fn visit_tile_row(
         &mut self,
         row: storage::TileRowInfoSnapshot<'_>,
     ) -> core::result::Result<(), storage::DecodeError> {
-        if let Err(_error) = scan_formula_row(row, self.columns, self) {
+        if let Err(_error) = scan_slot_row(row, self.columns, self) {
             self.failed = true;
         }
         Ok(())
     }
 }
 
-fn scan_formula_row(
+fn scan_slot_row(
     row: storage::TileRowInfoSnapshot<'_>,
     columns: u32,
-    visitor: &mut FormulaScanVisitor<'_>,
+    visitor: &mut SlotScanVisitor<'_>,
 ) -> Result<()> {
     let row_index = row.tile_row_index();
     if usize::try_from(row_index).map_or(true, |value| value >= visitor.max_rows)
@@ -1251,7 +1342,7 @@ fn scan_formula_row(
             return Err(TileError::InvalidSource);
         }
         if let Some((prior_column, prior_start)) = previous {
-            scan_formula_cell(
+            scan_slot(
                 row.tile_row_index(),
                 prior_column,
                 &storage_buffer[prior_start..start],
@@ -1262,7 +1353,7 @@ fn scan_formula_row(
         previous = Some((column, start));
     }
     if let Some((column, start)) = previous {
-        scan_formula_cell(
+        scan_slot(
             row.tile_row_index(),
             column,
             &storage_buffer[start..],
@@ -1275,11 +1366,11 @@ fn scan_formula_row(
     Ok(())
 }
 
-fn scan_formula_cell(
+fn scan_slot(
     row: u32,
     column: usize,
     bytes: &[u8],
-    visitor: &mut FormulaScanVisitor<'_>,
+    visitor: &mut SlotScanVisitor<'_>,
 ) -> Result<()> {
     visitor.work = visitor
         .work
@@ -1287,6 +1378,13 @@ fn scan_formula_cell(
         .ok_or(TileError::InvalidSource)?;
     let view = BncCellView::parse(bytes, &crate::cell::wire::limits_for_source(bytes))
         .map_err(|_| TileError::InvalidSource)?;
+    if let Some(visit) = &mut visitor.visit {
+        return visit(
+            row,
+            u32::try_from(column).map_err(|_| TileError::InvalidSource)?,
+            &view,
+        );
+    }
     let StoredValue::Formula(identifier) = view.stored_value() else {
         return Ok(());
     };
@@ -1295,6 +1393,9 @@ fn scan_formula_cell(
         Some(CachedScalar::Boolean(value)) => Some(FormulaCacheValue::Boolean(value)),
         Some(CachedScalar::Date(value)) => Some(FormulaCacheValue::Date(value)),
         Some(CachedScalar::Duration(value)) => Some(FormulaCacheValue::Duration(value)),
+        Some(CachedScalar::Unsupported(8)) if view.formula_text_key().is_none() => {
+            Some(FormulaCacheValue::Error)
+        },
         Some(CachedScalar::Unsupported(_)) | None => {
             view.formula_text_key().map(FormulaCacheValue::TextKey)
         },
@@ -1364,6 +1465,27 @@ fn preclassify_empty_modern_tile(
     })
 }
 
+// A wide row can stop at its last occupied column. The remaining logical
+// columns have no offset words and are implicitly empty.
+fn stored_slots(
+    row: storage::TileRowInfoSnapshot<'_>,
+    columns: usize,
+    storage: &[u8],
+    offsets: &[u8],
+) -> Result<usize> {
+    let count = offsets.len() / 2;
+    let occupied = usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)?;
+    if row.storage_version() != Some(BNC_STORAGE_VERSION)
+        || !offsets.len().is_multiple_of(2)
+        || (count < columns && !row.has_wide_offsets().unwrap_or(false))
+        || occupied > count.min(columns)
+        || (occupied == 0) != storage.is_empty()
+    {
+        return Err(TileError::InvalidSource);
+    }
+    Ok(count)
+}
+
 fn preclassify_row(
     row: storage::TileRowInfoSnapshot<'_>,
     columns: u32,
@@ -1385,16 +1507,8 @@ fn preclassify_row(
             column: position.column,
         }
     })?;
-    if row.storage_version() != Some(BNC_STORAGE_VERSION) || !offsets.len().is_multiple_of(2) {
-        return Err(TileError::InvalidSource);
-    }
     let requested_columns = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
-    let slot_count = offsets.len() / 2;
-    if slot_count < requested_columns
-        || usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)? > slot_count
-    {
-        return Err(TileError::InvalidSource);
-    }
+    stored_slots(row, requested_columns, storage_buffer, offsets)?;
 
     let unit = if row.has_wide_offsets().unwrap_or(false) {
         4usize
@@ -1419,7 +1533,9 @@ fn preclassify_row(
         let start = usize::from(raw)
             .checked_mul(unit)
             .ok_or(TileError::InvalidSource)?;
-        if start >= storage_buffer.len()
+        if column >= requested_columns
+            || (previous.is_none() && start != 0)
+            || start >= storage_buffer.len()
             || previous.is_some_and(|(_, previous_start)| previous_start >= start)
         {
             return Err(TileError::InvalidSource);
@@ -1704,6 +1820,7 @@ fn prepare_tile_internal<'source>(
             _ if mode == PreparedTileMode::New => Some(prepare_canonical_row(
                 row_index,
                 request.columns,
+                snapshot.should_use_wide_rows().unwrap_or(false),
                 row_changes,
                 &mut counters,
             )?),
@@ -1726,8 +1843,13 @@ fn prepare_tile_internal<'source>(
                 });
             },
             Err(position) => {
-                let mut row =
-                    prepare_canonical_row(row_index, request.columns, row_changes, &mut counters)?;
+                let mut row = prepare_canonical_row(
+                    row_index,
+                    request.columns,
+                    snapshot.should_use_wide_rows().unwrap_or(false),
+                    row_changes,
+                    &mut counters,
+                )?;
                 row.insert_before = raw_rows.get(position).map(|raw| raw.field_index);
                 Some(row)
             },
@@ -1957,7 +2079,7 @@ fn merge_tile_changes(
                 merged.push(TileChange {
                     row: change.row,
                     column: change.column,
-                    change: BncChange::FormulaCache(cache_scalar(&change.value, change)?),
+                    change: BncChange::FormulaCache(change.input()?),
                 });
                 cache += 1;
             },
@@ -2375,6 +2497,31 @@ struct RawRow<'source> {
     payload: &'source [u8],
 }
 
+fn slots_after_insertions(
+    stored: usize,
+    changes: &[TileChange],
+    counters: &mut Counters,
+) -> Result<usize> {
+    // Changes are sorted. A clear beyond the last stored slot must not grow
+    // the offset table, including when another cell in the same row changes.
+    for change in changes.iter().rev() {
+        let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
+        if column < stored {
+            break;
+        }
+        counters.charge(1)?;
+        if matches!(
+            change.change,
+            BncChange::Set(_) | BncChange::FormulaSet { .. } | BncChange::CommentSet { .. }
+        ) {
+            let span = column.checked_add(1).ok_or(TileError::InvalidSource)?;
+            counters.charge(u64_from_usize(span - stored)?)?;
+            return Ok(span);
+        }
+    }
+    Ok(stored)
+}
+
 fn prepare_borrowed_row<'source>(
     row: storage::TileRowInfoSnapshot<'source>,
     raw: &'source [u8],
@@ -2397,21 +2544,13 @@ fn prepare_borrowed_row<'source>(
             column: change.column,
         });
     };
-    if row.storage_version() != Some(BNC_STORAGE_VERSION) || !offsets.len().is_multiple_of(2) {
-        return Err(TileError::InvalidSource);
-    }
     let requested_columns = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
-    let slot_count = offsets.len() / 2;
-    if slot_count < requested_columns
-        || usize::try_from(row.cell_count()).map_err(|_| TileError::InvalidSource)? > slot_count
-    {
-        return Err(TileError::InvalidSource);
-    }
+    let stored = stored_slots(row, requested_columns, storage_buffer, offsets)?;
     let slots = parse_slots(
         storage_buffer,
         offsets,
         row.has_wide_offsets().unwrap_or(false),
-        slot_count,
+        requested_columns,
         counters,
     )?;
     if slots.iter().filter(|slot| slot.bytes().is_some()).count()
@@ -2419,6 +2558,7 @@ fn prepare_borrowed_row<'source>(
     {
         return Err(TileError::InvalidSource);
     }
+    let slot_count = slots_after_insertions(stored, changes, counters)?;
     let prepared_bytes = slot_count
         .checked_mul(size_of::<PreparedSlot<'source>>())
         .ok_or(TileError::InvalidSource)?;
@@ -2445,19 +2585,20 @@ fn prepare_borrowed_row<'source>(
             .ok_or(TileError::InvalidSource)?,
     )?;
     drop(slots);
+    prepared.resize_with(slot_count, || PreparedSlot::Missing);
 
     let mut changed_slots = 0usize;
     let mut transition_count = 0usize;
     let mut cache_count = 0usize;
     for change in changes {
         let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
-        if column >= requested_columns || column >= prepared.len() {
+        if column >= requested_columns {
             return Err(TileError::OutOfBounds {
                 row: change.row,
                 column: change.column,
             });
         }
-        let previous = prepared[column].borrowed();
+        let previous = prepared.get(column).and_then(|slot| slot.borrowed());
         counters.charge(u64_from_usize(previous.map_or(0, <[u8]>::len))?)?;
         let cache_change = matches!(change.change, BncChange::FormulaCache(_));
         if cache_change {
@@ -2504,7 +2645,7 @@ fn prepare_borrowed_row<'source>(
             change.change,
             output_len,
         )?;
-        prepared[column] = PreparedSlot::Mutation {
+        *prepared.get_mut(column).ok_or(TileError::InvalidSource)? = PreparedSlot::Mutation {
             previous,
             change: change.change,
             output_len,
@@ -2558,10 +2699,15 @@ fn prepare_borrowed_row<'source>(
 fn prepare_canonical_row<'source>(
     row: u32,
     columns: u32,
+    wide_rows: bool,
     changes: &[TileChange],
     counters: &mut Counters,
 ) -> Result<PreparedRow<'source>> {
-    let slot_count = usize::try_from(columns).map_err(|_| TileError::InvalidSource)?;
+    let slot_count = if wide_rows {
+        slots_after_insertions(0, changes, counters)?
+    } else {
+        usize::try_from(columns).map_err(|_| TileError::InvalidSource)?
+    };
     let prepared_bytes = slot_count
         .checked_mul(size_of::<PreparedSlot<'source>>())
         .ok_or(TileError::InvalidSource)?;
@@ -2580,7 +2726,7 @@ fn prepare_canonical_row<'source>(
     for change in changes {
         counters.charge(1)?;
         let column = usize::try_from(change.column).map_err(|_| TileError::InvalidSource)?;
-        if column >= slot_count {
+        if change.column >= columns {
             return Err(TileError::OutOfBounds {
                 row: change.row,
                 column: change.column,
@@ -2594,7 +2740,7 @@ fn prepare_canonical_row<'source>(
         }
         let output_len = plan_cell_mutation(None, change.change, counters.limits.max_output_bytes)?;
         let transition = planned_transition(row, change.column, None, change.change, output_len)?;
-        slots[column] = PreparedSlot::Mutation {
+        *slots.get_mut(column).ok_or(TileError::InvalidSource)? = PreparedSlot::Mutation {
             previous: None,
             change: change.change,
             output_len,
@@ -2607,7 +2753,7 @@ fn prepare_canonical_row<'source>(
             .checked_add(1)
             .ok_or(TileError::InvalidSource)?;
     }
-    let wide = prepared_slots_require_wide(&slots)?;
+    let wide = wide_rows || prepared_slots_require_wide(&slots)?;
     let slot_layout = plan_slot_lengths(slots.iter().copied().map(PreparedSlot::output_len), wide)?;
     let cell_count = u32::try_from(
         slots
@@ -2621,6 +2767,7 @@ fn prepare_canonical_row<'source>(
         cell_count,
         slot_layout.storage_len,
         slot_layout.offsets_len,
+        wide,
     )?;
     counters.release_scratch(prepared_bytes)?;
     counters.retain(prepared_bytes, slots.len())?;
@@ -2661,8 +2808,14 @@ fn plan_canonical_row_message(
     cell_count: u32,
     storage_len: usize,
     offsets_len: usize,
+    wide: bool,
 ) -> Result<RowMessageLayout> {
-    let output_len = 12usize
+    let prefix_len = if wide {
+        12 + 2 * WIDE_LEGACY_MARKER.len()
+    } else {
+        12
+    };
+    let output_len = prefix_len
         .checked_add(varint_len(u64::from(row)))
         .and_then(|value| value.checked_add(varint_len(u64::from(cell_count))))
         .and_then(|value| value.checked_add(varint_len(u64::try_from(storage_len).ok()?)))
@@ -2759,14 +2912,15 @@ fn planned_transition(
         ..CellReferences::default()
     };
     let after = match change {
-        BncChange::Clear | BncChange::FormulaClear => {
+        BncChange::Clear | BncChange::FormulaClear | BncChange::RestoreText(None) => {
             if output_len.is_some() {
                 CellValue::Empty
             } else {
                 CellValue::Missing
             }
         },
-        BncChange::Set(ScalarInput::String(identifier)) => {
+        BncChange::Set(ScalarInput::String(identifier))
+        | BncChange::RestoreText(Some(identifier)) => {
             after_references.string = Some(identifier);
             CellValue::Text(identifier)
         },
@@ -2774,7 +2928,9 @@ fn planned_transition(
             after_references.rich_text = Some(identifier);
             CellValue::RichText(identifier)
         },
-        BncChange::Set(ScalarInput::Number(_)) => CellValue::Number,
+        BncChange::Set(ScalarInput::Number(_)) | BncChange::NumberFromText { .. } => {
+            CellValue::Number
+        },
         BncChange::Set(ScalarInput::Boolean(_)) => CellValue::Boolean,
         BncChange::Set(ScalarInput::Date(_)) => CellValue::Date,
         BncChange::Set(ScalarInput::Duration(_)) => CellValue::Duration,
@@ -2820,7 +2976,7 @@ fn write_canonical_row_message(
     layout: RowMessageLayout,
     counters: &mut Counters,
 ) -> Result<Vec<u8>> {
-    let expected = plan_canonical_row_message(row, cell_count, storage.len(), offsets.len())?;
+    let expected = plan_canonical_row_message(row, cell_count, storage.len(), offsets.len(), wide)?;
     if expected.output_len != layout.output_len || expected.append_wide != layout.append_wide {
         return Err(TileError::InvalidSource);
     }
@@ -2830,7 +2986,15 @@ fn write_canonical_row_message(
     encode_varint(&mut output, u64::from(row));
     output.push(0x10);
     encode_varint(&mut output, u64::from(cell_count));
-    output.extend_from_slice(&[0x1a, 0, 0x22, 0, 0x28, 5, 0x32]);
+    if wide {
+        for key in [0x1a, 0x22] {
+            output.extend_from_slice(&[key, 4]);
+            output.extend_from_slice(WIDE_LEGACY_MARKER);
+        }
+    } else {
+        output.extend_from_slice(&[0x1a, 0, 0x22, 0]);
+    }
+    output.extend_from_slice(&[0x28, 5, 0x32]);
     encode_varint(
         &mut output,
         u64::try_from(storage.len()).map_err(|_| TileError::InvalidSource)?,
@@ -2923,9 +3087,10 @@ fn parse_slots<'source>(
     storage: &'source [u8],
     offsets: &[u8],
     wide: bool,
-    slot_count: usize,
+    columns: usize,
     counters: &mut Counters,
 ) -> Result<Vec<Slot<'source>>> {
+    let slot_count = offsets.len() / 2;
     let starts_bytes = slot_count
         .checked_mul(size_of::<(usize, usize)>())
         .ok_or(TileError::InvalidSource)?;
@@ -2951,7 +3116,7 @@ fn parse_slots<'source>(
             let offset = usize::from(encoded)
                 .checked_mul(unit)
                 .ok_or(TileError::InvalidSource)?;
-            if offset >= storage.len() {
+            if column >= columns || (starts.is_empty() && offset != 0) || offset >= storage.len() {
                 return Err(TileError::InvalidSource);
             }
             starts.push((column, offset));
@@ -3005,13 +3170,23 @@ fn plan_cell_mutation(
     let limits = bnc_limits(source, max_output_bytes)?;
     let view = BncCellView::parse(source, &limits).map_err(map_bnc_error)?;
     let plan = match change {
+        BncChange::RestoreText(string) => view.plan_restore_text(string),
         BncChange::Clear => view.plan_clear_value(false),
         BncChange::FormulaClear => view.plan_clear_value(true),
         BncChange::Set(input) => view.plan_scalar_rewrite(input.as_wire()),
+        BncChange::NumberFromText { value, number_key } => {
+            view.plan_number_from_text(value, number_key)
+        },
         BncChange::FormulaSet { identifier, cache } => {
             view.plan_formula_rewrite(identifier, cache.map(ScalarInput::as_wire))
         },
-        BncChange::FormulaCache(input) => view.plan_formula_cache_rewrite(input.as_wire()),
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => {
+            view.plan_formula_cache_rewrite(input)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            view.plan_formula_rewrite(keys.formula, Some(ScalarValue::String(keys.new)))
+        },
         BncChange::CommentClear {
             expected_identifier,
         } => {
@@ -3041,6 +3216,9 @@ fn mutate_cell(
 ) -> Result<CellMutation> {
     let Some(previous) = previous else {
         return match change {
+            BncChange::NumberFromText { .. } | BncChange::RestoreText(_) => {
+                Err(TileError::InvalidSource)
+            },
             BncChange::Clear | BncChange::FormulaClear | BncChange::CommentClear { .. } => {
                 Ok(CellMutation::Unchanged)
             },
@@ -3090,14 +3268,28 @@ fn mutate_cell(
             .rewrite_scalar(input.as_wire(), &limits)
             .map(CellMutation::Replace)
             .map_err(map_bnc_error),
+        BncChange::RestoreText(string) => view
+            .restore_text(string, &limits)
+            .map(CellMutation::Replace)
+            .map_err(map_bnc_error),
+        BncChange::NumberFromText { value, number_key } => view
+            .rewrite_number_from_text(value, number_key, &limits)
+            .map(CellMutation::Replace)
+            .map_err(map_bnc_error),
         BncChange::FormulaSet { identifier, cache } => match cache {
             Some(cache) => view.rewrite_formula(identifier, cache.as_wire(), &limits),
             None => view.rewrite_formula_without_cache(identifier, &limits),
         }
         .map(CellMutation::Replace)
         .map_err(map_bnc_error),
-        BncChange::FormulaCache(input) => view
-            .rewrite_formula_cache(input.as_wire(), &limits)
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            view.rewrite_formula(keys.formula, ScalarValue::String(keys.new), &limits)
+                .map(CellMutation::Replace)
+                .map_err(map_bnc_error)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => view
+            .rewrite_formula_cache(input, &limits)
             .map(CellMutation::Replace)
             .map_err(map_bnc_error),
         BncChange::CommentClear {
@@ -3152,12 +3344,16 @@ impl ScalarInput {
     }
 }
 
-impl CacheScalarInput {
-    const fn as_wire(self) -> CachedScalar {
-        match self {
-            Self::Number(value) => CachedScalar::Number(value),
-            Self::Boolean(value) => CachedScalar::Boolean(value),
+impl CacheTextKeys {
+    fn check_source(self, view: &BncCellView<'_>) -> Result<()> {
+        if view.formula_error_identifier().is_some()
+            || !view
+                .formula_value_equals(self.formula, ScalarValue::String(self.old))
+                .map_err(map_bnc_error)?
+        {
+            return Err(TileError::InvalidSource);
         }
+        Ok(())
     }
 }
 
@@ -3281,7 +3477,9 @@ pub(crate) fn bnc_change_is_noop(cell: Option<&[u8]>, change: BncChange) -> Resu
         .map_err(|_| TileError::InvalidSource)?;
     Ok(match change {
         BncChange::Clear => matches!(view.stored_value(), StoredValue::Empty),
-        BncChange::FormulaClear => false,
+        BncChange::FormulaClear | BncChange::NumberFromText { .. } | BncChange::RestoreText(_) => {
+            false
+        },
         BncChange::Set(input) => view.scalar_equals(input.as_wire()),
         BncChange::FormulaSet { identifier, cache } => match cache {
             Some(cache) => view
@@ -3292,7 +3490,13 @@ pub(crate) fn bnc_change_is_noop(cell: Option<&[u8]>, change: BncChange) -> Resu
                     && view.cached_scalar().is_none()
             },
         },
-        BncChange::FormulaCache(input) => view.formula_cache_equals(input.as_wire()),
+        BncChange::FormulaCache(CacheScalarInput::Scalar(input)) => {
+            view.formula_cache_equals(input)
+        },
+        BncChange::FormulaCache(CacheScalarInput::Text(keys)) => {
+            keys.check_source(&view)?;
+            keys.new == keys.old
+        },
         BncChange::CommentClear { .. } => view.comment_identifier().is_none(),
         BncChange::CommentSet { identifier } => view.comment_identifier() == Some(identifier),
     })
@@ -3658,7 +3862,7 @@ fn validate_cache_changes(changes: &[CacheChange], columns: u32, limits: TileLim
                 column: change.column,
             });
         }
-        let _ = cache_scalar(&change.value, change)?;
+        let _ = change.input()?;
         previous = Some((change.row, change.column));
     }
     Ok(())
@@ -3687,30 +3891,6 @@ fn validate_disjoint_changes(scalar: &[TileChange], cache: &[CacheChange]) -> Re
         }
     }
     Ok(())
-}
-
-fn cache_scalar(value: &FormulaCachedValue, change: &CacheChange) -> Result<CacheScalarInput> {
-    match value {
-        FormulaCachedValue::Number(value) => Ok(CacheScalarInput::Number(
-            FiniteF64::new(value.get()).expect("formula cache scalar is finite"),
-        )),
-        FormulaCachedValue::Boolean(value) => Ok(CacheScalarInput::Boolean(*value)),
-        FormulaCachedValue::Text(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 3,
-        }),
-        FormulaCachedValue::Date(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 5,
-        }),
-        FormulaCachedValue::Duration(_) => Err(TileError::UnsupportedValue {
-            row: change.row,
-            column: change.column,
-            kind: 7,
-        }),
-    }
 }
 
 struct Counters {
@@ -3871,7 +4051,7 @@ fn usize_from_u64(value: u64) -> Result<usize> {
     })
 }
 
-const fn varint_len(mut value: u64) -> usize {
+pub(super) const fn varint_len(mut value: u64) -> usize {
     let mut bytes = 1usize;
     while value >= 0x80 {
         bytes += 1;
@@ -4046,6 +4226,83 @@ mod tests {
             .expect("unknown field")
             .raw()
             .to_vec()
+    }
+
+    #[test]
+    fn offset_padding_cannot_hide_cells_beyond_the_declared_width() {
+        let cell = MINIMAL_BNC_CELL.to_vec();
+        let positions = [TileReadPosition { row: 0, column: 0 }];
+        let changes = [TileChange {
+            row: 0,
+            column: 0,
+            change: BncChange::Set(ScalarInput::Boolean(true)),
+        }];
+        // Native narrow arrays can have unused trailing words. A populated
+        // word in this region cannot safely be carried into an edited row.
+        for (last, valid) in [(None, true), (Some(cell.clone()), false)] {
+            let source = one_row_tile(0, &[Some(cell.clone()), None, last]);
+            let read = preclassify_tile(&source, 2, &positions, limits());
+            let write = prepare_tile(TileRewriteRequest {
+                source: &source,
+                columns: 2,
+                changes: &changes,
+                limits: limits(),
+            });
+            if valid {
+                assert!(read.is_ok());
+                assert!(write.is_ok());
+            } else {
+                assert!(matches!(read, Err(TileError::InvalidSource)));
+                assert!(matches!(write, Err(TileError::InvalidSource)));
+            }
+        }
+    }
+
+    #[test]
+    fn wide_insert_preflights_growth_and_keeps_the_rest_of_the_row_sparse() {
+        let mut source = empty_modern_tile();
+        let flag = source
+            .windows(2)
+            .position(|bytes| bytes == [0x40, 0])
+            .unwrap();
+        source[flag + 1] = 1;
+        let changes = [TileChange {
+            row: 0,
+            column: 258,
+            change: BncChange::Set(ScalarInput::Boolean(true)),
+        }];
+        let prepare = || {
+            prepare_tile(TileRewriteRequest {
+                source: &source,
+                columns: 264,
+                changes: &changes,
+                limits: limits(),
+            })
+            .expect("plan wide insertion")
+        };
+        let plan = prepare();
+        let exact = plan.execution_requirements().exact_limits();
+        let mut low = exact;
+        low.max_output_bytes -= 1;
+        reset_prepared_execution_allocations();
+        assert!(matches!(
+            plan.execute(low),
+            Err(TileError::LimitExceeded { .. })
+        ));
+        assert_eq!(prepared_execution_allocations(), 0);
+        let output = prepare().execute(exact).expect("exact limit");
+        let bytes = output.payload.as_deref().expect("materialized wide row");
+        assert_eq!(bytes.len(), exact.max_output_bytes);
+        let (_, rows) = decode_rows(bytes);
+        let row = &rows.values[0];
+        assert!(row.4);
+        assert_eq!(row.3.len(), 259 * 2);
+        assert_eq!(&row.3[..516], &[0xff; 516]);
+        assert_eq!(&row.3[516..], &[0, 0]);
+        assert_eq!(
+            classify_bnc_cell(Some(row_cell(row, 258))),
+            Ok(CellValue::Boolean)
+        );
     }
 
     #[test]
@@ -4413,7 +4670,8 @@ mod tests {
         let cache_noop = [CacheChange {
             row: 1,
             column: 1,
-            value: FormulaCachedValue::number(323.0).expect("finite"),
+            value: PlannedCacheValue::prepare(FormulaCachedValue::number(323.0).expect("finite"))
+                .unwrap(),
         }];
         let unchanged = rewrite_tile_with_cache(
             TileRewriteRequest {
@@ -4438,7 +4696,8 @@ mod tests {
         let cache_changes = [CacheChange {
             row: 1,
             column: 1,
-            value: FormulaCachedValue::number(324.0).expect("finite"),
+            value: PlannedCacheValue::prepare(FormulaCachedValue::number(324.0).expect("finite"))
+                .unwrap(),
         }];
         let outcome = rewrite_tile_with_cache(
             TileRewriteRequest {

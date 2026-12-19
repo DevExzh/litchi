@@ -18,7 +18,7 @@ fn read(relative: &str) -> File {
     litchi_ops::open_bytes(std::fs::read(path).expect("read fixture")).expect("open")
 }
 
-#[cfg(feature = "pages")]
+#[cfg(any(feature = "pages", feature = "keynote"))]
 fn text(file: &File, path: &str) -> Option<String> {
     file.get(path)
         .expect("path")
@@ -26,6 +26,17 @@ fn text(file: &File, path: &str) -> Option<String> {
         .text()
         .expect("text")
         .map(Cow::into_owned)
+}
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
+fn round_trip_cell(source: &str, path: &str, value: &str) -> File {
+    let file = read(source)
+        .set(path, litchi_ops::props! { litchi_ops::keys::TEXT => value })
+        .expect("write cell");
+    let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, path).as_deref(), Some(value));
+    assert_eq!(prop(&reopened, path, "text").as_deref(), Some(value));
+    reopened
 }
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
@@ -38,11 +49,114 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|prop| prop.value().to_string())
 }
 
+#[cfg(any(feature = "pages", feature = "keynote"))]
+fn assert_single_object_text(file: &File, rows: &str) {
+    use litchi_core::{TextOutputError, TextOutputOptions};
+    let text = file.text().unwrap();
+    assert!(text.contains(rows), "{text}");
+    assert!(!text.contains('\u{fffc}'));
+    let mut bytes = Vec::new();
+    let options = TextOutputOptions::new(" ¶ ", " | ", text.len() as u64, 1);
+    let report = file.text_to(&mut bytes, options).unwrap();
+    assert_eq!(report.objects_written(), 1);
+    assert_eq!(bytes, text.as_bytes());
+    bytes.clear();
+    let too_short = TextOutputOptions::new("", "", text.len() as u64 - 1, 1);
+    assert!(matches!(
+        file.text_to(&mut bytes, too_short),
+        Err(TextOutputError::Limit { .. })
+    ));
+    assert!(bytes.is_empty());
+}
+
+#[cfg(any(feature = "pages", feature = "keynote"))]
+fn assert_text_once(file: &File, expected: &[&str]) {
+    use litchi_ops::view::Mode;
+    let text = file.view(Mode::Text).unwrap();
+    assert_eq!(text, format!("{}\n", expected.join("\n")));
+    let json = serde_json::to_value(file.view_json(Mode::Text).unwrap()).unwrap();
+    let elements = json["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), expected.len());
+    for (item, expected) in elements.iter().zip(expected) {
+        assert_eq!(&item["text"], expected);
+    }
+    let stats = serde_json::to_value(file.view_json(Mode::Stats).unwrap()).unwrap();
+    assert_eq!(stats["words"], text.split_whitespace().count());
+    assert_eq!(stats["totalCharacters"], expected.concat().chars().count());
+    assert_eq!(file.view(Mode::Text).unwrap(), text);
+}
+
 #[cfg(feature = "pages")]
 mod pages {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn the_section_does_not_repeat_body_paragraphs_in_text_views() {
+        let file = read("pages/basic.pages");
+        assert_text_once(
+            &file,
+            &[
+                "Litchi native Pages fixture",
+                "Buffa lazy-view migration verification",
+                "2026-08-07",
+            ],
+        );
+        let file = file
+            .set(
+                "/body/p[2]",
+                litchi_ops::props! { litchi_ops::keys::TEXT => "2026-08-07" },
+            )
+            .unwrap();
+        assert_text_once(
+            &file,
+            &["Litchi native Pages fixture", "2026-08-07", "2026-08-07"],
+        );
+    }
+
+    #[test]
+    fn saved_result_and_expression_are_both_available() {
+        let file = read("pages/body-table-cells-native.pages");
+        assert_single_object_text(
+            &file,
+            "Alpha\t12.5\tTRUE\t北京\nBeta\t-7\tFALSE\tCafé\nTotal\t5.5\nTail\t0\n2026-09-09\t1h 30m",
+        );
+        let path = "/body/tbl[1]/tr[4]/tc[2]";
+        assert_eq!(text(&file, path).as_deref(), Some("5.5"));
+        assert_eq!(prop(&file, path, "text").as_deref(), Some("5.5"));
+        assert_eq!(prop(&file, path, "formula").as_deref(), Some("=SUM(B2:B3)"));
+        assert_eq!(prop(&file, path, "type").as_deref(), Some("formula"));
+        let tables = file.document().unwrap().tables().unwrap();
+        assert_eq!(
+            tables[0].rows().unwrap()[3].cells().unwrap()[1]
+                .text()
+                .unwrap(),
+            "5.5"
+        );
+        let failed = "/body/tbl[2]/tr[2]/tc[1]";
+        assert_eq!(prop(&file, failed, "formula").as_deref(), Some("=(1/0)"));
+        assert_eq!(text(&file, failed).as_deref(), Some("ERROR: =(1/0)"));
+        assert_eq!(
+            tables[1].rows().unwrap()[1].cells().unwrap()[0]
+                .text()
+                .unwrap(),
+            "ERROR: =(1/0)"
+        );
+    }
+
+    #[test]
+    fn table_cell_text_is_literal_in_both_views() {
+        let value = "North, \"East\"\nWest";
+        let file = round_trip_cell(
+            "pages/body-table-catalog-native.pages",
+            "/body/tbl[1]/tr[1]/tc[1]",
+            value,
+        );
+        let tables = file.document().unwrap().tables().unwrap();
+        let rows = tables[0].rows().unwrap();
+        assert_eq!(rows[0].cells().unwrap()[0].text().unwrap(), value);
+    }
 
     #[test]
     fn the_document_view_reads_the_paragraphs_and_tables_the_node_view_addresses() {
@@ -129,6 +243,64 @@ mod keynote {
     use litchi_ops::Family;
 
     use super::*;
+
+    #[test]
+    fn saved_result_and_expression_are_both_available() {
+        let file = read("keynote/slide-table-read-native.key");
+        assert_single_object_text(&file, "Buffa discovery\n\nCafé 北京\t12.5\tTRUE\t13.5");
+        assert_eq!(
+            file.presentation().unwrap().slide_texts().unwrap(),
+            [file.text().unwrap()]
+        );
+        let path = "/slide[1]/table[1]/tr[2]/tc[4]";
+        assert_eq!(text(&file, path).as_deref(), Some("13.5"));
+        assert_eq!(prop(&file, path, "text").as_deref(), Some("13.5"));
+        assert_eq!(prop(&file, path, "formula").as_deref(), Some("=(B2+1)"));
+        assert_eq!(prop(&file, path, "type").as_deref(), Some("formula"));
+    }
+
+    #[test]
+    fn table_cell_text_keeps_quotes_and_line_breaks() {
+        round_trip_cell(
+            "keynote/table-discovery.key",
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+            "North, \"East\"\nWest",
+        );
+    }
+
+    #[test]
+    fn streaming_separates_slides_without_repeating_text_or_removing_notes() {
+        let file = read("keynote/multi-slide.key");
+        let mut output = Vec::new();
+        let options = litchi_core::TextOutputOptions::default().with_slide_separator(" | ");
+        let report = file.text_to(&mut output, options).unwrap();
+        assert_eq!(report.objects_written(), 5);
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Welcome everyone. | Agenda\nFirst topic"));
+        let slides = file.presentation().unwrap().slide_texts().unwrap();
+        assert_eq!(slides.len(), 5);
+        assert_eq!(slides.join(" | "), text);
+        assert_eq!(
+            text.matches("Buffa lazy-view migration verification")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_text_view_skips_paragraph_and_run_copies_of_slide_text() {
+        let file = read("keynote/basic.key");
+        assert_text_once(
+            &file,
+            &[
+                "Litchi native Keynote fixture",
+                "Buffa lazy-view migration verification",
+                "2026-08-07",
+            ],
+        );
+        let annotated = file.view(litchi_ops::view::Mode::Annotated).unwrap();
+        assert!(annotated.contains("/paragraph[1]/run[1]"));
+    }
 
     #[test]
     fn the_presentation_view_reads_every_slide_with_its_title_and_notes() {
@@ -480,6 +652,16 @@ fn every_keynote_fixture_has_a_presentation_view() {
             .slides()
             .unwrap_or_else(|error| panic!("{name}: slides: {error:?}"));
         assert_eq!(slides.len(), file.query("slide").unwrap().count(), "{name}");
+        let texts = presentation
+            .slide_texts()
+            .unwrap_or_else(|error| panic!("{name}: slide texts: {error:?}"));
+        assert_eq!(texts.len(), slides.len(), "{name}");
+        let mut streamed = Vec::new();
+        let options = litchi_core::TextOutputOptions::default()
+            .with_empty_objects(true)
+            .with_slide_separator("\x0c");
+        presentation.write_text_to(&mut streamed, options).unwrap();
+        assert_eq!(texts.join("\x0c").as_bytes(), streamed, "{name}");
         for slide in &slides {
             slide.text().unwrap();
         }

@@ -312,6 +312,81 @@ fn adds_slides_from_layouts_and_copies() {
 }
 
 #[test]
+fn native_keynote_paragraphs_keep_original_separators() {
+    let original = read("multi-slide.key");
+    let path = "/slide[1]/shape[1]";
+    let source = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+    let file = original
+        .set(path, props! { litchi_ops::Key::wire("text") => source })
+        .unwrap();
+    let paragraph = |index| format!("{path}/p[{index}]");
+    #[cfg(feature = "markdown")]
+    {
+        use litchi_ops::markdown::ToMarkdown;
+        let markdown = file.to_markdown().unwrap();
+        assert!(markdown.contains("D\nE\nF"));
+        assert!(!markdown.contains(['\r', '\u{2029}', '\u{b}', '\u{c}']));
+    }
+    assert_eq!(
+        texts(&reopen(&file), &format!("{path}/paragraph")),
+        ["A😀", "", "B\u{2028}C", "D", "E", "F", ""]
+    );
+    for separator in ["\r", "\n", "\u{2029}", "\u{b}", "\u{c}"] {
+        assert!(
+            file.set(
+                &paragraph(2),
+                props! { litchi_ops::Key::wire("text") => separator }
+            )
+            .is_err()
+        );
+    }
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                &paragraph(2),
+                props! { litchi_ops::Key::wire("text") => "second" },
+            )?;
+            tx.set(
+                &paragraph(4),
+                props! { litchi_ops::Key::wire("text") => "fourth" },
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        text(&reopen(commit.file()), path).as_deref(),
+        Some("A😀\rsecond\nB\u{2028}C\u{2029}fourth\u{b}E\u{c}F\r")
+    );
+
+    let added = file
+        .add(
+            path,
+            NewNode::wire("paragraph")
+                .prop(litchi_ops::Key::wire("text"), "new")
+                .at(Placement::Position(litchi_core::Position::new(1))),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        text(&reopen(&added), path).as_deref(),
+        Some("A😀\rnew\n\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r")
+    );
+    assert_eq!(
+        text(&reopen(&added.remove(&paragraph(2)).unwrap()), path).as_deref(),
+        Some(source)
+    );
+    let swapped = file.swap(&paragraph(1), &paragraph(4)).unwrap();
+    assert_eq!(
+        text(&reopen(&swapped), path).as_deref(),
+        Some("D\r\nB\u{2028}C\u{2029}A😀\u{b}E\u{c}F\r")
+    );
+    let moved = file.move_to(&paragraph(4), Placement::Start).unwrap();
+    assert_eq!(
+        text(&reopen(&moved), path).as_deref(),
+        Some("D\rA😀\n\u{2029}B\u{2028}C\u{b}E\u{c}F\r")
+    );
+}
+
+#[test]
 fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let file = read("multi-slide.key");
     let added = file

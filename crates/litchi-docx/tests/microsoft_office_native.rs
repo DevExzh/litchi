@@ -246,6 +246,46 @@ fn native_word_source_title_edits_preserve_other_members_and_invert_exactly() {
 }
 
 #[test]
+fn native_merged_cell_keeps_a_second_word_prefix_inherited_from_the_table() {
+    let package = native("word-tables-layout.docx");
+    let document = package.document().unwrap();
+    let table = document.table(0).unwrap().unwrap();
+    let merged = table.cell(4, 0).unwrap().unwrap();
+    assert_eq!(merged.text().unwrap(), "Merged summary\nTABLE_END");
+    let fragment = std::str::from_utf8(merged.xml_bytes()).unwrap();
+    let aliased = fragment.replace("<w:t>TABLE_END</w:t>", "<word:t>TABLE_END</word:t>");
+    assert_ne!(aliased, fragment);
+    let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let xml =
+        format!(r#"<w:tbl xmlns:w="{word}" xmlns:word="{word}"><w:tr>{aliased}</w:tr></w:tbl>"#);
+    let table = litchi_docx::Table::new(xml.into_bytes());
+    let cell = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(cell.text().unwrap(), merged.text().unwrap());
+}
+
+#[test]
+fn native_mail_merge_cell_uses_only_in_scope_word_aliases() {
+    let package = native("word-mailmerge-source.docx");
+    let document = package.document().unwrap();
+    let table = document.table(0).unwrap().unwrap();
+    let cell = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(cell.text().unwrap(), "Title");
+    let fragment = std::str::from_utf8(cell.xml_bytes()).unwrap().replace(
+        "<w:t>Title</w:t>",
+        r#"<f:t>foreign</f:t><s:t>Ti</s:t><w:t xmlns:w="urn:other">hidden</w:t><w:t>tle</w:t>"#,
+    );
+    assert!(fragment.contains("<s:t>"));
+    let xml = format!(
+        r#"<w:tbl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:s="http://purl.oclc.org/ooxml/wordprocessingml/main"
+                  xmlns:f="urn:foreign"><w:tr>{fragment}</w:tr></w:tbl>"#
+    );
+    let table = litchi_docx::Table::new(xml.into_bytes());
+    let copy = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(copy.text().unwrap(), cell.text().unwrap());
+}
+
+#[test]
 fn native_word_tables_sections_and_secondary_stories_have_exact_structure() {
     let package = native("word-tables-layout.docx");
     let document = package.document().unwrap();

@@ -268,6 +268,23 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "firstSheet": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "calc.mode": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "manual",
+            "autoExceptTables"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -3284,22 +3301,6 @@
       "code": "unsupported_capability",
       "followUp": "XLSB name indices in additional formula carriers",
       "reason": "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index"
-    },
-    {
-      "subject": "property",
-      "element": "workbook",
-      "key": "calc.mode",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB calculation properties are retained by the leaf but not projected into the workbook node"
-    },
-    {
-      "subject": "property",
-      "element": "workbook",
-      "key": "firstSheet",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB workbook node does not expose the authored first-sheet setting yet"
     },
     {
       "subject": "property",

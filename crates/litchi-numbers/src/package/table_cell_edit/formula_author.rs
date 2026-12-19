@@ -718,9 +718,13 @@ fn preflight_node(
             stats.precedent_upper = checked_add(stats.precedent_upper, 2, path)?;
             stats.pivot_references = checked_add(stats.pivot_references, 1, path)?;
         },
-        Node::Function { arguments, .. } => {
-            for argument in arguments {
+        Node::Function { name, arguments } => {
+            let identifier = function_identifier(name);
+            for (index, argument) in arguments.iter().enumerate() {
                 preflight_node(argument.root(), local_rows, local_columns, stats, path)?;
+                if identifier.is_some_and(|id| codec::is_deferred_argument(id, index)) {
+                    stats.lowered_nodes = checked_add(stats.lowered_nodes, 2, path)?;
+                }
             }
             stats.lowered_nodes = checked_add(stats.lowered_nodes, 1, path)?;
         },
@@ -1111,15 +1115,22 @@ fn lower<'text>(
             });
         },
         Node::Function { name, arguments } => {
-            for argument in arguments {
-                lower(argument.root(), owner, pivots, output, path)?;
-            }
             let identifier = function_identifier(name).ok_or(Error::Refused(
                 crate::package::table_cells::Refusal::UnsupportedDependency {
                     path,
                     kind: crate::package::table_cells::DependencyKind::Formula,
                 },
             ))?;
+            for (index, argument) in arguments.iter().enumerate() {
+                let deferred = codec::is_deferred_argument(identifier, index);
+                if deferred {
+                    output.push(FormulaWriteNode::BeginThunk);
+                }
+                lower(argument.root(), owner, pivots, output, path)?;
+                if deferred {
+                    output.push(FormulaWriteNode::EndThunk);
+                }
+            }
             output.push(FormulaWriteNode::Function {
                 identifier,
                 argument_count: u32::try_from(arguments.len())
@@ -1428,7 +1439,7 @@ fn merge_requirement_usage(
     Ok(())
 }
 
-fn map_codec(error: codec::DecodeError, path: Path) -> Error {
+pub(super) fn map_codec(error: codec::DecodeError, path: Path) -> Error {
     let (kind, observed, maximum) = match error.resource_limit() {
         Some(DecodeLimit::Bytes { observed, maximum }) => {
             (LimitKind::RetainedBytes, observed, maximum)

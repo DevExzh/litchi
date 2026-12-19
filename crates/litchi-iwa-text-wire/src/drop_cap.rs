@@ -206,6 +206,8 @@ fn is_boundary(text: &str, index: u32) -> bool {
 }
 
 fn is_paragraph_start(text: &str, index: u32) -> bool {
+    use litchi_iwa_text::paragraph::is_break;
+
     let Ok(target) = usize::try_from(index) else {
         return false;
     };
@@ -213,12 +215,23 @@ fn is_paragraph_start(text: &str, index: u32) -> bool {
     let mut previous = None;
     for character in text.chars() {
         if units == target {
-            return (target == 0 || previous == Some('\n')) && character != '\n';
+            return (target == 0 || previous.is_some_and(is_break)) && !is_break(character);
         }
         units += character.len_utf16();
         previous = Some(character);
     }
     false
+}
+
+#[test]
+fn drop_caps_target_nonempty_native_paragraphs() {
+    let text = "A😀\r\nB\u{2028}C\u{2029}D\u{b}E\u{c}F\r";
+    for index in [0, 5, 9, 11, 13] {
+        assert!(is_paragraph_start(text, index));
+    }
+    for index in [2, 4, 7, 15] {
+        assert!(!is_paragraph_start(text, index));
+    }
 }
 
 struct Entry {

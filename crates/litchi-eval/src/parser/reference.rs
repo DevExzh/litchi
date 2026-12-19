@@ -99,66 +99,26 @@ fn unescape_sheet_name(sheet: &str) -> Option<String> {
 }
 
 fn parse_a1_ref(cell: &str) -> Option<(u32, u32)> {
-    let mut chars = cell.chars().peekable();
-
-    // Optional leading '$' for absolute column – ignored here.
-    if matches!(chars.peek(), Some('$')) {
-        chars.next();
-    }
-
-    let mut col_letters = String::new();
-    while let Some(ch) = chars.peek().copied() {
-        if ch.is_ascii_alphabetic() {
-            col_letters.push(ch.to_ascii_uppercase());
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if col_letters.is_empty() {
-        return None;
-    }
-
-    // Optional '$' before row – ignored here.
-    if matches!(chars.peek(), Some('$')) {
-        chars.next();
-    }
-
-    let mut row_digits = String::new();
-    while let Some(ch) = chars.peek().copied() {
-        if ch.is_ascii_digit() {
-            row_digits.push(ch);
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if row_digits.is_empty() {
-        return None;
-    }
-
-    // No trailing characters allowed.
-    if chars.peek().is_some() {
-        return None;
-    }
-
-    let col = column_letters_to_index(&col_letters)?;
-    let row = row_digits.parse::<u32>().ok()?;
-
-    Some((row, col))
+    // A defined name can end with digits (for example Global1). It is
+    // a cell reference only if both coordinates fit in the worksheet.
+    let address = litchi_sheet::Cell::from_a1(cell).ok()?;
+    Some((address.row().get() + 1, address.column().get() + 1))
 }
 
-fn column_letters_to_index(col: &str) -> Option<u32> {
-    let mut result: u32 = 0;
-    for ch in col.chars() {
-        if !ch.is_ascii_uppercase() {
-            return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_addresses_are_bounded_and_one_based() {
+        assert_eq!(parse_a1_ref("$a$1"), Some((1, 1)));
+        assert_eq!(
+            parse_a1_ref("XFD1048576"),
+            Some((litchi_sheet::ROWS, litchi_sheet::COLUMNS))
+        );
+        for name in ["A0", "A1048577", "XFE1", "Global1", "Local2"] {
+            assert_eq!(parse_a1_ref(name), None, "{name}");
         }
-        let value = (ch as u8).wrapping_sub(b'A') as u32 + 1;
-        result = result.checked_mul(26)?;
-        result = result.checked_add(value)?;
+        assert!(parse_range_reference("Sheet1", "A1:Global3").is_none());
     }
-    Some(result)
 }

@@ -39,6 +39,8 @@
 //! constants, external references, structured references without a table
 //! definition, or spilled results. Defined names are not resolved yet. A
 //! formula outside that scope is reported as unsupported, never guessed.
+//! Recalculation also declines references to the non-formula cells of
+//! multi-cell XLSX arrays and what-if tables.
 //!
 //! The `_xlfn.` and `_xlws.` prefixes of newer functions are removed before
 //! evaluation. A formula whose result is a blank reference evaluates to 0,
@@ -395,9 +397,17 @@ impl fmt::Debug for Formula {
 #[derive(Clone, Default)]
 pub struct Report {
     formulas: Vec<Formula>,
+    sheet_names: Vec<String>,
 }
 
 impl Report {
+    /// Tab names in the order used by [`Formula::sheet`]. This includes
+    /// chart sheets and other tabs without worksheet cells.
+    #[must_use]
+    pub fn sheet_names(&self) -> &[String] {
+        &self.sheet_names
+    }
+
     /// Every formula cell.
     #[must_use]
     pub fn formulas(&self) -> &[Formula] {
@@ -578,8 +588,19 @@ impl File {
     /// [`Code::UnsupportedCapability`] for a non-workbook format,
     /// [`Code::LimitExceeded`] past the [`Options`] bounds, and read errors.
     pub fn recalculate(&self, options: &Options) -> Result<Report> {
+        self.recalculate_with_array_filter(options, None)
+    }
+
+    pub(crate) fn recalculate_with_array_filter(
+        &self,
+        options: &Options,
+        filter: Option<fn(&litchi_eval::parser::Expr) -> bool>,
+    ) -> Result<Report> {
         let grid = Grid::new(self, options, true)?;
-        let evaluator = grid.evaluator();
+        let mut evaluator = grid.evaluator();
+        if let Some(accept) = filter {
+            evaluator = evaluator.with_array_formula_filter(accept);
+        }
         let mut report = Report::default();
         for sheet in 0..grid.names.len() {
             let formulas = grid.sheet(sheet)?.formulas.clone();
@@ -616,6 +637,7 @@ impl File {
                 });
             }
         }
+        report.sheet_names = grid.names;
         Ok(report)
     }
 }
@@ -631,16 +653,6 @@ fn sheet_catalog(file: &File) -> Result<Vec<(String, bool)>> {
         File::Signed(signed) => sheet_catalog(signed.file()),
         _ => Err(not_a_workbook(file)),
     }
-}
-
-/// Physical tab names for reports and native cache writes. The public family
-/// worksheet view filters non-worksheets in XLS/XLSB and cannot index these
-/// operations' physical tab selectors.
-pub(crate) fn sheet_names(file: &File) -> Result<Vec<String>> {
-    Ok(sheet_catalog(file)?
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect())
 }
 
 fn is_depth(error: &crate::Error) -> bool {
@@ -714,9 +726,31 @@ struct Lookup {
 struct Sheet {
     name: String,
     cells: HashMap<(u32, u32), CellValue>,
+    #[cfg(feature = "xlsx")]
+    result_ranges: Option<Box<litchi_xlsx::formula::ResultRanges>>,
     /// Formula cells in row-major order, zero-based.
     formulas: Vec<(u32, u32, Stored)>,
     dimensions: Option<(u32, u32, u32, u32)>,
+}
+
+#[cfg(feature = "xlsx")]
+impl Sheet {
+    /// The engine uses one-based rows and columns.
+    fn is_result_follower(&self, row: u32, column: u32) -> bool {
+        let Some(ranges) = &self.result_ranges else {
+            return false;
+        };
+        let (Some(r), Some(c)) = (row.checked_sub(1), column.checked_sub(1)) else {
+            return false;
+        };
+        let Ok(at) = litchi_xlsx::Address::at(r, c) else {
+            return false;
+        };
+        // The anchor itself has an expression the engine can check.
+        ranges
+            .containing(at)
+            .is_some_and(|range| range.start() != at)
+    }
 }
 
 /// The evaluation snapshot: worksheets loaded on first use, with formula
@@ -728,6 +762,7 @@ struct Grid<'f> {
     sheets: Vec<OnceLock<Sheet>>,
     recalculate: bool,
     date1904: bool,
+    country_code: Option<u16>,
     max_cells: usize,
     max_depth: usize,
     cells: AtomicUsize,
@@ -772,6 +807,7 @@ impl<'f> Grid<'f> {
             sheets,
             recalculate,
             date1904,
+            country_code: view.current_country_code(),
             max_cells: options.max_cells,
             max_depth: options.max_depth,
             cells: AtomicUsize::new(0),
@@ -781,7 +817,9 @@ impl<'f> Grid<'f> {
     }
 
     fn evaluator(&self) -> FormulaEvaluator<'_, Self> {
-        FormulaEvaluator::new(self).with_max_depth(self.max_depth)
+        FormulaEvaluator::new(self)
+            .with_max_depth(self.max_depth)
+            .with_scalar_results()
     }
 
     /// Load (once) and return a worksheet.
@@ -821,6 +859,20 @@ impl<'f> Grid<'f> {
                 if let Cow::Owned(normalized) = normalize(formula) {
                     *formula = normalized;
                 }
+                // An XLS export can substitute a lone error token for a
+                // newer formula such as LET, but keep its numeric result.
+                // Preserve the original text for the report and treat the
+                // missing expression as unavailable to dependents.
+                #[cfg(feature = "xls")]
+                if matches!(self.file, File::Xls(_))
+                    && formula.starts_with('#')
+                    && let Some(error) = ErrorValue::parse(formula)
+                    && cached
+                        .as_ref()
+                        .is_some_and(|value| *value != Value::Error(error))
+                {
+                    formula.clear();
+                }
                 if self.recalculate && !volatile {
                     *cached_value = None;
                 }
@@ -858,9 +910,13 @@ impl<'f> Grid<'f> {
             cells.insert((row, column), value);
             Ok(())
         };
+        #[cfg(feature = "xlsx")]
+        let mut result_ranges = None;
         match self.file {
             #[cfg(feature = "xlsx")]
-            File::Xlsx(handle) => crate::format::xlsx::calc::cells(handle, index, &mut visit)?,
+            File::Xlsx(handle) => {
+                result_ranges = crate::format::xlsx::calc::cells(handle, index, &mut visit)?;
+            },
             #[cfg(feature = "xlsb")]
             File::Xlsb(handle) => crate::format::xlsb::calc::cells(handle, index, &mut visit)?,
             #[cfg(feature = "xls")]
@@ -871,6 +927,8 @@ impl<'f> Grid<'f> {
         Ok(Sheet {
             name: self.names[index].clone(),
             cells,
+            #[cfg(feature = "xlsx")]
+            result_ranges,
             formulas,
             dimensions,
         })
@@ -889,6 +947,10 @@ impl<'f> Grid<'f> {
             .binary_search_by_key(&(row, column), |(row, column, _)| (*row, *column))
             .ok()
             .map(|index| loaded.formulas[index].2.clone());
+        #[cfg(feature = "xlsx")]
+        if self.recalculate && loaded.is_result_follower(row + 1, column + 1) {
+            return Err(Error::Unsupported.into());
+        }
         Ok(Lookup { value, formula })
     }
 
@@ -906,11 +968,7 @@ impl<'f> Grid<'f> {
             return Err(error.clone());
         }
         match result {
-            Ok(value) => Ok(convert(&value).map(|value| match value {
-                // A formula never yields a blank: a blank reference reads 0.
-                Value::Empty => Value::Number(0.0),
-                other => other,
-            })),
+            Ok(value) => Ok(convert(&value)),
             Err(SheetError::Limit {
                 kind: SheetLimitKind::Depth,
                 observed,
@@ -1039,36 +1097,58 @@ fn is_volatile(formula: &str) -> bool {
     false
 }
 
-fn strip_prefix(name: &str) -> &str {
+fn strip_prefix(mut name: &str) -> &str {
     for prefix in ["_xlfn.", "_xlws."] {
-        if name.len() > prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            return &name[prefix.len()..];
+        if let Some((start, rest)) = name.split_at_checked(prefix.len())
+            && start.eq_ignore_ascii_case(prefix)
+            && !rest.is_empty()
+        {
+            name = rest;
         }
     }
     name
 }
 
-/// Remove the `_xlfn.` and `_xlws.` prefixes outside string literals.
+/// Strip the storage prefixes of modern functions for evaluation.
+/// Keep quoted text, worksheet names and structured references intact.
 fn normalize(formula: &str) -> Cow<'_, str> {
-    if !formula.contains("_xl") && !formula.contains("_XL") {
+    if !formula.contains('_') {
         return Cow::Borrowed(formula);
     }
-    let mut output = String::with_capacity(formula.len());
-    let mut quoted = false;
-    let mut rest = formula;
-    while let Some(character) = rest.chars().next() {
-        if character == '"' {
-            quoted = !quoted;
-        } else if !quoted {
-            let stripped = strip_prefix(rest);
-            if stripped.len() != rest.len() {
-                rest = stripped;
-                continue;
+    let mut output = String::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut brackets = 0usize;
+    let mut boundary = true;
+    for (at, ch) in formula.char_indices() {
+        if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none() {
+            match ch {
+                '"' | '\'' if brackets == 0 => quote = Some(ch),
+                '[' => brackets += 1,
+                ']' => brackets = brackets.saturating_sub(1),
+                '_' if brackets == 0 && boundary => {
+                    let tail = &formula[at..];
+                    let end = tail
+                        .find(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_'))
+                        .unwrap_or(tail.len());
+                    let (token, after) = tail.split_at(end);
+                    let name = strip_prefix(token);
+                    if name.len() < token.len() && after.starts_with('(') {
+                        output.push_str(&formula[start..at]);
+                        start = at + token.len() - name.len();
+                    }
+                },
+                _ => {},
             }
         }
-        output.push(character);
-        rest = &rest[character.len_utf8()..];
+        boundary = !ch.is_alphanumeric() && !matches!(ch, '_' | '.');
     }
+    if start == 0 {
+        return Cow::Borrowed(formula);
+    }
+    output.push_str(&formula[start..]);
     Cow::Owned(output)
 }
 
@@ -1089,6 +1169,10 @@ impl<'f> WorkbookTrait for Grid<'f> {
 
     fn active_worksheet(&self) -> SheetResult<SheetRef<'_, 'f>> {
         self.worksheet_by_index(0)
+    }
+
+    fn current_country_code(&self) -> Option<u16> {
+        self.country_code
     }
 
     fn is_1904_date_system(&self) -> bool {
@@ -1259,7 +1343,18 @@ impl CoreWorksheet for SheetRef<'_, '_> {
     }
 
     fn cell_value(&self, row: u32, column: u32) -> SheetResult<Cow<'_, CellValue>> {
-        self.read(row, column)
+        let value = self.read(row, column)?;
+        // The scalar evaluator cannot refresh the array or table that
+        // produced these values. Keep raw formula inspection available.
+        #[cfg(feature = "xlsx")]
+        if self.grid.recalculate && self.sheet.is_result_follower(row, column) {
+            return Err(SheetError::refused(
+                RefusalKind::UnsupportedContent,
+                "evaluate",
+                "the value belongs to a multi-cell formula result",
+            ));
+        }
+        Ok(value)
     }
 
     fn cells(&self) -> GridCells<'_> {

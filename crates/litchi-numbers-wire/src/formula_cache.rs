@@ -475,6 +475,13 @@ pub struct CachePlan {
 pub trait CacheBaseline {
     fn value(&self, owner: u32, coordinate: Coordinate) -> Result<Option<ScalarValue>, Error>;
 
+    /// Prove that an existing formula has no saved result that can go
+    /// stale if this edit changes one of its inputs. An unknown cache
+    /// state must fail closed. The work is charged via `lookup_work`.
+    fn is_uncached_formula(&self, _owner: u32, _coordinate: Coordinate) -> Result<bool, Error> {
+        Ok(false)
+    }
+
     fn lookup_work(&self, owner: u32) -> Result<usize, Error>;
 }
 
@@ -2821,7 +2828,8 @@ fn plan_final_cache_internal(
         graph_step(&mut usage, 1, limits)?;
         add_usage(&mut usage.queue_work, 1)?;
         let source_formula = source.formulas[formula_index[formula_position].index];
-        let supplied = authored_cache(authored, source_formula, &mut usage, limits)?;
+        let authored_host = authored_cache(authored, source_formula, &mut usage, limits)?;
+        let supplied = authored_host.and_then(|host| host.supplied);
         if evaluation_support[formula_index[formula_position].index] {
             let values = FinalValues {
                 overlay,
@@ -2843,10 +2851,19 @@ fn plan_final_cache_internal(
                 }
             }
             computed[formula_position] = Some(evaluation.value);
-        } else {
-            if let Some(supplied) = supplied {
-                computed[formula_position] =
-                    Some(retain_supplied_cache(supplied, &mut usage, limits)?);
+        } else if let Some(supplied) = supplied {
+            computed[formula_position] = Some(retain_supplied_cache(supplied, &mut usage, limits)?);
+        } else if authored_host.is_none() {
+            // An authored leaf may omit its cache. An existing leaf still
+            // carries the old result unless the source proves it has none.
+            graph_step(
+                &mut usage,
+                baseline.lookup_work(source_formula.owner)?,
+                limits,
+            )?;
+            add_usage(&mut usage.lookup_work, 1)?;
+            if !baseline.is_uncached_formula(source_formula.owner, source_formula.coordinate)? {
+                return Err(Error::UnsupportedDependency(Unsupported::Formula));
             }
         }
         let source_key = FormulaKey {
@@ -4576,7 +4593,7 @@ fn authored_cache<'cache>(
     formula: FormulaCell,
     usage: &mut CacheUsage,
     limits: CacheLimits,
-) -> Result<Option<SuppliedCache<'cache>>, Error> {
+) -> Result<Option<AuthoredFormulaCache<'cache>>, Error> {
     graph_step(usage, binary_search_work(authored.len()), limits)?;
     add_usage(&mut usage.lookup_work, 1)?;
     Ok(authored
@@ -4584,7 +4601,7 @@ fn authored_cache<'cache>(
             (entry.owner, entry.coordinate)
         })
         .ok()
-        .and_then(|position| authored[position].supplied))
+        .map(|position| authored[position]))
 }
 
 fn changed_formula_removals(
@@ -5331,6 +5348,10 @@ mod tests {
     struct Baseline(Vec<(Coordinate, FormulaCachedValue)>);
 
     impl CacheBaseline for Baseline {
+        fn is_uncached_formula(&self, owner: u32, coordinate: Coordinate) -> Result<bool, Error> {
+            Ok(CacheBaseline::value(self, owner, coordinate)?.is_none())
+        }
+
         fn value(&self, owner: u32, coordinate: Coordinate) -> Result<Option<ScalarValue>, Error> {
             if owner != OWNER {
                 return Err(Error::UnsupportedDependency(Unsupported::MissingOwner));

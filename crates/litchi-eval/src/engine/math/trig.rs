@@ -1,21 +1,22 @@
 use std::f64::consts::FRAC_PI_2;
 
-use crate::engine::{EvalCtx, evaluate_expression, to_number};
+use crate::engine::{EvalCtx, evaluate_expression, numeric_inputs, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use super::arithmetic::eval_unary_math;
 use super::helpers::EPS;
 
 pub(crate) fn eval_sin(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "SIN", f64::sin)
+    eval_unary_math(ctx, current_sheet, args, "SIN", f64::sin)
 }
 
 pub(crate) fn eval_cos(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "COS", f64::cos)
+    eval_unary_math(ctx, current_sheet, args, "COS", f64::cos)
 }
 
 pub(crate) fn eval_tan(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "TAN", f64::tan)
+    eval_unary_math(ctx, current_sheet, args, "TAN", f64::tan)
 }
 
 pub(crate) fn eval_cot(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -37,7 +38,7 @@ pub(crate) fn eval_cot(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
 }
 
 pub(crate) fn eval_acot(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ACOT", |x| FRAC_PI_2 - x.atan())
+    eval_unary_math(ctx, current_sheet, args, "ACOT", |x| FRAC_PI_2 - x.atan())
 }
 
 pub(crate) fn eval_csc(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -77,15 +78,15 @@ pub(crate) fn eval_sec(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
 }
 
 pub(crate) fn eval_sinh(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "SINH", f64::sinh)
+    eval_unary_math(ctx, current_sheet, args, "SINH", f64::sinh)
 }
 
 pub(crate) fn eval_cosh(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "COSH", f64::cosh)
+    eval_unary_math(ctx, current_sheet, args, "COSH", f64::cosh)
 }
 
 pub(crate) fn eval_tanh(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "TANH", f64::tanh)
+    eval_unary_math(ctx, current_sheet, args, "TANH", f64::tanh)
 }
 
 pub(crate) fn eval_csch(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -143,15 +144,15 @@ pub(crate) fn eval_coth(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
 }
 
 pub(crate) fn eval_asin(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ASIN", f64::asin)
+    eval_unary_math(ctx, current_sheet, args, "ASIN", f64::asin)
 }
 
 pub(crate) fn eval_acos(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ACOS", f64::acos)
+    eval_unary_math(ctx, current_sheet, args, "ACOS", f64::acos)
 }
 
 pub(crate) fn eval_atan(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ATAN", f64::atan)
+    eval_unary_math(ctx, current_sheet, args, "ATAN", f64::atan)
 }
 
 pub(crate) fn eval_atan2(
@@ -162,17 +163,13 @@ pub(crate) fn eval_atan2(
     if args.len() != 2 {
         return Ok(CellValue::Error("ATAN2 expects 2 arguments".to_string()));
     }
-    let y = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let x = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let yn = match to_number(&y) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("ATAN2 y is not numeric".to_string())),
-    };
-    let xn = match to_number(&x) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("ATAN2 x is not numeric".to_string())),
-    };
-    Ok(CellValue::Float(yn.atan2(xn)))
+    // Excel takes (x, y), while the floating point method is y.atan2(x).
+    numeric_inputs(ctx, current_sheet, args, |[x, y]| {
+        if x == 0.0 && y == 0.0 {
+            return CellValue::Error("#DIV/0!".into());
+        }
+        CellValue::Float(y.atan2(x))
+    })
 }
 
 pub(crate) fn eval_asinh(
@@ -180,7 +177,7 @@ pub(crate) fn eval_asinh(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ASINH", f64::asinh)
+    eval_unary_math(ctx, current_sheet, args, "ASINH", f64::asinh)
 }
 
 pub(crate) fn eval_acosh(
@@ -188,7 +185,7 @@ pub(crate) fn eval_acosh(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ACOSH", f64::acosh)
+    eval_unary_math(ctx, current_sheet, args, "ACOSH", f64::acosh)
 }
 
 pub(crate) fn eval_atanh(
@@ -196,7 +193,7 @@ pub(crate) fn eval_atanh(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "ATANH", f64::atanh)
+    eval_unary_math(ctx, current_sheet, args, "ATANH", f64::atanh)
 }
 
 pub(crate) fn eval_acoth(
@@ -230,7 +227,7 @@ pub(crate) fn eval_radians(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "RADIANS", f64::to_radians)
+    eval_unary_math(ctx, current_sheet, args, "RADIANS", f64::to_radians)
 }
 
 pub(crate) fn eval_degrees(
@@ -238,33 +235,7 @@ pub(crate) fn eval_degrees(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    eval_unary_trig(ctx, current_sheet, args, "DEGREES", f64::to_degrees)
-}
-
-fn eval_unary_trig<F>(
-    ctx: EvalCtx<'_>,
-    current_sheet: &str,
-    args: &[Expr],
-    name: &str,
-    f: F,
-) -> Result<CellValue>
-where
-    F: Fn(f64) -> f64,
-{
-    if args.len() != 1 {
-        return Ok(CellValue::Error(format!("{name} expects 1 argument")));
-    }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let n = match to_number(&v) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(format!(
-                "{name} on non-numeric value: {:?}",
-                v
-            )));
-        },
-    };
-    Ok(CellValue::Float(f(n)))
+    eval_unary_math(ctx, current_sheet, args, "DEGREES", f64::to_degrees)
 }
 
 #[cfg(test)]
@@ -509,15 +480,27 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_atan2_zero_x() {
+    fn atan2_takes_x_before_y_and_detects_the_origin() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
-        let args = vec![num_expr(1.0), num_expr(0.0)];
-        let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Float(v) => assert!((v - FRAC_PI_2).abs() < 1e-9),
-            _ => panic!("Expected Float result"),
+        for (x, y, expected) in [
+            (0.0, 1.0, FRAC_PI_2),
+            (1.0, 0.0, 0.0),
+            (-1.0, 0.0, std::f64::consts::PI),
+            (0.0, -1.0, -FRAC_PI_2),
+        ] {
+            let args = [num_expr(x), num_expr(y)];
+            let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
+            match result {
+                CellValue::Float(v) => assert!((v - expected).abs() < 1e-9),
+                _ => panic!("Expected Float result"),
+            }
         }
+        let origin = [num_expr(0.0), num_expr(0.0)];
+        assert_eq!(
+            eval_atan2(ctx, "Sheet1", &origin).unwrap(),
+            CellValue::Error("#DIV/0!".into())
+        );
     }
 
     #[test]
@@ -736,10 +719,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![Expr::Literal(CellValue::String("abc".to_string()))];
         let result = eval_sin(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("non-numeric")),
-            _ => panic!("Expected Error result"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 
     #[test]
@@ -755,32 +735,26 @@ mod tests {
     }
 
     #[test]
-    fn test_eval_atan2_non_numeric_y() {
-        let engine = crate::engine::test_helpers::TestEngine::new();
-        let ctx = engine.ctx();
-        let args = vec![
-            Expr::Literal(CellValue::String("abc".to_string())),
-            num_expr(1.0),
-        ];
-        let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("y is not numeric")),
-            _ => panic!("Expected Error result"),
-        }
-    }
-
-    #[test]
     fn test_eval_atan2_non_numeric_x() {
         let engine = crate::engine::test_helpers::TestEngine::new();
         let ctx = engine.ctx();
         let args = vec![
+            Expr::Literal(CellValue::String("abc".to_string())),
+            num_expr(1.0),
+        ];
+        let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
+    }
+
+    #[test]
+    fn test_eval_atan2_non_numeric_y() {
+        let engine = crate::engine::test_helpers::TestEngine::new();
+        let ctx = engine.ctx();
+        let args = vec![
             num_expr(1.0),
             Expr::Literal(CellValue::String("abc".to_string())),
         ];
         let result = eval_atan2(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("x is not numeric")),
-            _ => panic!("Expected Error result"),
-        }
+        assert_eq!(result, CellValue::Error("#VALUE!".into()));
     }
 }

@@ -46,11 +46,40 @@ impl Transition {
     }
 }
 
+/// Visible body content, excluding the slide title and presenter notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BodyItem<'a> {
+    /// A body placeholder, text box or shape's text.
+    Text(&'a str),
+    /// An embedded table at its position among the slide's direct tables.
+    Table {
+        /// Zero-based position, also used by [`crate::Package::slide_body_table`].
+        position: usize,
+        /// The stored cell display. Empty tables yield an empty string.
+        /// This is absent when the slide projection omits a table's lists.
+        text: Option<&'a str>,
+    },
+    /// A chart, image, movie or audio control.
+    Drawable(drawable::Kind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawing {
+    Object(drawable::Kind),
+    Table,
+    EmptyTable,
+    OmittedTable,
+}
+
 /// An immutable semantic slide snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slide {
     index: usize,
     is_skipped: bool,
+    // Each entry follows this many rich text storages. Text-only slides
+    // need no additional allocation for their reading order.
+    drawables: Box<[(usize, Drawing)]>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Box<[String]>,
@@ -149,6 +178,66 @@ impl Slide {
         &self.text_storages
     }
 
+    /// Body placeholder followed by text and embedded objects in source
+    /// order. Each table occupies one position even if its text is empty.
+    pub fn body_items(&self) -> impl Iterator<Item = BodyItem<'_>> {
+        let mut next_text = 0;
+        let mut next_table = 0;
+        let mut drawings = self.drawables.iter().copied().peekable();
+        // Detached builders append ordinary text. Native slide decoding
+        // appends the nonempty table strings to that same collection in
+        // drawable order. Expose them only at their original positions.
+        let tables = self
+            .drawables
+            .iter()
+            .filter(|(_, item)| *item == Drawing::Table)
+            .count();
+        let (prefix, display) = self.text_content.split_at(self.text_content.len() - tables);
+        let mut display = display.iter();
+        prefix
+            .iter()
+            .map(|text| BodyItem::Text(text))
+            .chain(std::iter::from_fn(move || {
+                loop {
+                    if let Some((_, drawing)) = drawings.next_if(|(before, _)| *before == next_text)
+                    {
+                        let text = match drawing {
+                            Drawing::Object(kind) => return Some(BodyItem::Drawable(kind)),
+                            Drawing::Table => display.next().map(String::as_str),
+                            Drawing::EmptyTable => Some(""),
+                            Drawing::OmittedTable => None,
+                        };
+                        let position = next_table;
+                        next_table += 1;
+                        return Some(BodyItem::Table { position, text });
+                    }
+                    let storage = self.text_storages.get(next_text)?;
+                    next_text += 1;
+                    if !storage.is_empty() {
+                        return Some(BodyItem::Text(storage.text()));
+                    }
+                }
+            }))
+    }
+
+    /// Whether the slide directly owns any table drawables.
+    #[must_use]
+    pub fn has_tables(&self) -> bool {
+        self.drawables
+            .iter()
+            .any(|(_, item)| !matches!(item, Drawing::Object(_)))
+    }
+
+    pub(crate) fn body_text(&self) -> impl Iterator<Item = &str> {
+        self.body_items().filter_map(|item| match item {
+            BodyItem::Text(text) => Some(text),
+            BodyItem::Table {
+                text: Some(text), ..
+            } if !text.is_empty() => Some(text),
+            _ => None,
+        })
+    }
+
     /// Borrow movie and audio drawables in their original source order.
     ///
     /// Audio-only controls are retained in this collection and can be
@@ -199,13 +288,7 @@ impl Slide {
         if let Some(title) = &self.title {
             all.push(title.to_string());
         }
-        all.extend(self.text_content.iter().cloned());
-        all.extend(
-            self.text_storages
-                .iter()
-                .filter(|storage| !storage.is_empty())
-                .map(|storage| storage.text().to_owned()),
-        );
+        all.extend(self.body_text().map(str::to_owned));
         if let Some(notes) = &self.notes {
             all.push(notes.to_string());
         }
@@ -267,13 +350,8 @@ impl Slide {
         if let Some(title) = self.title.as_deref() {
             append_value(output, &mut first, title);
         }
-        for content in &self.text_content {
-            append_value(output, &mut first, content);
-        }
-        for storage in &self.text_storages {
-            if !storage.is_empty() {
-                append_value(output, &mut first, storage.text());
-            }
+        for text in self.body_text() {
+            append_value(output, &mut first, text);
         }
         if let Some(notes) = self.notes.as_deref() {
             append_value(output, &mut first, notes);
@@ -287,6 +365,7 @@ impl Slide {
             && self.text_content.is_empty()
             && self.notes.is_none()
             && self.text_storages.is_empty()
+            && self.drawables.is_empty()
             && self.movies.is_empty()
             && self.builds.is_empty()
             && self.transition.is_none()
@@ -306,6 +385,7 @@ fn append_value(output: &mut String, first: &mut bool, value: &str) {
 pub struct Builder {
     index: usize,
     is_skipped: bool,
+    drawables: Vec<(usize, Drawing)>,
     name: Option<Box<str>>,
     title: Option<Box<str>>,
     text_content: Vec<String>,
@@ -330,6 +410,27 @@ impl Builder {
     /// Set whether the detached slide is skipped during presentation playback.
     pub fn set_skipped(&mut self, is_skipped: bool) {
         self.is_skipped = is_skipped;
+    }
+
+    pub(crate) fn try_reserve_drawable(&mut self) -> Result<(), TryReserveError> {
+        self.drawables.try_reserve(1)
+    }
+
+    pub(crate) fn record_drawable(&mut self, kind: drawable::Kind) {
+        self.drawables
+            .push((self.text_storages.len(), Drawing::Object(kind)));
+    }
+
+    pub(crate) fn record_table(&mut self, text: Option<&str>) {
+        let drawing = match text {
+            Some("") => Drawing::EmptyTable,
+            Some(value) => {
+                self.text_content.push(value.to_owned());
+                Drawing::Table
+            },
+            None => Drawing::OmittedTable,
+        };
+        self.drawables.push((self.text_storages.len(), drawing));
     }
 
     /// Set or clear the developer-facing navigator name.
@@ -401,6 +502,11 @@ impl Builder {
 
     /// Append one movie or audio drawable in source order.
     pub fn push_movie(&mut self, movie: media::MovieInfo) {
+        self.record_drawable(if movie.is_audio() {
+            drawable::Kind::Audio
+        } else {
+            drawable::Kind::Movie
+        });
         self.movies.push(movie);
     }
 
@@ -420,6 +526,7 @@ impl Builder {
         Slide {
             index: self.index,
             is_skipped: self.is_skipped,
+            drawables: self.drawables.into_boxed_slice(),
             name: self.name,
             title: self.title,
             text_content: self.text_content.into_boxed_slice(),
@@ -449,6 +556,8 @@ pub mod order {
 
 /// Exact-source transactions for one slide's title or body text.
 pub mod text {
+    pub use litchi_iwa_text::paragraph::is_break;
+
     pub use crate::package::slide_text::{
         Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
     };
@@ -495,6 +604,40 @@ mod tests {
             ["title", "first", "second", "rich", "notes"]
         );
         Ok(())
+    }
+
+    #[test]
+    fn stored_table_text_follows_its_own_position() {
+        let mut builder = Builder::new(0);
+        builder.push_text_storage(Storage::from_text("Before".to_owned()));
+        builder.record_table(Some(""));
+        builder.record_table(None);
+        builder.record_table(Some("Row"));
+        builder.push_text_storage(Storage::from_text("After".to_owned()));
+        let slide = builder.build();
+        assert_eq!(slide.text_content(), ["Row"]);
+        assert_eq!(
+            slide.body_items().collect::<Vec<_>>(),
+            [
+                BodyItem::Text("Before"),
+                BodyItem::Table {
+                    position: 0,
+                    text: Some("")
+                },
+                BodyItem::Table {
+                    position: 1,
+                    text: None
+                },
+                BodyItem::Table {
+                    position: 2,
+                    text: Some("Row")
+                },
+                BodyItem::Text("After"),
+            ]
+        );
+        assert_eq!(slide.all_text(), ["Before", "Row", "After"]);
+        assert_eq!(slide.plain_text(), "Before\nRow\nAfter");
+        assert_eq!(slide.checked_text_len(), Some(slide.plain_text().len()));
     }
 
     #[test]

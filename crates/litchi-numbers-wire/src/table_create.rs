@@ -6,7 +6,7 @@
 //! plumbing (identifier allocation, component placement, registry
 //! identities and references). The clone takes the template's table
 //! drawable and model and one emptied copy of each storage object the model
-//! owns: tiles hold no rows, header buckets no headers, data lists no
+//! uses: in-range tiles hold no rows, header buckets no headers, data lists no
 //! entries, the merge map no ranges, and the row/column UID map and stroke
 //! sidecar are rebuilt for the requested size. Styles stay shared.
 //! Everything the template owns beyond its storage (sort, filter, category,
@@ -14,12 +14,13 @@
 //! is left out. No clock or randomness is consulted: fresh identities
 //! derive from caller-supplied seeds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use litchi_iwa_common::wire::{
     append_length_delimited_field, append_repeated_length_delimited_field, append_varint_field,
     parse_wire_view, patch_fixed64_field, patch_length_delimited_field, patch_varint_field,
-    repeated_length_delimited_payloads, repeated_varint_values, transform_length_delimited_field,
+    repeated_length_delimited_payloads, repeated_varint_values,
+    rewrite_repeated_length_delimited_fields, transform_length_delimited_field,
     transform_length_delimited_fields_at_path,
 };
 
@@ -284,6 +285,92 @@ pub fn owned_storage(model: &[u8]) -> Result<BTreeMap<u64, Role>> {
         insert(identifier, Role::Stroke)?;
     }
     Ok(owned)
+}
+
+/// Select the template storage for an empty table with `rows` rows.
+///
+/// The shell and the set of objects to clone must describe the same tiles.
+/// A shorter table cannot address a strip starting at or beyond its end.
+/// Keep the original indices and order of the remaining strips.
+///
+/// # Errors
+///
+/// [`WriteError::Invalid`] for a malformed storage directory, duplicate
+/// tile identifiers, or a zero row count or tile size.
+pub fn template_storage(model: &[u8], rows: u32) -> Result<(Vec<u8>, BTreeMap<u64, Role>)> {
+    if rows == 0 {
+        return Err(WriteError::Invalid);
+    }
+    let mut owned = owned_storage(model)?;
+    let model = transform_length_delimited_field(model, 4, |store| {
+        transform_length_delimited_field(store, 3, |tiles| {
+            trim_tiles(tiles, rows, &mut owned).map_err(Fault)
+        })
+    })
+    .map_err(|error| error.0)?;
+    Ok((model, owned))
+}
+
+fn trim_tiles(tiles: &[u8], rows: u32, owned: &mut BTreeMap<u64, Role>) -> Result<Vec<u8>> {
+    let size = match repeated_varint_values(tiles, 2).map_err(wire)?.as_slice() {
+        [] => 256,
+        [size] if *size != 0 => u32::try_from(*size).map_err(|_error| WriteError::Invalid)?,
+        _ => return Err(WriteError::Invalid),
+    };
+    let count = rows.div_ceil(size);
+    let entries = repeated_length_delimited_payloads(tiles, 1).map_err(wire)?;
+    let mut indices = BTreeSet::new();
+    let mut objects = BTreeSet::new();
+    let mut retained = Vec::new();
+    for entry in &entries {
+        let values = repeated_varint_values(entry, 1).map_err(wire)?;
+        let [index] = values.as_slice() else {
+            return Err(WriteError::Invalid);
+        };
+        let index = u32::try_from(*index).map_err(|_error| WriteError::Invalid)?;
+        let object = single_reference(entry, 2)?.ok_or(WriteError::Invalid)?;
+        if !indices.insert(index) || !objects.insert(object) {
+            return Err(WriteError::Invalid);
+        }
+        if index < count {
+            retained.push(entry.to_vec());
+        } else {
+            owned.remove(&object);
+        }
+    }
+    if retained.len() == entries.len() {
+        return Ok(tiles.to_vec());
+    }
+    // A sparse template may have no stored rows in the requested range.
+    // Reuse one of its empty tile shells for the first strip.
+    if retained.is_empty() {
+        let first = entries.first().ok_or(WriteError::Invalid)?;
+        let object = single_reference(first, 2)?.ok_or(WriteError::Invalid)?;
+        owned.insert(object, Role::Tile);
+        retained.push(put_varint(first, 1, 0)?);
+    }
+    rewrite_repeated_length_delimited_fields(tiles, 1, &retained).map_err(wire)
+}
+
+/// The sorted object references of a cloned model, including every
+/// repeated row-header bucket and tile in its data store.
+///
+/// # Errors
+///
+/// [`WriteError::Invalid`] for malformed owner or storage references.
+pub fn model_references(model: &[u8]) -> Result<Vec<u64>> {
+    // The UID map and stroke sidecar are already included in owned_storage.
+    const OWNER_FIELDS: &[u32] = &[
+        3, 5, 18, 19, 20, 21, 24, 25, 26, 27, 30, 34, 35, 36, 38, 48, 60, 61, 62, 63, 64, 65, 66,
+        67, 68, 69, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 85, 86, 87, 88, 89,
+    ];
+    let mut output: Vec<_> = owned_storage(model)?.into_keys().collect();
+    for &field in OWNER_FIELDS {
+        output.extend(references(model, field)?);
+    }
+    output.sort_unstable();
+    output.dedup();
+    Ok(output)
 }
 
 /// Replace every `TSP.Reference` at `path` of `data` that `remap` maps.
@@ -869,6 +956,43 @@ mod tests {
         assert_eq!(first.text.len(), 36);
         assert_eq!(&first.text[14..15], "4");
         assert_eq!(first.upper & 0xf000, 0x4000);
+    }
+
+    #[test]
+    fn template_tiles_are_selected_by_index_and_stride() {
+        fn directory(records: &[(u64, u64)], stride: u64) -> Vec<u8> {
+            let mut tiles = put_varint(&[], 2, stride).unwrap();
+            let entries: Vec<_> = records
+                .iter()
+                .map(|&(index, id)| {
+                    let entry = put_varint(&[], 1, index).unwrap();
+                    put_bytes(&entry, 2, &reference_payload(id)).unwrap()
+                })
+                .collect();
+            tiles = rewrite_repeated_length_delimited_fields(&tiles, 1, &entries).unwrap();
+            let store = put_bytes(&[], 3, &tiles).unwrap();
+            put_bytes(&[], 4, &store).unwrap()
+        }
+        let template = directory(&[(2, 94), (0, 70), (1, 26), (5, 80)], 16);
+        for (rows, ids) in [(16, vec![70]), (17, vec![26, 70]), (33, vec![26, 70, 94])] {
+            let (model, owned) = template_storage(&template, rows).unwrap();
+            assert_eq!(owned.into_keys().collect::<Vec<_>>(), ids);
+            assert_eq!(model_references(&model).unwrap(), ids);
+        }
+        let sparse = directory(&[(3, 10)], 32);
+        assert_eq!(
+            template_storage(&sparse, 1).unwrap().0,
+            directory(&[(0, 10)], 32)
+        );
+        for bad in [
+            directory(&[(0, 3), (0, 4)], 32),
+            directory(&[(0, 4), (1, 4)], 32),
+            directory(&[(0, 5)], 0),
+            directory(&[(0, 5)], u64::MAX),
+            directory(&[(u64::MAX, 5)], 32),
+        ] {
+            assert_eq!(template_storage(&bad, 1), Err(WriteError::Invalid));
+        }
     }
 
     #[test]

@@ -1608,6 +1608,21 @@ impl Package {
                 slide: index,
                 index: drawable_index,
             };
+            let embedded = match drawable {
+                Drawable::Other(kind) => *kind,
+                _ => None,
+            };
+            if matches!(drawable, Drawable::Movie(_) | Drawable::Table(_)) || embedded.is_some() {
+                builder
+                    .try_reserve_drawable()
+                    .map_err(|_| ReadError::Allocation {
+                        resource: "Keynote slide drawable positions",
+                        amount: 1,
+                    })?;
+            }
+            if let Some(kind) = embedded {
+                builder.record_drawable(kind);
+            }
             match drawable {
                 Drawable::Movie(payload) => {
                     let (movie, references) = decode_movie_info(payload, wire_limits, path)?;
@@ -1615,10 +1630,11 @@ impl Package {
                     builder.push_movie(movie);
                 },
                 Drawable::Table(_) => {
-                    if let Some(text) = text.table(drawable_identifier) {
-                        budget.charge_text(text.len(), path)?;
-                        builder.push_text(text.to_owned());
+                    let display = text.tables.get(&drawable_identifier).map(String::as_str);
+                    if let Some(value) = display {
+                        budget.charge_text(value.len(), path)?;
                     }
+                    builder.record_table(display);
                 },
                 Drawable::Group(_) => {
                     builder.start_group(drawable_index);
@@ -4460,15 +4476,8 @@ fn visit_show_text(show: &Show, mut visit: impl FnMut(&str) -> ReadResult<()>) -
         if let Some(title) = slide.title().filter(|text| !text.is_empty()) {
             visit(title)?;
         }
-        for text in slide.text_content().iter().filter(|text| !text.is_empty()) {
+        for text in slide.body_text().filter(|text| !text.is_empty()) {
             visit(text)?;
-        }
-        for storage in slide
-            .text_storages()
-            .iter()
-            .filter(|storage| !storage.is_empty())
-        {
-            visit(storage.text())?;
         }
         if let Some(notes) = slide.notes().filter(|text| !text.is_empty()) {
             visit(notes)?;

@@ -899,7 +899,53 @@ impl Edit {
     /// Refuses unsupported drawings, dependent records, covered text that
     /// would be lost, and edits outside the grid.
     pub fn change_table(&mut self, target: Target, change: slide_order::TableChange) -> Result<()> {
-        self.stage(1, |inner| inner.change_table(target, change))
+        self.stage(1, |inner| inner.change_table(target, change, None, None))
+    }
+
+    /// Insert a row before a zero-based position, optionally seeding its cells.
+    /// Height is in PPT master units and defaults to the first row's height.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a split merge, unsupported table, invalid size, position or text.
+    pub fn insert_table_row(
+        &mut self,
+        target: Target,
+        at: Position,
+        height: Option<i32>,
+        texts: &[&str],
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.change_table(
+                target,
+                slide_order::TableChange::InsertRow(at),
+                height,
+                Some(texts),
+            )
+        })
+    }
+
+    /// Insert a column before a zero-based position with the same text in each cell.
+    /// Width is in PPT master units and defaults to the average column width.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a split merge, unsupported table, invalid size, position or text.
+    pub fn insert_table_column(
+        &mut self,
+        target: Target,
+        at: Position,
+        width: Option<i32>,
+        text: &str,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.change_table(
+                target,
+                slide_order::TableChange::InsertColumn(at),
+                width,
+                Some(&[text]),
+            )
+        })
     }
 
     /// Set one slide's hidden state.

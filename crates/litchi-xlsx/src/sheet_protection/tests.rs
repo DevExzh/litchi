@@ -10,6 +10,24 @@ fn parse(body: &str) -> Result<Metadata> {
 }
 
 #[test]
+fn cdata_in_cells_does_not_relax_the_protection_markup() {
+    let cells = r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t><![CDATA[a & b]]></t></is></c></row></sheetData>"#;
+    let locked = r#"<sheetProtection sheet="1" password="CC3D"/>"#;
+    assert_eq!(
+        parse(&format!("{cells}{locked}")).unwrap(),
+        parse(locked).unwrap()
+    );
+    for invalid in [
+        "<![CDATA[outside]]>",
+        "<sheetProtection><![CDATA[unexpected]]></sheetProtection>",
+        "<protectedRanges><![CDATA[unexpected]]></protectedRanges>",
+        r#"<protectedRanges><protectedRange name="edit" sqref="A1"><![CDATA[unexpected]]></protectedRange></protectedRanges>"#,
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn parses_legacy_verifier_and_schema_defaults() {
     let metadata =
         parse(r#"<sheetProtection password="CC3D" sheet="1" objects="true" scenarios="1"/>"#)

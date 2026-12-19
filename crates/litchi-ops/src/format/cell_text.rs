@@ -1,6 +1,5 @@
-//! Tab-separated text projection of worksheet rows, moved verbatim from the
-//! facade's `sheet::workbook::append_cell_text`, shared by the XLSX and XLSB
-//! handles, and the bound every dense worksheet text projection is held to.
+//! Tab-separated text projection shared by the XLSX and XLSB handles and
+//! the bounds on dense worksheet text.
 //!
 //! The dense layout lays each worksheet out from A1 to its last used cell,
 //! one line per row and a tab between cells, so its size follows the used
@@ -329,7 +328,7 @@ fn append_cell_text(out: &mut String, cell: &CellValue) {
             cached_value,
             ..
         } => match cached_value.as_deref() {
-            Some(CellValue::String(value)) => out.push_str(value),
+            Some(CellValue::String(value) | CellValue::Error(value)) => out.push_str(value),
             Some(CellValue::Int(value)) => out.push_str(&value.to_string()),
             Some(CellValue::Float(value)) => out.push_str(&value.to_string()),
             Some(CellValue::Bool(value)) => out.push_str(if *value { "TRUE" } else { "FALSE" }),

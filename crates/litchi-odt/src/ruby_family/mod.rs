@@ -19,7 +19,7 @@ const TEXT_URI: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const DRAW_URI: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const DR3D_URI: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:dr3d:1.0";
 const PRESENTATION_URI: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
-const MAX_XML: usize = 32 * 1_048_576;
+pub(crate) const MAX_XML: usize = 32 * 1_048_576;
 const MAX_VALUE: usize = 1_048_576;
 const MAX_BASE: usize = 4 * 1_048_576;
 const MAX_DEPTH: usize = 256;
@@ -37,6 +37,7 @@ pub(super) enum Ns {
     Draw,
     Dr3d,
     Presentation,
+    Loext,
     Other,
 }
 
@@ -49,6 +50,11 @@ pub(super) fn ns(value: &ResolveResult<'_>) -> Ns {
         ResolveResult::Bound(Namespace(v)) if *v == DRAW_URI => Ns::Draw,
         ResolveResult::Bound(Namespace(v)) if *v == DR3D_URI => Ns::Dr3d,
         ResolveResult::Bound(Namespace(v)) if *v == PRESENTATION_URI => Ns::Presentation,
+        ResolveResult::Bound(Namespace(v))
+            if *v == litchi_odf_common::namespace::LOEXTNS.as_bytes() =>
+        {
+            Ns::Loext
+        },
         _ => Ns::Other,
     }
 }
@@ -58,13 +64,24 @@ mod ruby_inline_specs;
 #[path = "../ruby_range/mod.rs"]
 mod ruby_range;
 
+mod body;
 mod codec;
 mod model;
+
+pub(crate) use body::BodyStyles;
 
 #[cfg(test)]
 mod tests;
 
-use model::{Span, bad, validate_style_name, validate_text};
+pub(crate) use model::validate_style_name;
+use model::{Span, bad, validate_text};
+
+pub(crate) fn ranges(xml: &str) -> Result<Vec<(Range<usize>, bool)>> {
+    Ok(codec::parse_ruby_entries(xml)?
+        .into_iter()
+        .map(|entry| (entry.span.start..entry.span.end, entry.plain_base))
+        .collect())
+}
 
 pub use codec::{
     insert_ruby_annotation_xml, parse_ruby_annotations, parse_ruby_styles,

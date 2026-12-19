@@ -26,7 +26,9 @@ use litchi_iwa_protos::{
     numbers_table_cell_storage_codec as storage_codec,
     numbers_table_cell_text_format_codec as text_codec,
 };
-use litchi_numbers_wire::{BncCell, CellDataFormatKind, NumericCellType};
+use litchi_numbers_wire::{
+    BncCell, BncCellView, CellDataFormatKind, InferredFormat, NumericCellType,
+};
 
 use super::control as native;
 use super::{
@@ -1773,9 +1775,7 @@ fn read_display_format_resolved(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
     if tile_references.iter().any(|(_, reference)| *reference == 0)
         || tile_references
@@ -1791,7 +1791,6 @@ fn read_display_format_resolved(
     {
         return Err(Error::InvalidSource { path }.into());
     }
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -1812,31 +1811,43 @@ fn read_display_format_resolved(
     let tile_object = native::unique_object(tile_archive, tile_identifier, path)?;
     let tile_message_index = native::unique_message_index(tile_object, 6_002, path)?;
     let tile_payload = &tile_object.messages[tile_message_index].data;
-    let cell_source = popup_native::tile_cell(
-        tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
-    let cell = BncCell::parse(
+    let view = BncCellView::parse(
         cell_source,
         &crate::cell_format::bnc_limits_for_source(cell_source),
     )
     .map_err(|_| Error::InvalidSource { path })?;
-    native::validate_bnc_format_metadata(cell_source, &cell, path)?;
+    // A family-specific editor needs an explicit, writable representation.
+    // The unified reader also reports formats inferred from saved values.
+    let inferred = if requested.is_none() {
+        view.inferred_format()
+    } else {
+        None
+    };
+    let cell = BncCell::from_view(&view).map_err(|_| Error::InvalidSource { path })?;
+    // An explicit Text key can survive a numeric assignment. The exact
+    // value/marker/field combination is checked by the borrowed view and
+    // both entries are validated in the table-wide census below.
+    if !matches!(inferred, Some(InferredFormat::NumberWithText(_))) {
+        native::validate_bnc_format_metadata(cell_source, &cell, path)?;
+    }
     let format_identifier = cell.format_identifier();
     if cell.control_cell_spec_identifier().is_some() {
         return Err(DisplayReadError::WrongFormatFamily);
     }
     let explicit_flags = cell.explicit_format_flags();
-    let secondary_identifier =
-        if cell.cell_format_kind() == Some(litchi_numbers_wire::TEXT_CELL_FORMAT_KIND) {
-            Some(validate_text_cell_metadata(cell_source, &cell, path)?)
-                .and_then(|metadata| metadata.generic_identifier)
-        } else {
-            cell.secondary_format_identifier()
-        };
+    let secondary_identifier = if inferred.is_none()
+        && cell.cell_format_kind() == Some(litchi_numbers_wire::TEXT_CELL_FORMAT_KIND)
+    {
+        Some(validate_text_cell_metadata(cell_source, &cell, path)?)
+            .and_then(|metadata| metadata.generic_identifier)
+    } else {
+        cell.secondary_format_identifier()
+    };
     // Without a requested family, the cell's format kind selects the family
     // group; the decimal group's member is the stored format's discriminator,
     // checked below.
@@ -1851,6 +1862,7 @@ fn read_display_format_resolved(
         },
     };
     match (family, cell.cell_format_kind()) {
+        _ if inferred.is_some() => {},
         (
             DisplayFormatFamily::Number
             | DisplayFormatFamily::Percentage
@@ -1876,7 +1888,8 @@ fn read_display_format_resolved(
             if secondary_identifier.is_some()
                 || !cell.has_only_date_time_format_metadata()
                 || explicit_flags != litchi_numbers_wire::EXPLICIT_DATE_TIME_FORMAT
-                || !cell.is_date_time_format_compatible()
+                || !(cell.is_date_time_format_compatible()
+                    || requested.is_none() && view.has_explicit_date_formula_result())
             {
                 return Err(DisplayReadError::WrongFormatFamily);
             }
@@ -2004,10 +2017,13 @@ fn read_display_format_resolved(
     {
         return Err(Error::InvalidSource { path }.into());
     }
-    native::validate_format_refcounts(
+    native::validate_table_format_refcounts(
         source,
         &tile_references,
         format_facts.entries.as_slice(),
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
         budget,
         path,
     )?;
@@ -2018,6 +2034,14 @@ fn read_display_format_resolved(
         .ok_or(Error::InvalidSource { path })?;
     if entry.ref_count == 0 || !entry.is_format {
         return Err(Error::InvalidSource { path }.into());
+    }
+    if inferred == Some(InferredFormat::Boolean) {
+        // A plain Boolean stores only FormatStructArchive.format_type = 1.
+        // Type 263 would require a separate checkbox control.
+        if entry.payload.as_slice() != [0x08, 0x01] {
+            return Err(Error::InvalidSource { path }.into());
+        }
+        return Ok(None);
     }
     if let Some(secondary_identifier) = secondary_identifier {
         let secondary_entry = format_facts
@@ -2069,8 +2093,19 @@ fn read_display_format_resolved(
             stored
         },
     };
-    let value = decode_display_payload(family, &entry.payload, budget, path)?;
-    if explicit_flags == 0 {
+    let value = match decode_display_payload(family, &entry.payload, budget, path) {
+        // A custom format shares the ordinary cell kind but stores a UUID
+        // in its format entry. Probe only after a strict decoder fails.
+        Err(error @ DisplayReadError::Native(Error::InvalidSource { .. })) => {
+            match parse_custom_reference(&entry.payload, budget, path) {
+                Ok(Some(_)) => return Err(DisplayReadError::WrongFormatFamily),
+                Ok(None) | Err(Error::Refused(_)) => return Err(error),
+                Err(other) => return Err(other.into()),
+            }
+        },
+        other => other?,
+    };
+    if explicit_flags == 0 || inferred.is_some() {
         Ok(None)
     } else {
         Ok(Some(value))
@@ -2131,11 +2166,8 @@ fn rewrite_display_format(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -2181,12 +2213,10 @@ fn rewrite_display_format(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(
-        &tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(&tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
         cell_source,
@@ -2405,10 +2435,13 @@ fn rewrite_display_format(
     {
         return Err(Error::InvalidSource { path });
     }
-    native::validate_format_refcounts(
+    native::validate_table_format_refcounts(
         source,
         &tile_references,
         format_facts.entries.as_slice(),
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
         budget,
         path,
     )?;
@@ -2595,7 +2628,7 @@ fn rewrite_display_format(
     charge_display_tile_patch_budget(tile_payload.len(), replacement_cell.len(), budget, path)?;
     let patched_tile = popup_native::patch_tile_cell(
         &tile_payload,
-        target.position.row(),
+        tile_row,
         target.position.column(),
         &replacement_cell,
     )
@@ -2785,11 +2818,8 @@ fn resolve_custom_cell_graph(
     let (tile_storage, tile_report) =
         decoded_tiles.map_err(|error| native::map_storage_error(error, path))?;
     native::charge_storage_report(budget, tile_report, path)?;
-    let tile_size = tile_storage
-        .tile_size()
-        .filter(|size| *size != 0)
+    let (tile_id, tile_row) = super::tile_position(target.position.row(), tile_storage.tile_size())
         .ok_or(Error::InvalidSource { path })?;
-    let tile_id = target.position.row() / tile_size;
     let mut tile_matches = tile_references
         .iter()
         .filter(|(id, _)| *id == tile_id)
@@ -2836,12 +2866,10 @@ fn resolve_custom_cell_graph(
         budget,
         path,
     )?;
-    let cell_source = popup_native::tile_cell(
-        &tile_payload,
-        target.position.row(),
-        target.position.column(),
-    )
-    .map_err(|_| Error::InvalidSource { path })?;
+    let cell_source =
+        popup_native::stored_tile_cell(&tile_payload, tile_row, target.position.column())
+            .map_err(|_| Error::InvalidSource { path })?
+            .ok_or(Error::Refused(crate::cell_format::Refusal::CellNotFound))?;
     let cell_source = cell_source.to_vec();
     charge_owned_bnc_parse(cell_source.len(), path, budget)?;
     let cell = BncCell::parse(
@@ -2929,7 +2957,16 @@ fn resolve_custom_cell_graph(
         .entries
         .iter()
         .find(|entry| Some(entry.key) == format_identifier);
-    native::validate_format_refcounts(source, &tile_references, &facts.entries, budget, path)?;
+    native::validate_table_format_refcounts(
+        source,
+        &tile_references,
+        &facts.entries,
+        store
+            .control_cell_spec_table()
+            .map(|reference| reference.identifier()),
+        budget,
+        path,
+    )?;
     if let Some(identifier) = format_identifier {
         let entry = facts
             .entries
@@ -2941,6 +2978,7 @@ fn resolve_custom_cell_graph(
         }
     }
     Ok(CustomCellGraph {
+        tile_row,
         tile_component_index,
         tile_identifier,
         tile_message_index,
@@ -5839,6 +5877,7 @@ enum CustomRegistryRoute {
 
 #[derive(Debug)]
 struct CustomCellGraph {
+    tile_row: u32,
     tile_component_index: usize,
     tile_identifier: u64,
     tile_message_index: usize,
@@ -6165,7 +6204,7 @@ pub fn rewrite_custom_format(
     )?;
     let patched_tile = popup_native::patch_tile_cell(
         &graph.tile_payload,
-        target.position.row(),
+        graph.tile_row,
         target.position.column(),
         &replacement_cell,
     )

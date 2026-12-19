@@ -33,6 +33,9 @@ pub(crate) struct ReadWorkbook {
     pub(crate) storage: Vec<SheetStorage>,
     pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
     pub(in crate::sheet) drawing_hosts: Vec<String>,
+    /// Drawings keyed by their position in `drawing_hosts`, kept apart from
+    /// the per-sheet settings in `objects`, which are keyed by source sheet.
+    pub(in crate::sheet) drawing_objects: litchi_xlsx::authoring::ObjectParts,
     pub(crate) indexed_operands: Vec<(usize, String)>,
 }
 
@@ -52,6 +55,9 @@ pub(in crate::sheet) fn read_with_drawings(
     binary_drawings: bool,
 ) -> Result<ReadWorkbook> {
     let mut drawing_hosts = Vec::new();
+    for record in package.legacy_content_omissions() {
+        crate::sheet::upgrade::record_loss(record, recorder)?;
+    }
     if target == FileFormat::Xlsb {
         for _ in 0..package.legacy_pivot_table_count() {
             recorder.dropped(
@@ -68,6 +74,7 @@ pub(in crate::sheet) fn read_with_drawings(
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut workbook = Workbook::default();
     let mut parts = litchi_xlsx::authoring::ObjectParts::default();
+    let mut drawing_parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
     let mut context = Context::new(reader, &sheet_names, target);
@@ -136,6 +143,7 @@ pub(in crate::sheet) fn read_with_drawings(
 
     let mut shared = HashMap::new();
     let mut storage = Vec::with_capacity(tabs.len());
+    let mut calculation_mode = None;
     for (tab_index, tab) in tabs.iter().enumerate() {
         let mut runs = SheetStorage::default();
         let mut sheet = Sheet::new(tab.name());
@@ -163,6 +171,21 @@ pub(in crate::sheet) fn read_with_drawings(
             )?;
         }
         if let Some(worksheet) = worksheet {
+            // BIFF stores the setting once per worksheet. The package
+            // formats have a single workbook setting.
+            use litchi_xlsx::calculation_properties::Mode;
+            let mode = match worksheet.calculation().mode() {
+                litchi_xls::CalculationMode::Manual => Mode::Manual,
+                litchi_xls::CalculationMode::Automatic => Mode::Automatic,
+                litchi_xls::CalculationMode::AutomaticExceptTables => Mode::AutomaticExceptTables,
+            };
+            if mode != *calculation_mode.get_or_insert(mode) {
+                recorder.degraded(
+                    Category::Calculation,
+                    Location::Sheet { sheet: tab_index },
+                    Reason::NotRepresentable,
+                )?;
+            }
             read_sheet(
                 target,
                 reader,
@@ -347,14 +370,16 @@ pub(in crate::sheet) fn read_with_drawings(
             }
         }
         objects.sort_by_key(|(order, _)| *order);
-        let host = if binary_drawings && !objects.is_empty() {
+        if binary_drawings && !objects.is_empty() {
             drawing_hosts.push(workbook.sheets[index].name.clone());
-            drawing_hosts.len() - 1
+            let host = drawing_hosts.len() - 1;
+            for (_, drawing) in objects {
+                drawing_parts.add_drawing(host, drawing);
+            }
         } else {
-            index
-        };
-        for (_, drawing) in objects {
-            parts.add_drawing(host, drawing);
+            for (_, drawing) in objects {
+                parts.add_drawing(index, drawing);
+            }
         }
     }
     if omitted_ods_charts {
@@ -417,11 +442,13 @@ pub(in crate::sheet) fn read_with_drawings(
         }
     }
     workbook.external_books = context.books.clone();
+    parts.set_calculation_mode(calculation_mode.unwrap_or_default());
     Ok(ReadWorkbook {
         workbook,
         storage,
         objects: parts,
         drawing_hosts,
+        drawing_objects: drawing_parts,
         indexed_operands,
     })
 }
@@ -1338,6 +1365,12 @@ fn read_sheet(
     if let Some(setup) = worksheet.page_setup() {
         let model = &mut sheet.page_setup;
         let print = setup.print_setup();
+        crate::sheet::model::project_first_page(
+            parts,
+            sheet_index,
+            print.starting_page_number().map(i32::from),
+            recorder,
+        )?;
         model.paper_size = print.paper_size();
         model.scale = print.scale_percent();
         if model.fit_to_page {
@@ -1359,8 +1392,13 @@ fn read_sheet(
         model.center_vertically = setup.is_vertically_centered();
         model.print_gridlines = setup.print_gridlines();
         model.print_headings = setup.print_headers();
-        model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
-        model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
+        (model.header, model.footer) = crate::sheet::model::repeating_sections(
+            Some(setup.header()),
+            Some(setup.footer()),
+            target == FileFormat::Xlsb,
+            location,
+            recorder,
+        )?;
         if let Some(extra) = setup.header_footer() {
             // An enabled alternate with empty text suppresses the ordinary
             // header and footer. Dropping the switch restores both.
@@ -1387,10 +1425,6 @@ fn read_sheet(
             }
         }
         for (present, field) in [
-            (
-                print.starting_page_number().is_some(),
-                "Setup.firstPageNumber",
-            ),
             (
                 print.print_order() == litchi_xls::PrintOrder::OverThenDown,
                 "Setup.pageOrder",

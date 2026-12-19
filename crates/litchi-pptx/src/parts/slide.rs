@@ -22,6 +22,15 @@ use crate::shape::Scene;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
+mod tables;
+pub use tables::{TextCell, TextTable};
+
+#[derive(Default)]
+struct Marks {
+    breaks: Vec<std::ops::Range<usize>>,
+    tables: Option<tables::Collector>,
+}
+
 // The semantic sink deliberately uses a smaller, stream-specific policy than
 // the general PresentationML part reader. It retains at most one selected
 // slide string and never retains the processed XML after that slide returns.
@@ -1053,6 +1062,17 @@ enum SemanticRootPhase {
     Rooted,
 }
 
+/// A style or language change often splits a single word across runs.
+/// Outside a DrawingML paragraph, keep treating standalone text elements
+/// as separate objects.
+#[derive(Clone, Copy)]
+enum ParagraphText {
+    Outside,
+    /// Index of the first possible manual break in this paragraph.
+    Start(usize),
+    Inline,
+}
+
 struct SemanticTextParser<'a> {
     budget: SemanticTextXmlBudget,
     output: String,
@@ -1063,9 +1083,9 @@ struct SemanticTextParser<'a> {
     objects: usize,
     paragraph_separator: &'a str,
     line_breaks: Option<&'a mut Vec<std::ops::Range<usize>>>,
+    tables: Option<&'a mut tables::Collector>,
     after_line_break: bool,
-    /// First break in this paragraph, until its first text node begins.
-    leading_breaks: Option<usize>,
+    paragraph: ParagraphText,
     /// Depth of the foreign `*:t` element (not DrawingML `a:t`) whose
     /// subtree is being skipped, if any.
     foreign_text_depth: Option<usize>,
@@ -1094,8 +1114,9 @@ impl<'a> SemanticTextParser<'a> {
             objects: 0,
             paragraph_separator,
             line_breaks: None,
+            tables: None,
             after_line_break: false,
-            leading_breaks: None,
+            paragraph: ParagraphText::Outside,
             foreign_text_depth: None,
             tolerance: ToleranceReport::default(),
             raw_validated: false,
@@ -1185,7 +1206,7 @@ impl<'a> SemanticTextParser<'a> {
         Ok(())
     }
 
-    // A manual break occupies the following synthetic run separator if both
+    // A manual break occupies the following text separator if both
     // are in the same paragraph. Repeated and terminal breaks have empty ranges.
     fn record_line_break(&mut self) -> Result<()> {
         if let Some(breaks) = self.line_breaks.as_deref_mut() {
@@ -1194,20 +1215,21 @@ impl<'a> SemanticTextParser<'a> {
                 source,
             })?;
             breaks.push(self.output.len()..self.output.len());
-            self.after_line_break = true;
         }
+        self.after_line_break = true;
         Ok(())
     }
 
     fn begin_text(&mut self) -> Result<()> {
-        let leading = self.leading_breaks.take();
-        if !self.output.is_empty() {
+        if !self.output.is_empty()
+            && (self.after_line_break || !matches!(self.paragraph, ParagraphText::Inline))
+        {
             self.append_output(self.paragraph_separator)?;
             if self.after_line_break
                 && let Some(breaks) = self.line_breaks.as_deref_mut()
             {
                 let end = self.output.len();
-                if let Some(first) = leading {
+                if let ParagraphText::Start(first) = self.paragraph {
                     // Leading breaks follow the synthetic paragraph separator.
                     for mark in &mut breaks[first..] {
                         *mark = end..end;
@@ -1216,6 +1238,9 @@ impl<'a> SemanticTextParser<'a> {
                     last.end = end;
                 }
             }
+        }
+        if matches!(self.paragraph, ParagraphText::Start(_)) {
+            self.paragraph = ParagraphText::Inline;
         }
         self.after_line_break = false;
         Ok(())
@@ -1267,15 +1292,9 @@ impl<'a> SemanticTextParser<'a> {
             )?;
             self.active_text_depth = Some(self.budget.depth);
             self.text_has_payload = false;
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"p"
-            && is_drawingml_namespace(namespace)
-        {
-            self.leading_breaks = self.line_breaks.as_ref().map(|breaks| breaks.len());
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"br"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"p" && is_drawingml_namespace(namespace) {
+            self.paragraph = ParagraphText::Start(self.line_breaks.as_ref().map_or(0, |b| b.len()));
+        } else if local.as_ref() == b"br" && is_drawingml_namespace(namespace) {
             self.record_line_break()?;
         } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
@@ -1311,10 +1330,7 @@ impl<'a> SemanticTextParser<'a> {
                 crate::error::CodecLimitKind::TextObjects,
             )?;
             self.begin_text()?;
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"br"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"br" && is_drawingml_namespace(namespace) {
             self.record_line_break()?;
         } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
@@ -1348,12 +1364,9 @@ impl<'a> SemanticTextParser<'a> {
                 return Err(invalid("unbalanced DrawingML text element"));
             }
             self.finish_text()?
-        } else if self.line_breaks.is_some()
-            && local.as_ref() == b"p"
-            && is_drawingml_namespace(namespace)
-        {
+        } else if local.as_ref() == b"p" && is_drawingml_namespace(namespace) {
             self.after_line_break = false;
-            self.leading_breaks = None;
+            self.paragraph = ParagraphText::Outside;
         }
         Ok(())
     }
@@ -1451,6 +1464,18 @@ impl<'a> SemanticTextParser<'a> {
         let declaration_is_first = self.phase == SemanticRootPhase::Start;
         if declaration_is_first && !matches!(event, Event::Eof) {
             self.phase = SemanticRootPhase::Prolog;
+        }
+        if let Some(tables) = self.tables.as_deref_mut()
+            && tables::may_be_table_element(event)
+            && self.foreign_text_depth.is_none()
+            && is_drawingml_namespace(&namespace)
+        {
+            tables.observe(
+                event,
+                self.budget.depth,
+                &self.output,
+                self.line_breaks.as_ref().map_or(0, |breaks| breaks.len()),
+            )?;
         }
         match event {
             Event::Start(element) => {
@@ -1635,7 +1660,7 @@ fn semantic_text_and_repairs(
 fn read_semantic_text(
     raw: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     check_semantic_text_raw_len(raw)?;
     // Markup-compatibility processing is a pure function of the raw bytes,
@@ -1660,14 +1685,14 @@ fn read_semantic_text(
             return Err(error.into());
         },
     };
-    extract_processed_text(raw, &processed, paragraph_separator, line_breaks)
+    extract_processed_text(raw, &processed, paragraph_separator, marks)
 }
 
 fn extract_processed_text(
     raw: &[u8],
     processed: &Cow<'_, [u8]>,
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     if let Cow::Borrowed(unchanged) = processed
         && std::ptr::eq(*unchanged, raw)
@@ -1675,7 +1700,7 @@ fn extract_processed_text(
         // A marker-free slide: the processed bytes are the raw bytes, which
         // are within both ceilings, so the two passes would read one event
         // stream. Read it once.
-        return semantic_text_single_pass(raw, paragraph_separator, line_breaks);
+        return semantic_text_single_pass(raw, paragraph_separator, marks);
     }
     scan_raw_semantic_text_xml(raw)?;
     if processed.len() > MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES {
@@ -1685,18 +1710,21 @@ fn extract_processed_text(
             maximum: MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES,
         });
     }
-    parse_semantic_text(processed.as_ref(), paragraph_separator, line_breaks)
+    parse_semantic_text(processed.as_ref(), paragraph_separator, marks)
 }
 
 /// The semantic pass over already-scanned, MCE-processed slide XML.
 fn parse_semantic_text(
     xml: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     let mut reader = semantic_text_reader(xml);
     let mut parser = SemanticTextParser::new(paragraph_separator);
-    parser.line_breaks = line_breaks;
+    if let Some(marks) = marks {
+        parser.line_breaks = Some(&mut marks.breaks);
+        parser.tables = marks.tables.as_mut();
+    }
     loop {
         let event = reader
             .read_event()
@@ -1725,12 +1753,15 @@ fn parse_semantic_text(
 fn semantic_text_single_pass(
     xml: &[u8],
     paragraph_separator: &str,
-    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+    marks: Option<&mut Marks>,
 ) -> Result<(String, ToleranceReport)> {
     let mut reader = semantic_text_reader(xml);
     let mut scan = RawTextScan::default();
     let mut parser = SemanticTextParser::after_raw_scan(paragraph_separator);
-    parser.line_breaks = line_breaks;
+    if let Some(marks) = marks {
+        parser.line_breaks = Some(&mut marks.breaks);
+        parser.tables = marks.tables.as_mut();
+    }
     let mut deferred = None;
     loop {
         let event = reader
@@ -1801,7 +1832,7 @@ pub struct SlideText {
     /// The producer-visible name, falling back to the part name.
     pub name: String,
     /// Byte ranges to replace with manual breaks in source order. An empty
-    /// range inserts a break. A nonempty range covers a synthetic run separator.
+    /// range inserts a break. A nonempty range covers the line separator.
     pub line_breaks: Vec<std::ops::Range<usize>>,
 }
 
@@ -1969,7 +2000,8 @@ impl<'a> SlidePart<'a> {
         Ok(!root_bool(self.part, b"show", "slide show", true)?)
     }
 
-    /// Flatten `DrawingML` text runs in source order.
+    /// Flatten DrawingML text in source order. Runs in the same paragraph
+    /// stay adjacent unless separated by an explicit line break.
     ///
     /// # Errors
     ///
@@ -2007,14 +2039,48 @@ impl<'a> SlidePart<'a> {
     ///
     /// Returns the same XML and resource errors as the text and name projections.
     pub fn text_with_line_breaks(&self) -> Result<SlideText> {
-        let mut line_breaks = Vec::new();
-        let (text, _) = read_semantic_text(self.part.blob(), "\n", Some(&mut line_breaks))?;
+        let mut marks = Marks::default();
+        let (text, _) = read_semantic_text(self.part.blob(), "\n", Some(&mut marks))?;
         let name = c_sld_name(self.part)?.unwrap_or_else(|| self.part.partname().to_string());
         Ok(SlideText {
             text,
             name,
-            line_breaks,
+            line_breaks: marks.breaks,
         })
+    }
+
+    /// Read text, manual breaks and positions of DrawingML table cells.
+    /// Table ranges refer to the returned text. Unrecognized tables and
+    /// tables beyond the position budget retain their ordinary flat text.
+    ///
+    /// # Errors
+    ///
+    /// Returns slide XML, allocation and resource errors.
+    pub fn text_with_tables(&self) -> Result<(SlideText, Vec<TextTable>)> {
+        Self::read_text_with_tables(self.part)
+    }
+
+    pub(crate) fn read_text_with_tables(part: &dyn Part) -> Result<(SlideText, Vec<TextTable>)> {
+        let mut marks = Marks {
+            tables: Some(tables::Collector::default()),
+            ..Marks::default()
+        };
+        let (text, name) = Self::read_text_parts(
+            part,
+            true,
+            Some(&mut marks),
+            &mut ToleranceReport::default(),
+        )?;
+        Ok((
+            SlideText {
+                text,
+                name,
+                line_breaks: marks.breaks,
+            },
+            marks
+                .tables
+                .map_or_else(Vec::new, |collector| collector.tables),
+        ))
     }
 
     /// Read the root, optional name, and text with one MCE projection. A
@@ -2026,6 +2092,26 @@ impl<'a> SlidePart<'a> {
         with_breaks: bool,
         tolerance: &mut ToleranceReport,
     ) -> Result<SlideText> {
+        let mut marks = Marks::default();
+        let (text, name) = Self::read_text_parts(
+            part,
+            with_name,
+            with_breaks.then_some(&mut marks),
+            tolerance,
+        )?;
+        Ok(SlideText {
+            text,
+            name,
+            line_breaks: marks.breaks,
+        })
+    }
+
+    fn read_text_parts(
+        part: &dyn Part,
+        with_name: bool,
+        marks: Option<&mut Marks>,
+        tolerance: &mut ToleranceReport,
+    ) -> Result<(String, String)> {
         validate_content_type(part, ct::PML_SLIDE)?;
         let raw = raw_xml(part)?;
         let processed = match process_markup_compatibility(
@@ -2046,13 +2132,7 @@ impl<'a> SlidePart<'a> {
         if root_name_from_xml(processed.as_ref())? != "sld" {
             return Err(invalid("slide part does not have a p:sld root"));
         }
-        let mut line_breaks = Vec::new();
-        let (text, mut repairs) = extract_processed_text(
-            raw,
-            &processed,
-            "\n",
-            with_breaks.then_some(&mut line_breaks),
-        )?;
+        let (text, mut repairs) = extract_processed_text(raw, &processed, "\n", marks)?;
         let name = if with_name {
             c_sld_name_from_xml(processed.as_ref())?.unwrap_or_else(|| part.partname().to_string())
         } else {
@@ -2062,11 +2142,7 @@ impl<'a> SlidePart<'a> {
             repairs.locate_in_part(part.partname().as_str());
             tolerance.append(&repairs);
         }
-        Ok(SlideText {
-            text,
-            name,
-            line_breaks,
-        })
+        Ok((text, name))
     }
 
     /// Build the bounded borrowed shape scene for this slide.

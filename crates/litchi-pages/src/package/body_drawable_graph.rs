@@ -1251,13 +1251,19 @@ pub(crate) fn select_drawable<'a>(
                 }
             },
             DrawableSelector::Shape(_) => {
-                let Some(owned) = shape_storage(payload, false, budget)? else {
+                let Some(ShapeStorage {
+                    identifier: owned, ..
+                }) = shape_storage(payload, Some(false), budget)?
+                else {
                     continue;
                 };
                 storage = Some(owned);
             },
             DrawableSelector::TextBox(_) => {
-                let Some(owned) = shape_storage(payload, true, budget)? else {
+                let Some(ShapeStorage {
+                    identifier: owned, ..
+                }) = shape_storage(payload, Some(true), budget)?
+                else {
                     continue;
                 };
                 storage = Some(owned);
@@ -1291,17 +1297,26 @@ pub(crate) fn select_drawable<'a>(
     Ok(None)
 }
 
-/// Require the same storage and parent links as the text-box selector.
+pub(super) struct ShapeStorage {
+    pub(super) identifier: NonZeroU64,
+    pub(super) text_box: bool,
+}
+
+/// Require the same storage and parent links as the drawable selectors.
 pub(super) fn inline_text_storage(
     payload: &[u8],
     body: NonZeroU64,
     budget: &mut Budget,
-) -> GraphResult<Option<NonZeroU64>> {
-    let Some(storage) = shape_storage(payload, true, budget)? else {
+) -> GraphResult<Option<ShapeStorage>> {
+    let Some(storage) = readable_shape_storage(payload, budget)? else {
         return Ok(None);
     };
     let drawable = drawable_payload(
-        DrawableSelector::TextBox(litchi_core::Position::new(0)),
+        if storage.text_box {
+            DrawableSelector::TextBox(litchi_core::Position::new(0))
+        } else {
+            DrawableSelector::Shape(litchi_core::Position::new(0))
+        },
         payload,
         budget,
     )?;
@@ -1344,26 +1359,51 @@ fn drawable_payload<'a>(
     Ok(drawable)
 }
 
+/// The storage a read path projects for a shape. A shape whose storage
+/// links cannot be proven contributes no text, so the reader skips it as
+/// it does a shape without storage. Edit selectors keep the strict check.
+pub(super) fn readable_shape_storage(
+    payload: &[u8],
+    budget: &mut Budget,
+) -> GraphResult<Option<ShapeStorage>> {
+    match shape_storage(payload, None, budget) {
+        Err(GraphError::InvalidSource) => Ok(None),
+        result => result,
+    }
+}
+
 /// The owned storage of an ordinary body shape (`text_box == false`: an
 /// explicit non-text-box flag and one storage recorded in both storage
 /// slots) or of a body text box (`text_box == true`: the text-box flag, an
 /// owned storage and a deprecated slot that is absent or names the same
 /// storage, the host editor's text-box ownership proof). `None` for a shape
-/// of the other role or without the explicit flag.
-fn shape_storage(
+/// of the other role or without the explicit flag. A reader accepting both
+/// roles can also encounter a decorative shape without any storage.
+pub(super) fn shape_storage(
     payload: &[u8],
-    text_box: bool,
+    expected_text_box: Option<bool>,
     budget: &mut Budget,
-) -> GraphResult<Option<NonZeroU64>> {
+) -> GraphResult<Option<ShapeStorage>> {
     let view = budget.parse(payload, 1)?;
     let flag = unique_field(&view, SHAPE_INFO_IS_TEXT_BOX_FIELD, 0)?
         .map(|field| canonical_varint(field.payload()))
         .transpose()?;
-    if flag != Some(u64::from(text_box)) {
+    let Some(flag @ (0 | 1)) = flag else {
+        return Ok(None);
+    };
+    let text_box = flag == 1;
+    if expected_text_box.is_some_and(|expected| expected != text_box) {
         return Ok(None);
     }
-    let owned =
-        unique_field(&view, SHAPE_INFO_OWNED_STORAGE_FIELD, 2)?.ok_or(GraphError::InvalidSource)?;
+    let Some(owned) = unique_field(&view, SHAPE_INFO_OWNED_STORAGE_FIELD, 2)? else {
+        if expected_text_box.is_none()
+            && !text_box
+            && unique_field(&view, SHAPE_INFO_DEPRECATED_STORAGE_FIELD, 2)?.is_none()
+        {
+            return Ok(None);
+        }
+        return Err(GraphError::InvalidSource);
+    };
     let owned = parse_reference(owned.payload(), budget)?;
     match unique_field(&view, SHAPE_INFO_DEPRECATED_STORAGE_FIELD, 2)? {
         Some(deprecated) => {
@@ -1374,7 +1414,10 @@ fn shape_storage(
         None if text_box => {},
         None => return Err(GraphError::InvalidSource),
     }
-    Ok(Some(owned))
+    Ok(Some(ShapeStorage {
+        identifier: owned,
+        text_box,
+    }))
 }
 
 #[cfg(test)]

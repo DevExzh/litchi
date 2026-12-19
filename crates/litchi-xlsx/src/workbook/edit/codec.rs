@@ -1,5 +1,7 @@
 //! Raw package and worksheet XML rewrite helpers for edit commits.
 
+use litchi_opc::Relationships;
+
 use super::{
     Added, Arc, BTreeMap, BlobPart, Change, ColumnState, CreatedSheet, Error, GraphAction,
     GraphChange, HashSet, MergePlan, OpcPackage, OptionalAction, PackURI, Part, PartChange, Plan,
@@ -325,11 +327,6 @@ pub(super) fn create_sheets<'a>(
                 feature: "number-format changes on newly created worksheets",
             });
         }
-        if !hyperlinks.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "hyperlink actions on newly created worksheets",
-            });
-        }
         if !form_control_scalars.is_empty() {
             return Err(Error::Unsupported {
                 feature: "form-control scalar actions on newly created worksheets",
@@ -488,6 +485,14 @@ pub(super) fn create_sheets<'a>(
             });
             content = crate::print_options::replace_print_options(&content, Some(print_options))?;
         }
+        let hyperlink_relationships = if hyperlinks.is_empty() {
+            None
+        } else {
+            let (rewritten, relationships) =
+                new_sheet_hyperlinks(name.as_str(), &part_uri, &content, hyperlinks, changes)?;
+            content = rewritten;
+            Some(relationships)
+        };
         if active == Some(index) {
             content = raw::sheet_view_edit::rewrite(
                 &content,
@@ -634,11 +639,21 @@ pub(super) fn create_sheets<'a>(
             workbook.inner.workbook_uri.base_uri().to_owned(),
             TargetMode::Internal,
         );
-        let part = BlobPart::new(
+        let mut part = BlobPart::new(
             part_uri,
             litchi_opc::constants::content_type::SML_WORKSHEET.to_owned(),
             content,
         );
+        if let Some(relationships) = hyperlink_relationships {
+            for relationship in relationships.iter() {
+                part.rels_mut().try_add_relationship(
+                    relationship.reltype().to_owned(),
+                    relationship.target_ref().to_owned(),
+                    relationship.r_id().to_owned(),
+                    relationship.target_mode(),
+                )?;
+            }
+        }
         created.push(CreatedSheet {
             name,
             position,
@@ -654,6 +669,74 @@ pub(super) fn create_sheets<'a>(
         });
     }
     Ok(created)
+}
+
+/// Write the staged hyperlinks of a worksheet created by this commit, in
+/// checked-range order, and record one [`Change::Hyperlink`] for each.
+///
+/// Only external targets get a relationship, numbered from `rId1` because a
+/// new worksheet owns no other relationship. Returns the rewritten worksheet
+/// and those relationships, verified by reading the hyperlinks back.
+fn new_sheet_hyperlinks(
+    sheet: &str,
+    owner: &PackURI,
+    content: &[u8],
+    actions: BTreeMap<(u32, u32, u32, u32), super::validation::HyperlinkAction>,
+    changes: &mut Vec<Change>,
+) -> Result<(Vec<u8>, Relationships)> {
+    let relationship_type = crate::hyperlinks::codec::relationship_type(content)?;
+    let mut relationships = Relationships::new(owner.base_uri().to_owned());
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(actions.len())
+        .map_err(|source| allocation("new worksheet hyperlinks", source))?;
+    let mut relationship_ids = Vec::new();
+    relationship_ids
+        .try_reserve_exact(actions.len())
+        .map_err(|source| allocation("new worksheet hyperlink relationships", source))?;
+    for action in actions.into_values() {
+        // A new worksheet has no source hyperlink, so only insertions apply.
+        let super::validation::HyperlinkAction::Put(value) = action else {
+            continue;
+        };
+        let relationship_id = match value.external_target() {
+            Some(target) => {
+                let relationship_id = format!("rId{}", relationships.len().saturating_add(1));
+                relationships.try_add_relationship(
+                    relationship_type.to_owned(),
+                    target.to_owned(),
+                    relationship_id.clone(),
+                    TargetMode::External,
+                )?;
+                Some(relationship_id)
+            },
+            None => None,
+        };
+        relationship_ids.push(relationship_id);
+        values.push(value);
+    }
+    let ids = relationship_ids
+        .iter()
+        .map(Option::as_deref)
+        .collect::<Vec<_>>();
+    let rewritten = crate::hyperlinks::codec::rewrite_hyperlinks(content, &values, &ids)?;
+    if crate::hyperlinks::codec::parse(&rewritten, &relationships)? != values {
+        return Err(invalid(format!(
+            "new worksheet hyperlink verification failed at {sheet}"
+        )));
+    }
+    changes
+        .try_reserve(values.len())
+        .map_err(|source| allocation("new worksheet hyperlink changes", source))?;
+    for value in values {
+        changes.push(Change::Hyperlink {
+            sheet: sheet.into(),
+            reference: value.reference().clone(),
+            before: None,
+            after: Some(value),
+        });
+    }
+    Ok((rewritten, relationships))
 }
 
 pub(super) fn calculation_chain_removal(workbook: &Workbook) -> Result<Vec<GraphChange>> {

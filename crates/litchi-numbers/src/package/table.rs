@@ -5,7 +5,7 @@
 use crate::cell::Value as CellValue;
 use crate::table::{At, Builder as TableBuilder, Dimensions, Error as TableError};
 use litchi_iwa_common::comment::Comment;
-use litchi_iwa_common::formula::FormulaCachedValue;
+use litchi_iwa_common::table::model::FormulaResult;
 use std::collections::HashMap;
 
 pub(super) fn map_table_error(error: TableError) -> super::Error {
@@ -151,16 +151,16 @@ impl Table {
 
     /// Attach a typed display cache to a formula cell already admitted to the
     /// sparse semantic table.
-    pub(super) fn set_formula_cache(
+    pub(super) fn set_formula_result(
         &mut self,
         row: usize,
         col: usize,
-        cache: FormulaCachedValue,
+        cache: FormulaResult,
     ) -> super::Result<()> {
         let position =
             At::try_from_usize(row, col).map_err(|error| map_table_error(error.into()))?;
         self.model
-            .set_formula_cache(position, cache)
+            .set_formula_result(position, cache)
             .map_err(map_table_error)
     }
 

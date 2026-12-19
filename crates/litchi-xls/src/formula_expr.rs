@@ -1163,6 +1163,15 @@ impl Encoder<'_> {
                     operator,
                     BinaryOp::Range | BinaryOp::Union | BinaryOp::Intersect
                 );
+                // PtgRange, PtgUnion and PtgIsect have no class bits. A
+                // PtgMemFunc owns the reference expression and supplies the
+                // array class when the consumer needs its values.
+                let memory = (reference_operator && desired == Class::Array).then(|| {
+                    self.out
+                        .rgce
+                        .extend_from_slice(&[0x09 | class_bits(Class::Array), 0, 0]);
+                    self.out.rgce.len()
+                });
                 if reference_operator {
                     self.emit(left, Class::Reference, force_array)?;
                     self.emit(right, Class::Reference, force_array)?;
@@ -1187,6 +1196,15 @@ impl Encoder<'_> {
                     BinaryOp::Union => 0x10,
                     BinaryOp::Range => 0x11,
                 });
+                if let Some(start) = memory {
+                    let length = self.out.rgce.len() - start;
+                    let bytes = u16::try_from(length).map_err(|_| EncodeError::Limit {
+                        limit: FormulaLimit::TokenBytes,
+                        value: length as u64,
+                        maximum: MAX_TOKEN_BYTES as u64,
+                    })?;
+                    self.out.rgce[start - 2..start].copy_from_slice(&bytes.to_le_bytes());
+                }
             },
         }
         Ok(())
@@ -1483,7 +1501,10 @@ fn function_class(
     match desired {
         Class::Value => (Class::Value, false),
         Class::Array => match returns {
-            Class::Reference => (Class::Reference, false),
+            // An array result must supply values even when a function such
+            // as IF or INDEX can return a reference. Keep the reference
+            // parameters of the function itself in their declared classes.
+            Class::Reference => (Class::Array, false),
             _ => (Class::Array, true),
         },
         Class::Reference => match returns {

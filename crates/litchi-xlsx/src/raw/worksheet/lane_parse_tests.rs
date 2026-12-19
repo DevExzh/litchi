@@ -220,6 +220,21 @@ fn row_descent_extensions_reach_admitted_rows() {
 }
 
 #[test]
+fn cell_length_limits_count_a_literal_crlf_as_one_character() {
+    let limit = super::model::MAX_CELL_CHARACTERS;
+    let strings = shared_strings();
+    for count in [limit, limit + 1] {
+        let text = "\r\n".repeat(count);
+        let document = worksheet(&format!(
+            "<row r=\"1\"><c r=\"A1\" t=\"str\"><v>{text}</v></c></row>"
+        ));
+        assert!(assert_parity(&document, &strings));
+        let result = super::parse(document.as_bytes(), || Ok(Some(&strings)));
+        assert_eq!(result.is_ok(), count == limit);
+    }
+}
+
+#[test]
 fn large_and_oversized_values_keep_identical_outcomes() {
     let strings = shared_strings();
     let long = "9".repeat(300);

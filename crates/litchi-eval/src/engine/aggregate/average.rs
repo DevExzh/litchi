@@ -8,21 +8,7 @@ pub(crate) fn eval_average(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    let mut total = 0.0f64;
-    let mut count = 0u64;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if let Some(n) = to_number(v) {
-                total += n;
-                count += 1;
-            }
-            Ok(())
-        })?;
-    }
-    if count == 0 {
-        return Ok(CellValue::Error("AVERAGE of empty set".to_string()));
-    }
-    Ok(CellValue::Float(total / count as f64))
+    average(ctx, current_sheet, args, false)
 }
 
 pub(crate) fn eval_averagea(
@@ -30,72 +16,27 @@ pub(crate) fn eval_averagea(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    average(ctx, current_sheet, args, true)
+}
+
+fn average(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    include_text_and_logical: bool,
+) -> Result<CellValue> {
     let mut total = 0.0f64;
     let mut count = 0u64;
-    for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            match v {
-                CellValue::Empty => {},
-                CellValue::Bool(true) => {
-                    total += 1.0;
-                    count += 1;
-                },
-                CellValue::Bool(false) => {
-                    count += 1;
-                },
-                CellValue::Int(i) => {
-                    total += *i as f64;
-                    count += 1;
-                },
-                CellValue::Float(f) => {
-                    total += *f;
-                    count += 1;
-                },
-                CellValue::DateTime(d) => {
-                    total += *d;
-                    count += 1;
-                },
-                CellValue::String(_) => {
-                    count += 1;
-                },
-                CellValue::Error(_) => {},
-                CellValue::Formula {
-                    cached_value: Some(value),
-                    ..
-                } => match &**value {
-                    CellValue::Bool(true) => {
-                        total += 1.0;
-                        count += 1;
-                    },
-                    CellValue::Bool(false) => {
-                        count += 1;
-                    },
-                    CellValue::Int(i) => {
-                        total += *i as f64;
-                        count += 1;
-                    },
-                    CellValue::Float(f) => {
-                        total += *f;
-                        count += 1;
-                    },
-                    CellValue::DateTime(d) => {
-                        total += *d;
-                        count += 1;
-                    },
-                    CellValue::String(_) => {
-                        count += 1;
-                    },
-                    _ => {},
-                },
-                CellValue::Formula { .. } => {
-                    count += 1;
-                },
-            }
-            Ok(())
-        })?;
+    if let Some(error) =
+        super::sum::aggregate_numbers(ctx, current_sheet, args, include_text_and_logical, |n| {
+            total += n;
+            count += 1;
+        })?
+    {
+        return Ok(error);
     }
     if count == 0 {
-        return Ok(CellValue::Error("AVERAGEA of empty set".to_string()));
+        return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
     Ok(CellValue::Float(total / count as f64))
 }
@@ -182,6 +123,32 @@ mod tests {
         match result {
             CellValue::Float(v) => assert!((v - 20.0).abs() < 1e-9),
             _ => panic!("Expected Float, got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn aggregate_a_distinguishes_literals_from_references() {
+        use crate::{engine::evaluate_expression, parser::parse_expression};
+        let engine = TestEngine::new();
+        engine.set_cell("Sheet1", 1, 1, CellValue::String("9".into()));
+        engine.set_cell("Sheet1", 2, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 4, 1, CellValue::Error("#N/A".into()));
+        for (formula, expected) in [
+            (r#"AVERAGEA("9",A1:A3)"#, CellValue::Float(10.0 / 3.0)),
+            (r#"AVERAGEA("TRUE",1)"#, CellValue::Error("#VALUE!".into())),
+            (r#"MINA("-23",A1:A3)"#, CellValue::Float(-23.0)),
+            (r#"MAXA("4",A1:A3)"#, CellValue::Float(4.0)),
+            ("MINA(A1:A3)", CellValue::Float(0.0)),
+            ("MAXA(A1:A3)", CellValue::Float(1.0)),
+            ("AVERAGEA(A3)", CellValue::Error("#DIV/0!".into())),
+            ("AVERAGEA(A1:A4)", CellValue::Error("#N/A".into())),
+        ] {
+            let expr = parse_expression("Sheet1", formula).unwrap();
+            assert_eq!(
+                evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap(),
+                expected,
+                "{formula}"
+            );
         }
     }
 

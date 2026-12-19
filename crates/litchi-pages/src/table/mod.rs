@@ -2,7 +2,7 @@
 
 /// The ordered catalog of rooted body tables.
 pub mod catalog {
-    pub use crate::package::body_table_catalog::{Catalog, Error, LimitKind, Snapshot};
+    pub use crate::package::body_table_catalog::{Catalog, Error, LimitKind, Object, Snapshot};
 }
 /// Typed failures of the body-table cell reader.
 pub mod cells {
@@ -114,6 +114,7 @@ pub mod lock;
 pub mod merge;
 /// Archive-free table values together with sparse cell comments.
 pub mod read {
+    pub use crate::package::table_cells::{BodyTable, BodyTables};
     pub use litchi_iwa_common::table::cell::value::Value;
     pub use litchi_iwa_common::table::read::{
         Builder, CellComment, Comment, CommentAuthor, CommentReply, CommentTimestamp, Result,

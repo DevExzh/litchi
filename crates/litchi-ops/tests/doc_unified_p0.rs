@@ -383,7 +383,7 @@ fn refusals_are_typed() {
             .unwrap_err(),
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("strike") => true },
+            props! { litchi_ops::Key::wire("superscript") => true },
         )
         .unwrap_err(),
         file.add(
@@ -438,6 +438,12 @@ fn signed_documents_refuse_every_write() {
     let errors = [
         signed
             .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("outline") => true},
+            )
+            .unwrap_err(),
+        signed
+            .set(
                 "/body/p[2]/r[2]",
                 props! { litchi_ops::Key::wire("bold") => false },
             )
@@ -482,6 +488,11 @@ fn encrypted_documents_refuse_writes_without_downgrade() {
         .unwrap();
     assert_eq!(text(&file, "/body/p[1]"), "secret body");
     let errors = [
+        file.set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("outline") => true},
+        )
+        .unwrap_err(),
         file.set(
             "/body/p[1]",
             props! { litchi_ops::Key::wire("bold") => true },
@@ -879,6 +890,10 @@ fn tracked_character_formatting_blocks_only_intersecting_layout() {
     writer.build().unwrap().write_to(&mut bytes).unwrap();
     let source = bytes.into_inner();
     let file = open_bytes(source.clone()).unwrap();
+    let error = file
+        .set("/body/p[2]/r[1]", props! {Key::wire("highlight")=>"yellow"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
     for path in ["/body/p[2]", "/body > p"] {
         let error = file
             .set(path, props! {Key::wire("align")=>"center"})
@@ -1048,3 +1063,135 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
 
 #[path = "doc_unified_p0/layout.rs"]
 mod layout;
+
+#[test]
+fn body_run_effects_round_trip_without_moving_text_or_changing_neighbours() {
+    use litchi_ops::Key;
+
+    let path = "/body/p[2]/r[2]";
+    for input in [rich_doc(), story_doc()] {
+        let file = open_bytes(input.clone()).unwrap();
+        let target = if body_texts(&file)[0] == "Body" {
+            "/body/p[1]/r[1]"
+        } else {
+            path
+        };
+        for key in [
+            "strike",
+            "dstrike",
+            "caps",
+            "smallcaps",
+            "vanish",
+            "outline",
+            "shadow",
+            "emboss",
+            "imprint",
+            "highlight",
+        ] {
+            let (on, off) = if key == "highlight" {
+                ("darkCyan", "none")
+            } else {
+                ("true", "false")
+            };
+            let set = |f: &File, value| f.set(target, props! {Key::wire(key) => value}).unwrap();
+            assert_eq!(set(&file, off).to_bytes().unwrap(), input);
+            let edited = reopen(&set(&file, on));
+            assert_eq!(prop(&edited, target, key).as_deref(), Some(on), "{key}");
+            assert_eq!(body_texts(&edited), body_texts(&file));
+            assert_eq!(
+                set(&edited, on).to_bytes().unwrap(),
+                edited.to_bytes().unwrap()
+            );
+            if target == path {
+                for neighbour in ["/body/p[2]/r[1]", "/body/p[2]/r[3]"] {
+                    assert_eq!(prop(&edited, neighbour, key), prop(&file, neighbour, key));
+                }
+            }
+            let cleared = reopen(&set(&edited, off));
+            assert_eq!(prop(&cleared, target, key).as_deref(), Some(off), "{key}");
+            assert_eq!(
+                set(&cleared, off).to_bytes().unwrap(),
+                cleared.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn effects_validate_tokens_exclusive_pairs_and_run_scope_atomically() {
+    use litchi_ops::Key;
+    let source = rich_doc();
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/body/p[1]/r[1]";
+    for (target, key, value) in [
+        ("/body/p[1]", "caps", "true"),
+        ("/body/tbl[1]/tr[1]/tc[1]/p[1]/r[1]", "strike", "true"),
+        (path, "highlight", "neon"),
+        (path, "shadow", "maybe"),
+    ] {
+        assert!(file.set(target, props! {Key::wire(key) => value}).is_err());
+    }
+    for (first, second) in [
+        ("caps", "smallcaps"),
+        ("strike", "dstrike"),
+        ("emboss", "imprint"),
+        ("shadow", "emboss"),
+    ] {
+        let error = file
+            .set(
+                path,
+                props! {Key::wire(first) => true, Key::wire(second) => true},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        let one = file.set(path, props! {Key::wire(first) => true}).unwrap();
+        let two = reopen(
+            &one.set(
+                path,
+                props! {Key::wire(second) => true, Key::wire(first) => false},
+            )
+            .unwrap(),
+        );
+        assert_eq!(prop(&two, path, first).as_deref(), Some("false"));
+        assert_eq!(prop(&two, path, second).as_deref(), Some("true"));
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn effects_on_ansi_unicode_and_complex_pieces_leave_text_intact() {
+    use litchi_ops::Key;
+    let target = "/body/p[1]/r[1]";
+    for data in [
+        include_bytes!("../../../test-data/ole/doc/NoHeadFoot.doc").as_slice(),
+        include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc").as_slice(),
+        include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/edits.doc").as_slice(),
+        include_bytes!("../../../test-data/ole/doc/commented-table.doc").as_slice(),
+    ] {
+        let source = open_bytes(data).unwrap();
+        let result = reopen(
+            &source
+                .set(
+                    target,
+                    props! {
+                        Key::wire("outline") => true,
+                        Key::wire("highlight") => "yellow",
+                    },
+                )
+                .unwrap(),
+        );
+        assert_eq!(body_texts(&source), body_texts(&result));
+        assert_eq!(prop(&result, target, "outline").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&result, target, "highlight").as_deref(),
+            Some("yellow")
+        );
+    }
+    let legacy = include_bytes!("../../../test-data/ole/doc/word6-no-table-stream.doc");
+    let source = open_bytes(legacy.to_vec()).unwrap();
+    let error = source
+        .set(target, props! {Key::wire("outline")=>true})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(source.to_bytes().unwrap(), legacy);
+}

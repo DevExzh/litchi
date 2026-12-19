@@ -347,6 +347,7 @@ py_enum! {
         Range => "range",
         Row => "row",
         Column => "column",
+        SheetObject => "sheet_object",
         DefinedName => "defined_name",
         Slide => "slide",
         Master => "master",
@@ -442,6 +443,8 @@ py_enum! {
         TableDepth => "table_depth",
         Sections => "sections",
         NumericRange => "numeric_range",
+        PivotCacheDefinitionAttributes => "pivot_cache_definition_attributes",
+        PivotTableAttributes => "pivot_table_attributes",
         Unknown => "unknown",
     }
 }
@@ -471,6 +474,10 @@ impl TargetLimit {
             litchi_convert::TargetLimit::TableDepth => Self::TableDepth,
             litchi_convert::TargetLimit::Sections => Self::Sections,
             litchi_convert::TargetLimit::NumericRange => Self::NumericRange,
+            litchi_convert::TargetLimit::PivotCacheDefinitionAttributes => {
+                Self::PivotCacheDefinitionAttributes
+            },
+            litchi_convert::TargetLimit::PivotTableAttributes => Self::PivotTableAttributes,
             _ => Self::Unknown,
         }
     }
@@ -538,12 +545,19 @@ py_enum! {
         ImageDroppedByPolicy => "image_dropped_by_policy",
         EquationConversionFailed => "equation_conversion_failed",
         FormulaNotTranslatable => "formula_not_translatable",
+        XlsbValidationOrigin => "xlsb_validation_origin",
         FunctionNotAvailable => "function_not_available",
         ReferenceNotTranslatable => "reference_not_translatable",
         CachedValueOnly => "cached_value_only",
         FontSubstituted => "font_substituted",
         UnreadableSource => "unreadable_source",
         UnreadableStream => "unreadable_stream",
+        PivotCacheRecordsAttributeLimit => "pivot_cache_records_attribute_limit",
+        PivotFormattingRules => "pivot_formatting_rules",
+        PivotSelectionRules => "pivot_selection_rules",
+        PivotCellStyles => "pivot_cell_styles",
+        PivotTableStyle => "pivot_table_style",
+        PivotTable => "pivot_table",
         Invalidated => "invalidated",
         ReplacedByPicture => "replaced_by_picture",
         FlattenedToText => "flattened_to_text",
@@ -592,6 +606,7 @@ impl ReasonKind {
             litchi_convert::Reason::ImageDroppedByPolicy { .. } => Self::ImageDroppedByPolicy,
             litchi_convert::Reason::EquationConversionFailed => Self::EquationConversionFailed,
             litchi_convert::Reason::FormulaNotTranslatable => Self::FormulaNotTranslatable,
+            litchi_convert::Reason::XlsbValidationOrigin => Self::XlsbValidationOrigin,
             litchi_convert::Reason::FunctionNotAvailable => Self::FunctionNotAvailable,
             litchi_convert::Reason::ReferenceNotTranslatable => Self::ReferenceNotTranslatable,
             litchi_convert::Reason::UnmappedSourceItem { .. } => Self::UnmappedSourceItem,
@@ -600,6 +615,14 @@ impl ReasonKind {
             litchi_convert::Reason::FontSubstituted => Self::FontSubstituted,
             litchi_convert::Reason::UnreadableSource => Self::UnreadableSource,
             litchi_convert::Reason::UnreadableStream { .. } => Self::UnreadableStream,
+            litchi_convert::Reason::PivotCacheRecordsAttributeLimit { .. } => {
+                Self::PivotCacheRecordsAttributeLimit
+            },
+            litchi_convert::Reason::PivotFormattingRules { .. } => Self::PivotFormattingRules,
+            litchi_convert::Reason::PivotSelectionRules { .. } => Self::PivotSelectionRules,
+            litchi_convert::Reason::PivotCellStyles => Self::PivotCellStyles,
+            litchi_convert::Reason::PivotTableStyle => Self::PivotTableStyle,
+            litchi_convert::Reason::PivotTable { .. } => Self::PivotTable,
             litchi_convert::Reason::Invalidated => Self::Invalidated,
             litchi_convert::Reason::ReplacedByPicture => Self::ReplacedByPicture,
             litchi_convert::Reason::FlattenedToText => Self::FlattenedToText,

@@ -752,6 +752,10 @@ pub(crate) struct FormatTable {
 }
 
 impl FormatTable {
+    pub(crate) fn font(&self, index: u32) -> Option<&Font> {
+        self.fonts.get(index as usize)
+    }
+
     /// Parse the format-bearing collections of a `styles.xml` payload.
     #[cfg(test)]
     pub(crate) fn parse(content: &[u8]) -> Result<Self> {

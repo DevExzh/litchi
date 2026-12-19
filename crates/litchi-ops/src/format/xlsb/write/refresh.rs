@@ -39,9 +39,9 @@ pub(crate) fn refresh(
 ) -> Result<(Option<Commit>, Summary)> {
     let report = file.recalculate(options.calc_options())?;
     if !options.writes_cache() {
-        return Ok((None, workbook_summary(file, &report, false)?));
+        return Ok((None, workbook_summary(&report)));
     }
-    let names = crate::calc::sheet_names(file)?;
+    let names = report.sheet_names();
     handle.check_source()?;
     let result = (|| {
         let mut fields: Vec<Field> = Vec::with_capacity(report.formulas().len());
@@ -52,7 +52,7 @@ pub(crate) fn refresh(
             let stale = matches!(formula.status(), Calc::Mismatch | Calc::Uncached);
             let cache = formula.computed().and_then(cache_value);
             let (true, Some(cache)) = (stale, cache) else {
-                let field = formula_report(&names, formula, false);
+                let field = formula_report(names, formula, false);
                 fields.push(if stale {
                     field.with_status(Status::Unsupported, "the result cannot be stored")
                 } else {
@@ -75,7 +75,7 @@ pub(crate) fn refresh(
                 .entry(formula.sheet())
                 .or_default()
                 .push((reference, cache, fields.len()));
-            fields.push(formula_report(&names, formula, true));
+            fields.push(formula_report(names, formula, true));
         }
         if planned.is_empty() {
             return Ok((None, Summary::from_fields(fields)));

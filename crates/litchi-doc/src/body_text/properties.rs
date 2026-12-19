@@ -493,7 +493,7 @@ fn invalid(message: &str) -> Error {
 }
 
 /// The style index of a PAPX.
-fn papx_style(grpprl: &[u8]) -> Result<u16> {
+pub(super) fn papx_style(grpprl: &[u8]) -> Result<u16> {
     grpprl
         .get(..2)
         .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
@@ -512,7 +512,7 @@ fn papx_body_sprms(body: &[u8]) -> Result<Vec<crate::sprm::Sprm>> {
 
 /// The body of a PAPX without its FKP padding byte and without the SPRMs
 /// named by `remove`.
-fn papx_body_without(body: &[u8], remove: &[u16]) -> Result<Vec<u8>> {
+pub(super) fn papx_body_without(body: &[u8], remove: &[u16]) -> Result<Vec<u8>> {
     let mut output = Vec::with_capacity(body.len());
     for sprm in papx_body_sprms(body)? {
         if !remove.contains(&sprm.opcode) {
@@ -564,7 +564,7 @@ impl Edit {
     /// The ordinary main-story paragraph at `position`, and the PAPX of its
     /// mark, refusing tracked paragraph marks and tracked paragraph
     /// formatting.
-    fn untracked_paragraph(&self, position: Position) -> Result<(u32, u32, Vec<u8>)> {
+    pub(super) fn untracked_paragraph(&self, position: Position) -> Result<(u32, u32, Vec<u8>)> {
         let paragraphs = source_paragraphs(&self.editor)?;
         let paragraph = paragraphs
             .get(position.get())

@@ -549,6 +549,100 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.formatCells": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.insertRows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.sort": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.autoFilter": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.left": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.right": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.top": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.bottom": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.header": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.footer": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

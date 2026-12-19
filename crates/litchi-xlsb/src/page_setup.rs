@@ -34,6 +34,13 @@ pub struct PageSetup {
 }
 
 const PAGE_SETUP_BYTES: usize = 38;
+const USE_FIRST_PAGE: u16 = 0x0080;
+
+#[derive(Default)]
+pub(crate) struct ParsedSetup {
+    pub(crate) settings: PageSetup,
+    pub(crate) starting_page_number: Option<i32>,
+}
 
 fn record_payload<'a>(
     data: &'a [u8],
@@ -55,7 +62,7 @@ fn record_payload<'a>(
     Ok(Some(record.payload()))
 }
 
-fn parse_margins(payload: &[u8]) -> Result<Margins> {
+pub(crate) fn parse_margins(payload: &[u8]) -> Result<Margins> {
     if payload.len() != 48 {
         return Err(Error::InvalidLength {
             expected: 48,
@@ -73,7 +80,7 @@ fn parse_margins(payload: &[u8]) -> Result<Margins> {
     })
 }
 
-pub(crate) fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
+pub(crate) fn parse_page_setup(payload: &[u8]) -> Result<ParsedSetup> {
     if payload.len() < PAGE_SETUP_BYTES {
         return Err(Error::InvalidLength {
             expected: PAGE_SETUP_BYTES,
@@ -86,7 +93,7 @@ pub(crate) fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
     let _horizontal_dpi = cursor.read_u32()?;
     let _vertical_dpi = cursor.read_u32()?;
     let _copies = cursor.read_u32()?;
-    let _first_page_number = cursor.read_i32()?;
+    let first_page_number = cursor.read_i32()?;
     let fit_width = cursor.read_u32()?;
     let fit_height = cursor.read_u32()?;
     let flags = cursor.read_u16()?;
@@ -105,14 +112,17 @@ pub(crate) fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
         })?;
         cursor.skip(bytes)?;
     }
-    Ok(PageSetup {
-        paper_size: Some(paper_size),
-        scale: (scale != 0).then_some(scale),
-        fit_width: Some(fit_width),
-        fit_height: Some(fit_height),
-        landscape: (flags & (1 << 6) == 0).then_some(flags & (1 << 1) != 0),
-        fit_to_page: false,
-        ..PageSetup::default()
+    Ok(ParsedSetup {
+        starting_page_number: (flags & USE_FIRST_PAGE != 0).then_some(first_page_number),
+        settings: PageSetup {
+            paper_size: Some(paper_size),
+            scale: (scale != 0).then_some(scale),
+            fit_width: Some(fit_width),
+            fit_height: Some(fit_height),
+            landscape: (flags & (1 << 6) == 0).then_some(flags & (1 << 1) != 0),
+            fit_to_page: false,
+            ..PageSetup::default()
+        },
     })
 }
 
@@ -122,7 +132,7 @@ pub(crate) fn read_layout(
     layout: &SheetLayout,
     limits: Limits,
     select: bool,
-) -> Result<Option<PageSetup>> {
+) -> Result<Option<ParsedSetup>> {
     if !select {
         return Ok(None);
     }
@@ -162,7 +172,8 @@ pub(crate) fn read_layout(
     {
         return Ok(None);
     }
-    let mut setup = setup.unwrap_or_default();
+    let mut parsed = setup.unwrap_or_default();
+    let setup = &mut parsed.settings;
     setup.margins = margins;
     setup.fit_to_page = fit_to_page.unwrap_or(false);
     if !setup.fit_to_page {
@@ -175,7 +186,7 @@ pub(crate) fn read_layout(
         setup.print_headings = flags & 0x0004 != 0;
         setup.print_gridlines = flags & 0x0008 != 0;
     }
-    Ok(Some(setup))
+    Ok(Some(parsed))
 }
 
 fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
@@ -196,6 +207,14 @@ fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
 
 impl PageSetup {
     pub(crate) fn write<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        self.write_with_first_page(writer, None)
+    }
+
+    pub(crate) fn write_with_first_page<W: Write>(
+        &self,
+        writer: &mut Encoder<W>,
+        first_page: Option<litchi_sheet::print::PageNumber>,
+    ) -> Result<()> {
         if let Some(paper_size) = self.paper_size
             && paper_size >= 2_147_483_647
         {
@@ -270,7 +289,7 @@ impl PageSetup {
         encoder.write_u32(0)?;
         encoder.write_u32(0)?;
         encoder.write_u32(0)?;
-        encoder.write_i32(0)?;
+        encoder.write_i32(first_page.map_or(0, |number| i32::from(number.get())))?;
         let fit_width = if self.fit_to_page {
             self.fit_width.unwrap_or(1)
         } else {
@@ -283,10 +302,13 @@ impl PageSetup {
         };
         encoder.write_u32(fit_width)?;
         encoder.write_u32(fit_height)?;
-        let flags = match self.landscape {
+        let mut flags = match self.landscape {
             Some(landscape) => u16::from(landscape) << 1,
             None => 1 << 6,
         };
+        if first_page.is_some() {
+            flags |= USE_FIRST_PAGE;
+        }
         encoder.write_u16(flags)?;
         encoder.write_u32(u32::MAX)?;
         writer.write_record(kind::PAGE_SETUP, &payload)?;
@@ -302,7 +324,9 @@ mod tests {
     fn parses_native_page_setup_fields() {
         let payload =
             hex("0100000050000000000000000000000001000000030000000100000001000000a301ffffffff");
-        let setup = parse_page_setup(&payload).unwrap();
+        let parsed = parse_page_setup(&payload).unwrap();
+        assert_eq!(parsed.starting_page_number, Some(3));
+        let setup = parsed.settings;
         assert_eq!(setup.paper_size, Some(1));
         assert_eq!(setup.scale, Some(80));
         assert_eq!(setup.landscape, Some(true));
@@ -380,7 +404,8 @@ mod tests {
         let layout = SheetLayout::scan_with_limits(&bytes, Limits::DEFAULT).unwrap();
         let setup = read_layout(&bytes, &layout, Limits::DEFAULT, true)
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .settings;
         assert!(setup.fit_to_page);
         assert_eq!(setup.fit_width, Some(0));
         assert_eq!(setup.fit_height, Some(0));
@@ -397,7 +422,8 @@ mod tests {
         let layout = SheetLayout::scan_with_limits(&standalone, Limits::DEFAULT).unwrap();
         let setup = read_layout(&standalone, &layout, Limits::DEFAULT, true)
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .settings;
         assert!(setup.fit_to_page);
     }
 

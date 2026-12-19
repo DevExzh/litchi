@@ -61,37 +61,55 @@ pub(crate) fn parse_criteria(spec: &str) -> Option<Criteria> {
     }
 }
 
+/// Match a complete criterion, or locate the first matching substring for
+/// SEARCH. Return a character offset, independent of the UTF-8 byte width.
+/// On a mismatch only the latest star can consume more characters. Once
+/// its preceding segment matches, a later occurrence of that segment
+/// cannot give the rest of the pattern any more room.
+pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Option<usize> {
+    let mut pattern = pattern.chars().peekable();
+    let mut text = text.chars();
+    // SEARCH can skip characters before its first segment. An explicit
+    // leading star instead keeps the result at the requested start.
+    let mut retry = search.then(|| (pattern.clone(), text.clone(), true));
+    let mut start = 0;
+    loop {
+        match pattern.next() {
+            None if search || text.as_str().is_empty() => return Some(start),
+            Some('*') => {
+                retry = Some((pattern.clone(), text.clone(), false));
+                continue;
+            },
+            Some('?') => {
+                text.next()?;
+                continue;
+            },
+            Some(mut literal) => {
+                if literal == '~' && matches!(pattern.peek(), Some('*' | '?' | '~')) {
+                    literal = pattern.next()?;
+                }
+                if text.next().is_some_and(|ch| {
+                    ch.eq_ignore_ascii_case(&literal)
+                        || ((!ch.is_ascii() || !literal.is_ascii())
+                            && ch.to_lowercase().eq(literal.to_lowercase()))
+                }) {
+                    continue;
+                }
+            },
+            None => {},
+        }
+        let (tail, after_star, scanning) = retry.as_mut()?;
+        after_star.next()?;
+        if *scanning {
+            start += 1;
+        }
+        text = after_star.clone();
+        pattern = tail.clone();
+    }
+}
+
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let m = p.len();
-    let n = t.len();
-    let mut dp = vec![vec![false; n + 1]; m + 1];
-    dp[0][0] = true;
-
-    for i in 1..=m {
-        if p[i - 1] == '*' {
-            dp[i][0] = dp[i - 1][0];
-        }
-    }
-
-    for i in 1..=m {
-        for j in 1..=n {
-            match p[i - 1] {
-                '*' => {
-                    dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
-                },
-                '?' => {
-                    dp[i][j] = dp[i - 1][j - 1];
-                },
-                c => {
-                    dp[i][j] = dp[i - 1][j - 1] && c == t[j - 1];
-                },
-            }
-        }
-    }
-
-    dp[m][n]
+    wildcard_position(pattern, text, false).is_some()
 }
 
 pub(crate) fn matches_criteria(value: &CellValue, criteria: &Criteria) -> bool {
@@ -112,21 +130,16 @@ pub(crate) fn matches_criteria(value: &CellValue, criteria: &Criteria) -> bool {
         },
         CriteriaValue::Text(pattern) => {
             let text = to_text(value);
-            let has_wildcard = pattern.contains('*') || pattern.contains('?');
             match criteria.op {
-                CriteriaOperator::Eq => {
-                    if has_wildcard {
-                        wildcard_match(pattern, &text)
+                CriteriaOperator::Eq | CriteriaOperator::Ne => {
+                    let equal = if pattern.contains(['*', '?']) {
+                        matches!(value, CellValue::String(_)) && wildcard_match(pattern, &text)
+                    } else if pattern.is_ascii() && text.is_ascii() {
+                        text.eq_ignore_ascii_case(pattern)
                     } else {
-                        text == *pattern
-                    }
-                },
-                CriteriaOperator::Ne => {
-                    if has_wildcard {
-                        !wildcard_match(pattern, &text)
-                    } else {
-                        text != *pattern
-                    }
+                        text.to_lowercase() == pattern.to_lowercase()
+                    };
+                    equal == matches!(criteria.op, CriteriaOperator::Eq)
                 },
                 CriteriaOperator::Gt => text > *pattern,
                 CriteriaOperator::Ge => text >= *pattern,
@@ -249,6 +262,30 @@ mod tests {
             CriteriaOperator::Ne => {},
             _ => panic!("Expected Ne operator"),
         }
+    }
+
+    #[test]
+    fn text_criteria_match_case_and_escaped_wildcards_without_a_grid() {
+        for (pattern, text, expected) in [
+            ("BÉ*", "bébé", true),
+            ("~?", "?", true),
+            ("~?", "x", false),
+            ("~*", "*", true),
+            ("~*", "~", false),
+            ("*a?b", "A🪴B", true),
+            ("?*a", "a", false),
+            ("a*a", "aaa", true),
+            ("*ab*ac", "abababac", true),
+            ("*ab*ac", "ababaca", false),
+            ("**", "", true),
+        ] {
+            assert_eq!(wildcard_match(pattern, text), expected, "{pattern} {text}");
+        }
+        let text = "x".repeat(32_767);
+        let pattern = "?".repeat(250) + "*";
+        assert!(wildcard_match(&pattern, &text));
+        let numeric = CellValue::Int(123);
+        assert!(!matches_criteria(&numeric, &parse_criteria("*").unwrap()));
     }
 
     #[test]

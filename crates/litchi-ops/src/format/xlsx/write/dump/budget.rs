@@ -80,23 +80,14 @@ impl Projection {
     }
 }
 
-// XML entities and SpreadsheetML's escaped controls both expand the
-// inline value. Count their bytes without allocating a second string.
+// Catalog and application names use plain XML escaping.
 fn encoded_len(text: &str) -> usize {
     let mut len = text.len();
-    for (at, byte) in text.bytes().enumerate() {
+    for byte in text.bytes() {
         len += match byte {
             b'&' => 4,
             b'<' | b'>' => 3,
             b'"' | b'\'' => 5,
-            b'\t' | b'\n' | b'\r' => 0,
-            0..=31 => 6,
-            b'_' if text.as_bytes().get(at..at + 7).is_some_and(|s| {
-                s[1] == b'x' && s[6] == b'_' && s[2..6].iter().all(u8::is_ascii_hexdigit)
-            }) =>
-            {
-                6
-            },
             _ => 0,
         };
     }
@@ -141,7 +132,7 @@ impl Sheet {
         self.body += r#"<c r="" t="inlineStr" s="1"><is><t xml:space="preserve"></t></is></c>"#
             .len()
             + address.len()
-            + encoded_len(cell.text);
+            + Patch::inline_string_xml_len(cell.text);
         let dimension = if self.growth == 0 {
             self.first_ref = address.len();
             self.first_ref
@@ -187,9 +178,9 @@ pub(super) fn project(
     let (cells, added) = match cells.last()? {
         item if item.parent.as_deref() == Some("/") => {
             let name = item.props.as_ref()?.get(Key::wire("name"))?.as_text()?;
-            (&cells[..cells.len() - 1], name.len())
+            (&cells[..cells.len() - 1], name)
         },
-        _ => (cells, 0),
+        _ => (cells, ""),
     };
     let mut sheet = Sheet::default();
     let mut charge = 0usize;
@@ -199,10 +190,11 @@ pub(super) fn project(
     // Size the empty endpoint once. Its layout depends on enabled features.
     // No edits, history or replay snapshots are constructed.
     let blank = litchi_xlsx::Package::new().ok()?.retained_bytes();
-    // The name occurs in the catalog, its comparison key and the workbook XML.
+    // The decoded catalog name retains space for its encoded spelling.
+    // The endpoint also holds its comparison key and the workbook XML.
     let n = cells.len();
     let renamed = name != "Sheet1";
-    let base = blank - 3 * "Sheet1".len() + 2 * name.len() + encoded_len(name);
+    let base = blank - 3 * "Sheet1".len() + Patch::sheet_key_len(name) + 2 * encoded_len(name);
     let book = BOOK - "Sheet1".len() + encoded_len(name);
     if rename {
         charge = charge.saturating_add(blank + base);
@@ -255,19 +247,21 @@ fn trailing(
     mut charge: usize,
     endpoint: usize,
     mut xml: usize,
-    added: usize,
+    added: &str,
     settings: &Props<'_>,
     mode: Option<&str>,
 ) -> Projection {
     // Fixed payloads of an empty new sheet, its catalog entry and the
     // accompanying package changes. Names grow XML and catalog storage.
-    const ADD_SHEET: usize = 3521;
-    const SHEET_ENDPOINT: usize = 1177;
+    const SHEET_ENDPOINT: usize = 713 + Patch::sheet_entry_overhead();
+    const ADD_SHEET: usize = 2344 + SHEET_ENDPOINT;
     const APP_CREATION: usize = 2266;
-    if added != 0 {
-        charge = charge.saturating_add(2 * endpoint + ADD_SHEET + 4 * added);
-        charge = charge.saturating_add(2 * (SHEET_ENDPOINT + 3 * added));
-        xml += r#"<sheet name="" sheetId="2" r:id="rId3"/>"#.len() + added;
+    if !added.is_empty() {
+        let encoded = encoded_len(added);
+        let names = Patch::sheet_key_len(added) + 2 * encoded;
+        charge = charge.saturating_add(2 * endpoint + ADD_SHEET + names + encoded);
+        charge = charge.saturating_add(2 * (SHEET_ENDPOINT + names));
+        xml += r#"<sheet name="" sheetId="2" r:id="rId3"/>"#.len() + encoded;
     }
     charge = charge.saturating_add(2 * endpoint);
     let app = settings
@@ -282,7 +276,7 @@ fn trailing(
     let has_workbook_patch = mode.is_some()
         || settings.get(Key::wire("workbook.date1904")).is_some()
         || settings.get(Key::wire("firstSheet")).is_some();
-    let patch = workbook_patch(xml, added != 0) + if app.is_some() { xml } else { 0 };
+    let patch = workbook_patch(xml, !added.is_empty()) + if app.is_some() { xml } else { 0 };
     if has_workbook_patch {
         charge = charge.saturating_add(patch);
     }
@@ -371,8 +365,21 @@ mod tests {
     }
 
     #[test]
+    fn formatted_cell_charges_follow_spreadsheet_escaping() {
+        for text in ["A\r\nB", "_xABCD\r", "🌳_x0020_"] {
+            let mut cells = column("Sheet1");
+            cells[1].props = Some(
+                Props::new()
+                    .with(Key::wire("font.italic"), true)
+                    .with(Key::wire("value"), text),
+            );
+            check_price(cells, Props::new(), Props::new());
+        }
+    }
+
+    #[test]
     fn standalone_charges_match_the_native_writer() {
-        for name in ["Sheet1", "Sales"] {
+        for name in ["Sheet1", "Sales", "A&B_x0001_", "Été"] {
             let cells = column(name);
             check_price(cells.clone(), Props::new(), Props::new());
             check_price(
@@ -463,10 +470,16 @@ mod tests {
             let mut add = Item::new("add");
             add.parent = Some("/".into());
             add.kind = Some("sheet".into());
-            add.props = Some(Props::new().with(Key::wire("name"), "Notes"));
-            let mut two = cells.clone();
-            two.push(add);
-            check_price(two, Props::new().with(Key::wire("firstSheet"), 1), calc);
+            for name in ["Notes", "A&B_x0001_", "Été"] {
+                add.props = Some(Props::new().with(Key::wire("name"), name));
+                let mut two = cells.clone();
+                two.push(add.clone());
+                check_price(
+                    two,
+                    Props::new().with(Key::wire("firstSheet"), 1),
+                    calc.clone(),
+                );
+            }
         }
     }
 }

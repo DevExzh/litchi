@@ -23,7 +23,7 @@ pub(super) enum Drawable<'a> {
     Placeholder(&'a [u8]),
     Shape(&'a [u8]),
     GroupedShape(Option<u64>),
-    Other,
+    Other(Option<super::slide_drawable::Kind>),
 }
 
 // In a group the slide model exposes the ordered text, not child IDs.
@@ -377,7 +377,7 @@ fn classify<'a>(
     budget: &mut SemanticBudget,
     path: SemanticPath,
 ) -> ReadResult<Drawable<'a>> {
-    let mut kind = Drawable::Other;
+    let mut kind = Drawable::Other(None);
     for message in &object.messages {
         let data = message.data.as_slice();
         let next = match message.type_ {
@@ -445,9 +445,14 @@ fn classify<'a>(
                 }
                 Drawable::Group(children)
             },
-            _ => continue,
+            _ => {
+                if let Drawable::Other(embedded @ None) = &mut kind {
+                    *embedded = super::slide_drawable::embedded_kind(message.type_);
+                }
+                continue;
+            },
         };
-        if !matches!(kind, Drawable::Other) {
+        if !matches!(kind, Drawable::Other(_)) {
             return Err(invalid());
         }
         kind = next;

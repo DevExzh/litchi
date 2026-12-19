@@ -5,22 +5,26 @@
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
 use litchi_xlsb::Package;
-use litchi_xlsb::builder::{Builder, CellData, ColumnSpan, Worksheet};
+use litchi_xlsb::builder::{
+    Builder, CellData, CellTextFormat, CellTextFormats, ColumnSpan, Worksheet,
+};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::package::styles::{
     Border as XlsbBorder, BorderSide as XlsbBorderSide, BorderStyle as XlsbBorderStyle,
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
+use litchi_xlsb::package::{PhoneticString, SharedStringRun};
 use litchi_xlsb::styles::{self, CellFormat};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
-    Color, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, SheetStorage, Underline, Value,
-    Visibility, Workbook, Xf,
+    Color, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern, RichText, SheetStorage,
+    Underline, Value, Visibility, Workbook, Xf,
 };
 
 /// Formula text the XLSB compiler accepts: whole rows and columns become
@@ -104,6 +108,25 @@ fn border_line(workbook: &Workbook, line: &Line) -> Option<BorderLine> {
     })
 }
 
+fn xlsb_font(workbook: &Workbook, font: &Font) -> XlsbFont {
+    XlsbFont {
+        name: font.name.clone(),
+        size: f64::from(font.height) / 20.0,
+        color: argb(workbook, &font.color),
+        bold: font.bold,
+        italic: font.italic,
+        underline: font.underline != Underline::None,
+        strike: font.strike,
+    }
+}
+
+fn approximate_font(font: &Font) -> bool {
+    font.outline
+        || font.shadow
+        || font.script != crate::sheet::model::Script::Baseline
+        || !matches!(font.underline, Underline::None | Underline::Single)
+}
+
 /// The cell format of an XF, and whether it lost anything.
 fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     let styles = &workbook.styles;
@@ -122,10 +145,7 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         .get(xf.border as usize)
         .copied()
         .unwrap_or_default();
-    let mut lossy = font.outline
-        || font.shadow
-        || font.script != crate::sheet::model::Script::Baseline
-        || !matches!(font.underline, Underline::None | Underline::Single)
+    let mut lossy = approximate_font(&font)
         || !matches!(fill.pattern, Pattern::None | Pattern::Solid)
         || fill.gradient
         || border.diagonal.style != LineStyle::None
@@ -191,21 +211,11 @@ fn register_styles(
             recorder.degraded(Category::CellStyles, location, Reason::UnreadableSource)?;
             continue;
         };
-        let font = workbook
-            .styles
-            .fonts
-            .get(xf.font as usize)
-            .cloned()
-            .unwrap_or_default();
-        let font_id = builder.styles_mut().intern_font(XlsbFont {
-            name: font.name,
-            size: f64::from(font.height) / 20.0,
-            color: argb(workbook, &font.color),
-            bold: font.bold,
-            italic: font.italic,
-            underline: !matches!(font.underline, Underline::None),
-            strike: font.strike,
-        }) as u32;
+        let font = workbook.styles.fonts.get(xf.font as usize).map_or_else(
+            || xlsb_font(workbook, &Font::default()),
+            |font| xlsb_font(workbook, font),
+        );
+        let font_id = builder.styles_mut().intern_font(font) as u32;
         let fill_model = workbook
             .styles
             .fills
@@ -274,6 +284,186 @@ fn register_styles(
     Ok(indexes)
 }
 
+/// Run and pronunciation fonts can be absent from the cell format table.
+fn run_font(
+    workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, (u16, bool)>,
+    index: u32,
+) -> std::result::Result<(u16, bool), Reason> {
+    if let Some(&value) = fonts.get(&index) {
+        return Ok(value);
+    }
+    let font = workbook
+        .styles
+        .fonts
+        .get(index as usize)
+        .ok_or(Reason::UnreadableSource)?;
+    if !(1..=31).contains(&font.name.encode_utf16().count())
+        || !(20..=8191).contains(&font.height)
+        || font.family > 5
+    {
+        return Err(Reason::NotYetSupported);
+    }
+    let encoded = xlsb_font(workbook, font);
+    let approximate = !matches!(font.underline, Underline::None | Underline::Single)
+        || (!matches!(font.color, Color::Auto | Color::Indexed(64)) && encoded.color.is_none());
+    let details = styles::FontDetails {
+        effects: (u16::from(font.outline) << 4) | (u16::from(font.shadow) << 5),
+        script: match font.script {
+            crate::sheet::model::Script::Baseline => 0,
+            crate::sheet::model::Script::Superscript => 1,
+            crate::sheet::model::Script::Subscript => 2,
+        },
+        family: font.family,
+        charset: font.charset,
+        scheme: match objects.font_scheme(index) {
+            litchi_xlsx::style::cell_format::Scheme::None => 0,
+            litchi_xlsx::style::cell_format::Scheme::Major => 1,
+            litchi_xlsx::style::cell_format::Scheme::Minor => 2,
+        },
+    };
+    let id = builder
+        .styles_mut()
+        .intern_font_with_details(encoded, details);
+    let result = (
+        u16::try_from(id).map_err(|_| Reason::NotYetSupported)?,
+        approximate,
+    );
+    fonts.insert(index, result);
+    Ok(result)
+}
+
+/// Register each source font once. Validate UTF-16 boundaries before handing
+/// runs to the builder so a malformed style cannot discard the cell text.
+fn text_runs(
+    workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, (u16, bool)>,
+    string: &RichText,
+) -> std::result::Result<(Arc<[SharedStringRun]>, bool), Reason> {
+    if string.runs.len() > 0x7fff || string.text.encode_utf16().count() > 0x7fff {
+        return Err(Reason::NotYetSupported);
+    }
+    let mut chars = string.text.chars();
+    let mut offset = 0;
+    let mut approximate = false;
+    let mut runs = Vec::with_capacity(string.runs.len());
+    for run in &string.runs {
+        if !runs.is_empty() && run.start <= offset {
+            return Err(Reason::UnreadableSource);
+        }
+        while offset < run.start {
+            offset += chars.next().ok_or(Reason::UnreadableSource)?.len_utf16() as u32;
+        }
+        if offset != run.start || chars.as_str().is_empty() {
+            return Err(Reason::UnreadableSource);
+        }
+        let (font_id, lossy) = run_font(workbook, objects, builder, fonts, run.font)?;
+        approximate |= lossy;
+        runs.push(SharedStringRun {
+            character_index: u16::try_from(offset).map_err(|_| Reason::UnreadableSource)?,
+            font_id,
+        });
+    }
+    Ok((runs.into(), approximate))
+}
+
+fn pronunciation(
+    base: &str,
+    guide: &crate::sheet::model::Phonetic,
+    kind: litchi_xlsx::PhoneticType,
+    alignment: litchi_xlsx::PhoneticAlignment,
+) -> std::result::Result<PhoneticString, Reason> {
+    use litchi_xlsb::package::{PhoneticAlignment, PhoneticRun, PhoneticType};
+
+    let length = guide.text.encode_utf16().count();
+    if length > 0x7fff || guide.runs.len() > 0x7fff || base.encode_utf16().count() > 0x7fff {
+        return Err(Reason::NotYetSupported);
+    }
+    let mut offset = 0;
+    let mut runs = Vec::with_capacity(guide.runs.len());
+    for &(first, last, start, end) in &guide.runs {
+        if start != offset || end <= start || first >= last {
+            return Err(Reason::UnreadableSource);
+        }
+        runs.push(PhoneticRun {
+            phonetic_character_index: u16::try_from(start).map_err(|_| Reason::UnreadableSource)?,
+            base_character_index: u16::try_from(first).map_err(|_| Reason::UnreadableSource)?,
+            base_character_count: u16::try_from(last - first)
+                .map_err(|_| Reason::UnreadableSource)?,
+        });
+        offset = end;
+    }
+    if offset as usize != length {
+        return Err(Reason::UnreadableSource);
+    }
+    let result = PhoneticString {
+        text: guide.text.clone(),
+        runs,
+        font_id: 0,
+        phonetic_type: match kind {
+            litchi_xlsx::PhoneticType::HalfWidthKatakana => PhoneticType::HalfWidthKatakana,
+            litchi_xlsx::PhoneticType::FullWidthKatakana => PhoneticType::FullWidthKatakana,
+            litchi_xlsx::PhoneticType::Hiragana => PhoneticType::Hiragana,
+            litchi_xlsx::PhoneticType::NoConversion => PhoneticType::NoConversion,
+        },
+        alignment: match alignment {
+            litchi_xlsx::PhoneticAlignment::Left => PhoneticAlignment::Left,
+            litchi_xlsx::PhoneticAlignment::Center => PhoneticAlignment::Center,
+            litchi_xlsx::PhoneticAlignment::Distributed => PhoneticAlignment::Distributed,
+            litchi_xlsx::PhoneticAlignment::NoControl => PhoneticAlignment::NoControl,
+        },
+    };
+    result
+        .validate_ranges(base)
+        .map_err(|_| Reason::UnreadableSource)?;
+    Ok(result)
+}
+
+/// The two layers are independent. A malformed reading should not flatten
+/// the base formatting, or an invalid font change discard the guide.
+fn text_format(
+    workbook: &Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    builder: &mut Builder,
+    fonts: &mut HashMap<u32, (u16, bool)>,
+    index: u32,
+) -> (CellTextFormat, Option<Reason>) {
+    let string = &workbook.strings[index as usize];
+    let mut format = CellTextFormat::default();
+    let mut loss = None;
+    if !string.runs.is_empty() {
+        match text_runs(workbook, objects, builder, fonts, string) {
+            Ok((runs, approximate)) => {
+                format.runs = runs;
+                if approximate {
+                    loss = Some(Reason::Approximated);
+                }
+            },
+            Err(reason) => loss = Some(reason),
+        }
+    }
+    if let Some(guide) = &string.phonetic {
+        let (kind, alignment) = objects.phonetic_format(index);
+        let reading = pronunciation(&string.text, guide, kind, alignment).and_then(|mut result| {
+            let (id, approximate) = run_font(workbook, objects, builder, fonts, guide.font)?;
+            result.font_id = id;
+            if approximate && loss.is_none() {
+                loss = Some(Reason::Approximated);
+            }
+            Ok(result)
+        });
+        match reading {
+            Ok(item) => format.phonetic = Some(Arc::new(item)),
+            Err(reason) => loss = Some(reason),
+        }
+    }
+    (format, loss)
+}
+
 fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
     match value {
         Value::Blank => CellValue::Empty,
@@ -323,23 +513,33 @@ pub(crate) fn write(
     workbook: &Workbook,
     storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, storage, indexed_operands, false, recorder)
+    write_workbook(
+        workbook,
+        storage,
+        indexed_operands,
+        objects,
+        false,
+        recorder,
+    )
 }
 
 pub(crate) fn write_xlsx(
     workbook: &Workbook,
     storage: &[SheetStorage],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    write_workbook(workbook, storage, &[], true, recorder)
+    write_workbook(workbook, storage, &[], objects, true, recorder)
 }
 
 fn write_workbook(
     workbook: &Workbook,
     storage: &[SheetStorage],
     indexed_operands: &[(usize, String)],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     from_xlsx: bool,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
@@ -350,6 +550,14 @@ fn write_workbook(
         .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
+    use litchi_xlsx::calculation_properties::Mode;
+    builder
+        .calc_mut()
+        .set_mode(match objects.calculation_mode() {
+            Mode::Manual => litchi_xlsb::calc::Mode::Manual,
+            Mode::Automatic => litchi_xlsb::calc::Mode::Auto,
+            Mode::AutomaticExceptTables => litchi_xlsb::calc::Mode::AutoNoTables,
+        });
     let style_indexes = register_styles(workbook, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
@@ -432,6 +640,10 @@ fn write_workbook(
         );
     }
     let mut styled = Vec::new();
+    let mut string_runs = CellTextFormats::new();
+    let mut run_fonts = HashMap::new();
+    let mut newest_run = None;
+    let mut encoded_runs = HashMap::new();
     let mut streams = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
@@ -443,6 +655,8 @@ fn write_workbook(
         }
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
+        let mut rich_cells = Vec::new();
+        let mut rich_count = 0u64;
         let mut style_count = 0u64;
         let mut cell_count = 0u64;
         let mut arrays = Vec::new();
@@ -505,13 +719,22 @@ fn write_workbook(
                 && workbook
                     .strings
                     .get(index as usize)
-                    .is_some_and(|text| !text.runs.is_empty())
+                    .is_some_and(|text| !text.runs.is_empty() || text.phonetic.is_some())
             {
-                recorder.degraded(
-                    Category::CharacterFormatting,
-                    location,
-                    Reason::NotYetSupported,
-                )?;
+                rich_count += count;
+                if rich_count <= MAX_FORMATTED_CELLS as u64 {
+                    rich_cells.push((cell.row, cell.column, last, index));
+                } else {
+                    recorder.degraded(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::ExceedsTargetLimit {
+                            limit: crate::report::TargetLimit::CellFormats,
+                            value: rich_count,
+                            maximum: MAX_FORMATTED_CELLS as u64,
+                        },
+                    )?;
+                }
             }
             if stream {
                 let (_, max_col) = bounds.get_or_insert((0, 0u32));
@@ -564,6 +787,51 @@ fn write_workbook(
                 recorder.converted(Category::Formulas, 1);
             } else {
                 recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+            }
+        }
+        // Installed array groups can replace a string cell with a formula
+        // cache. Only scalar string cells participate in the shared table.
+        for (row, column, last, index) in rich_cells {
+            let location = Location::Cell {
+                sheet: sheet_index,
+                row,
+                column,
+            };
+            // New strings normally arrive in index order. Keep the newest
+            // format for adjacent repeats, and grow the map only for older
+            // indices that occur again or arrive out of order.
+            let mut encode = || text_format(workbook, objects, &mut builder, &mut run_fonts, index);
+            if newest_run.as_ref().is_none_or(|(id, _)| index > *id) {
+                newest_run = Some((index, encode()));
+            }
+            let (format, loss) = match &newest_run {
+                Some((id, cached)) if index == *id => cached,
+                _ => encoded_runs.entry(index).or_insert_with(encode),
+            };
+            if let Some(reason) = loss {
+                recorder.degraded(Category::CharacterFormatting, location, reason.clone())?;
+            }
+            if format.runs.is_empty() && format.phonetic.is_none() {
+                continue;
+            }
+            for col in column..=last {
+                if stream || matches!(target.get_cell(row, col), Some(CellValue::String(_))) {
+                    let mut value = format.clone();
+                    value.show_phonetic =
+                        value.phonetic.is_some() && objects.shows_phonetic(sheet_index, row, col);
+                    string_runs.insert((sheet_index, row, col), value);
+                    recorder.converted(Category::CharacterFormatting, 1);
+                } else {
+                    recorder.degraded(
+                        Category::CharacterFormatting,
+                        Location::Cell {
+                            sheet: sheet_index,
+                            row,
+                            column: col,
+                        },
+                        Reason::NotYetSupported,
+                    )?;
+                }
             }
         }
         recorder.converted(Category::Cells, cell_count);
@@ -712,8 +980,10 @@ fn write_workbook(
             );
             recorder.converted(Category::AutoFilters, 1);
         }
-        if sheet.page_setup != crate::sheet::model::PageSetup::default() {
+        let first_page = objects.first_page_number(sheet_index);
+        if sheet.page_setup != crate::sheet::model::PageSetup::default() || first_page.is_some() {
             let setup = &sheet.page_setup;
+            target.set_first_page_number(first_page);
             target.set_page_setup(litchi_xlsb::PageSetup {
                 paper_size: setup.paper_size.map(u32::from),
                 scale: setup.scale.map(u32::from),
@@ -742,8 +1012,7 @@ fn write_workbook(
                 recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
             }
             let mut missing_text = setup.header.is_some() || setup.footer.is_some();
-            if from_xlsx
-                && missing_text
+            if missing_text
                 && target
                     .set_header_footer(setup.header.as_deref(), setup.footer.as_deref())
                     .is_ok()
@@ -777,45 +1046,55 @@ fn write_workbook(
             Reason::NotYetSupported,
         )?;
     }
-    builder.set_active_tab(workbook.active_sheet);
+    drop(newest_run);
+    drop(encoded_runs);
+    drop(run_fonts);
+    builder
+        .set_first_tab(workbook.first_visible_sheet)
+        .set_active_tab(workbook.active_sheet);
     let mut package = builder
-        .build_with_cells(|index| {
-            let (row, column, formulas) = streams[index].take()?;
-            let mut formulas = formulas.into_iter().peekable();
-            let cells =
-                crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
-                    .filter(|(cell, _)| {
-                        cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
-                    })
-                    .flat_map(|(cell, last)| (cell.column..=last).map(move |column| (cell, column)))
-                    .map(move |(cell, col)| {
-                        let plain = cell_value(workbook, &cell.value);
-                        let data = if let Some((_, parsed)) =
-                            formulas.next_if(|(at, _)| *at == (cell.row, col))
-                        {
-                            CellData {
-                                value: CellValue::Formula {
-                                    formula: String::new(),
-                                    cached_value: Some(Box::new(plain)),
-                                    is_array: false,
-                                    array_range: None,
-                                },
-                                style: 0,
-                                formula_binary: Some(parsed),
-                                formula_flags: if cell.value == Value::Blank { 2 } else { 0 },
-                            }
-                        } else {
-                            CellData {
-                                value: plain,
-                                style: 0,
-                                formula_binary: None,
-                                formula_flags: 0,
-                            }
-                        };
-                        (cell.row, col, data)
-                    });
-            Some((row, column, cells))
-        })
+        .build_with_cell_text(
+            |index| {
+                let (row, column, formulas) = streams[index].take()?;
+                let mut formulas = formulas.into_iter().peekable();
+                let cells =
+                    crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
+                        .filter(|(cell, _)| {
+                            cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
+                        })
+                        .flat_map(|(cell, last)| {
+                            (cell.column..=last).map(move |column| (cell, column))
+                        })
+                        .map(move |(cell, col)| {
+                            let plain = cell_value(workbook, &cell.value);
+                            let data = if let Some((_, parsed)) =
+                                formulas.next_if(|(at, _)| *at == (cell.row, col))
+                            {
+                                CellData {
+                                    value: CellValue::Formula {
+                                        formula: String::new(),
+                                        cached_value: Some(Box::new(plain)),
+                                        is_array: false,
+                                        array_range: None,
+                                    },
+                                    style: 0,
+                                    formula_binary: Some(parsed),
+                                    formula_flags: if cell.value == Value::Blank { 2 } else { 0 },
+                                }
+                            } else {
+                                CellData {
+                                    value: plain,
+                                    style: 0,
+                                    formula_binary: None,
+                                    formula_flags: 0,
+                                }
+                            };
+                            (cell.row, col, data)
+                        });
+                Some((row, column, cells))
+            },
+            string_runs,
+        )
         .map_err(write_error)?;
     // Cell formats. The package edit applies one cell at a time; past a
     // ceiling the formats are reported instead of applied.

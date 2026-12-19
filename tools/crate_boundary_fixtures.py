@@ -324,7 +324,7 @@ def add_iwa_table_cell_read_scaffold(
         if cells_source is not None
         else (
             "use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;\n"
-            "use crate::cell_value::decode_cell_value;\n"
+            "use crate::cell_value::decode_cell_value_with_cache;\n"
             "pub struct TableDimensions;\n"
             "pub struct TileReference;\n"
             "pub struct CellSource<'source> { bytes: &'source [u8] }\n"
@@ -333,7 +333,7 @@ def add_iwa_table_cell_read_scaffold(
             "pub trait TableCellReadBudget { type Error; }\n"
             "pub trait CellValueSink<Budget: TableCellReadBudget> {}\n"
             "pub fn read_table_cells() {\n"
-            "    let _ = decode_cell_value;\n"
+            "    let _ = decode_cell_value_with_cache;\n"
             "    let _ = storage::decode_tile_with_visitor;\n"
             "}\n"
         ),

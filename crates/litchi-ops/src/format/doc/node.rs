@@ -766,6 +766,10 @@ impl<'a> NodeProps<'a> {
                     .or(run.properties().is_hidden)
                     .map(Value::Bool),
                 16 => run.properties().is_double_strikethrough.map(Value::Bool),
+                17 => run.properties().is_outline.map(Value::Bool),
+                18 => run.properties().is_shadow.map(Value::Bool),
+                19 => run.properties().is_emboss.map(Value::Bool),
+                20 => run.properties().is_imprint.map(Value::Bool),
                 _ => None,
             },
             Self::Table(table) => match index {

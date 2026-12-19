@@ -247,7 +247,14 @@ impl Builder {
         // iTabRatio (4): 0 means auto
         temp_writer.write_u32(0)?;
         // itabFirst (4): first visible bundle sheet index
-        temp_writer.write_u32(0)?;
+        let first_tab = self
+            .first_tab
+            .filter(|&tab| tab < self.sheet_order.len())
+            .unwrap_or(0);
+        temp_writer.write_u32(
+            u32::try_from(first_tab)
+                .map_err(|_| Error::InvalidFormula("leftmost workbook sheet index overflow"))?,
+        )?;
         // itabCur (4): active sheet index. The public workbook API exposes
         // worksheets, so choose the first worksheet when a chart sheet was
         // inserted before it in the complete workbook tab order.

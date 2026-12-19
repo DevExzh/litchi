@@ -35,6 +35,20 @@ pub use crate::writer::{
     VerticalAnchor, Worksheet, Wrap,
 };
 
+/// Formatting and pronunciation for a scalar string cell.
+#[derive(Debug, Clone, Default)]
+pub struct CellTextFormat {
+    /// Changes at UTF-16 boundaries, using fonts in the builder's style table.
+    pub runs: std::sync::Arc<[crate::package::SharedStringRun]>,
+    /// Pronunciation text, base ranges and the font used to display them.
+    pub phonetic: Option<std::sync::Arc<crate::package::PhoneticString>>,
+    /// Visibility is local to the cell, even when another cell shares the text.
+    pub show_phonetic: bool,
+}
+
+/// String formatting keyed by zero-based worksheet ordinal, row and column.
+pub type CellTextFormats = std::collections::BTreeMap<(usize, u32, u32), CellTextFormat>;
+
 /// Shared worksheet-chart authoring values.
 pub mod chart {
     pub use litchi_spreadsheet_drawing::chart::builder::{

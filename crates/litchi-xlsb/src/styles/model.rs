@@ -201,7 +201,7 @@ pub struct CellFormat {
 }
 
 /// Additional character formatting in an XLSB font record.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FontDetails {
     /// Font effect flags from the Excel font record.
     pub effects: u16,

@@ -11,6 +11,1475 @@ use litchi_sheet::view::{Pane, Split, State};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb];
 
+fn replace_xlsx_xml(input: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(input, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new(path).unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    assert_eq!(xml.matches(from).count(), 1);
+    let updated = xml.replace(from, to);
+    package
+        .replace_part_payloads(vec![(uri, updated.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn binary_returns_to_xml_keep_literal_cell_and_cached_formula_escapes() {
+    use litchi_xlsx::{Cell, Value};
+
+    let input = replace_xlsx_xml(
+        include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx"),
+        "/xl/worksheets/sheet1.xml",
+        "</x:row>",
+        concat!(
+            r#"<x:c r="B1" t="inlineStr"><x:is><x:t>z_x005F_x0041_w</x:t></x:is></x:c>"#,
+            r#"<x:c r="C1" t="inlineStr"><x:is><x:r><x:rPr><x:b/></x:rPr><x:t>_x005F_x000D_</x:t></x:r>"#,
+            r#"<x:r><x:t>&amp;_x000D_😀</x:t></x:r></x:is></x:c>"#,
+            r#"<x:c r="D1" t="str"><x:f>B1</x:f><x:v>z_x005F_x0041_w</x:v></x:c>"#,
+            r#"<x:c r="E1" t="inlineStr"><x:is><x:t>_x005F_x0041_x000B_</x:t></x:is></x:c>"#,
+            r#"<x:c r="F1" t="str"><x:f>"_x005F_"</x:f><x:v>_x005F_x005F_</x:v></x:c>"#,
+            "</x:row>",
+        ),
+    );
+    let check = |bytes: &[u8]| {
+        let document = litchi_xlsx::Package::from_bytes(bytes).unwrap();
+        let sheet = document.workbook().sheet(0usize).unwrap().unwrap();
+        let mut strings = Vec::new();
+        for address in ["B1", "C1", "D1", "E1", "F1"] {
+            let value = match sheet.cell(address).unwrap().stored().unwrap() {
+                Cell::Value(value) if matches!(address, "B1" | "C1" | "E1") => value,
+                Cell::Formula(formula) if matches!(address, "D1" | "F1") => {
+                    assert_eq!(
+                        formula.text(),
+                        if address == "D1" {
+                            "B1"
+                        } else {
+                            r#""_x005F_""#
+                        }
+                    );
+                    formula.cached().unwrap().value()
+                },
+                other => panic!("unexpected {address} cell: {other:?}"),
+            };
+            let Value::Text(text) = value else {
+                panic!("expected text in {address}");
+            };
+            strings.push(text.as_str());
+        }
+        assert_eq!(
+            strings,
+            [
+                "z_x0041_w",
+                "_x000D_&\r😀",
+                "z_x0041_w",
+                "_x0041\u{b}",
+                "_x005F_"
+            ]
+        );
+    };
+    check(&input);
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let binary = convert(&input, target, &strict).unwrap();
+        let xml = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+        check(&xml.output);
+    }
+}
+
+#[test]
+fn unresolved_shared_formulas_report_the_follower_without_discarding_the_master() {
+    use litchi_convert::Location;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/FormatConditionTests.xlsx");
+    // The shared groups start above the cells that actually carry expressions.
+    // The reader can preserve those expressions, but cannot infer their followers.
+    for target in [
+        FileFormat::Xls,
+        FileFormat::Xlsb,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
+    ] {
+        let result = convert(source, target, &Options::new()).unwrap();
+        let mut rows = result
+            .report
+            .findings()
+            .iter()
+            .filter_map(|item| match item.location {
+                Location::Cell {
+                    sheet: 1,
+                    row,
+                    column: 0,
+                } if item.category == Category::Formulas
+                    && item.reason == Reason::CachedValueOnly =>
+                {
+                    Some(row + 1)
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        assert_eq!(rows, [25, 30, 31], "{target:?}");
+    }
+}
+
+#[test]
+fn shared_formula_loss_distinguishes_saved_results_and_refuses_strict_exports() {
+    use litchi_convert::Location;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for (cache, expected) in [
+        ("<x:v>0</x:v>", Reason::CachedValueOnly),
+        ("", Reason::FormulaNotTranslatable),
+    ] {
+        let input = replace_xlsx_xml(
+            source,
+            "/xl/worksheets/sheet1.xml",
+            "</x:row>",
+            &format!(r#"<x:c r="B1"><x:f t="shared" si="7"/>{cache}</x:c></x:row>"#),
+        );
+        for target in [FileFormat::Xls, FileFormat::Xlsb] {
+            let result = convert(&input, target, &Options::new()).unwrap();
+            let findings = result.report.findings();
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            assert_eq!(findings[0].category, Category::Formulas);
+            assert_eq!(
+                findings[0].location,
+                Location::Cell {
+                    sheet: 0,
+                    row: 0,
+                    column: 1
+                }
+            );
+            assert_eq!(findings[0].reason, expected);
+            assert!(matches!(
+                convert(&input, target, &strict),
+                Err(Error::LossRefused { finding }) if *finding == findings[0]
+            ));
+        }
+    }
+}
+
+#[test]
+fn shared_formula_loss_survives_a_full_sample_of_repaired_masters() {
+    use std::fmt::Write;
+
+    let source = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let mut rows = String::new();
+    for row in 2..=1025 {
+        write!(rows, r#"<x:row r="{row}"><x:c r="A{row}"><x:f t="shared" si="{row}">1+1</x:f><x:v>2</x:v></x:c></x:row>"#).unwrap();
+    }
+    let with_rows = |rows: &str| {
+        replace_xlsx_xml(
+            source,
+            "/xl/worksheets/sheet1.xml",
+            "</x:sheetData>",
+            &format!("{rows}</x:sheetData>"),
+        )
+    };
+    // Each malformed master still carries its own complete expression.
+    convert(&with_rows(&rows), FileFormat::Xls, &strict).unwrap();
+    rows.push_str(
+        r#"<x:row r="1026"><x:c r="A1026"><x:f t="shared" si="1"/><x:v>2</x:v></x:c></x:row>"#,
+    );
+    let input = with_rows(&rows);
+    let source = litchi_xlsx::Package::from_bytes(&input).unwrap();
+    let sheet = source.workbook().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.tolerance_report().unwrap().unrecorded(), 1);
+    assert_eq!(
+        sheet
+            .tolerance_report()
+            .unwrap()
+            .discarded_shared_formulas(),
+        1
+    );
+    assert!(matches!(
+        convert(&input, FileFormat::Xls, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::Formulas
+    ));
+}
+
+#[test]
+fn implicit_inline_cells_keep_run_boundaries_in_strict_conversions() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let formatted = replace_xlsx_xml(
+        input,
+        "/xl/worksheets/sheet1.xml",
+        r#"<x:t xml:space="preserve">more text"#,
+        r#"<x:rPr><x:b/></x:rPr><x:t xml:space="preserve">more text"#,
+    );
+    for (source, bold) in [(input.as_slice(), false), (formatted.as_slice(), true)] {
+        let package = litchi_xlsx::Package::from_bytes(source).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        let rich = sheet.rich_text("A1").unwrap().unwrap();
+        assert_eq!(rich.text(), "😜more text");
+        assert_eq!(rich.runs().len(), 2);
+        assert_eq!(rich.runs()[1].is_formatted(), bold);
+        convert(source, FileFormat::Xls, &strict).unwrap();
+        let converted = convert(source, FileFormat::Xlsb, &strict).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(0, 0).unwrap();
+        let text = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(text.text, rich.text());
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+        let font = book
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert_eq!(font.bold, bold);
+    }
+}
+
+#[test]
+fn indexed_rich_strings_and_readings_allow_a_utf8_byte_order_mark() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let item = r#"<r><rPr><b/></rPr><t>南</t></r><r><t>北</t></r>"#;
+    let reading = r#"<rPh sb="0" eb="2"><t>なんぼく</t></rPh><phoneticPr fontId="0"/>"#;
+    let shared = "/xl/sharedStrings.xml";
+    let worksheet = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(input, shared, "<t>EXCEL_REVISIONS_014</t>", item);
+    let source = replace_xlsx_xml(
+        &source,
+        shared,
+        "<t>Value_014</t>",
+        &format!("{item}{reading}"),
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        worksheet,
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c t="inlineStr"><is>{item}</is></c>"#),
+    );
+    let source = replace_xlsx_xml(&source, shared, "<?xml", "\u{feff}<?xml");
+    let source = replace_xlsx_xml(&source, worksheet, "<?xml", "\u{feff}<?xml");
+    let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+    for cell in ["B1", "A1", "A1", "B1"] {
+        let rich = sheet.rich_text(cell).unwrap().unwrap();
+        assert_eq!(rich.text(), "南北");
+        assert!(rich.runs()[0].font().unwrap().bold);
+    }
+    let readings = sheet.readings().unwrap();
+    let annotated = readings
+        .get(litchi_xlsx::Address::from_a1("A2").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(annotated.guide.text, "なんぼく");
+    assert_eq!(annotated.rich_text.unwrap().text(), "南北");
+    let result = convert(
+        &source,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    for (row, column) in [(0, 0), (0, 1), (1, 0)] {
+        let cell = sheet.get_cell(row, column).unwrap();
+        let rich = &workbook.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(rich.text, "南北");
+        assert_eq!(rich.runs.len(), 2);
+        assert_eq!(rich.phonetic.is_some(), row == 1);
+    }
+}
+
+#[test]
+fn extension_runs_cannot_add_text_or_formatting_to_excel_cells() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let sheet = "/xl/worksheets/sheet1.xml";
+    let item = concat!(
+        "<other:r><other:t>hidden</other:t></other:r>",
+        "<r><rPr><b/><other:i/></rPr><t>Alpha</t><other:t>unrelated</other:t></r>",
+        "<s:r><s:t>Omega</s:t></s:r>",
+    );
+    let bindings = r#"xmlns:other="urn:extension" xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
+    let source = replace_xlsx_xml(input, shared, "<sst ", &format!("<sst {bindings} "));
+    let source = replace_xlsx_xml(&source, shared, "<t>EXCEL_REVISIONS_014</t>", item);
+    let source = replace_xlsx_xml(
+        &source,
+        sheet,
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c r="B1" t="inlineStr" {bindings}><is>{item}</is></c>"#),
+    );
+    let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let worksheet = package.workbook().sheet(0usize).unwrap().unwrap();
+    let result = convert(
+        &source,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    for (column, cell) in [(0, "A1"), (1, "B1")] {
+        let value = sheet.get_cell(0, column).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "AlphaOmega");
+        assert_eq!(text.runs.len(), 2);
+        assert_eq!(text.runs[1].character_index, 5);
+        let font = workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert!(font.bold && !font.italic);
+        // A run rewrite would discard extension elements.
+        assert!(worksheet.has_rich_text(cell).unwrap());
+        assert!(worksheet.rich_text(cell).unwrap().is_none());
+    }
+}
+
+#[test]
+fn formatted_inline_cells_resolve_source_addresses_and_ignore_empty_run_offsets() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/InlineString.xlsx");
+    let path = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(
+        input,
+        path,
+        r#"<x:t xml:space="preserve">more text"#,
+        r#"<x:rPr><x:i/></x:rPr><x:t xml:space="preserve">more text"#,
+    );
+    let empty = "<x:r><x:rPr><x:b/></x:rPr><x:t/></x:r>";
+    let source = replace_xlsx_xml(
+        &source,
+        path,
+        "<x:rPr><x:i/>",
+        &format!("<x:t/></x:r>{empty}<x:r><x:rPr><x:i/>"),
+    );
+    let source = replace_xlsx_xml(&source, path, "</x:is>", &format!("{empty}</x:is>"));
+    for reference in ["a1", "&#65;1", "A1"] {
+        let source = replace_xlsx_xml(
+            &source,
+            path,
+            r#"<x:c t="inlineStr">"#,
+            &format!(r#"<x:c r="{reference}" t="inlineStr">"#),
+        );
+        let package = litchi_xlsx::Package::from_bytes(&source).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        assert_eq!(sheet.rich_text("A1").unwrap().is_some(), reference == "A1");
+        let result = convert(
+            &source,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let workbook = package.workbook().unwrap();
+        let sheet = workbook.worksheet(0).unwrap();
+        let value = sheet.get_cell(0, 0).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "😜more text");
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+        let font = workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        assert!(font.italic && !font.bold);
+    }
+}
+
+#[test]
+fn excel_runs_follow_the_selected_compatibility_branch() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let worksheet = "/xl/worksheets/sheet1.xml";
+    let source = replace_xlsx_xml(
+        input,
+        shared,
+        "<sst ",
+        concat!(
+            r#"<sst xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+            r#"xmlns:future="urn:future" mc:Ignorable="future" "#,
+        ),
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        worksheet,
+        "<worksheet ",
+        r#"<worksheet xmlns:future="urn:future" "#,
+    );
+    let first = "<r><rPr><b/></rPr><t>Alpha</t></r>";
+    let second = "<r><rPr><i/></rPr><t>Omega</t></r>";
+    let alternate = |content: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="future">{}</mc:Choice><mc:Fallback>{content}</mc:Fallback></mc:AlternateContent>"#,
+            content.replace("Omega", "inactive")
+        )
+    };
+    for entire in [true, false] {
+        let item = |name: &str| {
+            if entire {
+                alternate(&format!("<{name}>{first}{second}</{name}>"))
+            } else {
+                format!("<{name}>{first}{}</{name}>", alternate(second))
+            }
+        };
+        let shared = replace_xlsx_xml(
+            &source,
+            shared,
+            "<si><t>EXCEL_REVISIONS_014</t></si>",
+            &item("si"),
+        );
+        let bytes = replace_xlsx_xml(
+            &shared,
+            worksheet,
+            r#"<c r="B1" t="s"><v>1</v></c>"#,
+            &format!(r#"<c r="B1" t="inlineStr">{}</c>"#, item("is")),
+        );
+        let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        let sheet = package.workbook().sheet(0usize).unwrap().unwrap();
+        for address in ["A1", "B1"] {
+            assert!(sheet.has_rich_text(address).unwrap());
+            let runs = sheet.display_runs(address).unwrap().unwrap();
+            assert_eq!(runs.text(), "AlphaOmega");
+            assert!(sheet.rich_text(address).unwrap().is_none());
+        }
+        let result = convert(
+            &bytes,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let binary = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let book = binary.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        for col in 0..2 {
+            let c = sheet.get_cell(0, col).unwrap();
+            let rich = &book.shared_strings()[c.shared_string_index().unwrap()];
+            assert_eq!(rich.text, "AlphaOmega");
+            assert_eq!(rich.runs.len(), 2);
+            let first = book
+                .styles()
+                .get_font(usize::from(rich.runs[0].font_id))
+                .unwrap();
+            let second = book
+                .styles()
+                .get_font(usize::from(rich.runs[1].font_id))
+                .unwrap();
+            assert!(first.bold && second.italic);
+        }
+    }
+}
+
+#[test]
+fn shared_run_identity_keeps_equal_text_with_distinct_fonts_across_sheets() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let shared = "/xl/sharedStrings.xml";
+    let input = replace_xlsx_xml(
+        input,
+        shared,
+        "<t>EXCEL_REVISIONS_014</t>",
+        "<r><rPr><b/></rPr><t>same</t></r>",
+    );
+    let input = replace_xlsx_xml(
+        &input,
+        shared,
+        "<t>Fixture ID: excel-revisions-014</t>",
+        "<r><rPr><i/></rPr><t>same</t></r>",
+    );
+    let input = replace_xlsx_xml(
+        &input,
+        "/xl/worksheets/sheet2.xml",
+        r#"<c r="A1" t="s"><v>7</v></c><c r="B1" t="s"><v>8</v></c>"#,
+        r#"<c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>0</v></c>"#,
+    );
+    let package = litchi_xlsx::Package::from_bytes(&input).unwrap();
+    let keys = |sheet: usize| {
+        let sheet = package.workbook().sheet(sheet).unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        [0, 1].map(|col| {
+            readings
+                .shared_key(litchi_xlsx::Address::at(0, col).unwrap())
+                .unwrap()
+        })
+    };
+    let [a, b] = keys(0);
+    assert_ne!(a, b);
+    assert_eq!(keys(1), [b, a]);
+
+    let output = convert(
+        &input,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let binary = litchi_xlsb::Package::from_bytes(&output.output).unwrap();
+    let book = binary.workbook().unwrap();
+    for sheet in 0..2 {
+        let page = book.worksheet(sheet).unwrap();
+        for column in 0..2 {
+            let cell = page.get_cell(0, column).unwrap();
+            let item = &book.shared_strings()[cell.shared_string_index().unwrap()];
+            assert_eq!(item.text, "same");
+            assert_eq!(item.runs.len(), 1);
+            let font = book
+                .styles()
+                .get_font(usize::from(item.runs[0].font_id))
+                .unwrap();
+            assert_eq!(font.bold, sheet == column as usize);
+            assert_ne!(font.bold, font.italic);
+        }
+    }
+}
+
+#[test]
+fn xlsb_import_keeps_the_formatting_in_native_shared_strings() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb");
+    for target in [FileFormat::Xlsx, FileFormat::Xls] {
+        let converted = convert(input, target, &Options::new()).unwrap();
+        let bytes = if target == FileFormat::Xls {
+            convert(&converted.output, FileFormat::Xlsx, &Options::new())
+                .unwrap()
+                .output
+        } else {
+            converted.output
+        };
+        let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        let sheet = package.workbook().sheet("Sheet1").unwrap().unwrap();
+        let rich = sheet.rich_text("A2").unwrap().unwrap();
+        assert_eq!(rich.text(), "RICH_TEXT_015 bold italic");
+        let runs = rich.runs();
+        assert_eq!(
+            runs.iter().map(|run| run.text()).collect::<Vec<_>>(),
+            ["RICH_TEXT_015 ", "bold", " ", "italic"]
+        );
+        for (run, expected) in runs[1..]
+            .iter()
+            .zip([(true, false), (false, false), (false, true)])
+        {
+            let font = run.font().unwrap();
+            assert_eq!((font.bold, font.italic), expected);
+            assert_eq!(font.name.as_deref(), Some("Aptos Narrow"));
+            assert_eq!(font.size, Some(12.0));
+            if target == FileFormat::Xlsx {
+                assert_eq!(
+                    font.scheme,
+                    Some(litchi_xlsx::style::cell_format::Scheme::Minor)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn xlsb_export_preserves_native_font_changes_and_plain_prefixes() {
+    for input in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx").as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xls").as_slice(),
+    ] {
+        let converted = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(1, 0).unwrap();
+        let rich = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        assert_eq!(rich.text, "RICH_TEXT_015 bold italic");
+        assert_eq!(
+            rich.runs
+                .iter()
+                .map(|run| run.character_index)
+                .collect::<Vec<_>>(),
+            [14, 18, 19]
+        );
+        for (run, expected) in rich
+            .runs
+            .iter()
+            .zip([(true, false), (false, false), (false, true)])
+        {
+            let font = book.styles().get_font(usize::from(run.font_id)).unwrap();
+            assert_eq!((font.bold, font.italic), expected);
+            assert_eq!((&*font.name, font.size), ("Aptos Narrow", 12.0));
+        }
+        assert_eq!(converted.report.converted(Category::CharacterFormatting), 1);
+    }
+}
+
+#[test]
+fn excel_theme_schemes_distinguish_matching_run_and_reading_fonts() {
+    use litchi_xlsx::style::cell_format::Scheme;
+
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let input = replace_xlsx_xml(
+        input,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        concat!(
+            r#"<r><rPr><rFont val="Calibri"/><scheme val="major"/></rPr><t>上</t></r>"#,
+            r#"<r><rPr><rFont val="Calibri"/></rPr><t>中</t></r>"#,
+            r#"<r><rPr><rFont val="Calibri"/><scheme val="minor"/></rPr><t>下</t></r>"#,
+            r#"<r><t>。</t></r>"#,
+            r#"<rPh sb="0" eb="1"><t>うえ</t></rPh><phoneticPr fontId="0"/>"#,
+        ),
+    );
+    for (scheme, xml, code) in [
+        (Scheme::None, "", 0),
+        (Scheme::Major, r#"<scheme val="major"/>"#, 1),
+        (Scheme::Minor, r#"<scheme val="minor"/>"#, 2),
+    ] {
+        let input = replace_xlsx_xml(&input, "/xl/styles.xml", r#"<scheme val="minor"/>"#, xml);
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let output = convert(&input, FileFormat::Xlsb, &strict).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&output.output).unwrap();
+        let book = package.workbook().unwrap();
+        let sheet = book.worksheet(0).unwrap();
+        let cell = sheet.get_cell(0, 0).unwrap();
+        let rich = &book.shared_strings()[cell.shared_string_index().unwrap()];
+        let theme = |id| book.style_details().font(usize::from(id)).unwrap().scheme;
+        assert_eq!(
+            rich.runs
+                .iter()
+                .map(|r| theme(r.font_id))
+                .collect::<Vec<_>>(),
+            [1, 0, 2, code]
+        );
+        assert_eq!(theme(rich.phonetic.as_ref().unwrap().font_id), code);
+
+        let back = convert(&output.output, FileFormat::Xlsx, &strict).unwrap();
+        let package = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        let sheet = package.workbook().sheet(0).unwrap().unwrap();
+        let readings = sheet.readings().unwrap();
+        let reading = readings
+            .get(litchi_xlsx::Address::at(0, 0).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reading.font.unwrap().scheme().unwrap_or(Scheme::None),
+            scheme
+        );
+        let runs = reading.rich_text.unwrap().runs();
+        assert_eq!(
+            runs.iter()
+                .map(|r| r.font().unwrap().scheme)
+                .collect::<Vec<_>>(),
+            [
+                Some(Scheme::Major),
+                None,
+                Some(Scheme::Minor),
+                (scheme != Scheme::None).then_some(scheme)
+            ]
+        );
+    }
+}
+
+#[test]
+fn xlsb_text_offsets_use_utf16_and_report_unrepresentable_fonts() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    for (properties, loss) in [
+        ("<b/>", None),
+        ("<b></b>", None),
+        (
+            r#"<vertAlign val="superscript"/><outline/><shadow val="0"/><charset val="128"/>"#,
+            None,
+        ),
+        (r#"<vertAlign val="subscript"/><shadow/>"#, None),
+        (r#"<u val="double"/>"#, Some(Reason::Approximated)),
+        (
+            r#"<rFont val="An exceptionally long typeface name"/>"#,
+            Some(Reason::NotYetSupported),
+        ),
+    ] {
+        let source = replace_xlsx_xml(
+            input,
+            "/xl/sharedStrings.xml",
+            "<t>EXCEL_REVISIONS_014</t>",
+            &format!("<r><t>🎼</t></r><r><rPr>{properties}</rPr><t>音</t></r>"),
+        );
+        let result = convert(&source, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let workbook = package.workbook().unwrap();
+        let sheet = workbook.worksheet(0).unwrap();
+        let value = sheet.get_cell(0, 0).unwrap();
+        let text = &workbook.shared_strings()[value.shared_string_index().unwrap()];
+        assert_eq!(text.text, "🎼音");
+        let strict = convert(
+            &source,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail),
+        );
+        if let Some(loss) = loss {
+            assert!(
+                result.report.findings().iter().any(|item| {
+                    item.category == Category::CharacterFormatting && item.reason == loss
+                }),
+                "{properties} {:?}",
+                result.report.findings()
+            );
+            assert!(matches!(strict, Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting && finding.reason == loss));
+            if loss == Reason::NotYetSupported {
+                assert!(text.runs.is_empty());
+                continue;
+            }
+        } else {
+            strict.unwrap();
+        }
+        assert_eq!(text.runs.len(), 1);
+        assert_eq!(text.runs[0].character_index, 2);
+        if properties.starts_with("<b") {
+            assert!(
+                workbook
+                    .styles()
+                    .get_font(usize::from(text.runs[0].font_id))
+                    .unwrap()
+                    .bold
+            );
+        }
+        let details = workbook
+            .style_details()
+            .font(usize::from(text.runs[0].font_id))
+            .unwrap();
+        if properties.contains("superscript") {
+            assert_eq!(
+                (details.script, details.effects & 0x30, details.charset),
+                (1, 0x10, 128)
+            );
+        } else if properties.contains("subscript") {
+            assert_eq!((details.script, details.effects & 0x30), (2, 0x20));
+        }
+    }
+}
+
+#[test]
+fn xlsb_pronunciation_guides_preserve_mappings_and_report_missing_ranges() {
+    let input = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    for (target, lost) in [
+        (FileFormat::Xlsx, 8),
+        (FileFormat::Xls, 24),
+        #[cfg(feature = "ods")]
+        (FileFormat::Ods, 24),
+    ] {
+        let result = convert(input, target, &Options::new()).unwrap();
+        if target == FileFormat::Xlsx {
+            let package =
+                litchi_opc::OpcPackage::from_bytes(&result.output, Default::default()).unwrap();
+            let uri = litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap();
+            let text = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+            assert!(text.contains(concat!(
+                r#"<rPh sb="0" eb="1"><t>トヨ</t></rPh>"#,
+                r#"<rPh sb="1" eb="2"><t>タ</t></rPh>"#,
+                r#"<phoneticPr fontId="1"/>"#,
+            )));
+            assert!(text.contains(r#"<rPh sb="4" eb="6"><t>ニホン</t></rPh>"#));
+            assert_eq!(text.matches("<rPh ").count(), 28);
+        }
+        let losses: Vec<_> = result
+            .report
+            .findings()
+            .iter()
+            .filter(|item| item.category == Category::CharacterFormatting)
+            .collect();
+        assert_eq!(losses.len(), lost, "{target:?}");
+        assert!(
+            losses
+                .iter()
+                .all(|item| item.reason == Reason::NotYetSupported
+                    && matches!(item.location, litchi_convert::Location::Cell { .. }))
+        );
+        let capped = Options::new().limits(litchi_convert::Limits::new().max_findings(0));
+        let limited = convert(input, target, &capped).unwrap();
+        assert_eq!(limited.output, result.output);
+        assert!(limited.report.omitted_findings() >= lost as u64);
+        assert!(matches!(
+            convert(input, target, &capped.on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting
+        ));
+    }
+}
+
+#[test]
+fn xlsx_unsupported_run_content_is_reported_before_plain_text_fallback() {
+    let fixture = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let source = replace_xlsx_xml(
+        fixture,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        "<r><rPr><b>unexpected</b></rPr><t>keep this text</t></r>",
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        assert!(matches!(
+            convert(&source, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding })
+                if finding.category == Category::CharacterFormatting && finding.reason == Reason::UnreadableSource
+        ));
+        let result = convert(&source, target, &Options::new()).unwrap();
+        let reopened = convert(&result.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let package =
+            litchi_opc::OpcPackage::from_bytes(&reopened.output, Default::default()).unwrap();
+        let uri = litchi_opc::PackURI::new("/xl/sharedStrings.xml").unwrap();
+        let strings = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(strings.contains("<t>keep this text</t>"));
+    }
+}
+
+#[test]
+fn xlsx_readings_round_trip_through_binary_shared_strings() {
+    let source = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    let xml = convert(source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let binary = convert(
+        &xml.output,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let original = litchi_xlsb::Package::from_bytes(source).unwrap();
+    let copy = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    let before = original.workbook().unwrap();
+    let after = copy.workbook().unwrap();
+    let sheet = before.worksheet(0).unwrap();
+    let target = after.worksheet(0).unwrap();
+    let mut count = 0;
+    for row in 0..18 {
+        for col in 0..4 {
+            let Some(i) = sheet
+                .get_cell(row, col)
+                .and_then(|c| c.shared_string_index())
+            else {
+                continue;
+            };
+            let source = &before.shared_strings()[i];
+            let Some(guide) = source.phonetic.as_ref().filter(|p| !p.runs.is_empty()) else {
+                continue;
+            };
+            let converted = target.get_cell(row, col).unwrap();
+            let item = &after.shared_strings()[converted.shared_string_index().unwrap()];
+            assert_eq!(item.text, source.text);
+            let reading = item.phonetic.as_ref().unwrap();
+            let mut expected = guide.clone();
+            expected.font_id = reading.font_id;
+            assert_eq!(reading, &expected);
+            let index = usize::from(reading.font_id);
+            let font = after.styles().get_font(index).unwrap();
+            assert_eq!((&*font.name, font.size), ("Calibri", 6.0));
+            assert_eq!(after.style_details().font(index).unwrap().charset, 128);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 16);
+    for dest in [
+        FileFormat::Xls,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
+    ] {
+        let report = convert(&xml.output, dest, &Options::new()).unwrap().report;
+        assert_eq!(
+            report
+                .findings()
+                .iter()
+                .filter(|f| f.category == Category::CharacterFormatting)
+                .count(),
+            16
+        );
+    }
+}
+
+#[test]
+fn inline_and_shared_guides_keep_base_formatting_and_cell_visibility() {
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-revisions.xlsx");
+    let item = concat!(
+        r#"<r><t>🎼</t></r><r><rPr><b/></rPr><t>音</t></r>"#,
+        r#"<rPh sb="2" eb="3"><t>お&#x3068;</t></rPh>"#,
+        r#"<phoneticPr fontId="0" type="Hiragana" alignment="center"/>"#
+    );
+    let shared = replace_xlsx_xml(
+        input,
+        "/xl/sharedStrings.xml",
+        "<t>EXCEL_REVISIONS_014</t>",
+        item,
+    );
+    let source = replace_xlsx_xml(
+        &shared,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="B1" t="s"><v>1</v></c>"#,
+        &format!(r#"<c r="B1" t="inlineStr" ph="1"><is>{item}</is></c>"#),
+    );
+    // Revisit the first shared string after the inline string. Each reuse
+    // has its own visibility flag, including after the format is cached.
+    let source = replace_xlsx_xml(
+        &source,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="A2" t="s"><v>2</v></c>"#,
+        r#"<c r="A2" t="s" ph="1"><v>0</v></c>"#,
+    );
+    let source = replace_xlsx_xml(
+        &source,
+        "/xl/worksheets/sheet1.xml",
+        r#"<c r="A3" t="s"><v>3</v></c>"#,
+        r#"<c r="A3" t="s"><v>0</v></c>"#,
+    );
+    let xml = litchi_xlsx::Package::from_bytes(&source).unwrap();
+    let cells = xml.workbook().sheet(0usize).unwrap().unwrap();
+    let readings = cells.readings().unwrap();
+    for column in 0..=1 {
+        let entry = readings
+            .get(litchi_xlsx::Address::at(0, column).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.guide.text, "おと");
+        assert_eq!(entry.guide.runs, [(2, 3, 0, 2)]);
+        assert_eq!(entry.rich_text.unwrap().text(), "🎼音");
+        assert!(entry.font.is_some());
+        assert_eq!(entry.visible, column == 1);
+    }
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let result = convert(&source, FileFormat::Xlsb, &strict).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    let a = sheet.get_cell(0, 0).unwrap();
+    let b = sheet.get_cell(0, 1).unwrap();
+    assert!(!a.show_phonetic() && b.show_phonetic());
+    assert_eq!(a.shared_string_index(), b.shared_string_index());
+    for (row, visible) in [(1, true), (2, false)] {
+        let repeated = sheet.get_cell(row, 0).unwrap();
+        assert_eq!(repeated.shared_string_index(), a.shared_string_index());
+        assert_eq!(repeated.show_phonetic(), visible);
+    }
+    let text = &workbook.shared_strings()[a.shared_string_index().unwrap()];
+    assert_eq!(text.text, "🎼音");
+    assert_eq!(text.runs[0].character_index, 2);
+    assert!(
+        workbook
+            .styles()
+            .get_font(usize::from(text.runs[0].font_id))
+            .unwrap()
+            .bold
+    );
+    let guide = text.phonetic.as_ref().unwrap();
+    assert_eq!(guide.text, "おと");
+    assert_eq!(guide.runs[0].base_character_index, 2);
+    assert_eq!(guide.runs[0].base_character_count, 1);
+    assert_eq!(
+        guide.phonetic_type,
+        litchi_xlsb::package::PhoneticType::Hiragana
+    );
+    assert_eq!(
+        guide.alignment,
+        litchi_xlsb::package::PhoneticAlignment::Center
+    );
+
+    let broken = replace_xlsx_xml(&source, "/xl/sharedStrings.xml", r#"sb="2""#, r#"sb="1""#);
+    assert!(matches!(convert(&broken, FileFormat::Xlsb, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::CharacterFormatting && finding.reason == Reason::UnreadableSource));
+    let kept = convert(&broken, FileFormat::Xlsb, &Options::new()).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&kept.output).unwrap();
+    let book = package.workbook().unwrap();
+    let sheet = book.worksheet(0).unwrap();
+    let shared = |col| {
+        &book.shared_strings()[sheet
+            .get_cell(0, col)
+            .unwrap()
+            .shared_string_index()
+            .unwrap()]
+    };
+    assert_eq!(shared(0).text, "🎼音");
+    assert_eq!(shared(0).runs, text.runs);
+    assert!(shared(0).phonetic.is_none());
+    assert_eq!(shared(1).phonetic.as_ref(), Some(guide));
+}
+
+#[test]
+fn xlsb_guide_boundaries_cannot_split_a_surrogate_pair() {
+    use litchi_opc::{OpcPackage, PackURI};
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let input = include_bytes!("../../../test-data/ooxml/xlsb/51519.xlsb");
+    // The second shared item has two base characters and two readings
+    // starting at UTF-16 offsets zero and two. Keep both string lengths.
+    for (offset, invalid) in [(5, true), (15, true), (13, false)] {
+        let mut package = OpcPackage::from_bytes(input, Default::default()).unwrap();
+        let uri = PackURI::new("/xl/sharedStrings.bin").unwrap();
+        let mut data = package.get_part(&uri).unwrap().blob().to_vec();
+        let mut records = Records::new(&data, Limits::DEFAULT);
+        let entry = records
+            .by_ref()
+            .map(Result::unwrap)
+            .filter(|r| r.kind() == kind::SST_ITEM)
+            .nth(1)
+            .unwrap();
+        let at = records.offset() - entry.payload().len() + offset;
+        let units: Vec<_> = "🍁".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        data[at..at + 4].copy_from_slice(&units);
+        package.replace_part_payloads(vec![(uri, data)]).unwrap();
+        let mut source = Vec::new();
+        package.write_to(&mut source).unwrap();
+        let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+        let found = result.report.findings().iter().any(|item| {
+            item.category == Category::CharacterFormatting
+                && item.reason == Reason::UnreadableSource
+                && matches!(
+                    item.location,
+                    litchi_convert::Location::Cell {
+                        row: 1,
+                        column: 1,
+                        ..
+                    }
+                )
+        });
+        assert_eq!(found, invalid);
+        let output = OpcPackage::from_bytes(&result.output, Default::default()).unwrap();
+        let part = output
+            .get_part(&PackURI::new("/xl/sharedStrings.xml").unwrap())
+            .unwrap();
+        let xml = std::str::from_utf8(part.blob()).unwrap();
+        assert!(!xml.contains('\u{fffd}'));
+        assert_eq!(
+            xml.contains(r#"<rPh sb="0" eb="1"><t>🍁</t></rPh>"#),
+            !invalid
+        );
+    }
+}
+
+#[test]
+fn legacy_excel_exports_report_cached_formulas_names_and_removed_chart_tabs() {
+    use litchi_convert::Location;
+    let files: [(&[u8], u32, u32, u32); 3] = [
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/107188.xls"),
+            4,
+            9,
+            0,
+        ),
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/600796.xls"),
+            74,
+            0,
+            4,
+        ),
+        (
+            include_bytes!("../../../test-data/govdocs1/xls/618148.xls"),
+            5,
+            0,
+            0,
+        ),
+    ];
+    for (source, formula_count, name_count, chart_count) in files {
+        for target in [
+            FileFormat::Xlsx,
+            FileFormat::Xlsb,
+            #[cfg(feature = "ods")]
+            FileFormat::Ods,
+        ] {
+            let result = convert(source, target, &Options::new()).unwrap();
+            let counted = |category, reason| {
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .filter_map(|finding| {
+                        if finding.category != category || finding.reason != reason {
+                            return None;
+                        }
+                        let Location::BiffRecords {
+                            offset,
+                            record_type,
+                            count,
+                            ..
+                        } = finding.location
+                        else {
+                            return None;
+                        };
+                        if category == Category::Charts {
+                            assert_eq!(record_type, Some(0x0085));
+                            assert!(matches!(offset, 2175 | 2200 | 2241 | 2266));
+                        }
+                        Some(count)
+                    })
+                    .sum::<u32>()
+            };
+            assert_eq!(
+                counted(Category::Formulas, Reason::CachedValueOnly),
+                formula_count
+            );
+            assert_eq!(
+                counted(Category::DefinedNames, Reason::NotYetSupported),
+                name_count
+            );
+            assert_eq!(
+                counted(Category::Charts, Reason::NotYetSupported),
+                chart_count
+            );
+            let capped = Options::new().limits(litchi_convert::Limits::new().max_findings(0));
+            let limited = convert(source, target, &capped).unwrap();
+            assert!(limited.report.findings().is_empty());
+            assert!(limited.report.omitted_findings() > 0);
+            assert!(limited.output == result.output);
+            assert!(matches!(
+                convert(source, target, &capped.on_loss(OnLoss::Fail)),
+                Err(Error::LossRefused { finding }) if matches!(finding.location, Location::BiffRecords{..})
+            ));
+        }
+    }
+}
+
+#[test]
+fn legacy_formula_loss_outlives_the_readers_repair_sample() {
+    let original = include_bytes!("../../../test-data/govdocs1/xls/618148.xls");
+    // Insert short NUMBER records after the BIFF4 BOF. These fill the
+    // bounded repair list before the sheet's formula records are tallied.
+    let header = 4 + usize::from(u16::from_le_bytes([original[2], original[3]]));
+    let mut input = original[..header].to_vec();
+    for _ in 0..=litchi_xls::ToleranceReport::RECORD_LIMIT {
+        input.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
+    }
+    input.extend_from_slice(&original[header..]);
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let report = source.workbook().tolerance_report().unwrap();
+    assert!(report.unrecorded() > 0);
+    assert_eq!(report.count(litchi_xls::biff4::Defect::FormulaText), 0);
+    assert!(source.to_bytes().unwrap() == input);
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert(&input, FileFormat::Xlsx, &strict),
+        Err(Error::LossRefused { finding }) if finding.category == Category::Formulas
+            && matches!(finding.location, litchi_convert::Location::BiffRecords { count: 5, .. })
+    ));
+}
+
+#[test]
+fn excel_calculation_modes_survive_every_workbook_pair() {
+    use litchi_xls::CalculationMode as Binary;
+    use litchi_xlsb::calc::Mode as Package;
+    use litchi_xlsx::calculation_properties::Mode as Xml;
+
+    let manual = include_bytes!("../../../test-data/ooxml/xlsx/DataValidationEvaluations.xlsx");
+    for (setting, xml, binary, package) in [
+        (
+            r#" calcMode="manual""#,
+            Xml::Manual,
+            Binary::Manual,
+            Package::Manual,
+        ),
+        (
+            r#" calcMode="autoNoTable""#,
+            Xml::AutomaticExceptTables,
+            Binary::AutomaticExceptTables,
+            Package::AutoNoTables,
+        ),
+        ("", Xml::Automatic, Binary::Automatic, Package::Auto),
+    ] {
+        let input = replace_xlsx_xml(manual, "/xl/workbook.xml", r#" calcMode="manual""#, setting);
+        let check = |data: &[u8], format| match format {
+            FileFormat::Xlsx => {
+                let doc = litchi_xlsx::Package::from_bytes(data).unwrap();
+                assert_eq!(
+                    doc.workbook_ref()
+                        .calculation_mode()
+                        .unwrap()
+                        .unwrap_or_default(),
+                    xml
+                );
+            },
+            FileFormat::Xls => {
+                let doc = litchi_xls::Package::from_bytes(data).unwrap();
+                let reader = doc.reader_ref().unwrap();
+                assert!(!reader.sheets().is_empty());
+                for index in 0..reader.sheets().len() {
+                    assert_eq!(
+                        reader.xls_worksheet(index).unwrap().calculation().mode(),
+                        binary
+                    );
+                }
+            },
+            FileFormat::Xlsb => {
+                let doc = litchi_xlsb::Package::from_bytes(data).unwrap();
+                assert_eq!(doc.workbook().unwrap().calc().mode(), package);
+            },
+            _ => unreachable!(),
+        };
+        check(&input, FileFormat::Xlsx);
+        for via in [FileFormat::Xls, FileFormat::Xlsb] {
+            let converted = convert(&input, via, &Options::new()).unwrap();
+            check(&converted.output, via);
+            for target in FORMATS.into_iter().filter(|&fmt| fmt != via) {
+                let again = convert(&converted.output, target, &Options::new()).unwrap();
+                check(&again.output, target);
+            }
+        }
+    }
+}
+
+#[test]
+fn conflicting_xls_calculation_modes_report_the_sheet_that_loses_its_setting() {
+    use std::io::Cursor;
+    let input =
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/TwoSheetsOneHidden.xls");
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(input), Default::default()).unwrap();
+    let mut stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut rest = stream.as_mut_slice();
+    let mut modes = 0;
+    while rest.len() >= 4 {
+        let kind = u16::from_le_bytes(rest[..2].try_into().unwrap());
+        let length = usize::from(u16::from_le_bytes(rest[2..4].try_into().unwrap()));
+        if kind == 0x000D {
+            assert_eq!(length, 2);
+            if modes == 0 {
+                rest[4..6].copy_from_slice(&0_u16.to_le_bytes());
+            }
+            modes += 1;
+        }
+        rest = &mut rest[4 + length..];
+    }
+    assert_eq!(modes, 2);
+    let mut out = litchi_cfb::writer::OleWriter::new();
+    out.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    out.write_to(&mut bytes).unwrap();
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let converted = convert(bytes.get_ref(), target, &Options::new()).unwrap();
+        assert!(
+            converted
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::Calculation
+                    && f.reason == Reason::NotRepresentable
+                    && f.location == litchi_convert::Location::Sheet { sheet: 1 })
+        );
+        if target == FileFormat::Xlsx {
+            let doc = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+            assert_eq!(
+                doc.workbook_ref().calculation_mode().unwrap(),
+                Some(litchi_xlsx::calculation_properties::Mode::Manual)
+            );
+        } else {
+            let doc = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+            assert_eq!(
+                doc.workbook().unwrap().calc().mode(),
+                litchi_xlsb::calc::Mode::Manual
+            );
+        }
+        assert!(matches!(
+            convert(
+                bytes.get_ref(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { finding }) if finding.category == Category::Calculation
+                && finding.reason == Reason::NotRepresentable
+        ));
+    }
+}
+
+#[test]
+fn unreadable_and_unexported_calculation_modes_are_reported() {
+    let manual = include_bytes!("../../../test-data/ooxml/xlsx/DataValidationEvaluations.xlsx");
+    let invalid = replace_xlsx_xml(
+        manual,
+        "/xl/workbook.xml",
+        r#" calcMode="manual""#,
+        r#" calcMode="undefined""#,
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let result = convert(&invalid, target, &Options::new()).unwrap();
+        assert!(
+            result.report.findings().iter().any(
+                |f| f.category == Category::Calculation && f.reason == Reason::UnreadableSource
+            )
+        );
+    }
+    #[cfg(feature = "ods")]
+    {
+        let result = convert(manual, FileFormat::Ods, &Options::new()).unwrap();
+        assert!(result.report.findings().iter().any(|f|
+            f.category == Category::Calculation && f.reason == Reason::NotYetSupported));
+    }
+}
+
+#[test]
+fn xlsx_to_xls_and_xlsb_read_libreoffice_signed_first_pages() {
+    let original = include_bytes!(
+        "../../../test-data/poi/test-data/spreadsheet/LIBRE_OFFICE-128382-0-small-media.xlsx"
+    );
+    let mut canonical = original.to_vec();
+    for path in ["/xl/worksheets/sheet1.xml", "/xl/worksheets/sheet2.xml"] {
+        canonical = replace_xlsx_xml(
+            &canonical,
+            path,
+            r#"firstPageNumber="-1""#,
+            r#"firstPageNumber="4294967295""#,
+        );
+    }
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let converted = convert(original, target, &Options::new()).unwrap();
+        let expected = convert(&canonical, target, &Options::new()).unwrap();
+        assert_eq!(converted.report.findings(), expected.report.findings());
+        assert!(converted.output == expected.output);
+        assert_eq!(book(&converted.output, target).sheets.len(), 2);
+    }
+}
+
+#[test]
+fn xlsx_to_xls_preserves_array_results_and_expressions() {
+    // Numbers exports even a scalar IF as a one-cell array.
+    let original = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsx"
+    );
+    for expr in [
+        "IF(B2&gt;0,B2*C2,0)",
+        "IF(B2&gt;0,B2*C2,0)+0",
+        "INDEX(B2:B3,1)*C2",
+        "CHOOSE(2,B2,C2)*B2",
+        "B2:OFFSET(B2,0,0)*C2",
+    ] {
+        let input = replace_xlsx_xml(
+            original,
+            "/xl/worksheets/sheet1.xml",
+            "<f>B2*C2</f>",
+            &format!(r#"<f t="array" ref="D2">{expr}</f>"#),
+        );
+        let converted = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+        let source = book(&input, FileFormat::Xlsx);
+        let target = book(&converted.output, FileFormat::Xls);
+        let address = (1, 3);
+        // The first tab is a chart. D2 is on the following worksheet.
+        let expected = &source.sheets[1].cells[&address];
+        assert!(expected.formula.is_some());
+        assert_eq!(&target.sheets[1].cells[&address], expected, "{expr}");
+        let pkg = litchi_xls::Package::from_bytes(&converted.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let position = reader.sheets()[1].parsed_worksheet_index().unwrap();
+        let sheet = reader.xls_worksheet(position).unwrap();
+        let cell = sheet.get_cell(1, 3).unwrap();
+        let range = cell.array_formula().unwrap().range();
+        assert_eq!(range.first(), range.last());
+    }
+}
+
+#[test]
+fn xlsx_to_xls_keeps_caches_without_an_unencodable_array_anchor() {
+    let input = replace_xlsx_xml(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsx"),
+        "/xl/worksheets/sheet1.xml",
+        "A4:A7*B4:B7",
+        "XFD4:XFD7*B4:B7",
+    );
+    let converted = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings()
+            .iter()
+            .any(|finding| finding.category == Category::Formulas
+                && finding.reason == Reason::CachedValueOnly
+                && finding.location
+                    == litchi_convert::Location::Cell {
+                        sheet: 0,
+                        row: 3,
+                        column: 2
+                    })
+    );
+    let source = book(&input, FileFormat::Xlsx);
+    let target = book(&converted.output, FileFormat::Xls);
+    for row in 3..=6 {
+        let result = &target.sheets[0].cells[&(row, 2)];
+        assert_eq!(result.value, source.sheets[0].cells[&(row, 2)].value);
+        assert_eq!(result.formula, None);
+    }
+}
+
+#[test]
+fn leftmost_and_active_tabs_survive_conversions_through_xlsb() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let visible = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" state="hidden""#, "");
+    let scrolled = replace_xlsx_xml(
+        &visible,
+        "/xl/workbook.xml",
+        r#" activeTab="1""#,
+        r#" activeTab="0""#,
+    );
+    let implicit = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" firstSheet="1""#, "");
+    for (source, input, active) in [
+        (FileFormat::Xlsx, hidden.as_slice(), 1),
+        (FileFormat::Xlsx, implicit.as_slice(), 1),
+        (FileFormat::Xlsx, scrolled.as_slice(), 0),
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/poi/test-data/spreadsheet/TwoSheetsOneHidden.xls")
+                .as_slice(),
+            1,
+        ),
+    ] {
+        let binary = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let result = convert(&binary.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let pkg = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
+        let view = pkg.workbook_ref();
+        assert_eq!(view.first_sheet().unwrap(), Some(1), "{source:?}");
+        assert_eq!(view.active_sheet().unwrap().position(), active);
+        let result = convert(&binary.output, FileFormat::Xls, &Options::new()).unwrap();
+        let pkg = litchi_xls::Package::from_bytes(&result.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let view = reader.workbook_view().primary_window().unwrap();
+        assert_eq!(view.first_visible_sheet_index(), 1);
+        assert_eq!(usize::from(view.active_sheet_index()), active);
+    }
+}
+
+#[test]
+fn unreadable_and_unexported_leftmost_tabs_are_reported() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let invalid = replace_xlsx_xml(
+        hidden,
+        "/xl/workbook.xml",
+        r#" firstSheet="1""#,
+        r#" firstSheet="NaN""#,
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let result = convert(&invalid, target, &Options::new()).unwrap();
+        assert!(result.report.findings().iter().any(|f|
+            f.category == Category::SheetViews && f.reason == Reason::UnreadableSource));
+    }
+    #[cfg(feature = "ods")]
+    {
+        let result = convert(hidden, FileFormat::Ods, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::SheetViews && f.reason == Reason::NotYetSupported)
+        );
+    }
+}
+
+#[test]
+fn xlsx_to_xls_uses_visible_tab_indices() {
+    let hidden = include_bytes!("../../../test-data/ooxml/xlsx/TwoSheetsOneHidden.xlsx");
+    let implicit = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" firstSheet="1""#, "");
+    let defaults = replace_xlsx_xml(&implicit, "/xl/workbook.xml", r#" activeTab="1""#, "");
+    let scrolled = replace_xlsx_xml(hidden, "/xl/workbook.xml", r#" state="hidden""#, "");
+    for (input, first_hidden) in [
+        (hidden.as_slice(), true),
+        (implicit.as_slice(), true),
+        (defaults.as_slice(), true),
+        (scrolled.as_slice(), false),
+    ] {
+        let converted = convert(input, FileFormat::Xls, &Options::new()).unwrap();
+        let pkg = litchi_xls::Package::from_bytes(&converted.output).unwrap();
+        let reader = pkg.reader_ref().unwrap();
+        let view = reader.workbook_view().primary_window().unwrap();
+        assert_eq!(view.active_sheet_index(), 1);
+        assert_eq!(view.first_visible_sheet_index(), 1);
+        assert_eq!(
+            reader.sheets()[0].visibility() == litchi_xls::SheetVisibility::Hidden,
+            first_hidden
+        );
+        assert_eq!(
+            reader.sheets()[1].visibility(),
+            litchi_xls::SheetVisibility::Visible
+        );
+    }
+}
+
 fn assert_frozen_at_c2(pane: &Pane) {
     assert_eq!(pane.state, State::Frozen);
     assert_eq!(pane.horizontal.unwrap().get(), 2.0);
@@ -47,9 +1516,207 @@ fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
 }
 
 #[test]
+fn excel_print_start_keeps_automatic_reset_and_signed_values_without_margins() {
+    let source = litchi_xlsx::Package::new().unwrap().to_bytes().unwrap();
+    for (attrs, expected) in [
+        (r#"firstPageNumber="-1" useFirstPageNumber="0""#, None),
+        (r#"firstPageNumber="8""#, None),
+        (r#"useFirstPageNumber="1""#, Some(1)),
+        (
+            r#"firstPageNumber="-1" useFirstPageNumber="true""#,
+            Some(-1),
+        ),
+        (
+            r#"firstPageNumber="4294934529" useFirstPageNumber="1""#,
+            Some(-32_767),
+        ),
+        (
+            r#"firstPageNumber="32767" useFirstPageNumber="1""#,
+            Some(32_767),
+        ),
+    ] {
+        let input = replace_xlsx_xml(
+            &source,
+            "/xl/worksheets/sheet1.xml",
+            "</worksheet>",
+            &format!("<pageSetup {attrs}/></worksheet>"),
+        );
+        for target in [FileFormat::Xls, FileFormat::Xlsb] {
+            let out = convert(&input, target, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&out.output, target).0,
+                expected,
+                "{attrs}, {target:?}"
+            );
+            let back = convert(&out.output, FileFormat::Xlsx, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&back.output, FileFormat::Xlsx).0,
+                expected,
+                "{attrs}, {target:?}"
+            );
+        }
+        #[cfg(feature = "ods")]
+        if expected.is_some() {
+            let out = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+            assert_eq!(
+                out.report
+                    .findings()
+                    .iter()
+                    .filter(|f| f.category == Category::PrintSettings)
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn excel_print_page_numbers_and_fields_survive_every_native_conversion() {
+    let inputs = [
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xls")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsb,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+            )
+            .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
+            )
+            .as_slice(),
+        ),
+    ];
+    for (source, input) in inputs {
+        let original = print_fields(input, source);
+        assert_eq!(original.0, Some(3), "{source:?}");
+        assert!(original.1.contains("Native Excel print fixture"));
+        assert!(original.2.contains("Page &P of &N"));
+        for target in FORMATS {
+            if target == source {
+                continue;
+            }
+            let converted = convert(input, target, &Options::new()).unwrap();
+            assert_eq!(
+                print_fields(&converted.output, target),
+                original,
+                "{source:?} to {target:?}"
+            );
+        }
+    }
+}
+
+fn print_fields(input: &[u8], format: FileFormat) -> (Option<i32>, String, String) {
+    sheet_print_fields(input, format, 0)
+}
+
+fn sheet_print_fields(
+    input: &[u8],
+    format: FileFormat,
+    index: usize,
+) -> (Option<i32>, String, String) {
+    match format {
+        FileFormat::Xls => {
+            let package = litchi_xls::Package::from_bytes(input).unwrap();
+            let sheet = package.reader_ref().unwrap().xls_worksheet(index).unwrap();
+            let setup = sheet.page_setup().unwrap();
+            (
+                setup.print_setup().starting_page_number().map(i32::from),
+                setup.header().to_owned(),
+                setup.footer().to_owned(),
+            )
+        },
+        FileFormat::Xlsb => {
+            let package = litchi_xlsb::Package::from_bytes(input).unwrap();
+            let workbook = package.workbook().unwrap();
+            let features = workbook
+                .sheet_features(index, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+                .unwrap();
+            let text = workbook.sheet_print_settings(index).unwrap();
+            (
+                features.starting_page_number,
+                text.header.unwrap_or_default(),
+                text.footer.unwrap_or_default(),
+            )
+        },
+        FileFormat::Xlsx => {
+            let package = litchi_xlsx::Package::from_bytes(input).unwrap();
+            let sheet = package.workbook_ref().sheet(index).unwrap().unwrap();
+            let setup = sheet.page_setup().unwrap().unwrap_or_default();
+            let text = sheet.print_settings().unwrap();
+            let number = (setup.use_first_page == Some(true))
+                .then(|| i32::from(setup.first_page.unwrap_or_default().get()));
+            (
+                number,
+                text.header.unwrap_or_default(),
+                text.footer.unwrap_or_default(),
+            )
+        },
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn excel_print_picture_loss_keeps_the_other_fields_on_the_same_sheet() {
+    for (source, input) in [
+        (
+            FileFormat::Xls,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xls")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsb,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx")
+                .as_slice(),
+        ),
+    ] {
+        let (number, header, footer) = sheet_print_fields(input, source, 4);
+        assert!(header.contains("&G") && footer.contains("&G"));
+        assert!(header.contains("Page &P of &N"));
+        let text_only = (number, header.replace("&G", ""), footer.replace("&G", ""));
+        let raw = (number, header, footer);
+        for target in FORMATS {
+            if source == target {
+                continue;
+            }
+            let expected = if target == FileFormat::Xlsb {
+                &text_only
+            } else {
+                &raw
+            };
+            let result = convert(input, target, &Options::new()).unwrap();
+            assert_eq!(
+                &sheet_print_fields(&result.output, target, 4),
+                expected,
+                "{source:?} to {target:?}"
+            );
+            assert!(result.report.findings().iter().any(|f| {
+                f.category == Category::HeadersFooters
+                    && f.location == litchi_convert::Location::Sheet { sheet: 4 }
+            }));
+            assert!(matches!(
+                convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}
+
+#[test]
 fn repeating_headers_and_footers_survive_both_excel_packages() {
     let mut text = litchi_sheet::print::Settings::default();
-    text.header = Some("&LQuarterly && yearly&R&D".into());
+    text.header = Some("&LQuarterly &&Growth\nYearly&R&D".into());
     text.footer = Some("&CPage &P / &N".into());
     text.landscape = Some(false);
     let source = litchi_xlsx::Package::new().unwrap();
