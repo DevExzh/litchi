@@ -194,6 +194,16 @@ mod tests {
             ("SUM(IFS(FALSE,1,TRUE,A2))", float(0.0)),
             ("SUM(SWITCH(1,1,A2))", float(0.0)),
             ("SUM(XLOOKUP(10,A1:A1,A2:A2))", float(0.0)),
+            // Without a match XLOOKUP returns `if_not_found` with its own
+            // origin: typed text converts, a referenced cell is skipped.
+            (r#"SUM(XLOOKUP(99,A1:A1,A2:A2,"5"))"#, float(5.0)),
+            (r#"SUM(XLOOKUP(99,A1:A1,A2:A2,IF(TRUE,"7")),1)"#, float(8.0)),
+            ("SUM(XLOOKUP(99,A1:A1,A1:A1,A2))", float(0.0)),
+            ("SUM(XLOOKUP(99,A1:A1,A1:A1,IF(TRUE,A2)))", float(0.0)),
+            (
+                "SUM(XLOOKUP(99,A1:A1,A2:A2))",
+                CellValue::Error("XLOOKUP: value not found".to_owned()),
+            ),
             ("AVERAGE(IF(TRUE,A3),2)", float(2.0)),
             ("MAX(CHOOSE(2,1,A7),-1)", float(-1.0)),
             // Values computed by a selecting function stay direct.

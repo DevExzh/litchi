@@ -15,4 +15,4 @@ pub(crate) use position::{eval_column, eval_columns, eval_row, eval_rows};
 pub(crate) use reference::{eval_address, eval_areas};
 pub(crate) use table::{eval_hlookup, eval_vlookup};
 pub(crate) use vector::eval_lookup;
-pub(crate) use xlookup::eval_xlookup;
+pub(crate) use xlookup::{eval_xlookup, xlookup_branch};
