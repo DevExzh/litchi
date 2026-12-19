@@ -24,9 +24,62 @@ struct Token {
     kind: Kind,
 }
 
+impl Token {
+    /// Escape byte, tag and name length, gap, then the length in little-endian order.
+    const ESCAPED_BYTES: usize = 6;
+
+    fn encode(self) -> [u8; Self::ESCAPED_BYTES] {
+        let namespace = |ns| match ns {
+            NamespaceKind::Office => 0,
+            NamespaceKind::Table => 1,
+            NamespaceKind::Text => 2,
+            NamespaceKind::Other => 3,
+        };
+        let (tag, name) = match self.kind {
+            Kind::Start(name, ns) => (namespace(ns), name),
+            Kind::Empty(name, ns) => (4 + namespace(ns), name),
+            Kind::End => (8, 0),
+            Kind::Text => (9, 0),
+            Kind::CData => (10, 0),
+            Kind::Reference => (11, 0),
+        };
+        let [low, high] = self.len.to_le_bytes();
+        [ESCAPE, tag, name, self.gap, low, high]
+    }
+
+    fn decode(bytes: [u8; Self::ESCAPED_BYTES - 1]) -> Option<Self> {
+        let [tag, name, gap, low, high] = bytes;
+        let namespace = match tag % 4 {
+            0 => NamespaceKind::Office,
+            1 => NamespaceKind::Table,
+            2 => NamespaceKind::Text,
+            _ => NamespaceKind::Other,
+        };
+        let kind = match tag {
+            0..4 => Kind::Start(name, namespace),
+            4..8 => Kind::Empty(name, namespace),
+            8 => Kind::End,
+            9 => Kind::Text,
+            10 => Kind::CData,
+            11 => Kind::Reference,
+            _ => return None,
+        };
+        Some(Self {
+            gap,
+            len: u16::from_le_bytes([low, high]),
+            kind,
+        })
+    }
+}
+
+/// Marks a descriptor stored inline because the table of 255 is full.
+const ESCAPE: u8 = u8::MAX;
+
 /// Each byte selects a previously seen range length, gap and event kind.
 /// Neither cell contents nor attribute values are shared across occurrences.
-/// Fall back to the worksheet reader when either budget is exhausted.
+/// Descriptors beyond the first 255 are written inline after an escape byte,
+/// so they share the byte budget rather than ending the recording. Fall back
+/// to the worksheet reader when the budget is exhausted.
 pub(super) struct Tokens<'a> {
     xml: &'a str,
     indices: Vec<u8>,
@@ -35,6 +88,7 @@ pub(super) struct Tokens<'a> {
     lookup: HashMap<Token, u8>,
     recent: [u8; 256],
     end: usize,
+    next_check: usize,
     root: Option<NamespaceResolver>,
 }
 
@@ -56,6 +110,7 @@ impl<'a> Tokens<'a> {
             lookup: HashMap::new(),
             recent: [0; 256],
             end: 0,
+            next_check: 0,
             root: None,
         })
     }
@@ -98,30 +153,43 @@ impl<'a> Tokens<'a> {
         };
         // Stop early on dense runs of short tags rather than building most
         // of a stream that will not fit.
-        if self.indices.len() == self.limit
-            || (self.indices.len().is_multiple_of(1024)
-                && self.indices.len() * Self::BYTES_PER_EVENT > end)
-        {
-            return None;
+        let used = self.indices.len();
+        if used >= self.next_check {
+            self.next_check = (used / 1024 + 1) * 1024;
+            if used * Self::BYTES_PER_EVENT > end {
+                return None;
+            }
         }
         // Most cells repeat the same few tag lengths. Check the full
         // descriptor on a hit because different events can share a slot.
         let slot = usize::from(len) % 128 + if matches!(kind, Kind::End) { 128 } else { 0 };
         let cached = self.recent[slot];
         let index = if self.tokens.get(usize::from(cached)) == Some(&token) {
-            cached
+            Some(cached)
         } else if let Some(&index) = self.lookup.get(&token) {
-            index
-        } else {
-            let index = u8::try_from(self.tokens.len()).ok()?;
+            Some(index)
+        } else if let Ok(index) = u8::try_from(self.tokens.len())
+            && index != ESCAPE
+        {
             self.lookup.try_reserve(1).ok()?;
             self.tokens.try_reserve(1).ok()?;
             self.lookup.insert(token, index);
             self.tokens.push(token);
-            index
+            Some(index)
+        } else {
+            None
         };
-        self.recent[slot] = index;
-        self.indices.push(index);
+        let width = index.map_or(Token::ESCAPED_BYTES, |_| 1);
+        if used + width > self.limit {
+            return None;
+        }
+        match index {
+            Some(index) => {
+                self.recent[slot] = index;
+                self.indices.push(index);
+            },
+            None => self.indices.extend_from_slice(&token.encode()),
+        }
         self.end = end;
         Some(())
     }
@@ -133,8 +201,21 @@ impl<'a> Tokens<'a> {
         let mut worksheet = WorksheetHandler::new();
         let mut end = 0;
         drop(self.lookup);
-        for index in self.indices {
-            let token = self.tokens[usize::from(index)];
+        let mut stream = self.indices.as_slice();
+        while let Some((&index, rest)) = stream.split_first() {
+            stream = rest;
+            let token = if index == ESCAPE {
+                let Some((&bytes, rest)) = stream.split_first_chunk() else {
+                    return Ok(None);
+                };
+                stream = rest;
+                let Some(token) = Token::decode(bytes) else {
+                    return Ok(None);
+                };
+                token
+            } else {
+                self.tokens[usize::from(index)]
+            };
             let start = end + usize::from(token.gap);
             end = start + usize::from(token.len);
             let raw = &self.xml[start..end];
@@ -155,7 +236,8 @@ impl<'a> Tokens<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Event, NamespaceKind, Tokens};
+    use super::{ESCAPE, Event, NamespaceKind, Tokens};
+    use crate::worksheet::codec::{WorksheetHandler, namespace_kind};
     use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 
     #[test]
@@ -178,5 +260,34 @@ mod tests {
         assert_eq!(tokens.indices.capacity(), capacity);
         assert_eq!(tokens.indices.len(), xml.len() / Tokens::BYTES_PER_EVENT);
         assert_eq!(tokens.tokens.len(), 3);
+    }
+
+    #[test]
+    fn descriptors_beyond_the_table_are_escaped_inline() {
+        let cells: String = (1..=300)
+            .map(|n| format!("<t:table-cell><p:p>{}</p:p></t:table-cell>", "a".repeat(n)))
+            .collect();
+        let xml = format!(
+            r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><o:body><o:spreadsheet><t:table t:name="S"><t:table-row>{cells}</t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#
+        );
+        let mut tokens = Tokens::new(&xml).unwrap();
+        let mut direct = WorksheetHandler::new();
+        let mut reader =
+            ResolvedReader::from_xml(&xml, XmlStreamLimits::owner_default_value()).unwrap();
+        loop {
+            let (namespace, event) = reader.read_resolved_event().unwrap();
+            let kind = namespace_kind(&namespace);
+            if matches!(event, Event::Eof) {
+                break;
+            }
+            assert!(tokens.record(reader.resolver(), kind, &event).is_some());
+            direct
+                .on_event(kind, &event, reader.resolver(), reader.decoder())
+                .unwrap();
+        }
+        assert_eq!(tokens.tokens.len(), 255);
+        assert!(tokens.indices.contains(&ESCAPE));
+        let replayed = tokens.project(reader.decoder()).unwrap().unwrap();
+        assert_eq!(replayed.finish().unwrap().0, direct.finish().unwrap().0);
     }
 }
