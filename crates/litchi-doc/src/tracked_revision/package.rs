@@ -995,6 +995,7 @@ pub(crate) struct RevisionEditor {
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
+    pub(crate) pending_effects: crate::body_text::PendingEffects,
     pub(crate) advisory_adjustments: Vec<crate::body_text::AdvisoryAdjustment>,
     unmodeled_cp_tables: Vec<usize>,
     /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
@@ -1216,6 +1217,7 @@ impl RevisionEditor {
             papx,
             authors,
             cp_tables,
+            pending_effects: Default::default(),
             advisory_adjustments: Vec::new(),
             unmodeled_cp_tables,
             stale_table_char_cache,
@@ -1819,7 +1821,9 @@ impl RevisionEditor {
                 output.push(u8::from(enabled));
             }
             if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+                return Err(PackageError::UnsupportedStructure(
+                    crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+                ));
             }
             Ok(output)
         })?;
@@ -1893,9 +1897,11 @@ impl RevisionEditor {
         // only after every transformation and coverage check succeeds.
         split_transform_chpx(&mut self.chpx, &intervals, |group| {
             let mut output = retain_sprms(group, opcodes)?;
-            output.extend_from_slice(fragment);
+            crate::body_text::insert_character_fragment(&mut output, fragment)?;
             if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+                return Err(PackageError::UnsupportedStructure(
+                    crate::package::UnsupportedStructure::CharacterFormattingCapacity,
+                ));
             }
             Ok(output)
         })?;
@@ -3227,7 +3233,7 @@ impl RevisionEditor {
         Ok(())
     }
 
-    fn character_groups(&self, start: u32, end: u32) -> Result<Vec<&[u8]>> {
+    pub(crate) fn character_groups(&self, start: u32, end: u32) -> Result<Vec<&[u8]>> {
         let intervals = self.fc_intervals(start, end)?;
         let mut output = Vec::new();
         for (interval_start, interval_end) in intervals {
@@ -3966,6 +3972,7 @@ impl RevisionEditor {
         let end = start
             .checked_add(removed)
             .ok_or_else(|| corrupted("CP range overflow"))?;
+        self.pending_effects.splice(start, end, added);
         advisory::splice_bookmarks(
             &mut self.cp_tables,
             start,

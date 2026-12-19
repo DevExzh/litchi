@@ -746,6 +746,23 @@ pub(crate) fn patch_snapshot_bytes(patch: &litchi_doc::Patch) -> usize {
         .saturating_add(text)
 }
 
+/// Run-only effects whose dump assignments can share one replay edit.
+pub(crate) fn run_effect_key(key: &str) -> bool {
+    matches!(
+        key,
+        "strike"
+            | "dstrike"
+            | "caps"
+            | "smallcaps"
+            | "vanish"
+            | "highlight"
+            | "outline"
+            | "shadow"
+            | "emboss"
+            | "imprint"
+    )
+}
+
 #[cfg(test)]
 mod tests {
 

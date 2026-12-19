@@ -366,17 +366,21 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     prop("italic", ValueType::Bool, READ_SET),
     prop("color", ValueType::Color(ColorContext::Word), READ_SET),
     prop("underline", ValueType::Token(&UNDERLINE), READ_SET),
-    prop("strike", ValueType::Bool, Access::READ),
-    prop("caps", ValueType::Bool, Access::READ),
-    prop("smallcaps", ValueType::Bool, Access::READ),
+    prop("strike", ValueType::Bool, READ_SET),
+    prop("caps", ValueType::Bool, READ_SET),
+    prop("smallcaps", ValueType::Bool, READ_SET),
     prop("superscript", ValueType::Bool, Access::READ),
     prop("subscript", ValueType::Bool, Access::READ),
     // The run's character style (`sprmCIstd`).
     prop("rStyle", ValueType::Text, READ_SET),
-    read("highlight", ValueType::Token(&HIGHLIGHT)),
-    read("vanish", ValueType::Bool),
+    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET),
+    prop("vanish", ValueType::Bool, READ_SET),
     read("hidden", ValueType::Bool),
-    read("dstrike", ValueType::Bool),
+    prop("dstrike", ValueType::Bool, READ_SET),
+    prop("outline", ValueType::Bool, READ_SET),
+    prop("shadow", ValueType::Bool, READ_SET),
+    prop("emboss", ValueType::Bool, READ_SET),
+    prop("imprint", ValueType::Bool, READ_SET),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.

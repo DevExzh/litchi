@@ -542,17 +542,9 @@ fn body_saved_selection_bounds_and_length_changes_are_checked_before_publish() {
         .expect("inverse remapped text patch");
     assert_eq!(reverted.bytes(), before.as_slice());
 
-    let durable_limits = litchi_core::PatchLimits::new(
-        litchi_core::BlobLimits::new(0, 0, 0),
-        128 * 1024,
-        16,
-        8,
-        16 * 1024,
-        64 * 1024,
-    );
     let durable = commit
         .patch()
-        .to_durable(durable_limits)
+        .to_durable(durable_limits())
         .expect("deterministic text patch retains Selsf remap");
     let replayed = source
         .apply_durable(&durable)
@@ -595,6 +587,98 @@ fn body_saved_selection_bounds_and_length_changes_are_checked_before_publish() {
         (mapped.cp_first(), mapped.cp_lim(), mapped.cp_anchor()),
         (0, 0, 0)
     );
+}
+
+fn durable_limits() -> litchi_core::PatchLimits {
+    litchi_core::PatchLimits::new(
+        litchi_core::BlobLimits::new(0, 0, 0),
+        128 * 1024,
+        16,
+        8,
+        16 * 1024,
+        64 * 1024,
+    )
+}
+
+#[test]
+fn equal_effects_preserve_replacement_replay_and_caret() {
+    use litchi_doc::body_text::{CharacterEffect, CharacterValue, TextTarget};
+    use litchi_doc::parts::saved_selection::insertion_point_record;
+
+    let caret = insertion_point_record(2).unwrap();
+    let bytes = document_with_selsf_body("alpha", &caret, 36);
+    let source = litchi_doc::Package::from_bytes(&bytes).unwrap();
+    let noop = source.edit().unwrap().commit().unwrap();
+    let paragraph = Position::new(0);
+    let span = |end| TextTarget::BodySpan {
+        paragraph,
+        start: 0,
+        end,
+    };
+
+    for text in ["alpha suffix", "prefix alpha", "left alpha right"] {
+        let mut control = source.edit().unwrap();
+        control.replace_paragraph(paragraph, text).unwrap();
+        let control = control.commit().unwrap();
+        let expected = control.package().to_bytes().unwrap();
+        let document = control.package().document();
+        assert_eq!(document.saved_selection().unwrap().unwrap().cp_first(), 0);
+
+        for effect in [
+            CharacterEffect::Caps,
+            CharacterEffect::SmallCaps,
+            CharacterEffect::Strike,
+            CharacterEffect::DoubleStrike,
+            CharacterEffect::Shadow,
+            CharacterEffect::Outline,
+            CharacterEffect::Vanish,
+        ] {
+            for staged in [false, true] {
+                let mut edit = source.edit().unwrap();
+                let off = CharacterValue::Effect(effect, false);
+                if staged {
+                    edit.stage_character_value(span(5), off).unwrap();
+                } else {
+                    edit.set_character_value(span(5), off).unwrap();
+                }
+                assert_eq!(edit.changes().unwrap().len(), 0);
+                edit.replace_paragraph(paragraph, text).unwrap();
+                let commit = edit.commit().unwrap();
+                let patch = commit.patch();
+                let durable = patch.to_durable(durable_limits()).unwrap();
+                let replay = source.apply_durable(&durable).unwrap();
+                let applied = source.apply(patch).unwrap();
+                let merged = source
+                    .plan_three_way(patch, noop.patch())
+                    .unwrap()
+                    .commit()
+                    .unwrap();
+                for result in [&commit, &replay, &applied, &merged] {
+                    assert!(
+                        result.package().to_bytes().unwrap() == expected,
+                        "{effect:?}, staged={staged}, replacement={text:?}"
+                    );
+                }
+                for result in [&commit, &replay] {
+                    let undo = result.package().apply_durable(&durable.inverse()).unwrap();
+                    assert_eq!(
+                        undo.package()
+                            .document()
+                            .body_paragraph_text(paragraph)
+                            .unwrap(),
+                        Some("alpha")
+                    );
+                }
+
+                // A physical piece boundary inside the run would block this edit.
+                let mut next = commit.package().edit().unwrap();
+                let end = u32::try_from(text.encode_utf16().count()).unwrap();
+                next.set_character_value(span(end), CharacterValue::Effect(effect, true))
+                    .unwrap();
+                assert!(next.commit().unwrap().diagnostics().changed());
+            }
+        }
+    }
 }
 
 #[test]
