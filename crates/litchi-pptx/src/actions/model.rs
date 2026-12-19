@@ -112,6 +112,81 @@ impl Target {
     }
 }
 
+/// An on/off setting of a click or hover action (`CT_Hyperlink`,
+/// ECMA-376 Part 1, 20.1.2.2.23), written by
+/// `Edit::set_shape_action_flag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    /// Highlight the shape when the action runs (`highlightClick`, off by
+    /// default).
+    HighlightClick,
+    /// Add the target to the list of viewed targets (`history`, on by
+    /// default).
+    History,
+    /// Stop any sound that is playing when the action runs (`endSnd`, off
+    /// by default).
+    EndSound,
+}
+
+impl Flag {
+    /// The attribute's local name.
+    pub(crate) fn local(self) -> &'static str {
+        match self {
+            Self::HighlightClick => "highlightClick",
+            Self::History => "history",
+            Self::EndSound => "endSnd",
+        }
+    }
+
+    /// The value an absent attribute has.
+    #[must_use]
+    pub fn default_value(self) -> bool {
+        matches!(self, Self::History)
+    }
+}
+
+/// A WAV file to embed as an action's sound (`a:snd`), written by
+/// `Edit::set_shape_action_sound`.
+#[derive(Debug, Clone, Copy)]
+pub struct SoundFile<'a> {
+    /// The file's bytes: a RIFF WAVE file.
+    pub data: &'a [u8],
+    /// The sound's display name (`name`), such as `applause.wav`.
+    pub name: &'a str,
+}
+
+/// The embedded sound of an action setting (`a:snd`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sound {
+    pub(super) relationship_id: String,
+    pub(super) name: Option<String>,
+    pub(super) target: Option<Target>,
+}
+
+impl Sound {
+    /// Return the relationship ID of the audio part (`r:embed`).
+    #[inline]
+    #[must_use]
+    pub fn relationship_id(&self) -> &str {
+        &self.relationship_id
+    }
+
+    /// Return the stored display name, when present.
+    #[inline]
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Return the declared relationship target, when the relationship and
+    /// its part exist.
+    #[inline]
+    #[must_use]
+    pub fn target(&self) -> Option<&Target> {
+        self.target.as_ref()
+    }
+}
+
 /// An inert `PowerPoint` click or hover action setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
@@ -124,6 +199,10 @@ pub struct Setting {
     pub(super) target: Option<Target>,
     pub(super) tooltip: Option<String>,
     pub(super) target_frame: Option<String>,
+    pub(super) highlight_click: bool,
+    pub(super) history: bool,
+    pub(super) end_sound: bool,
+    pub(super) sound: Option<Sound>,
 }
 
 impl Setting {
@@ -188,6 +267,25 @@ impl Setting {
     #[must_use]
     pub fn target_frame(&self) -> Option<&str> {
         self.target_frame.as_deref()
+    }
+
+    /// Return the value of an on/off setting, its schema default when the
+    /// attribute is absent or not a boolean.
+    #[inline]
+    #[must_use]
+    pub fn flag(&self, flag: Flag) -> bool {
+        match flag {
+            Flag::HighlightClick => self.highlight_click,
+            Flag::History => self.history,
+            Flag::EndSound => self.end_sound,
+        }
+    }
+
+    /// Return the embedded sound, when the action has one.
+    #[inline]
+    #[must_use]
+    pub fn sound(&self) -> Option<&Sound> {
+        self.sound.as_ref()
     }
 }
 
