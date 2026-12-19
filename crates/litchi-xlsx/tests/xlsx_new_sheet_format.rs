@@ -5,13 +5,13 @@
 //! `cellXfs` record and the stylesheet stays byte-identical when nothing new
 //! is needed.
 
-use litchi_opc::PackURI;
+use litchi_opc::{PackURI, SourceLimits};
 use litchi_xlsx::style::{
     AlignmentChange, BorderChange, FillChange, FillColor, FillPattern, Format, Horizontal, Line,
     ProtectionChange,
 };
 use litchi_xlsx::workbook::EditOptions;
-use litchi_xlsx::{FontChange, Package};
+use litchi_xlsx::{Error, FontChange, JoinFailure, OpenOptions, Package};
 
 const STYLES_URI: &str = "/xl/styles.xml";
 const SHEET1_URI: &str = "/xl/worksheets/sheet1.xml";
@@ -394,4 +394,160 @@ fn budgeted_edits_admit_and_release_new_sheet_formatting() {
         Some(Line::Thin)
     );
     assert_eq!(cell_xf_count(&committed), 2);
+}
+
+/// A minimal workbook whose part limit caps staged fill and border bytes at
+/// 8192, room for only a handful of staged borders.
+fn small_style_ceiling() -> Package {
+    let bytes = Package::new()
+        .expect("create workbook")
+        .to_plain_bytes()
+        .expect("serialize workbook");
+    let limits = SourceLimits::builder()
+        .max_part_bytes(8192)
+        .expect("part limit")
+        .build()
+        .expect("source limits");
+    Package::from_bytes_with_options(&bytes, OpenOptions::new().source_limits(limits))
+        .expect("open with a small part limit")
+}
+
+fn thin_top() -> BorderChange {
+    BorderChange::new().top_line(Some(Line::Thin))
+}
+
+/// Number of borders one edit admits on a single worksheet.
+fn border_capacity(workbook: &Package) -> usize {
+    let mut edit = workbook.edit().expect("begin edit");
+    let mut sheet = edit.add("Probe").expect("add worksheet");
+    (1..=1000)
+        .take_while(|row| {
+            sheet
+                .border(format!("A{row}").as_str(), &thin_top())
+                .is_ok()
+        })
+        .count()
+}
+
+fn is_style_ceiling(error: &Error) -> bool {
+    matches!(error, Error::ResourceLimit(limit) if limit.scope.as_ref() == "worksheet style staged bytes")
+}
+
+#[test]
+fn new_sheet_borders_count_against_existing_sheet_staging() {
+    let workbook = small_style_ceiling();
+    let capacity = border_capacity(&workbook);
+    assert!((2..1000).contains(&capacity), "capacity {capacity}");
+
+    let mut edit = workbook.edit().expect("begin edit");
+    let mut created = edit.add("Created").expect("add worksheet");
+    for row in 1..=capacity {
+        created
+            .border(format!("A{row}").as_str(), &thin_top())
+            .expect("stage border within the ceiling");
+    }
+    let mut existing = edit
+        .sheet("Sheet1")
+        .expect("find sheet")
+        .expect("worksheet");
+    let error = existing
+        .border("A1", &thin_top())
+        .expect_err("existing-sheet border beyond the ceiling");
+    assert!(is_style_ceiling(&error), "{error:?}");
+}
+
+#[test]
+fn existing_sheet_borders_count_against_new_sheet_staging() {
+    let workbook = small_style_ceiling();
+    let capacity = border_capacity(&workbook);
+
+    let mut edit = workbook.edit().expect("begin edit");
+    let mut existing = edit
+        .sheet("Sheet1")
+        .expect("find sheet")
+        .expect("worksheet");
+    for row in 1..=capacity {
+        existing
+            .border(format!("A{row}").as_str(), &thin_top())
+            .expect("stage border within the ceiling");
+    }
+    let mut created = edit.add("Created").expect("add worksheet");
+    let error = created
+        .border("A1", &thin_top())
+        .expect_err("new-sheet border beyond the ceiling");
+    assert!(is_style_ceiling(&error), "{error:?}");
+}
+
+#[test]
+fn joining_edits_bounds_new_sheet_style_bytes() {
+    let workbook = small_style_ceiling();
+    let capacity = border_capacity(&workbook);
+    let stage = |name: &str| {
+        let mut edit = workbook.edit().expect("begin edit");
+        let mut sheet = edit.add(name).expect("add worksheet");
+        for row in 1..=capacity {
+            sheet
+                .border(format!("A{row}").as_str(), &thin_top())
+                .expect("stage border within the ceiling");
+        }
+        edit
+    };
+    let mut left = stage("Left");
+    let error = left
+        .join(stage("Right"))
+        .expect_err("join beyond the ceiling");
+    assert!(
+        matches!(error.failure(), JoinFailure::ResourceLimit(_)),
+        "{error:?}"
+    );
+
+    let mut existing = workbook.edit().expect("begin edit");
+    existing
+        .sheet("Sheet1")
+        .expect("find sheet")
+        .expect("worksheet")
+        .border("A1", &thin_top())
+        .expect("stage one border");
+    let error = existing
+        .join(stage("Created"))
+        .expect_err("join beyond the ceiling");
+    assert!(
+        matches!(error.failure(), JoinFailure::ResourceLimit(_)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn requests_equal_to_the_effective_format_keep_bytes() {
+    let workbook = Package::new().expect("create workbook");
+    let base = workbook
+        .workbook_ref()
+        .styles()
+        .expect("read styles")
+        .base()
+        .expect("base style");
+    let build = |stage: &dyn Fn(&mut litchi_xlsx::NewSheet<'_>)| {
+        let mut edit = workbook.edit().expect("begin edit");
+        let mut sheet = edit.add("Equal").expect("add worksheet");
+        sheet
+            .set("A1", "value")
+            .and_then(|sheet| sheet.set("B1", "styled"))
+            .and_then(|sheet| sheet.style("B1", &base))
+            .expect("seed cells");
+        stage(&mut sheet);
+        reopen(&edit.commit().expect("commit").into_package())
+    };
+    let plain = build(&|_| {});
+    let equal = build(&|sheet| {
+        sheet
+            .number_format("A1", None)
+            .and_then(|sheet| sheet.number_format("C1", None))
+            .and_then(|sheet| sheet.quote_prefix("D1", None))
+            .and_then(|sheet| sheet.font("B1", &FontChange::new().name(None).expect("font name")))
+            .and_then(|sheet| sheet.number_format("E1", Some("0.00")))
+            .and_then(|sheet| sheet.reset_style("E1"))
+            .expect("stage equal formatting");
+    });
+    assert_eq!(part(&equal, STYLES_URI), part(&plain, STYLES_URI));
+    assert_eq!(part(&equal, SHEET2_URI), part(&plain, SHEET2_URI));
 }

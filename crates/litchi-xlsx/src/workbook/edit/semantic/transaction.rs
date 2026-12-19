@@ -1803,7 +1803,7 @@ impl Edit {
             .checked_sub(previous_bytes)
             .and_then(|bytes| bytes.checked_add(merged_bytes))
             .ok_or_else(|| invalid("worksheet fill retained bytes overflow"))?;
-        let current_total = staged_style_bytes(&self.sheets)?;
+        let current_total = all_staged_style_bytes(&self.sheets, &self.added)?;
         let retained = current_total
             .checked_sub(previous_bytes)
             .and_then(|bytes| bytes.checked_add(merged_bytes))
@@ -1830,7 +1830,7 @@ impl Edit {
             .get(&position)
             .is_none_or(|actions| !actions.borders.contains_key(&address));
         if is_new {
-            let retained = staged_style_bytes(&self.sheets)?
+            let retained = all_staged_style_bytes(&self.sheets, &self.added)?
                 .checked_add(border_staged_entry_bytes())
                 .ok_or_else(|| invalid("worksheet border retained bytes overflow"))?;
             enforce_style_staged_memory(retained, maximum, "worksheet style staged bytes")?;
@@ -3666,10 +3666,15 @@ impl Edit {
         if !conflicts.is_empty() {
             reject!(JoinFailure::Overlap(conflicts));
         }
+        let (added_fill_bytes, added_border_bytes) =
+            added_staged_style_bytes(self.added.iter().chain(&other.added))
+                .unwrap_or((usize::MAX, usize::MAX));
         let projected_fill_bytes = match projected_fill_retained_bytes(&self.sheets, &other.sheets)
+            .ok()
+            .and_then(|bytes| bytes.checked_add(added_fill_bytes))
         {
-            Ok(bytes) => bytes,
-            Err(_) => {
+            Some(bytes) => bytes,
+            None => {
                 reject!(JoinFailure::ResourceLimit(fill_join_resource_limit(
                     u64::MAX,
                     style_staged_memory_limit(&self.base),
@@ -3677,9 +3682,12 @@ impl Edit {
             },
         };
         let projected_border_bytes =
-            match projected_border_staged_bytes(&self.sheets, &other.sheets) {
-                Ok(bytes) => bytes,
-                Err(_) => {
+            match projected_border_staged_bytes(&self.sheets, &other.sheets)
+                .ok()
+                .and_then(|bytes| bytes.checked_add(added_border_bytes))
+            {
+                Some(bytes) => bytes,
+                None => {
                     reject!(JoinFailure::ResourceLimit(border_join_resource_limit(
                         u64::MAX,
                         style_staged_memory_limit(&self.base),
@@ -6007,17 +6015,7 @@ impl Edit {
         }
         let index = self.added.len();
         let style_memory_limit = style_staged_memory_limit(&self.base);
-        let other_staged_style_bytes =
-            self.added
-                .iter()
-                .try_fold(staged_style_bytes(&self.sheets)?, |retained, added| {
-                    retained
-                        .checked_add(added.actions.staged_fill_bytes)
-                        .and_then(|retained| {
-                            retained.checked_add(added.actions.staged_border_bytes)
-                        })
-                        .ok_or_else(|| invalid("worksheet style retained bytes overflow"))
-                })?;
+        let other_staged_style_bytes = all_staged_style_bytes(&self.sheets, &self.added)?;
         if let Some(budget) = &mut self.capture_budget {
             budget.charge_new_sheet(index, name.as_str().len())?;
         }
@@ -7234,6 +7232,35 @@ pub(super) fn staged_style_bytes(sheets: &BTreeMap<usize, SheetActions>) -> Resu
     })
 }
 
+/// Staged fill bytes and staged border bytes of the worksheets created by an
+/// edit, or `None` on overflow.
+fn added_staged_style_bytes<'a>(
+    added: impl IntoIterator<Item = &'a Added>,
+) -> Option<(usize, usize)> {
+    added
+        .into_iter()
+        .try_fold((0usize, 0usize), |(fill, border), added| {
+            Some((
+                fill.checked_add(added.actions.staged_fill_bytes)?,
+                border.checked_add(added.actions.staged_border_bytes)?,
+            ))
+        })
+}
+
+/// Fill and border bytes staged on every source and created worksheet; the
+/// one figure the staged-style ceiling bounds.
+pub(super) fn all_staged_style_bytes(
+    sheets: &BTreeMap<usize, SheetActions>,
+    added: &[Added],
+) -> Result<usize> {
+    let overflow = || invalid("worksheet style retained bytes overflow");
+    let (fill, border) = added_staged_style_bytes(added).ok_or_else(overflow)?;
+    staged_style_bytes(sheets)?
+        .checked_add(fill)
+        .and_then(|retained| retained.checked_add(border))
+        .ok_or_else(overflow)
+}
+
 fn retained_fill_bytes(sheets: &BTreeMap<usize, SheetActions>) -> Result<usize> {
     sheets.values().try_fold(0usize, |retained, actions| {
         actions.fills.values().try_fold(retained, |retained, fill| {
@@ -7517,6 +7544,89 @@ impl StyleRequestPlan {
     }
 }
 
+/// Drop the property-level requests of a created worksheet that its cells
+/// already satisfy, as the source normalization does for existing worksheets.
+/// A cell starts from the style set on it in this edit, the base format after
+/// a reset, or no format at all.
+fn normalize_added_style_requests(base: &Workbook, actions: &mut SheetActions) -> Result<()> {
+    if !has_typed_style_requests(actions) {
+        return Ok(());
+    }
+    let mut addresses = BTreeSet::new();
+    addresses.extend(actions.fonts.keys().copied());
+    addresses.extend(actions.alignments.keys().copied());
+    addresses.extend(actions.fills.keys().copied());
+    addresses.extend(actions.borders.keys().copied());
+    addresses.extend(actions.protections.keys().copied());
+    addresses.extend(actions.quote_prefixes.keys().copied());
+    addresses.extend(actions.number_formats.keys().copied());
+    for address in addresses {
+        let format = match actions.cells.get(&address) {
+            Some(Action::Update {
+                style: Some(StyleEffect::Set(style)),
+                ..
+            }) => Some(base.inner.format(*style)?),
+            Some(Action::Update {
+                style: Some(StyleEffect::Reset),
+                ..
+            }) => Some(base.inner.format(0)?),
+            _ => None,
+        };
+        let format = format.as_ref();
+        if actions
+            .fonts
+            .get(&address)
+            .is_some_and(|change| font_change_matches_source(change, format.and_then(Format::font)))
+        {
+            actions.fonts.remove(&address);
+        }
+        if actions.alignments.get(&address).is_some_and(|change| {
+            alignment_change_matches_source(change, format.and_then(Format::alignment))
+        }) {
+            actions.alignments.remove(&address);
+        }
+        if actions
+            .fills
+            .get(&address)
+            .is_some_and(|change| fill_change_matches_source(change, format.and_then(Format::fill)))
+            && let Some(fill) = actions.fills.remove(&address)
+        {
+            actions.staged_fill_bytes = actions
+                .staged_fill_bytes
+                .checked_sub(fill.retained_bytes())
+                .ok_or_else(|| invalid("worksheet fill retained bytes underflow"))?;
+        }
+        if actions.borders.get(&address).is_some_and(|change| {
+            border_change_matches_source(change, format.and_then(Format::border))
+        }) {
+            actions.borders.remove(&address);
+            actions.staged_border_bytes = actions
+                .staged_border_bytes
+                .checked_sub(border_staged_entry_bytes())
+                .ok_or_else(|| invalid("worksheet border retained bytes underflow"))?;
+        }
+        if actions.protections.get(&address).is_some_and(|change| {
+            protection_change_matches_source(change, format.and_then(Format::protection))
+        }) {
+            actions.protections.remove(&address);
+        }
+        if actions.quote_prefixes.get(&address).is_some_and(|value| {
+            quote_prefix_matches_source(*value, format.map(Format::quote_prefix))
+        }) {
+            actions.quote_prefixes.remove(&address);
+        }
+        if actions.number_formats.get(&address).is_some_and(|value| {
+            number_format_matches_source(
+                value.as_deref(),
+                format.and_then(|format| format.number_format().code()),
+            )
+        }) {
+            actions.number_formats.remove(&address);
+        }
+    }
+    Ok(())
+}
+
 /// Lower all property-level style requests before any worksheet part is
 /// rewritten. The stylesheet codec allocates/deduplicates the private native
 /// records in one bounded pass; worksheet actions then carry only final
@@ -7529,6 +7639,9 @@ fn lower_style_requests(
     added: &mut [Added],
     parts: &mut Vec<PartChange>,
 ) -> Result<(bool, Option<u32>)> {
+    for added in added.iter_mut() {
+        normalize_added_style_requests(base, &mut added.actions)?;
+    }
     let added_retained_style_bytes = added.iter().try_fold(0usize, |retained, added| {
         added
             .actions
