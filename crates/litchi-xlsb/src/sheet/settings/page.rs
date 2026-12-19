@@ -3,8 +3,8 @@
 use super::print::one;
 use super::{Edit, Encoder, Error, Limits, Rank, Records, Result, SheetLayout, kind};
 use crate::page_setup::{
-    PageSetup, check_copies, check_first_page_number, check_fit, check_margins, check_paper_size,
-    check_scale, parse_page_setup, read_layout,
+    PageSetup, check_copies, check_first_page_number, check_fit, check_margin, check_margins,
+    check_paper_size, check_scale, parse_page_setup, read_layout, same_margin,
 };
 use crate::part_edit::{record_with_limits, splice};
 use crate::raw::Kind;
@@ -102,17 +102,33 @@ fn margins(
     else {
         return Ok(());
     };
-    let record = record_with_limits(kind::MARGINS, payload, limits)?;
     if let Some(unit) = stored {
         let old = payload_of(&bytes[unit.span.clone()], limits)?;
-        if crate::page_setup::parse_margins(old)? != wanted {
-            check_margins(&wanted)?;
-            edits.push((unit.span.clone(), record));
+        let current = crate::page_setup::parse_margins(old)?;
+        // Patch and check only the margins that change, so a stored value
+        // outside the domain keeps its bytes.
+        let mut payload = old.to_vec();
+        for (at, (was, value)) in current
+            .values()
+            .into_iter()
+            .zip(wanted.values())
+            .enumerate()
+        {
+            if !same_margin(was, value) {
+                check_margin(value)?;
+                payload[at * 8..at * 8 + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        if payload != old {
+            edits.push((
+                unit.span.clone(),
+                record_with_limits(kind::MARGINS, &payload, limits)?,
+            ));
         }
     } else {
         check_margins(&wanted)?;
         let at = layout.insertion(Rank::Margins);
-        edits.push((at..at, record));
+        edits.push((at..at, record_with_limits(kind::MARGINS, payload, limits)?));
     }
     Ok(())
 }
@@ -140,7 +156,7 @@ fn page(
             || setup.first_page_number.is_some()
             || setup.use_first_page_number.is_some();
         if assigned && let Some(payload) = fresh_payload(authored, kind::PAGE_SETUP) {
-            setup.check_page_fields()?;
+            setup.check_page_fields(false)?;
             let at = layout.insertion(Rank::PageSetup);
             edits.push((
                 at..at,
@@ -268,7 +284,15 @@ fn applied(after: &PageSetup, setup: &PageSetup) -> bool {
             .scale
             .is_none_or(|v| after.scale == (v != 0).then_some(v))
         && setup.landscape.is_none_or(|v| after.landscape == Some(v))
-        && setup.margins.is_none_or(|v| after.margins == Some(v))
+        && setup.margins.is_none_or(|v| {
+            after.margins.is_some_and(|found| {
+                found
+                    .values()
+                    .into_iter()
+                    .zip(v.values())
+                    .all(|(a, b)| same_margin(a, b))
+            })
+        })
         && setup
             .over_then_down
             .is_none_or(|v| after.over_then_down == Some(v))

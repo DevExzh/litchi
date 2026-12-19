@@ -463,10 +463,44 @@ fn stored_values_outside_the_authoring_domain_write_back_unchanged() {
         edit(&odd, &setup),
         Err(PackageError::InvalidFormat(_))
     ));
-    let mut setup = stored;
+    let mut setup = stored.clone();
     setup.margins.as_mut().unwrap().right = 49.0;
     assert!(matches!(
         edit(&odd, &setup),
         Err(PackageError::InvalidFormat(_))
     ));
+
+    // Changing one margin leaves the stored out-of-domain margin alone.
+    let mut setup = stored;
+    setup.margins.as_mut().unwrap().right = 0.5;
+    let (bytes, changed) = edit(&odd, &setup).unwrap();
+    assert_eq!(changed, 1);
+    let (old, new) = (margins(&odd), margins(&bytes));
+    assert_eq!(old[..8], new[..8]);
+    assert_eq!(new[8..16], 0.5f64.to_le_bytes());
+    assert_eq!(old[16..], new[16..]);
+}
+
+#[test]
+fn a_stored_nan_margin_writes_back_unchanged() {
+    let nan = f64::from_bits(0x7FF8_0000_0000_0001);
+    let odd = rewrite(INTERACTION, |list| {
+        for (k, payload) in list.iter_mut() {
+            if *k == kind::MARGINS {
+                payload[0..8].copy_from_slice(&nan.to_le_bytes());
+            }
+        }
+    });
+    let stored = features(&odd).page_setup.unwrap();
+    assert!(stored.margins.unwrap().left.is_nan());
+    let (same, changed) = edit(&odd, &stored).unwrap();
+    assert_eq!((changed, same.as_slice()), (0, odd.as_slice()));
+
+    let mut setup = stored;
+    setup.margins.as_mut().unwrap().top = 1.25;
+    let (bytes, changed) = edit(&odd, &setup).unwrap();
+    assert_eq!(changed, 1);
+    let margins = features(&bytes).page_setup.unwrap().margins.unwrap();
+    assert_eq!(margins.left.to_bits(), nan.to_bits());
+    assert_eq!(margins.top, 1.25);
 }

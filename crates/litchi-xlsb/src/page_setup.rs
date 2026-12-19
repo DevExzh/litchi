@@ -288,19 +288,27 @@ pub(crate) fn check_first_page_number(value: i32) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn check_margins(margins: &Margins) -> Result<()> {
-    for value in margins.values() {
-        if !value.is_finite() || !(0.0..49.0).contains(&value) {
-            return Err(Error::InvalidFormat(
-                "worksheet page margin is outside the BIFF12 domain",
-            ));
-        }
+pub(crate) fn check_margin(value: f64) -> Result<()> {
+    if !value.is_finite() || !(0.0..49.0).contains(&value) {
+        return Err(Error::InvalidFormat(
+            "worksheet page margin is outside the BIFF12 domain",
+        ));
     }
     Ok(())
 }
 
+pub(crate) fn check_margins(margins: &Margins) -> Result<()> {
+    margins.values().into_iter().try_for_each(check_margin)
+}
+
+/// Whether two margins hold the same value; a stored NaN equals itself and
+/// a signed zero equals the other zero.
+pub(crate) fn same_margin(a: f64, b: f64) -> bool {
+    a == b || a.to_bits() == b.to_bits()
+}
+
 impl Margins {
-    fn values(&self) -> [f64; 6] {
+    pub(crate) fn values(&self) -> [f64; 6] {
         [
             self.left,
             self.right,
@@ -313,16 +321,19 @@ impl Margins {
 }
 
 impl PageSetup {
-    /// Check every assigned `BrtPageSetup` field against its BIFF12 domain.
-    pub(crate) fn check_page_fields(&self) -> Result<()> {
+    /// Check every assigned `BrtPageSetup` field against its BIFF12 domain;
+    /// a first page number that will be overridden is not written or checked.
+    pub(crate) fn check_page_fields(&self, first_page_overridden: bool) -> Result<()> {
         self.paper_size.map(check_paper_size).transpose()?;
         self.scale.map(check_scale).transpose()?;
         self.fit_width.map(check_fit).transpose()?;
         self.fit_height.map(check_fit).transpose()?;
         self.copies.map(check_copies).transpose()?;
-        self.first_page_number
-            .map(check_first_page_number)
-            .transpose()?;
+        if !first_page_overridden {
+            self.first_page_number
+                .map(check_first_page_number)
+                .transpose()?;
+        }
         Ok(())
     }
 
@@ -337,7 +348,7 @@ impl PageSetup {
         writer: &mut Encoder<W>,
         first_page: Option<litchi_sheet::print::PageNumber>,
     ) -> Result<()> {
-        self.check_page_fields()?;
+        self.check_page_fields(first_page.is_some())?;
         self.margins.as_ref().map(check_margins).transpose()?;
         self.encode(writer, first_page)
     }
@@ -348,8 +359,9 @@ impl PageSetup {
         writer: &mut Encoder<W>,
         first_page: Option<litchi_sheet::print::PageNumber>,
     ) -> Result<()> {
-        // [MS-XLSB] 2.1.7.62 and the example in 3.7.40: BrtPrintOptions,
-        // then BrtMargins, then BrtPageSetup.
+        // The worksheet grammar ([MS-XLSB] 2.1.7.62) orders BrtPrintOptions,
+        // BrtMargins and BrtPageSetup; the example in 3.7.40 and 3.7.41
+        // shows the first two in that order.
         let mut print_flags = 0u16;
         if self.center_horizontally {
             print_flags |= 0x0001;
@@ -524,6 +536,18 @@ mod tests {
                 .starting_page_number,
             Some(4)
         );
+
+        // A number the explicit first page overrides is neither written nor
+        // checked.
+        PageSetup {
+            first_page_number: Some(-32_766),
+            ..PageSetup::default()
+        }
+        .write_with_first_page(
+            &mut Encoder::new(&mut Vec::new(), Limits::DEFAULT),
+            litchi_sheet::print::PageNumber::new(4),
+        )
+        .unwrap();
 
         for bad in [
             PageSetup {
