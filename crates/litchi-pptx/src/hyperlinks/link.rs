@@ -696,7 +696,9 @@ impl ShapeLinks {
                             ),
                         };
                         let hovering = dml && local == hover_name(*parent_slot);
-                        let click = if dml && (local == b"hlinkClick" || hovering) {
+                        // A hover's attributes are read by edits alone, so a
+                        // read finds what it found before hovers were tracked.
+                        let click = if dml && (local == b"hlinkClick" || (hovering && edit)) {
                             Some(Click {
                                 relationship_id: attribute(&reader, element, b"id", true)?
                                     .filter(|id| !id.is_empty()),
@@ -716,10 +718,10 @@ impl ShapeLinks {
                                     }
                                 },
                                 _ => {
-                                    if let Some(click) = &click {
+                                    if hovering {
                                         target.hovers.push(before..after);
                                         if target.hover.is_none() {
-                                            target.hover = Some(click.clone());
+                                            target.hover.clone_from(&click);
                                         }
                                     }
                                     if follows && target.insert.is_none() {

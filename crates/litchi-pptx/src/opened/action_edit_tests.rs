@@ -257,3 +257,115 @@ fn an_action_edit_leaves_every_other_part_byte_identical() -> Result<()> {
     assert!(rels_of(&after, rt::HYPERLINK).is_empty());
     Ok(())
 }
+
+/// `package` with the first slide's XML passed through `change`.
+fn rewrite(mut package: Package, change: impl FnOnce(String) -> String) -> Package {
+    let xml = change(slide_xml(&package));
+    std::sync::Arc::make_mut(&mut package.opc)
+        .get_part_mut(&uri(SLIDE))
+        .unwrap()
+        .set_blob(xml.into_bytes());
+    reopen(&package)
+}
+
+const NON_VISUAL: &str = r#"<p:cNvPr id="2" name="Text Box 2"/>"#;
+const RUN: &str = "<a:r><a:t>Docs</a:t>";
+
+#[test]
+fn hover_actions_go_before_extensions_and_direction() -> Result<()> {
+    let package = rewrite(deck(), |xml| {
+        assert!(xml.contains(NON_VISUAL) && xml.contains(RUN), "{xml}");
+        xml.replacen(
+            NON_VISUAL,
+            r#"<p:cNvPr id="2" name="Text Box 2"><a:extLst><a:ext uri="{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"><a16:creationId xmlns:a16="http://schemas.microsoft.com/office/drawing/2014/main" id="{00000000-0000-0000-0000-000000000001}"/></a:ext></a:extLst></p:cNvPr>"#,
+            1,
+        )
+        .replacen(
+            RUN,
+            r#"<a:r><a:rPr lang="en-US"><a:latin typeface="X"/><a:rtl val="0"/><a:extLst><a:ext uri="urn:x"/></a:extLst></a:rPr><a:t>Docs</a:t>"#,
+            1,
+        )
+    });
+    let mut edit = package.edit()?;
+    assert!(edit.set_shape_hover_hyperlink(0_usize, 0_usize, Some(&url("https://a.example/")))?);
+    assert!(edit.set_text_run_hover_hyperlink(
+        0_usize,
+        0_usize,
+        Position::new(0),
+        Position::new(0),
+        Some(&url("https://b.example/")),
+    )?);
+    assert!(edit.set_shape_hyperlink(0_usize, 0_usize, Some(&url("https://c.example/")))?);
+    let xml = slide_xml(&reopen(&edit.commit()?.into_package()));
+    let order = |within: &str, names: &[&str]| {
+        let at: Vec<usize> = names
+            .iter()
+            .map(|name| within.find(name).unwrap())
+            .collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{within}");
+    };
+    let non_visual = &xml[xml.find("<p:cNvPr id=\"2\"").unwrap()..xml.find("</p:cNvPr>").unwrap()];
+    order(non_visual, &["<a:hlinkClick", "<a:hlinkHover", "<a:extLst"]);
+    let properties = &xml[xml.find("<a:rPr").unwrap()..xml.find("</a:rPr>").unwrap()];
+    order(
+        properties,
+        &[
+            "<a:latin",
+            "<a:hlinkClick",
+            "<a:hlinkMouseOver",
+            "<a:rtl",
+            "<a:extLst",
+        ],
+    );
+    assert!(xml.contains("a16:creationId"));
+    Ok(())
+}
+
+#[test]
+fn a_hover_bound_through_a_character_reference_is_refused() -> Result<()> {
+    let package = rewrite(deck(), |xml| {
+        xml.replacen(
+            NON_VISUAL,
+            r#"<p:cNvPr id="2" name="Text Box 2"><x:hlinkHover xmlns:x="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" action="ppaction://noaction"/></p:cNvPr>"#,
+            1,
+        )
+    });
+    let before = slide_xml(&package);
+    let mut edit = package.edit()?;
+    let link = url("https://a.example/");
+    assert!(
+        edit.set_shape_hover_hyperlink(0_usize, 0_usize, Some(&link))
+            .is_err()
+    );
+    assert!(
+        edit.set_shape_hover_hyperlink(0_usize, 0_usize, None)
+            .is_err()
+    );
+    assert!(
+        edit.set_shape_hyperlink(0_usize, 0_usize, Some(&link))
+            .is_err()
+    );
+    assert_eq!(slide_xml(&edit.commit()?.into_package()), before);
+    Ok(())
+}
+
+#[test]
+fn a_relationship_two_shapes_share_stays_until_both_drop_it() -> Result<()> {
+    let link = url("https://example.com/shared");
+    let mut edit = deck().edit()?;
+    edit.add_text_box(0_usize, "More", (0, 914_400, 914_400, 914_400))?;
+    assert!(edit.set_shape_hyperlink(0_usize, 0_usize, Some(&link))?);
+    assert!(edit.set_shape_hover_hyperlink(0_usize, 1_usize, Some(&link))?);
+    let package = reopen(&edit.commit()?.into_package());
+    assert_eq!(rels_of(&package, rt::HYPERLINK).len(), 1);
+    let mut edit = package.edit()?;
+    assert!(edit.set_shape_hyperlink(0_usize, 0_usize, None)?);
+    let package = reopen(&edit.commit()?.into_package());
+    assert_eq!(rels_of(&package, rt::HYPERLINK).len(), 1);
+    assert_eq!(hovers(&package).len(), 1);
+    let mut edit = package.edit()?;
+    assert!(edit.set_shape_hover_hyperlink(0_usize, 1_usize, None)?);
+    let package = reopen(&edit.commit()?.into_package());
+    assert!(rels_of(&package, rt::HYPERLINK).is_empty());
+    Ok(())
+}
