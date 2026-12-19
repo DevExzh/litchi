@@ -11,7 +11,8 @@ mod package;
 #[cfg(test)]
 mod tests;
 
-pub use model::{Jump, Kind, Setting, Target, Trigger};
+pub(crate) use codec::parse_boolean;
+pub use model::{Flag, Jump, Kind, Setting, Sound, SoundFile, Target, Trigger};
 pub use package::{Limits, load_slide_action_settings};
 
 pub(super) fn invalid(message: impl Into<String>) -> crate::Error {

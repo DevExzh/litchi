@@ -10,11 +10,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
 - DOCX footnotes and endnotes support direct bold, italic, underline, font, size and color edits on plain notes, written to both ordinary and complex-script slots so a later text replacement keeps them. Notes with fields, links, content controls, tracked changes or text beside the reference mark, notes parts with compatibility markup, escaped namespace declarations or another owner, and ambiguous note identifiers are refused, as is a color change on a run painted by a Word 2010 text fill or outline.
 - XLSX edits can set font, alignment, fill, border, protection, quote-prefix and number-format properties on a worksheet created in the same edit through the matching `NewSheet` methods; equal formats on new and existing worksheets share one cell format.
 - XLSX edits can add, replace and remove hyperlinks on a worksheet created in the same edit through `NewSheet::put_hyperlink` and `NewSheet::remove_hyperlink`; the worksheet gets a relationships part only for external links.
 - Source-backed XLSX hyperlink edits can add, retarget and remove external links. New links receive unused relationship IDs and removed links drop their relationships.
 - XLSB worksheet settings edits can change the paper size, scale, orientation, fit-to-page, margins and print options of an existing worksheet through `Edit::set_page_setup`, keeping unchanged records byte-identical.
+- PPTX edits set `highlightClick`, `history` and `endSnd` on a shape's click or hover action and embed, replace or remove its WAV sound, and action settings read them back.
 - PPTX edits write hover actions on shapes and text runs, and removing or replacing a click or hover action removes the hyperlink or slide relationship it no longer uses.
 - XLSX tolerance reports include the number of shared formulas replaced by cached values or blank cells.
 - Pages exposes floating text and tables through `Package::page_drawables()` and `Package::page_text_blocks()`. Plain text and Markdown include those objects even when the body is disabled. Read-only `/drawing[N]` paths expose page numbers and table dimensions in Rust and Python.
@@ -390,6 +392,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
+  gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
+  compile. Start from `PageSetup::default()` or a setup read through
+  `Features::page_setup` and assign the fields to set.
 - Keynote `Effect::unknown` refuses the transition identifiers that now decode to named effects, returning `NonCanonicalEffect`. Use `Effect::from_identifier` for arbitrary identifiers.
 - PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.

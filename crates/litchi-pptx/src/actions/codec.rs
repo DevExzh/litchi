@@ -28,6 +28,16 @@ pub(super) struct Parsed {
     pub(super) relationship_id: Option<String>,
     pub(super) tooltip: Option<String>,
     pub(super) target_frame: Option<String>,
+    pub(super) highlight_click: bool,
+    pub(super) history: bool,
+    pub(super) end_sound: bool,
+    pub(super) sound: Option<ParsedSound>,
+}
+
+/// The embedded sound (`a:snd`) of an action, as authored.
+pub(super) struct ParsedSound {
+    pub(super) relationship_id: String,
+    pub(super) name: Option<String>,
 }
 
 impl Limits {
@@ -125,6 +135,9 @@ pub(super) fn scan(xml_bytes: &[u8], limits: &mut Limits) -> Result<Vec<Parsed>>
     let mut nodes = 0usize;
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;
+    // The depth of the open action element and its index in `actions`,
+    // whose direct `a:snd` child is its sound.
+    let mut open_action: Option<(usize, usize)> = None;
 
     loop {
         let decoder = reader.decoder();
@@ -156,14 +169,25 @@ pub(super) fn scan(xml_bytes: &[u8], limits: &mut Limits) -> Result<Vec<Parsed>>
                     validate_slide_root(&namespace, element.name(), phase)?;
                     phase = RootPhase::Open;
                 }
-                maybe_push(
+                attach_sound(
+                    &mut actions,
+                    open_action,
+                    depth,
+                    &namespace,
+                    &element,
+                    decoder,
+                    &resolver,
+                );
+                if maybe_push(
                     &mut actions,
                     &namespace,
                     &element,
                     decoder,
                     &resolver,
                     limits,
-                )?;
+                )? {
+                    open_action = Some((depth, actions.len() - 1));
+                }
             },
             Event::Empty(element) => {
                 increment_nodes(&mut nodes)?;
@@ -185,6 +209,15 @@ pub(super) fn scan(xml_bytes: &[u8], limits: &mut Limits) -> Result<Vec<Parsed>>
                     validate_slide_root(&namespace, element.name(), phase)?;
                     phase = RootPhase::Closed;
                 }
+                attach_sound(
+                    &mut actions,
+                    open_action,
+                    child_depth,
+                    &namespace,
+                    &element,
+                    decoder,
+                    &resolver,
+                );
                 maybe_push(
                     &mut actions,
                     &namespace,
@@ -205,6 +238,9 @@ pub(super) fn scan(xml_bytes: &[u8], limits: &mut Limits) -> Result<Vec<Parsed>>
                         ));
                     }
                     phase = RootPhase::Closed;
+                }
+                if open_action.is_some_and(|(at, _)| at == depth) {
+                    open_action = None;
                 }
                 depth -= 1;
             },
@@ -235,7 +271,7 @@ fn maybe_push(
     decoder: Decoder,
     resolver: &NamespaceResolver,
     limits: &mut Limits,
-) -> Result<()> {
+) -> Result<bool> {
     let trigger = if is_drawingml_name(namespace, element.name(), b"hlinkClick") {
         Trigger::Click
     } else if is_drawingml_name(namespace, element.name(), b"hlinkHover")
@@ -243,7 +279,7 @@ fn maybe_push(
     {
         Trigger::Hover
     } else {
-        return Ok(());
+        return Ok(false);
     };
 
     limits.add_action()?;
@@ -253,14 +289,78 @@ fn maybe_push(
     let tooltip = bounded_optional(unqualified_attribute_value(element, b"tooltip", decoder)?)?;
     let target_frame =
         bounded_optional(unqualified_attribute_value(element, b"tgtFrame", decoder)?)?;
+    // A missing or unreadable flag reads as its schema default, as it did
+    // before flags were read.
+    let flag = |local: &[u8], default: bool| -> bool {
+        unqualified_attribute_value(element, local, decoder)
+            .ok()
+            .flatten()
+            .as_deref()
+            .and_then(parse_boolean)
+            .unwrap_or(default)
+    };
     actions.push(Parsed {
         trigger,
         action,
         relationship_id,
         tooltip,
         target_frame,
+        highlight_click: flag(b"highlightClick", false),
+        history: flag(b"history", true),
+        end_sound: flag(b"endSnd", false),
+        sound: None,
     });
-    Ok(())
+    Ok(true)
+}
+
+/// An `xsd:boolean` value, `None` when it is not one.
+pub(crate) fn parse_boolean(value: &str) -> Option<bool> {
+    match value.trim_matches([' ', '\t', '\n', '\r']) {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Record a DrawingML `a:snd` at `depth` that is a direct child of the
+/// open action as that action's sound (`CT_EmbeddedWAVAudioFile`). A sound
+/// without a readable, bounded relationship id is passed over: the action
+/// still reads as it did before sounds were read.
+fn attach_sound(
+    actions: &mut [Parsed],
+    open_action: Option<(usize, usize)>,
+    depth: usize,
+    namespace: &ResolveResult<'_>,
+    element: &BytesStart<'_>,
+    decoder: Decoder,
+    resolver: &NamespaceResolver,
+) {
+    let Some((at, index)) = open_action else {
+        return;
+    };
+    if depth != at + 1 || !is_drawingml_name(namespace, element.name(), b"snd") {
+        return;
+    }
+    let Some(parsed) = actions.get_mut(index) else {
+        return;
+    };
+    if parsed.sound.is_some() {
+        return;
+    }
+    let relationship_id = attribute_value(element, b"embed", decoder, resolver)
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty() && id.len() <= MAX_ATTRIBUTE_BYTES);
+    let name = unqualified_attribute_value(element, b"name", decoder)
+        .ok()
+        .flatten()
+        .filter(|name| name.len() <= MAX_ATTRIBUTE_BYTES);
+    if let Some(relationship_id) = relationship_id {
+        parsed.sound = Some(ParsedSound {
+            relationship_id,
+            name,
+        });
+    }
 }
 
 fn validate_slide_root(
