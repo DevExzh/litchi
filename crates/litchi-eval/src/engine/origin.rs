@@ -37,7 +37,8 @@ pub(crate) fn is_reference_syntax(expr: &Expr) -> bool {
 
 /// Evaluate a scalar argument and report whether its value came from a
 /// reference. Selecting functions pass on the origin of the argument they
-/// choose; INDEX and XLOOKUP return a reference when they index one.
+/// choose; INDEX and XLOOKUP return a reference when they index one, and
+/// XLOOKUP without a match passes on its `if_not_found` argument.
 pub(crate) fn evaluate_with_origin(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -62,12 +63,9 @@ pub(crate) fn evaluate_with_origin(
                 from_reference,
             ));
         },
-        "XLOOKUP" => {
-            let from_reference = args.get(2).is_some_and(is_reference_syntax);
-            return Ok((
-                evaluate_expression(ctx, current_sheet, expr)?,
-                from_reference,
-            ));
+        "XLOOKUP" => match super::lookup::xlookup_branch(ctx, current_sheet, args)? {
+            (Branch::Value(value), from_reference) => return Ok((value, from_reference)),
+            (branch, _) => branch,
         },
         _ => return Ok((evaluate_expression(ctx, current_sheet, expr)?, false)),
     };
