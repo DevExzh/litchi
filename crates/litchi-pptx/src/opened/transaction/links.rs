@@ -46,7 +46,7 @@ enum Scope {
     },
 }
 
-fn escape_attribute(value: &str) -> String {
+pub(super) fn escape_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {

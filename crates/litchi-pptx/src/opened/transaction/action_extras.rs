@@ -16,6 +16,7 @@ use litchi_opc::{BlobPart, PackURI};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::NamespaceResolver;
 
+use super::links::escape_attribute;
 use super::{Edit, invalid};
 use crate::Result;
 use crate::actions::{Flag, SoundFile, Trigger};
@@ -35,23 +36,6 @@ fn refused(message: &'static str) -> crate::Error {
 
 fn malformed() -> crate::Error {
     invalid("an existing action is malformed")
-}
-
-fn escape_attribute(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn valid_text(value: &str) -> bool {
@@ -519,34 +503,12 @@ impl Edit {
             .len()
             .checked_sub(span.len())
             .ok_or_else(|| invalid("the self-contained shape is shorter than its span"))?;
-        let hover = trigger == Trigger::Hover;
-        let non_visual = links
-            .non_visual
-            .as_ref()
-            .ok_or_else(|| invalid("the shape has no non-visual properties"))?;
-        let first = if hover {
-            non_visual.hovers.first()
-        } else {
-            non_visual.clicks.first()
-        };
-        let Some(first) = first else {
-            return Err(invalid(if hover {
-                "the shape has no hover action"
-            } else {
-                "the shape has no click action"
+        let spans = action_spans(&links, trigger);
+        if spans.is_empty() {
+            return Err(invalid(match trigger {
+                Trigger::Hover => "the shape has no hover action",
+                Trigger::Click => "the shape has no click action",
             }));
-        };
-        let mut spans = vec![first.clone()];
-        // A shape-wide click is also on the runs that carry the same action.
-        if !hover && let Some(shape_click) = &links.shape_click {
-            for run in links.paragraphs.iter().flatten().filter(|run| run.text) {
-                if let Some(properties) = &run.properties
-                    && properties.click.as_ref() == Some(shape_click)
-                    && let Some(click) = properties.clicks.first()
-                {
-                    spans.push(click.clone());
-                }
-            }
         }
         let places: Vec<usize> = spans.iter().map(|span| span.start).collect();
         let scopes = expanded::scopes_at(&fragment, &places)?;
@@ -603,9 +565,6 @@ impl Edit {
         id: Option<&str>,
     ) -> Result<()> {
         let staged = self.staged_actions(sites, out, trigger)?;
-        if staged.len() != sites.actions.len() {
-            return Err(expanded::changed(OPERATION));
-        }
         for (bytes, (_, scope)) in staged.iter().zip(&sites.actions) {
             let action = Action::read(bytes)?;
             let inner = expanded::inside(&bytes[..action.open_end], scope)?;
@@ -634,26 +593,7 @@ impl Edit {
         }
         let fragment = shape.common().self_contained_xml()?;
         let links = ShapeLinks::scan_for_edit(&fragment, None, false)?;
-        let non_visual = links
-            .non_visual
-            .as_ref()
-            .ok_or_else(|| expanded::changed(OPERATION))?;
-        let mut spans: Vec<Range<usize>> = Vec::new();
-        if trigger == Trigger::Hover {
-            spans.extend(non_visual.hovers.first().cloned());
-        } else {
-            spans.extend(non_visual.clicks.first().cloned());
-            if let Some(shape_click) = &links.shape_click {
-                for run in links.paragraphs.iter().flatten().filter(|run| run.text) {
-                    if let Some(properties) = &run.properties
-                        && properties.click.as_ref() == Some(shape_click)
-                        && let Some(click) = properties.clicks.first()
-                    {
-                        spans.push(click.clone());
-                    }
-                }
-            }
-        }
+        let spans = action_spans(&links, trigger);
         if spans.len() != sites.actions.len() {
             return Err(expanded::changed(OPERATION));
         }
@@ -662,6 +602,36 @@ impl Edit {
             .map(|span| fragment[span].to_vec())
             .collect())
     }
+}
+
+/// The spans of a shape fragment's action elements of `trigger` an edit
+/// writes: the first on its `p:cNvPr` and, for a click, the first click of
+/// each text run that carries the same action; none without the former.
+fn action_spans(links: &ShapeLinks, trigger: Trigger) -> Vec<Range<usize>> {
+    let Some(non_visual) = &links.non_visual else {
+        return Vec::new();
+    };
+    let first = match trigger {
+        Trigger::Hover => non_visual.hovers.first(),
+        Trigger::Click => non_visual.clicks.first(),
+    };
+    let Some(first) = first else {
+        return Vec::new();
+    };
+    let mut spans = vec![first.clone()];
+    if trigger == Trigger::Click
+        && let Some(shape_click) = &links.shape_click
+    {
+        for run in links.paragraphs.iter().flatten().filter(|run| run.text) {
+            if let Some(properties) = &run.properties
+                && properties.click.as_ref() == Some(shape_click)
+                && let Some(click) = properties.clicks.first()
+            {
+                spans.push(click.clone());
+            }
+        }
+    }
+    spans
 }
 
 /// Whether `sound` is all the content of the non-empty `action` element
