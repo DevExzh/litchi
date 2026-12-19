@@ -204,7 +204,78 @@ fn malformed_print_records_are_typed_errors() {
         let copy = list[at].clone();
         list.insert(at, copy);
     });
-    assert!(edit(&duplicate, &stored).is_err());
+    assert!(matches!(
+        edit(&duplicate, &stored),
+        Err(PackageError::InvalidFormat(_))
+    ));
+}
+
+#[test]
+fn clearing_fit_to_page_and_automatic_scale_keep_stored_counts() {
+    let stored = features(INTERACTION).page_setup.unwrap();
+    assert!(stored.fit_to_page);
+    let mut setup = stored.clone();
+    setup.fit_to_page = false;
+    setup.scale = Some(0);
+    let (bytes, _) = edit(INTERACTION, &setup).unwrap();
+    let after = features(&bytes).page_setup.unwrap();
+    assert!(!after.fit_to_page);
+    assert_eq!(
+        (after.scale, after.fit_width, after.fit_height),
+        (None, None, None)
+    );
+    let find = |bytes: &[u8], wanted: Kind| {
+        records(bytes)
+            .into_iter()
+            .find(|(k, _)| *k == wanted)
+            .unwrap()
+            .1
+    };
+    let (old, new) = (
+        find(INTERACTION, kind::PAGE_SETUP),
+        find(&bytes, kind::PAGE_SETUP),
+    );
+    assert_eq!(new[4..8], [0; 4]);
+    assert_eq!(old[24..32], new[24..32]);
+    let (old, new) = (
+        find(INTERACTION, kind::WS_PROP),
+        find(&bytes, kind::WS_PROP),
+    );
+    assert_eq!((old[1] & 1, new[1] & 1), (1, 0));
+    assert_eq!(old[2..], new[2..]);
+    let (restored, _) = edit(&bytes, &stored).unwrap();
+    assert_eq!(records(&restored), records(INTERACTION));
+}
+
+#[test]
+fn only_alternate_page_records_block_the_edit() {
+    let branch = |inner: Vec<(Kind, Vec<u8>)>| {
+        rewrite(INTERACTION, move |list| {
+            let end = list
+                .iter()
+                .position(|(k, _)| *k == kind::END_SHEET)
+                .unwrap();
+            let mut block = vec![(kind::FRT_BEGIN, vec![0; 4])];
+            block.extend(inner);
+            block.push((kind::FRT_END, Vec::new()));
+            list.splice(end..end, block);
+        })
+    };
+    let mut setup = features(INTERACTION).page_setup.unwrap();
+    setup.scale = Some(90);
+    let mut sections = vec![0x0C, 0x00];
+    sections.extend([0xFF; 24]);
+    let headers = branch(vec![
+        (kind::BEGIN_HEADER_FOOTER, sections),
+        (kind::END_HEADER_FOOTER, Vec::new()),
+    ]);
+    let (bytes, _) = edit(&headers, &setup).unwrap();
+    assert_eq!(features(&bytes).page_setup.unwrap().scale, Some(90));
+    let margins = branch(vec![(kind::MARGINS, vec![0; 48])]);
+    assert!(matches!(
+        edit(&margins, &setup),
+        Err(PackageError::UnsupportedFeature(_))
+    ));
 }
 
 #[test]

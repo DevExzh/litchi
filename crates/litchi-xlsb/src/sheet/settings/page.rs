@@ -1,6 +1,6 @@
 //! Typed page setup edits of an existing worksheet stream.
 
-use super::print::{alternate, one};
+use super::print::one;
 use super::{Edit, Encoder, Error, Limits, Rank, Records, Result, SheetLayout, kind};
 use crate::page_setup::{PageSetup, parse_page_setup, read_layout};
 use crate::part_edit::{record_with_limits, splice};
@@ -92,12 +92,13 @@ fn margins(
     authored: &[(Kind, Vec<u8>)],
     edits: &mut Vec<Splice>,
 ) -> Result<()> {
+    let stored = one(layout, kind::MARGINS)?;
     let (Some(wanted), Some(payload)) = (setup.margins, fresh_payload(authored, kind::MARGINS))
     else {
         return Ok(());
     };
     let record = record_with_limits(kind::MARGINS, payload, limits)?;
-    if let Some(unit) = one(layout, kind::MARGINS)? {
+    if let Some(unit) = stored {
         let old = payload_of(&bytes[unit.span.clone()], limits)?;
         if crate::page_setup::parse_margins(old)? != wanted {
             edits.push((unit.span.clone(), record));
@@ -161,15 +162,25 @@ fn page(
 }
 
 // [MS-XLSB] 2.4.825 BrtWsProp: fFitToPage is bit 8 of the leading flags.
+// The WORKSHEET grammar allows one BrtWsProp, before the cell table.
 fn fit_to_page(bytes: &[u8], limits: Limits, on: bool, edits: &mut Vec<Splice>) -> Result<()> {
     let mut records = Records::new(bytes, limits);
     let mut start = None;
+    let mut cells = false;
+    let mut found = false;
     while let Some(record) = records.next() {
         let record = record?;
         let span = record.offset()..records.offset();
         match record.kind() {
             kind::BEGIN_SHEET => start = Some(span.end),
+            kind::BEGIN_SHEET_DATA => cells = true,
+            kind::WS_PROP if found || cells => {
+                return Err(Error::InvalidFormat(
+                    "duplicate or misplaced worksheet properties",
+                ));
+            },
             kind::WS_PROP => {
+                found = true;
                 let mut payload = record.payload().to_vec();
                 let found = payload.len();
                 let flags = payload
@@ -180,13 +191,11 @@ fn fit_to_page(bytes: &[u8], limits: Limits, on: bool, edits: &mut Vec<Splice>) 
                     *flags = new;
                     edits.push((span, record_with_limits(kind::WS_PROP, &payload, limits)?));
                 }
-                return Ok(());
             },
-            kind::BEGIN_SHEET_DATA => break,
             _ => {},
         }
     }
-    if on {
+    if on && !found {
         let at = start.ok_or(Error::InvalidFormat("worksheet has no start record"))?;
         let mut sheet = crate::builder::Worksheet::new("");
         sheet.set_page_setup(PageSetup {
@@ -223,10 +232,14 @@ fn applied(after: &PageSetup, setup: &PageSetup) -> bool {
 pub(super) fn edited(bytes: &[u8], limits: Limits, setup: &PageSetup) -> Result<Option<Vec<u8>>> {
     let authored = fresh(setup, limits)?;
     let layout = SheetLayout::scan_with_limits(bytes, limits)?;
-    if alternate(bytes, &layout, limits)? != (false, false) {
-        return Err(Error::UnsupportedFeature(
-            "alternate worksheet print settings",
-        ));
+    // A compatibility branch with its own page records would compete with
+    // the direct ones; alternate headers and footers are not edited here.
+    for wanted in [kind::PRINT_OPTIONS, kind::MARGINS, kind::PAGE_SETUP] {
+        if layout.alternate_contains(bytes, limits, wanted)? {
+            return Err(Error::UnsupportedFeature(
+                "alternate worksheet page settings",
+            ));
+        }
     }
     let mut edits = Vec::new();
     fit_to_page(bytes, limits, setup.fit_to_page, &mut edits)?;
@@ -264,11 +277,16 @@ impl Edit {
     /// changed in place edits only what changed. Printer data, copies, the
     /// starting page number and other worksheet records keep their bytes.
     ///
+    /// Fit counts are stored even when `fit_to_page` is false, but reads
+    /// report them only while it is true. A scale of `0` is stored as
+    /// automatic and reads back as `None`.
+    ///
     /// # Errors
     ///
     /// Returns an error for a value outside its BIFF12 domain, a missing or
-    /// non-worksheet tab, duplicate or malformed print records, or print
-    /// settings stored in a compatibility branch.
+    /// non-worksheet tab, duplicate, misplaced or malformed print records or
+    /// worksheet properties, or page settings stored in a compatibility
+    /// branch.
     pub fn set_page_setup(&mut self, sheet: usize, setup: &PageSetup) -> Result<()> {
         let uri = self.staged.worksheet(sheet)?;
         if let Some(bytes) = edited(self.staged.blob(&uri)?, self.staged.raw_limits(), setup)? {
@@ -357,6 +375,17 @@ mod tests {
         assert!(matches!(
             edited(&data, Limits::DEFAULT, &PageSetup::default()),
             Err(Error::InvalidLength { found: 1, .. })
+        ));
+        let mut twice = sheet(true);
+        let end = twice.len() - 3;
+        let mut extra = Vec::new();
+        Encoder::new(&mut extra, Limits::DEFAULT)
+            .write_record(kind::WS_PROP, &[0xC9, 0x04, 0x02])
+            .unwrap();
+        twice.splice(end..end, extra);
+        assert!(matches!(
+            edited(&twice, Limits::DEFAULT, &PageSetup::default()),
+            Err(Error::InvalidFormat(_))
         ));
     }
 }
