@@ -11,6 +11,16 @@ pub enum Mode {
     AutomaticExceptTables,
 }
 
+impl Mode {
+    pub(crate) const fn record_value(self) -> u16 {
+        match self {
+            Self::Manual => 0,
+            Self::Automatic => 1,
+            Self::AutomaticExceptTables => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceMode {
     R1C1,

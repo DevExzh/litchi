@@ -711,6 +711,10 @@ pub enum FormulaWriteNode<'text> {
         argument_count: u32,
     },
     Range,
+    /// Open one deferred argument after the condition or selector.
+    BeginThunk,
+    /// Close a deferred argument containing one complete expression.
+    EndThunk,
     /// An absolute pivot-category aggregate reference.
     CategoryReference(FormulaWriteCategoryReference),
 }
@@ -1707,6 +1711,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
     }
     validate_write_context(context, owners)?;
     let mut stack = 0usize;
+    let mut thunks = ThunkStack::new();
     let mut ast_bytes = 0usize;
     let mut fields = 1usize;
     let mut text_bytes = 0usize;
@@ -1740,7 +1745,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
                 maximum: options.max_work,
             }));
         }
-        validate_write_node(node, &mut stack, context, owners)?;
+        validate_write_node(node, &mut stack, &mut thunks, context, owners)?;
         let wire = wire_node_requirements(node, context, owners)?;
         ast_bytes = checked(ast_bytes, wire.ast_bytes)?;
         fields = checked(fields, wire.fields)?;
@@ -1759,7 +1764,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
             }));
         }
     }
-    if nodes.is_empty() || stack != 1 {
+    if nodes.is_empty() || stack != 1 || thunks.depth != 0 || thunks.pending != 0 {
         return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
     }
     let mut output_bytes = length_delimited_field_len(1, ast_bytes)?;
@@ -1885,13 +1890,104 @@ pub fn encode_formula_archive(
     execute_formula_archive_plan(plan_formula_archive(nodes, options)?, options)
 }
 
+/// Whether the native function defers this zero-based argument.
+/// IF, IFS and CHOOSE evaluate the selector first and delimit each
+/// remaining argument. IFERROR, AND and OR use ordinary postfix nodes.
+#[must_use]
+pub const fn is_deferred_argument(function: u32, index: usize) -> bool {
+    index != 0 && matches!(function, 19 | 62 | 313)
+}
+
+// Each branch starts with an empty value stack. An operator inside the
+// branch must never consume the selector or a previous argument.
+// Use bounded storage even for arbitrary caller-provided postfix input.
+struct ThunkStack {
+    frames: [(usize, u32); 64],
+    depth: usize,
+    pending: u32,
+}
+
+impl ThunkStack {
+    const fn new() -> Self {
+        Self {
+            frames: [(0, 0); 64],
+            depth: 0,
+            pending: 0,
+        }
+    }
+
+    fn begin(&mut self, stack: &mut usize) -> Result<(), DecodeError> {
+        if *stack == 0 {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        let maximum = self.frames.len();
+        let frame = self.frames.get_mut(self.depth).ok_or_else(|| {
+            DecodeError::limited(DecodeLimit::Nesting {
+                observed: u32::try_from(self.depth + 1).unwrap_or(u32::MAX),
+                maximum: u32::try_from(maximum).unwrap_or(u32::MAX),
+            })
+        })?;
+        *frame = (*stack, self.pending);
+        self.depth += 1;
+        *stack = 0;
+        self.pending = 0;
+        Ok(())
+    }
+
+    fn end(&mut self, stack: &mut usize) -> Result<(), DecodeError> {
+        if self.depth == 0 || *stack != 1 || self.pending != 0 {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        self.depth -= 1;
+        let (outer, pending) = self.frames[self.depth];
+        *stack = checked(outer, 1)?;
+        self.pending = pending.checked_add(1).ok_or_else(malformed)?;
+        Ok(())
+    }
+
+    fn consume(&mut self, identifier: u32, count: u32) -> Result<(), DecodeError> {
+        if self.pending == 0 {
+            return Ok(());
+        }
+        if count.checked_sub(1) != Some(self.pending)
+            || !is_deferred_argument(identifier, 1)
+            || (identifier == 62 && count > 3)
+            || (identifier == 313 && !count.is_multiple_of(2))
+        {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        }
+        self.pending = 0;
+        Ok(())
+    }
+}
+
 fn validate_write_node(
     node: &FormulaWriteNode<'_>,
     stack: &mut usize,
+    thunks: &mut ThunkStack,
     context: Option<FormulaWriteContext>,
     owners: &[ResolvedFormulaWriteOwner],
 ) -> Result<(), DecodeError> {
     match node {
+        FormulaWriteNode::BeginThunk => return thunks.begin(stack),
+        FormulaWriteNode::EndThunk => return thunks.end(stack),
+        FormulaWriteNode::Function {
+            identifier,
+            argument_count,
+        } => {
+            thunks.consume(*identifier, *argument_count)?;
+            if *identifier == 0 {
+                return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
+            }
+            let arguments = usize::try_from(*argument_count).map_err(|_error| malformed())?;
+            if *stack < arguments {
+                return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+            }
+            *stack = checked(*stack - arguments, 1)?;
+        },
+        _ if thunks.pending != 0 => {
+            return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
+        },
         FormulaWriteNode::Number(value) => {
             if !value.is_finite() || (value.is_sign_negative() && *value != 0.0) {
                 return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
@@ -1949,19 +2045,6 @@ fn validate_write_node(
             if *stack == 0 {
                 return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
             }
-        },
-        FormulaWriteNode::Function {
-            identifier,
-            argument_count,
-        } => {
-            if *identifier == 0 {
-                return Err(DecodeError::invalid(InvalidReason::InvalidScalar));
-            }
-            let arguments = usize::try_from(*argument_count).map_err(|_error| malformed())?;
-            if *stack < arguments {
-                return Err(DecodeError::invalid(InvalidReason::InvalidPostfix));
-            }
-            *stack = checked(*stack - arguments, 1)?;
         },
     }
     Ok(())
@@ -2402,6 +2485,37 @@ fn formula_decimal128_parts(value: f64) -> Result<(u64, u64), DecodeError> {
     Ok((encoded as u64, (encoded >> 64) as u64))
 }
 
+/// Numbers can keep trailing decimal zeros in the coefficient. For example,
+/// the literal 100 is stored as 100 × 10^0, while our writer emits 1 × 10^2.
+/// Compare the exact decimals so rounding to binary64 cannot mask a mismatch.
+fn matches_formula_decimal(value: f64, low: u64, high: u64) -> bool {
+    let Ok((expected_low, expected_high)) = formula_decimal128_parts(value) else {
+        return false;
+    };
+    if (low, high) == (expected_low, expected_high) {
+        return true;
+    }
+    const SIGN: u128 = 1 << DECIMAL128_SIGN_BIT;
+    const COEFFICIENT: u128 = (1 << DECIMAL128_COEFFICIENT_BITS) - 1;
+    let actual = u128::from(low) | (u128::from(high) << 64);
+    let expected = u128::from(expected_low) | (u128::from(expected_high) << 64);
+    let mut coefficient = actual & COEFFICIENT;
+    let mut biased = (actual & !SIGN) >> DECIMAL128_COEFFICIENT_BITS;
+    // Finite decimal128 has at most 34 digits and biased exponents 0..=12287.
+    if (actual ^ expected) & SIGN != 0 || coefficient >= 10_u128.pow(34) || biased > 12_287 {
+        return false;
+    }
+    if coefficient == 0 {
+        return expected & COEFFICIENT == 0;
+    }
+    while coefficient.is_multiple_of(10) {
+        coefficient /= 10;
+        biased += 1;
+    }
+    coefficient == expected & COEFFICIENT
+        && biased == (expected & !SIGN) >> DECIMAL128_COEFFICIENT_BITS
+}
+
 fn cfuuid_len(uid: FormulaWriteOwnerUid) -> Result<usize, DecodeError> {
     [
         uid.lower as u32,
@@ -2764,6 +2878,8 @@ fn write_node_kind(node: &FormulaWriteNode<'_>) -> u32 {
         FormulaWriteNode::Percent => 15,
         FormulaWriteNode::Function { .. } => 16,
         FormulaWriteNode::Range => 29,
+        FormulaWriteNode::BeginThunk => 34,
+        FormulaWriteNode::EndThunk => 35,
         FormulaWriteNode::CategoryReference(_) => 66,
     }
 }
@@ -2782,6 +2898,8 @@ const fn write_node_field_count(node: &FormulaWriteNode<'_>) -> usize {
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => 1,
     }
 }
@@ -2867,6 +2985,8 @@ fn encoded_write_node_len_in(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => Ok(base),
     }
 }
@@ -2971,6 +3091,8 @@ fn encode_write_node_in(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => {},
     }
     Ok(())
@@ -3445,6 +3567,8 @@ fn validate_canonical_write_node(
         FormulaWriteNode::Binary(_)
         | FormulaWriteNode::Negation
         | FormulaWriteNode::Percent
+        | FormulaWriteNode::BeginThunk
+        | FormulaWriteNode::EndThunk
         | FormulaWriteNode::Range => {},
         _ => return Err(malformed()),
     }
@@ -5469,13 +5593,9 @@ fn decode_node<V: FormulaVisitor + ?Sized>(
     // shape, while a resolved writer archive fails strict scalar validation.
     let decimal_shape_valid = match (fields.decimal_low, fields.decimal_high) {
         (None, None) => true,
-        (Some(low), Some(high)) => {
-            fields
-                .number
-                .map(f64::from_bits)
-                .and_then(|value| formula_decimal128_parts(value).ok())
-                == Some((low, high))
-        },
+        (Some(low), Some(high)) => fields
+            .number
+            .is_some_and(|bits| matches_formula_decimal(f64::from_bits(bits), low, high)),
         _ => false,
     };
     if resolution.is_none() {
@@ -6358,6 +6478,156 @@ fn decode_local(
     Ok((coordinate, row_is_sticky, column_is_sticky))
 }
 
+/// A literal stored in an individually delimited formula branch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BranchLiteral<'a> {
+    Text(&'a str),
+    Boolean(bool),
+    Number(f64),
+}
+
+/// A table-local `IF(reference, yes, no)` with two same-kind literal arms.
+/// Strings borrow the original AST, including any empty string.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiteralIf<'a> {
+    pub condition: CellCoordinate,
+    pub if_true: BranchLiteral<'a>,
+    pub if_false: BranchLiteral<'a>,
+}
+
+/// Quick exclusion test for the exact final IF node accepted by
+/// [`inspect_literal_if`]. A match says nothing about the rest of the AST.
+#[must_use]
+pub fn may_end_in_literal_if(source: &[u8]) -> bool {
+    // Array field 1, six bytes, kind 16, function 62, three arguments.
+    source.ends_with(&[0x0a, 6, 8, 16, 16, 62, 24, 3])
+}
+
+/// Recognize a simple conditional without evaluating either branch.
+///
+/// This narrow probe accepts an ordinary local reference followed by two
+/// individually delimited literal thunks and the three-argument IF node.
+/// A nonmatch does not validate the formula. Callers must still check the
+/// entire formula and its dependencies before changing a stored result.
+/// The report accounts for the probe even on a nonmatch.
+pub fn inspect_literal_if(
+    source: &[u8],
+    context: FormulaContext,
+    mut options: DecodeOptions,
+) -> Result<(Option<LiteralIf<'_>>, DecodeReport), DecodeError> {
+    validate_context(context)?;
+    options.allow_opaque_unknown_fields = false;
+    let mut budget = Budget::new(source, options)?;
+    let parsed = match parse_literal_if(source, context, &mut budget) {
+        Ok(value) => Some(value),
+        Err(error) if error.invalid_reason().is_some() => None,
+        Err(error) => return Err(error),
+    };
+    // Recognition here does not broaden the scalar evaluator's grammar.
+    budget.unsupported_evaluator();
+    Ok((parsed, budget.report()))
+}
+
+fn parse_literal_if<'a>(
+    mut source: &'a [u8],
+    context: FormulaContext,
+    budget: &mut Budget,
+) -> Result<LiteralIf<'a>, DecodeError> {
+    fn field<'a>(
+        input: &mut &'a [u8],
+        tag: u32,
+        depth: u32,
+        budget: &mut Budget,
+    ) -> Result<Field<'a>, DecodeError> {
+        next_field(input, budget, depth)?
+            .filter(|f| f.number == tag)
+            .ok_or_else(malformed)
+    }
+
+    fn node<'a>(array: &mut &'a [u8], budget: &mut Budget) -> Result<(u32, &'a [u8]), DecodeError> {
+        let mut data = field(array, 1, 2, budget)?.bytes()?;
+        budget.node()?;
+        budget.message(data, 3)?;
+        let kind = field(&mut data, 1, 3, budget)?.varint_u32()?;
+        Ok((kind, data))
+    }
+
+    fn branch<'a>(
+        array: &mut &'a [u8],
+        budget: &mut Budget,
+    ) -> Result<BranchLiteral<'a>, DecodeError> {
+        if !matches!(node(array, budget)?, (34, [])) {
+            return Err(malformed());
+        }
+        let (kind, mut data) = node(array, budget)?;
+        let literal = match kind {
+            17 => {
+                let value = f64::from_bits(field(&mut data, 4, 3, budget)?.fixed64()?);
+                let low = field(&mut data, 42, 3, budget)?.varint()?;
+                let high = field(&mut data, 43, 3, budget)?.varint()?;
+                if !value.is_finite() || !matches_formula_decimal(value, low, high) {
+                    return Err(malformed());
+                }
+                BranchLiteral::Number(value)
+            },
+            18 => BranchLiteral::Boolean(field(&mut data, 5, 3, budget)?.boolean()?),
+            19 => {
+                let text = field(&mut data, 6, 3, budget)?.bytes()?;
+                budget.text(text.len())?;
+                BranchLiteral::Text(str::from_utf8(text).map_err(|_| malformed())?)
+            },
+            _ => return Err(malformed()),
+        };
+        if !data.is_empty() || !matches!(node(array, budget)?, (35, [])) {
+            return Err(malformed());
+        }
+        Ok(literal)
+    }
+
+    budget.message(source, 1)?;
+    let mut array = field(&mut source, 1, 1, budget)?.bytes()?;
+    if !source.is_empty() {
+        return Err(malformed());
+    }
+    budget.message(array, 2)?;
+    let (36, mut cell) = node(&mut array, budget)? else {
+        return Err(malformed());
+    };
+    let column = field(&mut cell, 26, 3, budget)?.bytes()?;
+    let row = field(&mut cell, 27, 3, budget)?.bytes()?;
+    if !cell.is_empty() {
+        return Err(malformed());
+    }
+    let (dx, abs_x) = decode_axis(column, true, budget, 4)?;
+    let (dy, abs_y) = decode_axis(row, false, budget, 4)?;
+    let column = resolve(context.host_column, dx, abs_x)?;
+    let row = resolve(context.host_row, dy, abs_y)?;
+    if row >= context.rows || column >= context.columns {
+        return Err(malformed());
+    }
+    budget.precedent()?;
+    let if_true = branch(&mut array, budget)?;
+    let if_false = branch(&mut array, budget)?;
+    if core::mem::discriminant(&if_true) != core::mem::discriminant(&if_false) {
+        return Err(malformed());
+    }
+    let (16, mut function) = node(&mut array, budget)? else {
+        return Err(malformed());
+    };
+    if field(&mut function, 2, 3, budget)?.varint_u32()? != 62
+        || field(&mut function, 3, 3, budget)?.varint_u32()? != 3
+        || !function.is_empty()
+        || !array.is_empty()
+    {
+        return Err(malformed());
+    }
+    Ok(LiteralIf {
+        condition: CellCoordinate { row, column },
+        if_true,
+        if_false,
+    })
+}
+
 fn decode_axis(
     source: &[u8],
     column: bool,
@@ -6904,6 +7174,130 @@ mod tests {
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(source.len(), 2_000_000, 100_000_000, 16, 100_000, 1_000_000)
+    }
+
+    #[test]
+    fn literal_if_checks_the_complete_envelope_and_bounds() {
+        let reference = node(36, |out| {
+            bytes(out, 26, &[8, 2, 16, 1]);
+            bytes(out, 27, &[8, 5, 16, 0]);
+        });
+        let nodes = vec![
+            reference,
+            node(34, |_| {}),
+            node(19, |out| bytes(out, 6, "✓😀".as_bytes())),
+            node(35, |_| {}),
+            node(34, |_| {}),
+            node(19, |out| bytes(out, 6, b"")),
+            node(35, |_| {}),
+            node(16, |out| {
+                varint(out, 2, 62);
+                varint(out, 3, 3);
+            }),
+        ];
+        let body = formula(&nodes);
+        assert!(may_end_in_literal_if(&body));
+        assert!(!may_end_in_literal_if(&body[..body.len() - 1]));
+        let (found, usage) = inspect_literal_if(&body, context(), options(&body)).unwrap();
+        let found = found.unwrap();
+        assert_eq!(found.condition, CellCoordinate { row: 1, column: 1 });
+        assert_eq!(
+            (found.if_true, found.if_false),
+            (BranchLiteral::Text("✓😀"), BranchLiteral::Text(""))
+        );
+        assert_eq!(usage.node_count(), 8);
+        assert_eq!(usage.precedent_count(), 1);
+        assert_eq!(usage.text_bytes(), 7);
+        assert_eq!(usage.allocations(), 0);
+        let probe = |data: &[u8]| {
+            inspect_literal_if(data, context(), options(data))
+                .unwrap()
+                .0
+                .is_some()
+        };
+        let number = |value: f64, delta: u64| {
+            node(17, |out| {
+                out.push(0x21);
+                out.extend_from_slice(&value.to_le_bytes());
+                let (low, high) = formula_decimal128_parts(value).unwrap();
+                varint(out, 42, low + delta);
+                varint(out, 43, high);
+            })
+        };
+        let mut typed = nodes.clone();
+        typed[2] = number(7.0, 0);
+        typed[5] = number(9.0, 0);
+        let numeric = formula(&typed);
+        let result = inspect_literal_if(&numeric, context(), options(&numeric))
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(
+            (result.if_true, result.if_false),
+            (BranchLiteral::Number(7.0), BranchLiteral::Number(9.0))
+        );
+        typed[2] = number(7.0, 1);
+        assert!(!probe(&formula(&typed)));
+        typed[2] = node(18, |out| varint(out, 5, 1));
+        typed[5] = node(18, |out| varint(out, 5, 0));
+        let binary = formula(&typed);
+        let result = inspect_literal_if(&binary, context(), options(&binary))
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(
+            (result.if_true, result.if_false),
+            (BranchLiteral::Boolean(true), BranchLiteral::Boolean(false))
+        );
+        typed[5] = node(18, |out| varint(out, 5, 2));
+        assert!(!probe(&formula(&typed)));
+        for end in 0..body.len() {
+            assert!(!probe(&body[..end]));
+        }
+        let mut extended = body.clone();
+        varint(&mut extended, 2, 5);
+        assert!(!probe(&extended));
+        for index in 0..nodes.len() {
+            let mut extra = nodes.clone();
+            varint(&mut extra[index], 25, 1);
+            assert!(!probe(&formula(&extra)));
+        }
+        for (at, other) in [
+            (
+                0,
+                node(36, |out| {
+                    bytes(out, 26, &[8, 2]);
+                    bytes(out, 27, &[8, 15]);
+                }),
+            ),
+            (1, node(35, |_| {})),
+            (2, node(19, |out| bytes(out, 6, &[255]))),
+            (5, node(18, |out| varint(out, 5, 1))),
+            (
+                7,
+                node(16, |out| {
+                    varint(out, 2, 62);
+                    varint(out, 3, 2);
+                }),
+            ),
+            (
+                7,
+                node(16, |out| {
+                    varint(out, 2, 168);
+                    varint(out, 3, 3);
+                }),
+            ),
+        ] {
+            let mut changed = nodes.clone();
+            changed[at] = other;
+            assert!(!probe(&formula(&changed)));
+        }
+        let mut short = options(&body);
+        short.max_nodes = 7;
+        assert!(inspect_literal_if(&body, context(), short).is_err());
+        let mut short = options(&body);
+        short.max_text_bytes = 6;
+        assert!(inspect_literal_if(&body, context(), short).is_err());
     }
 
     #[derive(Default)]
@@ -8148,6 +8542,107 @@ mod tests {
     }
 
     #[test]
+    fn writer_encodes_each_lazy_argument_as_an_isolated_expression() {
+        use FormulaWriteNode as N;
+
+        let options = broad_write_options();
+        let call = |identifier, argument_count| N::Function {
+            identifier,
+            argument_count,
+        };
+        let nodes = [
+            N::CellReference {
+                column: FormulaWriteAxis::new(-1, false),
+                row: FormulaWriteAxis::new(0, false),
+            },
+            N::BeginThunk,
+            N::Text("ready"),
+            N::EndThunk,
+            N::BeginThunk,
+            N::Text("wait"),
+            N::EndThunk,
+            call(62, 3),
+        ];
+        let plan = plan_formula_archive(&nodes, options).unwrap();
+        assert_eq!(plan.requirements().nodes(), 8);
+        let (actual, _) = execute_formula_archive_plan(plan, options).unwrap();
+        assert_eq!(
+            actual,
+            formula(&[
+                node(36, |out| {
+                    bytes(out, 26, &[8, 1, 16, 0]);
+                    bytes(out, 27, &[8, 0, 16, 0]);
+                }),
+                node(34, |_| {}),
+                node(19, |out| bytes(out, 6, b"ready")),
+                node(35, |_| {}),
+                node(34, |_| {}),
+                node(19, |out| bytes(out, 6, b"wait")),
+                node(35, |_| {}),
+                node(16, |out| {
+                    varint(out, 2, 62);
+                    varint(out, 3, 3);
+                }),
+            ])
+        );
+        let flag = N::Boolean(true);
+        let open = N::BeginThunk;
+        let close = N::EndThunk;
+        let two = call(62, 2);
+        let binary = N::Binary(BinaryOperator::Add);
+        for invalid in [
+            vec![open, flag, close],
+            vec![flag, close],
+            vec![flag, open, flag, two],
+            vec![flag, open, close, two],
+            vec![flag, open, flag, binary, flag, close, two],
+            vec![flag, open, flag, flag, close, call(62, 3)],
+            vec![flag, open, flag, close, flag, call(62, 3)],
+            vec![flag, open, flag, close, call(235, 2)],
+            vec![flag, open, flag, close, open, flag, close, call(313, 3)],
+            vec![
+                flag,
+                open,
+                flag,
+                close,
+                open,
+                flag,
+                close,
+                open,
+                flag,
+                close,
+                call(62, 4),
+            ],
+        ] {
+            assert!(
+                plan_formula_archive(&invalid, options).is_err(),
+                "{invalid:?}"
+            );
+        }
+        let mut nested = Vec::new();
+        for _ in 0..64 {
+            nested.extend([flag, open]);
+        }
+        nested.push(flag);
+        for _ in 0..64 {
+            nested.extend([close, two]);
+        }
+        let plan = plan_formula_archive(&nested, options).unwrap();
+        execute_formula_archive_plan(plan, options).unwrap();
+        nested.splice(..0, [flag, open]);
+        nested.extend([close, two]);
+        assert!(matches!(
+            plan_formula_archive(&nested, options)
+                .unwrap_err()
+                .resource_limit(),
+            Some(DecodeLimit::Nesting {
+                observed: 65,
+                maximum: 64
+            })
+        ));
+    }
+
+    #[test]
     fn writer_canonicalizes_every_frozen_node_and_matches_strict_and_buffa_views() {
         let nodes = [
             FormulaWriteNode::Number(2.0),
@@ -9042,6 +9537,81 @@ mod tests {
                         | FormulaWriteNode::Binary(BinaryOperator::Concatenate)
                 ))
             );
+        }
+    }
+
+    #[test]
+    fn native_number_scales_are_equivalent_only_for_exact_decimal_values() {
+        let (context, external) = resolved_context();
+        let complete = [
+            ResolvedFormulaWriteOwner::new(
+                FormulaWriteOwnerUid::from_halves(1, 1),
+                context.internal_owner,
+                context.rows,
+                context.columns,
+            ),
+            external[0],
+        ];
+        let registry = read_registry(&complete);
+        let number = |value: f64, coefficient: u128, exponent: i32, sign: bool| {
+            let encoded =
+                coefficient | (((exponent + 6176) as u128) << 113) | (u128::from(sign) << 127);
+            formula(&[node(17, |node| {
+                fixed64(node, 4, value.to_bits());
+                varint(node, 42, encoded as u64);
+                varint(node, 43, (encoded >> 64) as u64);
+            })])
+        };
+        for (value, coefficient, exponent, sign) in [
+            (100.0, 100, 0, false),
+            (100.0, 1, 2, false),
+            (1.2, 1200, -3, false),
+            (0.75, 75 * 10_u128.pow(32), -34, false),
+            (0.0, 0, -2, false),
+            (-0.0, 0, -1, true),
+        ] {
+            let wire = number(value, coefficient, exponent, sign);
+            inspect_formula_archive(&wire, self::context(), options(&wire)).unwrap();
+            let mut facts = ResolvedReadFacts::default();
+            decode_resolved_formula_archive_with_visitor(
+                &wire,
+                context,
+                &registry,
+                broad_write_options(),
+                &mut facts,
+            )
+            .unwrap();
+            assert_eq!(
+                facts.nodes,
+                vec![FormulaNode::Number {
+                    bits: value.to_bits()
+                }]
+            );
+        }
+        for (value, coefficient, exponent, sign) in [
+            (100.0, 101, 0, false),
+            (100.0, 100, 1, false),
+            (100.0, 100, 0, true),
+            // This extra digit would disappear in a binary64 comparison.
+            (1.0, 10_u128.pow(20) + 1, -20, false),
+            (1.0, 10_u128.pow(34), -34, false),
+            (0.0, 0, 0, true),
+            (-0.0, 0, 0, false),
+            (0.0, 1, -6176, false),
+            (0.0, 0, 6112, false),
+        ] {
+            let wire = number(value, coefficient, exponent, sign);
+            let mut facts = ResolvedReadFacts::default();
+            let error = decode_resolved_formula_archive_with_visitor(
+                &wire,
+                context,
+                &registry,
+                broad_write_options(),
+                &mut facts,
+            )
+            .unwrap_err();
+            assert_eq!(reason(error), InvalidReason::InvalidScalar);
+            assert!(facts.nodes.is_empty());
         }
     }
 

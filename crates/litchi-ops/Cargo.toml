@@ -149,7 +149,7 @@ xlsb    = [
 ]
 rtf     = ["dep:litchi-rtf", "dep:chrono"]
 odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:soapberry-zip"]
-ods     = ["dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:soapberry-zip"]
+ods     = ["litchi-convert?/ods", "dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:soapberry-zip"]
 odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:soapberry-zip"]
 # The ODF text-family formats read and write through the ODT body machinery:
 # `File::Oth`/`File::Odm` hold the ODT handle; the leaf crate supplies the

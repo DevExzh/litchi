@@ -637,10 +637,25 @@ pub struct ToleratedDefect {
 /// An empty report means every parse so far conformed and no substitution
 /// was made. See the [module documentation](self) for how per-worksheet
 /// reports aggregate into a workbook report.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ToleranceReport {
     defects: Vec<ToleratedDefect>,
     unrecorded: u32,
+    discarded_shared_formulas: u32,
+}
+
+impl std::fmt::Debug for ToleranceReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut report = formatter.debug_struct("ToleranceReport");
+        report
+            .field("defects", &self.defects)
+            .field("unrecorded", &self.unrecorded);
+        // Keep the existing summary for workbooks that lost no formulas.
+        if self.discarded_shared_formulas != 0 {
+            report.field("discarded_shared_formulas", &self.discarded_shared_formulas);
+        }
+        report.finish()
+    }
 }
 
 /// The report of a parse that cannot repair anything, such as a chart sheet's
@@ -648,6 +663,7 @@ pub struct ToleranceReport {
 pub(crate) static CLEAN: ToleranceReport = ToleranceReport {
     defects: Vec::new(),
     unrecorded: 0,
+    discarded_shared_formulas: 0,
 };
 
 impl ToleranceReport {
@@ -676,6 +692,22 @@ impl ToleranceReport {
     #[must_use]
     pub fn unrecorded(&self) -> u32 {
         self.unrecorded
+    }
+
+    /// Shared formula cells reduced to their saved value or a blank.
+    ///
+    /// This includes repairs beyond the recorded sample. A broken master
+    /// that kept its expression as a scalar formula does not count.
+    #[must_use]
+    pub fn discarded_shared_formulas(&self) -> u32 {
+        self.discarded_shared_formulas
+    }
+
+    pub(crate) fn record_shared_formula_repair(&mut self, cell: Address, kept_expression: bool) {
+        self.record(CellDefect::BrokenSharedFormulaGroup, Location::Cell(cell));
+        if !kept_expression {
+            self.discarded_shared_formulas = self.discarded_shared_formulas.saturating_add(1);
+        }
     }
 
     /// Total repairs performed, recorded or not.
@@ -710,7 +742,14 @@ impl ToleranceReport {
         for tolerated in other.iter() {
             self.push(tolerated.clone());
         }
+        self.merge_counts(other);
+    }
+
+    fn merge_counts(&mut self, other: &Self) {
         self.unrecorded = self.unrecorded.saturating_add(other.unrecorded);
+        self.discarded_shared_formulas = self
+            .discarded_shared_formulas
+            .saturating_add(other.discarded_shared_formulas);
     }
 
     /// Fold an OPC packaging report into this one.
@@ -761,7 +800,7 @@ impl ToleranceReport {
                 ..tolerated.clone()
             });
         }
-        self.unrecorded = self.unrecorded.saturating_add(other.unrecorded);
+        self.merge_counts(other);
     }
 }
 

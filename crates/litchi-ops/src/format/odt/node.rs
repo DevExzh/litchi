@@ -120,6 +120,8 @@ pub(crate) enum Part {
     Level(u32, u32),
     /// A body text field (index among [`litchi_odt::body::fields`]).
     Field(u32),
+    /// A ruby annotation in content order.
+    Ruby(u32),
     /// A table of contents.
     Toc(u32),
     /// A tab stop (paragraph, index among its stops).
@@ -406,6 +408,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Num => spec::NUM_PROPS,
             Kind::Level => spec::LEVEL_PROPS,
             Kind::Field => spec::FIELD_PROPS,
+            Kind::Ruby => spec::RUBY_PROPS,
             Kind::Toc => spec::TOC_PROPS,
             Kind::Tab => spec::TAB_PROPS,
             Kind::Shape => spec::SHAPE_PROPS,

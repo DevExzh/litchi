@@ -685,6 +685,7 @@ fn rewrite_document_payload(
 
 fn assert_invalid_settings_source(bytes: &[u8]) -> TestResult {
     let package = Package::from_bytes(bytes)?;
+    assert_eq!(package.body_is_enabled(), Err(SettingsError::InvalidSource));
     assert!(matches!(
         package.document_settings(),
         Err(SettingsError::InvalidSource)
@@ -715,6 +716,7 @@ fn semantic_groups_presence_unknowns_gap_and_exact_noop_are_lossless() -> TestRe
     let actual = package.document_settings()?;
     assert_eq!(actual, expected);
     assert_eq!(actual.options().body_enabled(), Some(false));
+    assert!(!package.body_is_enabled()?);
     assert_eq!(actual.options().headers_enabled(), Some(true));
     assert_eq!(actual.options().footers_enabled(), None);
     assert_eq!(actual.options().automatic_hyphenation(), None);
@@ -752,6 +754,7 @@ fn combined_change_is_atomic_preserves_locality_and_inverts_exactly() -> TestRes
     let after = changed_both(before)?;
     let bytes = synthetic_package(before, true, true)?;
     let package = Package::from_bytes(&bytes)?;
+    assert!(!package.body_is_enabled()?);
     let text = package.text()?;
     let source_settings = message_payload(
         &bytes,
@@ -796,6 +799,8 @@ fn combined_change_is_atomic_preserves_locality_and_inverts_exactly() -> TestRes
     assert_eq!(changed.patch().before(), before);
     assert_eq!(changed.patch().after(), after);
     assert_eq!(changed.package().document_settings()?, after);
+    assert!(changed.package().body_is_enabled()?);
+    assert!(!package.body_is_enabled()?);
     assert_eq!(changed.package().text()?, text);
     assert!(changed.diagnostics().changed());
     assert_eq!(changed.diagnostics().touched_components(), 2);

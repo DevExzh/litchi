@@ -1237,6 +1237,21 @@ fn semantic_durable_patch_covers_styles_fields_revisions_rdf_protection_and_scri
 }
 
 #[test]
+fn equal_ruby_replacements_preserve_the_source_package() {
+    let bytes = include_bytes!(
+        "../../../../test-data/libreoffice-core/writerperfect/qa/unit/data/writer/epubexport/simple-ruby.odt"
+    );
+    let source = Package::from_bytes(bytes).unwrap();
+    let ruby = source.document().unwrap().ruby_annotations().unwrap();
+    let mut edit = source.edit();
+    edit.replace_ruby_annotation(Position::new(0), &ruby.annotations[0])
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.package().as_bytes(), bytes);
+}
+
+#[test]
 fn rich_note_and_ruby_edits_use_typed_durable_fragments() {
     let snapshot = source().clone();
     let note = Note::new(NoteClass::Footnote, "1", "Durable footnote").unwrap();

@@ -483,7 +483,7 @@ pub(crate) fn shape_labels(shape: &Shape<'_>) -> (Option<String>, Option<String>
 /// `StringUtil.getFromUnicodeLE0Terminated` does: characters stop at the
 /// first NUL, a trailing odd byte is ignored, and unpaired surrogates read as
 /// U+FFFD. `None` when no character remains.
-fn utf16z_string(data: &[u8]) -> Option<String> {
+pub(crate) fn utf16z_string(data: &[u8]) -> Option<String> {
     let units = data
         .as_chunks::<2>()
         .0

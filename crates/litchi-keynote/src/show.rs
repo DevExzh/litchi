@@ -214,13 +214,19 @@ impl Settings {
         self.size = size;
     }
 
-    /// Return the optional slide-number visibility flag.
+    /// Return the stored show-wide slide-number flag.
+    ///
+    /// Keynote can omit this flag even when numbers are visible. Read
+    /// [the slide's number placeholder](crate::Package::slide_placeholder_visibility)
+    /// to determine its visibility on a particular slide.
     #[must_use]
     pub fn slide_numbers_visible(self) -> Option<bool> {
         self.flags.get(Flag::SlideNumbersVisible)
     }
 
-    /// Set or clear slide-number visibility.
+    /// Set or clear the show-wide preference. Existing slide placeholders
+    /// retain their visibility. Use [the per-slide edit](crate::Package::edit_slide_placeholder_visibility)
+    /// to show or hide a number on a slide.
     pub fn set_slide_numbers_visible(&mut self, value: Option<bool>) {
         self.flags.set(Flag::SlideNumbersVisible, value);
     }

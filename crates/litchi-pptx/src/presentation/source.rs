@@ -4540,6 +4540,22 @@ impl SourceSlide {
         Ok(text)
     }
 
+    /// Read text, explicit breaks and table cell positions in one part load.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source, XML and resource errors of the text projection.
+    pub fn text_with_tables(
+        &self,
+    ) -> Result<(crate::parts::SlideText, Vec<crate::parts::TextTable>)> {
+        self.owner.package.check_execution()?;
+        let part = self.part()?;
+        let projection = SlidePart::read_text_with_tables(&part)?;
+        self.owner.package.check_execution()?;
+        self.owner.package.source_version()?;
+        Ok(projection)
+    }
+
     fn semantic_text(&self, paragraph_separator: &str) -> Result<String> {
         self.owner.package.check_execution()?;
         let view = self.owner.package.part(&self.data.part_uri)?;

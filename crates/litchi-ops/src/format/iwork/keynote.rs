@@ -11,8 +11,8 @@
 //! `width`, `height`, `rotation` and `zorder` and the run properties `bold`,
 //! `italic`, `size`, `color` and `font.latin`.
 //!
-//! A text's paragraphs are the lines of its storage text: Keynote separates
-//! paragraphs with a newline. Character runs are split at paragraph
+//! Paragraphs follow the saved text storage's boundaries.
+//! Character runs are split at paragraph
 //! boundaries and join the tree the first time a read reaches a paragraph's
 //! children (reading them decodes each drawable's character-style table).
 
@@ -185,6 +185,7 @@ const ROW_PROPS: &[PropSpec] = &[];
 const CELL_PROPS: &[PropSpec] = &[
     writable("text", ValueType::Text),
     clearable_writable("comment", ValueType::Text),
+    PropSpec::new("formula", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
     {
         let mut spec = PropSpec::new("value", ValueType::Scalar);
@@ -621,7 +622,7 @@ fn paragraphs(
     [slide, container, drawable]: [usize; 3],
 ) -> Vec<u32> {
     value
-        .split('\n')
+        .split(litchi_keynote::slide::text::is_break)
         .enumerate()
         .map(|(line, paragraph)| {
             tree.push(parent, Kind::Paragraph)
@@ -689,7 +690,7 @@ fn runs(tree: &mut TreeBuilder<Kind>, deferred: &Deferred, runs: &[TextRun]) {
                 break;
             }
         }
-        // The newline after the paragraph.
+        // Each paragraph separator occupies one scalar in the run spans.
         start = end + 1;
     }
 }
@@ -1123,11 +1124,18 @@ pub(super) fn build_table(
             .leaf([slide, DRAWABLE, row as usize, drawable])
             .done();
         for column in 0..columns {
-            let value = table.get(litchi_keynote::slide::table::cells::At::new(row, column));
-            let shown = value.map(ToString::to_string);
+            use litchi_keynote::slide::table::cells::{At, Value};
+            let cell = table.stored_cell(At::new(row, column));
+            let value = cell.map(|cell| cell.value());
+            let shown = cell.map(|cell| cell.display_text().to_string());
+            let formula = match value {
+                Some(Value::Formula(expression)) => Some(expression.as_str()),
+                _ => None,
+            };
             tree.push(row_item, Kind::Cell)
                 .prop("text", text(shown.as_deref()))
                 .prop("type", text(value.map(value_type)))
+                .prop("formula", text(formula))
                 .prop(
                     "comment",
                     text(

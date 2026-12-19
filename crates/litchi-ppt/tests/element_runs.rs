@@ -279,3 +279,111 @@ fn formatting_preserves_utf16_boundaries_and_replays_both_record_edits() {
         before
     );
 }
+
+#[test]
+fn placeholder_rename_only_changes_the_local_officeart_name() {
+    use litchi_ppt::odraw::prop::Id;
+    use litchi_ppt::slide_order::DrawingChange;
+
+    let target = ShapeTarget::new(Position::new(0), Position::new(0));
+    for (path, existing) in [
+        ("ole/ppt/SampleShow.ppt", Some("The Title")),
+        ("poi/test-data/slideshow/basic_test_ppt_file.ppt", None),
+    ] {
+        let package = Package::from_bytes(&fixture(path)).unwrap();
+        let before = package.presentation().unwrap();
+        let original = before.slide_at(0).unwrap().unwrap();
+        assert_eq!(original.shapes().unwrap()[0].name(), existing);
+        let name = "市場 📊";
+        let changes = [DrawingChange::Name(name.into())];
+        let mut edit = package.edit().unwrap();
+        edit.set_drawing(target, None, &changes).unwrap();
+        let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let reopened = Package::from_bytes(&bytes).unwrap();
+        let after = reopened.presentation().unwrap();
+        let slide = after.slide_at(0).unwrap().unwrap();
+        let title = &slide.shapes().unwrap()[0];
+        assert_eq!(title.name(), Some(name));
+        assert_eq!(title.id(), original.shapes().unwrap()[0].id());
+        assert_eq!(
+            slide.placeholder_atoms().unwrap(),
+            original.placeholder_atoms().unwrap()
+        );
+        assert_eq!(slide.layout(), original.layout());
+
+        let drawing = slide.officeart_drawing().unwrap().unwrap();
+        let props = drawing
+            .shapes()
+            .iter()
+            .find(|s| s.id() == title.id())
+            .unwrap()
+            .props();
+        let data: Vec<_> = name
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(props.get_binary(Id::GroupName), Some(data.as_slice()));
+        assert_eq!(
+            props
+                .iter()
+                .find(|p| p.id() == Id::GroupName)
+                .unwrap()
+                .raw_opid(),
+            if existing.is_some() { 0xc380 } else { 0x8380 }
+        );
+
+        let old = before.masters().unwrap();
+        let new = after.masters().unwrap();
+        assert_eq!(old.main()[0].record(), new.main()[0].record());
+        assert_eq!(old.notes().unwrap().record(), new.notes().unwrap().record());
+        let notes = slide.speaker_notes().unwrap().unwrap().shapes().unwrap();
+        let old_notes = original.speaker_notes().unwrap().unwrap().shapes().unwrap();
+        assert!(!notes.is_empty());
+        assert!(
+            notes
+                .iter()
+                .map(|s| s.name())
+                .eq(old_notes.iter().map(|s| s.name()))
+        );
+        assert_eq!(
+            before.slide_at(1).unwrap().unwrap().record(),
+            after.slide_at(1).unwrap().unwrap().record()
+        );
+
+        let mut repeat = reopened.edit().unwrap();
+        repeat.set_drawing(target, None, &changes).unwrap();
+        assert!(repeat.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn placeholder_name_limit_counts_utf16_units_and_refuses_atomically() {
+    use litchi_ppt::package::edit::Error as EditError;
+    use litchi_ppt::slide_order::{DrawingChange, Error, Refusal};
+
+    let target = ShapeTarget::new(Position::new(0), Position::new(0));
+    let source = Package::from_bytes(&fixture("ole/ppt/SampleShow.ppt")).unwrap();
+    let mut edit = source.edit().unwrap();
+    let name = format!("{}A", "📊".repeat(16383));
+    for invalid in ["", "A\tB", &format!("{name}B")] {
+        let changes = [
+            DrawingChange::Description("Discard".into()),
+            DrawingChange::Name(invalid.into()),
+        ];
+        assert!(matches!(
+            edit.set_drawing(target, None, &changes),
+            Err(EditError::Native(Error::Refused(
+                Refusal::InvalidElementValue { .. }
+            )))
+        ));
+        assert_eq!(edit.operation_count(), 0);
+    }
+    edit.set_drawing(target, None, &[DrawingChange::Name(name.clone())])
+        .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let package = Package::from_bytes(&bytes).unwrap();
+    let reader = package.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    assert_eq!(slide.shapes().unwrap()[0].name(), Some(name.as_str()));
+}

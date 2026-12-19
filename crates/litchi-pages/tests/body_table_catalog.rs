@@ -1,7 +1,7 @@
 //! Focused, read-only catalog coverage for Pages body tables.
 //!
-//! The catalog exposes only rooted source order, validated names, and table
-//! dimensions.  These tests keep the native object graph and archive IDs
+//! The catalog exposes rooted positions, object kinds, validated names and
+//! dimensions. These tests keep the native object graph and archive IDs
 //! behind the package boundary while checking exact source preservation,
 //! selector parity, malformed-source rejection, and bounded ingress.
 
@@ -400,6 +400,193 @@ fn native_catalog_preserves_two_table_order_and_dimensions() -> TestResult {
         ],
         "native-multi",
     )
+}
+
+#[test]
+fn body_reader_matches_independent_table_selection() -> TestResult {
+    for source in [
+        NATIVE_MULTI,
+        include_bytes!("../../../test-data/iwork/pages/body-table-cells-native.pages"),
+        include_bytes!("../../../test-data/iwork/pages/body-table-merges-native.pages"),
+        include_bytes!("../../../test-data/iwork/pages/body-table-cross-reference-native.pages"),
+    ] {
+        let package = Package::from_bytes(source)?;
+        let reader = package.body_table_reader()?;
+        let catalog = package.body_tables()?;
+        assert_eq!(reader.anchors(), catalog.anchors());
+        assert!(reader.table(catalog.len()).is_none());
+        for index in (0..catalog.len()).rev() {
+            let table = reader.table(index).ok_or("missing table")?;
+            assert_eq!(table.cells()?, package.body_table_cells(index)?);
+            assert_eq!(table.title()?, package.body_table_title_settings(index)?);
+            assert_eq!(table.merges()?, package.body_table_merges(index)?);
+        }
+        assert_eq!(exact_bytes(&package)?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn body_reader_pairs_shape_storage_with_its_own_anchor() -> TestResult {
+    use litchi_pages::drawable::{DrawableSelector, Point, Size, properties::Preset};
+    use litchi_pages::{Position, TextPosition};
+
+    let package = Package::from_bytes(NATIVE_MULTI)?;
+    let point = Point { x: 30., y: 40. };
+    let size = Size {
+        width: 100.,
+        height: 60.,
+    };
+    let start = TextPosition::from_utf16_index(0)?;
+    let mut edit = package.edit_body_media();
+    edit.add_text_box(start, "Status 🎯", point, size)?;
+    let boxed = edit.commit()?;
+    let mut edit = boxed.package().edit_body_media();
+    edit.add_shape(start, "First", point, size, Preset::Rectangle)?;
+    let created = edit.commit()?;
+    let bytes = exact_bytes(created.package())?;
+    let reopened = Package::from_bytes(&bytes)?;
+    let reader = reopened.body_table_reader()?;
+    assert_eq!(
+        reader.shape_texts()?,
+        [
+            (
+                Position::new(0),
+                reopened.body_drawable_text(DrawableSelector::shape(0))?
+            ),
+            (
+                Position::new(1),
+                reopened.body_drawable_text(DrawableSelector::text_box(0))?
+            ),
+        ]
+    );
+    assert_eq!(
+        reader.table(0).ok_or("missing table")?.cells()?,
+        package.body_table_cells(0)?
+    );
+    let visible = reopened.with_visible_text_blocks(|blocks| blocks.join("\n"))?;
+    assert!(visible.starts_with("First\nStatus 🎯\n"), "{visible:?}");
+    assert!(!visible.contains('\u{fffc}'));
+    assert_eq!(visible.matches("Status 🎯").count(), 1);
+    assert!(reopened.text()?.contains("First"));
+    assert!(matches!(reopened.body_attachments()?,
+        [(0, litchi_pages::body::Attachment::Shape(first)),
+         (1, litchi_pages::body::Attachment::TextBox(second)), ..]
+        if first == "First" && second == "Status 🎯"
+    ));
+    let total = reopened.document().text_len() + "First".len() + "Status 🎯".len();
+    let limited = |maximum| -> TestResult<Package> {
+        let limits = litchi_pages::SemanticLimits::builder()
+            .max_text_bytes(maximum)?
+            .build()?;
+        let options = litchi_pages::OpenOptions::new().semantic_limits(limits);
+        Ok(Package::from_bytes_with_options(&bytes, options)?)
+    };
+    assert_eq!(
+        limited(total)?.body_table_reader()?.shape_texts()?,
+        reader.shape_texts()?
+    );
+    assert!(matches!(
+        limited(total - 1)?.body_table_reader()?.shape_texts(),
+        Err(litchi_pages::drawable::text::Error::Limit {
+            kind: litchi_pages::drawable::text::LimitKind::TextBytes,
+            maximum,
+            observed,
+        }) if maximum == (total - 1) as u64 && observed == total as u64
+    ));
+    assert_eq!(exact_bytes(&reopened)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn object_positions_distinguish_tables_from_images_charts_and_media() -> TestResult {
+    use litchi_pages::{Position, table::catalog::Object};
+
+    for (source, kind) in [
+        (
+            include_bytes!("../../../test-data/iwork/pages/image-adjustments-native.pages")
+                .as_slice(),
+            Object::Image,
+        ),
+        (
+            include_bytes!("../../../test-data/iwork/pages/chart-data-native.pages").as_slice(),
+            Object::Chart,
+        ),
+        (
+            include_bytes!("../../../test-data/iwork/pages/audio-playback-native.pages").as_slice(),
+            Object::Media,
+        ),
+    ] {
+        let package = Package::from_bytes(source)?;
+        let catalog = package.body_tables()?;
+        assert!(catalog.is_empty());
+        let body = package.body_storage()?;
+        let offset = body
+            .text()
+            .split_once('\u{fffc}')
+            .unwrap()
+            .0
+            .encode_utf16()
+            .count();
+        assert_eq!(catalog.anchors(), &[(Position::new(offset), kind)]);
+        assert_eq!(exact_bytes(&package)?, source);
+    }
+    let package = Package::from_bytes(NATIVE_MULTI)?;
+    let catalog = package.body_tables()?;
+    assert_eq!(catalog.anchors().len(), 2);
+    let body = package.body_storage()?;
+    for (index, &(offset, kind)) in catalog.anchors().iter().enumerate() {
+        assert_eq!(kind, Object::Table(Position::new(index)));
+        assert_eq!(body.text().encode_utf16().nth(offset.get()), Some(0xfffc));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_image_with_a_foreign_parent_is_not_ignored_as_a_non_table() -> TestResult {
+    use litchi_iwa_protos::{tsd, tsp};
+
+    let source = include_bytes!("../../../test-data/iwork/pages/image-adjustments-native.pages");
+    let catalog = litchi_iwa_archive::package::Catalog::from_bytes(source, Default::default())?;
+    for entry in catalog
+        .iter()
+        .filter(|entry| entry.name().ends_with(".iwa"))
+    {
+        let stream = SnappyStream::decompress(entry.data(), Default::default())?;
+        let mut archive = Archive::parse(stream.as_bytes(), Default::default())?;
+        let Some(object) = archive.objects.iter_mut().find(
+            |object| matches!(object.messages.as_slice(), [message] if message.type_ == 3_005),
+        ) else {
+            continue;
+        };
+        let mut image = tsd::ImageArchive::decode(object.messages[0].data.as_slice())?;
+        image.super_.parent = Some(tsp::Reference {
+            identifier: u64::MAX,
+            ..Default::default()
+        });
+        object.replace_message_preserving_header(
+            0,
+            RawMessage {
+                type_: 3_005,
+                data: image.encode_to_vec(),
+            },
+            Default::default(),
+        )?;
+        let bytes =
+            SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
+        let data = catalog.reassemble_to_bytes(
+            &[EntryEdit::new(entry.name(), &bytes)],
+            ArchiveLimits::default(),
+        )?;
+        let package = Package::from_bytes(&data)?;
+        assert!(matches!(
+            package.body_tables(),
+            Err(BodyTableCatalogError::InvalidSource)
+        ));
+        assert_eq!(exact_bytes(&package)?, data);
+        return Ok(());
+    }
+    panic!("native Pages image is missing")
 }
 
 #[test]

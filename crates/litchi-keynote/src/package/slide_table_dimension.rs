@@ -3,8 +3,8 @@
 //! The public surface contains only checked selectors and the archive-free
 //! [`Dimension`], [`Points`], and [`Size`] values.  Native table-model,
 //! header-bucket, geometry, and ZIP records stay private to this module.  A
-//! changed operation rewrites the selected header bucket and the owning
-//! `TSD.DrawableArchive` geometry in one package transaction.
+//! changed operation rewrites the selected header bucket. It updates the
+//! drawable size only when that size tracks the sum of the header sizes.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -24,6 +24,7 @@ use litchi_iwa_core::{
 use litchi_iwa_protos::{package_metadata_codec, table_dimension_codec as codec, table_info_codec};
 use thiserror::Error as ThisError;
 
+use super::slide_table_core::{MetadataTarget, StrictPackageMetadataVisitor};
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};
 use crate::SlideSelector;
 use crate::slide::table::{
@@ -626,6 +627,22 @@ impl fmt::Debug for DimensionSelection {
 }
 
 impl DimensionSelection {
+    // Keynote can leave the initial frame on a table after its headers
+    // change. The frame may also include a border outside the grid.
+    fn geometry_tracks_headers(&self) -> bool {
+        fn close(left: f32, right: f32) -> bool {
+            let tolerance = 0.01f32.max(left.abs().max(right.abs()) * 0.0001);
+            (left - right).abs() <= tolerance
+        }
+        close(self.geometry_width, self.column_total) && close(self.geometry_height, self.row_total)
+    }
+
+    fn touched_components(&self) -> usize {
+        1 + usize::from(
+            self.geometry_tracks_headers() && self.table_info_component != self.bucket_component,
+        )
+    }
+
     const fn path(&self) -> Path {
         Path::Table {
             slide: self.slide_position,
@@ -983,7 +1000,10 @@ fn commit_edit(
         selection.dimension,
         &mut budget,
     )?;
-    if !same_selection(&candidate_selection, selection) || candidate_selection.before != after {
+    if !same_selection(&candidate_selection, selection)
+        || candidate_selection.before != after
+        || (selection.geometry_tracks_headers() && !candidate_selection.geometry_tracks_headers())
+    {
         return Err(Error::Verification);
     }
     let target_catalog = physical_catalog(&candidate)?;
@@ -1003,7 +1023,7 @@ fn commit_edit(
     budget.allocations(1)?;
     budget.retained(source.source_bytes().len())?;
     let target = target_catalog.shared_source();
-    let touched = usize::from(selection.table_info_component != selection.bucket_component) + 1;
+    let touched = selection.touched_components();
     Ok(Commit {
         package: candidate,
         patch: Patch {
@@ -1334,7 +1354,6 @@ fn select_table(
             column_selected.unwrap_or(Size::Default),
         ),
     };
-    validate_geometry_matches(geometry, row_total, column_total)?;
     validate_global_references(
         package,
         record.slide_identifier,
@@ -1474,6 +1493,10 @@ fn validate_model_storage_references(
         });
         if let Some((identifier, expected_path)) = selected {
             if field.object_references.as_slice() != [identifier]
+                || !field.data_references.is_empty()
+                || field.r#type.is_some_and(|kind| {
+                    !matches!(kind, FieldType::ObjectReference | FieldType::Message)
+                })
                 || field.path.as_slice() != expected_path
             {
                 return Err(Error::Refused(Refusal::UnsupportedDependency));
@@ -1486,10 +1509,14 @@ fn validate_model_storage_references(
             return Err(Error::InvalidSource);
         }
     }
+    // Keynote can emit only the aggregate edges for header buckets. A
+    // partial set of field-local routes is inconsistent, as is a missing
+    // aggregate edge even when the corresponding field-local route exists.
     if expected.values().any(|count| *count != 1)
-        || expected
-            .keys()
-            .any(|identifier| field_counts.get(identifier) != Some(&1))
+        || (!field_counts.is_empty()
+            && expected
+                .keys()
+                .any(|identifier| field_counts.get(identifier) != Some(&1)))
     {
         return Err(Error::Refused(Refusal::UnsupportedDependency));
     }
@@ -1532,6 +1559,7 @@ fn validate_package_metadata(
             amount: physical_capacity,
         })?;
     let mut physical_maximum = 0u64;
+    let mut physical_data_references = HashMap::new();
     for component in package.state.source.components().iter() {
         budget.components(1)?;
         for object in &component.archive().objects {
@@ -1541,6 +1569,31 @@ fn validate_package_metadata(
                 return Err(Error::Refused(Refusal::UnsupportedDependency));
             }
             physical_maximum = physical_maximum.max(identifier);
+            // Theme assets are common even on a slide containing only a table.
+            // Account for the exact owner and multiplicity of every data edge.
+            for info in &object.archive_info.message_infos {
+                let count = info.data_references.len();
+                if count == 0 {
+                    continue;
+                }
+                budget.references(count)?;
+                budget.transaction_work(count)?;
+                budget.allocations(count)?;
+                budget.retained(
+                    count
+                        .checked_mul(size_of::<((u64, u64), usize)>())
+                        .ok_or(Error::InvalidSource)?,
+                )?;
+                physical_data_references
+                    .try_reserve(count)
+                    .map_err(|_| Error::Allocation { amount: count })?;
+                for &data in &info.data_references {
+                    let occurrences = physical_data_references
+                        .entry((identifier, data))
+                        .or_insert(0usize);
+                    *occurrences = occurrences.checked_add(1).ok_or(Error::InvalidSource)?;
+                }
+            }
         }
     }
     let target_capacity = row_locations.len().saturating_add(4);
@@ -1554,19 +1607,27 @@ fn validate_package_metadata(
     selected_targets.push(MetadataTarget {
         identifier: slide_identifier,
         component_name: slide_component,
+        requires_uuid: true,
+        storage: false,
     });
     selected_targets.push(MetadataTarget {
         identifier: table_info_identifier,
         component_name: table_info_component,
+        requires_uuid: true,
+        storage: false,
     });
     selected_targets.push(MetadataTarget {
         identifier: model_identifier,
         component_name: model_component,
+        requires_uuid: true,
+        storage: false,
     });
     for location in row_locations.iter().chain(std::iter::once(column_location)) {
         selected_targets.push(MetadataTarget {
             identifier: location.identifier,
             component_name: location.component.as_ref(),
+            requires_uuid: false,
+            storage: true,
         });
     }
     let mut payload = None;
@@ -1607,7 +1668,14 @@ fn validate_package_metadata(
         remaining_references,
         remaining_items,
     );
-    let mut visitor = StrictPackageMetadataVisitor::new(&physical_identifiers, &selected_targets)?;
+    let mut visitor = StrictPackageMetadataVisitor::new(
+        &physical_identifiers,
+        &physical_data_references,
+        &selected_targets,
+    )
+    .map_err(|_| Error::Allocation {
+        amount: physical_capacity,
+    })?;
     let inspection = package_metadata_codec::inspect_package_metadata_with_visitor(
         payload,
         options,
@@ -1632,242 +1700,13 @@ fn validate_package_metadata(
             maximum: budget.max_nesting as u64,
         });
     }
-    if visitor.unknown {
+    if visitor.has_unknown_fields() {
         return Err(Error::InvalidSource);
     }
-    if visitor
-        .external_component_identifiers
-        .iter()
-        .any(|identifier| !visitor.component_identifiers.contains(identifier))
-        || visitor
-            .external_object_identifiers
-            .iter()
-            .any(|identifier| !physical_identifiers.contains(identifier))
-        || inspection.last_object_identifier() < physical_maximum
-        || visitor.authority_invalid
-        || visitor.duplicate_uuid
-        || visitor.duplicate_component
-        || visitor.selected_mismatch
-        || selected_targets
-            .iter()
-            .any(|target| !visitor.object_components.contains_key(&target.identifier))
-    {
+    if visitor.has_invalid_bindings(inspection.last_object_identifier(), physical_maximum) {
         return Err(Error::Refused(Refusal::UnsupportedDependency));
     }
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-struct MetadataTarget<'a> {
-    identifier: u64,
-    component_name: &'a str,
-}
-
-fn metadata_component_matches_physical(metadata: &str, physical: &str) -> bool {
-    fn basename(name: &str) -> &str {
-        name.rsplit('/').next().unwrap_or(name)
-    }
-    fn without_iwa(name: &str) -> &str {
-        name.strip_suffix(".iwa").unwrap_or(name)
-    }
-    let metadata = without_iwa(basename(metadata));
-    let physical = without_iwa(basename(physical));
-    metadata == physical
-}
-
-struct StrictPackageMetadataVisitor<'a> {
-    physical_identifiers: &'a HashSet<u64>,
-    selected_targets: &'a [MetadataTarget<'a>],
-    unknown: bool,
-    authority_invalid: bool,
-    duplicate_uuid: bool,
-    duplicate_component: bool,
-    selected_mismatch: bool,
-    component_identifiers: HashSet<u64>,
-    external_component_identifiers: HashSet<u64>,
-    external_object_identifiers: HashSet<u64>,
-    uuid_pairs: HashSet<(u64, u64)>,
-    object_bindings: HashMap<(u64, u64), (u64, u64)>,
-    object_components: HashMap<u64, u64>,
-}
-
-impl<'a> StrictPackageMetadataVisitor<'a> {
-    fn new(
-        physical_identifiers: &'a HashSet<u64>,
-        selected_targets: &'a [MetadataTarget<'a>],
-    ) -> Result<Self, Error> {
-        let capacity = physical_identifiers.len();
-        let mut component_identifiers = HashSet::new();
-        component_identifiers
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        let mut external_component_identifiers = HashSet::new();
-        external_component_identifiers
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        let mut external_object_identifiers = HashSet::new();
-        external_object_identifiers
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        let mut uuid_pairs = HashSet::new();
-        uuid_pairs
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        let mut object_bindings = HashMap::new();
-        object_bindings
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        let mut object_components = HashMap::new();
-        object_components
-            .try_reserve(capacity)
-            .map_err(|_| Error::Allocation { amount: capacity })?;
-        Ok(Self {
-            physical_identifiers,
-            selected_targets,
-            unknown: false,
-            authority_invalid: false,
-            duplicate_uuid: false,
-            duplicate_component: false,
-            selected_mismatch: false,
-            component_identifiers,
-            external_component_identifiers,
-            external_object_identifiers,
-            uuid_pairs,
-            object_bindings,
-            object_components,
-        })
-    }
-}
-
-impl package_metadata_codec::PackageMetadataVisitor for StrictPackageMetadataVisitor<'_> {
-    fn visit_unknown_field(&mut self) -> Result<(), package_metadata_codec::RewriteError> {
-        self.unknown = true;
-        Ok(())
-    }
-
-    fn visit_component(
-        &mut self,
-        component: package_metadata_codec::ComponentDescriptor<'_>,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        if !component.is_current() {
-            self.authority_invalid = true;
-        }
-        self.component_identifiers
-            .try_reserve(1)
-            .map_err(|_| package_metadata_codec::RewriteError::allocation(1))?;
-        if !self.component_identifiers.insert(component.identifier()) {
-            self.duplicate_component = true;
-        }
-        Ok(())
-    }
-
-    fn visit_object_uuid(
-        &mut self,
-        binding: package_metadata_codec::ObjectUuidDescriptor<'_>,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        if !binding.component().is_current() {
-            self.authority_invalid = true;
-        }
-        if !self
-            .physical_identifiers
-            .contains(&binding.object_identifier())
-        {
-            self.authority_invalid = true;
-        }
-        let uuid = binding.uuid();
-        let component_identifier = binding.component().identifier();
-        let object_identifier = binding.object_identifier();
-        let pair = (uuid.lower(), uuid.upper());
-        self.uuid_pairs
-            .try_reserve(1)
-            .map_err(|_| package_metadata_codec::RewriteError::allocation(1))?;
-        if pair == (0, 0) || !self.uuid_pairs.insert(pair) {
-            self.duplicate_uuid = true;
-        }
-        if self
-            .object_bindings
-            .insert(
-                (component_identifier, object_identifier),
-                (uuid.lower(), uuid.upper()),
-            )
-            .is_some()
-        {
-            self.duplicate_uuid = true;
-        }
-        if self
-            .object_components
-            .insert(object_identifier, component_identifier)
-            .is_some()
-        {
-            self.duplicate_uuid = true;
-        }
-        for target in self.selected_targets {
-            if target.identifier == object_identifier
-                && !metadata_component_matches_physical(
-                    binding.component().effective_locator(),
-                    target.component_name,
-                )
-            {
-                self.selected_mismatch = true;
-            }
-        }
-        Ok(())
-    }
-
-    fn visit_external_reference(
-        &mut self,
-        reference: package_metadata_codec::ExternalReferenceDescriptor<'_>,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        if !reference.source().is_current() || reference.is_versioned() {
-            self.authority_invalid = true;
-        }
-        self.external_component_identifiers
-            .try_reserve(1)
-            .map_err(|_| package_metadata_codec::RewriteError::allocation(1))?;
-        self.external_component_identifiers
-            .insert(reference.target_component_identifier());
-        if let Some(object_identifier) = reference.object_identifier() {
-            self.external_object_identifiers
-                .try_reserve(1)
-                .map_err(|_| package_metadata_codec::RewriteError::allocation(1))?;
-            self.external_object_identifiers.insert(object_identifier);
-        }
-        Ok(())
-    }
-
-    fn visit_data_reference(
-        &mut self,
-        _reference: package_metadata_codec::DataReferenceDescriptor<'_>,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        self.authority_invalid = true;
-        Ok(())
-    }
-
-    fn visit_data_reference_owner(
-        &mut self,
-        _owner: package_metadata_codec::DataReferenceOwnerDescriptor<'_>,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        self.authority_invalid = true;
-        Ok(())
-    }
-
-    fn visit_ambiguous_object_identifier(
-        &mut self,
-        _component: package_metadata_codec::ComponentDescriptor<'_>,
-        _identifier: u64,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        self.authority_invalid = true;
-        Ok(())
-    }
-
-    fn visit_data_metadata_map(
-        &mut self,
-        _object_identifier: u64,
-        _has_unknown_fields: bool,
-    ) -> Result<(), package_metadata_codec::RewriteError> {
-        self.authority_invalid = true;
-        Ok(())
-    }
 }
 
 fn resolve_slide_position(
@@ -2296,6 +2135,7 @@ struct HeaderReader {
     minimum: u32,
     maximum: u32,
     maximum_entries: usize,
+    default: f64,
     found: Option<u32>,
     seen: HashSet<u32>,
     total: f64,
@@ -2320,7 +2160,11 @@ impl codec::StorageVisitor for HeaderReader {
         } else if !self.seen.insert(index) {
             self.invalid = true;
         }
-        let effective = if bits == 0 { 0.0 } else { f64::from(value) };
+        let effective = if bits == 0 {
+            self.default
+        } else {
+            f64::from(value)
+        };
         self.total += effective;
         if index == self.selected && self.found.replace(bits).is_some() {
             self.invalid = true;
@@ -2440,6 +2284,7 @@ fn collect_axis(
             minimum,
             maximum,
             maximum_entries: count,
+            default,
             found: None,
             seen,
             total: 0.0,
@@ -2468,6 +2313,9 @@ fn collect_axis(
         }
     }
     let total = total as f32;
+    if !total.is_finite() || total <= 0.0 {
+        return Err(Error::InvalidSource);
+    }
     Ok((total, selected_size))
 }
 
@@ -2478,17 +2326,6 @@ fn size_from_bits(bits: u32) -> Result<Size, Error> {
     Points::new(f32::from_bits(bits))
         .map(Size::Points)
         .map_err(|_| Error::InvalidSource)
-}
-
-fn validate_geometry_matches(geometry: Geometry, rows: f32, columns: f32) -> Result<(), Error> {
-    fn close(left: f32, right: f32) -> bool {
-        let tolerance = 0.01f32.max(left.abs().max(right.abs()) * 0.0001);
-        (left - right).abs() <= tolerance
-    }
-    if !close(geometry.width, columns) || !close(geometry.height, rows) {
-        return Err(Error::InvalidSource);
-    }
-    Ok(())
 }
 
 fn reject_duplicates(values: &[u64], budget: &mut DimensionBudget) -> Result<(), Error> {
@@ -2984,27 +2821,23 @@ fn rewrite_dimension(
     let catalog = physical_catalog(source)?;
     let physical_limits = source.state.options.archive();
     let limits = budget.residual_wire(source)?;
-    let (after_value, row_total, column_total) = match selection.dimension {
-        Dimension::Row(_) => {
-            let value = effective_size(after, selection.default_row_height)?;
-            let old = effective_size(selection.before, selection.default_row_height)?;
-            (
-                value,
-                checked_total(selection.row_total, old, value)?,
-                selection.column_total,
-            )
-        },
-        Dimension::Column(_) => {
-            let value = effective_size(after, selection.default_column_width)?;
-            let old = effective_size(selection.before, selection.default_column_width)?;
-            (
-                value,
-                selection.row_total,
-                checked_total(selection.column_total, old, value)?,
-            )
-        },
+    let (size_field, total, default) = match selection.dimension {
+        Dimension::Row(_) => (
+            SIZE_HEIGHT_FIELD,
+            selection.row_total,
+            selection.default_row_height,
+        ),
+        Dimension::Column(_) => (
+            SIZE_WIDTH_FIELD,
+            selection.column_total,
+            selection.default_column_width,
+        ),
     };
-    let _ = after_value;
+    let extent = checked_total(
+        total,
+        effective_size(selection.before, default)?,
+        effective_size(after, default)?,
+    )?;
     let bucket_payload = object_message_payload(
         source,
         selection.bucket_identifier,
@@ -3038,67 +2871,57 @@ fn rewrite_dimension(
             .map_err(map_codec_error)?;
     budget.codec_report(report.result())?;
 
-    let table_info_payload = object_message_payload(
-        source,
-        selection.table_info_identifier,
-        selection.table_info_message,
-        TABLE_INFO_MESSAGE_TYPE,
-    )?;
-    let (width, height) = (column_total, row_total);
-    let width_path = [
-        TABLE_SUPER_FIELD,
-        DRAWABLE_GEOMETRY_FIELD,
-        GEOMETRY_SIZE_FIELD,
-        SIZE_WIDTH_FIELD,
-    ];
-    let height_path = [
-        TABLE_SUPER_FIELD,
-        DRAWABLE_GEOMETRY_FIELD,
-        GEOMETRY_SIZE_FIELD,
-        SIZE_HEIGHT_FIELD,
-    ];
-    let geometry_edits = [
-        NestedFieldEdit::new(
-            &width_path,
+    let rewritten_geometry = if selection.geometry_tracks_headers() {
+        let table_info_payload = object_message_payload(
+            source,
+            selection.table_info_identifier,
+            selection.table_info_message,
+            TABLE_INFO_MESSAGE_TYPE,
+        )?;
+        // Preserve the other axis exactly, including sub-point rounding.
+        let path = [
+            TABLE_SUPER_FIELD,
+            DRAWABLE_GEOMETRY_FIELD,
+            GEOMETRY_SIZE_FIELD,
+            size_field,
+        ];
+        let geometry_edits = [NestedFieldEdit::new(
+            &path,
             true,
-            NestedFieldReplacement::Fixed32(Some(width.to_bits())),
-        ),
-        NestedFieldEdit::new(
-            &height_path,
-            true,
-            NestedFieldReplacement::Fixed32(Some(height.to_bits())),
-        ),
-    ];
-    let rewritten_geometry =
-        patch_nested_fields_batched(table_info_payload, &geometry_edits, limits)
-            .map_err(map_wire_error)?;
-    budget.wire_bytes(table_info_payload.len())?;
-    budget.wire_output(rewritten_geometry.len())?;
-    budget.fields(geometry_edits.len())?;
-    budget.work(
-        table_info_payload
-            .len()
-            .saturating_add(rewritten_geometry.len()),
-    )?;
-    budget.allocations(rewritten_geometry.len())?;
+            NestedFieldReplacement::Fixed32(Some(extent.to_bits())),
+        )];
+        let rewritten_geometry =
+            patch_nested_fields_batched(table_info_payload, &geometry_edits, limits)
+                .map_err(map_wire_error)?;
+        budget.wire_bytes(table_info_payload.len())?;
+        budget.wire_output(rewritten_geometry.len())?;
+        budget.fields(geometry_edits.len())?;
+        budget.work(
+            table_info_payload
+                .len()
+                .saturating_add(rewritten_geometry.len()),
+        )?;
+        budget.allocations(rewritten_geometry.len())?;
 
+        Some(rewritten_geometry)
+    } else {
+        None
+    };
     let bucket_replacement = NativeReplacement {
         identifier: selection.bucket_identifier,
         message: selection.bucket_message,
         message_type: HEADER_BUCKET_MESSAGE_TYPE,
         payload: &rewritten_bucket,
     };
-    let table_replacement = NativeReplacement {
-        identifier: selection.table_info_identifier,
-        message: selection.table_info_message,
-        message_type: TABLE_INFO_MESSAGE_TYPE,
-        payload: &rewritten_geometry,
-    };
-    let replacement_count = if selection.bucket_component == selection.table_info_component {
-        1
-    } else {
-        2
-    };
+    let table_replacement = rewritten_geometry
+        .as_deref()
+        .map(|payload| NativeReplacement {
+            identifier: selection.table_info_identifier,
+            message: selection.table_info_message,
+            message_type: TABLE_INFO_MESSAGE_TYPE,
+            payload,
+        });
+    let replacement_count = selection.touched_components();
     let mut compressed_entries = Vec::new();
     compressed_entries
         .try_reserve_exact(replacement_count)
@@ -3106,27 +2929,31 @@ fn rewrite_dimension(
             amount: replacement_count,
         })?;
     budget.allocations(replacement_count)?;
-    if selection.bucket_component == selection.table_info_component {
-        let replacements = [bucket_replacement, table_replacement];
-        compressed_entries.push(rewrite_component(
-            source,
-            selection.bucket_component.as_ref(),
-            &replacements,
-            budget,
-        )?);
-    } else {
-        compressed_entries.push(rewrite_component(
-            source,
-            selection.bucket_component.as_ref(),
-            std::slice::from_ref(&bucket_replacement),
-            budget,
-        )?);
-        compressed_entries.push(rewrite_component(
-            source,
-            selection.table_info_component.as_ref(),
-            std::slice::from_ref(&table_replacement),
-            budget,
-        )?);
+    match table_replacement {
+        Some(table) if selection.bucket_component == selection.table_info_component => {
+            compressed_entries.push(rewrite_component(
+                source,
+                selection.bucket_component.as_ref(),
+                &[bucket_replacement, table],
+                budget,
+            )?);
+        },
+        table => {
+            compressed_entries.push(rewrite_component(
+                source,
+                selection.bucket_component.as_ref(),
+                &[bucket_replacement],
+                budget,
+            )?);
+            if let Some(table) = table {
+                compressed_entries.push(rewrite_component(
+                    source,
+                    selection.table_info_component.as_ref(),
+                    &[table],
+                    budget,
+                )?);
+            }
+        },
     }
     let mut edits = Vec::new();
     edits
@@ -3135,19 +2962,14 @@ fn rewrite_dimension(
             amount: replacement_count,
         })?;
     budget.allocations(replacement_count)?;
-    if selection.bucket_component == selection.table_info_component {
-        edits.push(EntryEdit::new(
-            selection.bucket_component.as_ref(),
-            compressed_entries[0].as_slice(),
-        ));
-    } else {
-        edits.push(EntryEdit::new(
-            selection.bucket_component.as_ref(),
-            compressed_entries[0].as_slice(),
-        ));
+    edits.push(EntryEdit::new(
+        selection.bucket_component.as_ref(),
+        compressed_entries[0].as_slice(),
+    ));
+    if let Some(table) = compressed_entries.get(1) {
         edits.push(EntryEdit::new(
             selection.table_info_component.as_ref(),
-            compressed_entries[1].as_slice(),
+            table.as_slice(),
         ));
     }
     let prepared = catalog
@@ -3295,6 +3117,7 @@ fn verify_locality(
     target_previews: &[&'static str],
     budget: &mut DimensionBudget,
 ) -> Result<(), Error> {
+    let update_geometry = selection.geometry_tracks_headers();
     let source_catalog = physical_catalog(source)?;
     let candidate_catalog = physical_catalog(candidate)?;
     budget.entries(
@@ -3349,7 +3172,7 @@ fn verify_locality(
         }
         let candidate_entry = candidate_entry.ok_or(Error::Verification)?;
         let changed = entry.name() == selection.bucket_component.as_ref()
-            || entry.name() == selection.table_info_component.as_ref();
+            || (update_geometry && entry.name() == selection.table_info_component.as_ref());
         if !changed
             && (entry.data() != candidate_entry.data()
                 || entry.metadata() != candidate_entry.metadata()
@@ -3372,7 +3195,7 @@ fn verify_locality(
         selection.bucket_component.as_ref(),
         selection.table_info_component.as_ref(),
     ];
-    if checked_components[0] == checked_components[1] {
+    if !update_geometry || checked_components[0] == checked_components[1] {
         checked_components[1] = "";
     }
     for component_name in checked_components {
@@ -3393,7 +3216,7 @@ fn verify_locality(
                 .object(identifier)
                 .ok_or(Error::Verification)?;
             let selected_object = identifier == selection.bucket_identifier
-                || identifier == selection.table_info_identifier;
+                || (update_geometry && identifier == selection.table_info_identifier);
             if !selected_object && !source_object.same_content_ignoring_offsets(candidate_object) {
                 return Err(Error::Verification);
             }

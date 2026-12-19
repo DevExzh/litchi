@@ -9,8 +9,22 @@ pub(super) fn eval_function(
     name: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
+    // These functions currently expose only a first element or a joined
+    // string. Neither can stand in for an array passed to another function.
+    if ctx.requires_scalar()
+        && matches!(
+            name,
+            "VSTACK" | "HSTACK" | "WRAPCOLS" | "WRAPROWS" | "TEXTSPLIT"
+        )
+    {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
     if let Some(func) = FUNCTION_MAP.get(name) {
         return func(ctx, current_sheet, args);
+    }
+
+    if ctx.requires_scalar() {
+        return Err(crate::UNSUPPORTED_FORMULA);
     }
 
     Ok(CellValue::Error(format!("Unsupported function: {}", name)))

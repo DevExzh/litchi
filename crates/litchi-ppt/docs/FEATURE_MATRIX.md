@@ -38,8 +38,8 @@
 | Text extensions and outline metadata | ✅ | ✅ | ✅ |
 | Picture bullets | ✅ | ✅ | ✅ |
 | OfficeArt shapes and groups | ✅ | ✅ | ✅ |
-| Shape names | 🟡 | ✅ | 🟡 |
-| Placeholder names | 🟡 | ✅ | ❌ |
+| Shape names | ✅ | ✅ | ✅ |
+| Placeholder names | ✅ | ✅ | ✅ |
 | Shape alternative text | ✅ | ✅ | ✅ |
 | Solid fills and line formatting | 🟡 | ✅ | 🟡 |
 | Preset geometry changes | 🟡 | ✅ | 🟡 |
@@ -50,7 +50,7 @@
 | Pictures and BLIP resources | ✅ | ✅ | ✅ |
 | Tables | ✅ | ✅ | ✅ |
 | Table row text and cell formatting | 🟡 | ✅ | 🟡 |
-| Table row and column insertion and removal | ❌ | N/A | ❌ |
+| Table row and column insertion and removal | 🟡 | N/A | 🟡 |
 | Legacy color schemes and theme-like round-trip metadata | 🟡 | ✅ | ✅ |
 | Native Graph and Excel charts | 🟡 | ✅ | 🟡 |
 | Diagram and SmartArt objects | 🟡 | ✅ | 🟡 |

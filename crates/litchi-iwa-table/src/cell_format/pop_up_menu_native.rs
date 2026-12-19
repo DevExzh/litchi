@@ -69,6 +69,7 @@ pub struct NativePopUpInput<'source> {
     pub component_index: usize,
     pub model_identifier: u64,
     pub tile_identifier: u64,
+    /// Zero-based table row used to select the tile and the row within it.
     pub tile_row: u32,
     pub tile_column: u32,
     pub control_table_identifier: u64,
@@ -128,6 +129,7 @@ pub struct NativePopUpGraphInput<'source> {
     /// Member in which a newly-created PopUpMenuModel is allowed to live.
     /// Existing models are assigned to their resolved source member.
     pub creation_member_index: usize,
+    /// Zero-based table row used to select the tile and the row within it.
     pub tile_row: u32,
     pub tile_column: u32,
     pub format_payload: &'source [u8],
@@ -498,7 +500,7 @@ fn rewrite_native_popup_menu_transition(
         return Err(NativePopUpError::InvalidSource);
     }
 
-    let tile_identifier = tile_identifier(
+    let (tile_identifier, tile_row) = tile_identifier(
         store.tiles(),
         input.tile_identifier,
         input.tile_row,
@@ -532,7 +534,7 @@ fn rewrite_native_popup_menu_transition(
     let tile_object = unique_object(source, input.tile_identifier)?;
     let tile_message_index = unique_message_index(tile_object, TILE_TYPE)?;
     let tile_payload = &tile_object.messages[tile_message_index].data;
-    let cell_source = tile_cell(tile_payload, input.tile_row, input.tile_column)?;
+    let cell_source = tile_cell(tile_payload, tile_row, input.tile_column)?;
     let cell = BncCell::parse(
         cell_source,
         &crate::cell_format::bnc_limits_for_source(cell_source),
@@ -540,6 +542,14 @@ fn rewrite_native_popup_menu_transition(
     .map_err(|_| NativePopUpError::InvalidSource)?;
     let old_format = cell.format_identifier();
     let old_control = cell.control_cell_spec_identifier();
+    // A decimal retained beside a menu has two format keys. A text-only
+    // transition cannot release both safely.
+    if old_control.is_some()
+        && cell.cell_format_kind() == Some(litchi_numbers_wire::DECIMAL_CELL_FORMAT_KIND)
+        && cell.explicit_format_flags() == litchi_numbers_wire::EXPLICIT_TEXT_FORMAT
+    {
+        return Err(NativePopUpError::UnsupportedDependency);
+    }
     // A native cell naming an implicit Number entry (no control, no
     // explicit-format flag) gives that entry up when it becomes a Pop-Up
     // Menu, as the host's compatibility writer does.
@@ -710,7 +720,7 @@ fn rewrite_native_popup_menu_transition(
         .execute(bnc_limits)
         .map_err(map_bnc_error)?
         .into_bytes();
-    let tile_bytes = patch_tile_cell(tile_payload, input.tile_row, input.tile_column, &bnc_output)?;
+    let tile_bytes = patch_tile_cell(tile_payload, tile_row, input.tile_column, &bnc_output)?;
     replace_message_preserving_header(
         &mut candidate,
         input.tile_identifier,
@@ -2575,7 +2585,7 @@ fn tile_identifier(
     options: storage_codec::DecodeOptions,
     budget: &mut TransactionBudget,
     path: Path,
-) -> Result<u64> {
+) -> Result<(u64, u32)> {
     let mut visitor = TileReferenceVisitor::default();
     let (storage, report) =
         storage_codec::decode_tile_storage_with_visitor(source, options, &mut visitor)
@@ -2583,8 +2593,8 @@ fn tile_identifier(
     budget
         .charge_storage_decode_report(report, true, path)
         .map_err(map_budget_error)?;
-    let tile_size = storage.tile_size().ok_or(NativePopUpError::InvalidSource)?;
-    let tile_id = row / tile_size.max(1);
+    let (tile_id, tile_row) =
+        super::tile_position(row, storage.tile_size()).ok_or(NativePopUpError::InvalidSource)?;
     let mut matches = visitor
         .tiles
         .iter()
@@ -2594,7 +2604,7 @@ fn tile_identifier(
     if matches.next().is_some() || identifier != expected {
         return Err(NativePopUpError::InvalidSource);
     }
-    Ok(identifier)
+    Ok((identifier, tile_row))
 }
 
 #[derive(Default)]
@@ -3235,8 +3245,13 @@ fn duplicate_entry_keys<T>(values: &[(u32, T)]) -> bool {
 }
 
 pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
+    stored_tile_cell(source, row, column)?.ok_or(NativePopUpError::InvalidSource)
+}
+
+pub(super) fn stored_tile_cell(source: &[u8], row: u32, column: u32) -> Result<Option<&[u8]>> {
     let view = WireView::parse(source, litchi_iwa_common::WireLimits::DEFAULT)
         .map_err(|_| NativePopUpError::InvalidSource)?;
+    let mut found_row = false;
     let mut selected = None;
     for field in view.fields() {
         if field.number() != 5 {
@@ -3260,7 +3275,7 @@ pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
         if row_index != row {
             continue;
         }
-        if selected.is_some() {
+        if found_row {
             return Err(NativePopUpError::InvalidSource);
         }
         let cell_count = row_view
@@ -3278,9 +3293,23 @@ pub fn tile_cell(source: &[u8], row: u32, column: u32) -> Result<&[u8]> {
             .ok_or(NativePopUpError::InvalidSource)?
             .canonical_payload()
             .map_err(|_| NativePopUpError::InvalidSource)?;
-        selected = Some(select_row_cell(&row_view, buffer, cell_count, column)?);
+        let offsets = row_view
+            .fields()
+            .find(|field| field.number() == 7)
+            .map(|field| field.canonical_payload())
+            .transpose()
+            .map_err(|_| NativePopUpError::InvalidSource)?;
+        found_row = true;
+        selected = select_row_cell(
+            buffer,
+            offsets,
+            row_wide_offsets(&row_view)?,
+            cell_count,
+            column,
+            true,
+        )?;
     }
-    selected.ok_or(NativePopUpError::InvalidSource)
+    Ok(selected)
 }
 
 pub fn patch_tile_cell(
@@ -3397,50 +3426,68 @@ fn patch_row_cell(source: &[u8], column: u32, replacement: &[u8]) -> Result<Vec<
 /// offset table only for a single-cell row; multi-cell rows must carry the
 /// canonical 16-bit offset entries.  The wide-offset bit scales each entry in
 /// four-byte units, matching the storage codec's census rules.
-fn select_row_cell<'a>(
-    row: &WireView<'a>,
+/// An omitted column is different from a stored empty cell. Validate the
+/// complete offset table before reporting a hole, even for a leading gap.
+pub(super) fn select_row_cell<'a>(
     buffer: &'a [u8],
+    offsets: Option<&[u8]>,
+    wide: bool,
     cell_count: u64,
     column: u32,
-) -> Result<&'a [u8]> {
+    allow_empty: bool,
+) -> Result<Option<&'a [u8]>> {
     let count = usize::try_from(cell_count).map_err(|_| NativePopUpError::InvalidSource)?;
     let index = usize::try_from(column).map_err(|_| NativePopUpError::InvalidSource)?;
     if count == 0 {
         return Err(NativePopUpError::InvalidSource);
     }
-    let offset_field = row.fields().find(|field| field.number() == 7);
-    if count == 1 && offset_field.is_none() {
-        if index != 0 {
-            return Err(NativePopUpError::InvalidSource);
-        }
-        return Ok(buffer);
+    if count == 1 && offsets.is_none() {
+        return Ok((index == 0).then_some(buffer));
     }
-    let offsets = offset_field
-        .ok_or(NativePopUpError::UnsupportedDependency)?
-        .canonical_payload()
-        .map_err(|_| NativePopUpError::InvalidSource)?;
-    let wide = row_wide_offsets(row)?;
-    let unit = if wide { 4usize } else { 1usize };
-    let slot_count = offsets.len() / 2;
-    if slot_count < count || index >= slot_count {
+    let offsets = offsets.ok_or(NativePopUpError::UnsupportedDependency)?;
+    if !offsets.len().is_multiple_of(2) || offsets.len() / 2 < count {
         return Err(NativePopUpError::UnsupportedDependency);
     }
-    let starts = decode_row_offsets(offsets, slot_count, unit)?;
-    if starts.iter().flatten().count() != count {
+    let unit = if wide { 4usize } else { 1usize };
+    let mut previous = None;
+    let mut start = None;
+    let mut end = None;
+    let mut stored = 0;
+    for (slot, encoded) in offsets.chunks_exact(2).enumerate() {
+        let raw = u16::from_le_bytes([encoded[0], encoded[1]]);
+        if raw == u16::MAX {
+            continue;
+        }
+        let offset = usize::from(raw)
+            .checked_mul(unit)
+            .ok_or(NativePopUpError::InvalidSource)?;
+        if offset > buffer.len()
+            || previous.is_some_and(|prior| prior > offset || (!allow_empty && prior == offset))
+        {
+            return Err(NativePopUpError::InvalidSource);
+        }
+        if slot == index {
+            start = Some(offset);
+        } else if start.is_some() && end.is_none() {
+            end = Some(offset);
+        }
+        previous = Some(offset);
+        stored += 1;
+    }
+    if stored != count {
         return Err(NativePopUpError::InvalidSource);
     }
-    let start = starts[index].ok_or(NativePopUpError::UnsupportedDependency)?;
-    let end = starts
-        .iter()
-        .skip(index + 1)
-        .flatten()
-        .next()
-        .copied()
-        .unwrap_or(buffer.len());
-    if start > end || end > buffer.len() {
+    let Some(start) = start else {
+        return Ok(None);
+    };
+    let end = end.unwrap_or(buffer.len());
+    if !allow_empty && start == end {
         return Err(NativePopUpError::InvalidSource);
     }
-    Ok(&buffer[start..end])
+    buffer
+        .get(start..end)
+        .map(Some)
+        .ok_or(NativePopUpError::InvalidSource)
 }
 
 fn decode_row_offsets(offsets: &[u8], count: usize, unit: usize) -> Result<Vec<Option<usize>>> {
@@ -3609,6 +3656,43 @@ mod tests {
         BudgetError, BudgetLimitKind, NativeObjectIndex, NativeObjectIndexEntry, NativePopUpError,
         Path, PopUpMenuRewriteError, map_bnc_error, map_budget_error, sorted_index_work,
     };
+
+    #[test]
+    fn sparse_offsets_distinguish_holes_empty_payloads_and_malformed_rows() {
+        let bytes = [1u8; 12];
+        let offsets = [0xff, 0xff, 0, 0, 0xff, 0xff, 2, 0];
+        for (column, expected) in [
+            (0, None),
+            (1, Some(&bytes[..8])),
+            (2, None),
+            (3, Some(&bytes[8..])),
+            (4, None),
+        ] {
+            assert_eq!(
+                super::select_row_cell(&bytes, Some(&offsets), true, 2, column, false),
+                Ok(expected)
+            );
+        }
+        let shared_start = [0, 0, 0, 0];
+        assert_eq!(
+            super::select_row_cell(&bytes, Some(&shared_start), false, 2, 0, true),
+            Ok(Some(&bytes[..0]))
+        );
+        assert!(super::select_row_cell(&bytes, Some(&shared_start), false, 2, 0, false).is_err());
+        for offsets in [
+            [u16::MAX, 0, 13],       // Beyond the buffer.
+            [u16::MAX, 8, 4],        // Decreasing.
+            [u16::MAX, 0, u16::MAX], // One stored offset for two cells.
+        ] {
+            let offsets: Vec<_> = offsets.into_iter().flat_map(u16::to_le_bytes).collect();
+            for column in [0, 1] {
+                assert_eq!(
+                    super::select_row_cell(&bytes, Some(&offsets), false, 2, column, false),
+                    Err(NativePopUpError::InvalidSource)
+                );
+            }
+        }
+    }
 
     #[test]
     fn bnc_reference_visitor_stops_on_allocation_failure_and_reports_it() {

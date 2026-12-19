@@ -79,6 +79,15 @@ pub enum LeafError {
     /// The cells of a Pages body table could not be read.
     #[cfg(feature = "pages")]
     PagesTableCells(litchi_pages::table::cells::Error),
+    /// The text of a Pages shape or text box could not be read.
+    #[cfg(feature = "pages")]
+    PagesShapeText(litchi_pages::drawable::text::Error),
+    /// The title settings of a Pages body table could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableTitle(litchi_pages::table::title::Error),
+    /// The merged regions of a Pages body table could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableMerges(litchi_pages::table::merge::transaction::Error),
     /// The Keynote package could not be read.
     #[cfg(feature = "keynote")]
     Keynote(litchi_keynote::ReadError),
@@ -103,6 +112,15 @@ pub enum LeafError {
     /// A Keynote slide-drawable transaction failed.
     #[cfg(feature = "keynote")]
     KeynoteDrawables(litchi_keynote::slide::drawable::Error),
+    /// The cells of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableCells(litchi_keynote::slide::table::cells::Error),
+    /// The title settings of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableTitle(litchi_keynote::slide::table::title::transaction::Error),
+    /// The merged regions of a Keynote slide table could not be read.
+    #[cfg(feature = "keynote")]
+    KeynoteTableMerges(litchi_keynote::slide::table::merge::transaction::Error),
     /// A Keynote slide-chart point-size transaction failed.
     #[cfg(feature = "keynote")]
     KeynoteChartFont(litchi_keynote::chart::font::size::Error),
@@ -145,6 +163,15 @@ pub enum LeafError {
     /// canonical chart path.
     #[cfg(feature = "numbers")]
     NumbersDrawables(litchi_numbers::sheet::drawable::Error),
+    /// The text of a Numbers shape or text box could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersDrawableText(litchi_numbers::sheet::drawable::plain_text::Error),
+    /// A Numbers table's title settings could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersTableTitle(litchi_numbers::table::title::Error),
+    /// A Numbers table's merged regions could not be read.
+    #[cfg(feature = "numbers")]
+    NumbersTableMerges(litchi_numbers::table::merge::transaction::Error),
     /// Saving a Numbers package directory failed.
     #[cfg(feature = "numbers")]
     NumbersSave(litchi_numbers::SaveError),
@@ -196,6 +223,12 @@ impl fmt::Display for LeafError {
             Self::PagesTableCatalog(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
@@ -212,6 +245,12 @@ impl fmt::Display for LeafError {
             Self::KeynoteNotes(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
@@ -238,6 +277,12 @@ impl fmt::Display for LeafError {
             Self::NumbersChartFont(error) => error.fmt(formatter),
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => error.fmt(formatter),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => error.fmt(formatter),
             #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => error.fmt(formatter),
         }
@@ -290,6 +335,12 @@ impl std::error::Error for LeafError {
             Self::PagesTableCatalog(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => Some(error),
             #[cfg(feature = "keynote")]
@@ -306,6 +357,12 @@ impl std::error::Error for LeafError {
             Self::KeynoteNotes(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => Some(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => Some(error),
             #[cfg(feature = "keynote")]
@@ -332,6 +389,12 @@ impl std::error::Error for LeafError {
             Self::NumbersChartFont(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => Some(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => Some(error),
             #[cfg(feature = "numbers")]
             Self::NumbersSave(error) => Some(error),
         }
@@ -417,6 +480,36 @@ impl LeafError {
             Self::PagesTableCatalog(error) => pages_table_catalog_code(error),
             #[cfg(feature = "pages")]
             Self::PagesTableCells(error) => pages_table_cells_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesShapeText(error) => {
+                use litchi_pages::drawable::text::Error as E;
+                match error {
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::Allocation { .. } => Code::InternalError,
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    _ => Code::CorruptFile,
+                }
+            },
+            #[cfg(feature = "pages")]
+            Self::PagesTableTitle(error) => {
+                use litchi_pages::table::title::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "pages")]
+            Self::PagesTableMerges(error) => {
+                use litchi_pages::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => keynote_code(error),
             #[cfg(feature = "keynote")]
@@ -431,6 +524,42 @@ impl LeafError {
             Self::KeynoteNotes(error) => keynote_notes_code(error),
             #[cfg(feature = "keynote")]
             Self::KeynoteDrawables(error) => keynote_drawables_code(error),
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableCells(error) => {
+                use litchi_keynote::slide::table::cells::Error as E;
+                match error {
+                    E::SlideNameNotFound
+                    | E::SlidePositionNotFound { .. }
+                    | E::TablePositionNotFound { .. } => Code::NotFound,
+                    E::AmbiguousSelector | E::EmptySlideName => Code::InvalidValue,
+                    E::UnsupportedSource | E::UnsupportedDependency | E::UnsupportedTopology => {
+                        Code::UnsupportedCapability
+                    },
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::Allocation { .. } => Code::InternalError,
+                    _ => Code::CorruptFile,
+                }
+            },
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableTitle(error) => {
+                use litchi_keynote::slide::table::title::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "keynote")]
+            Self::KeynoteTableMerges(error) => {
+                use litchi_keynote::slide::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::KeynoteChartFont(error) => keynote_chart_font_code(error),
             #[cfg(feature = "keynote")]
@@ -462,6 +591,36 @@ impl LeafError {
             Self::NumbersChartFont(error) => numbers_chart_font_code(error),
             #[cfg(feature = "numbers")]
             Self::NumbersDrawables(error) => numbers_drawables_code(error),
+            #[cfg(feature = "numbers")]
+            Self::NumbersDrawableText(error) => {
+                use litchi_numbers::sheet::drawable::plain_text::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableTitle(error) => {
+                use litchi_numbers::table::title::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource { .. } => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
+            #[cfg(feature = "numbers")]
+            Self::NumbersTableMerges(error) => {
+                use litchi_numbers::table::merge::transaction::Error as E;
+                match error {
+                    E::Refused(refusal) => refused(refusal.kind()),
+                    E::Limit { .. } => Code::LimitExceeded,
+                    E::InvalidSource => Code::CorruptFile,
+                    _ => Code::InternalError,
+                }
+            },
             #[cfg(feature = "keynote")]
             Self::KeynoteSave(error) => match error {
                 litchi_keynote::SaveError::Bundle(_) => Code::InvalidInput,
@@ -991,6 +1150,28 @@ mod tests {
             LeafError::PagesTextStyle(Error::InvalidSource).code(),
             Code::InvalidInput
         );
+    }
+
+    /// Reading merged regions for a projection treats a malformed source
+    /// as a corrupt file in Pages and Numbers alike.
+    #[test]
+    fn merged_region_reads_report_a_corrupt_file() {
+        #[cfg(feature = "numbers")]
+        {
+            use litchi_numbers::table::merge::transaction::Error;
+            assert_eq!(
+                LeafError::NumbersTableMerges(Error::InvalidSource).code(),
+                Code::CorruptFile
+            );
+        }
+        #[cfg(feature = "pages")]
+        {
+            use litchi_pages::table::merge::transaction::Error;
+            assert_eq!(
+                LeafError::PagesTableMerges(Error::InvalidSource).code(),
+                Code::CorruptFile
+            );
+        }
     }
 
     /// An iWork refusal reports its kind's code; a final-element removal

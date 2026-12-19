@@ -48,6 +48,10 @@
         {
           "element": "toc",
           "pathSegment": "toc"
+        },
+        {
+          "element": "ruby",
+          "pathSegment": "ruby"
         }
       ],
       "properties": {}
@@ -2537,6 +2541,79 @@
           "unit": "emu",
           "add": false,
           "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "odt",
+      "element": "ruby",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/ruby[N]"
+        ]
+      },
+      "properties": {
+        "base": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textStyle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rubyPosition": {
+          "type": "enum",
+          "values": [
+            "above",
+            "below"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rubyAlign": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "distribute-letter",
+            "distribute-space"
+          ],
+          "add": false,
+          "set": true,
           "get": true
         }
       },

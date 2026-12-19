@@ -23,7 +23,7 @@ pub enum Placement {
 }
 
 /// Move-friendly builder for one known `OfficeArt` BLIP.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BlipBuilder<'data> {
     kind: Kind,
     flavor: JpegFlavor,
@@ -97,6 +97,18 @@ impl<'data> BlipBuilder<'data> {
             extent,
             two_uids: false,
         })
+    }
+
+    /// Borrows this BLIP's file data and retains its UID and framing.
+    ///
+    /// Use this to populate a temporary store without copying or hashing
+    /// the image again.
+    #[must_use]
+    pub fn as_borrowed(&self) -> BlipBuilder<'_> {
+        BlipBuilder {
+            data: Cow::Borrowed(self.data()),
+            ..*self
+        }
     }
 
     /// Sets the application-defined bitmap resource tag.

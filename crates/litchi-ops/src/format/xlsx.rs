@@ -68,6 +68,7 @@ mod dimension_write;
 mod feature_write;
 mod features;
 mod header;
+mod layout;
 mod merge_write;
 mod metadata;
 mod names;

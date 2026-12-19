@@ -252,6 +252,87 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
+fn scaled_powerpoint_table_keeps_its_grid_and_fill() {
+    use litchi_ops::Key;
+    let table = "/slide[11]/table[1]";
+    let first = "/slide[11]/table[1]/tr[1]/tc[1]";
+    let source = eager(&fixture(TABLES));
+    let fill = prop(&source, first, "fill").unwrap();
+    let add = source
+        .add(table, NewNode::wire("col").prop(Key::wire("text"), "Added"))
+        .unwrap();
+    let wider = reopen(&add.file);
+    assert_eq!(prop(&wider, first, "fill"), Some(fill.clone()));
+    assert_eq!(
+        prop(&wider, "/slide[11]/table[1]/tr[1]/tc[2]", "fill"),
+        Some(fill)
+    );
+    assert_eq!(text(&wider, "/slide[11]/table[1]/tr[5]/tc[2]"), "Added");
+    let smaller = reopen(&wider.remove("/slide[11]/table[1]/tr[1]").unwrap());
+    assert_eq!(prop(&smaller, table, "rows").as_deref(), Some("4"));
+    assert_eq!(text(&smaller, "/slide[11]/table[1]/tr[4]/tc[2]"), "Added");
+}
+
+#[test]
+fn table_insertions_seed_cells_and_round_trip_at_each_position() {
+    use litchi_ops::{Key, Placement};
+    let table = "/slide[1]/table[1]";
+    each_owner(&table_deck(), |source| {
+        for (placement, at) in [
+            (Placement::Start, 1),
+            (Placement::after("/slide[1]/table[1]/tr[1]").unwrap(), 2),
+            (Placement::End, 3),
+        ] {
+            let row = source
+                .add(
+                    table,
+                    NewNode::wire("row")
+                        .prop(Key::wire("height"), "0.5in")
+                        .prop(Key::wire("cols"), 3)
+                        .prop(Key::wire("c2"), "新")
+                        .at(placement),
+                )
+                .unwrap();
+            let path = format!("{table}/tr[{at}]");
+            assert_eq!(row.path.to_string(), path);
+            let read = reopen(&row.file);
+            assert_eq!(text(&read, &format!("{path}/tc[2]")), "新");
+            assert_eq!(prop(&read, &path, "height").as_deref(), Some("1.27cm"));
+            let restored = reopen(&read.remove(path.as_str()).unwrap());
+            assert_eq!(text(&restored, &format!("{table}/tr[2]/tc[2]")), "B2");
+        }
+        for at in [0, 1, 3] {
+            let col = source
+                .add(
+                    table,
+                    NewNode::wire("column")
+                        .prop(Key::wire("width"), "1in")
+                        .prop(Key::wire("text"), "all")
+                        .at(Placement::Position(litchi_core::Position::new(at))),
+                )
+                .unwrap();
+            let path = format!("{table}/col[{}]", at + 1);
+            assert_eq!(col.path.to_string(), path);
+            let read = reopen(&col.file);
+            assert_eq!(prop(&read, &path, "width").as_deref(), Some("2.54cm"));
+            for row in 1..=2 {
+                assert_eq!(
+                    text(&read, &format!("{table}/tr[{row}]/tc[{}]", at + 1)),
+                    "all"
+                );
+            }
+            let restored = reopen(&read.remove(path.as_str()).unwrap());
+            assert_eq!(text(&restored, &format!("{table}/tr[2]/tc[3]")), "C2");
+        }
+        assert!(
+            source
+                .add(table, NewNode::wire("tr").prop(Key::wire("cols"), 2))
+                .is_err()
+        );
+    });
+}
+
+#[test]
 fn table_cell_text_and_grid_changes_round_trip() {
     each_owner(&table_deck(), |source| {
         let before = source.to_bytes().unwrap();
@@ -326,7 +407,7 @@ fn table_cell_text_and_grid_changes_round_trip() {
             source
                 .add(
                     table,
-                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c1"), "discard")
+                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c4"), "outside")
                 )
                 .is_err()
         );
@@ -1424,4 +1505,53 @@ fn slide_animation_records_keep_legacy_effects_timing_and_builds_distinct() {
             );
         },
     );
+}
+
+#[test]
+fn rotated_table_edits_are_refused_without_changing_the_deck() {
+    let mut data = fixture("ole/ppt/table-options.ppt");
+    // Replace the group's explicit zero rotation with 90 degrees (16.16).
+    let opt = [0x13, 0, 0x0b, 0xf0, 6, 0, 0, 0, 4, 0, 0, 0, 0, 0];
+    let offset = data.windows(opt.len()).position(|w| w == opt).unwrap();
+    data[offset + 10..offset + 14].copy_from_slice(&(90i32 << 16).to_le_bytes());
+    each_owner(&data, |source| {
+        let table = "/slide[1]/table[1]";
+        for kind in ["tr", "col"] {
+            let err = source.add(table, NewNode::wire(kind)).err().unwrap();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+        }
+        assert_eq!(source.to_bytes().unwrap(), data);
+    });
+}
+
+#[test]
+fn rotated_table_cells_are_refused_unless_turned_by_whole_turns() {
+    let source = fixture("ole/ppt/table-options.ppt");
+    let table = "/slide[1]/table[1]";
+    // Replace each cell's fill flags with a rotation (16.16 degrees).
+    let flags = [0xbf, 1, 0x18, 0, 0x18, 0];
+    for degrees in [90_i32, -90, 360, -360, 720] {
+        let mut data = source.clone();
+        let mut at = 0;
+        while let Some(found) = data[at..].windows(6).position(|w| w == flags) {
+            data[at + found..at + found + 2].copy_from_slice(&[4, 0]);
+            data[at + found + 2..at + found + 6].copy_from_slice(&(degrees << 16).to_le_bytes());
+            at += found + 6;
+        }
+        assert!(at > 0);
+        each_owner(&data, |source| {
+            let added = source.add(table, NewNode::wire("tr"));
+            let removed = source.remove("/slide[1]/table[1]/tr[1]");
+            if degrees % 360 == 0 {
+                assert!(added.is_ok() && removed.is_ok(), "{degrees}");
+            } else {
+                for err in [added.err().unwrap(), removed.err().unwrap()] {
+                    assert_eq!(err.code(), Code::UnsupportedCapability);
+                }
+                let err = source.add(table, NewNode::wire("col")).err().unwrap();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(source.to_bytes().unwrap(), data);
+            }
+        });
+    }
 }

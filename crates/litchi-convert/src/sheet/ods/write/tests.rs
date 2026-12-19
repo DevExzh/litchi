@@ -1036,6 +1036,7 @@ fn packed_blank_rows_preserve_repeats_merge_boundaries_and_extents() {
         &book,
         &Default::default(),
         &[runs],
+        &Default::default(),
         &mut Recorder::new(&options),
         Default::default(),
     )
@@ -1081,6 +1082,7 @@ fn equal_caches_do_not_coalesce_adjacent_prepared_formulas() {
         &book,
         &Default::default(),
         &[storage],
+        &Default::default(),
         &mut Recorder::new(&options),
         Default::default(),
     )

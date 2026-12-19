@@ -1,6 +1,7 @@
 //! Textual views of an iWork object tree: text, annotated text, outline and
 //! statistics, in the shapes of the ODF object-tree adapter.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -83,23 +84,40 @@ fn depth(item: &Item) -> usize {
     item.path().len()
 }
 
+/// Pages body paragraphs also appear in the section text. On a Keynote
+/// slide, placeholders, shapes and notes each own the full text of their
+/// paragraphs and runs. Keep the annotated view addressable at every level.
+fn content_text<'a>(file: &Iwork, item: &'a Item) -> Option<Cow<'a, str>> {
+    use crate::vocab::ElementKind;
+    use litchi_core::FileFormat;
+
+    match (file.format(), item.element_kind()) {
+        (FileFormat::Pages, ElementKind::Section)
+        | (FileFormat::Keynote, ElementKind::Paragraph | ElementKind::Run) => None,
+        #[cfg(feature = "numbers")]
+        (FileFormat::Numbers, ElementKind::Cell) => super::numbers::content_text(file, item),
+        _ => item.text().map(Cow::Borrowed),
+    }
+    .filter(|text| !text.is_empty())
+}
+
 /// The `mode` view as JSON.
 pub(crate) fn view_json(file: &Iwork, mode: Mode) -> Result<Json> {
     file.checked_tree()?;
     #[cfg(feature = "pages")]
     file.check_regions()?;
-    let items = file.ordered();
+    let items = file.ordered(mode != Mode::Text);
     file.check_materialized_parts()?;
     match mode {
         Mode::Text => {
             let elements: Vec<TextElement> = items
                 .iter()
                 .filter_map(|(_, item)| {
-                    let text = item.text().filter(|text| !text.is_empty())?;
+                    let text = content_text(file, item)?;
                     Some(TextElement {
                         path: path(item),
                         kind: item.type_name(),
-                        text: text.to_owned(),
+                        text: text.into_owned(),
                     })
                 })
                 .collect();
@@ -128,12 +146,12 @@ pub(crate) fn view_json(file: &Iwork, mode: Mode) -> Result<Json> {
                 })
                 .collect(),
         })),
-        Mode::Stats => Ok(Json::Stats(stats(&items))),
+        Mode::Stats => Ok(Json::Stats(stats(file, &items))),
         _ => Err(unsupported(file, mode)),
     }
 }
 
-fn stats(items: &[(At, &Item)]) -> StatsJson {
+fn stats(file: &Iwork, items: &[(At, &Item)]) -> StatsJson {
     let mut stats = StatsJson {
         elements: items.len(),
         by_type: BTreeMap::new(),
@@ -142,7 +160,7 @@ fn stats(items: &[(At, &Item)]) -> StatsJson {
     };
     for (_, item) in items {
         *stats.by_type.entry(item.type_name()).or_default() += 1;
-        if let Some(text) = item.text() {
+        if let Some(text) = content_text(file, item) {
             stats.words += text.split_whitespace().count();
             stats.total_characters += text.chars().count();
         }
@@ -155,7 +173,7 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
     file.checked_tree()?;
     #[cfg(feature = "pages")]
     file.check_regions()?;
-    let items = file.ordered();
+    let items = file.ordered(mode != Mode::Text);
     file.check_materialized_parts()?;
     let sink = |_: fmt::Error| {
         Error::new(Code::IoError, "the view output sink refused to write")
@@ -165,8 +183,7 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
         Mode::Text => {
             for text in items
                 .iter()
-                .filter_map(|(_, item)| item.text())
-                .filter(|text| !text.is_empty())
+                .filter_map(|(_, item)| content_text(file, item))
             {
                 writeln!(out, "{text}").map_err(sink)?;
             }
@@ -189,7 +206,7 @@ pub(crate) fn view_to<W: fmt::Write>(file: &Iwork, mode: Mode, out: &mut W) -> R
             }
         },
         Mode::Stats => {
-            let stats = stats(&items);
+            let stats = stats(file, &items);
             writeln!(out, "elements: {}", stats.elements).map_err(sink)?;
             for (kind, count) in &stats.by_type {
                 writeln!(out, "{kind}: {count}").map_err(sink)?;

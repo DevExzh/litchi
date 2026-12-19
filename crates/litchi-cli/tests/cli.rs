@@ -122,6 +122,31 @@ fn convert_publishes_a_reported_target() {
     );
 }
 
+#[test]
+fn convert_excel_to_ods_publishes_findings_and_preserves_strict_destinations() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("converted.ods");
+    let source = fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx");
+    let run = expect(0, ["convert", arg(&source), arg(&output), "--json"]);
+    let json = run.json();
+    assert_eq!(json["target"], "ods");
+    assert!(json["findings_retained"].as_u64().unwrap() > 0);
+    let cell = expect(0, ["get", arg(&output), "/sheet[2]/A1", "--json"]);
+    assert_eq!(cell.json()["text"], "Item");
+    let before = std::fs::read(&output).unwrap();
+    expect(
+        5,
+        [
+            "convert",
+            arg(&source),
+            arg(&output),
+            "--fail-on-loss",
+            "--json",
+        ],
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), before);
+}
+
 /// An edit of a read-only legacy file suggests the `convert` command, not
 /// the Rust methods the library names.
 #[test]
@@ -1954,6 +1979,24 @@ fn unsupported_warn_failures_name_the_skipped_properties() {
         report["results"][0]["warnings"][0]["property"],
         "series1.trendline"
     );
+}
+
+#[test]
+fn recalculate_uses_the_full_tab_catalog_when_a_chart_precedes_the_worksheets() {
+    for extension in ["xls", "xlsb", "xlsx"] {
+        let file = fixture(&format!(
+            "microsoft-office/excel/excel-values-formulas-chart.{extension}"
+        ));
+        let report = expect(0, ["recalculate", arg(&file), "--all", "--json"]).json();
+        let cells = report["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 16);
+        assert_eq!(cells[0]["path"], "/Sheet1/D2", "{extension}");
+        assert_eq!(cells[14]["path"], "/Sheet2/B3", "{extension}");
+        assert_eq!(cells[15]["path"], "/Sheet2/B4", "{extension}");
+        let text = expect(0, ["recalculate", arg(&file), "--all"]).stdout;
+        assert!(text.contains(" /Sheet1/D2 ="), "{extension}");
+        assert!(text.contains(" /Sheet2/B4 ="), "{extension}");
+    }
 }
 
 /// `import`, `evaluate` and `recalculate`.

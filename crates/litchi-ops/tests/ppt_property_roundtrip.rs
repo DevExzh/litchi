@@ -357,28 +357,81 @@ fn picture_adjustments_preserve_the_other_axis_and_the_image() {
 }
 
 #[test]
-fn importer_incompatible_labels_are_read_only() {
-    for (name, path, key) in [
-        (ELEMENTS, "/slide[1]/table[1]", "name"),
-        (ELEMENTS, "/slide[1]/table[1]", "alt"),
-        (AUDIO, "/slide[1]/audio[1]", "name"),
-        (AUDIO, "/slide[1]/media[1]", "name"),
-        (VIDEO, "/slide[1]/video[1]", "name"),
+fn ordinary_shapes_and_groups_keep_their_name_encoding_and_character_set() {
+    use litchi_ops::{Key, props};
+    use litchi_ppt::odraw::prop::Id;
+
+    for (file, path, index) in [
+        (SHAPES, RECT, 2),
+        ("poi/test-data/slideshow/42485.ppt", "/slide[1]/group[1]", 0),
     ] {
-        let file = open(name);
-        let bytes = file.to_bytes().unwrap();
-        assert_eq!(
-            file.set(
-                path,
-                wire_entries(&["x=20pt", &format!("{key}=Entries")][..])
-            )
-            .unwrap_err()
-            .code(),
-            Code::UnsupportedProperty
-        );
-        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let source = open(file);
+        for name in ["X\tY", "X\rY", "\u{85}"] {
+            let edited = source.set(path, props! {Key::wire("name")=>name}).unwrap();
+            let bytes = edited.to_bytes().unwrap();
+            let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+            let reader = package.presentation().unwrap();
+            let slide = reader.slide_at(0).unwrap().unwrap();
+            assert_eq!(slide.shapes().unwrap()[index].name(), Some(name));
+            let drawing = slide.officeart_drawing().unwrap().unwrap();
+            let property = drawing.shapes()[index]
+                .props()
+                .iter()
+                .find(|p| p.id() == Id::GroupName)
+                .unwrap();
+            assert_eq!(property.raw_opid(), 0x8380);
+        }
     }
 }
+
+#[test]
+fn table_and_media_frame_names_use_the_same_drawing_property() {
+    for (name, path) in [
+        (ELEMENTS, "/slide[1]/table[1]"),
+        (AUDIO, "/slide[1]/audio[1]"),
+        (AUDIO, "/slide[1]/media[1]"),
+        (VIDEO, "/slide[1]/video[1]"),
+    ] {
+        let source = open(name);
+        let invalid = litchi_ops::props! {litchi_ops::Key::wire("name")=>"A\tB"};
+        assert_eq!(
+            source.set(path, invalid).unwrap_err().code(),
+            Code::InvalidValue
+        );
+        let mut expected = props(&source, path);
+        expected.insert("name".into(), "Entries".into());
+        let file = set(&source, path, &["name=Entries"]);
+        assert_eq!(props(&file, path), expected);
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let renamed = slide
+            .shapes()
+            .unwrap()
+            .iter()
+            .find(|s| s.name() == Some("Entries"))
+            .unwrap();
+        if name == ELEMENTS {
+            assert!(renamed.as_table().is_some());
+        } else {
+            assert!(renamed.as_media_frame().is_some());
+        }
+        same(&file, path, &["name=Entries"]);
+    }
+    let file = open(ELEMENTS);
+    let bytes = file.to_bytes().unwrap();
+    assert_eq!(
+        file.set(
+            "/slide[1]/table[1]",
+            wire_entries(&["name=Entries", "alt=Discard"][..])
+        )
+        .unwrap_err()
+        .code(),
+        Code::UnsupportedProperty
+    );
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
 #[test]
 fn root_refusals_are_described_in_capabilities() {
     let report =

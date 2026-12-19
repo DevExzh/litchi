@@ -13,9 +13,9 @@ use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, che
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
+pub(crate) use crate::format::workbook::settings::WORKBOOK_PROPS;
 pub(crate) use workbook::{
-    COLUMN_PROPS, ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey,
-    WORKBOOK_PROPS, WorkbookKey,
+    COLUMN_PROPS, ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
 
 /// The XLSB sheet setter vocabulary, shared by coercion and capabilities.
@@ -930,7 +930,7 @@ const fn with_gap(
 // indices of the common table.  Rebuild the array in that order so the XLSB
 // resolver can use the local `SPEC` without duplicating the vocabulary.
 static ELEMENTS: [ElementSpec<Kind>; 27] = [
-    with_gap(&workbook::SPEC.elements[0], None),
+    with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS, None),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS, None),
     with_props(&workbook::SPEC.elements[2], CELL_CAPABILITY_PROPS, None),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS, None),
@@ -1051,18 +1051,6 @@ static GAPS: &[GapSpec] = &[
         follow_up: "XLSB name indices in additional formula carriers",
         reason: "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index",
     },
-    property_gap(
-        "workbook",
-        "calc.mode",
-        "not supported yet",
-        "XLSB calculation properties are retained by the leaf but not projected into the workbook node",
-    ),
-    property_gap(
-        "workbook",
-        "firstSheet",
-        "not supported yet",
-        "the XLSB workbook node does not expose the authored first-sheet setting yet",
-    ),
     property_gap(
         "cell",
         "computedValue",

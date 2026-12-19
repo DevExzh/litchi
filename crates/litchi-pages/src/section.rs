@@ -14,6 +14,8 @@ pub mod name {
 }
 /// Paragraph-level transactions over one section's body text.
 pub mod paragraphs {
+    pub use litchi_iwa_text::paragraph::is_break;
+
     pub use crate::package::section_paragraphs::{
         Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
     };

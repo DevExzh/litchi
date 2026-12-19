@@ -137,6 +137,89 @@ fn print_changes_are_atomic_and_bounded() {
 }
 
 #[test]
+fn multiline_headers_allow_literal_ampersands_but_never_replace_pictures() {
+    for (format, bytes) in [
+        (
+            FileFormat::Xlsb,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsb")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx")
+                .as_slice(),
+        ),
+    ] {
+        let source = litchi_ops::create(format).unwrap();
+        let literal = "&LResearch &&Growth\nSecond line&CPage &P";
+        let edited = source
+            .set(SHEET, props! { Key::wire("header") => literal })
+            .unwrap();
+        let saved = reopen(&edited, SourceMode::Eager);
+        assert_eq!(property(&saved, "header").as_deref(), Some(literal));
+        let replaced = saved
+            .set(SHEET, props! { Key::wire("header") => "Revised" })
+            .unwrap();
+        assert_eq!(property(&replaced, "header").as_deref(), Some("Revised"));
+        let pictures = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        for field in ["header", "footer"] {
+            let result = pictures.set("/sheet[5]", props! { Key::wire(field) => literal });
+            assert!(result.is_err(), "{format:?} {field}");
+        }
+        assert_eq!(pictures.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn changing_the_orientation_keeps_the_starting_page_of_an_excel_footer() {
+    for (format, input) in [
+        (
+            FileFormat::Xlsb,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb"
+            )
+            .as_slice(),
+        ),
+        (
+            FileFormat::Xlsx,
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
+            )
+            .as_slice(),
+        ),
+    ] {
+        let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+        let edited = file
+            .set(
+                SHEET,
+                Props::new().with(Key::wire("orientation"), "portrait"),
+            )
+            .unwrap();
+        assert_eq!(
+            property(&edited, "orientation").as_deref(),
+            Some("portrait")
+        );
+        assert_eq!(property(&edited, "footer"), property(&file, "footer"));
+        let bytes = edited.to_bytes().unwrap();
+        if format == FileFormat::Xlsb {
+            let package = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+            let fields = package
+                .workbook()
+                .unwrap()
+                .sheet_features(0, litchi_xlsb::sheet::FeatureSet::PAGE_SETUP)
+                .unwrap();
+            assert_eq!(fields.starting_page_number, Some(3));
+        } else {
+            let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+            let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+            let setup = sheet.page_setup().unwrap().unwrap();
+            assert_eq!(setup.use_first_page, Some(true));
+            assert_eq!(setup.first_page.unwrap().get(), 3);
+        }
+    }
+}
+
+#[test]
 fn excel_print_records_survive_unrelated_alternate_content_and_custom_views() {
     for input in [
         include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb")

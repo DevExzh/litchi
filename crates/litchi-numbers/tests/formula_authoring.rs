@@ -1403,6 +1403,315 @@ fn all_typed_caches_commit_through_native_tiles_and_reopen() -> TestResult {
 }
 
 #[test]
+fn native_if_keeps_the_formula_and_retargets_only_selected_literals() -> TestResult {
+    use litchi_numbers::table::FormulaCachedValue;
+
+    let source = Package::open(fixture_path().with_file_name("literal-if.numbers"))?;
+    let original = exact_bytes(&source);
+    let formulas = formula_entries(&original)?;
+    assert_eq!(formulas.len(), 8);
+    let mut current = source;
+    for checked in [false, true] {
+        let before = exact_bytes(&current);
+        let change = current.set_table_cell_a1(0usize, 0usize, "B2", Input::boolean(checked))?;
+        assert_eq!(change.diagnostics().refreshed_formula_caches(), 6);
+        let target = exact_bytes(change.package());
+        assert_eq!(formula_entries(&target)?, formulas);
+        let reopened = Package::from_bytes(&target)?;
+        let table = reopened.table(0usize, 0usize)?.unwrap();
+        let entries = data_list_entries(&target, tst::table_data_list::ListType::String)?;
+        for (word, count) in [
+            ("ready", if checked { 5 } else { 2 }),
+            ("wait", if checked { 1 } else { 4 }),
+            ("", u32::from(checked)),
+            ("blank", u32::from(!checked)),
+        ] {
+            let mut matches = entries
+                .iter()
+                .filter(|entry| entry.string.as_deref() == Some(word));
+            let entry = matches.next();
+            assert_eq!(
+                entry.map(|entry| entry.refcount),
+                (count != 0).then_some(count)
+            );
+            assert!(matches.next().is_none());
+        }
+        let result = if checked { "ready" } else { "wait" };
+        for (cell, expected) in [
+            ("C2", result),
+            ("D2", result),
+            ("E2", result),
+            ("C3", if checked { "" } else { "blank" }),
+        ] {
+            let at = At::from_a1(cell)?;
+            assert_eq!(
+                table.formula_cache(at),
+                Some(&FormulaCachedValue::Text(expected.into()))
+            );
+            let old = formula_cell(&before, at)?;
+            let new = formula_cell(&target, at)?;
+            assert_eq!(old.stored_value(), new.stored_value());
+            assert_eq!(old.format_identifier(), new.format_identifier());
+            let key = new.string_identifier().unwrap();
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.key == key && entry.string.as_deref() == Some(expected))
+            );
+        }
+        assert_eq!(
+            table.formula_cache(At::from_a1("D3")?),
+            Some(&FormulaCachedValue::number(if checked {
+                7.0
+            } else {
+                9.0
+            })?)
+        );
+        assert_eq!(
+            table.formula_cache(At::from_a1("E3")?),
+            Some(&FormulaCachedValue::Boolean(checked))
+        );
+        for address in ["F3", "D5", "C6"] {
+            let at = At::from_a1(address)?;
+            assert_eq!(
+                table.formula_cache(at),
+                Some(&FormulaCachedValue::number(3.0)?)
+            );
+            let limits = litchi_numbers_wire::Limits::DEFAULT;
+            assert_eq!(
+                formula_cell(&before, at)?.encode(&limits)?,
+                formula_cell(&target, at)?.encode(&limits)?
+            );
+        }
+        assert_eq!(
+            exact_bytes(
+                reopened
+                    .apply_table_cells(&change.patch().inverse())?
+                    .package()
+            ),
+            before
+        );
+        current = reopened;
+    }
+    Ok(())
+}
+
+#[test]
+fn native_if_does_not_replace_a_checkbox_with_a_number_or_text() -> TestResult {
+    let source = Package::open(fixture_path().with_file_name("literal-if.numbers"))?;
+    let before = exact_bytes(&source);
+    for input in [Input::number(0.0)?, Input::text("false")?] {
+        assert!(matches!(
+            source.set_table_cell_a1(0usize, 0usize, "B2", input),
+            Err(CellError::Refused(
+                litchi_numbers::table::cells::Refusal::UnsupportedDependency {
+                    kind: DependencyKind::FormulaCache,
+                    ..
+                }
+            ))
+        ));
+        assert_eq!(exact_bytes(&source), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn native_if_reuses_a_string_added_in_the_same_batch() -> TestResult {
+    let source = Package::open(fixture_path().with_file_name("literal-if.numbers"))?;
+    let changed = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B2", Input::boolean(false))?
+        .set_a1("F2", Input::text("blank")?)?
+        .set_a1("D4", Input::text("wait")?)?
+        .commit()?;
+    let bytes = exact_bytes(changed.package());
+    let entries = data_list_entries(&bytes, tst::table_data_list::ListType::String)?;
+    for (word, count) in [("ready", 0), ("wait", 5), ("blank", 2), ("", 0)] {
+        let refs: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.string.as_deref() == Some(word))
+            .map(|entry| entry.refcount)
+            .collect();
+        assert_eq!(
+            refs,
+            (count > 0).then_some(count).into_iter().collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(
+        formula_entries(&bytes)?,
+        formula_entries(&exact_bytes(&source))?
+    );
+    Ok(())
+}
+
+#[test]
+fn native_if_replaced_in_the_same_batch_as_its_condition_is_refused() -> TestResult {
+    let source = Package::open(fixture_path().with_file_name("literal-if.numbers"))?;
+    let before = exact_bytes(&source);
+    for host in ["C2", "D2", "E2", "C3", "D3", "E3"] {
+        for input in [Input::number(5.0)?, Input::text("x")?, Input::boolean(true)] {
+            let result = source
+                .edit_table_cells(0usize, 0usize)?
+                .set_a1("B2", Input::boolean(false))?
+                .set_a1(host, input)?
+                .commit();
+            assert!(
+                matches!(
+                    result,
+                    Err(CellError::Refused(
+                        litchi_numbers::table::cells::Refusal::UnsupportedDependency {
+                            kind: DependencyKind::FormulaCache,
+                            ..
+                        }
+                    ))
+                ),
+                "{host}: {:?}",
+                result.err()
+            );
+        }
+        assert_eq!(exact_bytes(&source), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn authored_if_preserves_lazy_branches_and_recomputes_literal_text() -> TestResult {
+    use litchi_numbers::table::FormulaCachedValue;
+    let source = Package::open(fixture_path())?;
+    let host = At::from_a1("C3")?;
+    let authored = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::number(1.0)?)?
+        .set_formula_cached_a1(
+            "C3",
+            Expression::parse(r#"IF(B3,"ready","🪴")"#)?,
+            CachedValue::text("ready")?,
+        )?
+        .commit()?
+        .into_package();
+    let bytes = exact_bytes(&authored);
+    let key = match formula_cell(&bytes, host)?.stored_value() {
+        litchi_numbers_wire::StoredValue::Formula(key) => key,
+        _ => panic!("expected formula key"),
+    };
+    let entries = formula_entries(&bytes)?;
+    let nodes = &entries
+        .iter()
+        .find(|item| item.key == key)
+        .unwrap()
+        .formula
+        .as_ref()
+        .unwrap()
+        .ast_node_array
+        .ast_node;
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|node| node.ast_node_type)
+            .collect::<Vec<_>>(),
+        [36, 34, 19, 35, 34, 19, 35, 16]
+    );
+    let original_key = formula_cell(&bytes, host)?.string_identifier();
+    let mut current = Package::from_bytes(&bytes)?;
+    for (number, expected) in [
+        (Some(-0.125), "ready"),
+        (Some(0.0), "🪴"),
+        (Some(42.0), "ready"),
+        (None, "🪴"),
+        (Some(1.0), "ready"),
+    ] {
+        let change = match number {
+            Some(value) => {
+                current.set_table_cell_a1(0usize, 0usize, "B3", Input::number(value)?)?
+            },
+            None => current.clear_table_cell_a1(0usize, 0usize, "B3")?,
+        };
+        let updated = exact_bytes(change.package());
+        assert_eq!(formula_entries(&updated)?, entries);
+        if number == Some(-0.125) {
+            assert_eq!(
+                formula_cell(&updated, host)?.string_identifier(),
+                original_key
+            );
+        }
+        current = Package::from_bytes(&updated)?;
+        assert_eq!(
+            current.table(0usize, 0usize)?.unwrap().formula_cache(host),
+            Some(&FormulaCachedValue::Text(expected.into()))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_a_precedent_cannot_preserve_an_unsupported_formula_result() -> TestResult {
+    let source = Package::open(fixture_path())?;
+    let conditional = || {
+        Expression::function(
+            "IF",
+            [
+                Expression::cell(CellReference::relative(2, 1)),
+                Expression::text("ready")?,
+                Expression::function(
+                    "IF",
+                    [
+                        Expression::boolean(true),
+                        Expression::text("wait")?,
+                        Expression::text("later")?,
+                    ],
+                )?,
+            ],
+        )
+    };
+    let before = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::boolean(true))?
+        .set_formula_cached_a1("C3", conditional()?, CachedValue::text("ready")?)?
+        .commit()?
+        .into_package();
+    let bytes = exact_bytes(&before);
+    let reopened = Package::from_bytes(&bytes)?;
+    let stale = reopened.set_table_cell_a1(0usize, 0usize, "B3", Input::boolean(false));
+    assert!(matches!(
+        stale,
+        Err(CellError::Refused(
+            litchi_numbers::table::cells::Refusal::UnsupportedDependency {
+                kind: DependencyKind::FormulaCache,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(exact_bytes(&reopened), bytes);
+    let unrelated = reopened.set_table_cell_a1(0usize, 0usize, "D3", Input::number(4.0)?)?;
+    let host = At::from_a1("C3")?;
+    assert_eq!(
+        unrelated
+            .package()
+            .table(0usize, 0usize)?
+            .unwrap()
+            .formula_cache(host),
+        reopened.table(0usize, 0usize)?.unwrap().formula_cache(host)
+    );
+
+    let uncached = source
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("B3", Input::boolean(true))?
+        .set_formula_a1("C3", conditional()?)?
+        .commit()?
+        .into_package();
+    let changed = uncached.set_table_cell_a1(0usize, 0usize, "B3", Input::boolean(false))?;
+    assert!(
+        changed
+            .package()
+            .table(0usize, 0usize)?
+            .unwrap()
+            .formula_cache(host)
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn text_cache_exact_noop_resolves_native_string_key() -> TestResult {
     let expression = || Expression::text("text cache exact");
     let authored = Package::open(fixture_path())?

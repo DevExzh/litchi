@@ -1,209 +1,354 @@
-//! Markdown from the rooted iWork text, table and attachment projections.
+//! iWork text and table projections with the same bounded grid as worksheets.
 
 use std::borrow::Cow;
 
-use litchi_core::FileFormat;
+#[cfg(feature = "keynote")]
+use litchi_keynote::slide::table::{cells::TableRead, merge::Region};
 use litchi_markdown::{MarkdownOptions, escape};
+#[cfg(all(feature = "pages", not(feature = "keynote")))]
+use litchi_pages::table::{merge::Region, read::TableRead};
 
 #[cfg(feature = "pages")]
-use crate::Code;
-#[cfg(any(feature = "pages", feature = "numbers"))]
-use crate::Error;
+use super::inline::NoteKey;
+use super::workbook::Book;
 use crate::Result;
-use crate::format::iwork::{Iwork, LeafError, Owner, leaf_error};
+use crate::format::iwork::{Iwork, LeafError, Owner};
 
 pub(super) fn convert(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
-    let mut markdown = front_matter(handle, options)?;
-    match handle.owner() {
-        #[cfg(feature = "pages")]
-        Owner::Pages(package) => pages(package, &mut markdown, options)?,
-        #[cfg(feature = "keynote")]
-        Owner::Keynote(package) => keynote(package, &mut markdown, options)?,
-        #[cfg(feature = "numbers")]
-        Owner::Numbers(_) => {
-            return Err(Error::unsupported_format(Some(FileFormat::Numbers)));
-        },
-    }
-    Ok(markdown)
-}
-
-/// The YAML front matter, when the options ask for it.
-fn front_matter(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
-    if !options.include_metadata {
-        return Ok(String::new());
-    }
-    #[cfg(feature = "yaml")]
-    {
-        match handle.metadata()? {
-            Some(metadata) => super::yaml_front_matter(&metadata),
-            None => Ok(String::new()),
+    let mut book = Book::new(options);
+    if options.include_metadata {
+        #[cfg(not(feature = "yaml"))]
+        return Err(super::yaml_required());
+        #[cfg(feature = "yaml")]
+        if let Some(metadata) = handle.metadata()? {
+            book.push(super::yaml_front_matter(&metadata)?)?;
         }
     }
-    #[cfg(not(feature = "yaml"))]
-    {
-        let _ = handle;
-        Err(super::yaml_required())
+    match handle.owner() {
+        #[cfg(feature = "pages")]
+        Owner::Pages(package) => pages(package, &mut book, options)?,
+        #[cfg(feature = "keynote")]
+        Owner::Keynote(package) => keynote(package, &mut book, options)?,
+        #[cfg(feature = "numbers")]
+        Owner::Numbers(_) => {
+            // The workbook route handles Numbers, including its worksheet catalog.
+            return Err(crate::Error::unsupported_format(Some(
+                litchi_core::FileFormat::Numbers,
+            )));
+        },
     }
+    Ok(book.finish())
 }
 
+fn table(
+    book: &mut Book<'_>,
+    read: &TableRead,
+    merges: &[Region],
+    show_title: bool,
+    options: &MarkdownOptions,
+) -> Result<()> {
+    let table = read.table();
+    if show_title && !table.name().trim().is_empty() {
+        let title = escape::heading(
+            escape::trim_block_breaks(table.name()),
+            options.line_break_style,
+        );
+        book.push(format_args!("## {title}\n\n"))?;
+    }
+    let mut grid = book.grid();
+    // The sparse iterator omits empty cells, even for a visible table with
+    // no content. Include the two corners before expanding any merged spans.
+    if let (Some(row), Some(column)) = (
+        table.row_count().checked_sub(1),
+        table.column_count().checked_sub(1),
+    ) {
+        grid.include_cell(0, 0)?;
+        grid.include_cell(row, column)?;
+    }
+    for cell in table.iter_cells() {
+        let at = cell.position();
+        grid.cell(at.row(), at.column(), cell.display_text())?;
+    }
+    for region in merges {
+        let end = region.end();
+        grid.iwork_merge(region.row(), region.column(), end.row(), end.column())?;
+    }
+    book.table(grid)
+}
+
+/// Body objects use UTF-16 positions. A table can be in the middle of a
+/// paragraph or directly beside another attachment.
 #[cfg(feature = "pages")]
 fn pages(
     package: &litchi_pages::Package,
-    markdown: &mut String,
+    book: &mut Book<'_>,
     options: &MarkdownOptions,
 ) -> Result<()> {
-    use litchi_pages::body::Attachment;
-    use litchi_pages::header_footer::Kind;
-    let error = |e| leaf_error(LeafError::Pages(e), FileFormat::Pages);
-    let mut attachments = package.body_attachments().map_err(error)?.iter().peekable();
-    let mut merges = package
-        .inline_table_merges()
-        .map_err(|error| {
-            use litchi_pages::table::merge::transaction::Error as MergeError;
-            let code = match error {
-                MergeError::Limit { .. } => Code::LimitExceeded,
-                MergeError::Allocation { .. } => Code::InternalError,
-                _ => Code::CorruptFile,
-            };
-            Error::new(code, error.to_string())
-        })?
-        .into_iter();
-    let regions = package.header_footer_regions().map_err(error)?;
-    let mut regions = regions.iter().peekable();
-    let mut utf16 = 0;
-    let notes = package.body_footnotes().map_err(error)?;
-    let mut next_note = 0;
-    for (index, section) in package.sections().iter().enumerate() {
-        let mut footers = Vec::new();
-        while let Some(region) = regions.next_if(|r| r.section_position().get() == index) {
-            if !region.is_empty() {
-                match region.kind() {
-                    Kind::Header => paragraph(markdown, region.text(), options),
-                    Kind::Footer => footers.push(region.text()),
-                }
-            }
-        }
-        let value = section
-            .body_text()
-            .map(Cow::Borrowed)
-            .unwrap_or_else(|| Cow::Owned(section.plain_text()));
-        for line in value.split('\n') {
-            let mut start = 0;
-            let mut inline = false;
-            for (byte, ch) in line.char_indices() {
-                let at = utf16;
-                utf16 += ch.len_utf16();
-                if ch == '\u{fffc}' {
-                    if inline {
-                        markdown.push_str(&iwork_text(&line[start..byte], options));
-                        markdown.push_str("\n\n");
-                        inline = false;
-                    } else {
-                        paragraph(markdown, &line[start..byte], options);
-                    }
-                    start = byte + ch.len_utf8();
-                    if let Some((_, attachment)) =
-                        attachments.next_if(|(position, _)| *position == at)
-                    {
-                        match attachment {
-                            Attachment::TextBox(text) => paragraph(markdown, text, options),
-                            Attachment::Table(table) => {
-                                paragraph(markdown, table.table().name(), options);
-                                let regions =
-                                    merges.next().ok_or_else(super::workbook::missing_merges)?;
-                                super::workbook::pages_table(markdown, options, table, &regions)?;
-                            },
-                            _ => {},
-                        }
-                    }
-                } else if ch == '\u{e}'
-                    && notes
-                        .get(next_note)
-                        .is_some_and(|note| note.position.utf16_index() as usize == at)
-                {
-                    markdown.push_str(&iwork_text(&line[start..byte], options));
-                    start = byte + ch.len_utf8();
-                    inline = true;
-                    next_note += 1;
-                    markdown.push_str(&format!("[^fn-{next_note}]"));
-                }
-            }
-            if inline {
-                markdown.push_str(&iwork_text(&line[start..], options));
-                markdown.push_str("\n\n");
-            } else {
-                paragraph(markdown, &line[start..], options);
-            }
-            // One UTF-16 unit for the paragraph or section separator.
-            utf16 += 1;
-        }
-        for footer in footers {
-            paragraph(markdown, footer, options);
-        }
+    if crate::format::iwork::pages::body_is_enabled(package)? {
+        pages_body(package, book, options)?;
     }
-    if attachments.next().is_some() || next_note != notes.len() {
-        return Err(Error::new(
-            Code::CorruptFile,
-            "Pages attachment position is outside its body text",
-        ));
-    }
-    for (index, note) in notes.into_iter().enumerate() {
-        markdown.push_str(&format!("[^fn-{}]: ", index + 1));
-        markdown.push_str(&iwork_text(&note.text, options).replace('\n', "\n    "));
-        markdown.push_str("\n\n");
+    for (_, drawable) in package.page_drawables().map_err(LeafError::Pages)? {
+        use litchi_pages::drawable::PageDrawable;
+        match drawable {
+            PageDrawable::TextBox(text) | PageDrawable::Shape(text) => {
+                paragraphs(text, book, options, None)?
+            },
+            PageDrawable::Table {
+                cells,
+                merges,
+                title,
+            } => table(book, cells, merges, title.is_visible(), options)?,
+            _ => book.placeholder("Object")?,
+        }
     }
     Ok(())
 }
 
-fn paragraph(markdown: &mut String, value: &str, options: &MarkdownOptions) {
-    if !value.trim().is_empty() {
-        markdown.push_str(&iwork_text(value, options));
-        markdown.push_str("\n\n");
+#[cfg(feature = "pages")]
+fn pages_body(
+    package: &litchi_pages::Package,
+    book: &mut Book<'_>,
+    options: &MarkdownOptions,
+) -> Result<()> {
+    use litchi_pages::header_footer::Kind;
+    use litchi_pages::table::catalog::Object;
+
+    use crate::format::iwork::plain::{Anchors, BodyItem, section_body};
+
+    let mut anchors = Anchors::new(package)?;
+    let mut notes = None;
+    let mut remaining = package.header_footer_regions().map_err(LeafError::Pages)?;
+    for (index, section) in package.sections().iter().enumerate() {
+        let count = remaining.partition_point(|region| region.section_position().get() <= index);
+        let (regions, rest) = remaining.split_at(count);
+        remaining = rest;
+        for header in regions
+            .iter()
+            .filter(|r| r.kind() == Kind::Header && !r.is_empty())
+        {
+            paragraphs(header.text(), book, options, None)?;
+        }
+        anchors.visit(&section_body(section), |item, tables| {
+            match item {
+                BodyItem::Text(text) => {
+                    if notes.is_none() && text.contains('\u{e}') {
+                        notes = Some(PageNotes::read(package)?);
+                    }
+                    paragraphs(text, book, options, notes.as_mut())?
+                },
+                BodyItem::ShapeText(text) => paragraphs(text, book, options, None)?,
+                BodyItem::Object(Object::Table(index)) => {
+                    let selected = tables.table(index).ok_or_else(|| {
+                        crate::Error::new(crate::Code::CorruptFile, "missing Pages body table")
+                    })?;
+                    let cells = selected.cells().map_err(LeafError::PagesTableCells)?;
+                    let merges = selected.merges().map_err(LeafError::PagesTableMerges)?;
+                    let title = selected.title().map_err(LeafError::PagesTableTitle)?;
+                    table(book, &cells, &merges, title.is_visible(), options)?;
+                },
+                BodyItem::Object(Object::Image) => book.placeholder("Image")?,
+                BodyItem::Object(Object::Chart) => book.placeholder("Chart")?,
+                BodyItem::Object(Object::Media) => book.placeholder("Media")?,
+                BodyItem::Object(Object::Shape) => book.placeholder("Shape")?,
+                _ => book.placeholder("Object")?,
+            }
+            Ok(())
+        })?;
+        for footer in regions
+            .iter()
+            .filter(|r| r.kind() == Kind::Footer && !r.is_empty())
+        {
+            paragraphs(footer.text(), book, options, None)?;
+        }
+    }
+    anchors.finish()?;
+    if let Some(notes) = notes {
+        notes.definitions(book, options)?;
+    }
+    Ok(())
+}
+
+/// Pages checks each note's position against a body marker in increasing
+/// UTF-16 order. Only body text consumes those markers, never text boxes.
+#[cfg(feature = "pages")]
+struct PageNotes {
+    entries: Vec<litchi_pages::footnote::body::Footnote>,
+    key: fn(u32) -> NoteKey,
+    references: usize,
+}
+
+#[cfg(feature = "pages")]
+impl PageNotes {
+    fn read(package: &litchi_pages::Package) -> Result<Self> {
+        use litchi_pages::footnote::Kind;
+        let kind = package.body_note_kind().map_err(LeafError::PagesSettings)?;
+        Ok(Self {
+            entries: package.body_footnotes().map_err(LeafError::Pages)?,
+            key: match kind {
+                Kind::DocumentEndnotes | Kind::SectionEndnotes => NoteKey::Endnote,
+                _ => NoteKey::Footnote,
+            },
+            references: 0,
+        })
+    }
+
+    fn paragraph(
+        &mut self,
+        text: &str,
+        book: &mut Book<'_>,
+        options: &MarkdownOptions,
+    ) -> Result<()> {
+        let visible = text.replace('\u{fffc}', "");
+        let escaped = iwork_text(&visible, options);
+        let mut reference = String::new();
+        for (index, run) in escaped.split('\u{e}').enumerate() {
+            if index != 0 {
+                if self.references >= self.entries.len() {
+                    return Err(crate::Error::new(
+                        crate::Code::CorruptFile,
+                        "missing Pages body note",
+                    ));
+                }
+                self.references += 1;
+                reference.clear();
+                (self.key)(self.references as u32).write_reference(&mut reference);
+                book.push(&reference)?;
+            }
+            book.push(run)?;
+        }
+        book.push("\n\n")
+    }
+
+    fn definitions(self, book: &mut Book<'_>, options: &MarkdownOptions) -> Result<()> {
+        if self.references != self.entries.len() {
+            return Err(crate::Error::new(
+                crate::Code::CorruptFile,
+                "missing Pages note anchor",
+            ));
+        }
+        for (index, entry) in self.entries.into_iter().enumerate() {
+            let text = match entry.custom_mark.as_deref() {
+                Some(mark) if !mark.is_empty() => Cow::Owned(format!("{mark} {}", entry.text)),
+                _ => Cow::Borrowed(entry.text.as_ref()),
+            };
+            let body = escape::paragraph(&text, options.line_break_style);
+            book.push((self.key)(index as u32 + 1).definition(&body))?;
+        }
+        Ok(())
     }
 }
 
-/// One `# Slide N <title>` section per slide, its body text below, slides
-/// separated by a thematic break: the presentation family's layout.
+#[cfg(feature = "pages")]
+fn paragraphs(
+    text: &str,
+    book: &mut Book<'_>,
+    options: &MarkdownOptions,
+    mut notes: Option<&mut PageNotes>,
+) -> Result<()> {
+    use crate::format::iwork::pages;
+
+    for paragraph in text.split(|c| c == '\u{4}' || litchi_pages::section::paragraphs::is_break(c))
+    {
+        let shown = if paragraph.contains(pages::is_anchor) {
+            if let Some(notes) = notes.as_deref_mut()
+                && paragraph.contains('\u{e}')
+            {
+                notes.paragraph(paragraph, book, options)?;
+                continue;
+            }
+            Cow::Owned(pages::visible(paragraph).0)
+        } else {
+            Cow::Borrowed(paragraph)
+        };
+        if !shown.trim().is_empty() {
+            book.push(format_args!("{}\n\n", iwork_text(&shown, options)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep the existing Markdown layout for LF and project each other
+/// paragraph mark to the same separator. U+2028 remains a manual break.
+#[cfg(feature = "keynote")]
+fn slide_lines(text: &str) -> Cow<'_, str> {
+    let special = |c| c != '\n' && litchi_keynote::slide::text::is_break(c);
+    if text.contains(special) {
+        Cow::Owned(text.replace(special, "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Title and on-slide text are distinct from the presenter notes.
 #[cfg(feature = "keynote")]
 fn keynote(
     package: &litchi_keynote::Package,
-    markdown: &mut String,
+    book: &mut Book<'_>,
     options: &MarkdownOptions,
 ) -> Result<()> {
-    let slides = package
+    use litchi_keynote::slide::{BodyItem, drawable::Kind};
+
+    for (index, slide) in package
         .slides()
-        .map_err(|error| leaf_error(LeafError::Keynote(error), FileFormat::Keynote))?;
-    for (position, slide) in slides.iter().enumerate() {
-        let index = position + 1;
-        if index > 1 {
-            markdown.push_str("\n---\n\n");
+        .map_err(LeafError::Keynote)?
+        .iter()
+        .enumerate()
+    {
+        if index > 0 {
+            book.push("\n---\n\n")?;
         }
-        match slide
+        book.push(format_args!("# Slide {}", index + 1))?;
+        if let Some(title) = slide
             .title()
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            Some(title) => {
-                markdown.push_str(&format!(
-                    "# Slide {index} {}\n\n",
-                    escape::heading(escape::trim_block_breaks(title), options.line_break_style)
-                ));
-            },
-            None => markdown.push_str(&format!("# Slide {index}\n\n")),
+            let title = slide_lines(title);
+            let title =
+                escape::heading(escape::trim_block_breaks(&title), options.line_break_style);
+            book.push(format_args!(" {title}"))?;
         }
-        for storage in slide.text_storages() {
-            paragraph(markdown, storage.text(), options);
-        }
-        for table in slide.text_content() {
-            paragraph(markdown, table, options);
+        book.push("\n\n")?;
+        for item in slide.body_items() {
+            match item {
+                BodyItem::Text(text) if !text.trim().is_empty() => {
+                    book.push(format_args!(
+                        "{}\n\n",
+                        iwork_text(&slide_lines(text), options)
+                    ))?;
+                },
+                BodyItem::Table {
+                    position,
+                    text: Some(_),
+                } => {
+                    let selected = package
+                        .slide_body_table(index, position)
+                        .map_err(LeafError::KeynoteTableTitle)?;
+                    let cells = selected.cells().map_err(LeafError::KeynoteTableCells)?;
+                    let merges = selected.merges().map_err(LeafError::KeynoteTableMerges)?;
+                    table(
+                        book,
+                        &cells,
+                        &merges,
+                        selected.title().is_visible(),
+                        options,
+                    )?;
+                },
+                BodyItem::Drawable(Kind::Chart) => book.placeholder("Chart")?,
+                BodyItem::Drawable(Kind::Image) => book.placeholder("Image")?,
+                BodyItem::Drawable(Kind::Movie) => book.placeholder("Movie")?,
+                BodyItem::Drawable(Kind::Audio) => book.placeholder("Audio")?,
+                _ => {},
+            }
         }
     }
     Ok(())
 }
 
-/// Embedded line separators in text storage are distinct from paragraph marks.
+/// A U+2028 line separator in text storage is a manual break, distinct from
+/// a paragraph mark. Callers have already split paragraphs at vertical tabs.
 fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
-    if !text.contains(['\x0b', '\u{2028}']) {
+    if !text.contains('\u{2028}') {
         return escape::text(text);
     }
     Cow::Owned(

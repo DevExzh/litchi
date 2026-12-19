@@ -12,10 +12,11 @@ pub(super) fn style(requested: TableStyle, merged: bool) -> TableStyle {
 }
 
 pub(super) fn inline_text(out: &mut impl Write, text: &str, line_break: &str) -> fmt::Result {
+    const BREAKS: [char; 4] = ['\r', '\n', '\x0b', '\u{2028}'];
     let escaped = escape::text(text);
-    let mut parts = escaped.split_inclusive(['\r', '\n']).peekable();
+    let mut parts = escaped.split_inclusive(BREAKS).peekable();
     while let Some(part) = parts.next() {
-        if let Some(line) = part.strip_suffix(['\r', '\n']) {
+        if let Some(line) = part.strip_suffix(BREAKS) {
             out.write_str(line)?;
             out.write_str(line_break)?;
             if part.ends_with('\r') && parts.peek() == Some(&"\n") {
@@ -46,20 +47,19 @@ pub(super) fn html_cell_start(
 
 pub(super) fn html_text(out: &mut impl Write, text: &str) -> fmt::Result {
     let mut from = 0;
-    for (at, c) in text.match_indices(['&', '<', '>', '\n']) {
-        let literal = &text[from..at];
-        out.write_str(if c == "\n" {
-            literal.strip_suffix('\r').unwrap_or(literal)
-        } else {
-            literal
-        })?;
+    for (at, c) in text.match_indices(['&', '<', '>', '\r', '\n', '\x0b', '\u{2028}']) {
+        if c == "\n" && text[..at].ends_with('\r') {
+            from = at + 1;
+            continue;
+        }
+        out.write_str(&text[from..at])?;
         out.write_str(match c {
             "&" => "&amp;",
             "<" => "&lt;",
             ">" => "&gt;",
             _ => "<br>",
         })?;
-        from = at + 1;
+        from = at + c.len();
     }
     out.write_str(&text[from..])
 }

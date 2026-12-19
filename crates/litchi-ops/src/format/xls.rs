@@ -723,6 +723,10 @@ impl WorkbookTrait for Xls {
             .map_err(Into::into)
     }
 
+    fn current_country_code(&self) -> Option<u16> {
+        self.trait_workbook().ok()?.current_country_code()
+    }
+
     fn is_1904_date_system(&self) -> bool {
         self.trait_workbook()
             .is_ok_and(WorkbookTrait::is_1904_date_system)

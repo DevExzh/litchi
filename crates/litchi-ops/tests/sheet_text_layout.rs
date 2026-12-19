@@ -122,6 +122,29 @@ fn an_xlsx_within_the_cell_budget_keeps_the_dense_text() {
     );
 }
 
+#[cfg(all(feature = "xlsx", feature = "xlsb"))]
+#[test]
+fn excel_plain_text_keeps_saved_formula_errors_in_both_read_modes() {
+    use litchi_ops::{OpenOptions, SourceMode};
+
+    for extension in ["xlsx", "xlsb"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../test-data/microsoft-office/excel/excel-metadata.{extension}"
+        ));
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = litchi_ops::open_with(&path, &OpenOptions::new().source_mode(mode)).unwrap();
+            for text in [
+                file.text().unwrap(),
+                text_to(&file, SheetTextLayout::Automatic).unwrap(),
+            ] {
+                let mut rows = text.lines().skip(3);
+                assert_eq!(rows.next(), Some("#VALUE!\t"), "{extension} {mode:?}");
+                assert_eq!(rows.next(), Some("#DIV/0!\t"), "{extension} {mode:?}");
+            }
+        }
+    }
+}
+
 #[cfg(feature = "xls")]
 #[test]
 fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {

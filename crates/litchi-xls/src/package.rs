@@ -611,6 +611,7 @@ impl Package {
         let crate::legacy::Lowered {
             mut book,
             mut report,
+            omissions,
             pivot_table_count,
             notes,
             charged,
@@ -669,6 +670,7 @@ impl Package {
                     bytes,
                     report,
                     pivot_table_count,
+                    omissions,
                     notes,
                 })),
             }),
@@ -695,6 +697,18 @@ impl Package {
             .compatibility_profile(self.compatibility_profile().unwrap_or_default())
             .external_link_limits(self.external_link_limits());
         crate::upgrade::to_biff8(&source.bytes, options)
+    }
+
+    /// Formula records, names, charts, drawings, rich text runs and sheet
+    /// content omitted by the Excel 4.0 or Excel 5.0/95 compatibility reader.
+    /// Each group includes the first source offset and total occurrences,
+    /// including those beyond the tolerance report's retention limit. Empty
+    /// for a BIFF8 package. Unedited saves retain the original file.
+    pub fn legacy_content_omissions(&self) -> impl Iterator<Item = &crate::upgrade::Record> {
+        self.inner
+            .legacy
+            .iter()
+            .flat_map(|origin| origin.omissions.records())
     }
 
     /// Number of PivotTable view headers in a pre-BIFF8 source. Its compatibility

@@ -488,6 +488,124 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.formatCells": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.insertRows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.sort": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.autoFilter": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.left": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.right": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.top": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.bottom": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.header": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "margin.footer": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

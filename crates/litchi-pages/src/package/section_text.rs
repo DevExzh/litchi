@@ -10,12 +10,12 @@ use litchi_core::Position;
 use litchi_iwa_text::{TextPosition, TextSpan};
 use thiserror::Error as ThisError;
 
-use super::section_transaction as transaction;
 use super::{
     MAX_SECTIONS, NativeSectionReference, Package, PackageError, StorageWireLimitsError,
     decode_body_storage, effective_text_limit, find_object, native_section_references,
     root_references_with_limits, storage_rewrite_limits,
 };
+use super::{page_layout, section_transaction as transaction};
 use crate::{SectionSelector, section::settings::Path};
 
 /// A finite resource governed while section text is rewritten or published.
@@ -323,9 +323,10 @@ impl<'a> Edit<'a> {
     /// Validate and atomically publish the staged immutable candidate.
     ///
     /// Exact semantic no-ops reuse the original source allocation, including
-    /// for normalized legacy packages. Changed edits require exact ZIP
-    /// provenance and are published only after complete candidate reopening
-    /// and semantic/topology verification under retained limits.
+    /// for normalized legacy packages. A change invalidates the saved layout
+    /// link and removes the root preview images. Undo restores the original
+    /// bytes, including those caches. Changed edits require exact ZIP
+    /// provenance and a full candidate reopen under the retained limits.
     ///
     /// # Errors
     ///
@@ -403,7 +404,7 @@ impl<'a> Edit<'a> {
         if !self.source.state.source.source_is_exact() {
             return Err(Error::Refused(Refusal::UnsupportedSource));
         }
-        let package = rewrite_package_text(
+        let (package, touched_components) = rewrite_package_text(
             self.source,
             self.position,
             operation.span,
@@ -425,7 +426,7 @@ impl<'a> Edit<'a> {
                 before,
                 after,
             },
-            diagnostics: Diagnostics::published(),
+            diagnostics: Diagnostics::published(touched_components),
         })
     }
 }
@@ -537,10 +538,10 @@ impl Diagnostics {
         }
     }
 
-    const fn published() -> Self {
+    const fn published(touched_components: usize) -> Self {
         Self {
             changed: true,
-            touched_components: 1,
+            touched_components,
             full_reparse_performed: true,
         }
     }
@@ -770,11 +771,19 @@ impl Package {
         let target = transaction::resolve_body_target(self, patch.position, &mut budget)
             .map_err(map_transaction_error)?;
         validate_mutation_component(self, target.component_index)?;
-        verify_native_locality(self, &candidate, target, &mut budget)?;
+        // Inverse patches restore the exact source, including any previews
+        // and layout link. Check the same pruning operation in either direction.
+        let touched_components = if page_layout::preview_count(&candidate) > 0
+            || layout_location(&candidate)?.is_some()
+        {
+            verify_native_locality(&candidate, self, target, &mut budget)?
+        } else {
+            verify_native_locality(self, &candidate, target, &mut budget)?
+        };
         Ok(Commit {
             package: candidate,
             patch: patch.clone(),
-            diagnostics: Diagnostics::published(),
+            diagnostics: Diagnostics::published(touched_components),
         })
     }
 }
@@ -1138,7 +1147,7 @@ fn rewrite_package_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
-) -> Result<Package, Error> {
+) -> Result<(Package, usize), Error> {
     let source_body = native_body(source)?;
     let absolute_span = absolute_body_span(source, &source_body, position, span)?;
     let absolute_start = absolute_span.start;
@@ -1228,13 +1237,11 @@ fn rewrite_package_text(
     }
     let rewritten_payload = rewritten.into_bytes();
     let (candidate, stats) =
-        transaction::rewrite_package(source, target, rewritten_payload, false, &mut budget)
+        transaction::rewrite_package(source, target, rewritten_payload, true, &mut budget)
             .map_err(map_transaction_error)?;
-    if stats.touched_components != 1
-        || stats.deleted_previews != 0
-        || stats.source_layout_state.is_some()
+    if stats.deleted_previews != stats.source_preview_count
         || stats.target_layout_state.is_some()
-        || stats.source_preview_count != stats.target_preview_count
+        || stats.target_preview_count != 0
     {
         return Err(Error::Verification);
     }
@@ -1246,9 +1253,12 @@ fn rewrite_package_text(
         absolute_start..absolute_end,
         usize::try_from(utf16_len(replacement)?).map_err(|_error| Error::InvalidSource)?,
     )?;
-    verify_native_locality(source, &candidate, target, &mut budget)?;
+    let touched_components = verify_native_locality(source, &candidate, target, &mut budget)?;
+    if touched_components != stats.touched_components {
+        return Err(Error::Verification);
+    }
     budget.settle_transaction_reservation();
-    Ok(candidate)
+    Ok((candidate, touched_components))
 }
 
 fn absolute_body_span(
@@ -1311,18 +1321,22 @@ fn validate_mutation_component(package: &Package, component_index: usize) -> Res
     if component.name() != ROOT_COMPONENT_NAME {
         return Err(Error::InvalidSource);
     }
+    validate_mutation_member(package, ROOT_COMPONENT_NAME)
+}
+
+fn validate_mutation_member(package: &Package, name: &str) -> Result<(), Error> {
     let mut matches = package
         .state
         .source
         .package()
         .iter()
-        .filter(|entry| entry.name() == ROOT_COMPONENT_NAME);
+        .filter(|entry| entry.name() == name);
     let entry = matches.next().ok_or(Error::InvalidSource)?;
     if matches.next().is_some()
         || entry.is_opaque()
-        || entry.raw_name() != ROOT_COMPONENT_NAME.as_bytes()
-        || entry.metadata().local().name() != ROOT_COMPONENT_NAME.as_bytes()
-        || entry.metadata().central().name() != ROOT_COMPONENT_NAME.as_bytes()
+        || entry.raw_name() != name.as_bytes()
+        || entry.metadata().local().name() != name.as_bytes()
+        || entry.metadata().central().name() != name.as_bytes()
         || entry.metadata().local().compression_method()
             != entry.metadata().central().compression_method()
     {
@@ -1331,20 +1345,24 @@ fn validate_mutation_component(package: &Package, component_index: usize) -> Res
     Ok(())
 }
 
-/// Verify that a section-text rewrite changed only the selected body message.
+fn layout_location(package: &Package) -> Result<Option<page_layout::ViewStateLocation>, Error> {
+    page_layout::view_state_location(package)
+        .map_err(transaction::map_page_layout_error)
+        .map_err(map_transaction_error)
+}
+
+/// Check the selected body rewrite, derived layout link and preview removal.
 ///
 /// Archive offsets, message lengths, and ZIP record offsets may legitimately
-/// move when the text payload changes.  All semantic/header metadata remains
-/// source-authoritative; the selected message is the sole exception for its
-/// payload and length field.  This check is deliberately performed after a
-/// complete candidate reopen so a changed package cannot pass merely because
-/// its selected text reads back correctly.
+/// move when the text payload changes. Rebuild the expected view-state root
+/// from the source so changes to the editor state or unrelated references
+/// cannot pass even when the selected text reads back correctly.
 fn verify_native_locality(
     source: &Package,
     candidate: &Package,
     target: transaction::Target,
     budget: &mut transaction::TransactionBudget,
-) -> Result<(), Error> {
+) -> Result<usize, Error> {
     let source_catalog = &source.state.source;
     let candidate_catalog = &candidate.state.source;
     budget
@@ -1357,24 +1375,37 @@ fn verify_native_locality(
             Path::Package,
         )
         .map_err(map_transaction_error)?;
-    if source_catalog.package().len() != candidate_catalog.package().len() {
+    let location = layout_location(source)?;
+    let view_member = location.as_ref().map(|view| view.component_name.as_str());
+    if let Some(name) = view_member {
+        validate_mutation_member(source, name)?;
+    }
+    let previews = page_layout::preview_count(source);
+    if page_layout::preview_count(candidate) != 0
+        || layout_location(candidate)?.is_some()
+        || source_catalog.package().len().checked_sub(previews)
+            != Some(candidate_catalog.package().len())
+    {
         return Err(Error::Verification);
+    }
+    for entry in source_catalog
+        .package()
+        .iter()
+        .filter(|entry| page_layout::PREVIEW_ENTRY_NAMES.contains(&entry.name()))
+    {
+        validate_mutation_member(source, entry.name())?;
     }
     for (before, after) in source_catalog
         .package()
         .iter()
+        .filter(|entry| !page_layout::PREVIEW_ENTRY_NAMES.contains(&entry.name()))
         .zip(candidate_catalog.package().iter())
     {
         if before.name() != after.name() {
             return Err(Error::Verification);
         }
-        let is_selected = before.name()
-            == source_catalog
-                .components()
-                .iter()
-                .nth(target.component_index)
-                .ok_or(Error::Verification)?
-                .name();
+        let is_selected =
+            before.name() == ROOT_COMPONENT_NAME || Some(before.name()) == view_member;
         if !is_selected && (before.data() != after.data() || before.metadata() != after.metadata())
         {
             return Err(Error::Verification);
@@ -1402,17 +1433,18 @@ fn verify_native_locality(
             .zip(after.archive().objects.iter())
             .enumerate()
         {
-            if component_index != target.component_index || object_index != target.object_index {
+            let body =
+                component_index == target.component_index && object_index == target.object_index;
+            let view = location.as_ref().filter(|location| {
+                before.name() == location.component_name
+                    && before_object.archive_info.identifier == Some(location.object_identifier)
+            });
+            if !body && view.is_none() {
                 if !before_object.same_content_ignoring_offsets(after_object) {
                     return Err(Error::Verification);
                 }
                 continue;
             }
-            let after_message = after_object
-                .messages
-                .get(target.message_index)
-                .cloned()
-                .ok_or(Error::Verification)?;
             let retained = before_object
                 .messages
                 .iter()
@@ -1426,23 +1458,41 @@ fn verify_native_locality(
                     Path::section(target.position),
                 )
                 .map_err(map_transaction_error)?;
-            let mut expected_object = before_object.clone();
-            expected_object
-                .replace_message_preserving_header(
-                    target.message_index,
-                    after_message,
-                    source_catalog
-                        .limits()
-                        .effective_archive_limits()
-                        .map_err(map_archive_error)?,
-                )
-                .map_err(map_core_error)?;
             let archive_limits = source_catalog
                 .limits()
                 .effective_archive_limits()
                 .map_err(map_archive_error)?;
             let mut expected_archive = litchi_iwa_core::Archive::new();
-            expected_archive.objects.push(expected_object);
+            expected_archive.objects.push(before_object.clone());
+            if let Some(view) = view {
+                if body {
+                    return Err(Error::Verification);
+                }
+                page_layout::invalidate_view_state_in_archive(
+                    source,
+                    &mut expected_archive,
+                    view,
+                    archive_limits,
+                )
+                .map_err(transaction::map_page_layout_error)
+                .map_err(map_transaction_error)?;
+            } else {
+                let after_message = after_object
+                    .messages
+                    .get(target.message_index)
+                    .cloned()
+                    .ok_or(Error::Verification)?;
+                expected_archive
+                    .objects
+                    .first_mut()
+                    .ok_or(Error::Verification)?
+                    .replace_message_preserving_header(
+                        target.message_index,
+                        after_message,
+                        archive_limits,
+                    )
+                    .map_err(map_core_error)?;
+            }
             let expected_bytes = expected_archive
                 .to_bytes(archive_limits)
                 .map_err(map_core_error)?;
@@ -1466,7 +1516,7 @@ fn verify_native_locality(
             }
         }
     }
-    Ok(())
+    Ok(1 + usize::from(view_member.is_some_and(|name| name != ROOT_COMPONENT_NAME)))
 }
 
 fn verify_candidate(

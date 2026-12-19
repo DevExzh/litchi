@@ -49,7 +49,7 @@ to the unified API and shared OpenDocument support; open it through
 
 | Feature | What it adds |
 |---|---|
-| `conversion` | DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. |
+| `conversion` | DOC/DOCX/ODT/RTF, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. Add `ods` for Excel to ODS export. |
 | `sign` | Digital signature support. No format implies it. |
 | `encryption` | Opening password-encrypted files (`Locked::unlock`) and re-encrypting OOXML packages on save. |
 | `vba-inspection` | Read-only inspection of VBA projects in DOCX, PPT, PPTX, XLSX and XLSB files. Macros are never run. |
@@ -61,7 +61,7 @@ to the unified API and shared OpenDocument support; open it through
 | `images` | EMF, WMF and PICT conversion to PNG, JPEG, WebP and SVG (`litchi::images`). |
 | `eval` | Spreadsheet formula evaluation (`litchi::eval`, `File::evaluate`, `File::recalculate`). |
 | `web-functions` | The `ENCODEURL`, `WEBSERVICE` and `FILTERXML` formula functions; enables `eval`. `WEBSERVICE` fetches only through a transport the caller supplies. |
-| `markdown` | Markdown output for documents, presentations, and Excel and ODS workbooks (`litchi::markdown::ToMarkdown`). |
+| `markdown` | Markdown output for documents, presentations, and Excel, ODS and Numbers workbooks (`litchi::markdown::ToMarkdown`). |
 | `yaml` | YAML output of document metadata (`litchi::MetadataYaml`). |
 | `sheet-text` | Delimited (CSV, TSV, PRN), SYLK, DIF and fixed-width text workbooks; enables `sheet`. |
 

@@ -157,6 +157,14 @@ pub trait WorkbookTrait: Debug + Send + Sync {
         false
     }
 
+    /// The current country or region code recorded by the workbook,
+    /// when available. Excel binary files use calling codes such as
+    /// 44 for the United Kingdom. This can differ from the language
+    /// of the application that wrote the file.
+    fn current_country_code(&self) -> Option<u16> {
+        None
+    }
+
     /// Get a worksheet by index.
     ///
     /// # Errors

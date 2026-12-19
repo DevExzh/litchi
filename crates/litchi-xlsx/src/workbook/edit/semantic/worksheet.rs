@@ -35,8 +35,8 @@ use super::super::model::{
 };
 use super::super::svg::{PictureSelector, SvgInput};
 use super::super::validation::{
-    Added, FinalOrder, MergeIntent, MoveIntent, OrderPlan, PanesAction, Placement, SheetActions,
-    TabAction, Target, pending_merge,
+    Added, FinalOrder, HyperlinkAction, MergeIntent, MoveIntent, OrderPlan, PanesAction, Placement,
+    SheetActions, TabAction, Target, pending_merge,
 };
 use super::super::{
     ActiveTab, Change, Commit, Conflict, ConflictSet, JoinError, JoinFailure, PackageChange, Patch,
@@ -45,7 +45,10 @@ use super::super::{
 use super::super::{codec, package};
 
 use super::layout::{Column, Defaults, Row};
-use super::transaction::{AddedCaptureReservation, CaptureBudget, CaptureFacet, Edit};
+use super::transaction::{
+    AddedCaptureReservation, CaptureBudget, CaptureFacet, Edit, MAX_HYPERLINK_EDITS,
+    hyperlink_action_retained_bytes,
+};
 
 /// Transaction-scoped state editor for any workbook sheet tab.
 #[derive(Debug)]
@@ -903,9 +906,10 @@ impl Sheet<'_> {
         Ok(self)
     }
 
-    /// Store `value` as the cached result of an existing scalar formula
-    /// cell, keeping its formula markup (shared-formula members included)
-    /// byte for byte; the cell type follows the value.
+    /// Store `value` as the cached result of an existing single-cell formula,
+    /// keeping its formula markup byte for byte. This includes shared-formula
+    /// members and array formulas whose explicit range is exactly this cell.
+    /// The cell type follows the value.
     ///
     /// ```
     /// # fn main() -> litchi_xlsx::Result<()> {
@@ -927,7 +931,7 @@ impl Sheet<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-input error when the stored cell is not a scalar
+    /// Returns an invalid-input error when the cell lacks a single-cell
     /// formula, the value cannot be written, or the same cell already has a
     /// payload change in this edit.
     pub fn set_cached<'a>(
@@ -943,24 +947,22 @@ impl Sheet<'_> {
             Ok(None) => return Err(invalid("worksheet edit target disappeared")),
             Err(error) => return Err(error),
         };
-        let (scalar, source_same) = match sheet.store() {
+        let (single_result, source_same) = match sheet.store() {
             Ok(store) => match store.entry(address).map(|stored| &stored.cell) {
-                Some(Cell::Formula(formula))
-                    if matches!(formula.kind(), crate::formula::Kind::Scalar) =>
-                {
-                    (
-                        true,
-                        formula
-                            .cached()
-                            .is_some_and(|cache| cache.value() == &value),
-                    )
-                },
+                Some(Cell::Formula(formula)) if formula.kind().has_single_result_at(address) => (
+                    true,
+                    formula
+                        .cached()
+                        .is_some_and(|cache| cache.value() == &value),
+                ),
                 _ => (false, false),
             },
             Err(error) => return Err(error),
         };
-        if !scalar {
-            return Err(invalid("a formula cache needs a stored scalar formula"));
+        if !single_result {
+            return Err(invalid(
+                "a formula cache needs a stored single-cell formula",
+            ));
         }
         let pending_payload = self
             .edit
@@ -2426,6 +2428,70 @@ impl NewSheet<'_> {
         selector: impl Into<crate::web::Selector<'key>>,
     ) -> Option<WebBinding> {
         self.added.actions.web.as_mut()?.remove(selector)
+    }
+
+    /// Insert or replace one typed hyperlink on this pending worksheet by its
+    /// checked range.
+    ///
+    /// External targets are inert strings. The worksheet's relationships part
+    /// is created at commit only when an external target needs it.
+    pub fn put_hyperlink(&mut self, hyperlink: crate::hyperlinks::Hyperlink) -> Result<&mut Self> {
+        let address = hyperlink.reference().range().start();
+        let key = crate::hyperlinks::model::reference_key(hyperlink.reference().range());
+        let hyperlinks = &self.added.actions.hyperlinks;
+        if !hyperlinks.contains_key(&key) && hyperlinks.len() >= MAX_HYPERLINK_EDITS {
+            return Err(invalid(format!(
+                "worksheet hyperlink edit exceeds the {MAX_HYPERLINK_EDITS}-operation limit"
+            )));
+        }
+        let action = HyperlinkAction::Put(hyperlink);
+        let retained = self
+            .hyperlink_bytes_at(address, Some(key))
+            .saturating_add(hyperlink_action_retained_bytes(&action));
+        if let Some(budget) = self.capture_budget.as_mut() {
+            budget.set_new_sheet_relationship(self.index, address, retained)?;
+        }
+        self.added.actions.hyperlinks.insert(key, action);
+        Ok(self)
+    }
+
+    /// Remove one pending hyperlink selected by its checked cell or range
+    /// reference, returning it. A new worksheet has no source hyperlinks, so
+    /// `Ok(None)` means none was staged for that range.
+    pub fn remove_hyperlink(
+        &mut self,
+        reference: crate::hyperlinks::HyperlinkReference,
+    ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
+        let address = reference.range().start();
+        let key = crate::hyperlinks::model::reference_key(reference.range());
+        let Some(action) = self.added.actions.hyperlinks.remove(&key) else {
+            return Ok(None);
+        };
+        let retained = self.hyperlink_bytes_at(address, None);
+        if let Some(budget) = self.capture_budget.as_mut()
+            && let Err(error) = budget.set_new_sheet_relationship(self.index, address, retained)
+        {
+            self.added.actions.hyperlinks.insert(key, action);
+            return Err(error);
+        }
+        Ok(match action {
+            HyperlinkAction::Put(value) => Some(value),
+            HyperlinkAction::Remove(_) => None,
+        })
+    }
+
+    /// Retained bytes of the staged hyperlinks anchored at one cell, leaving
+    /// out `skip`.
+    fn hyperlink_bytes_at(&self, address: Address, skip: Option<(u32, u32, u32, u32)>) -> usize {
+        self.added
+            .actions
+            .hyperlinks
+            .iter()
+            .filter(|(key, _)| {
+                Some(**key) != skip && Address::at(key.0, key.1).ok() == Some(address)
+            })
+            .map(|(_, action)| hyperlink_action_retained_bytes(action))
+            .fold(0, usize::saturating_add)
     }
 
     /// Borrow the pending worksheet's grid-default editor.

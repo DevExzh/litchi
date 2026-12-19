@@ -6,6 +6,8 @@
 
 //! Shared strings table writer for XLSB
 
+use crate::builder::CellTextFormats;
+use crate::package::SharedString;
 use crate::package::error::{Error, Result};
 use crate::raw::Encoder;
 use crate::raw::kind;
@@ -13,10 +15,18 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 
+enum Item {
+    Plain(Arc<str>),
+    Formatted(Arc<[u8]>),
+}
+
 /// Shared strings table writer
 pub(crate) struct SharedStringsWriter {
-    strings: Vec<Arc<str>>,
+    strings: Vec<Item>,
     string_map: HashMap<Arc<str>, u32>,
+    formatted: HashMap<Arc<[u8]>, u32>,
+    formats: CellTextFormats,
+    sheet: usize,
     total_count: u64,
 }
 
@@ -26,8 +36,88 @@ impl SharedStringsWriter {
         SharedStringsWriter {
             strings: Vec::new(),
             string_map: HashMap::new(),
+            formatted: HashMap::new(),
+            formats: CellTextFormats::new(),
+            sheet: 0,
             total_count: 0,
         }
+    }
+
+    pub(crate) fn with_formats(formats: CellTextFormats, fonts: usize) -> Result<Self> {
+        for format in formats.values() {
+            if format.runs.len() > 0x7fff || (format.runs.is_empty() && format.phonetic.is_none()) {
+                return Err(Error::InvalidFormat("invalid XLSB cell text format"));
+            }
+            if format
+                .runs
+                .iter()
+                .any(|run| usize::from(run.font_id) >= fonts)
+                || format
+                    .phonetic
+                    .as_ref()
+                    .is_some_and(|p| usize::from(p.font_id) >= fonts)
+            {
+                return Err(Error::InvalidFormat(
+                    "XLSB text run references a missing font",
+                ));
+            }
+        }
+        Ok(Self {
+            formats,
+            ..Self::new()
+        })
+    }
+
+    pub(crate) fn begin_worksheet(&mut self, index: usize) {
+        self.sheet = index;
+    }
+
+    pub(crate) fn check_run_targets(&self) -> Result<()> {
+        if self.formats.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidFormat("XLSB text runs require a string cell"))
+        }
+    }
+
+    pub(crate) fn add_cell_string(
+        &mut self,
+        row: u32,
+        col: u32,
+        text: &str,
+    ) -> Result<(u32, bool)> {
+        if self.formats.is_empty() {
+            return Ok((self.add_string(text), false));
+        }
+        let Some(format) = self.formats.remove(&(self.sheet, row, col)) else {
+            return Ok((self.add_string(text), false));
+        };
+        let string = SharedString {
+            text: text.to_owned(),
+            runs: format.runs.to_vec(),
+            phonetic: format.phonetic.map(Arc::unwrap_or_clone),
+        };
+        // The encoded string includes the text, all font changes and the
+        // pronunciation. Only guide visibility belongs to the cell header.
+        if let Some(guide) = &string.phonetic {
+            guide.validate_ranges(text)?;
+        }
+        let bytes = string.encode(crate::raw::Limits::DEFAULT)?;
+        // RichStr checks the offset order and range. Only a supplementary
+        // character can contain an in-range offset that splits a scalar.
+        if text.as_bytes().iter().any(|&byte| byte >= 0xf0) {
+            string.text_runs()?;
+        }
+        self.total_count = self.total_count.saturating_add(1);
+        if let Some(index) = self.formatted.get(bytes.as_slice()) {
+            return Ok((*index, format.show_phonetic));
+        }
+        let index = u32::try_from(self.strings.len())
+            .map_err(|_| Error::Encoding("shared-string unique count exceeds u32"))?;
+        let item = Arc::<[u8]>::from(bytes);
+        self.formatted.insert(Arc::clone(&item), index);
+        self.strings.push(Item::Formatted(item));
+        Ok((index, format.show_phonetic))
     }
 
     /// Add a string to the shared strings table
@@ -41,7 +131,7 @@ impl SharedStringsWriter {
             let index = self.strings.len() as u32;
             let s = Arc::<str>::from(s);
             self.string_map.insert(Arc::clone(&s), index);
-            self.strings.push(s);
+            self.strings.push(Item::Plain(s));
             index
         }
     }
@@ -86,7 +176,10 @@ impl SharedStringsWriter {
 
         // Write each string
         for string in &self.strings {
-            self.write_sst_item(writer, string)?;
+            match string {
+                Item::Plain(text) => self.write_sst_item(writer, text)?,
+                Item::Formatted(bytes) => writer.write_record(kind::SST_ITEM, bytes)?,
+            }
         }
 
         // Write BrtEndSst
@@ -187,6 +280,32 @@ mod tests {
 
         assert_eq!(idx, 0);
         assert_eq!(writer.len(), 1);
+    }
+
+    #[test]
+    fn formatted_indexes_depend_on_the_font_as_well_as_the_string() {
+        let mut runs = CellTextFormats::new();
+        for (column, font_id) in [(1, 0), (2, 1), (3, 0)] {
+            runs.insert(
+                (0, 0, column),
+                crate::builder::CellTextFormat {
+                    runs: Arc::from([crate::package::SharedStringRun {
+                        character_index: 1,
+                        font_id,
+                    }]),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut table = SharedStringsWriter::with_formats(runs, 2).unwrap();
+        for (column, index) in [(0, 0), (1, 1), (2, 2), (3, 1), (4, 0)] {
+            assert_eq!(
+                table.add_cell_string(0, column, "word").unwrap(),
+                (index, false)
+            );
+        }
+        assert_eq!(table.total_count(), 5);
+        assert_eq!(table.len(), 3);
     }
 
     #[test]

@@ -72,7 +72,12 @@ fn both_reports(bytes: &[u8]) -> ToleranceReport {
 
 #[test]
 fn the_conformant_base_reports_clean_on_every_path() {
-    assert!(both_reports(BASE).is_clean());
+    let report = both_reports(BASE);
+    assert!(report.is_clean());
+    assert_eq!(
+        format!("{report:?}"),
+        "ToleranceReport { defects: [], unrecorded: 0 }"
+    );
     let package = litchi_xlsx::Package::from_bytes(BASE).unwrap();
     assert!(package.workbook().tolerance_report().is_clean());
 }
@@ -349,6 +354,8 @@ fn orphaned_shared_formula_member_keeps_its_cached_value() {
     ));
 
     let report = both_reports(&bytes);
+    assert_eq!(report.discarded_shared_formulas(), 1);
+    assert!(format!("{report:?}").contains("discarded_shared_formulas: 1"));
     assert_eq!(
         worksheet_entries(&report),
         [(

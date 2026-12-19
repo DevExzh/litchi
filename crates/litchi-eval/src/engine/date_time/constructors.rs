@@ -5,7 +5,7 @@ use litchi_core::sheet::{CellValue, Result};
 use chrono::Timelike;
 
 use super::helpers::{
-    SECONDS_PER_DAY, date_to_excel_serial, make_date_serial, number_arg, parse_date_string,
+    SECONDS_PER_DAY, calendar_serial, make_date_serial, number_arg, parse_date_string,
     parse_time_string,
 };
 
@@ -38,7 +38,7 @@ pub(crate) fn eval_date(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let serial = match make_date_serial(y, m, d, ctx.is_1904_date_system()) {
         Some(s) => s,
         None => {
-            return Ok(CellValue::Error("DATE arguments out of range".to_string()));
+            return Ok(CellValue::Error("#NUM!".to_owned()));
         },
     };
 
@@ -115,7 +115,7 @@ pub(crate) fn eval_datevalue(
             ));
         },
     };
-    let serial = date_to_excel_serial(date, ctx.is_1904_date_system());
+    let serial = calendar_serial(date, ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))
 }
 

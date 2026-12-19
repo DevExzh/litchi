@@ -5,8 +5,8 @@
 //!
 //! [`line`](crate::shape_style_codec::line) reads the line's drawable
 //! geometry and path; [`rewrite_line`](crate::shape_style_codec::rewrite_line)
-//! moves it, patching only the geometry components, the natural width and the
-//! `lineTo` x coordinate in place (the migration host's byte semantics).
+//! moves it, patching the geometry components and natural width. A path
+//! with an independent local scale keeps its coordinates.
 //! Errors, limits and the borrowed candidate are those of
 //! [`chart_style_codec`](crate::chart_style_codec).
 
@@ -123,12 +123,9 @@ const fn near(left: f32, right: f32) -> bool {
     (left - right).abs() <= TOLERANCE
 }
 
-/// The two path elements of a straight line, if `path` is one.
-fn straight_elements(
-    path: &[u8],
-    width: f32,
-    budget: &mut Budget,
-) -> Result<Option<[Field; 2]>, Error> {
+/// The local end X of a horizontal move and line pair. Pages can retain
+/// the original path coordinates when resizing the natural frame.
+fn local_line_width(path: &[u8], budget: &mut Budget) -> Result<Option<f32>, Error> {
     let mut elements = Vec::new();
     visit_fields(path, budget, |field| {
         if field.number == PATH_ELEMENTS_FIELD {
@@ -140,7 +137,8 @@ fn straight_elements(
     let [move_to, line_to] = elements.as_slice() else {
         return Ok(None);
     };
-    for (element, kind, x) in [(move_to, MOVE_TO, 0.0), (line_to, LINE_TO, width)] {
+    let mut end = None;
+    for (element, kind) in [(move_to, MOVE_TO), (line_to, LINE_TO)] {
         let element = element.payload(path);
         let element_type = singular(element, ELEMENT_TYPE_FIELD, budget)?;
         let mut points = Vec::new();
@@ -155,11 +153,20 @@ fn straight_elements(
             return Ok(None);
         };
         let [px, py] = pair(point.payload(element), budget)?;
-        if element_type.map(|field| field.varint) != Some(kind) || !near(px, x) || !near(py, 0.0) {
+        if element_type.map(|field| field.varint) != Some(kind) || !near(py, 0.0) {
+            return Ok(None);
+        }
+        if kind == MOVE_TO {
+            if !near(px, 0.0) {
+                return Ok(None);
+            }
+        } else if px.is_finite() && px > 0.0 {
+            end = Some(px);
+        } else {
             return Ok(None);
         }
     }
-    Ok(Some([*move_to, *line_to]))
+    Ok(end)
 }
 
 /// Read the native straight line of a `TSWP.ShapeInfoArchive` payload, or
@@ -170,6 +177,10 @@ fn straight_elements(
 /// [`Error::Malformed`], [`Error::DuplicateField`] or [`Error::WireType`] for
 /// an invalid payload; [`Error::Limit`] when `limits` is exceeded.
 pub fn line(shape_info: &[u8], limits: Limits) -> Result<Option<Line>, Error> {
+    Ok(line_with_path_width(shape_info, limits)?.map(|(line, _)| line))
+}
+
+fn line_with_path_width(shape_info: &[u8], limits: Limits) -> Result<Option<(Line, f32)>, Error> {
     check_bytes(shape_info.len(), limits)?;
     let mut budget = Budget::new(limits);
     let Some((_, shape)) = message(shape_info, SUPER_FIELD, &mut budget)? else {
@@ -195,9 +206,9 @@ pub fn line(shape_info: &[u8], limits: Limits) -> Result<Option<Line>, Error> {
     if !width.is_finite() || width <= 0.0 || !near(height, 0.0) {
         return Ok(None);
     }
-    if straight_elements(path, width, &mut budget)?.is_none() {
+    let Some(local_width) = local_line_width(path, &mut budget)? else {
         return Ok(None);
-    }
+    };
     let horizontal_flip = match singular(path_source, PATH_HORIZONTAL_FLIP_FIELD, &mut budget)? {
         Some(field) => {
             require_wire_type(&field, WIRE_VARINT)?;
@@ -215,11 +226,14 @@ pub fn line(shape_info: &[u8], limits: Limits) -> Result<Option<Line>, Error> {
             reason: "the drawable has no geometry",
         });
     };
-    Ok(Some(Line {
-        geometry: geometry(stored, &mut budget)?,
-        natural_width: width,
-        horizontal_flip,
-    }))
+    Ok(Some((
+        Line {
+            geometry: geometry(stored, &mut budget)?,
+            natural_width: width,
+            horizontal_flip,
+        },
+        local_width,
+    )))
 }
 
 /// The style object of a `TSWP.ShapeInfoArchive` payload
@@ -397,9 +411,9 @@ fn set_path_width(path: &[u8], width: f32, limits: Limits) -> Result<Option<Vec<
     replace_payload(path, line_to, &next, limits).map(Some)
 }
 
-/// Move a native straight line: replace its drawable geometry (position and
-/// size components, flags, angle) and its length (the natural width and the
-/// `lineTo` x coordinate), keeping every other byte.
+/// Move a native straight line by updating the drawable geometry and
+/// natural width. The `lineTo` X coordinate follows the width only when
+/// the original path used natural units. Keep independently scaled paths.
 ///
 /// # Errors
 ///
@@ -412,11 +426,11 @@ pub fn rewrite_line<'source>(
     width: f32,
     limits: Limits,
 ) -> Result<Rewrite<'source>, Error> {
-    if line(shape_info, limits)?.is_none() {
+    let Some((original, local_width)) = line_with_path_width(shape_info, limits)? else {
         return Err(Error::Malformed {
             reason: "the shape is not a native straight line",
         });
-    }
+    };
     let next = nested(shape_info, SUPER_FIELD, limits, |shape| {
         let after_geometry = nested(shape, SUPER_FIELD, limits, |drawable| {
             nested(drawable, DRAWABLE_GEOMETRY_FIELD, limits, |geometry| {
@@ -429,6 +443,9 @@ pub fn rewrite_line<'source>(
                     let after_size = nested(bezier, BEZIER_NATURAL_SIZE_FIELD, limits, |size| {
                         set_present_float(size, X_FIELD, width, limits)
                     })?;
+                    if original.natural_width.to_bits() != local_width.to_bits() {
+                        return Ok(after_size);
+                    }
                     chain(after_size, bezier, |base| {
                         nested(base, BEZIER_PATH_FIELD, limits, |path| {
                             set_path_width(path, width, limits)

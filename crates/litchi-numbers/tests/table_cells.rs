@@ -248,6 +248,69 @@ fn native_scalar_shortcuts_share_selector_atomic_and_inverse_paths() -> TestResu
 }
 
 #[test]
+fn a_native_formula_error_survives_an_independent_cache_refresh() -> TestResult {
+    use litchi_numbers::table::{FormulaCachedValue, cells::Refusal};
+
+    let path = fixture_path().with_file_name("cell-value-native.numbers");
+    let package = Package::open(path)?;
+    let source = package.exact_bytes();
+    let sum = At::from_a1("B6")?;
+    let broken = At::from_a1("B7")?;
+    let original = package.table(0usize, 0usize)?.unwrap();
+    assert!(matches!(original.get(broken), Some(Value::Formula(_))));
+    assert!(original.formula_cache(broken).is_none());
+    let changed = package.set_table_cell_a1(0usize, 0usize, "B2", Input::number(91.0)?)?;
+    assert_exact_scalar_locality(
+        &source,
+        &changed.package().exact_bytes(),
+        &["Index/Tables/Tile-905023.iwa"],
+    )?;
+    let reopened = Package::from_bytes(&changed.package().exact_bytes())?;
+    let table = reopened.table(0usize, 0usize)?.unwrap();
+    assert_eq!(table.get(sum), original.get(sum));
+    assert!(matches!(
+        table.formula_cache(sum),
+        Some(FormulaCachedValue::Number(value)) if value.get() == 92.0
+    ));
+    assert_eq!(table.get(broken), original.get(broken));
+    assert_eq!(table.formula_cache(broken), original.formula_cache(broken));
+    let replay = package.apply_table_cells(changed.patch())?;
+    assert_eq!(replay.package().exact_bytes(), reopened.exact_bytes());
+    let undo = reopened.apply_table_cells(&changed.patch().inverse())?;
+    assert_eq!(undo.package().exact_bytes(), source);
+
+    for attempt in [
+        package.set_table_cell(0usize, 0usize, broken, Input::number(1.0)?),
+        package.clear_table_cell(0usize, 0usize, broken),
+    ] {
+        assert!(matches!(
+            attempt,
+            Err(Error::Refused(Refusal::UnsupportedDependency {
+                kind: DependencyKind::FormulaCache,
+                ..
+            }))
+        ));
+    }
+    assert_eq!(package.exact_bytes(), source);
+    Ok(())
+}
+
+#[test]
+fn two_error_hosts_in_reverse_grid_order_remain_intact() -> TestResult {
+    let package = Package::open(fixture_path().with_file_name("table-data-list-native.numbers"))?;
+    let changed = package.set_table_cell_a1(0usize, 0usize, "B2", Input::number(51.0)?)?;
+    let result = changed.package();
+    for address in ["C10", "B7"] {
+        assert_eq!(
+            package.table_cell_a1(0usize, 0usize, address)?,
+            result.table_cell_a1(0usize, 0usize, address)?
+        );
+        assert!(result.clear_table_cell_a1(0usize, 0usize, address).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn native_dense_range_is_row_major_and_presence_preserving() -> TestResult {
     let package = Package::open(fixture_path())?;
     let states = package.table_cells(

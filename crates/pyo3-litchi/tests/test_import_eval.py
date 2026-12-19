@@ -109,14 +109,14 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(cell_text(changed, path), "-0")
             self.assertEqual(changed.to_bytes(), before)
 
-    def test_numbers_mixed_native_values_keep_original_projection(self) -> None:
+    def test_numbers_mixed_native_values_keep_exact_decimal_selectors(self) -> None:
         table = "/sheet[1]/table[1]"
         blank = L.create(FileFormat.Numbers)
         root = os.environ.get("LITCHI_NUMBERS_LEGACY")
-        for index, (token, expected) in enumerate([
-            ("0.3", 0.30000000000000004), ("0.35", 0.35000000000000003),
-            ("0.7", 0.7000000000000001), ("2.675", 2.6750000000000003),
-            ("19.99", 19.990000000000002),
+        for index, (token, neighbor) in enumerate([
+            ("0.3", "0.30000000000000004"), ("0.35", "0.35000000000000003"),
+            ("0.7", "0.7000000000000001"), ("2.675", "2.6750000000000003"),
+            ("19.99", "19.990000000000002"),
         ]):
             with self.subTest(number=token):
                 imported = blank.import_csv(table, f"{token},=1+1", formulas=True)
@@ -127,9 +127,12 @@ class ImportTests(unittest.TestCase):
                     data = original
                 source = L.open_bytes(data)
                 cell = source.get(f"{table}/A1", 0)
-                self.assertEqual(cell["format"]["value"], expected)
-                self.assertEqual(next(iter(source.query("cell"))).get("text"), cell.get("text"))
-                self.assertEqual(list(source.query(f"{table}/cell[value={token}]")), [])
+                self.assertEqual(cell["format"]["value"], float(token))
+                self.assertEqual(cell.get("text"), token)
+                self.assertEqual(next(iter(source.query("cell"))).get("text"), token)
+                matches = source.query(f"{table}/cell[value={token}]")
+                self.assertEqual([n["path"] for n in matches], [f"{table}/A1"])
+                self.assertEqual(list(source.query(f"{table}/cell[value={neighbor}]")), [])
 
     def test_numbers_csv_refuses_rounding_and_supports_explicit_text(self) -> None:
         table = "/sheet[1]/table[1]"

@@ -243,7 +243,7 @@ fn source_semantic_queries_match_eager_mce_order_and_unknown_retention() {
         .collect::<litchi_docx::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(source_tables, eager_tables);
-    assert_eq!(source_tables, ["outernested"]);
+    assert_eq!(source_tables, ["outer\nnested"]);
 
     assert_eq!(
         source_block_signature(&source_document).unwrap(),
@@ -252,7 +252,7 @@ fn source_semantic_queries_match_eager_mce_order_and_unknown_retention() {
     let blocks = source_block_signature(&source_document).unwrap();
     assert_eq!(blocks[0], "p:fallback");
     assert!(blocks[1].starts_with("u:") && blocks[1].contains("retained"));
-    assert_eq!(blocks[2], "t:outernested");
+    assert_eq!(blocks[2], "t:outer\nnested");
     assert_eq!(blocks[3], "a:chunk");
     assert_eq!(blocks[4], "p:tail");
     assert_eq!(
@@ -262,7 +262,7 @@ fn source_semantic_queries_match_eager_mce_order_and_unknown_retention() {
     let elements = source_element_signature(&source_document).unwrap();
     assert_eq!(elements[0], "p:fallback");
     assert!(elements[1].starts_with("u:") && elements[1].contains("retained"));
-    assert_eq!(elements[2], "t:outernested");
+    assert_eq!(elements[2], "t:outer\nnested");
     assert_eq!(elements[3], "p:tail");
 }
 

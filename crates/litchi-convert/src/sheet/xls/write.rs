@@ -15,12 +15,24 @@ pub(crate) fn write(
     workbook: model::Workbook,
     indexed_operands: &[(usize, String)],
     external_links: &[Option<leaf::ExternalLink>],
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let (written, indices) =
-        leaf::write_projected_with_rule_indices(&book, indexed_operands, external_links)
-            .map_err(map_write_error)?;
+    use litchi_xlsx::calculation_properties::Mode;
+    let mode = match objects.calculation_mode() {
+        Mode::Manual => litchi_xls::CalculationMode::Manual,
+        Mode::Automatic => litchi_xls::CalculationMode::Automatic,
+        Mode::AutomaticExceptTables => litchi_xls::CalculationMode::AutomaticExceptTables,
+    };
+    let (written, indices) = leaf::write_projected_with_settings(
+        &book,
+        indexed_operands,
+        external_links,
+        mode,
+        &|sheet| objects.first_page_number(sheet),
+    )
+    .map_err(map_write_error)?;
     let mut indices = indices.into_iter();
     for finding in written.findings {
         if let leaf::Finding::FeatureFormulaNotEncoded { sheet, item } = finding
@@ -185,6 +197,21 @@ fn map_location(location: leaf::Location) -> Location {
 }
 
 fn translate_book(mut source: model::Workbook, recorder: &mut Recorder<'_>) -> Result<leaf::Book> {
+    // A missing workbook view defaults to tab zero, even when it is hidden.
+    // Both tab indices in the BIFF8 Window1 record must refer to visible tabs.
+    let visible = |sheet: &model::Sheet| sheet.visibility == model::Visibility::Visible;
+    if let Some(first) = source.sheets.iter().position(visible) {
+        if !source
+            .sheets
+            .get(source.first_visible_sheet)
+            .is_some_and(visible)
+        {
+            source.first_visible_sheet = first;
+        }
+        if !source.sheets.get(source.active_sheet).is_some_and(visible) {
+            source.active_sheet = first;
+        }
+    }
     let mut book = leaf::Book {
         sheets: Vec::with_capacity(source.sheets.len()),
         active_sheet: source.active_sheet,

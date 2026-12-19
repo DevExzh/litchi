@@ -1,24 +1,45 @@
-use crate::engine::{EvalCtx, evaluate_expression};
+use crate::engine::{EvalCtx, evaluate_expression, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use chrono::Datelike;
 
-use super::helpers::{
-    SECONDS_PER_DAY, coerce_date_value, coerce_time_fraction, serial_to_excel_date,
-};
+use super::helpers::{SECONDS_PER_DAY, calendar_parts, coerce_date_value, coerce_time_fraction};
+
+fn date_component(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    name: &str,
+    component: fn((i64, i64, i64)) -> i64,
+) -> Result<CellValue> {
+    let [arg] = args else {
+        return Ok(CellValue::Error(format!("{name} expects 1 argument")));
+    };
+    let value = evaluate_expression(ctx, current_sheet, arg)?;
+    if matches!(value, CellValue::Error(_)) {
+        return Ok(value);
+    }
+    let date1904 = ctx.is_1904_date_system();
+    let parts = if let Some(n) =
+        to_number(&value).or_else(|| matches!(value, CellValue::Empty).then_some(0.0))
+    {
+        let Some(parts) = calendar_parts(n, date1904) else {
+            return Ok(CellValue::Error("#NUM!".to_owned()));
+        };
+        parts
+    } else if let Some(date) = coerce_date_value(&value, date1904) {
+        (date.year().into(), date.month().into(), date.day().into())
+    } else {
+        return Ok(CellValue::Error(format!(
+            "{name} expects a valid date serial or text"
+        )));
+    };
+    Ok(CellValue::Int(component(parts)))
+}
 
 pub(crate) fn eval_year(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.len() != 1 {
-        return Ok(CellValue::Error("YEAR expects 1 argument".to_string()));
-    }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    match coerce_date_value(&value, ctx.is_1904_date_system()) {
-        Some(date) => Ok(CellValue::Int(date.year() as i64)),
-        None => Ok(CellValue::Error(
-            "YEAR expects a valid date serial or text".to_string(),
-        )),
-    }
+    date_component(ctx, current_sheet, args, "YEAR", |parts| parts.0)
 }
 
 pub(crate) fn eval_month(
@@ -26,34 +47,15 @@ pub(crate) fn eval_month(
     current_sheet: &str,
     args: &[Expr],
 ) -> Result<CellValue> {
-    if args.len() != 1 {
-        return Ok(CellValue::Error("MONTH expects 1 argument".to_string()));
-    }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    match coerce_date_value(&value, ctx.is_1904_date_system()) {
-        Some(date) => Ok(CellValue::Int(date.month() as i64)),
-        None => Ok(CellValue::Error(
-            "MONTH expects a valid date serial or text".to_string(),
-        )),
-    }
+    date_component(ctx, current_sheet, args, "MONTH", |parts| parts.1)
 }
 
 pub(crate) fn eval_day(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
-    if args.len() != 1 {
-        return Ok(CellValue::Error("DAY expects 1 argument".to_string()));
-    }
-    let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    match coerce_date_value(&value, ctx.is_1904_date_system()) {
-        Some(date) => Ok(CellValue::Int(date.day() as i64)),
-        None => Ok(CellValue::Error(
-            "DAY expects a valid date serial or text".to_string(),
-        )),
-    }
+    date_component(ctx, current_sheet, args, "DAY", |parts| parts.2)
 }
 
 /// DATESTRING(serial_number) — East Asian date string in the form
-/// `YYYY年MM月DD日` (ECMA-376 §18.17.7.62). Only a numeric date serial in the
-/// workbook date system is used, matching the other component functions.
+/// YYYY年MM月DD日 (ECMA-376 §18.17.7.62).
 pub(crate) fn eval_datestring(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -65,18 +67,14 @@ pub(crate) fn eval_datestring(
         ));
     }
     let value = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let serial = match crate::engine::to_number(&value) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
+    let Some(serial) = to_number(&value) else {
+        return Ok(CellValue::Error("#VALUE!".to_string()));
     };
-    match serial_to_excel_date(serial, ctx.is_1904_date_system()) {
-        Some(date) => Ok(CellValue::String(format!(
-            "{:04}年{:02}月{:02}日",
-            date.year(),
-            date.month(),
-            date.day()
+    match calendar_parts(serial, ctx.is_1904_date_system()) {
+        Some((year, month, day)) => Ok(CellValue::String(format!(
+            "{year:04}年{month:02}月{day:02}日"
         ))),
-        None => Ok(CellValue::Error("#VALUE!".to_string())),
+        None => Ok(CellValue::Error("#NUM!".to_string())),
     }
 }
 

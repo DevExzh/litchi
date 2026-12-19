@@ -49,6 +49,11 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 
 Run `litchi <command> --help` for every option of a command.
 
+Use `litchi convert budget.xlsx budget.ods --json` to export an Excel workbook
+to ODS and inspect the fidelity findings. XLS and XLSB sources also work.
+Add `--fail-on-loss` to leave the destination untouched if conversion would
+drop or approximate content.
+
 Use `litchi convert original.xls editable.xls --upgrade-biff8` for an Excel
 4.0 worksheet or Excel 5.0/95 workbook. The destination must be new. The
 command lists the fidelity findings and counts of translated constructs.
@@ -70,6 +75,15 @@ exits 9.
 
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
+
+For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
+or Boolean, use a JSON batch with an unquoted value. This keeps the cell
+type intact when writing a numeric value back to a numeric cell.
+
+```sh
+litchi batch budget.numbers --out revised.numbers \
+  --commands '[{"command":"set","path":"/sheet[1]/table[1]/B2","props":{"value":42.5}}]'
+```
 
 For Numbers, `import` requires an existing table such as `/sheet[1]/table[1]`
 or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1

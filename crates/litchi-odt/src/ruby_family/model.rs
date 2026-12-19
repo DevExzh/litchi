@@ -22,7 +22,7 @@ fn ncname_continue(c: char) -> bool {
         || c.is_alphanumeric()
         || matches!(c, '-' | '.' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
 }
-pub(super) fn validate_style_name(value: &str, context: &str) -> Result<()> {
+pub(crate) fn validate_style_name(value: &str, context: &str) -> Result<()> {
     validate_text(value, context, false)?;
     let mut chars = value.chars();
     if !chars.next().is_some_and(ncname_start) || !chars.all(ncname_continue) {
@@ -314,6 +314,7 @@ pub(super) struct Span {
 
 /// Parsed annotation plus its lossless source span.
 pub(super) struct Entry {
+    pub(super) plain_base: bool,
     pub(super) value: Annotation,
     pub(super) span: Span,
 }

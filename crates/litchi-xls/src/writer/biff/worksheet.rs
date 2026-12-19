@@ -355,11 +355,7 @@ pub(super) fn write_calculation_settings<W: Write>(
             "invalid BIFF8 calculation settings".to_string(),
         ));
     }
-    let mode = match settings.mode {
-        crate::CalculationMode::Manual => 0u16,
-        crate::CalculationMode::Automatic => 1u16,
-        crate::CalculationMode::AutomaticExceptTables => 2u16,
-    };
+    let mode = settings.mode.record_value();
     let reference_mode = match settings.reference_mode {
         crate::ReferenceMode::R1C1 => 0u16,
         crate::ReferenceMode::A1 => 1u16,

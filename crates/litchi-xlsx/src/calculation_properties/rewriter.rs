@@ -14,7 +14,7 @@ use super::codec::{
     CALC_FEATURES_EXTENSION_URI, CALC_FEATURES_NAMESPACE, Inspection, calc_attribute_index,
     collapse_whitespace, is_namespace_declaration, reject_unsafe_event, xml_error,
 };
-use super::{Features, Limits, Mode, Properties, ReferenceMode};
+use super::{Features, Limits, Properties, ReferenceMode};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 const MCE_NAMESPACE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -868,7 +868,7 @@ fn property_values(value: &Properties) -> [Option<String>; 13] {
         specified.calculation_id().map(|value| value.to_string()),
         specified
             .calculation_mode()
-            .map(|value| mode(value).to_owned()),
+            .map(|value| value.xml_name().to_owned()),
         specified.full_calculation_on_load().map(bool_lexical),
         specified
             .reference_mode()
@@ -933,7 +933,7 @@ fn serialize_properties(qname: &[u8], value: &Properties, limits: &Limits) -> Re
         attr(&mut output, b"calcId", &value.to_string())?;
     }
     if let Some(value) = specified.calculation_mode() {
-        attr(&mut output, b"calcMode", mode(value))?;
+        attr(&mut output, b"calcMode", value.xml_name())?;
     }
     if let Some(value) = specified.full_calculation_on_load() {
         bool_attr(&mut output, b"fullCalcOnLoad", value)?;
@@ -1148,14 +1148,6 @@ fn same_properties(left: Option<&Properties>, right: Option<&Properties>) -> boo
         (Some(left), Some(right)) => left.same_specification(right),
         (None, None) => true,
         _ => false,
-    }
-}
-
-fn mode(value: Mode) -> &'static str {
-    match value {
-        Mode::Manual => "manual",
-        Mode::Automatic => "auto",
-        Mode::AutomaticExceptTables => "autoNoTable",
     }
 }
 

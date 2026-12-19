@@ -541,19 +541,16 @@ impl TransactionBudget {
             .ok_or_else(|| pending_error(self.limits))
     }
 
-    /// Admit the complete apply/reopen/locality envelope before entering the
-    /// callback, then atomically replace that private envelope with the exact
-    /// successful observation returned by the callback.
+    /// Admit an operation before entering its callback, then replace the
+    /// private envelope with the exact successful observation. A refused
+    /// envelope never invokes the operation. A callback error cancels it
+    /// without changing observed usage.
     ///
-    /// `envelope` must cover Package reopen scratch and allocation events,
-    /// reopened topology/reference/work counters, compact locality-plan
-    /// staging, and the subsequent allocation-free locality proof. A refused
-    /// envelope never invokes `operation`; a callback error cancels it without
-    /// changing observed usage. The returned exact usage must include every
-    /// retained element/byte and allocation created by Package reopen; the
-    /// target payload itself is excluded when it is merely Arc-shared from the
-    /// patch, but the new Package state and parsed projections are not.
-    pub(super) fn with_apply_authorization<T>(
+    /// For a patch application this covers reopen scratch, allocations,
+    /// topology, references, the compact locality plan and locality proof.
+    /// Count the new package state and projections. Exclude the target
+    /// payload when it is Arc-shared from the patch.
+    pub(super) fn with_authorization<T>(
         &mut self,
         envelope: UsageDelta,
         operation: impl FnOnce() -> Result<(T, Usage), Error>,
@@ -1534,7 +1531,7 @@ mod tests {
             ..Usage::default()
         };
         let mut callback_executed = false;
-        let result = budget.with_apply_authorization(envelope, || {
+        let result = budget.with_authorization(envelope, || {
             callback_executed = true;
             Ok(((), Usage::default()))
         });
@@ -1580,7 +1577,7 @@ mod tests {
             ..Usage::default()
         };
         let value = budget
-            .with_apply_authorization(envelope, || Ok((41_u8, actual)))
+            .with_authorization(envelope, || Ok((41_u8, actual)))
             .unwrap();
         assert_eq!(value, 41);
         assert_eq!(budget.usage, actual);
