@@ -269,9 +269,11 @@ Rust XLSB authoring accepts typed settings with
 `litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`. The facade re-exports
 these as `litchi::xlsb::{PageSetup, Margins}`. The typed settings cover paper
 size, scale, portrait or landscape orientation, page margins, horizontal and
-vertical centering, gridlines, headings, and fit-to-page width and height.
-`fit_to_page` distinguishes disabled output from one-page or multi-page fit
-counts. Worksheet headers, footers and manual page breaks remain outside this
+vertical centering, gridlines, headings, fit-to-page width and height, page
+order, black-and-white and draft printing, copies, print resolution and the
+first page number. Start from `PageSetup::default()` and assign the fields to
+set. `fit_to_page` distinguishes disabled output from one-page or multi-page
+fit counts. Worksheet headers, footers and manual page breaks remain outside this
 typed surface.
 
 XLSB column metadata can be authored with

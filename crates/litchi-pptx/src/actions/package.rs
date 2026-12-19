@@ -1,7 +1,7 @@
 //! OPC relationship loading for inert action settings.
 
 use super::codec::{self, MAX_ATTRIBUTE_BYTES, MAX_SLIDE_XML_BYTES};
-use super::model::{self, Setting, Target};
+use super::model::{self, Setting, Sound, Target};
 use super::{invalid, limit};
 use crate::{Error, Result};
 use litchi_opc::constants::content_type as ct;
@@ -49,6 +49,11 @@ pub fn load_slide_action_settings(
                 .map(|relationship_id| resolve_target(package, slide_index, slide, relationship_id))
                 .transpose()?;
             let kind = model::classify(parsed.action.as_deref(), parsed.relationship_id.is_some());
+            let sound = parsed.sound.map(|sound| Sound {
+                target: sound_target(package, slide, &sound.relationship_id),
+                relationship_id: sound.relationship_id,
+                name: sound.name,
+            });
             Ok(Setting {
                 slide_index,
                 action_index,
@@ -59,6 +64,10 @@ pub fn load_slide_action_settings(
                 target,
                 tooltip: parsed.tooltip,
                 target_frame: parsed.target_frame,
+                highlight_click: parsed.highlight_click,
+                history: parsed.history,
+                end_sound: parsed.end_sound,
+                sound,
             })
         })
         .collect()
@@ -102,6 +111,27 @@ fn resolve_target(
         ))
     })?;
     Ok(Target::Internal {
+        part_name,
+        relationship_type,
+    })
+}
+
+/// The target of a sound's relationship, `None` when the relationship or
+/// its part is missing: a sound that does not resolve leaves the action
+/// readable.
+fn sound_target(package: &OpcPackage, slide: &dyn Part, relationship_id: &str) -> Option<Target> {
+    let relationship = slide.rels().get(relationship_id)?;
+    let relationship_type = relationship.reltype().to_owned();
+    if relationship.is_external() {
+        let target = relationship.target_ref().to_owned();
+        return (!target.is_empty() && bounded(&target).is_ok()).then_some(Target::External {
+            target,
+            relationship_type,
+        });
+    }
+    let part_name = relationship.target_partname().ok()?;
+    package.get_part(&part_name).ok()?;
+    Some(Target::Internal {
         part_name,
         relationship_type,
     })
