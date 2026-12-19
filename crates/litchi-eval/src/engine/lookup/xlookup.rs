@@ -3,7 +3,7 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::super::origin::{Branch, is_reference_syntax};
 use super::super::{EvalCtx, evaluate_expression, flatten_range_expr};
-use super::helpers::{is_1d, not_available, value_error};
+use super::helpers::{not_available, value_error};
 use super::matchers::{exact_match_modes, find_match};
 
 pub(crate) fn eval_xlookup(
@@ -37,17 +37,15 @@ pub(crate) fn xlookup_branch<'a>(
     let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
     let return_array = flatten_range_expr(ctx, current_sheet, &args[2])?;
 
-    // return_array must span as many rows as a lookup column, or as many
-    // columns as a lookup row; any other shape is #VALUE!.
+    // lookup_array must be one column or one row, and return_array must
+    // span as many rows or columns; any other shape is #VALUE!.
     let lines_up = (lookup_array.cols == 1 && return_array.rows == lookup_array.rows)
         || (lookup_array.rows == 1 && return_array.cols == lookup_array.cols);
-    if !is_1d(&lookup_array) || !lines_up {
+    if !lines_up {
         return Ok((Branch::Value(value_error()), false));
     }
     if return_array.values.len() != lookup_array.values.len() {
-        return error(
-            "XLOOKUP cannot return more than one cell from a two-dimensional return_array",
-        );
+        return error("XLOOKUP cannot return more than one cell of return_array");
     }
 
     let reverse = match exact_match_modes(ctx, current_sheet, "XLOOKUP", args.get(4), args.get(5))?
