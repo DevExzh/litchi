@@ -21,8 +21,8 @@
 //! plan does not.
 
 use std::borrow::Cow;
-use std::marker::PhantomData;
 
+use litchi_core::FileFormat;
 use litchi_core::selector::{
     CellRange, Combinator, CompareOp, Complex, Compound, Condition, Element, Expr, Predicate,
     Pseudo, Query, Scope, Value as Literal, column_number,
@@ -35,10 +35,10 @@ use super::plan::{
 };
 use crate::Family;
 use crate::error::{Code, Error, Result};
-use crate::node::spec::{ElementSpec, PropSpec, Subject};
+use crate::node::spec::{ElementSpec, GapSpec, PropSpec, Subject};
 use crate::path::navigate::ElementKind;
 use crate::path::report::{did_you_mean, distance};
-use crate::path::vocabulary::{self, Bare, IndexRule};
+use crate::path::vocabulary::{self, Bare, IndexRule, Vocabulary};
 use crate::value::ValueType;
 use crate::value::compare::{self, Compiled};
 use crate::value::parse_numeric_text;
@@ -53,7 +53,14 @@ pub(super) fn compile_with_raw<'q, 'f, N: Inspect<'f>>(
     raw: bool,
 ) -> Result<Plan<'q>> {
     super::bounds::validate(query)?;
-    let mut compiler = Compiler::<N>::new()?;
+    compile_tables(Tables::of::<N>()?, query, raw)
+}
+
+/// Compiles `query` against an adapter's [`Tables`]. Only [`Tables::of`]
+/// depends on the adapter type, so this body is compiled once for every
+/// format rather than once per adapter.
+fn compile_tables<'q>(tables: Tables, query: &Query<'q>, raw: bool) -> Result<Plan<'q>> {
+    let mut compiler = Compiler::new(tables);
     compiler.plan.raw = raw;
     compiler.plan.scope = compiler.scope(query.scope())?;
     compiler.explicit_scope = !matches!(compiler.plan.scope, ScopePlan::Root);
@@ -173,36 +180,55 @@ pub(crate) fn native_key<K: ElementKind>(spec: &ElementSpec<K>, name: &str) -> b
                 .is_some_and(|identity| identity.is_native()))
 }
 
-struct Compiler<'q, 'f, N> {
+struct Compiler<'q> {
     plan: Plan<'q>,
+    /// What compilation reads from the format adapter.
+    tables: Tables,
     /// Kinds selectable without a named element test.
     all: u128,
     /// Whether the query names a scope, which `*` selects the children of.
     explicit_scope: bool,
-    adapter: PhantomData<fn(&'f ()) -> N>,
 }
 
-/// The bit of the kind with ordinal `ordinal`.
-/// The bit of the kind with `ordinal`; the spec table is checked to hold at
-/// most 128 kinds before any is used.
-const fn bit_of(ordinal: usize) -> u128 {
-    if ordinal < 128 { 1 << ordinal } else { 0 }
+/// What query compilation reads from a format adapter's types: its constants
+/// and per-kind spec entries, reached through plain function pointers.
+#[derive(Clone, Copy)]
+struct Tables {
+    format: FileFormat,
+    vocabulary: &'static Vocabulary,
+    gaps: &'static [GapSpec],
+    absent: &'static [&'static str],
+    placeholder_shapes: bool,
+    kind_count: usize,
+    /// Kinds selectable without a named element test.
+    all: u128,
+    top_parents: u128,
+    reach: &'static [u128],
+    /// The spec entry of the kind with an ordinal below `kind_count`.
+    view: fn(usize) -> View,
+    /// The ordinal and canonical name of the kind with a canonical name.
+    from_name: fn(&str) -> Option<(usize, &'static str)>,
+    /// [`native_key`] for the kind with an ordinal below `kind_count`.
+    native_key: fn(usize, &str) -> bool,
 }
 
-/// The ordinals of the kinds in `bits`, ascending.
-fn ordinals(mut bits: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if bits == 0 {
-            return None;
-        }
-        let ordinal = bits.trailing_zeros() as usize;
-        bits &= bits - 1;
-        Some(ordinal)
-    })
+/// The parts of one kind's [`ElementSpec`] that compilation reads.
+#[derive(Clone, Copy)]
+struct View {
+    /// The canonical kind name (`ElementKind::name`).
+    kind: &'static str,
+    /// The OfficeCLI `type` string (`ElementSpec::name`).
+    name: &'static str,
+    /// The kinds this one may contain, as ordinal bits.
+    children: u128,
+    props: &'static [PropSpec],
+    gap: Option<&'static GapSpec>,
 }
 
-impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
-    fn new() -> Result<Self> {
+impl Tables {
+    /// Checks the adapter `N`'s spec table and collects what compilation
+    /// reads from it.
+    fn of<'f, N: Inspect<'f>>() -> Result<Self> {
         let elements = N::SPEC.elements;
         if elements.len() > 128 {
             return Err(internal(format!(
@@ -231,9 +257,69 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             .iter()
             .fold(0, |bits, kind| bits | bit_of(usize::from(kind.ordinal())));
         Ok(Self {
+            format: N::FORMAT,
+            vocabulary: N::Kind::VOCABULARY,
+            gaps: N::SPEC.gaps,
+            absent: N::ABSENT,
+            placeholder_shapes: N::PLACEHOLDER_SHAPES,
+            kind_count: elements.len(),
+            all,
+            top_parents,
+            reach,
+            view: view_of::<N>,
+            from_name: kind_named::<N>,
+            native_key: native_key_of::<N>,
+        })
+    }
+}
+
+fn view_of<'f, N: Inspect<'f>>(ordinal: usize) -> View {
+    let spec = &N::SPEC.elements[ordinal];
+    View {
+        kind: spec.kind.name(),
+        name: spec.name(),
+        children: spec
+            .children
+            .iter()
+            .fold(0, |bits, child| bits | bit_of(usize::from(child.ordinal()))),
+        props: spec.props,
+        gap: spec.gap,
+    }
+}
+
+fn kind_named<'f, N: Inspect<'f>>(canonical: &str) -> Option<(usize, &'static str)> {
+    N::Kind::from_name(canonical).map(|kind| (usize::from(kind.ordinal()), kind.name()))
+}
+
+fn native_key_of<'f, N: Inspect<'f>>(ordinal: usize, name: &str) -> bool {
+    native_key(&N::SPEC.elements[ordinal], name)
+}
+
+/// The bit of the kind with ordinal `ordinal`.
+/// The bit of the kind with `ordinal`; the spec table is checked to hold at
+/// most 128 kinds before any is used.
+const fn bit_of(ordinal: usize) -> u128 {
+    if ordinal < 128 { 1 << ordinal } else { 0 }
+}
+
+/// The ordinals of the kinds in `bits`, ascending.
+fn ordinals(mut bits: u128) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if bits == 0 {
+            return None;
+        }
+        let ordinal = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        Some(ordinal)
+    })
+}
+
+impl<'q> Compiler<'q> {
+    fn new(tables: Tables) -> Self {
+        Self {
             plan: Plan {
                 raw: false,
-                format: N::FORMAT,
+                format: tables.format,
                 scope: ScopePlan::Root,
                 top: Vec::new(),
                 chains: Vec::new(),
@@ -245,45 +331,43 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
                 conds: Vec::new(),
                 headers: Vec::new(),
                 collisions: Vec::new(),
-                reach,
+                reach: tables.reach,
                 wanted: 0,
-                top_parents,
+                top_parents: tables.top_parents,
                 memo_slots: 0,
                 rows_mode: None,
                 shallow: false,
                 fast: None,
                 diagnostics: Vec::new(),
             },
-            all,
+            tables,
+            all: tables.all,
             explicit_scope: false,
-            adapter: PhantomData,
-        })
+        }
     }
 
     fn kind_count(&self) -> usize {
-        N::SPEC.elements.len()
+        self.tables.kind_count
     }
 
-    fn spec(&self, ordinal: usize) -> &'static ElementSpec<N::Kind> {
-        &N::SPEC.elements[ordinal]
+    fn spec(&self, ordinal: usize) -> View {
+        (self.tables.view)(ordinal)
     }
 
     /// The ordinal of a modeled kind, checked against the spec table.
-    fn ordinal(&self, kind: N::Kind) -> Result<usize> {
-        let ordinal = usize::from(kind.ordinal());
+    fn ordinal(&self, (ordinal, name): (usize, &'static str)) -> Result<usize> {
         if ordinal < self.kind_count() {
             Ok(ordinal)
         } else {
             Err(internal(format!(
                 "element kind \"{}\" has no {:?} spec entry",
-                kind.name(),
-                N::FORMAT
+                name, self.tables.format
             )))
         }
     }
 
     fn native_key(&self, ordinal: usize, name: &str) -> bool {
-        native_key(self.spec(ordinal), name)
+        (self.tables.native_key)(ordinal, name)
     }
 
     fn scope(&self, scope: Option<&Scope<'q>>) -> Result<ScopePlan<'q>> {
@@ -292,16 +376,18 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             Some(Scope::Path(path)) => {
                 if !self.plan.raw {
                     for step in path.steps() {
-                        if let Some(canonical) = N::Kind::VOCABULARY.canonical(step.name()) {
+                        if let Some(canonical) = self.tables.vocabulary.canonical(step.name()) {
                             for predicate in step.predicates() {
                                 if let Some((key, _)) = predicate.identity() {
-                                    let native = N::Kind::VOCABULARY
+                                    let native = self
+                                        .tables
+                                        .vocabulary
                                         .rule(canonical)
                                         .and_then(|rule| rule.identity(key))
                                         .is_some_and(|identity| identity.is_native())
-                                        || N::Kind::from_name(canonical).is_some_and(|kind| {
-                                            self.native_key(usize::from(kind.ordinal()), key)
-                                        });
+                                        || (self.tables.from_name)(canonical).is_some_and(
+                                            |(ordinal, _)| self.native_key(ordinal, key),
+                                        );
                                     if native {
                                         return Err(Error::new(
                                             Code::InvalidSelector,
@@ -319,15 +405,15 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
                 ScopePlan::Path(path.clone())
             },
             Some(Scope::Sheet(name)) => {
-                if N::Kind::VOCABULARY.family != Family::Workbook {
+                if self.tables.vocabulary.family != Family::Workbook {
                     return Err(Error::new(
                         Code::UnsupportedPath,
                         "worksheet scope does not apply to this format",
                     )
-                    .with_format(N::FORMAT)
+                    .with_format(self.tables.format)
                     .with_suggestion(format!(
                         "scope a query with a path such as {}",
-                        N::Kind::VOCABULARY.roots
+                        self.tables.vocabulary.roots
                     )));
                 }
                 ScopePlan::Sheet(name.clone())
@@ -403,8 +489,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             _ => return Err(unsupported("this kind of element test")),
         };
         let single = (kinds.count_ones() == 1).then(|| kinds.trailing_zeros() as usize);
-        let rule =
-            single.and_then(|ordinal| N::Kind::VOCABULARY.rule(self.spec(ordinal).kind.name()));
+        let rule = single.and_then(|ordinal| self.tables.vocabulary.rule(self.spec(ordinal).kind));
         let numbered = rule.is_some_and(|rule| {
             matches!(
                 rule.index,
@@ -543,7 +628,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
 
     /// The kind set, structural test and refinement of a named element.
     fn element(&mut self, name: &str) -> Result<(u128, Option<Structural>, Option<Refine>)> {
-        let vocabulary = N::Kind::VOCABULARY;
+        let vocabulary = self.tables.vocabulary;
         if let Some(&(_, _, refine)) = REFINEMENTS.iter().find(|(family, alias, _)| {
             *family == vocabulary.family && alias.eq_ignore_ascii_case(name)
         }) {
@@ -551,7 +636,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             return Ok((bit_of(kind), None, Some(refine)));
         }
         if let Some(canonical) = vocabulary.canonical(name) {
-            if N::PLACEHOLDER_SHAPES && canonical == "placeholder" {
+            if self.tables.placeholder_shapes && canonical == "placeholder" {
                 // Placeholders are walked as shapes.
                 let shape = self.model("shape")?;
                 return Ok((bit_of(shape), Some(Structural::Placeholder), None));
@@ -566,11 +651,10 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
                     family_noun(other.family)
                 ),
             )
-            .with_format(N::FORMAT)
+            .with_format(self.tables.format)
             .with_suggestion(format!(
                 "{:?} paths start at {}",
-                N::FORMAT,
-                vocabulary.roots
+                self.tables.format, vocabulary.roots
             )));
         }
         if vocabulary.family == Family::Workbook {
@@ -590,7 +674,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             }
         }
         Err(Error::new(Code::InvalidSelector, "unknown query element")
-            .with_format(N::FORMAT)
+            .with_format(self.tables.format)
             .with_suggestion(did_you_mean(name, vocabulary)))
     }
 
@@ -599,36 +683,37 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
     /// `unsupported_capability` when the adapter does not model it or lists
     /// it as a gap.
     fn model(&self, canonical: &str) -> Result<usize> {
-        let Some(kind) = N::Kind::from_name(canonical) else {
-            let absent = N::ABSENT
+        let format = self.tables.format;
+        let Some(kind) = (self.tables.from_name)(canonical) else {
+            let absent = self
+                .tables
+                .absent
                 .iter()
                 .any(|absent| absent.eq_ignore_ascii_case(canonical));
             return Err(if absent {
                 Error::new(
                     Code::UnsupportedPath,
-                    format!("{:?} documents have no \"{canonical}\" elements", N::FORMAT),
+                    format!("{format:?} documents have no \"{canonical}\" elements"),
                 )
-                .with_format(N::FORMAT)
+                .with_format(format)
                 .with_suggestion(format!(
-                    "{:?} paths start at {}",
-                    N::FORMAT,
-                    N::Kind::VOCABULARY.roots
+                    "{format:?} paths start at {}",
+                    self.tables.vocabulary.roots
                 ))
             } else {
                 Error::new(
                     Code::UnsupportedCapability,
                     format!(
-                        "querying \"{canonical}\" elements of {:?} documents is not supported yet",
-                        N::FORMAT
+                        "querying \"{canonical}\" elements of {format:?} documents is not supported yet"
                     ),
                 )
-                .with_format(N::FORMAT)
+                .with_format(format)
                 .with_suggestion("capabilities() lists the elements Litchi reads from this format")
             });
         };
         let ordinal = self.ordinal(kind)?;
         if let Some(gap) = self.spec(ordinal).gap {
-            return Err(gap.error().with_format(N::FORMAT));
+            return Err(gap.error().with_format(format));
         }
         Ok(ordinal)
     }
@@ -638,31 +723,29 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
     fn top_children(&self) -> u128 {
         let mut bits = 0;
         for ordinal in ordinals(self.plan.top_parents) {
-            for child in self.spec(ordinal).children {
-                bits |= bit_of(usize::from(child.ordinal()));
-            }
+            bits |= self.spec(ordinal).children;
         }
         bits & self.all
     }
 
     /// Whether the compound selects exactly the workbook `row` kind.
     fn is_row(&self, single: Option<usize>) -> bool {
-        N::Kind::VOCABULARY.family == Family::Workbook
-            && single.is_some_and(|ordinal| self.spec(ordinal).kind.name() == "row")
+        self.tables.vocabulary.family == Family::Workbook
+            && single.is_some_and(|ordinal| self.spec(ordinal).kind == "row")
     }
 
     /// The `isTitle` test a `title` or `textbox` element name adds.
     fn refinement(&mut self, kinds: u128, refine: Refine) -> Result<u32> {
         for ordinal in ordinals(kinds) {
-            if find_prop(self.spec(ordinal), "isTitle").is_none() {
+            if find_prop(self.spec(ordinal).props, "isTitle").is_none() {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
                     format!(
                         "selecting title or text-box shapes of {:?} documents is not supported yet",
-                        N::FORMAT
+                        self.tables.format
                     ),
                 )
-                .with_format(N::FORMAT)
+                .with_format(self.tables.format)
                 .with_suggestion(
                     "the format does not read the isTitle property yet; query shape instead",
                 ));
@@ -707,7 +790,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
                     Some(Cow::Borrowed("use col. to select a numeric column name")),
                 ));
             }
-            let declared = find_prop(self.spec(row), name).is_some();
+            let declared = find_prop(self.spec(row).props, name).is_some();
             let property = is_row_property(name);
             if !forced && attribute && !property && !declared {
                 return Err(invalid_selector(
@@ -766,7 +849,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             }
             return Ok(());
         }
-        let sheet = N::Kind::from_name("sheet")
+        let sheet = (self.tables.from_name)("sheet")
             .map(|kind| self.ordinal(kind))
             .transpose()?
             .ok_or_else(|| unsupported("header-row predicates in a format without worksheets"))?;
@@ -921,8 +1004,8 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
     ) -> Result<(TargetKey, Target)> {
         let spec = self.spec(ordinal);
         if name.eq_ignore_ascii_case("style") {
-            let prop = find_prop(spec, "style").map(|(index, _)| index);
-            let styled = find_prop(spec, "styleName").map(|(index, _)| index);
+            let prop = find_prop(spec.props, "style").map(|(index, _)| index);
+            let styled = find_prop(spec.props, "styleName").map(|(index, _)| index);
             return Ok((
                 TargetKey::Style(prop, styled),
                 Target::Style {
@@ -932,16 +1015,16 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
                 },
             ));
         }
-        let declared = find_prop(spec, name).or_else(|| {
-            let canonical = spec.kind.name();
+        let declared = find_prop(spec.props, name).or_else(|| {
+            let canonical = spec.kind;
             KEY_ALIASES
                 .iter()
                 .find(|(family, element, alias, _)| {
-                    *family == N::Kind::VOCABULARY.family
+                    *family == self.tables.vocabulary.family
                         && *element == canonical
                         && alias.eq_ignore_ascii_case(name)
                 })
-                .and_then(|(_, _, _, key)| find_prop(spec, key))
+                .and_then(|(_, _, _, key)| find_prop(spec.props, key))
         });
         if let Some((index, prop)) = declared {
             return Ok((
@@ -953,17 +1036,17 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             ));
         }
         if name.eq_ignore_ascii_case("text")
-            || (name.eq_ignore_ascii_case("value") && spec.kind.name() == VALUE_ELEMENT)
+            || (name.eq_ignore_ascii_case("value") && spec.kind == VALUE_ELEMENT)
         {
             return Ok((TargetKey::Text, Target::Text(test(None))));
         }
         if name.eq_ignore_ascii_case("type") {
             return Ok((TargetKey::Type, Target::Type(test(None))));
         }
-        for gap in N::SPEC.gaps {
+        for gap in self.tables.gaps {
             if let Subject::PropertyWire { element, key } = gap.subject {
-                if element == spec.name() && key.eq_ignore_ascii_case(name) {
-                    return Err(gap.error().with_format(N::FORMAT));
+                if element == spec.name && key.eq_ignore_ascii_case(name) {
+                    return Err(gap.error().with_format(self.tables.format));
                 }
             }
         }
@@ -1004,18 +1087,18 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         let mut table = vec![None; self.kind_count()];
         let mut any = false;
         for ordinal in ordinals(kinds) {
-            if let Some((index, _)) = find_prop(self.spec(ordinal), "alt") {
+            if let Some((index, _)) = find_prop(self.spec(ordinal).props, "alt") {
                 table[ordinal] = Some(index);
                 any = true;
             }
         }
         if !any {
-            for gap in N::SPEC.gaps {
+            for gap in self.tables.gaps {
                 if let Subject::PropertyWire { element, key } = gap.subject {
                     if key == "alt"
-                        && ordinals(kinds).any(|ordinal| self.spec(ordinal).name() == element)
+                        && ordinals(kinds).any(|ordinal| self.spec(ordinal).name == element)
                     {
-                        return Err(gap.error().with_format(N::FORMAT));
+                        return Err(gap.error().with_format(self.tables.format));
                     }
                 }
             }
@@ -1046,11 +1129,11 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         let Element::Named(name) = compound.element() else {
             return None;
         };
-        if N::Kind::VOCABULARY.canonical(name).is_some() {
+        if self.tables.vocabulary.canonical(name).is_some() {
             return None;
         }
         ordinals(kinds)
-            .any(|ordinal| find_prop(self.spec(ordinal), name).is_some())
+            .any(|ordinal| find_prop(self.spec(ordinal).props, name).is_some())
             .then(|| name.to_string())
     }
 
@@ -1134,11 +1217,11 @@ enum TargetKey {
 }
 
 /// The index and spec of the property `name` (ASCII case-insensitive).
-fn find_prop<K>(spec: &ElementSpec<K>, name: &str) -> Option<(u16, &'static PropSpec)> {
-    spec.props
+fn find_prop(props: &'static [PropSpec], name: &str) -> Option<(u16, &'static PropSpec)> {
+    props
         .iter()
         .position(|prop| prop.access.get && prop.name.eq_ignore_ascii_case(name))
-        .and_then(|index| Some((u16::try_from(index).ok()?, &spec.props[index])))
+        .and_then(|index| Some((u16::try_from(index).ok()?, &props[index])))
 }
 
 /// The key without a `col.` or `column.` prefix (ASCII case-insensitive),
