@@ -1,9 +1,9 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
-use super::format::Styles;
+use super::format::{Styles, rgb};
 use crate::error::Result;
-use crate::report::{Category, Location, Reason, Recorder};
+use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::{
     bridge,
     model::*,
@@ -34,6 +34,8 @@ pub(in crate::word) fn read_model(
     rendering.finish(&mut doc.0, rec)?;
     if resolve_source {
         rendering.resolve_source(&mut doc.0, source.raw(), rec)?;
+    } else if target == FileFormat::Docx {
+        rendering.apply_mark_colors(&mut doc.0, source.raw());
     }
     bridge::count(&doc.0, rec);
     Ok((doc, rendering.defaults))
@@ -108,11 +110,7 @@ fn field(
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(
-            format,
-            raw.language_defaults().primary.map(|v| v.value()),
-            rec,
-        )?;
+        audit_run(format, raw, Location::Document, None, rec)?;
         styles.run(format, raw)
     } else {
         RunProps::default()
@@ -447,8 +445,8 @@ pub(super) fn lower(
     }
     doc.defaults.paragraph = default
         .paragraph()
-        .map(|p| styles.paragraph(&p.paragraph))
-        .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default()));
+        .map(|p| styles.paragraph(&p.paragraph, raw))
+        .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default(), raw));
     budget.charge(
         retained::run_heap(&doc.defaults.run) + retained::para_heap(&doc.defaults.paragraph),
     )?;
@@ -662,6 +660,20 @@ pub(super) fn lower(
         };
         budget.reserve(notes, 1)?;
         let index = notes.len();
+        audit_run(
+            &note.formatting,
+            raw,
+            Location::Note {
+                story: if note.is_footnote {
+                    Story::Footnote
+                } else {
+                    Story::Endnote
+                },
+                index,
+            },
+            None,
+            rec,
+        )?;
         let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
             budget.reserve(&mut para.inlines, 1)?;
@@ -829,7 +841,7 @@ pub(super) fn lower(
                     start = stop;
                 }
                 if let Some(f) = next {
-                    audit_run(f, raw.language_defaults().primary.map(|v| v.value()), rec)?;
+                    audit_run(f, raw, Location::Document, None, rec)?;
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
@@ -960,13 +972,27 @@ pub(super) fn lower(
     // The RTF iterator yields all body paragraphs before the tables.
     // Tables already have positioned events. Stop before cloning any of
     // them, and release each paragraph's formatted runs after lowering it.
-    for element in raw.iter_elements().take(raw.paragraph_count()) {
+    for (index, element) in raw.iter_elements().take(raw.paragraph_count()).enumerate() {
         let litchi_rtf::DocumentElement::Paragraph(para) = element else {
             break;
         };
+        // Raw blocks include a separate paragraph terminator with the final
+        // run's formatting. Audit only the text spans that are projected.
+        let location = Location::Paragraph {
+            story: Story::Main,
+            index,
+        };
+        audit_paragraph(&para.properties, location, rec)?;
+        let mut previous = None;
+        for run in &para.runs {
+            if previous != Some(&run.formatting) {
+                audit_run(&run.formatting, raw, location, previous, rec)?;
+                previous = Some(&run.formatting);
+            }
+        }
         let mut paragraph = Paragraph {
             props: styles
-                .paragraph(&para.properties)
+                .paragraph(&para.properties, raw)
                 .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
@@ -1429,7 +1455,7 @@ fn resources(
             paragraph: s
                 .paragraph
                 .as_ref()
-                .map(|v| styles.paragraph(v))
+                .map(|v| styles.paragraph(v, source.raw()))
                 .unwrap_or_default(),
             table: None,
         };
@@ -1888,7 +1914,7 @@ fn section_props(
                 inlines.extend(items);
             }
             text_items(&mut inlines, &p.text[from..], &props, budget)?;
-            let props = styles.paragraph(&p.paragraph);
+            let props = styles.paragraph(&p.paragraph, raw);
             budget.charge(retained::para_heap(&props))?;
             budget.reserve(&mut blocks, 1)?;
             blocks.push(Block::Paragraph(Paragraph {
@@ -1913,15 +1939,6 @@ fn section_props(
         *slot = Some(blocks);
     }
     Ok(())
-}
-
-fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<litchi_core::RGBColor> {
-    let t = raw.color_table();
-    if t.is_automatic(id) {
-        return None;
-    }
-    let c = t.colors().get(usize::from(id))?;
-    Some(litchi_core::RGBColor::new(c.red, c.green, c.blue))
 }
 
 fn cell_border(b: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
@@ -2080,27 +2097,34 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             unsupported(rec, Category::Fonts)?;
         }
     }
-    let default_language = t.language_defaults().primary.map(|id| id.value());
-    let automatic = t.color_table().colors().is_empty() || t.color_table().is_automatic(0);
-    for b in t.blocks() {
-        audit_run(&b.formatting, default_language, rec)?;
-        audit_paragraph(&b.paragraph, automatic, rec)?;
-    }
-    for note in source.notes() {
-        audit_run(&note.formatting, default_language, rec)?;
-    }
+    let mut header_index = 0;
+    let mut footer_index = 0;
     for section in source.sections() {
         for hf in &section.headers_footers {
+            use r::HeaderFooterType as H;
+            let (story, index) = match hf.header_type {
+                H::Header | H::HeaderFirst | H::HeaderLeft | H::HeaderRight => {
+                    (Story::Header, &mut header_index)
+                },
+                H::Footer | H::FooterFirst | H::FooterLeft | H::FooterRight => {
+                    (Story::Footer, &mut footer_index)
+                },
+            };
             for p in &hf.paragraphs {
-                audit_run(&p.formatting, default_language, rec)?;
-                audit_paragraph(&p.paragraph, automatic, rec)?;
+                let location = Location::Paragraph {
+                    story,
+                    index: *index,
+                };
+                *index += 1;
+                audit_run(&p.formatting, t, location, None, rec)?;
+                audit_paragraph(&p.paragraph, location, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
-        audit_run(&s.formatting, default_language, rec)?;
+        audit_run(&s.formatting, t, Location::Document, None, rec)?;
         if let Some(p) = &s.paragraph {
-            audit_paragraph(p, automatic, rec)?;
+            audit_paragraph(p, Location::Document, rec)?;
         }
     }
     Ok(())
@@ -2109,9 +2133,31 @@ macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$
 
 fn audit_run(
     f: &r::Formatting,
-    default_language: Option<u16>,
+    raw: &r::Tree<'_>,
+    location: Location,
+    previous: Option<&r::Formatting>,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
+    let default_language = raw.language_defaults().primary.map(|id| id.value());
+    let background = f
+        .character_shading
+        .and_then(|s| s.background_color)
+        .or(f.background_color);
+    if let Some(id) = f.highlight_color
+        && rgb(raw, id).is_some()
+        && previous
+            .is_none_or(|p| differs!(p, f, background_color, character_shading, highlight_color))
+        && super::format::highlight(raw, id).is_none()
+    {
+        let reason = Reason::UnmappedSourceItem {
+            name: format!("RTF highlight{id}"),
+        };
+        if background.is_some() {
+            rec.dropped(Category::CharacterFormatting, location, reason)?;
+        } else {
+            rec.degraded(Category::CharacterFormatting, location, reason)?;
+        }
+    }
     let base = r::Formatting::default();
     let unmapped_associated = r::AssociatedCharacterFormatting {
         bold: None,
@@ -2129,7 +2175,14 @@ fn audit_run(
         || (f.east_asian_language_no_proof.is_some()
             && f.east_asian_language_no_proof != f.east_asian_language)
         || f.underline == r::UnderlineStyle::Hairline
-        || (f.background_color.is_some() && f.highlight_color.is_some())
+        || f.character_shading.is_some_and(|s| {
+            s.amount.is_some_and(|n| n != 0)
+                || s.pattern.is_some()
+                || s.foreground_color.is_some()
+                || (f.background_color.is_some()
+                    && s.background_color.is_some()
+                    && f.background_color != s.background_color)
+        })
         || differs!(
             f,
             base,
@@ -2137,7 +2190,6 @@ fn audit_run(
             fit_text,
             emphasis_mark,
             character_border,
-            character_shading,
             character_grid,
             character_type,
             insert_rsid,
@@ -2145,16 +2197,19 @@ fn audit_run(
             char_style_rsid
         )
     {
-        unsupported(rec, Category::CharacterFormatting)?;
+        rec.degraded(
+            Category::CharacterFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(())
 }
-fn audit_paragraph(p: &r::Paragraph, automatic: bool, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_paragraph(p: &r::Paragraph, location: Location, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
     let mut shading = p.shading;
-    if automatic && shading.background_color == Some(0) {
-        shading.background_color = None;
-    }
+    // The background is mapped separately. Source index checks use raw tokens.
+    shading.background_color = None;
     if shading != Default::default()
         || p.spacing_policy.list_before.is_some()
         || p.spacing_policy.list_after.is_some()
@@ -2175,7 +2230,11 @@ fn audit_paragraph(p: &r::Paragraph, automatic: bool, rec: &mut Recorder<'_>) ->
             paragraph_rsid
         )
     {
-        unsupported(rec, Category::ParagraphFormatting)?;
+        rec.degraded(
+            Category::ParagraphFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(())
 }

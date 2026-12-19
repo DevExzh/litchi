@@ -5,4 +5,4 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-pub use model::Tree;
+pub use model::{OuterCellEnd, Tree};

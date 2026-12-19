@@ -3,6 +3,7 @@
 
 use litchi_doc::body_text::Story as DocStory;
 use litchi_doc::parts::headers::HeaderFooterType;
+use litchi_doc::parts::pap;
 use litchi_doc::{Element, Paragraph as DocParagraph, Run as DocRun};
 
 use super::{Mark, NoteStory, Reader, position, read_error};
@@ -35,6 +36,22 @@ impl Context {
             Self::HeaderFooter { header: false } => Story::Footer,
         }
     }
+}
+
+/// The frame properties that must agree before two losses can be joined.
+#[derive(PartialEq, Eq)]
+pub(super) struct Frame {
+    width: Option<u16>,
+    height: Option<pap::FrameHeight>,
+    horizontal: Option<pap::FrameHorizontalPosition>,
+    vertical: Option<pap::FrameVerticalPosition>,
+    anchor: Option<pap::FrameAnchor>,
+    flow: Option<pap::FrameTextFlow>,
+    wrap: Option<pap::FrameTextWrap>,
+    horizontal_gap: Option<i16>,
+    vertical_gap: Option<i16>,
+    no_overlap: bool,
+    table_depth: u32,
 }
 
 /// The field nesting state of a paragraph walk.
@@ -88,9 +105,12 @@ impl Reader<'_, '_, '_> {
         range: Option<(u32, u32)>,
         context: Context,
     ) -> Result<Vec<(u32, Block)>> {
+        self.last_frame = None;
         let blocks = self.document.story_blocks(story).map_err(read_error)?;
         let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
-        let mut out = Vec::new();
+        // A complete story contributes one model block per source block.
+        // A note or header range can be a tiny slice of the same story.
+        let mut out = Vec::with_capacity(if range.is_none() { blocks.len() } else { 0 });
         for block in blocks.iter() {
             let cp = block.cp_range();
             if let Some((start, end)) = range
@@ -305,6 +325,45 @@ impl Reader<'_, '_, '_> {
     ) -> Result<Paragraph> {
         let location = self.next_location(context.story());
         let pap = paragraph.properties();
+        if pap.frame_width.is_some()
+            || pap.frame_height.is_some()
+            || pap.frame_horizontal_position.is_some()
+            || pap.frame_vertical_position.is_some()
+            || pap.frame_anchor.is_some()
+            || pap.frame_text_flow.is_some()
+        {
+            let frame = Frame {
+                width: pap.frame_width,
+                height: pap.frame_height,
+                horizontal: pap.frame_horizontal_position,
+                vertical: pap.frame_vertical_position,
+                anchor: pap.frame_anchor,
+                flow: pap.frame_text_flow,
+                wrap: pap.text_wrap,
+                horizontal_gap: pap.dxa_from_text,
+                vertical_gap: pap.dya_from_text,
+                no_overlap: pap.no_allow_overlap,
+                table_depth: pap.table_depth(),
+            };
+            let previous = self
+                .last_frame
+                .as_ref()
+                .filter(|(prior, _)| *prior == frame)
+                .map(|(_, slot)| *slot);
+            let slot = self.recorder.paragraph_loss(
+                Category::ParagraphFormatting,
+                location,
+                "PAP.frame",
+                previous,
+            )?;
+            self.last_frame = Some((frame, slot));
+        } else {
+            self.last_frame = None;
+        }
+        if pap.drop_cap.is_some() {
+            self.recorder
+                .unmapped(Category::ParagraphFormatting, location, "PAP.dropCap")?;
+        }
         let style_index = pap.style_index.unwrap_or(0);
         let (base_para, base_pap) = self.para_base(style_index);
         let mut props = super::props::para_props(pap).minus(base_para);
@@ -321,11 +380,12 @@ impl Reader<'_, '_, '_> {
                 props.numbering = numbering;
             }
         }
-        let mut inlines = Vec::new();
         let mut fields = FieldState::default();
         let mut mark = RunProps::default();
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
+        // Most paragraphs have one run. Long sequences can coalesce.
+        let mut inlines = Vec::with_capacity(run_count.min(4));
         for (index, run) in runs.enumerate() {
             let inherited = !self.adjusted_styles.is_empty()
                 && (self.adjusted_styles.contains(&style_index)
@@ -1158,6 +1218,9 @@ fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
 
 /// Joins adjacent text items of one formatting.
 fn merge_text(inlines: &mut Vec<Inline>) {
+    if inlines.len() == inlines.capacity() && inlines.len() <= 1 {
+        return;
+    }
     let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in inlines.drain(..) {
         if let (

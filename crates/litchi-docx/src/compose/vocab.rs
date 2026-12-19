@@ -121,6 +121,7 @@ pub(crate) fn parse_border(token: &str) -> Option<BorderStyle> {
 
 /// `ST_Shd` tokens by `ipat` code.
 const SHADING: &[(u8, &str)] = &[
+    (ShadingPattern::NIL.0, "nil"),
     (0, "clear"),
     (1, "solid"),
     (2, "pct5"),
@@ -187,10 +188,7 @@ pub(crate) fn shading(pattern: ShadingPattern) -> (&'static str, bool) {
 }
 
 pub(crate) fn parse_shading(token: &str) -> Option<ShadingPattern> {
-    match token {
-        "nil" => Some(ShadingPattern(0)),
-        _ => value(SHADING, token).map(ShadingPattern),
-    }
+    value(SHADING, token).map(ShadingPattern)
 }
 
 /// `ST_NumberFormat` tokens by DOC `nfc` code.

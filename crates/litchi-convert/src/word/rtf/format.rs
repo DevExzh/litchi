@@ -19,29 +19,68 @@ pub(in crate::word) fn language(id: u16, default: Option<u16>) -> u16 {
         .unwrap_or(id)
 }
 
+const HIGHLIGHTS: &[(Highlight, RGBColor)] = &[
+    (Highlight::Black, RGBColor::new(0, 0, 0)),
+    (Highlight::Blue, RGBColor::new(0, 0, 255)),
+    (Highlight::Cyan, RGBColor::new(0, 255, 255)),
+    (Highlight::Green, RGBColor::new(0, 255, 0)),
+    (Highlight::Magenta, RGBColor::new(255, 0, 255)),
+    (Highlight::Red, RGBColor::new(255, 0, 0)),
+    (Highlight::Yellow, RGBColor::new(255, 255, 0)),
+    (Highlight::White, RGBColor::new(255, 255, 255)),
+    (Highlight::DarkBlue, RGBColor::new(0, 0, 128)),
+    (Highlight::DarkCyan, RGBColor::new(0, 128, 128)),
+    (Highlight::DarkGreen, RGBColor::new(0, 128, 0)),
+    (Highlight::DarkMagenta, RGBColor::new(128, 0, 128)),
+    (Highlight::DarkRed, RGBColor::new(128, 0, 0)),
+    (Highlight::DarkYellow, RGBColor::new(128, 128, 0)),
+    (Highlight::DarkGray, RGBColor::new(128, 128, 128)),
+    (Highlight::LightGray, RGBColor::new(192, 192, 192)),
+];
+
+pub(super) fn highlight_color(value: Highlight) -> Option<RGBColor> {
+    HIGHLIGHTS
+        .iter()
+        .find_map(|&(kind, color)| (kind == value).then_some(color))
+}
+
+pub(super) fn highlight(raw: &r::Tree<'_>, id: u16) -> Option<Highlight> {
+    if raw.color_table().is_automatic(id) || (id == 0 && raw.color_table().colors().is_empty()) {
+        return Some(Highlight::None);
+    }
+    let color = rgb(raw, id)?;
+    HIGHLIGHTS
+        .iter()
+        .find_map(|&(kind, rgb)| (color == rgb).then_some(kind))
+}
+
+pub(super) fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<RGBColor> {
+    let t = raw.color_table();
+    if t.is_automatic(id) {
+        return None;
+    }
+    let c = t.colors().get(usize::from(id))?;
+    Some(RGBColor::new(c.red, c.green, c.blue))
+}
+
 impl Styles {
     pub(super) fn run(&self, f: &r::Formatting, raw: &r::Tree<'_>) -> RunProps {
-        let color = |index| {
-            let t = raw.color_table();
-            (!t.is_automatic(index))
-                .then(|| {
-                    t.colors()
-                        .get(usize::from(index))
-                        .map(|c| RGBColor::new(c.red, c.green, c.blue))
-                })
-                .flatten()
-        };
+        let color = |index| rgb(raw, index);
         let font = raw
             .font_table()
             .get(f.font_ref)
             .map(|font| font.name.to_string());
+        // Highlight and character shading can coexist. An arbitrary RTF
+        // highlight outside the Word palette can only be shown as shading.
+        let highlight = f.highlight_color.and_then(|id| highlight(raw, id));
         let shading = f
-            .background_color
-            .or(f.highlight_color)
-            .and_then(color)
-            .map(|fill| Shading {
+            .character_shading
+            .and_then(|s| s.background_color)
+            .or(f.background_color)
+            .or(f.highlight_color.filter(|_| highlight.is_none()))
+            .map(|index| Shading {
                 color: None,
-                fill: Some(fill),
+                fill: color(index),
                 pattern: ShadingPattern(0),
             });
         RunProps {
@@ -89,6 +128,7 @@ impl Styles {
             },
             color: Some(color(f.color_ref)),
             underline_color: f.underline_color.and_then(color),
+            highlight,
             shading,
             spacing: match f.character_positioning.expansion {
                 r::CharacterExpansion::QuarterPoints(n) => n.checked_mul(5),
@@ -117,12 +157,23 @@ impl Styles {
         }
     }
 
-    pub(super) fn paragraph(&self, p: &r::Paragraph) -> ParaProps {
+    pub(super) fn paragraph(&self, p: &r::Paragraph, raw: &r::Tree<'_>) -> ParaProps {
         let logical = &p.logical_indentation;
         let mut props = ParaProps {
             style: p
                 .paragraph_style
                 .and_then(|id| self.paragraphs.get(&id).copied()),
+            // Without a colour table, cbpat0 is the implicit background.
+            // A populated table can instead define an actual colour at zero.
+            shading: p
+                .shading
+                .background_color
+                .filter(|&id| id != 0 || !raw.color_table().colors().is_empty())
+                .map(|id| Shading {
+                    fill: rgb(raw, id),
+                    color: None,
+                    pattern: ShadingPattern(0),
+                }),
             alignment: Some(match p.alignment {
                 r::Alignment::Left => Alignment::Left,
                 r::Alignment::Right => Alignment::Right,

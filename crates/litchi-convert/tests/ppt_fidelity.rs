@@ -871,3 +871,477 @@ fn title_edit_converts_as_a_title_placeholder() {
         .unwrap();
     assert!(title.contains("type=\"title\""), "{title}");
 }
+
+#[test]
+fn master_direction_and_script_font_reach_the_same_pptx_level() {
+    use litchi_convert::{Error, Location, OnLoss, Reason};
+    let bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let ppt = source.presentation().unwrap();
+    let masters = ppt.masters().unwrap();
+    let styles = masters.main()[0].text_styles().unwrap();
+    let level = &styles.iter().find(|s| s.text_type == 1).unwrap().levels[0];
+    assert_eq!(level.paragraph.get_value("textDirection"), Some(1));
+    assert_eq!(level.paragraph.get_value("defaultTabSize"), Some(283));
+    let index = usize::try_from(level.character.get_value("asian.font.index").unwrap()).unwrap();
+    let fonts = ppt.fonts().unwrap();
+    let expected = &fonts.collection(litchi_ppt::FontScope::Base).unwrap().fonts[index].name;
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&output).unwrap();
+    let (para, run) = &deck.masters[0].body_style.levels[0];
+    assert_eq!(para.right_to_left, Some(true));
+    assert_eq!(run.east_asian.as_ref(), Some(expected));
+    for field in ["wrapFlags", "defaultTabSize"] {
+        let key = format!("TxMasterStyleAtom.{field}");
+        assert!(
+            converted
+                .report
+                .findings_in(Category::ParagraphFormatting)
+                .any(|f| f.location == Location::Master { index: 0 }
+                    && matches!(&f.reason, Reason::UnmappedSourceItem{name} if name==&key))
+        );
+    }
+    assert!(matches!(
+        convert(
+            bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+#[test]
+fn master_bullet_uses_the_source_scheme_and_reports_unmapped_shadow() {
+    use litchi_pptx::authoring::{Bullet, Color, SchemeSlot};
+    let bytes = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let ppt = source.presentation().unwrap();
+    let masters = ppt.masters().unwrap();
+    let styles = masters.main()[0].text_styles().unwrap();
+    let body = styles.iter().find(|s| s.text_type == 1).unwrap();
+    assert_eq!(
+        body.levels[0].paragraph.get_value("bullet.color"),
+        Some(0x0500_0000)
+    );
+    let converted = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&output).unwrap();
+    let para = &deck.masters[0].body_style.levels[0].0;
+    assert!(
+        matches!(
+            para.bullet,
+            Bullet::Char {
+                color: Some(Color::Scheme(SchemeSlot::Accent(1), _)),
+                ..
+            }
+        ),
+        "{:?}",
+        para.bullet
+    );
+    assert!(converted.report.findings_in(Category::CharacterFormatting).any(|f|
+        matches!(&f.reason, litchi_convert::Reason::UnmappedSourceItem{name} if name.ends_with(".shadow"))));
+}
+
+// Change fields inside fixed-length TextPFException and TextCFException
+// records. Offsets are in the fixture's PowerPoint Document stream.
+fn with_text_fields(source: &[u8], edits: &[(usize, &[u8])]) -> Vec<u8> {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use std::sync::Arc;
+    let file = SharedOleFile::open(
+        Arc::new(litchi_core::OwnedSource::new(source.to_vec())),
+        Default::default(),
+    )
+    .unwrap();
+    let stream = "PowerPoint Document";
+    let data = file.open_stream(&[stream]).unwrap();
+    let splices = edits
+        .iter()
+        .map(|&(start, replacement)| {
+            SameLengthStreamSplice::new(
+                vec![stream.to_owned()],
+                start as u64,
+                Arc::from(&data[start..start + replacement.len()]),
+                Arc::from(replacement),
+            )
+        })
+        .collect();
+    let mut output = Vec::new();
+    file.plan_same_length_stream_splices(splices, Default::default())
+        .unwrap()
+        .write_to(&mut output)
+        .unwrap();
+    output
+}
+
+#[test]
+fn slide_bullet_colour_overrides_the_master_without_enabling_bullets_again() {
+    let bytes = bullet_slide(0x24, 4, &0xfe00ff00u32.to_le_bytes());
+    let (pkg, _) = reopen(&bytes);
+    let opc = pkg.opc().unwrap();
+    let slide = xml(opc, "/ppt/slides/slide3.xml");
+    assert!(
+        slide.contains(r#"<a:buClr><a:srgbClr val="00FF00""#),
+        "{slide}"
+    );
+    assert!(
+        xml(opc, "/ppt/slideMasters/slideMaster1.xml")
+            .contains(r#"<a:buClr><a:srgbClr val="FF0000""#)
+    );
+}
+
+#[test]
+fn explicit_slide_baseline_and_strike_resets_cancel_master_values() {
+    let src = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    for (master_at, value, mask, attribute) in [
+        (19612, 30u16, 0x80000u32, "baseline=\"0\""),
+        (19596, 256, 0x100, "strike=\"noStrike\""),
+    ] {
+        let style = [
+            93u32.to_le_bytes().as_slice(),
+            &0u16.to_le_bytes(),
+            &0x200000u32.to_le_bytes(),
+            &0u16.to_le_bytes(),
+            &93u32.to_le_bytes(),
+            &mask.to_le_bytes(),
+            &0u16.to_le_bytes(),
+        ]
+        .concat();
+        let bytes = with_text_fields(src, &[(4727, &style), (master_at, &value.to_le_bytes())]);
+        let (pkg, report) = reopen(&bytes);
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide2.xml");
+        assert!(slide.contains(attribute), "{attribute}: {slide}");
+        let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+        let run = &deck.masters[0].body_style.levels[0].1;
+        if mask == 0x100 {
+            assert_eq!(run.strike, Some(true));
+        } else {
+            assert_eq!(run.baseline, Some(0));
+            assert!(report.findings_in(Category::CharacterFormatting).any(|f| matches!(
+                &f.reason, litchi_convert::Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.baselineInheritance"
+            )));
+            // The preceding slide has no reset. Its text retains the raised baseline.
+            assert!(
+                xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml").contains("baseline=\"30000\"")
+            );
+        }
+    }
+}
+
+#[test]
+fn subtitle_direction_uses_its_own_master_exception() {
+    let src = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    for rtl in [0u16, 1] {
+        let bytes = with_text_fields(
+            src,
+            &[
+                (19954, &0x200d01u32.to_le_bytes()),
+                (19966, &rtl.to_le_bytes()),
+            ],
+        );
+        let (pkg, _) = reopen(&bytes);
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+        let subtitle = slide
+            .split("type=\"subTitle\"")
+            .nth(1)
+            .unwrap()
+            .split("</p:sp>")
+            .next()
+            .unwrap();
+        assert!(subtitle.contains(&format!("rtl=\"{rtl}\"")), "{subtitle}");
+    }
+}
+
+#[test]
+fn wrap_flags_only_report_masked_departures_from_office_defaults() {
+    use litchi_convert::{OnLoss, Reason};
+    let src = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for (mask, value, loss) in [
+        (0x20000, 1u16, false),
+        (0x20000, 0, true),
+        (0xe0000, 7, false),
+        (0xe0000, 0, true),
+    ] {
+        let mask = (0x31fdffu32 | mask).to_le_bytes();
+        let value = value.to_le_bytes();
+        let mut edits = Vec::new();
+        for offset in [3461, 3531, 3775] {
+            edits.push((offset + 10, mask.as_slice()));
+            edits.push((offset + 44, value.as_slice()));
+        }
+        let bytes = with_text_fields(src, &edits);
+        let result = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+        litchi_pptx::Package::from_bytes(&result.output).unwrap();
+        assert_eq!(result.report.findings_in(Category::ParagraphFormatting).any(|f| matches!(&f.reason,Reason::UnmappedSourceItem{name} if name=="TxMasterStyleAtom.wrapFlags")),loss);
+        assert_eq!(
+            convert(
+                &bytes,
+                FileFormat::Pptx,
+                &Options::new().on_loss(OnLoss::Fail)
+            )
+            .is_err(),
+            loss,
+            "{:?}",
+            result.report
+        );
+    }
+}
+
+#[test]
+fn print_master_shapes_have_distinct_source_locations() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
+    let source = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let result = convert(source, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let opc = pkg.opc().unwrap();
+    assert!(xml(opc, "/ppt/notesMasters/notesMaster1.xml").contains("<p:notesMaster"));
+    assert!(xml(opc, "/ppt/handoutMasters/handoutMaster1.xml").contains("<p:handoutMaster"));
+    let locations: Vec<_>=result.report.findings_in(Category::ParagraphFormatting)
+        .filter(|f|matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="TextPFRun.wrapFlags"))
+        .map(|f|f.location).collect();
+    for container in [ShapeContainer::NotesMaster, ShapeContainer::HandoutMaster] {
+        for index in [0, 3] {
+            let location = Location::Shape { container, index };
+            assert_eq!(
+                locations.iter().filter(|&&l| l == location).count(),
+                1,
+                "{locations:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sparse_master_levels_inherit_enablement_but_supply_their_own_values() {
+    use litchi_pptx::authoring::Bullet;
+
+    let tracked = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    let result = convert(tracked, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+    let levels = &deck.masters[0].body_style.levels;
+    for (level, expected) in [45000, 75000, 45000, 75000, 45000].into_iter().enumerate() {
+        assert!(
+            matches!(levels[level].0.bullet, Bullet::Char {size: Some(value), ..} if value == expected)
+        );
+    }
+
+    // The first body level enables all three fields. The second either
+    // supplies just their values or explicitly cancels them.
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for cancel in [false, true] {
+        let level = if cancel {
+            [
+                0x50eu32.to_le_bytes().as_slice(),
+                &0u16.to_le_bytes(),
+                &432u16.to_le_bytes(),
+                &288u16.to_le_bytes(),
+                &0x20000u32.to_le_bytes(),
+                &24u16.to_le_bytes(),
+            ]
+            .concat()
+        } else {
+            [
+                0x70u32.to_le_bytes().as_slice(),
+                &0u16.to_le_bytes(),
+                &120u16.to_le_bytes(),
+                &0xfe00ff00u32.to_le_bytes(),
+                &0u32.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let input = with_text_fields(source, &[(3545, &15u16.to_le_bytes()), (3601, &level)]);
+        let (pkg, _) = reopen(&input);
+        let master = xml(pkg.opc().unwrap(), "/ppt/slideMasters/slideMaster1.xml");
+        let second = master
+            .split("<p:bodyStyle>")
+            .nth(1)
+            .unwrap()
+            .split("<a:lvl2pPr")
+            .nth(1)
+            .unwrap()
+            .split("</a:lvl2pPr>")
+            .next()
+            .unwrap();
+        if cancel {
+            for field in ["buFont", "buSzPct", "buClr"] {
+                assert!(!second.contains(field), "{second}");
+            }
+        } else {
+            for value in [
+                r#"buFont typeface="Aptos""#,
+                r#"buSzPct val="120000""#,
+                r#"srgbClr val="00FF00""#,
+            ] {
+                assert!(second.contains(value), "{second}");
+            }
+        }
+    }
+}
+
+#[test]
+fn inherited_bullet_sizes_preserve_percentages_and_report_absolute_points() {
+    use litchi_convert::{Error, OnLoss, Reason};
+    use litchi_pptx::authoring::Bullet;
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.ppt"
+    );
+    for size in [-4001i16, -4000, -24, -15, -1, 0, 24, 25, 80, 400, 401] {
+        // The second body level sets a size and inherits hasBullet from level one.
+        let level = [
+            0x148u32.to_le_bytes().as_slice(),
+            &8u16.to_le_bytes(),
+            &size.to_le_bytes(),
+            &432u16.to_le_bytes(),
+            &0x20000u32.to_le_bytes(),
+            &24u16.to_le_bytes(),
+        ]
+        .concat();
+        let input = with_text_fields(source, &[(3601, &level)]);
+        let output = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
+        let reopened = litchi_pptx::Package::from_bytes(&output.output).unwrap();
+        let deck = litchi_pptx::authoring::read(&reopened).unwrap();
+        let strict = convert(
+            &input,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail),
+        );
+        if !(25..=400).contains(&size) {
+            let expected = if (-4000..=-1).contains(&size) {
+                "TxMasterStyleAtom.bullet.size.points"
+            } else {
+                "TxMasterStyleAtom.bullet.size"
+            };
+            assert!(
+                matches!(strict,Err(Error::LossRefused{finding})
+                if matches!(&finding.reason,Reason::UnmappedSourceItem{name} if name==expected)),
+                "{size}"
+            );
+            continue;
+        }
+        assert!(strict.is_ok(), "{size}: {:?}", output.report);
+        let bullet = &deck.masters[0].body_style.levels[1].0.bullet;
+        let master = xml(
+            reopened.opc().unwrap(),
+            "/ppt/slideMasters/slideMaster1.xml",
+        );
+        let props = master
+            .split("<p:bodyStyle>")
+            .nth(1)
+            .unwrap()
+            .split("<a:lvl2pPr")
+            .nth(1)
+            .unwrap()
+            .split("</a:lvl2pPr>")
+            .next()
+            .unwrap();
+        let value = u32::from(size.unsigned_abs()) * 1000;
+        assert!(matches!(bullet,Bullet::Char{size:Some(v),..} if *v==value));
+        assert!(props.contains(&format!(r#"<a:buSzPct val="{value}"/>"#)));
+    }
+}
+
+// Replace the paragraph exception in the third slide and pad the character
+// runs to the same atom size, keeping all 601 source positions covered.
+fn bullet_slide(mask: u32, flags: u16, payload: &[u8]) -> Vec<u8> {
+    let src = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let mut style = [
+        601u32.to_le_bytes().as_slice(),
+        &0u16.to_le_bytes(),
+        &mask.to_le_bytes(),
+        &flags.to_le_bytes(),
+        payload,
+    ]
+    .concat();
+    for _ in 0..4 {
+        style.extend(100u32.to_le_bytes());
+        style.extend(0x20000u32.to_le_bytes());
+        style.extend(20u16.to_le_bytes());
+    }
+    if payload.len() == 2 {
+        for n in [100u32, 101] {
+            style.extend(n.to_le_bytes());
+            style.extend(0u32.to_le_bytes());
+        }
+    } else {
+        style.extend(201u32.to_le_bytes());
+        style.extend(0x60000u32.to_le_bytes());
+        style.extend(20u16.to_le_bytes());
+        style.extend(0x01000000u32.to_le_bytes());
+    }
+    assert_eq!(style.len(), 70);
+    with_text_fields(src, &[(3581, &style), (7037, &0xfe0000ffu32.to_le_bytes())])
+}
+
+#[test]
+fn masked_payloads_cannot_override_valid_master_bullet_properties() {
+    for (mask, flags, payload) in [
+        (0x41, 1, 120i16.to_le_bytes().to_vec()),
+        (0x41, 9, 120i16.to_le_bytes().to_vec()),
+        (0x11, 3, 1u16.to_le_bytes().to_vec()),
+        (0x21, 5, 0xfe00ff00u32.to_le_bytes().to_vec()),
+    ] {
+        let (pkg, _) = reopen(&bullet_slide(mask, flags, &payload));
+        let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+        let reference = &deck.masters[0].body_style.levels[0].0.bullet;
+        let body = deck.slides[2]
+            .shapes
+            .iter()
+            .filter_map(|s| s.text.as_ref())
+            .find(|b| b.paragraphs.len() > 1)
+            .unwrap();
+        for p in &body.paragraphs {
+            assert_eq!(&p.props.bullet, reference, "{mask:#x} flags={flags}");
+        }
+        let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide3.xml");
+        assert!(slide.contains(r#"<a:buSzPct val="80000"/>"#));
+    }
+}
+
+#[test]
+fn slide_absolute_bullet_size_is_reported_on_the_source_shape() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
+    let input = bullet_slide(0x48, 8, &(-15i16).to_le_bytes());
+    let (pkg, report) = reopen(&input);
+    let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide3.xml");
+    assert!(!slide.contains(r#"buSzPct val="15000""#));
+    assert!(report.findings_in(Category::ParagraphFormatting).any(|f| {
+        matches!(f.location, Location::Shape {container: ShapeContainer::Slide(2), ..}) &&
+        matches!(&f.reason, Reason::UnmappedSourceItem {name} if name=="TextPFRun.bullet.size.points")
+    }));
+}
+
+#[test]
+fn sibling_groups_do_not_restart_the_slide_shape_indices() {
+    use litchi_convert::{Location, Reason, ShapeContainer};
+    let source = include_bytes!("../../../test-data/poi/test-data/slideshow/42485.ppt");
+    let result = convert(source, FileFormat::Pptx, &Options::new()).unwrap();
+    let output = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    assert_eq!(
+        xml(output.opc().unwrap(), "/ppt/slides/slide1.xml")
+            .matches("<p:grpSp>")
+            .count(),
+        2
+    );
+    let indices: Vec<_> = result
+        .report
+        .findings_in(Category::ParagraphFormatting)
+        .filter_map(|finding| match (&finding.location, &finding.reason) {
+            (
+                Location::Shape {
+                    container: ShapeContainer::Slide(0),
+                    index,
+                },
+                Reason::UnmappedSourceItem { name },
+            ) if name == "TextPFRun.wrapFlags" => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(indices.len(), 9);
+    assert!(indices.windows(2).all(|w| w[0] < w[1]), "{indices:?}");
+}

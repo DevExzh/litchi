@@ -17,9 +17,9 @@ use litchi_doc::parts::pap::ParagraphProperties;
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::model::{
-    Block, Columns, Document, DocumentGrid, Inline, LineNumberRestart, LineNumbering, NumberFormat,
-    ParaProps, Paragraph, Protection, RunProps, Section, SectionProps, SectionStart,
-    SectionVerticalAlign, Settings,
+    Block, CellTextDirection, Columns, Document, DocumentGrid, Inline, LineNumberRestart,
+    LineNumbering, NumberFormat, ParaProps, Paragraph, Protection, RunProps, Section, SectionProps,
+    SectionStart, SectionVerticalAlign, Settings,
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
@@ -271,6 +271,7 @@ struct Reader<'d, 'r, 'o> {
     /// Decoded picture bytes the conversion may still hold.
     image_budget: u64,
     paragraph_counter: HashMap<Story, usize>,
+    last_frame: Option<(stories::Frame, usize)>,
     /// Character positions of section marks.
     section_marks: std::collections::HashSet<u32>,
     /// The text boxes written to the model, by header story and shape id.
@@ -303,6 +304,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             blip_hasher: std::collections::hash_map::RandomState::new(),
             image_budget,
             paragraph_counter: HashMap::new(),
+            last_frame: None,
             section_marks: document
                 .sections()
                 .iter()
@@ -584,6 +586,46 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                     Reason::NotRepresentable,
                 )?;
             }
+            let location = Location::Section { index };
+            if matches!(
+                section.text_flow,
+                litchi_doc::TextFlow::TopToBottomNonAsian
+                    | litchi_doc::TextFlow::HorizontalAsian
+                    | litchi_doc::TextFlow::VerticalNonAsian
+            ) {
+                self.recorder.degraded(
+                    Category::Sections,
+                    location,
+                    Reason::UnmappedSourceItem {
+                        name: format!("sprmSTextFlow.{:?}", section.text_flow),
+                    },
+                )?;
+            }
+            if section.page_borders != Default::default() {
+                self.recorder
+                    .unmapped(Category::Sections, location, "SEPX.pageBorders")?;
+            }
+            if section.paper != Default::default() {
+                self.recorder.unmapped(
+                    Category::PrintSettings,
+                    location,
+                    "SEPX.paperSourceAndKind",
+                )?;
+            }
+            if section.notes != Default::default() {
+                self.recorder.unmapped(
+                    Category::FootnotesEndnotes,
+                    location,
+                    "SEPX.noteSettings",
+                )?;
+            }
+            if section.page_grid.character_pitch_adjustment != 0 {
+                self.recorder.unmapped(
+                    Category::Sections,
+                    location,
+                    "SEPX.characterPitchAdjustment",
+                )?;
+            }
             let (headers, footers) = self.read_headers_footers(header_section)?;
             self.model.sections.push(Section {
                 end,
@@ -829,7 +871,7 @@ fn text_start(paragraphs: &[litchi_doc::Paragraph]) -> Option<u32> {
 }
 
 fn section_props(section: &litchi_doc::section::Section) -> SectionProps {
-    use litchi_doc::section::{BreakKind, PageOrientation, VerticalJustification};
+    use litchi_doc::section::{BreakKind, PageOrientation, TextFlow, VerticalJustification};
     let page = &section.page;
     let columns = match &section.columns {
         litchi_doc::section::columns::Layout::Even {
@@ -906,7 +948,15 @@ fn section_props(section: &litchi_doc::section::Section) -> SectionProps {
                 litchi_doc::section::LineNumberRestart::Continuous => LineNumberRestart::Continuous,
             },
         }),
-        text_direction: None,
+        text_direction: match section.text_flow {
+            // Section flow uses MSOTXFL ([MS-ODRAW] 2.4.5), whose numeric
+            // values differ from the text direction stored on table cells.
+            TextFlow::HorizontalNonAsian | TextFlow::HorizontalAsian => None,
+            TextFlow::TopToBottomAsian
+            | TextFlow::TopToBottomNonAsian
+            | TextFlow::VerticalNonAsian => Some(CellTextDirection::TopToBottomRightToLeft),
+            TextFlow::BottomToTop => Some(CellTextDirection::BottomToTopLeftToRight),
+        },
         line_pitch: section.page_grid.line_pitch_twips.map(u32::from),
         document_grid: match section.page_grid.mode {
             litchi_doc::section::PageGridMode::Disabled => DocumentGrid::None,

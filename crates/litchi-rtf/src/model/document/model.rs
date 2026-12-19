@@ -16,6 +16,26 @@ use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::Path;
 
+/// A top-level table cell and the control that ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OuterCellEnd {
+    /// Index of the table in [`Tree::tables`].
+    pub table: usize,
+    /// Row within the table.
+    pub row: usize,
+    /// Cell within the row.
+    pub cell: usize,
+    /// Offset of the `\cell` or `\row` control in the parser's decoded
+    /// source text, as given to the visitor of
+    /// [`crate::Package::from_bytes_with_context_visitor`]. It is not a byte
+    /// offset into the caller's input. A cell ended by other content or by
+    /// the end of the document has none.
+    pub terminator: Option<usize>,
+}
+
+type SourceVisitor<'a> = dyn FnMut(crate::read::SourceToken<'_>, usize, &Tree<'_>) + 'a;
+
 const MAX_ROOT_SHAPES: usize = 65_536;
 const MAX_ROOT_SHAPE_GROUPS: usize = 16_384;
 const FILE_READ_CHUNK_BYTES: usize = 16 * 1024;
@@ -453,7 +473,7 @@ impl<'a> Tree<'a> {
     fn parse_transport(
         bytes: &[u8],
         options: OpenOptions,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
@@ -523,7 +543,7 @@ impl<'a> Tree<'a> {
     pub(crate) fn parse_observing(
         bytes: &[u8],
         options: OpenOptions,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let mut document = Self::parse_transport(bytes, options, visitor)?;
         let mut source = Vec::new();
@@ -587,7 +607,7 @@ impl<'a> Tree<'a> {
         transport: &[u8],
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
-        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+        visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         // Create arena for temporary allocations during parsing
@@ -651,7 +671,7 @@ impl<'a> Tree<'a> {
                     },
                     _ => SourceToken::Text,
                 };
-                visit(item);
+                visit(item, span.start, &document);
             }
         }
         Ok(document)
@@ -1213,6 +1233,20 @@ impl<'a> Tree<'a> {
     /// Source provenance of destination text stories.
     pub(crate) fn text_provenance(&self) -> &crate::model::provenance::TextProvenance {
         &self.text_provenance
+    }
+
+    /// The top-level table cell at `ordinal` in parse order, and where the
+    /// control that ended it starts.
+    #[must_use]
+    pub fn outer_cell_end(&self, ordinal: usize) -> Option<OuterCellEnd> {
+        self.text_provenance
+            .cell_end(ordinal)
+            .map(|((table, row, cell), terminator)| OuterCellEnd {
+                table,
+                row,
+                cell,
+                terminator,
+            })
     }
 
     /// Get all tables in the document.

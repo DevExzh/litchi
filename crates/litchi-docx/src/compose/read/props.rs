@@ -80,13 +80,23 @@ pub(super) fn border(node: Option<Node<'_>>) -> Option<Border> {
 /// A `w:shd` element.
 pub(super) fn shading(node: Option<Node<'_>>) -> Option<Shading> {
     let node = node?;
+    use crate::compose::model::ShadingPattern;
+    // A disabled or unrecognised pattern must never activate a dormant fill.
+    let pattern = node
+        .attr("val")
+        .and_then(vocab::parse_shading)
+        .unwrap_or(ShadingPattern::NIL);
+    if pattern == ShadingPattern::NIL {
+        return Some(Shading {
+            color: None,
+            fill: None,
+            pattern,
+        });
+    }
     Some(Shading {
         color: color(node.attr("color")).flatten(),
         fill: color(node.attr("fill")).flatten(),
-        pattern: node
-            .attr("val")
-            .and_then(vocab::parse_shading)
-            .unwrap_or(crate::compose::model::ShadingPattern(0)),
+        pattern,
     })
 }
 

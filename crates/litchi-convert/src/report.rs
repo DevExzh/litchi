@@ -233,6 +233,10 @@ pub enum ShapeContainer {
     Master(usize),
     /// A slide layout, by zero-based layout index.
     Layout(usize),
+    /// The notes master.
+    NotesMaster,
+    /// The handout master.
+    HandoutMaster,
     /// The notes page of a slide, by zero-based slide index.
     NotesPage(usize),
 }
@@ -252,6 +256,15 @@ pub enum Location {
         story: Story,
         /// The paragraph index within the story.
         index: usize,
+    },
+    /// Consecutive paragraphs in one story with the same loss.
+    ParagraphRange {
+        /// The affected story.
+        story: Story,
+        /// Zero-based index of the first paragraph.
+        first: usize,
+        /// Number of affected paragraphs, including the first.
+        count: usize,
     },
     /// A table of the main story.
     Table {
@@ -353,12 +366,17 @@ pub enum Location {
         /// The layout index.
         index: usize,
     },
+    /// The notes master.
+    NotesMaster,
+    /// The handout master.
+    HandoutMaster,
     /// The notes page of a slide.
     NotesPage {
         /// The slide index.
         slide: usize,
     },
-    /// A shape, by index in its container's shape tree.
+    /// A shape, by index in its container's shape tree. Binary PowerPoint
+    /// drawings count groups and their children in preorder.
     Shape {
         /// The container.
         container: ShapeContainer,
@@ -610,6 +628,13 @@ pub enum Reason {
     CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.
     UnreadableSource,
+    /// An RTF colour selector could not be resolved in the source palette.
+    UnreadableColorSelector {
+        /// Control word without the leading backslash.
+        control: String,
+        /// Original signed decimal argument, including digits lost in lexer repair.
+        index: String,
+    },
     /// A legacy file's property-set stream is unreadable (its own sector
     /// chain is broken), so the properties it supplies were not carried; the
     /// other stream's properties were.
@@ -652,7 +677,7 @@ pub enum Reason {
     },
     /// An explicit source item is outside the verified conversion subset.
     UnmappedSourceItem {
-        /// Qualified element, attribute or RTF control with its source context.
+        /// Source field, element, attribute or RTF control with its context.
         name: String,
     },
     /// A top-level compound-file stream or storage was left out of the output.
@@ -1042,6 +1067,61 @@ impl<'options> Recorder<'options> {
         reason: Reason,
     ) -> Result<()> {
         self.loss(Finding::dropped(category, location, reason))
+    }
+
+    /// Records an explicit source property omitted from the target.
+    pub(crate) fn unmapped(
+        &mut self,
+        category: Category,
+        location: Location,
+        name: &str,
+    ) -> Result<()> {
+        self.dropped(
+            category,
+            location,
+            Reason::UnmappedSourceItem {
+                name: name.to_owned(),
+            },
+        )
+    }
+
+    /// Extend the preceding group in place even if there are intervening
+    /// findings for other properties. An over-budget group stays omitted.
+    #[cfg(feature = "word")]
+    pub(crate) fn paragraph_loss(
+        &mut self,
+        category: Category,
+        location: Location,
+        property: &str,
+        previous: Option<usize>,
+    ) -> Result<usize> {
+        if let Some(slot) = previous
+            && let Location::Paragraph { story, index } = location
+        {
+            let Some(finding) = self.report.findings.get_mut(slot) else {
+                return Ok(slot);
+            };
+            let (prior_story, first, count) = match finding.location {
+                Location::Paragraph { story, index } => (story, index, 1),
+                Location::ParagraphRange {
+                    story,
+                    first,
+                    count,
+                } => (story, first, count),
+                _ => unreachable!("paragraph loss always references paragraphs"),
+            };
+            if prior_story == story && first + count == index {
+                finding.location = Location::ParagraphRange {
+                    story,
+                    first,
+                    count: count + 1,
+                };
+                return Ok(slot);
+            }
+        }
+        let slot = self.report.findings.len();
+        self.unmapped(category, location, property)?;
+        Ok(slot)
     }
 
     /// Ends the conversion with its output.

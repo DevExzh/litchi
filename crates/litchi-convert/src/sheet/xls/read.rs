@@ -958,6 +958,7 @@ fn fill(fill: &litchi_xls::CellFill) -> Fill {
         P::LightUp => Pattern::LightUp,
         P::LightGrid => Pattern::LightGrid,
         P::LightTrellis => Pattern::LightTrellis,
+        P::Gray0625 => Pattern::Gray0625,
         _ => Pattern::Gray125,
     };
     if pattern == Pattern::None {
@@ -1389,6 +1390,8 @@ fn read_sheet(
         ]);
         model.center_horizontally = setup.is_horizontally_centered();
         model.center_vertically = setup.is_vertically_centered();
+        model.print_gridlines = setup.print_gridlines();
+        model.print_headings = setup.print_headers();
         (model.header, model.footer) = crate::sheet::model::repeating_sections(
             Some(setup.header()),
             Some(setup.footer()),
@@ -1396,13 +1399,66 @@ fn read_sheet(
             location,
             recorder,
         )?;
-        if setup.header_footer().is_some_and(|extra| {
-            !extra.even_header().is_empty()
-                || !extra.first_header().is_empty()
-                || !extra.even_footer().is_empty()
-                || !extra.first_footer().is_empty()
-        }) {
-            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        if let Some(extra) = setup.header_footer() {
+            // An enabled alternate with empty text suppresses the ordinary
+            // header and footer. Dropping the switch restores both.
+            // The two layout switches default to true in SpreadsheetML.
+            for (omitted, field) in [
+                (extra.diff_first(), "HeaderFooter.differentFirst"),
+                (extra.diff_odd_even(), "HeaderFooter.differentOddEven"),
+                (!extra.scale_with_doc(), "HeaderFooter.scaleWithDoc"),
+                (!extra.align_margins(), "HeaderFooter.alignWithMargins"),
+            ] {
+                if omitted {
+                    recorder.unmapped(Category::HeadersFooters, location, field)?;
+                }
+            }
+            for (text, field) in [
+                (extra.even_header(), "HeaderFooter.evenHeader"),
+                (extra.even_footer(), "HeaderFooter.evenFooter"),
+                (extra.first_header(), "HeaderFooter.firstHeader"),
+                (extra.first_footer(), "HeaderFooter.firstFooter"),
+            ] {
+                if !text.is_empty() {
+                    recorder.unmapped(Category::HeadersFooters, location, field)?;
+                }
+            }
+        }
+        for (present, field) in [
+            (
+                print.print_order() == litchi_xls::PrintOrder::OverThenDown,
+                "Setup.pageOrder",
+            ),
+            (print.is_black_and_white(), "Setup.blackAndWhite"),
+            (print.is_draft_quality(), "Setup.draft"),
+            (
+                print.comments() != litchi_xls::PrintComments::None,
+                "Setup.cellComments",
+            ),
+            (
+                print.errors() != litchi_xls::PrintErrors::Displayed,
+                "Setup.errors",
+            ),
+            (
+                print.copies().is_some_and(|count| count > 1),
+                "Setup.copies",
+            ),
+            (
+                print.horizontal_resolution_dpi().is_some_and(|dpi| dpi > 0),
+                "Setup.horizontalDpi",
+            ),
+            (
+                print.vertical_resolution_dpi().is_some_and(|dpi| dpi > 0),
+                "Setup.verticalDpi",
+            ),
+            (
+                !setup.printer_driver_data().is_empty(),
+                "PLS.printerDriverData",
+            ),
+        ] {
+            if present {
+                recorder.unmapped(Category::PrintSettings, location, field)?;
+            }
         }
     }
     let protection = worksheet.protection();

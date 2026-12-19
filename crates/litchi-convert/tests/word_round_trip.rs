@@ -1783,3 +1783,163 @@ fn underline_before_a_character_style_is_ambiguous_even_after_a_reset() {
         );
     }
 }
+
+#[test]
+fn doc_section_flow_survives_and_omitted_borders_refuse_strict_publication() {
+    use litchi_convert::{Location, Reason, convert_file};
+    use litchi_doc::{Border, Borders, Color, Style, TextFlow};
+    use litchi_docx::compose::CellTextDirection as Flow;
+
+    for (flow, expected) in [
+        (TextFlow::TopToBottomAsian, Flow::TopToBottomRightToLeft),
+        (TextFlow::BottomToTop, Flow::BottomToTopLeftToRight),
+    ] {
+        let mut builder = litchi_doc::Builder::new();
+        builder.add_paragraph("Direction").unwrap();
+        builder.set_section_text_flow(flow);
+        builder
+            .set_section_page_borders(Borders {
+                top: Some(Border {
+                    style: Style::Single,
+                    width_eighth_points: 8,
+                    color: Color::Red,
+                    spacing_points: 4,
+                    shadow: false,
+                    frame: false,
+                }),
+                ..Borders::default()
+            })
+            .unwrap();
+        let input = builder.build().unwrap().to_bytes().unwrap();
+        let doc = litchi_doc::Package::from_bytes(&input).unwrap().document();
+        assert_eq!(doc.sections()[0].text_flow, flow);
+        assert!(doc.sections()[0].page_borders.top.is_some());
+        let result = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+        let output = litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let (model, _) = litchi_docx::compose::read(&output).unwrap();
+        assert_eq!(model.sections[0].props.text_direction, Some(expected));
+        let loss = result.report.findings_in(Category::Sections).find(|f|
+            matches!(&f.reason, Reason::UnmappedSourceItem {name} if name=="SEPX.pageBorders")
+        ).unwrap();
+        assert_eq!(loss.location, Location::Section { index: 0 });
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("flow.doc");
+        let dest = dir.path().join("flow.docx");
+        std::fs::write(&src, input).unwrap();
+        assert!(
+            matches!(convert_file(src, &dest, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused{finding}) if *finding == *loss)
+        );
+        assert!(!dest.exists());
+    }
+}
+
+#[test]
+fn omitted_doc_layout_properties_identify_their_source_while_text_survives() {
+    use litchi_convert::{Location, Reason};
+    for (path, category, property) in [
+        (
+            "govdocs1/doc/168065.doc",
+            Category::PrintSettings,
+            "SEPX.paperSourceAndKind",
+        ),
+        (
+            "govdocs1/doc/102760.doc",
+            Category::FootnotesEndnotes,
+            "SEPX.noteSettings",
+        ),
+        (
+            "ole/doc/3endnotes.doc",
+            Category::Sections,
+            "SEPX.characterPitchAdjustment",
+        ),
+        (
+            "govdocs1/doc/065707.doc",
+            Category::ParagraphFormatting,
+            "PAP.frame",
+        ),
+        (
+            "poi/test-data/document/test.doc",
+            Category::ParagraphFormatting,
+            "PAP.dropCap",
+        ),
+    ] {
+        let input = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data")
+                .join(path),
+        )
+        .unwrap();
+        let result = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+        let finding = result
+            .report
+            .findings_in(category)
+            .find(|f| matches!(&f.reason, Reason::UnmappedSourceItem { name } if name == property))
+            .unwrap_or_else(|| panic!("{path} {property}"));
+        if category == Category::ParagraphFormatting {
+            assert!(matches!(
+                finding.location,
+                Location::Paragraph { .. } | Location::ParagraphRange { count: 2.., .. }
+            ));
+        } else {
+            assert!(matches!(finding.location, Location::Section { .. }));
+        }
+        let before = word_snapshot(&input, FileFormat::Doc);
+        let after = word_snapshot(&result.output, FileFormat::Docx);
+        assert_eq!(after.body, before.body, "{path}");
+    }
+}
+
+#[test]
+fn identical_adjacent_frame_losses_share_a_range_without_hiding_changes() {
+    use litchi_convert::{Location, Reason, Story};
+    let mut builder = litchi_doc::Builder::new();
+    for width in [Some(72), Some(72), Some(72), Some(100), None, Some(100)] {
+        builder
+            .add_paragraph_with_format(
+                "text",
+                Default::default(),
+                litchi_doc::ParagraphFormatting {
+                    frame_width: width,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let source = builder.build().unwrap().to_bytes().unwrap();
+    let result = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    assert_eq!(
+        word_snapshot(&source, FileFormat::Doc).body,
+        word_snapshot(&result.output, FileFormat::Docx).body
+    );
+    let locations = result
+        .report
+        .findings()
+        .iter()
+        .filter_map(|f| {
+            matches!(&f.reason, Reason::UnmappedSourceItem{name} if name=="PAP.frame")
+                .then_some(f.location)
+        })
+        .collect::<Vec<_>>();
+    let story = Story::Main;
+    assert_eq!(
+        locations,
+        [
+            Location::ParagraphRange {
+                story,
+                first: 0,
+                count: 3
+            },
+            Location::Paragraph { story, index: 3 },
+            Location::Paragraph { story, index: 5 }
+        ]
+    );
+    let limited = convert(
+        &source,
+        FileFormat::Docx,
+        &Options::new().limits(litchi_convert::Limits::new().max_findings(1)),
+    )
+    .unwrap();
+    assert_eq!(limited.report.findings()[0].location, locations[0]);
+    assert_eq!(limited.report.omitted_findings(), 2);
+}

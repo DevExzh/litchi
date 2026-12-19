@@ -2139,8 +2139,11 @@ impl Parser<'_> {
                 state.formatting.font_size = font_size(*size)?;
             },
             ControlWord::ColorForeground(c) => {
-                state.formatting.color_ref = *c as ColorRef;
-                state.explicit_zero = *c == 0;
+                // Ignore an invalid selector instead of wrapping into the palette.
+                if let Ok(index) = ColorRef::try_from(*c) {
+                    state.formatting.color_ref = index;
+                    state.explicit_zero = index == 0;
+                }
             },
             ControlWord::ColorBackground(value) => {
                 state.formatting.background_color =
@@ -2268,7 +2271,11 @@ impl Parser<'_> {
                 state.formatting.character_positioning.set_kerning(*n)?;
                 state.formatting.kerning = *n;
             },
-            ControlWord::Highlight(c) => state.formatting.highlight_color = Some(*c as ColorRef),
+            ControlWord::Highlight(c) => {
+                if let Ok(index) = ColorRef::try_from(*c) {
+                    state.formatting.highlight_color = Some(index);
+                }
+            },
             ControlWord::Plain => {
                 // Reset to default formatting
                 state.formatting = Formatting::default();

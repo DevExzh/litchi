@@ -1731,3 +1731,253 @@ fn worksheet_extension_findings_have_a_stable_order() {
         );
     }
 }
+
+#[test]
+fn biff_print_flags_survive_and_unmapped_options_identify_the_sheet() {
+    use litchi_convert::{Error, Location, OnLoss, convert_file};
+    let path = fixture("microsoft-office/excel/excel-interaction-print.xls");
+    let input = std::fs::read(&path).unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let setup = source
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap()
+        .page_setup()
+        .unwrap();
+    assert!(setup.print_headers() && setup.print_gridlines());
+    assert_eq!(setup.print_setup().starting_page_number(), Some(3));
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = open(&result.output);
+    let sheet = xml(&output, "/xl/worksheets/sheet1.xml");
+    assert!(sheet.contains("headings=\"1\""));
+    assert!(sheet.contains("gridLines=\"1\""));
+    assert!(sheet.contains("firstPageNumber=\"3\""), "{sheet}");
+    for name in ["Setup.pageOrder", "Setup.cellComments"] {
+        assert!(result.report.findings_in(Category::PrintSettings).any(|finding| {
+            finding.location == Location::Sheet { sheet: 0 }
+                && matches!(&finding.reason, Reason::UnmappedSourceItem { name: actual } if actual == name)
+        }), "{name}: {:?}",result.report.findings());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("sheet.xlsx");
+    std::fs::write(&destination, b"original").unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert_file(path, &destination, &strict),
+        Err(Error::LossRefused { .. })
+    ));
+    assert_eq!(std::fs::read(destination).unwrap(), b"original");
+}
+
+#[test]
+fn fine_gray_fill_keeps_its_density() {
+    use litchi_xls::writer::book::{self, Book, Cell, Fill, Pattern, Sheet, Value, Xf};
+    let mut source = Book::default();
+    source.styles.fills.push(Fill {
+        pattern: Pattern::Gray0625,
+        ..Fill::default()
+    });
+    source.styles.cell_xfs.push(Xf {
+        fill: 1,
+        ..Xf::default()
+    });
+    let mut sheet = Sheet::new("Patterns");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 1,
+        value: Value::Number(10.0),
+        formula: None,
+    });
+    source.sheets.push(sheet);
+    let input = book::write(&source).unwrap().package.to_bytes().unwrap();
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = open(&result.output);
+    assert!(xml(&output, "/xl/styles.xml").contains("patternType=\"gray0625\""));
+    let back = convert(&result.output, FileFormat::Xls, &Options::new()).unwrap();
+    let package = litchi_xls::Package::from_bytes(&back.output).unwrap();
+    assert!(
+        package
+            .reader_ref()
+            .unwrap()
+            .extended_formats()
+            .iter()
+            .any(|xf| xf.is_cell_format()
+                && xf.fill().pattern() == litchi_xls::FillPattern::Gray0625)
+    );
+}
+
+#[test]
+fn alternate_footers_and_printer_options_are_not_silently_discarded() {
+    use litchi_convert::{Error, Location, OnLoss};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+    let mut book = Builder::new();
+    let sheet = book.add_worksheet("Print").unwrap();
+    book.write_string(sheet, 0, 0, "Content").unwrap();
+    let mut extra = litchi_xls::HeaderFooter::default();
+    extra.set_even(String::new(), "&CEven".to_owned()).unwrap();
+    extra
+        .set_first(String::new(), "&CFirst".to_owned())
+        .unwrap();
+    book.set_page_setup(
+        sheet,
+        PageSetupOptions {
+            footer: "&COdd".to_owned(),
+            header_footer: Some(extra),
+            black_and_white: true,
+            draft_quality: true,
+            errors: litchi_xls::PrintErrors::Dashes,
+            printer_driver_data: Some(vec![0x5a; 32]),
+            horizontal_resolution_dpi: 300,
+            vertical_resolution_dpi: 600,
+            copies: 3,
+            ..PageSetupOptions::default()
+        },
+    )
+    .unwrap();
+    let input = book.build().unwrap().to_bytes().unwrap();
+    let converted = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let pkg = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    let sheet = pkg.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(
+        sheet.print_settings().unwrap().footer.as_deref(),
+        Some("&COdd")
+    );
+    for (category, fields) in [
+        (
+            Category::HeadersFooters,
+            &["HeaderFooter.evenFooter", "HeaderFooter.firstFooter"][..],
+        ),
+        (
+            Category::PrintSettings,
+            &[
+                "Setup.blackAndWhite",
+                "Setup.draft",
+                "Setup.errors",
+                "Setup.horizontalDpi",
+                "Setup.verticalDpi",
+                "Setup.copies",
+                "PLS.printerDriverData",
+            ][..],
+        ),
+    ] {
+        for &field in fields {
+            assert!(
+                converted
+                    .report
+                    .findings_in(category)
+                    .any(|f| f.location == Location::Sheet { sheet: 0 }
+                        && matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == field)),
+                "{field}"
+            );
+        }
+    }
+    assert!(
+        matches!(convert(&input, FileFormat::Xlsx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused{finding}) if finding.category == Category::HeadersFooters)
+    );
+}
+
+#[test]
+fn blank_alternates_suppress_ordinary_print_text_and_block_strict_export() {
+    use litchi_convert::{Error, Location, OnLoss, convert_file};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("print.xls");
+    let output = dir.path().join("print.xlsx");
+    for (first, name) in [
+        (true, "HeaderFooter.differentFirst"),
+        (false, "HeaderFooter.differentOddEven"),
+    ] {
+        let mut book = Builder::new();
+        let sheet = book.add_worksheet("Print").unwrap();
+        let mut alternate = litchi_xls::HeaderFooter::default();
+        if first {
+            alternate.set_first(String::new(), String::new()).unwrap();
+        } else {
+            alternate.set_even(String::new(), String::new()).unwrap();
+        }
+        book.set_page_setup(
+            sheet,
+            PageSetupOptions {
+                header: "&LSection".into(),
+                footer: "&CPrint".into(),
+                header_footer: Some(alternate),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bytes = book.build().unwrap().to_bytes().unwrap();
+        std::fs::write(&input, &bytes).unwrap();
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let sheet_xml = open(&result.output);
+        let text = xml(&sheet_xml, "/xl/worksheets/sheet1.xml");
+        assert!(text.contains("&amp;CPrint") && text.contains("&amp;LSection"));
+        let finding = result
+            .report
+            .findings_in(Category::HeadersFooters)
+            .next()
+            .unwrap();
+        assert_eq!(finding.location, Location::Sheet { sheet: 0 });
+        assert!(matches!(&finding.reason, Reason::UnmappedSourceItem{name: n} if n == name));
+        std::fs::write(&output, b"unchanged").unwrap();
+        assert!(
+            matches!(convert_file(&input,&output,&Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused{finding: refused}) if refused.as_ref() == finding)
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"unchanged");
+    }
+}
+
+#[test]
+fn nondefault_header_layout_switches_are_reported_independently() {
+    use litchi_convert::{Error, Location, OnLoss};
+    use litchi_xls::writer::{Builder, PageSetupOptions};
+
+    for scale in [false, true] {
+        for align in [false, true] {
+            let mut book = Builder::new();
+            let sheet = book.add_worksheet("Print").unwrap();
+            let mut flags = litchi_xls::HeaderFooter::default();
+            flags.set_scale_with_doc(scale);
+            flags.set_align_margins(align);
+            book.set_page_setup(
+                sheet,
+                PageSetupOptions {
+                    footer: "&LPrint".into(),
+                    left_margin_inches: 2.0,
+                    header_footer: Some(flags),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let bytes = book.build().unwrap().to_bytes().unwrap();
+            let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+            let output = open(&result.output);
+            assert!(xml(&output, "/xl/worksheets/sheet1.xml").contains("&amp;LPrint"));
+            for (name, retained) in [
+                ("HeaderFooter.scaleWithDoc", scale),
+                ("HeaderFooter.alignWithMargins", align),
+            ] {
+                let count = result.report.findings_in(Category::HeadersFooters).filter(|f|
+                    f.location == Location::Sheet{sheet:0} && matches!(&f.reason,Reason::UnmappedSourceItem{name:field} if field==name)).count();
+                assert_eq!(count, usize::from(!retained), "{name}");
+            }
+            let strict = convert(
+                &bytes,
+                FileFormat::Xlsx,
+                &Options::new().on_loss(OnLoss::Fail),
+            );
+            if scale && align {
+                assert!(strict.is_ok(), "{strict:?}");
+            } else {
+                assert!(
+                    matches!(strict, Err(Error::LossRefused{finding}) if finding.category==Category::HeadersFooters)
+                );
+            }
+        }
+    }
+}

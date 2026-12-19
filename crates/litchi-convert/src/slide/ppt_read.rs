@@ -5,6 +5,9 @@
 //! from the `ClientTextbox` records or the slide-list text body they
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
+mod inheritance;
+use inheritance::{BulletLosses, BulletStyle, Level, MasterText, nondefault_wrap};
+
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, RGBColor};
@@ -250,7 +253,9 @@ fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {
 enum Host {
     Slide(usize),
     Master(usize),
-    PrintMaster,
+    Layout(usize),
+    NotesMaster,
+    HandoutMaster,
 }
 
 impl Host {
@@ -258,7 +263,9 @@ impl Host {
         match self {
             Self::Slide(index) => ShapeContainer::Slide(index),
             Self::Master(index) => ShapeContainer::Master(index),
-            Self::PrintMaster => ShapeContainer::Document,
+            Self::Layout(index) => ShapeContainer::Layout(index),
+            Self::NotesMaster => ShapeContainer::NotesMaster,
+            Self::HandoutMaster => ShapeContainer::HandoutMaster,
         }
     }
 
@@ -266,7 +273,9 @@ impl Host {
         match self {
             Self::Slide(slide) => Location::Slide { slide },
             Self::Master(index) => Location::Master { index },
-            Self::PrintMaster => Location::Document,
+            Self::Layout(index) => Location::Layout { index },
+            Self::NotesMaster => Location::NotesMaster,
+            Self::HandoutMaster => Location::HandoutMaster,
         }
     }
 }
@@ -276,6 +285,8 @@ struct Reader<'p, 'r, 'o> {
     presentation: &'p Presentation,
     recorder: &'r mut Recorder<'o>,
     fonts: Vec<String>,
+    master_text: Vec<MasterText>,
+    active_master: Option<usize>,
     /// BLIP store index (1-based) to model image.
     images: HashMap<u32, Option<ImageRef>>,
     deck_images: Vec<Image>,
@@ -328,6 +339,8 @@ pub(crate) fn read(
         presentation: &presentation,
         recorder,
         fonts,
+        master_text: Vec::new(),
+        active_master: None,
         images: HashMap::new(),
         deck_images: Vec::new(),
         slide_ids,
@@ -525,6 +538,7 @@ impl Reader<'_, '_, '_> {
             .any(|main| modern_master(main.record()));
         let source_limits = presentation.source_limits();
         let mut master_headers = Vec::new();
+        let mut master_text_losses = Vec::new();
         let mut master_ids: Vec<u32> = Vec::new();
         for (index, main) in inventory.main().iter().enumerate() {
             let record = main.record();
@@ -548,7 +562,8 @@ impl Reader<'_, '_, '_> {
                     number: None,
                 },
             )?;
-            let (title_style, body_style, other_style) = self.master_styles(record);
+            let (title_style, body_style, other_style) =
+                self.master_styles(record, index, &mut master_text_losses)?;
             let theme = Theme {
                 name: None,
                 colors: theme_colors(&scheme),
@@ -601,7 +616,7 @@ impl Reader<'_, '_, '_> {
         // Each title master can provide a distinct title layout on the same main master.
         let mut title_masters = HashMap::new();
         let mut layout_for_role = HashMap::new();
-        for title in inventory.title() {
+        for (index, title) in inventory.title().iter().enumerate() {
             let based_on = title.based_on().master_id();
             let master = master_ids
                 .iter()
@@ -616,11 +631,11 @@ impl Reader<'_, '_, '_> {
                 layout,
                 master_headers[master].0.as_ref(),
                 self.recorder,
-                Location::Layout { index: layout },
+                Location::Layout { index },
             )?;
             let (shapes, fields) = self.drawing(
                 record,
-                Host::Master(master),
+                Host::Layout(index),
                 &[],
                 super::headers::Context {
                     saved: self.saved,
@@ -628,7 +643,7 @@ impl Reader<'_, '_, '_> {
                     number: None,
                 },
             )?;
-            let background = self.background(record, Host::Master(master))?;
+            let background = self.background(record, Host::Layout(index))?;
             deck.masters[master].layouts.push(Layout {
                 name: Some(role_name(LayoutRole::Title).to_owned()),
                 role: LayoutRole::Title,
@@ -643,21 +658,23 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::MastersLayouts, 1);
         }
 
-        for (record, dest) in [
+        for (record, dest, host) in [
             (
                 inventory.notes().map(litchi_ppt::master::Notes::record),
                 &mut deck.notes_master,
+                Host::NotesMaster,
             ),
             (
                 inventory.handout().map(litchi_ppt::master::Handout::record),
                 &mut deck.handout_master,
+                Host::HandoutMaster,
             ),
         ] {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
                 let (mut shapes, _) = self.drawing(
                     record,
-                    Host::PrintMaster,
+                    host,
                     &[],
                     super::headers::Context {
                         saved: self.saved,
@@ -675,7 +692,7 @@ impl Reader<'_, '_, '_> {
                 }
                 *dest = Some(super::model::PrintMaster {
                     shapes,
-                    background: self.background(record, Host::PrintMaster)?,
+                    background: self.background(record, host)?,
                     theme: Theme {
                         colors: theme_colors(&self.scheme),
                         ..deck.theme.clone()
@@ -685,7 +702,7 @@ impl Reader<'_, '_, '_> {
                         modern_print,
                         print_defaults.as_ref(),
                         &source_limits,
-                        Location::Document,
+                        host.location(),
                         self.recorder,
                     )?,
                 });
@@ -748,6 +765,7 @@ impl Reader<'_, '_, '_> {
                 self.recorder,
                 Location::Slide { slide: index },
             )?;
+            self.active_master = Some(master);
             let number = deck.first_slide_number.saturating_add(index as u32);
             let (mut shapes, _) = self.drawing(
                 slide.record(),
@@ -957,26 +975,53 @@ impl Reader<'_, '_, '_> {
             });
             self.recorder.converted(Category::SlideShows, 1);
         }
+        for (index, (styles, master)) in self.master_text.iter().zip(&mut deck.masters).enumerate()
+        {
+            if styles.apply_resets(master) {
+                self.recorder.degraded(
+                    Category::CharacterFormatting,
+                    Location::Master { index },
+                    Reason::UnmappedSourceItem {
+                        name: "TxMasterStyleAtom.baselineInheritance".into(),
+                    },
+                )?;
+            }
+        }
+        // Keep slide-specific losses first. Shared master settings may
+        // affect many levels and slides, so report each field once per master.
+        for (index, category, name) in master_text_losses {
+            self.recorder
+                .unmapped(category, Location::Master { index }, name)?;
+        }
         Ok(deck)
     }
 
     /// The title, body and other text styles of a main master.
-    fn master_styles(&mut self, record: &Record) -> (ListStyle, ListStyle, ListStyle) {
-        let mut title = ListStyle::default();
-        let mut body = ListStyle::default();
-        let mut other = ListStyle::default();
+    fn master_styles(
+        &mut self,
+        record: &Record,
+        index: usize,
+        losses: &mut Vec<(usize, Category, &'static str)>,
+    ) -> Result<(ListStyle, ListStyle, ListStyle)> {
+        let mut text = MasterText::default();
+        let first = losses.len();
+        let location = Location::Master { index };
         for atom in record.find_children(RecordType::TxMasterStyleAtom) {
             let Ok(style) = litchi_ppt::TextMasterStyle::parse(atom.data.as_slice(), atom.instance)
             else {
+                self.recorder.dropped(
+                    Category::MastersLayouts,
+                    location,
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             };
-            let target = match style.text_type {
-                0 => &mut title,
-                1 => &mut body,
-                4 => &mut other,
-                _ => continue,
-            };
-            for level in &style.levels {
+            if !matches!(style.text_type, 0 | 1 | 4..=8) {
+                continue;
+            }
+            let levels = &mut text.kinds[usize::from(style.text_type)];
+            levels.resize_with(style.levels.len(), Level::default);
+            for (ordinal, level) in style.levels.iter().enumerate() {
                 let paragraph = &level.paragraph;
                 let character = &level.character;
                 let value = |collection: &litchi_ppt::TextPropCollection, name: &str| {
@@ -984,56 +1029,129 @@ impl Reader<'_, '_, '_> {
                 };
                 let mut para = ParaProps {
                     align: value(paragraph, "alignment").and_then(alignment_from_raw),
+                    right_to_left: value(paragraph, "textDirection").and_then(|v| match v {
+                        0 => Some(false),
+                        1 => Some(true),
+                        _ => None,
+                    }),
                     ..ParaProps::default()
                 };
                 let margin = value(paragraph, "text.offset");
                 let bullet_offset = value(paragraph, "bullet.offset");
                 para.margin_left = margin.map(|value| master_to_emu(i64::from(value)));
-                if let (Some(margin), Some(offset)) = (margin, bullet_offset) {
-                    para.indent = Some(master_to_emu(i64::from(offset - margin)));
-                }
                 para.line_spacing = value(paragraph, "linespacing").and_then(spacing);
                 para.space_before = value(paragraph, "spacebefore").and_then(spacing);
                 para.space_after = value(paragraph, "spaceafter").and_then(spacing);
-                let flags = value(paragraph, "paragraph.flags").unwrap_or(0);
-                if value(paragraph, "paragraph.flags").is_some() {
-                    para.bullet = if flags & 0x01 != 0 {
-                        let character = value(paragraph, "bullet.char")
-                            .and_then(|code| u32::try_from(code).ok())
-                            .and_then(char::from_u32)
-                            .unwrap_or('\u{2022}');
-                        Bullet::Char {
-                            character,
-                            font: (flags & 0x02 != 0)
-                                .then(|| value(paragraph, "bullet.font"))
-                                .flatten()
-                                .and_then(|index| self.font_name(index)),
-                            size: (flags & 0x08 != 0)
-                                .then(|| value(paragraph, "bullet.size"))
-                                .flatten()
-                                .filter(|size| *size > 0)
-                                .map(|size| size.unsigned_abs() * 1000),
-                            color: None,
-                        }
-                    } else {
-                        Bullet::None
-                    };
-                }
+                let bullet = BulletStyle::master(paragraph);
                 let mut run = RunProps::default();
-                if let Some(flags) = value(character, "char.flags") {
-                    run.bold = Some(flags & 0x01 != 0);
-                    run.italic = Some(flags & 0x02 != 0);
-                    run.underline = Some(flags & 0x04 != 0);
-                }
+                let flag = |mask: u32| {
+                    let flags = value(character, "char.flags")?.cast_unsigned();
+                    (character.property_mask & mask != 0).then_some(flags & mask != 0)
+                };
+                run.bold = flag(0x01);
+                run.italic = flag(0x02);
+                run.underline = flag(0x04);
+                run.strike = flag(0x100);
+                run.baseline = value(character, "superscript")
+                    .filter(|v| (-100..=100).contains(v))
+                    .map(|v| v * 1000);
                 run.size = value(character, "font.size")
                     .filter(|size| *size > 0)
                     .map(|size| size.unsigned_abs() * 100);
-                run.latin = value(character, "font.index").and_then(|index| self.font_name(index));
+                let font = |name| value(character, name).and_then(|index| self.font_name(index));
+                let ansi = font("ansi.font.index");
+                run.latin = font("font.index").or_else(|| ansi.clone());
+                run.east_asian = font("asian.font.index");
+                run.symbol = font("symbol.font.index");
+                for (present, category, field) in [
+                    (
+                        value(character, "superscript").is_some_and(|v| !(-100..=100).contains(&v)),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.baseline",
+                    ),
+                    (
+                        value(paragraph, "textDirection").is_some_and(|v| !matches!(v, 0 | 1)),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.textDirection",
+                    ),
+                    (
+                        value(character, "asian.font.index")
+                            .is_some_and(|v| v != 65535 && run.east_asian.is_none()),
+                        Category::Fonts,
+                        "TxMasterStyleAtom.asian.font.index",
+                    ),
+                    (
+                        ansi.is_some() && ansi != run.latin,
+                        Category::Fonts,
+                        "TxMasterStyleAtom.ansi.font.index",
+                    ),
+                    (
+                        flag(0x10) == Some(true),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.shadow",
+                    ),
+                    (
+                        flag(0x200) == Some(true),
+                        Category::CharacterFormatting,
+                        "TxMasterStyleAtom.emboss",
+                    ),
+                    (
+                        value(paragraph, "wrapFlags")
+                            .is_some_and(|v| nondefault_wrap(paragraph.property_mask, v as u16)),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.wrapFlags",
+                    ),
+                    (
+                        !paragraph.tab_stops.is_empty(),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.tabStops",
+                    ),
+                    // The implicit DrawingML tab interval is one inch (576 master units).
+                    (
+                        value(paragraph, "defaultTabSize").is_some_and(|size| size != 576),
+                        Category::ParagraphFormatting,
+                        "TxMasterStyleAtom.defaultTabSize",
+                    ),
+                ] {
+                    if present && !losses[first..].iter().any(|&(_, _, name)| name == field) {
+                        losses.push((index, category, field));
+                    }
+                }
                 run.color = value(character, "font.color").and_then(|raw| self.text_color(raw));
-                target.levels.push((para, run));
+                let index = level.explicit_level.map_or(ordinal, usize::from);
+                levels[index] = Level {
+                    baseline_reset: false,
+                    para,
+                    run,
+                    bullet,
+                    offset: bullet_offset.map(|v| master_to_emu(i64::from(v))),
+                };
             }
         }
-        (title, body, other)
+        text.resolve(self);
+        // Only the base styles are written directly. Placeholder exceptions
+        // are checked with their body/title defaults at the point of use.
+        for kind in [0, 1, 4] {
+            for level in &text.kinds[kind] {
+                for (lost, field) in level.bullet.losses(self).into_iter().chain([(
+                    level.bullet.absolute_size(),
+                    "TxMasterStyleAtom.bullet.size.points",
+                )]) {
+                    if lost && !losses[first..].iter().any(|&(_, _, n)| n == field) {
+                        losses.push((index, Category::ParagraphFormatting, field));
+                    }
+                }
+            }
+        }
+        let style = |kind: usize| ListStyle {
+            levels: text.kinds[kind]
+                .iter()
+                .map(|l| (l.para.clone(), l.run.clone()))
+                .collect(),
+        };
+        let styles = (style(0), style(1), style(4));
+        self.master_text.push(text);
+        Ok(styles)
     }
 
     fn font_name(&self, index: i32) -> Option<String> {
@@ -1101,8 +1219,11 @@ impl Reader<'_, '_, '_> {
         };
         self.compact_paths = super::geometry::dense(&parsed);
         let mut shapes = Vec::with_capacity(parsed.len());
-        for (index, shape) in parsed.iter().enumerate() {
-            if let Some(converted) = self.shape(shape, host, index, outline, 0, context)? {
+        // Number the source drawing in preorder. Group and table children
+        // share the containing slide or master's index space.
+        let mut next = 0;
+        for shape in &parsed {
+            if let Some(converted) = self.shape(shape, host, &mut next, outline, 0, context)? {
                 shapes.push(converted);
             }
         }
@@ -1143,7 +1264,7 @@ impl Reader<'_, '_, '_> {
                 };
                 for shape in &shapes {
                     if shape.flags().contains(odraw::Flags::BACKGROUND) {
-                        let fill = self.fill(shape, host)?;
+                        let fill = self.fill(shape, host.location())?;
                         if !matches!(fill, Fill::Inherit) {
                             self.recorder.converted(Category::Backgrounds, 1);
                             return Ok(Some(fill));
@@ -1163,15 +1284,16 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         host: Host,
-        index: usize,
+        next: &mut usize,
         outline: &[litchi_ppt::OutlineTextBody],
         depth: usize,
         context: super::headers::Context<'_>,
     ) -> Result<Option<Shape>> {
         let location = Location::Shape {
             container: host.container(),
-            index,
+            index: *next,
         };
+        *next += 1;
         if depth > 32 {
             self.recorder
                 .dropped(Category::Shapes, location, Reason::UnreadableSource)?;
@@ -1239,7 +1361,8 @@ impl Reader<'_, '_, '_> {
             Kind::Group | Kind::Table => {
                 let bounds = shape.group_bounds().copied();
                 if kind == Kind::Table {
-                    if let Some(table) = self.table(shape, host, outline, context)? {
+                    if let Some(table) = self.table(shape, host, *next, outline, context)? {
+                        *next += shape.children().len();
                         let mut table_shape = Shape::new(shape.id(), ShapeKind::Table(table));
                         table_shape.xfrm = xfrm;
                         table_shape.name = name;
@@ -1248,9 +1371,9 @@ impl Reader<'_, '_, '_> {
                     }
                 }
                 let mut children = Vec::new();
-                for (child_index, child) in shape.children().iter().enumerate() {
+                for child in shape.children() {
                     if let Some(converted) =
-                        self.shape(child, host, child_index, outline, depth + 1, context)?
+                        self.shape(child, host, next, outline, depth + 1, context)?
                     {
                         children.push(converted);
                     }
@@ -1336,7 +1459,7 @@ impl Reader<'_, '_, '_> {
             converted.fill = if matches!(converted.kind, ShapeKind::Picture { .. }) {
                 Fill::None
             } else {
-                self.fill(shape, host)?
+                self.fill(shape, location)?
             };
             converted.line = self.line(shape, spt);
             converted.text = self.text(shape, outline, location, context)?;
@@ -1669,7 +1792,7 @@ impl Reader<'_, '_, '_> {
         Ok(Some(Geometry::Preset { preset, adjust }))
     }
 
-    fn fill(&mut self, shape: &odraw::Shape<'_>, _host: Host) -> Result<Fill> {
+    fn fill(&mut self, shape: &odraw::Shape<'_>, location: Location) -> Result<Fill> {
         let props = shape.props();
         let spt = shape.native_kind().raw();
         // Placeholders take the master's unfilled, unlined default.
@@ -1701,13 +1824,7 @@ impl Reader<'_, '_, '_> {
                     .get_int(Id::FillBlip)
                     .and_then(|value| u32::try_from(value).ok());
                 match blip {
-                    Some(blip) => match self.image(
-                        blip,
-                        Location::Shape {
-                            container: _host.container(),
-                            index: 0,
-                        },
-                    )? {
+                    Some(blip) => match self.image(blip, location)? {
                         Some(image) => Fill::Picture(image),
                         None => Fill::Solid { color, alpha },
                     },
@@ -1852,6 +1969,24 @@ impl Reader<'_, '_, '_> {
             let text = shape.text().ok().flatten().unwrap_or_default();
             return Ok(Some(plain_body(&text)));
         }
+        let runs = extractor.runs();
+        for (present, field) in [
+            (
+                runs.iter()
+                    .any(|run| run.formatting.shadow_explicit == Some(true)),
+                "TextCFRun.shadow",
+            ),
+            (
+                runs.iter()
+                    .any(|run| run.formatting.embossed_explicit == Some(true)),
+                "TextCFRun.emboss",
+            ),
+        ] {
+            if present {
+                self.recorder
+                    .unmapped(Category::CharacterFormatting, location, field)?;
+            }
+        }
         let interactions = text_links(self, shape);
         let mut fields = HashMap::new();
         match litchi_ppt::text_metachar::metachars_from_records(&records) {
@@ -1893,13 +2028,45 @@ impl Reader<'_, '_, '_> {
                     .degraded(Category::Fields, location, Reason::UnreadableSource)?
             },
         }
-        let (mut body, sites) = self.paragraphs(
+        let kind = records
+            .iter()
+            .find(|r| r.record_type == RecordType::TextHeaderAtom)
+            .and_then(|r| r.data.as_slice().get(..4))
+            .and_then(|b| b.try_into().ok())
+            .map_or(4, |b| u32::from_le_bytes(b) as usize);
+        if extractor.paragraph_runs().iter().any(|run| {
+            let f = &run.formatting;
+            f.wrap_flags_raw
+                .is_some_and(|flags| nondefault_wrap(f.property_mask, flags))
+        }) {
+            self.recorder.unmapped(
+                Category::ParagraphFormatting,
+                location,
+                "TextPFRun.wrapFlags",
+            )?;
+        }
+        let (mut body, sites, losses) = self.paragraphs(
+            kind,
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
             &interactions,
             &mut fields,
         );
+        if losses.absolute_size {
+            self.recorder.unmapped(
+                Category::ParagraphFormatting,
+                location,
+                "TextPFRun.bullet.size.points",
+            )?;
+        }
+        if losses.approximated {
+            self.recorder.degraded(
+                Category::ParagraphFormatting,
+                location,
+                Reason::Approximated,
+            )?;
+        }
         if !sites.is_empty() {
             super::headers::resolve(&mut body, &sites, context);
             self.drawing_fields.insert(shape.id(), sites);
@@ -1914,12 +2081,14 @@ impl Reader<'_, '_, '_> {
 
     fn paragraphs(
         &mut self,
+        kind: usize,
         text: &str,
         runs: &[litchi_ppt::text_run::TextRun],
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
         links: &[(usize, usize, Link)],
         fields: &mut HashMap<usize, super::headers::Marker>,
-    ) -> (TextBody, Vec<super::headers::FieldSite>) {
+    ) -> (TextBody, Vec<super::headers::FieldSite>, BulletLosses) {
+        let mut losses = BulletLosses::default();
         let mut sites = Vec::new();
         let characters: Vec<char> = text.chars().collect();
         let run_at = |position: usize| {
@@ -2011,6 +2180,7 @@ impl Reader<'_, '_, '_> {
                     props.link = None;
                     props
                 });
+                self.resolve_paragraph(kind, formatting, &mut paragraph, &mut losses);
                 body.paragraphs.push(paragraph);
                 if at_end {
                     break;
@@ -2024,11 +2194,11 @@ impl Reader<'_, '_, '_> {
         if text.ends_with('\r') && body.paragraphs.len() > 1 {
             body.paragraphs.pop();
         }
-        (body, sites)
+        (body, sites, losses)
     }
 
     fn para_props(&self, formatting: &ParagraphRunFormatting) -> ParaProps {
-        let mut props = ParaProps {
+        ParaProps {
             level: u8::try_from(formatting.indent_level.min(8)).unwrap_or(0),
             align: formatting.alignment.map(|alignment| match alignment {
                 ParagraphAlignment::Left => Align::Left,
@@ -2055,36 +2225,7 @@ impl Reader<'_, '_, '_> {
             right_to_left: formatting.text_direction.map(|direction| {
                 direction == litchi_ppt::text_run::ParagraphTextDirection::RightToLeft
             }),
-        };
-        if let Some(enabled) = formatting.bullet_enabled {
-            props.bullet = if enabled {
-                Bullet::Char {
-                    character: formatting.bullet_char().unwrap_or('\u{2022}'),
-                    font: formatting
-                        .bullet_font_enabled
-                        .filter(|enabled| *enabled)
-                        .and(formatting.bullet_font_index)
-                        .and_then(|index| self.font_name(i32::from(index))),
-                    size: formatting
-                        .bullet_size_enabled
-                        .filter(|enabled| *enabled)
-                        .and(formatting.bullet_size)
-                        .filter(|size| *size > 0)
-                        .map(|size| u32::from(size.unsigned_abs()) * 1000),
-                    color: formatting
-                        .bullet_color_enabled
-                        .filter(|enabled| *enabled)
-                        .and_then(|_| {
-                            formatting
-                                .bullet_color_raw
-                                .and_then(|raw| self.text_color(raw.cast_signed()))
-                        }),
-                }
-            } else {
-                Bullet::None
-            };
         }
-        props
     }
 
     fn run_props(&self, formatting: &TextRunFormatting) -> RunProps {
@@ -2092,7 +2233,7 @@ impl Reader<'_, '_, '_> {
             bold: formatting.bold_explicit,
             italic: formatting.italic_explicit,
             underline: formatting.underline_explicit,
-            strike: formatting.legacy_strikethrough.filter(|strike| *strike),
+            strike: formatting.legacy_strikethrough,
             size: formatting
                 .font_size
                 .filter(|size| *size > 0)
@@ -2102,7 +2243,12 @@ impl Reader<'_, '_, '_> {
                 .and_then(|raw| self.text_color(raw.cast_signed())),
             latin: formatting
                 .font_index
-                .and_then(|index| self.font_name(i32::from(index))),
+                .and_then(|index| self.font_name(i32::from(index)))
+                .or_else(|| {
+                    formatting
+                        .ansi_font_index
+                        .and_then(|index| self.font_name(i32::from(index)))
+                }),
             east_asian: formatting
                 .asian_font_index
                 .and_then(|index| self.font_name(i32::from(index))),
@@ -2112,7 +2258,6 @@ impl Reader<'_, '_, '_> {
                 .and_then(|index| self.font_name(i32::from(index))),
             baseline: formatting
                 .baseline_position
-                .filter(|position| *position != 0)
                 .map(|position| i32::from(position) * 1000),
             link: None,
         }
@@ -2122,6 +2267,7 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         host: Host,
+        first_child: usize,
         outline: &[litchi_ppt::OutlineTextBody],
         context: super::headers::Context<'_>,
     ) -> Result<Option<Table>> {
@@ -2130,8 +2276,7 @@ impl Reader<'_, '_, '_> {
             top: i64,
             right: i64,
             bottom: i64,
-            text: TextBody,
-            fill: Fill,
+            index: usize,
         }
         let mut cells = Vec::new();
         let mut lines = Vec::new();
@@ -2145,28 +2290,15 @@ impl Reader<'_, '_, '_> {
                 i64::from(anchor.right()),
                 i64::from(anchor.bottom()),
             );
-            let location = Location::Shape {
-                container: host.container(),
-                index,
-            };
             if child.kind() == Kind::Line {
                 lines.push((bounds, self.line(child, 20)));
             } else {
-                let text = self
-                    .text(child, outline, location, context)?
-                    .map(|mut text| {
-                        text.props = body_props(child.props());
-                        text
-                    })
-                    .unwrap_or_default();
-                let fill = self.fill(child, host)?;
                 cells.push(CellShape {
                     left: bounds.0,
                     top: bounds.1,
                     right: bounds.2,
                     bottom: bounds.3,
-                    text,
-                    fill,
+                    index,
                 });
             }
         }
@@ -2191,7 +2323,22 @@ impl Reader<'_, '_, '_> {
         let columns = xs.len() - 1;
         let rows = ys.len() - 1;
         let mut grid: Vec<Vec<Option<Cell>>> = vec![vec![None; columns]; rows];
+        // Wait until the grid has been accepted. Otherwise the fallback
+        // group traversal would report the same child properties twice.
         for cell in cells {
+            let child = &shape.children()[cell.index];
+            let location = Location::Shape {
+                container: host.container(),
+                index: first_child + cell.index,
+            };
+            let text = self
+                .text(child, outline, location, context)?
+                .map(|mut text| {
+                    text.props = body_props(child.props());
+                    text
+                })
+                .unwrap_or_default();
+            let fill = self.fill(child, location)?;
             let (Some(column), Some(row)) = (
                 xs.iter().position(|x| *x == cell.left),
                 ys.iter().position(|y| *y == cell.top),
@@ -2232,8 +2379,8 @@ impl Reader<'_, '_, '_> {
                 }
             }
             grid[row][column] = Some(Cell {
-                text: cell.text,
-                fill: Some(cell.fill),
+                text,
+                fill: Some(fill),
                 grid_span: u32::try_from(span_columns).unwrap_or(1),
                 row_span: u32::try_from(span_rows).unwrap_or(1),
                 borders: [None, None, None, None],

@@ -708,6 +708,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.
+- RTF and DOCX conversions keep highlights, character shading and paragraph fills separate and leave disabled shading unpainted. Reports locate invalid RTF colour selectors by story, cell or enclosing table and identify note references moved out of cells. Signed zero selects automatic colour.
 - Source-backed edits that create a relationships part now give it a content-type Override when the package has no Default for `.rels` parts, so the edited package stays valid.
 - XLOOKUP returns #N/A when nothing matches and no `if_not_found` value is given, and Pages body shape text edits report an oversized text storage as a limit error instead of invalid source.
 - Pages page text fails with a limit error instead of skipping an oversized text box, and SUM converts typed text that XLOOKUP returns as its `if_not_found` value.
