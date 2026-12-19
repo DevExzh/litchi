@@ -899,23 +899,22 @@ fn facade_xlsb_page_setup_is_typed_and_round_trips() {
     use xlsb::builder::{Builder, Worksheet};
 
     let mut sheet = Worksheet::new("Print");
-    sheet.set_page_setup(xlsb::PageSetup {
-        paper_size: Some(9),
-        scale: Some(80),
-        fit_to_page: true,
-        fit_width: Some(1),
-        fit_height: Some(2),
-        landscape: Some(true),
-        margins: Some(xlsb::Margins {
-            left: 0.7,
-            right: 0.7,
-            top: 0.5,
-            bottom: 0.5,
-            header: 0.3,
-            footer: 0.3,
-        }),
-        ..xlsb::PageSetup::default()
+    let mut setup = xlsb::PageSetup::default();
+    setup.paper_size = Some(9);
+    setup.scale = Some(80);
+    setup.fit_to_page = true;
+    setup.fit_width = Some(1);
+    setup.fit_height = Some(2);
+    setup.landscape = Some(true);
+    setup.margins = Some(xlsb::Margins {
+        left: 0.7,
+        right: 0.7,
+        top: 0.5,
+        bottom: 0.5,
+        header: 0.3,
+        footer: 0.3,
     });
+    sheet.set_page_setup(setup);
     let mut builder = Builder::new();
     builder.add_worksheet(sheet);
     let package = builder.build().unwrap();
