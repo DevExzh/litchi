@@ -33,8 +33,10 @@ use crate::settings::codec::{self, LocateHandler, Location};
 use crate::worksheet::Sheet;
 use crate::worksheet::codec::WorksheetHandler;
 
-/// Sheet hosts and empty catalogs read before structural admission.
-const MAX_UNADMITTED_HOSTS: usize = 1024;
+/// Sheet hosts and empty catalogs read before structural admission. Beyond
+/// this, the rest of the document is validated first, as the separate
+/// validation pass did, so a refusal costs little more than validation.
+const MAX_UNADMITTED_HOSTS: usize = 128;
 
 /// The outputs of the fused open passes over `content.xml`.
 #[derive(Debug)]
