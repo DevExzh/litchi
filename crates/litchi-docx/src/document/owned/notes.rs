@@ -7,6 +7,7 @@
 //! comments do. Removal strips the note and every run holding its reference.
 
 mod format;
+mod inherit;
 mod runs;
 pub use format::NoteFormat;
 

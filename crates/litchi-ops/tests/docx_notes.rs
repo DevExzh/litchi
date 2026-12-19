@@ -518,6 +518,155 @@ fn a_color_change_is_refused_where_a_text_effect_paints_the_glyphs() {
 }
 
 #[test]
+fn a_color_change_is_refused_where_an_inherited_text_effect_paints_the_glyphs() {
+    const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+    let fill = |prefix: &str, namespace: &str| {
+        format!(
+            "<w:rPr xmlns:{prefix}=\"{namespace}\"><{prefix}:textFill><{prefix}:solidFill><{prefix}:srgbClr {prefix}:val=\"00AA00\"/></{prefix}:solidFill></{prefix}:textFill></w:rPr>"
+        )
+    };
+    let outline = format!(
+        "<w:rPr xmlns:w14=\"{W14}\"><w14:textOutline w14:w=\"9525\"><w14:noFill/></w14:textOutline></w:rPr>"
+    );
+    let painted = fill("w14", W14);
+    let style = |kind: &str, id: &str, extra: &str| {
+        format!(r#"<w:style w:type="{kind}" w:styleId="{id}">{extra}</w:style>"#)
+    };
+    let based = |id: &str| format!(r#"<w:basedOn w:val="{id}"/>"#);
+    let run = |properties: &str| format!("<w:r>{properties}<w:t>First</w:t></w:r>");
+    let char_run = run(r#"<w:rPr><w:rStyle w:val="Char"/></w:rPr>"#);
+    let para =
+        |content: &str| content.replace("<w:r>", r#"<w:pPr><w:pStyle w:val="Para"/></w:pPr><w:r>"#);
+    // (styles, run markup with its paragraph properties, refused)
+    let cases: Vec<(String, String, bool)> = vec![
+        // The run's character style.
+        (style("character", "Char", &painted), char_run.clone(), true),
+        (style("character", "Char", &outline), char_run.clone(), true),
+        // A style the run's style is based on, two levels up.
+        (
+            style("character", "Char", &based("Mid"))
+                + &style("character", "Mid", &based("Top"))
+                + &style("character", "Top", &painted),
+            char_run.clone(),
+            true,
+        ),
+        // A basedOn cycle with the effect on the cycle, and without it.
+        (
+            style("character", "Char", &format!("{}{painted}", based("Loop")))
+                + &style("character", "Loop", &based("Char")),
+            run(r#"<w:rPr><w:rStyle w:val="Loop"/></w:rPr>"#),
+            true,
+        ),
+        (
+            style("character", "Char", &based("Loop")) + &style("character", "Loop", &based("Char")),
+            char_run.clone(),
+            false,
+        ),
+        // The paragraph's style and its chain.
+        (
+            style("paragraph", "Para", &based("Base")) + &style("paragraph", "Base", &painted),
+            para(&run("")),
+            true,
+        ),
+        // The document defaults.
+        (
+            format!("<w:docDefaults><w:rPrDefault>{painted}</w:rPrDefault></w:docDefaults>"),
+            run(""),
+            true,
+        ),
+        // The default paragraph and character styles of an unstyled run.
+        (
+            style("paragraph", "Normal", &painted).replace("w:styleId", r#"w:default="1" w:styleId"#),
+            run(""),
+            true,
+        ),
+        (
+            style("character", "Plain", &painted).replace("w:styleId", r#"w:default="1" w:styleId"#),
+            run(""),
+            true,
+        ),
+        // A run naming its own style does not take the default one.
+        (
+            style("character", "Plain", &painted).replace("w:styleId", r#"w:default="1" w:styleId"#)
+                + &style("character", "Char", ""),
+            char_run.clone(),
+            false,
+        ),
+        // Another prefix bound to the Word 2010 namespace counts; the usual
+        // prefix bound to another namespace does not.
+        (style("character", "Char", &fill("q", W14)), char_run.clone(), true),
+        (style("character", "Char", &fill("w14", "urn:other")), char_run.clone(), false),
+        // A change snapshot's properties are not the style's.
+        (
+            style(
+                "character",
+                "Char",
+                &format!("<w:rPr><w:rPrChange w:id=\"1\" w:author=\"A\">{painted}</w:rPrChange></w:rPr>"),
+            ),
+            char_run.clone(),
+            false,
+        ),
+        // A paragraph style named only by a paragraph change snapshot.
+        (
+            style("paragraph", "Para", &painted),
+            run("").replace(
+                "<w:r>",
+                r#"<w:pPr><w:pPrChange w:id="1" w:author="A"><w:pPr><w:pStyle w:val="Para"/></w:pPr></w:pPrChange></w:pPr><w:r>"#,
+            ),
+            false,
+        ),
+        // Styles without text effects.
+        (
+            style("character", "Char", "<w:rPr><w:b/></w:rPr>")
+                + &style("paragraph", "Para", "<w:rPr><w:i/></w:rPr>"),
+            para(&char_run),
+            false,
+        ),
+    ];
+    for kind in ["footnote", "endnote"] {
+        for (styles, content, refused) in &cases {
+            let xml = notes(kind, content);
+            let input = package_with(kind, &xml, false, None, Some(styles));
+            let path = format!("/{kind}[7]");
+            for eager in [false, true] {
+                let file = open(eager, input.clone());
+                let color = file.set(path.as_str(), props(&[("color", "#13579B")]));
+                if *refused {
+                    let error = color.unwrap_err();
+                    assert_eq!(
+                        error.code(),
+                        litchi_ops::Code::UnsupportedCapability,
+                        "{kind} {styles} {content}"
+                    );
+                    assert!(
+                        error.to_string().contains("text fill or outline"),
+                        "{error}"
+                    );
+                    // Other properties do not compete with the effect.
+                    let edited = file.set(path.as_str(), props(&[("size", "19pt")])).unwrap();
+                    assert_eq!(property(&edited, &path, "size").as_deref(), Some("19pt"));
+                } else {
+                    let edited = color.unwrap_or_else(|error| panic!("{kind} {styles}: {error}"));
+                    assert_eq!(
+                        property(&edited, &path, "color").as_deref(),
+                        Some("#13579B")
+                    );
+                    // The notes part reads as it does without a styles part.
+                    let bare = open(eager, package(kind, &xml, false))
+                        .set(path.as_str(), props(&[("color", "#13579B")]))
+                        .unwrap();
+                    let part_name = format!("word/{kind}s.xml");
+                    assert_eq!(
+                        part(&edited.to_bytes().unwrap(), &part_name),
+                        part(&bare.to_bytes().unwrap(), &part_name)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_default_namespace_part_is_refused_with_the_note_formatting_reason() {
     for kind in ["footnote", "endnote"] {
         let plain = notes(kind, "<w:r><w:t>First</w:t></w:r>")

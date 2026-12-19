@@ -1,6 +1,7 @@
 //! Direct note formatting. Run boundaries, references, paragraph marks and
 //! all unselected run properties survive a formatting-only change.
 
+use super::inherit::Inherited;
 use super::runs::{Note, PROPERTIES};
 use super::{Edit, Error, NoteKind, Package, Refusal, Result, invalid_value};
 use crate::UnderlineStyle;
@@ -119,8 +120,10 @@ impl Edit<Package> {
     /// [`Refusal::ComplexRun`] for a note without a run to format,
     /// [`Refusal::DuplicateProperty`] for a run repeating a property the
     /// change writes, [`Refusal::UnmodelledProperty`] for a color change on
-    /// a run painted by a Word 2010 text fill or outline, and
-    /// [`Refusal::InvalidPropertyValue`] for an unsupported value.
+    /// a run painted by a Word 2010 text fill or outline, its own or one it
+    /// inherits from its character style, its paragraph's style or the
+    /// document defaults, and [`Refusal::InvalidPropertyValue`] for an
+    /// unsupported value.
     pub fn format_note(
         &mut self,
         kind: NoteKind,
@@ -138,6 +141,11 @@ impl Edit<Package> {
         if runs.peek().is_none() {
             return Err(refused(Refusal::ComplexRun));
         }
+        // Only a color change reads the styles part.
+        let inherited = match format.color {
+            Some(_) => Some(Inherited::new(self.styles_payload()?)),
+            None => None,
+        };
         let mut output = Vec::new();
         let mut cursor = 0;
         for run in runs {
@@ -148,8 +156,17 @@ impl Edit<Package> {
             {
                 return Err(refused(Refusal::DuplicateProperty));
             }
-            // A text fill or outline would keep painting over the new color.
-            if run.paint && format.color.is_some() {
+            // A text fill or outline, the run's own or an inherited one,
+            // would keep painting over the new color.
+            if let Some(inherited) = &inherited
+                && (run.paint
+                    || inherited.paints(
+                        run,
+                        note.paragraphs
+                            .get(run.paragraph)
+                            .map_or(&[], Vec::as_slice),
+                    ))
+            {
                 return Err(refused(Refusal::UnmodelledProperty));
             }
             let bytes = &xml[run.range.clone()];
