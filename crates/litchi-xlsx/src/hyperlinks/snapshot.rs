@@ -1,11 +1,13 @@
 //! Immutable source-bound worksheet hyperlink state.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use litchi_core::{ExecutionContext, ExecutionError, Selector as CoreSelector};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{
-    OpcPackage, PackURI, Relationship, Relationships, SourceBackedPackage, TargetMode,
+    OpcPackage, PackURI, Relationship, Relationships, SourceBackedPackage, SourceTopologyPlan,
+    TargetMode,
 };
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
@@ -219,7 +221,11 @@ impl Snapshot {
         bytes: Vec<u8>,
         expected: &[SourceEntry],
     ) -> Result<Self> {
-        let relationships = source.reconstructed_relationships()?;
+        let worksheet_relationships = source.rewritten_relationships(&bytes, expected)?;
+        let relationships = reconstruct_relationships(
+            source.source.worksheet.uri.base_uri(),
+            &worksheet_relationships,
+        )?;
         let parsed = super::codec::parse_with_relationship_ids(&bytes, &relationships)?;
         let (values, relationship_ids) = split_parsed(parsed)?;
         if values.len() != expected.len()
@@ -240,7 +246,150 @@ impl Snapshot {
         rewritten.values = values;
         rewritten.relationship_ids = relationship_ids;
         rewritten.source.worksheet.bytes = SourcePayload::Owned(Arc::new(bytes));
+        rewritten.source.worksheet_relationships = worksheet_relationships;
         Ok(rewritten)
+    }
+
+    /// The worksheet relationships after `expected` replaces this snapshot's
+    /// hyperlinks: a hyperlink relationship no staged link references is
+    /// dropped, a kept one takes its link's current target, and a new ID is
+    /// added as an external hyperlink relationship. Every other relationship
+    /// is kept unchanged.
+    fn rewritten_relationships(
+        &self,
+        xml: &[u8],
+        expected: &[SourceEntry],
+    ) -> Result<Vec<SourceRelationship>> {
+        let mut owned = HashSet::new();
+        owned
+            .try_reserve(self.relationship_ids.len())
+            .map_err(|source| allocation("hyperlink relationship owners", source))?;
+        owned.extend(self.relationship_ids.iter().flatten().map(AsRef::as_ref));
+        let mut wanted = HashMap::new();
+        wanted
+            .try_reserve(expected.len())
+            .map_err(|source| allocation("hyperlink relationship targets", source))?;
+        for entry in expected {
+            let Some(id) = entry.relationship_id.as_deref() else {
+                continue;
+            };
+            let target = entry
+                .value
+                .external_target()
+                .ok_or_else(|| invalid("internal hyperlink cannot own a relationship"))?;
+            if wanted.insert(id, target).is_some() {
+                return Err(invalid(
+                    "XLSX hyperlink relationship IDs must be exclusively owned",
+                ));
+            }
+        }
+        let mut relationships = Vec::new();
+        relationships
+            .try_reserve_exact(self.source.worksheet_relationships.len() + wanted.len())
+            .map_err(|source| allocation("hyperlink worksheet relationships", source))?;
+        for relationship in &self.source.worksheet_relationships {
+            if !owned.contains(relationship.id.as_ref()) {
+                if wanted.contains_key(relationship.id.as_ref()) {
+                    return Err(invalid(
+                        "hyperlink relationship ID is held by another worksheet relationship",
+                    ));
+                }
+                relationships.push(relationship.clone());
+                continue;
+            }
+            if let Some(target) = wanted.remove(relationship.id.as_ref()) {
+                let mut kept = relationship.clone();
+                if kept.target.as_ref() != target {
+                    kept.target = copy_boxed(target, "hyperlink relationship target")?;
+                }
+                relationships.push(kept);
+            }
+        }
+        if !wanted.is_empty() {
+            let relationship_type = super::codec::relationship_type(xml)?;
+            for (id, target) in wanted {
+                relationships.push(SourceRelationship {
+                    id: copy_boxed(id, "hyperlink relationship ID")?,
+                    relationship_type: relationship_type.into(),
+                    target: copy_boxed(target, "hyperlink relationship target")?,
+                    mode: TargetMode::External,
+                });
+            }
+        }
+        relationships.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(relationships)
+    }
+
+    /// Every relationship ID the worksheet part owns.
+    pub(crate) fn worksheet_relationship_ids(&self) -> impl Iterator<Item = &str> {
+        self.source
+            .worksheet_relationships
+            .iter()
+            .map(|relationship| relationship.id.as_ref())
+    }
+
+    /// Whether both snapshots hold the same worksheet relationships.
+    pub(crate) fn same_relationships(&self, other: &Self) -> bool {
+        self.source.worksheet_relationships == other.source.worksheet_relationships
+    }
+
+    /// The topology plan that turns `before` into this snapshot: the
+    /// worksheet payload plus the external hyperlink relationships that were
+    /// added, retargeted or removed.
+    pub(crate) fn topology_plan_from(&self, before: &Self) -> Result<SourceTopologyPlan> {
+        let owner = &self.source.worksheet.uri;
+        if owner != &before.source.worksheet.uri {
+            return Err(invalid("hyperlink topology changed worksheet part"));
+        }
+        let mut plan = SourceTopologyPlan::new();
+        if self.source.worksheet.bytes != before.source.worksheet.bytes {
+            plan.try_replace_part_shared(owner.clone(), self.source_arc()?)?;
+        }
+        let old = &before.source.worksheet_relationships;
+        let new = &self.source.worksheet_relationships;
+        let (mut left, mut right) = (0, 0);
+        while left < old.len() || right < new.len() {
+            let order = match (old.get(left), new.get(right)) {
+                (Some(old), Some(new)) => old.id.cmp(&new.id),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, _) => std::cmp::Ordering::Greater,
+            };
+            match order {
+                std::cmp::Ordering::Less => {
+                    let removed = &old[left];
+                    require_external(removed)?;
+                    plan.try_remove_external_relationship(owner.clone(), removed.id.as_ref())?;
+                    left += 1;
+                },
+                std::cmp::Ordering::Greater => {
+                    let added = &new[right];
+                    require_external(added)?;
+                    plan.try_add_external_relationship(
+                        owner.clone(),
+                        added.id.as_ref(),
+                        added.relationship_type.as_ref(),
+                        added.target.as_ref(),
+                    )?;
+                    right += 1;
+                },
+                std::cmp::Ordering::Equal => {
+                    let (was, now) = (&old[left], &new[right]);
+                    if was != now {
+                        require_external(was)?;
+                        require_external(now)?;
+                        plan.try_replace_external_relationship(
+                            owner.clone(),
+                            now.id.as_ref(),
+                            now.relationship_type.as_ref(),
+                            now.target.as_ref(),
+                        )?;
+                    }
+                    left += 1;
+                    right += 1;
+                },
+            }
+        }
+        Ok(plan)
     }
 
     /// Typed direct hyperlinks in source order.
@@ -348,21 +497,33 @@ impl Snapshot {
             && self.sheet_position == other.sheet_position
             && self.source == other.source
     }
+}
 
-    fn reconstructed_relationships(&self) -> Result<Relationships> {
-        let mut relationships = Relationships::new(self.source.worksheet.uri.base_uri().to_owned());
-        for relationship in &self.source.worksheet_relationships {
-            relationships
-                .try_add_relationship(
-                    relationship.relationship_type.to_string(),
-                    relationship.target.to_string(),
-                    relationship.id.to_string(),
-                    relationship.mode,
-                )
-                .map_err(Error::Package)?;
-        }
-        Ok(relationships)
+fn reconstruct_relationships(
+    base_uri: &str,
+    captured: &[SourceRelationship],
+) -> Result<Relationships> {
+    let mut relationships = Relationships::new(base_uri.to_owned());
+    for relationship in captured {
+        relationships
+            .try_add_relationship(
+                relationship.relationship_type.to_string(),
+                relationship.target.to_string(),
+                relationship.id.to_string(),
+                relationship.mode,
+            )
+            .map_err(Error::Package)?;
     }
+    Ok(relationships)
+}
+
+fn require_external(relationship: &SourceRelationship) -> Result<()> {
+    if relationship.mode != TargetMode::External {
+        return Err(invalid(
+            "hyperlink topology may only change external relationships",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

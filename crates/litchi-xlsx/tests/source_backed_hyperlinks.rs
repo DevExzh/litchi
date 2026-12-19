@@ -201,6 +201,19 @@ fn worksheet_xml() -> String {
 }
 
 fn fixture_with_sheet(sheet_xml: String, signed: bool) -> Vec<u8> {
+    let sheet_relationships = format!(
+        r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rIdHyperlink" Type="{hyperlink}" Target="{EXTERNAL_TARGET}" TargetMode="External"/><Relationship Id="rIdDrawing" Type="{drawing}" Target="../media/opaque.bin"/></Relationships>"#,
+        hyperlink = rt::HYPERLINK,
+        drawing = rt::DRAWING,
+    );
+    fixture_with_parts(sheet_xml, Some(sheet_relationships), signed)
+}
+
+fn fixture_with_parts(
+    sheet_xml: String,
+    sheet_relationships: Option<String>,
+    signed: bool,
+) -> Vec<u8> {
     let workbook_xml = format!(
         r#"<workbook xmlns="{SML}" xmlns:r="{REL}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rIdSheet"/><sheet name="Second" sheetId="2" r:id="rIdSecond"/></sheets></workbook>"#
     );
@@ -238,12 +251,6 @@ fn fixture_with_sheet(sheet_xml: String, signed: bool) -> Vec<u8> {
         r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rIdSheet" Type="{worksheet}" Target="worksheets/sheet1.xml"/><Relationship Id="rIdSecond" Type="{worksheet}" Target="worksheets/sheet2.xml"/></Relationships>"#,
         worksheet = rt::WORKSHEET,
     );
-    let sheet_relationships = format!(
-        r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rIdHyperlink" Type="{hyperlink}" Target="{EXTERNAL_TARGET}" TargetMode="External"/><Relationship Id="rIdDrawing" Type="{drawing}" Target="../media/opaque.bin"/></Relationships>"#,
-        hyperlink = rt::HYPERLINK,
-        drawing = rt::DRAWING,
-    );
-
     let mut writer = soapberry_zip::office::StreamingArchiveWriter::new(
         soapberry_zip::office::StreamingArchiveLimits::default(),
     );
@@ -268,12 +275,14 @@ fn fixture_with_sheet(sheet_xml: String, signed: bool) -> Vec<u8> {
     writer
         .write_stored("xl/worksheets/sheet2.xml", second_xml.as_bytes())
         .unwrap();
-    writer
-        .write_stored(
-            "xl/worksheets/_rels/sheet1.xml.rels",
-            sheet_relationships.as_bytes(),
-        )
-        .unwrap();
+    if let Some(sheet_relationships) = sheet_relationships {
+        writer
+            .write_stored(
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                sheet_relationships.as_bytes(),
+            )
+            .unwrap();
+    }
     writer
         .write_stored(
             "xl/media/opaque.bin",
@@ -578,7 +587,7 @@ fn changed_publication_raw_preserves_relationships_and_unselected_members() {
 }
 
 #[test]
-fn relationship_changes_and_opaque_owners_refuse_before_output() {
+fn relationship_round_trips_and_opaque_owners_refuse_before_output() {
     let editor =
         SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(fixture(false)))).unwrap();
     let mut edit = editor.edit_hyperlinks("Sheet1").unwrap();
@@ -598,35 +607,6 @@ fn relationship_changes_and_opaque_owners_refuse_before_output() {
     let staged = edit.values().unwrap();
     assert!(!edit.set(staged).unwrap());
     assert!(edit.commit().unwrap().diagnostics().changed());
-
-    let editor =
-        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(fixture(false)))).unwrap();
-    let mut edit = editor.edit_hyperlinks("Sheet1").unwrap();
-    edit.put(external("D4", NEW_EXTERNAL_TARGET, None, None))
-        .unwrap();
-    assert!(matches!(edit.commit(), Err(Error::Unsupported { .. })));
-
-    let editor =
-        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(fixture(false)))).unwrap();
-    let mut edit = editor.edit_hyperlinks("Sheet1").unwrap();
-    edit.put(external(
-        "C3",
-        NEW_EXTERNAL_TARGET,
-        Some("retargeted"),
-        None,
-    ))
-    .unwrap();
-    assert!(matches!(edit.commit(), Err(Error::Unsupported { .. })));
-
-    let editor =
-        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(fixture(false)))).unwrap();
-    let mut edit = editor.edit_hyperlinks("Sheet1").unwrap();
-    assert!(
-        edit.remove(HyperlinkReference::new("C3").unwrap())
-            .unwrap()
-            .is_some()
-    );
-    assert!(matches!(edit.commit(), Err(Error::Unsupported { .. })));
 
     let opaque = fixture_with_sheet(
         format!(
@@ -731,4 +711,263 @@ fn replay_bytes(
         bytes.to_vec(),
     )))?;
     workbook.apply_hyperlinks(patch)?.into_package().to_bytes()
+}
+
+fn open(bytes: &[u8]) -> SourceBackedWorkbook {
+    SourceBackedWorkbook::from_read_at(Arc::new(litchi_core::OwnedSource::new(bytes.to_vec())))
+        .unwrap()
+}
+
+fn commit_bytes(commit: &litchi_xlsx::hyperlinks::source::Commit) -> Vec<u8> {
+    let mut output = Vec::new();
+    commit.package().write_to(&mut output).unwrap();
+    output
+}
+
+fn sheet_relationships(bytes: &[u8]) -> Vec<String> {
+    let package = OpcPackage::from_bytes(bytes, SourceLimits::default()).unwrap();
+    relationship_signatures(
+        package
+            .get_part(&PackURI::new(SHEET).unwrap())
+            .unwrap()
+            .rels(),
+    )
+}
+
+fn signature(id: &str, reltype: &str, target: &str, external: bool) -> String {
+    let mode = if external { "External" } else { "Internal" };
+    format!("{id}\u{1f}{reltype}\u{1f}{target}\u{1f}{mode}")
+}
+
+fn drawing_signature() -> String {
+    signature("rIdDrawing", rt::DRAWING, "../media/opaque.bin", false)
+}
+
+/// Every raw ZIP member except the selected worksheet and its relationships
+/// keeps its exact bytes.
+fn assert_only_sheet_members_changed(source: &[u8], output: &[u8]) {
+    let source_raw = raw_members(source);
+    let output_raw = raw_members(output);
+    for (name, member) in &source_raw {
+        if name == "xl/worksheets/sheet1.xml" || name == "xl/worksheets/_rels/sheet1.xml.rels" {
+            continue;
+        }
+        assert_eq!(output_raw.get(name), Some(member), "raw member {name}");
+    }
+}
+
+#[test]
+fn new_external_link_gets_a_fresh_unique_relationship() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    let added = external("D4:E5", NEW_EXTERNAL_TARGET, Some("new"), Some("tip"));
+    assert!(edit.put(added.clone()).unwrap());
+    let commit = edit.commit().unwrap();
+    assert!(commit.diagnostics().changed());
+    let output = commit_bytes(&commit);
+
+    let links = eager_links(&output);
+    assert_eq!(links.len(), 3);
+    assert_eq!(links[2], added);
+    assert_eq!(links, source_links(commit.patch().after()));
+    assert_eq!(
+        sheet_relationships(&output),
+        vec![
+            signature("rId1", rt::HYPERLINK, NEW_EXTERNAL_TARGET, true),
+            drawing_signature(),
+            signature("rIdHyperlink", rt::HYPERLINK, EXTERNAL_TARGET, true),
+        ]
+    );
+    assert_only_sheet_members_changed(&source_bytes, &output);
+
+    // The same edit through the eager editor reads back identically.
+    let workbook = Package::from_bytes(&source_bytes).unwrap();
+    let mut eager = workbook.edit().unwrap();
+    eager
+        .sheet("Sheet1")
+        .unwrap()
+        .unwrap()
+        .put_hyperlink(added)
+        .unwrap();
+    let eager_output = eager.commit().unwrap().into_package().to_bytes().unwrap();
+    assert_eq!(eager_links(&eager_output), links);
+
+    // Reopened, a second new link skips every ID already in use.
+    let mut edit = open(&output).edit_hyperlinks("Sheet1").unwrap();
+    edit.put(external("F6", "https://127.0.0.1:9/third", None, None))
+        .unwrap();
+    let output = commit_bytes(&edit.commit().unwrap());
+    assert!(sheet_relationships(&output).contains(&signature(
+        "rId2",
+        rt::HYPERLINK,
+        "https://127.0.0.1:9/third",
+        true
+    )));
+}
+
+#[test]
+fn retargeting_keeps_the_relationship_id() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    edit.put(external(
+        "C3",
+        NEW_EXTERNAL_TARGET,
+        Some("retargeted"),
+        None,
+    ))
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let output = commit_bytes(&commit);
+    assert_eq!(
+        sheet_relationships(&output),
+        vec![
+            drawing_signature(),
+            signature("rIdHyperlink", rt::HYPERLINK, NEW_EXTERNAL_TARGET, true),
+        ]
+    );
+    let links = eager_links(&output);
+    assert_eq!(links[1].external_target(), Some(NEW_EXTERNAL_TARGET));
+    assert_eq!(links[1].display(), Some("retargeted"));
+    assert_only_sheet_members_changed(&source_bytes, &output);
+}
+
+#[test]
+fn removing_or_internalizing_an_external_link_drops_its_relationship() {
+    let source_bytes = fixture(false);
+    let mut removed = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    assert!(
+        removed
+            .remove(HyperlinkReference::new("C3").unwrap())
+            .unwrap()
+            .is_some()
+    );
+    let mut internalized = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    internalized
+        .put(internal("C3", "Second!A1", Some("remote"), None))
+        .unwrap();
+    let mut cleared = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    assert!(cleared.clear().unwrap());
+    for (edit, expected_links) in [(removed, 1), (internalized, 2), (cleared, 0)] {
+        let commit = edit.commit().unwrap();
+        let output = commit_bytes(&commit);
+        assert_eq!(sheet_relationships(&output), vec![drawing_signature()]);
+        let links = eager_links(&output);
+        assert_eq!(links.len(), expected_links);
+        assert!(links.iter().all(|link| link.external_target().is_none()));
+        assert_only_sheet_members_changed(&source_bytes, &output);
+    }
+}
+
+#[test]
+fn moved_link_keeps_its_id_and_a_new_link_on_the_old_cell_gets_a_fresh_one() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    edit.replace_at(
+        HyperlinkReference::new("C3").unwrap(),
+        external("D4", EXTERNAL_TARGET, None, None),
+    )
+    .unwrap();
+    edit.put(external("C3", NEW_EXTERNAL_TARGET, None, None))
+        .unwrap();
+    let output = commit_bytes(&edit.commit().unwrap());
+    let relationships = sheet_relationships(&output);
+    assert!(relationships.contains(&signature(
+        "rIdHyperlink",
+        rt::HYPERLINK,
+        EXTERNAL_TARGET,
+        true
+    )));
+    assert!(relationships.contains(&signature("rId1", rt::HYPERLINK, NEW_EXTERNAL_TARGET, true)));
+    let links = eager_links(&output);
+    assert_eq!(links[1].reference().as_str(), "D4");
+    assert_eq!(links[1].external_target(), Some(EXTERNAL_TARGET));
+    assert_eq!(links[2].reference().as_str(), "C3");
+    assert_eq!(links[2].external_target(), Some(NEW_EXTERNAL_TARGET));
+}
+
+#[test]
+fn unicode_and_markup_in_targets_and_text_round_trip() {
+    let target = "https://例え.test/päth?q=a&b=<c>\"d\"#frag";
+    let display = "Ünïcode & <markup> \"quoted\" 'single'";
+    let tooltip = "tip > & < \u{1F600}";
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    let added = external("B7", target, Some(display), Some(tooltip));
+    edit.put(added.clone()).unwrap();
+    let commit = edit.commit().unwrap();
+    let output = commit_bytes(&commit);
+    let links = eager_links(&output);
+    assert_eq!(links.last(), Some(&added));
+    assert!(sheet_relationships(&output).contains(&signature("rId1", rt::HYPERLINK, target, true)));
+    // The source-backed reader agrees after a reopen.
+    let reopened = open(&output).edit_hyperlinks("Sheet1").unwrap();
+    assert_eq!(reopened.values().unwrap(), links);
+}
+
+#[test]
+fn topology_patch_inverse_restores_worksheet_and_relationships() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    edit.remove(HyperlinkReference::new("C3").unwrap()).unwrap();
+    edit.put(external("E5", NEW_EXTERNAL_TARGET, None, None))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let patch = commit.patch();
+
+    let forward = replay_bytes(&source_bytes, patch).unwrap();
+    assert_eq!(eager_links(&forward), source_links(patch.after()));
+    assert_eq!(
+        sheet_relationships(&forward),
+        vec![
+            signature("rId1", rt::HYPERLINK, NEW_EXTERNAL_TARGET, true),
+            drawing_signature(),
+        ]
+    );
+    let restored = replay_bytes(&forward, &patch.inverse()).unwrap();
+    let original = OpcPackage::from_bytes(&source_bytes, SourceLimits::default()).unwrap();
+    let replay = OpcPackage::from_bytes(&restored, SourceLimits::default()).unwrap();
+    let sheet_uri = PackURI::new(SHEET).unwrap();
+    assert_eq!(
+        replay.get_part(&sheet_uri).unwrap().blob(),
+        original.get_part(&sheet_uri).unwrap().blob()
+    );
+    assert_eq!(
+        sheet_relationships(&restored),
+        sheet_relationships(&source_bytes)
+    );
+
+    // The forward patch no longer applies once its before state is gone.
+    assert!(matches!(
+        open(&forward).apply_hyperlinks(patch),
+        Err(Error::PatchConflict { .. })
+    ));
+}
+
+#[test]
+fn worksheet_without_relationships_member_gains_one() {
+    let source_bytes = fixture_with_parts(
+        format!(r#"<worksheet xmlns="{SML}"><sheetData/></worksheet>"#),
+        None,
+        false,
+    );
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    let added = external("A1", NEW_EXTERNAL_TARGET, None, None);
+    edit.put(added.clone()).unwrap();
+    let output = commit_bytes(&edit.commit().unwrap());
+    assert_eq!(eager_links(&output), vec![added]);
+    assert_eq!(
+        sheet_relationships(&output),
+        vec![signature("rId1", rt::HYPERLINK, NEW_EXTERNAL_TARGET, true)]
+    );
+}
+
+#[test]
+fn putting_an_identical_link_keeps_source_bytes() {
+    let source_bytes = fixture(false);
+    let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
+    let existing = edit.values().unwrap()[1].clone();
+    assert!(!edit.put(existing).unwrap());
+    let commit = edit.commit().unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit_bytes(&commit), source_bytes);
 }
