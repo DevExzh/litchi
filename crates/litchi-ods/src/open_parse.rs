@@ -162,7 +162,7 @@ impl<'a> OpenParse<'a> {
         let mut named = NamesHandler::default();
         let mut worksheet = WorksheetHandler::new();
         let mut tokens = if DEFER_CELLS && names_error.is_none() {
-            replay::Tokens::new(content_xml)
+            Some(replay::Tokens::new(content_xml))
         } else {
             None
         };

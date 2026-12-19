@@ -98,15 +98,15 @@ impl<'a> Tokens<'a> {
     const BYTES_PER_EVENT: usize = 25;
     const MAX_INDICES: usize = 512 * 1024;
 
-    pub(super) fn new(xml: &'a str) -> Option<Self> {
+    pub(super) fn new(xml: &'a str) -> Self {
         // The XML buffer is already resident even for a sheet with no cells.
         // Bound the stream to 4% of those bytes and at most 512 KiB.
+        // Grow on demand: an early admission then frees only a small block,
+        // which leaves the allocator's large-block policy as it was.
         let limit = (xml.len() / Self::BYTES_PER_EVENT).min(Self::MAX_INDICES);
-        let mut indices = Vec::new();
-        indices.try_reserve_exact(limit).ok()?;
-        Some(Self {
+        Self {
             xml,
-            indices,
+            indices: Vec::new(),
             limit,
             tokens: Vec::new(),
             lookup: HashMap::new(),
@@ -115,7 +115,7 @@ impl<'a> Tokens<'a> {
             next_check: 0,
             root: None,
             root_end: 0,
-        })
+        }
     }
 
     pub(super) fn record(
@@ -183,6 +183,10 @@ impl<'a> Tokens<'a> {
         let width = index.map_or(Token::ESCAPED_BYTES, |_| 1);
         if used + width > self.limit {
             return None;
+        }
+        if self.indices.capacity() - used < width {
+            let target = (self.indices.capacity() * 2).max(4096).min(self.limit);
+            self.indices.try_reserve_exact(target - used).ok()?;
         }
         match index {
             Some(index) => {
@@ -255,10 +259,9 @@ mod tests {
     use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 
     #[test]
-    fn column_runs_exhaust_the_byte_budget_without_growing_the_buffer() {
+    fn column_runs_exhaust_the_byte_budget_without_exceeding_it() {
         let xml = format!("<root>{}</root>", "<column/>".repeat(1000));
-        let mut tokens = Tokens::new(&xml).unwrap();
-        let capacity = tokens.indices.capacity();
+        let mut tokens = Tokens::new(&xml);
         let mut reader =
             ResolvedReader::from_xml(&xml, XmlStreamLimits::owner_default_value()).unwrap();
         loop {
@@ -271,7 +274,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(tokens.indices.capacity(), capacity);
+        assert!(tokens.indices.capacity() <= tokens.limit);
         assert_eq!(tokens.indices.len(), xml.len() / Tokens::BYTES_PER_EVENT);
         assert_eq!(tokens.tokens.len(), 3);
     }
@@ -284,7 +287,7 @@ mod tests {
         let xml = format!(
             r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><o:body><o:spreadsheet><t:table t:name="S"><t:table-row>{cells}</t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#
         );
-        let mut tokens = Tokens::new(&xml).unwrap();
+        let mut tokens = Tokens::new(&xml);
         let mut direct = WorksheetHandler::new();
         let mut reader =
             ResolvedReader::from_xml(&xml, XmlStreamLimits::owner_default_value()).unwrap();
