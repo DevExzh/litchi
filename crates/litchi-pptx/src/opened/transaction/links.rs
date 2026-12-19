@@ -1016,10 +1016,17 @@ impl Edit {
             return Err(invalid("the hyperlink edit did not round-trip"));
         }
         let part = candidate.get_part_mut(&selected.part_name)?;
+        // A removed action can take its sound with it: its audio
+        // relationship and part go as well when nothing else uses them.
+        let mut sounds = Vec::new();
         if replaced {
             drop_unreferenced_links(part, &xml, &out)?;
+            sounds = super::action_extras::drop_unreferenced_audio(part, &xml, &out)?;
         }
         part.set_blob(out);
+        if !sounds.is_empty() {
+            super::remove_unreferenced_dependencies(&mut candidate, sounds)?;
+        }
         self.working = candidate;
         Ok(true)
     }
@@ -1073,7 +1080,7 @@ fn drop_unreferenced_links(
 }
 
 /// The indices of `ids` that some attribute of `xml` spells as its value.
-fn referenced(xml: &[u8], ids: &[String]) -> Result<Vec<usize>> {
+pub(super) fn referenced(xml: &[u8], ids: &[String]) -> Result<Vec<usize>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut found = vec![false; ids.len()];
