@@ -128,8 +128,7 @@ fn document_relationships_content_type(bytes: &[u8]) -> String {
         relationships.get("rIdNew").unwrap().target_ref(),
         "https://new.invalid/?a=1&b=2"
     );
-    let types = String::from_utf8(member(bytes, "[Content_Types].xml").unwrap()).unwrap();
-    types
+    String::from_utf8(member(bytes, "[Content_Types].xml").unwrap()).unwrap()
 }
 
 #[test]
