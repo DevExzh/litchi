@@ -35,7 +35,7 @@ mod tests {
 
     /// A1:B3 is a vertical table, A10:C11 a horizontal one; D1 holds
     /// #DIV/0!, which the H1:I2 and J12:K13 tables also hold as a key;
-    /// E1:F3 has a duplicate key; Z99 is blank.
+    /// E1:F3 has a duplicate key; G1 holds the text "-1"; Z99 is blank.
     fn engine() -> TestEngine {
         let engine = TestEngine::new();
         for (row, (key, value)) in [(10, "a"), (20, "b"), (30, "c")].into_iter().enumerate() {
@@ -54,6 +54,7 @@ mod tests {
             engine.set_cell("Sheet1", row, 5, CellValue::Int(key));
             engine.set_cell("Sheet1", row, 6, text(value));
         }
+        engine.set_cell("Sheet1", 1, 7, text("-1"));
         engine.set_cell("Sheet1", 1, 8, error("#DIV/0!"));
         engine.set_cell("Sheet1", 2, 8, CellValue::Int(5));
         engine.set_cell("Sheet1", 1, 9, text("error key"));
@@ -128,7 +129,6 @@ mod tests {
             "HLOOKUP(D1,J12:K13,2,FALSE)",
             "LOOKUP(D1,H1:H2,I1:I2)",
             "XLOOKUP(D1,H1:H2,I1:I2)",
-            r#"XLOOKUP(D1,H1:H2,I1:I2,"none")"#,
         ] {
             assert_eq!(eval(&engine, lookup), error("#DIV/0!"), "{lookup}");
             assert_eq!(
@@ -145,9 +145,22 @@ mod tests {
         // A literal #N/A is not matched against anything either.
         assert_eq!(eval(&engine, "MATCH(#N/A,H1:H2,0)"), error("#N/A"));
         assert_eq!(
-            eval(&engine, r#"IFNA(XLOOKUP(#N/A,H1:H2,I1:I2,"none"),"na")"#),
+            eval(&engine, r#"IFNA(XLOOKUP(#N/A,H1:H2,I1:I2),"na")"#),
             text("na")
         );
+    }
+
+    #[test]
+    fn xlookup_error_lookup_value_gives_if_not_found() {
+        let engine = engine();
+        // An error lookup_value matches nothing, not even an equal error key.
+        for formula in [
+            r#"XLOOKUP(D1,H1:H2,I1:I2,"none")"#,
+            r#"XLOOKUP(D1,A1:A3,B1:B3,"none")"#,
+            r#"XLOOKUP(#N/A,H1:H2,I1:I2,"none")"#,
+        ] {
+            assert_eq!(eval(&engine, formula), text("none"), "{formula}");
+        }
     }
 
     #[test]
@@ -167,6 +180,9 @@ mod tests {
             r#"XLOOKUP(10,A1:A3,B1:B3,"none","exact")"#,
             "XMATCH(10,A1:A3,7)",
             "XMATCH(10,A1:A3,0,0)",
+            // A blank cell is 0, which is not a search_mode.
+            "XMATCH(20,A1:A3,0,Z99)",
+            r#"XLOOKUP(20,A1:A3,B1:B3,"none",0,Z99)"#,
         ] {
             assert_eq!(eval(&engine, formula), error("#VALUE!"), "{formula}");
             assert_eq!(
@@ -190,7 +206,15 @@ mod tests {
             ("XMATCH(10,E1:E3,0,1)", CellValue::Int(1)),
             ("XMATCH(10,E1:E3,0,-1)", CellValue::Int(3)),
             ("XMATCH(10,E1:E3,0.5,-1.5)", CellValue::Int(3)),
+            // Modes are coerced like arithmetic operands: a blank cell is 0,
+            // a boolean 1 or 0, numeric text a number.
             ("XMATCH(20,A1:A3,Z99)", CellValue::Int(2)),
+            (r#"XMATCH(10,A1:A3,"0")"#, CellValue::Int(1)),
+            ("XMATCH(10,A1:A3,FALSE)", CellValue::Int(1)),
+            ("XMATCH(10,E1:E3,0,TRUE)", CellValue::Int(1)),
+            (r#"XMATCH(10,E1:E3,0,"-1")"#, CellValue::Int(3)),
+            ("XMATCH(10,E1:E3,0,G1)", CellValue::Int(3)),
+            (r#"XLOOKUP(10,E1:E3,F1:F3,"none",FALSE,"-1")"#, text("z")),
             (r#"XLOOKUP(10,E1:E3,F1:F3,"none",0,1)"#, text("x")),
             (r#"XLOOKUP(10,E1:E3,F1:F3,"none",0,-1)"#, text("z")),
             (r#"XLOOKUP(99,E1:E3,F1:F3,"none",0,-1)"#, text("none")),
@@ -202,6 +226,7 @@ mod tests {
         // two-dimensional return_array, are reported but are not #VALUE!.
         for formula in [
             "XMATCH(10,A1:A3,1)",
+            "XMATCH(10,A1:A3,TRUE)",
             "XMATCH(10,A1:A3,0,2)",
             "XLOOKUP(10,A1:A3,B1:B3,0,-1)",
             "XLOOKUP(10,A1:A3,B1:B3,0,0,-2)",

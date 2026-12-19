@@ -3,6 +3,7 @@ use std::cmp::min;
 use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
+use super::super::bin_op::arithmetic;
 use super::super::{EvalCtx, FlatRange, ResolvedName, evaluate_expression, to_number, to_text};
 
 pub(super) enum ReferenceLookup {
@@ -72,16 +73,16 @@ pub(super) fn value_error() -> CellValue {
 
 /// A `match_mode` or `search_mode` argument of XLOOKUP or XMATCH.
 pub(super) enum Mode {
-    /// One of the values the function defines; a blank cell counts as the
-    /// default.
+    /// One of the values the function defines.
     Valid(i64),
     /// The value the function returns instead: an error the argument
     /// evaluated to, or `#VALUE!` for any value outside `valid`.
     Invalid(CellValue),
 }
 
-/// Evaluates a mode argument, truncating a fractional number like other
-/// integer arguments.
+/// Evaluates a mode argument, or gives `default` when it is absent. The
+/// value is coerced like an arithmetic operand (a blank cell is 0, a
+/// boolean 1 or 0, numeric text a number) and a fraction is truncated.
 pub(super) fn mode_argument(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -93,9 +94,8 @@ pub(super) fn mode_argument(
         return Ok(Mode::Valid(default));
     };
     let mode = match evaluate_expression(ctx, current_sheet, expr)? {
-        CellValue::Empty => default,
         error @ CellValue::Error(_) => return Ok(Mode::Invalid(error)),
-        value => match to_number(&value) {
+        value => match arithmetic(&value, ctx.is_1904_date_system()) {
             Some(n) if n.is_finite() => n.trunc() as i64,
             _ => return Ok(Mode::Invalid(value_error())),
         },
