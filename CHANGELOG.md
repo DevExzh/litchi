@@ -711,6 +711,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.
 - RTF and DOCX conversions keep highlights, character shading and paragraph fills separate and leave disabled shading unpainted. Reports locate invalid RTF colour selectors by story, cell or enclosing table and identify note references moved out of cells. Signed zero selects automatic colour.
 - Source-backed edits that create a relationships part now give it a content-type Override when the package has no Default for `.rels` parts, so the edited package stays valid.
