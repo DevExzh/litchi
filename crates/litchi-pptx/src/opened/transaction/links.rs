@@ -1,12 +1,15 @@
-//! Shape and text-run click actions.
+//! Shape and text-run click and hover actions.
 //!
 //! [`Edit::set_shape_hyperlink`] writes a shape's click action on its
 //! `p:cNvPr` and on every text run, as OfficeCLI does so readers that look
 //! at either place agree; [`Edit::set_run_hyperlink`] writes one run's.
+//! [`Edit::set_shape_hover_hyperlink`] and
+//! [`Edit::set_text_run_hover_hyperlink`] write the hover action
+//! (`a:hlinkHover` on `p:cNvPr`, `a:hlinkMouseOver` on a run's `a:rPr`).
 //! `None` removes them. An external target reuses the slide's hyperlink
 //! relationship to the same URL, a slide target its relationship to that
-//! slide; relationships a removed click leaves unused are kept, as the
-//! source-preserving editors keep them. Every byte outside the clicks the
+//! slide; a hyperlink or slide relationship that an edit leaves without a
+//! reference in the slide is removed. Every byte outside the actions the
 //! verb names is kept.
 
 use std::ops::Range;
@@ -19,6 +22,7 @@ use quick_xml::name::NamespaceResolver;
 
 use super::{Edit, invalid};
 use crate::Result;
+use crate::actions::Trigger;
 use crate::hyperlinks::link::{Element, REL, STRICT_REL, ShapeLinks};
 use crate::hyperlinks::{Link, Target};
 use crate::opened::expanded;
@@ -157,10 +161,16 @@ impl Written {
         out
     }
 
-    /// A new click where `scope` is in effect. Its DrawingML prefix is
-    /// `prefix` where the scope binds it to DrawingML as spelled, else a
-    /// prefix the click declares; it declares its relationship prefix.
-    fn new_click(&self, scope: &NamespaceResolver, prefix: Option<&[u8]>) -> Result<Vec<u8>> {
+    /// A new click (or hover action, named `name`) where `scope` is in
+    /// effect. Its DrawingML prefix is `prefix` where the scope binds it to
+    /// DrawingML as spelled, else a prefix the click declares; it declares
+    /// its relationship prefix.
+    fn new_click(
+        &self,
+        scope: &NamespaceResolver,
+        prefix: Option<&[u8]>,
+        name: &str,
+    ) -> Result<Vec<u8>> {
         let (prefix, declare) = match prefix {
             Some(prefix)
                 if !prefix.is_empty()
@@ -175,7 +185,7 @@ impl Written {
             },
             _ => ("a".to_owned(), true),
         };
-        let mut out = format!("<{prefix}:hlinkClick");
+        let mut out = format!("<{prefix}:{name}");
         if declare {
             out.push_str(&format!(" xmlns:{prefix}=\"{}\"", self.drawing()));
         }
@@ -189,7 +199,7 @@ impl Written {
         let element = names.remove(0);
         names.sort();
         if !element.in_space(self.drawing().as_bytes())
-            || element.local != b"hlinkClick"
+            || element.local != name.as_bytes()
             || names != self.names()
         {
             return Err(expanded::changed(OPERATION));
@@ -594,6 +604,76 @@ impl Edit {
         )
     }
 
+    /// Set (`Some`) or remove (`None`) the hover action of a shape (`p:sp`,
+    /// `p:pic` or `p:grpSp`) at a depth-first position of a slide: the
+    /// `a:hlinkHover` of its `p:cNvPr` (ECMA-376 Part 1, 20.1.2.2.23). The
+    /// shape's click action and its runs are left alone. Returns whether
+    /// the slide changed; an equal action is an exact no-op.
+    ///
+    /// ```
+    /// use litchi_core::Position;
+    /// use litchi_pptx::hyperlinks::{Link, Target};
+    /// let source = litchi_pptx::Package::new()?;
+    /// let mut edit = source.edit()?;
+    /// let slide = edit.insert_slide(Position::new(0), "Blank")?;
+    /// edit.add_text_box(slide.name(), "Next", (0, 0, 914_400, 914_400))?;
+    /// let next = Link {
+    ///     target: Target::Action("ppaction://hlinkshowjump?jump=nextslide".into()),
+    ///     tooltip: None,
+    /// };
+    /// assert!(edit.set_shape_hover_hyperlink(0_usize, 0_usize, Some(&next))?);
+    /// assert!(edit.set_shape_hover_hyperlink(0_usize, 0_usize, None)?);
+    /// let _package = edit.commit()?.into_package();
+    /// # Ok::<(), litchi_pptx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_shape_hyperlink`].
+    pub fn set_shape_hover_hyperlink<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        link: Option<&Link>,
+    ) -> Result<bool> {
+        self.write_actions(
+            slide.into(),
+            shape.into(),
+            Scope::Shape,
+            link,
+            Trigger::Hover,
+        )
+    }
+
+    /// Set (`Some`) or remove (`None`) the hover action of one text run:
+    /// the `a:hlinkMouseOver` of the run at a zero-based position among the
+    /// text runs (`a:r`) of a zero-based paragraph of a shape's text body
+    /// (ECMA-376 Part 1, 21.1.2.3.5). Returns whether the slide changed; an
+    /// equal action is an exact no-op.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_text_run_hyperlink`].
+    pub fn set_text_run_hover_hyperlink<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        paragraph: Position,
+        text_run: Position,
+        link: Option<&Link>,
+    ) -> Result<bool> {
+        self.write_actions(
+            slide.into(),
+            shape.into(),
+            Scope::TextRun {
+                paragraph: paragraph.get(),
+                run: text_run.get(),
+            },
+            link,
+            Trigger::Hover,
+        )
+    }
+
     fn write_clicks(
         &mut self,
         slide: crate::slide::Selector<'_>,
@@ -601,6 +681,39 @@ impl Edit {
         scope: Scope,
         link: Option<&Link>,
     ) -> Result<bool> {
+        self.write_actions(slide, key, scope, link, Trigger::Click)
+    }
+
+    fn write_actions(
+        &mut self,
+        slide: crate::slide::Selector<'_>,
+        key: crate::shape::Key<'_>,
+        scope: Scope,
+        link: Option<&Link>,
+        trigger: Trigger,
+    ) -> Result<bool> {
+        let hover = trigger == Trigger::Hover;
+        // The element a written action is and the spans, first action and
+        // insertion point of that kind in a slot.
+        let name = |non_visual: bool| match (hover, non_visual) {
+            (false, _) => "hlinkClick",
+            (true, true) => "hlinkHover",
+            (true, false) => "hlinkMouseOver",
+        };
+        let first = |element: &Element| -> Option<crate::hyperlinks::Click> {
+            if hover {
+                element.hover.clone()
+            } else {
+                element.click.clone()
+            }
+        };
+        let insertion = |element: &Element| -> Option<usize> {
+            if hover {
+                element.hover_insertion()
+            } else {
+                element.insertion()
+            }
+        };
         self.ensure_ready()?;
         if let Some(link) = link {
             let text_ok = match &link.target {
@@ -640,7 +753,9 @@ impl Edit {
         }
         let span = shape.common().span()?.range(xml.len())?;
         let fragment = shape.common().self_contained_xml()?;
-        let removal = link.is_none();
+        // A hover edit is checked as a write even when it removes: the scan
+        // records where clicks sit, not hover actions.
+        let removal = link.is_none() && !hover;
         // The run, by its position among the paragraph's run-like children.
         let (links, target) = match scope {
             Scope::Shape => (ShapeLinks::scan_for_edit(&fragment, None, removal)?, None),
@@ -654,6 +769,13 @@ impl Edit {
                 (links, Some((paragraph, run)))
             },
         };
+        if hover && links.decoded_hover {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_hyperlink",
+                "a hover action cannot be placed when one is bound to its namespace only through a character reference",
+            ));
+        }
         let delta = fragment
             .len()
             .checked_sub(span.len())
@@ -676,7 +798,13 @@ impl Edit {
                 if let Some(non_visual) = &links.non_visual {
                     targets.push(non_visual);
                 }
-                for run in links.paragraphs.iter().flatten().filter(|run| run.text) {
+                // A shape's hover action lives on its `p:cNvPr` alone.
+                for run in links
+                    .paragraphs
+                    .iter()
+                    .flatten()
+                    .filter(|run| run.text && !hover)
+                {
                     match &run.properties {
                         Some(properties) => targets.push(properties),
                         None => bare.push((run.open_end, &run.prefix)),
@@ -701,13 +829,15 @@ impl Edit {
         // An exact no-op: every slot already carries an equal action (or,
         // for a removal, none).
         let unchanged = match link {
-            None => targets.iter().all(|element| element.clicks.is_empty()),
+            None => targets
+                .iter()
+                .all(|element| action_spans(element, hover).is_empty()),
             Some(link) => {
                 bare.is_empty()
                     && targets.iter().all(|element| {
-                        element.clicks.len() == 1
-                            && element.click.as_ref().is_some_and(|click| {
-                                self.resolve_click(&selected.part_name, click)
+                        action_spans(element, hover).len() == 1
+                            && first(element).is_some_and(|click| {
+                                self.resolve_click(&selected.part_name, &click)
                                     .ok()
                                     .flatten()
                                     .is_some_and(|current| current == *link)
@@ -766,8 +896,8 @@ impl Edit {
             if element.empty {
                 places.push(element.tag.start);
             } else {
-                places.extend(element.clicks.iter().map(|span| span.start));
-                places.extend(element.insertion());
+                places.extend(action_spans(element, hover).iter().map(|span| span.start));
+                places.extend(insertion(element));
             }
         }
         places.extend(bare.iter().map(|(at, _)| *at));
@@ -780,23 +910,29 @@ impl Edit {
                 .ok_or_else(|| invalid("a hyperlink edit has no scope"))
         };
 
+        // Whether an existing action is replaced or removed, which can
+        // leave its relationship without a reference.
+        let replaced = targets
+            .iter()
+            .any(|element| !action_spans(element, hover).is_empty());
         let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
         for element in targets {
             let tag = &fragment[element.tag.clone()];
+            let name = name(element.local == b"cNvPr");
             match (&written, element.empty) {
                 (Some(written), true) => {
                     let inner = expanded::inside(tag, scope_at(element.tag.start)?)?;
-                    let click = written.new_click(&inner, drawing_prefix)?;
+                    let click = written.new_click(&inner, drawing_prefix, name)?;
                     edits.push((element.tag.clone(), expand(tag, element, &click)?));
                 },
-                (Some(written), false) => match element.clicks.split_first() {
+                (Some(written), false) => match action_spans(element, hover).split_first() {
                     // Update the first click in place, drop any others.
                     Some((first, rest)) => {
                         let scope = scope_at(first.start)?;
                         let existing = &fragment[first.clone()];
                         let updated = match retarget(existing, scope, written)? {
                             Some(updated) => updated,
-                            None => written.new_click(scope, drawing_prefix)?,
+                            None => written.new_click(scope, drawing_prefix, name)?,
                         };
                         edits.push((first.clone(), updated));
                         for span in rest {
@@ -805,15 +941,14 @@ impl Edit {
                         }
                     },
                     None => {
-                        let at = element
-                            .insertion()
+                        let at = insertion(element)
                             .ok_or_else(|| invalid("an element has no end tag"))?;
-                        let click = written.new_click(scope_at(at)?, drawing_prefix)?;
+                        let click = written.new_click(scope_at(at)?, drawing_prefix, name)?;
                         edits.push((at..at, click));
                     },
                 },
                 (None, _) => {
-                    for span in &element.clicks {
+                    for span in action_spans(element, hover) {
                         removable(&fragment[span.clone()], scope_at(span.start)?)?;
                         edits.push((span.clone(), Vec::new()));
                     }
@@ -821,13 +956,14 @@ impl Edit {
             }
         }
         if let Some(written) = &written {
+            let action = name(false);
             for (at, prefix) in bare {
                 let name = if prefix.is_empty() {
                     "rPr".to_owned()
                 } else {
                     format!("{}:rPr", String::from_utf8_lossy(prefix))
                 };
-                let click = written.new_click(scope_at(at)?, drawing_prefix)?;
+                let click = written.new_click(scope_at(at)?, drawing_prefix, action)?;
                 let mut content = format!("<{name}>").into_bytes();
                 content.extend_from_slice(&click);
                 content.extend_from_slice(format!("</{name}>").as_bytes());
@@ -864,21 +1000,112 @@ impl Edit {
         }
         let read = ShapeLinks::scan(&staged_shape.common().self_contained_xml()?)?;
         let present = match target {
+            None if hover => read
+                .non_visual
+                .as_ref()
+                .is_some_and(|non_visual| !non_visual.hovers.is_empty()),
             None => read.shape_click.is_some(),
             Some((paragraph, run)) => read
                 .paragraphs
                 .get(paragraph)
                 .and_then(|runs| runs.get(run))
                 .and_then(|slot| slot.properties.as_ref())
-                .is_some_and(|properties| !properties.clicks.is_empty()),
+                .is_some_and(|properties| !action_spans(properties, hover).is_empty()),
         };
         if present != written.is_some() {
             return Err(invalid("the hyperlink edit did not round-trip"));
         }
-        candidate.get_part_mut(&selected.part_name)?.set_blob(out);
+        let part = candidate.get_part_mut(&selected.part_name)?;
+        if replaced {
+            drop_unreferenced_links(part, &xml, &out)?;
+        }
+        part.set_blob(out);
         self.working = candidate;
         Ok(true)
     }
+}
+
+/// The spans of a slot's direct click actions, or its hover actions.
+fn action_spans(element: &Element, hover: bool) -> &[Range<usize>] {
+    if hover {
+        &element.hovers
+    } else {
+        &element.clicks
+    }
+}
+
+/// Whether a relationship type is one a click or hover action writes.
+fn is_link_type(reltype: &str) -> bool {
+    [
+        rt::HYPERLINK,
+        rt::STRICT_HYPERLINK,
+        rt::SLIDE,
+        STRICT_SLIDE_REL,
+    ]
+    .contains(&reltype)
+}
+
+/// Remove the hyperlink and slide relationships of `part` that the slide
+/// XML `before` referenced and `after` no longer does. Any attribute whose
+/// value equals a relationship id counts as a reference, so an id still
+/// spelled anywhere in the slide is kept.
+fn drop_unreferenced_links(
+    part: &mut dyn litchi_opc::Part,
+    before: &[u8],
+    after: &[u8],
+) -> Result<()> {
+    let ids: Vec<String> = part
+        .rels()
+        .iter()
+        .filter(|relationship| is_link_type(relationship.reltype()))
+        .map(|relationship| relationship.r_id().to_owned())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let kept = referenced(after, &ids)?;
+    for id in referenced(before, &ids)? {
+        if !kept.contains(&id) {
+            part.rels_mut().remove(ids[id].as_str());
+        }
+    }
+    Ok(())
+}
+
+/// The indices of `ids` that some attribute of `xml` spells as its value.
+fn referenced(xml: &[u8], ids: &[String]) -> Result<Vec<usize>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut found = vec![false; ids.len()];
+    loop {
+        match reader
+            .read_event()
+            .map_err(|error| crate::Error::Xml(error.to_string()))?
+        {
+            Event::Start(element) | Event::Empty(element) => {
+                for attribute in element.checked_attributes() {
+                    let attribute =
+                        attribute.map_err(|error| crate::Error::Xml(error.to_string()))?;
+                    let value = attribute
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            reader.decoder(),
+                        )
+                        .map_err(|error| crate::Error::Xml(error.to_string()))?;
+                    if let Some(index) = ids.iter().position(|id| *id == value) {
+                        found[index] = true;
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(found
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &seen)| seen.then_some(index))
+        .collect())
 }
 
 impl Edit {
