@@ -1335,7 +1335,18 @@ impl PackageWriter {
     }
 
     fn write_with_compression<W: Write, const FAST_RELS: bool>(
-        writer: W,
+        mut writer: W,
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
+        // One sink type for the whole publication path: the ZIP writer and
+        // preservation code are compiled once rather than once per caller's
+        // writer type. The sink receives the same calls in the same order.
+        Self::write_with_compression_dyn::<FAST_RELS>(&mut writer, package, audit_limits)
+    }
+
+    fn write_with_compression_dyn<const FAST_RELS: bool>(
+        writer: &mut dyn Write,
         package: &OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
     ) -> Result<()> {
