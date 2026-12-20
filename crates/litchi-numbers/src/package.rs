@@ -40,6 +40,7 @@ mod image_adjustments;
 mod index;
 mod limits;
 mod metadata;
+pub(crate) mod metadata_edit;
 /// Exact-source sheet and table name transactions.
 pub(crate) mod names;
 mod physical_entry_index;
@@ -1415,7 +1416,11 @@ pub(crate) fn semantic_document_from_prepared_source(
     }
     let prepared = source.__into_numbers_semantic_source()?;
     let (catalog, source_limits, sidecars) = prepared.__into_parts();
-    let metadata = metadata_from_sidecars(&sidecars)?;
+    let metadata = metadata_from_sidecars(
+        sidecars.properties_plist(),
+        sidecars.build_version_history_plist(),
+        sidecars.document_identifier(),
+    )?;
     let components = Components::from_catalog(catalog);
     validate_numbers_application(&components, source_limits)?;
     let index = Index::from_components(&components, semantic.max_objects())?;
@@ -1507,7 +1512,9 @@ fn preflight_root_sheet_references_with_max(
 }
 
 fn metadata_from_sidecars(
-    sidecars: &litchi_iwa_detect::PreparedMetadataSidecars,
+    properties: Option<&[u8]>,
+    history: Option<&[u8]>,
+    identifier: Option<&[u8]>,
 ) -> Result<litchi_core::Metadata> {
     let mut budget = MetadataBudget::new();
     let mut metadata = litchi_core::Metadata {
@@ -1515,7 +1522,7 @@ fn metadata_from_sidecars(
         ..Default::default()
     };
     let mut build_version = None;
-    if let Some(data) = sidecars.properties_plist() {
+    if let Some(data) = properties {
         let diagnostic = parse_properties_diagnostic(data, &mut budget)?;
         metadata.title = diagnostic.title.or(diagnostic.document_title);
         metadata.author = diagnostic
@@ -1551,12 +1558,12 @@ fn metadata_from_sidecars(
             metadata.content_status = Some(content_status);
         }
     }
-    if let Some(data) = sidecars.build_version_history_plist() {
+    if let Some(data) = history {
         if let Some(history_version) = parse_build_history(data, &mut budget)? {
             build_version = Some(history_version);
         }
     }
-    if let Some(data) = sidecars.document_identifier() {
+    if let Some(data) = identifier {
         let identifier = std::str::from_utf8(data)
             .map_err(|_error| Error::InvalidFormat("invalid Numbers identifier".to_owned()))?
             .trim();
