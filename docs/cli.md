@@ -15,6 +15,13 @@ cargo install --git https://github.com/DevExzh/litchi litchi-cli
 The binary includes the Apple iWork formats, so building it needs `protoc`
 (see [Cargo features](features.md#system-requirements)).
 
+Release builds strip the CLI's symbols. On x86-64 Linux with glibc,
+run `cargo build-cli-linux` from the repository root to also remove
+unwind tables. This writes `target/x86_64-unknown-linux-gnu/release/litchi`.
+Panics still print a diagnostic, but stack traces are limited.
+For profiling with symbols, debug information and unwind tables, run
+`cargo build --profile profiling -p litchi-cli`.
+
 ## Commands
 
 The file comes first, then the path, then options. Paths and selectors are
