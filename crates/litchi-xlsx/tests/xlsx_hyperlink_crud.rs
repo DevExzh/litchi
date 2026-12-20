@@ -779,7 +779,29 @@ fn hyperlink_patch_tracks_renamed_locations_on_existing_and_created_sheets() {
 }
 
 #[test]
-fn edit_reselects_pending_worksheets_for_hyperlinks() {
+fn only_hyperlink_edits_select_a_pending_worksheet() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    let position = edit.add("New").unwrap().position();
+    assert!(edit.sheet("New").unwrap().is_none());
+    assert!(edit.sheet(position).unwrap().is_none());
+
+    let kept = internal("A1", "Sheet1!B2");
+    let removed = external("B1", "https://example.test/gone");
+    edit.put_hyperlink("New", kept.clone()).unwrap().unwrap();
+    edit.put_hyperlink("New", removed.clone()).unwrap().unwrap();
+    assert_eq!(
+        edit.remove_hyperlink("New", removed.reference().clone())
+            .unwrap(),
+        Some(removed)
+    );
+    let after = edit.commit().unwrap().into_package();
+    assert_eq!(sheet_links(&after, "New"), [kept]);
+    assert!(links(&after).is_empty());
+}
+
+#[test]
+fn hyperlink_selectors_keep_source_positions_after_insertions() {
     let base = workbook();
     let mut edit = base.edit().unwrap();
     let first = internal("A1", "Sheet1!B2");
@@ -798,12 +820,12 @@ fn edit_reselects_pending_worksheets_for_hyperlinks() {
     );
     // Source positions remain stable even after inserting before Sheet1.
     edit.put_hyperlink(0, first.clone()).unwrap().unwrap();
-    let mut sheet = edit.sheet("FIRST").unwrap().unwrap();
     assert_eq!(
-        sheet.remove_hyperlink(first.reference().clone()).unwrap(),
+        edit.remove_hyperlink("FIRST", first.reference().clone())
+            .unwrap(),
         Some(first.clone())
     );
-    sheet.put_hyperlink(last.clone()).unwrap();
+    edit.put_hyperlink("First", last.clone()).unwrap().unwrap();
     edit.put_hyperlink("first", first.clone()).unwrap().unwrap();
     edit.put_hyperlink(position, last.clone()).unwrap().unwrap();
     assert_eq!(
@@ -811,11 +833,7 @@ fn edit_reselects_pending_worksheets_for_hyperlinks() {
             .unwrap(),
         Some(last.clone())
     );
-    edit.sheet(position)
-        .unwrap()
-        .unwrap()
-        .put_hyperlink(last.clone())
-        .unwrap();
+    edit.put_hyperlink(position, last.clone()).unwrap().unwrap();
 
     let bytes = edit
         .commit()

@@ -2142,49 +2142,21 @@ impl Edit {
             .map(Some)
     }
 
-    // Source selectors keep their original meaning, even when a sheet is
-    // inserted before them. Internally, additions follow all source slots
-    // in creation order, independent of their projected tab positions.
-    fn worksheet_position(&self, selector: Selector<'_>) -> Result<Option<usize>> {
-        let snapshot = Snapshot::new(&self.base);
-        let base_len = self.base.len();
-        let index = match selector {
-            Selector::Name(name) if !self.added.is_empty() => {
-                if let Some(sheet) = snapshot.worksheet(name.as_ref())? {
-                    return Ok(Some(sheet.position()));
-                }
-                let key = crate::sheet::key(&name);
-                self.added
-                    .iter()
-                    .position(|sheet| sheet.name.identity_key() == key.as_ref())
-            },
-            Selector::Position(position)
-                if (base_len..base_len + self.added.len()).contains(&position.get()) =>
-            {
-                let order = FinalOrder::plan(base_len, self.order.as_ref(), &self.added)?;
-                match order.target(position.get()) {
-                    Some(Target::Added(index)) => Some(index),
-                    _ => None,
-                }
-            },
-            _ => return Ok(snapshot.worksheet(selector)?.map(|sheet| sheet.position())),
-        };
-        Ok(index.map(|index| base_len + index))
-    }
-
-    /// Select a worksheet for short transaction-scoped operations.
+    /// Select a worksheet from the source workbook.
     ///
-    /// Source names and positions take precedence. For hyperlink edits, a
-    /// pending worksheet can also be selected by its current name or an
-    /// unoccupied projected position. Use [`NewSheet`] for its other edits.
+    /// Use the [`NewSheet`] returned by [`Self::add`] to edit a new worksheet.
+    /// [`Self::put_hyperlink`] and [`Self::remove_hyperlink`] can also target
+    /// worksheets created in this edit.
     pub fn sheet<'e, 's>(
         &'e mut self,
         selector: impl Into<Selector<'s>>,
     ) -> Result<Option<Sheet<'e>>> {
         guard::no_removal(self, "transaction")?;
-        let Some(position) = self.worksheet_position(selector.into())? else {
+        let sheet = Snapshot::new(&self.base).worksheet(selector)?;
+        let Some(sheet) = sheet else {
             return Ok(None);
         };
+        let position = sheet.position();
         Ok(Some(Sheet {
             edit: self,
             position,
@@ -2498,31 +2470,74 @@ impl Edit {
         Ok(Some(self))
     }
 
+    fn hyperlink_target(&self, selector: Selector<'_>) -> Result<Option<Target>> {
+        let snapshot = Snapshot::new(&self.base);
+        let base_len = self.base.len();
+        let target = match selector {
+            Selector::Name(name) if !self.added.is_empty() => {
+                if let Some(sheet) = snapshot.worksheet(name.as_ref())? {
+                    Some(Target::Base(sheet.position()))
+                } else {
+                    let key = crate::sheet::key(&name);
+                    self.added
+                        .iter()
+                        .position(|sheet| sheet.name.identity_key() == key.as_ref())
+                        .map(Target::Added)
+                }
+            },
+            Selector::Position(position)
+                if (base_len..base_len + self.added.len()).contains(&position.get()) =>
+            {
+                let order = FinalOrder::plan(base_len, self.order.as_ref(), &self.added)?;
+                order
+                    .target(position.get())
+                    .filter(|target| matches!(target, Target::Added(_)))
+            },
+            _ => snapshot
+                .worksheet(selector)?
+                .map(|sheet| Target::Base(sheet.position())),
+        };
+        Ok(target)
+    }
+
     /// Insert or replace one typed worksheet hyperlink by its checked range.
+    ///
+    /// Source names and positions take precedence. A worksheet created in
+    /// this edit can also be selected by its current name or a projected
+    /// position beyond the source workbook's tabs.
     pub fn put_hyperlink<'a>(
         &mut self,
         sheet: impl Into<Selector<'a>>,
         hyperlink: crate::hyperlinks::Hyperlink,
     ) -> Result<Option<&mut Self>> {
         guard::no_removal(self, "hyperlink")?;
-        let Some(position) = self.worksheet_position(sheet.into())? else {
-            return Ok(None);
-        };
-        self.put_hyperlink_at(position, hyperlink)?;
+        match self.hyperlink_target(sheet.into())? {
+            Some(Target::Base(position)) => self.put_hyperlink_at(position, hyperlink)?,
+            Some(Target::Added(index)) => {
+                self.added[index].put_hyperlink(index, self.capture_budget.as_mut(), hyperlink)?
+            },
+            None => return Ok(None),
+        }
         Ok(Some(self))
     }
 
     /// Remove one typed worksheet hyperlink by its checked range.
+    ///
+    /// This uses the same worksheet selectors as [`Self::put_hyperlink`],
+    /// including worksheets created in this edit.
     pub fn remove_hyperlink<'a>(
         &mut self,
         sheet: impl Into<Selector<'a>>,
         reference: crate::hyperlinks::HyperlinkReference,
     ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
         guard::no_removal(self, "hyperlink")?;
-        let Some(position) = self.worksheet_position(sheet.into())? else {
-            return Ok(None);
-        };
-        self.remove_hyperlink_at(position, reference)
+        match self.hyperlink_target(sheet.into())? {
+            Some(Target::Base(position)) => self.remove_hyperlink_at(position, reference),
+            Some(Target::Added(index)) => {
+                self.added[index].remove_hyperlink(index, self.capture_budget.as_mut(), reference)
+            },
+            None => Ok(None),
+        }
     }
 
     /// Copy exact typed print options between two worksheets.
@@ -6201,9 +6216,6 @@ impl Edit {
         position: usize,
         hyperlink: crate::hyperlinks::Hyperlink,
     ) -> Result<()> {
-        if let Some(index) = position.checked_sub(self.base.len()) {
-            return self.added[index].put_hyperlink(index, self.capture_budget.as_mut(), hyperlink);
-        }
         let address = hyperlink.reference().range().start();
         let key = crate::hyperlinks::model::reference_key(hyperlink.reference().range());
         let already_staged = self
@@ -6256,13 +6268,6 @@ impl Edit {
         position: usize,
         reference: crate::hyperlinks::HyperlinkReference,
     ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
-        if let Some(index) = position.checked_sub(self.base.len()) {
-            return self.added[index].remove_hyperlink(
-                index,
-                self.capture_budget.as_mut(),
-                reference,
-            );
-        }
         let address = reference.range().start();
         let key = crate::hyperlinks::model::reference_key(reference.range());
         let current = self.pending_hyperlink(position, key)?;
