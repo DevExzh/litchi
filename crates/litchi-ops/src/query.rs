@@ -47,7 +47,9 @@
 //! blank row across that span ends the block. Blocks overlapping declared
 //! tables are excluded. The read-only node's path addresses the underlying
 //! range. `ref` and `rowCount` include the header, `dataRange` excludes it,
-//! and `columns` lists the trimmed names separated by commas.
+//! and `columns` is one CSV record of trimmed header names. Names containing
+//! commas, double quotes or line breaks are enclosed in double quotes, with
+//! each embedded double quote doubled.
 //!
 //! # Example
 //!

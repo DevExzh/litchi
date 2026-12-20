@@ -53,7 +53,19 @@ impl<C, S: Source> Walk<C, S> {
             if col != left {
                 columns.push(',');
             }
-            columns.push_str(self.sheet.header(row, col)?.trim());
+            let name = self.sheet.header(row, col)?.trim();
+            if name.contains([',', '"', '\r', '\n']) {
+                columns.push('"');
+                for ch in name.chars() {
+                    if ch == '"' {
+                        columns.push('"');
+                    }
+                    columns.push(ch);
+                }
+                columns.push('"');
+            } else {
+                columns.push_str(name);
+            }
         }
         Ok(Some(Block { area, columns }))
     }
