@@ -1292,17 +1292,31 @@ where
     fn write_prepared<W>(
         &self,
         plan: &PreservationPlan,
-        sink: W,
+        mut sink: W,
         accounting: &mut ZipOperationAccounting,
         scheduled: Option<ScheduledWave<'_>>,
     ) -> Result<W, Error>
     where
         W: Write,
     {
+        // The writer is compiled once per source type rather than once per
+        // source and sink pair; the sink receives the same calls in order.
+        self.write_prepared_dyn(plan, &mut sink, accounting, scheduled)?;
+        Ok(sink)
+    }
+
+    fn write_prepared_dyn(
+        &self,
+        plan: &PreservationPlan,
+        sink: &mut dyn Write,
+        accounting: &mut ZipOperationAccounting,
+        scheduled: Option<ScheduledWave<'_>>,
+    ) -> Result<(), Error> {
         let mut prepared = self.prepare_with(plan, scheduled)?;
         let layout = self.validate_output_layout(&mut prepared)?;
 
         self.emit_prepared(prepared, layout, sink, accounting)
+            .map(|_sink| ())
     }
 
     fn write_prepared_with_admission<W, F, E>(
