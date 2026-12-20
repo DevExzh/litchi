@@ -65,6 +65,13 @@ to the unified API and shared OpenDocument support; open it through
 | `yaml` | YAML output of document metadata (`litchi::MetadataYaml`). |
 | `sheet-text` | Delimited (CSV, TSV, PRN), SYLK, DIF and fixed-width text workbooks; enables `sheet`. |
 
+## Image codecs
+
+`litchi-imgconv` enables BMP, GIF, JPEG, PNG, TIFF and WebP by default.
+For other bitmap encoders such as AVIF, enable the `extra-formats` feature
+on `litchi-imgconv`. This also applies to its re-export
+`litchi::images::convert`. Metafile output formats stay the same.
+
 ## Shared building blocks
 
 These are enabled by the formats that need them. Enable one directly only to
