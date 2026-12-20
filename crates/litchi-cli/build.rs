@@ -3,8 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-// `cargo build-cli-small` sets LITCHI_CLI_SMALL=1 for a release build; any
-// other build leaves the default link arguments untouched.
+// `cargo build-cli-small` sets LITCHI_CLI_SMALL=1 together with panic=abort
+// for a release build; set it only through that alias, because dropping the
+// unwind tables is safe only when panics abort. Any other build leaves the
+// default link arguments untouched.
 fn main() {
     println!("cargo::rerun-if-env-changed=LITCHI_CLI_SMALL");
     if env::var("LITCHI_CLI_SMALL").as_deref() != Ok("1")
@@ -14,14 +16,6 @@ fn main() {
     }
 
     let target = env::var("TARGET").expect("Cargo sets TARGET");
-    // Without unwind tables a panic can only abort cleanly, so a build that
-    // unwinds on panic keeps them.
-    if env::var("CARGO_CFG_PANIC").as_deref() != Ok("abort") {
-        println!(
-            "cargo::warning=build-cli-small keeps the default unwind tables because this build unwinds on panic"
-        );
-        return;
-    }
     let Some(script) = linker_script(&target) else {
         println!("cargo::warning=build-cli-small keeps the default unwind tables on {target}");
         return;
