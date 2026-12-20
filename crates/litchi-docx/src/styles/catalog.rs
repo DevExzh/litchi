@@ -295,6 +295,12 @@ impl Catalog {
         }
     }
 
+    /// The style's `w:rPr` wrapped in a `w:r` of the style's prefix, with
+    /// the bindings in scope; `None` when it has none.
+    pub(crate) fn run_properties_xml(&self, entry: &Entry) -> Option<part_scan::Wrapped> {
+        self.wrapped(entry, b"rPr", "r").ok().flatten()
+    }
+
     /// Whether the part uses the Strict WordprocessingML namespace.
     #[must_use]
     pub const fn is_strict(&self) -> bool {
