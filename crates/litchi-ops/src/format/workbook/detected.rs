@@ -28,8 +28,7 @@ where
         let format = plan.format();
         let detected = 1 << Kind::DetectedTable as u8;
         let may_detect = plan.wanted & detected != 0;
-        let table_filter = format != litchi_core::FileFormat::Xls
-            && plan.wanted == detected | (1 << Kind::Table as u8)
+        let table_filter = plan.wanted == detected | (1 << Kind::Table as u8)
             // A zero binding means the key is absent on that kind.
             && !plan.conds.iter().any(|c| c.by_kind[Kind::Table as usize] == 0
                 && c.by_kind[Kind::DetectedTable as usize] != 0);
@@ -52,7 +51,10 @@ where
                         }
                         inferred = true;
                     },
-                    None if inferred && !matched => return Some(Err(refusal(Code::ZeroMatches))),
+                    // XLS treats an empty mutation selection as a successful no-op.
+                    None if inferred && !matched && format != litchi_core::FileFormat::Xls => {
+                        return Some(Err(refusal(Code::ZeroMatches)));
+                    },
                     other => {
                         matched = true;
                         return other;

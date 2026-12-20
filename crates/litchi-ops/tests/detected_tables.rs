@@ -11,6 +11,25 @@ fn paths(file: &File, selector: &str) -> Vec<String> {
         .collect()
 }
 
+fn assert_xls_table_noop(file: &File, selector: &str) {
+    let before = file.to_bytes().unwrap();
+    let renamed = file
+        .set(selector, props! {Key::wire("name") => "X"})
+        .unwrap();
+    assert_eq!(renamed.to_bytes().unwrap(), before);
+    assert_eq!(file.remove(selector).unwrap().to_bytes().unwrap(), before);
+    let commit = file
+        .edit(|edit| {
+            edit.set(selector, props! {Key::wire("value") => "X"})?;
+            edit.remove(selector)?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert!(!commit.diagnostics().changed());
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.file().to_bytes().unwrap(), before);
+}
+
 #[test]
 fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
     for format in [FileFormat::Xls, FileFormat::Xlsb, FileFormat::Xlsx] {
@@ -50,6 +69,9 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
             let blocks = ["/sheet[1]/B2:C4", "/sheet[1]/E2:H3"];
             assert_eq!(paths(&file, "table"), blocks);
             assert_eq!(paths(&file, "/sheet[1]/detectedtable"), blocks);
+            if format == FileFormat::Xls {
+                assert_xls_table_noop(&file, "/sheet[1] > table");
+            }
             let second = file
                 .query("detectedtable[2]")
                 .unwrap()
@@ -146,8 +168,7 @@ fn detected_table_refusals_explain_the_range_path() {
         let filter = "/sheet[2]/table[columns~=Scalar]";
         assert_eq!(paths(&file, filter), ["/sheet[2]/A8:C24"]);
         if ext == "xls" {
-            check(set(filter), Code::UnsupportedElement);
-            check(file.remove(filter).unwrap_err(), remove_code);
+            assert_xls_table_noop(&file, filter);
         } else {
             check(set(filter), Code::ZeroMatches);
             check(file.remove(filter).unwrap_err(), Code::ZeroMatches);
@@ -175,6 +196,9 @@ fn table_positions_count_only_declared_tables() {
             paths(&file, "/sheet[1]/table[columns~=City]"),
             ["/sheet[1]/E1:F2"]
         );
+        if ext == "xls" {
+            assert_xls_table_noop(&file, "/sheet[1]/table[columns~=City]");
+        }
         for selector in [first, "/sheet[1]/table[last()]"] {
             let declared = file.get(selector).unwrap();
             assert_eq!(declared.kind().as_str(), "table");
