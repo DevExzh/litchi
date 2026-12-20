@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use litchi_iwa_archive::{SourceCatalog, package::PackageMetadataSidecars};
+use litchi_iwa_archive::SourceCatalog;
 
 use super::Package;
 
@@ -34,10 +34,8 @@ fn source(package: &Package) -> Result<&SourceCatalog, Error> {
         .ok_or(Error::InvalidSource)
 }
 
-fn read(
-    _: &Package,
-    sidecars: PackageMetadataSidecars<'_>,
-) -> Result<(litchi_core::Metadata, bool), Error> {
+fn read(package: &Package) -> Result<(litchi_core::Metadata, bool), Error> {
+    let sidecars = litchi_iwa_archive::metadata::sidecars(source(package)?)?;
     let metadata = super::metadata_from_sidecars(
         sidecars.properties_plist().map(|entry| entry.data()),
         sidecars

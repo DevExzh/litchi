@@ -4,8 +4,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::metadata::{Error as SidecarError, Refusal as SidecarRefusal};
-use litchi_iwa_archive::{SourceCatalog, package::PackageMetadataSidecars};
 use thiserror::Error as ThisError;
 
 use super::Package;
@@ -134,10 +134,7 @@ fn source(package: &Package) -> Result<&SourceCatalog, Error> {
     Ok(&package.state.source)
 }
 
-fn read(
-    package: &Package,
-    _: PackageMetadataSidecars<'_>,
-) -> Result<(litchi_core::Metadata, bool), Error> {
+fn read(package: &Package) -> Result<(litchi_core::Metadata, bool), Error> {
     Ok((package.metadata(), false))
 }
 

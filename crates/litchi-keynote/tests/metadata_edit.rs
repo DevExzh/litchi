@@ -92,3 +92,61 @@ fn missing_properties_are_created_only_on_change() -> Result<(), Box<dyn std::er
     assert!(matches!(oversized.commit(), Err(Error::Limit { .. })));
     Ok(())
 }
+
+#[test]
+fn show_title_takes_precedence_over_properties() -> Result<(), Box<dyn std::error::Error>> {
+    use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+    use litchi_iwa_protos::tswp;
+    use litchi_keynote::metadata::Refusal;
+    use prost::Message as _;
+
+    let limits = Limits::default();
+    let catalog = Catalog::from_bytes(SOURCE, limits)?;
+    let document = catalog
+        .iter()
+        .find(|e| e.name() == "Index/Document.iwa")
+        .unwrap();
+    let stream = SnappyStream::decompress(document.data(), Default::default())?;
+    let mut archive = Archive::parse(&stream.into_bytes(), Default::default())?;
+    // An optional text storage on the show object supplies its title.
+    let show = archive
+        .objects
+        .iter_mut()
+        .find(|o| o.messages.iter().any(|m| m.type_ == 2))
+        .unwrap();
+    let storage = tswp::StorageArchive {
+        text: vec!["Show".into()],
+        ..Default::default()
+    };
+    show.push_message(
+        RawMessage {
+            type_: 2_001,
+            data: storage.encode_to_vec(),
+        },
+        Default::default(),
+    )?;
+    let data = SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
+    let properties =
+        br#"<plist version="1.0"><dict><key>Title</key><string>Fallback</string></dict></plist>"#;
+    let bytes = catalog.reassemble_to_bytes(
+        &[
+            EntryEdit::new(document.name(), &data),
+            EntryEdit::new(PROPERTIES, properties),
+        ],
+        limits,
+    )?;
+    let package = Package::from_bytes(&bytes)?;
+    assert_eq!(package.metadata()?.unwrap().title.as_deref(), Some("Show"));
+    for title in [None, Some("Other")] {
+        let mut edit = package.edit_metadata();
+        edit.set_title(title)?;
+        assert!(matches!(
+            edit.commit(),
+            Err(Error::Refused(Refusal::ShowTitle))
+        ));
+    }
+    let mut same = package.edit_metadata();
+    same.set_title(Some("Show"))?;
+    assert_eq!(same.commit()?.package().to_bytes()?, bytes);
+    Ok(())
+}

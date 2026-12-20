@@ -149,7 +149,7 @@ impl Field {
     }
 }
 
-/// Only values that differ from the semantic reader's result are serialized.
+/// Staged property assignments for an immutable document.
 #[derive(Default)]
 pub struct Changes {
     fields: [Change; 4],
@@ -209,49 +209,89 @@ impl Changes {
         self.identifier.is_some()
     }
 
-    /// Update only changed keys and the corresponding read-back expectations.
-    pub fn apply(
-        self,
+    /// Number of properties explicitly staged, including a new identifier.
+    #[must_use]
+    pub fn staged(&self) -> usize {
+        self.fields
+            .iter()
+            .filter(|change| !matches!(change, Change::Keep))
+            .count()
+            + usize::from(self.changes_identifier())
+    }
+
+    /// Compute the expected metadata without opening the properties dictionary.
+    /// Equal keyword lists retain the source's separators. A show-owned title
+    /// can only be restated, and must leave the sidecar fallback alone.
+    pub fn prepare(
+        &mut self,
         current: &mut litchi_core::Metadata,
         show_title: bool,
-        mut write: impl FnMut(&str, Option<String>),
     ) -> Result<bool, Error> {
         let mut changed = false;
-        for (field, change) in Field::ALL.into_iter().zip(self.fields) {
+        for (field, change) in Field::ALL.into_iter().zip(&mut self.fields) {
             let Change::Set(value) = change else { continue };
             if let Some(slot) = field.slot(current) {
-                if *slot == value {
-                    continue;
-                }
                 if show_title && field == Field::Title {
-                    return Err(Refusal::ShowTitle.into());
+                    if slot != value {
+                        return Err(Refusal::ShowTitle.into());
+                    }
+                    *change = Change::Keep;
+                } else if slot != value {
+                    slot.clone_from(value);
+                    changed = true;
                 }
-                slot.clone_from(&value);
             } else {
                 let list = value
                     .as_deref()
                     .map(litchi_core::metadata::keywords::split)
                     .unwrap_or_default();
                 if list == current.keywords {
-                    continue;
+                    *change = Change::Keep;
+                } else {
+                    current.keywords = list;
+                    changed = true;
                 }
-                current.keywords = list;
             }
+        }
+        if let Some(identifier) = &self.identifier {
+            current.identifier = Some(identifier.clone());
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// Apply every staged assignment in a changed transaction. In particular,
+    /// clearing an unreadable value still removes its key and legacy aliases.
+    pub fn write(self, mut write: impl FnMut(&str, Option<String>)) {
+        for (field, change) in Field::ALL.into_iter().zip(self.fields) {
+            let Change::Set(value) = change else { continue };
             for key in field.fallbacks() {
                 write(key, None);
             }
             write(field.key(), value);
-            changed = true;
         }
         if let Some(identifier) = self.identifier {
             for key in ["documentUUID", "stableDocumentUUID", "shareUUID"] {
                 write(key, Some(identifier.clone()));
             }
-            current.identifier = Some(identifier);
-            changed = true;
         }
-        Ok(changed)
     }
+}
+
+/// Borrow the properties entry by its directory name, as Pages does.
+/// Apps that require matching ZIP headers validate those in their reader.
+pub fn properties(source: &SourceCatalog) -> Result<Option<&[u8]>, Error> {
+    let Some(entry) = source
+        .package()
+        .iter()
+        .find(|entry| entry.name() == PROPERTIES)
+    else {
+        return Ok(None);
+    };
+    if entry.is_opaque() || entry.data().len() > MAX_PROPERTIES_BYTES {
+        return Err(Error::InvalidSource);
+    }
+    Ok(Some(entry.data()))
 }
 
 /// Select only the canonical sidecars, within the semantic readers' byte limit.
@@ -354,28 +394,33 @@ macro_rules! document_metadata_editor {
             ///
             /// Fails on malformed metadata, unsupported edits, limit violations
             /// or a mismatch with the application reader.
-            pub fn commit(self) -> Result<Commit, Error> {
+            pub fn commit(mut self) -> Result<Commit, Error> {
                 let catalog = $source(self.package)?;
-                let sidecars = $crate::metadata::sidecars(catalog)?;
-                let (mut expected, show_title) = $read(self.package, sidecars)?;
-                let mut properties = match sidecars.properties_plist() {
-                    Some(entry) => plist::Value::from_reader(std::io::Cursor::new(entry.data()))
-                        .ok()
-                        .and_then(plist::Value::into_dictionary)
-                        .ok_or(Error::InvalidSource)?,
-                    None => plist::Dictionary::new(),
+                let expected = if self.changes.staged() == 0 {
+                    None
+                } else {
+                    let (mut current, show_title) = $read(self.package)?;
+                    self.changes
+                        .prepare(&mut current, show_title)?
+                        .then_some(current)
                 };
-                let new_id = self.changes.changes_identifier();
-                let changed = self
-                    .changes
-                    .apply(&mut expected, show_title, |key, value| {
+                let changed = expected.is_some();
+                let package = if let Some(expected) = expected {
+                    let mut properties = match $crate::metadata::properties(catalog)? {
+                        Some(data) => plist::Value::from_reader(std::io::Cursor::new(data))
+                            .ok()
+                            .and_then(plist::Value::into_dictionary)
+                            .ok_or(Error::InvalidSource)?,
+                        None => plist::Dictionary::new(),
+                    };
+                    let new_id = self.changes.changes_identifier();
+                    self.changes.write(|key, value| {
                         if let Some(value) = value {
                             properties.insert(key.to_owned(), plist::Value::String(value));
                         } else {
                             properties.remove(key);
                         }
-                    })?;
-                let package = if changed {
+                    });
                     let mut encoded = Vec::new();
                     plist::Value::Dictionary(properties)
                         .to_writer_binary(&mut encoded)
@@ -383,8 +428,7 @@ macro_rules! document_metadata_editor {
                     let identifier = expected.identifier.as_deref().filter(|_| new_id);
                     let bytes = $crate::metadata::rewrite(catalog, &encoded, identifier)?;
                     let candidate = $reopen(self.package, bytes)?;
-                    let reopened = $crate::metadata::sidecars($source(&candidate)?)?;
-                    if $read(&candidate, reopened)?.0 != expected {
+                    if $read(&candidate)?.0 != expected {
                         return Err(Error::Verification);
                     }
                     candidate
