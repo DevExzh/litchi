@@ -15,10 +15,22 @@ cargo install --git https://github.com/DevExzh/litchi litchi-cli
 The binary includes the Apple iWork formats, so building it needs `protoc`
 (see [Cargo features](features.md#system-requirements)).
 
-Release builds strip the CLI's symbols. On x86-64 Linux with glibc,
-run `cargo build-cli-linux` from the repository root to also remove
-unwind tables. This writes `target/x86_64-unknown-linux-gnu/release/litchi`.
-Panics still print a diagnostic, but stack traces are limited.
+Release builds strip the CLI's symbols and keep the default unwind tables.
+Stripping alone can leave the panic backtrace empty with `RUST_BACKTRACE=1`.
+Panics still print a diagnostic and abort.
+
+For a smaller release binary, run `cargo build-cli-small` from the repository
+root. It builds for the host by default, accepts Cargo options such as
+`--target` and `--locked`, and writes to the usual release directory.
+
+- On x86-64 and AArch64 Linux with glibc or musl, GNU ld and lld remove
+  unwind tables. This limits stack tracing even with external debug symbols.
+  Position-independent execution is unchanged.
+- On all other targets or with an incompatible linker such as gold, Cargo
+  warns and builds the ordinary release binary. This preserves compact
+  unwind information on macOS and the exception handling tables required
+  on x64 Windows with both MSVC and GNU toolchains.
+
 For profiling with symbols, debug information and unwind tables, run
 `cargo build --profile profiling -p litchi-cli`.
 

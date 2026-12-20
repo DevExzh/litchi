@@ -260,6 +260,54 @@
           "set": true,
           "type": "string"
         },
+        "photoAlbum.enabled": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "photoAlbum.frameShape": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "rectangle",
+            "roundedRectangle",
+            "beveled",
+            "oval",
+            "octagon",
+            "cross",
+            "plaque"
+          ]
+        },
+        "photoAlbum.hasCaptions": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "photoAlbum.layout": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "fitToSlide",
+            "onePicture",
+            "twoPictures",
+            "fourPictures",
+            "onePictureAndTitle",
+            "twoPicturesAndTitle",
+            "fourPicturesAndTitle"
+          ]
+        },
+        "photoAlbum.useGrayscale": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
         "print.colorMode": {
           "add": false,
           "get": true,
