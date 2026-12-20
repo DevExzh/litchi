@@ -487,8 +487,10 @@ pub struct InlineHyperlink {
     has_unmodeled_content: bool,
     /// Direct `m:oMath` children, each with the number of runs before it.
     equations: Vec<(usize, String)>,
+    /// Nested hyperlinks, with the number of direct runs before each.
+    pub(super) nested: Vec<(usize, Self)>,
     /// Whether unmodeled children other than equations are present.
-    other_content: bool,
+    pub(super) other_content: bool,
 }
 
 impl InlineHyperlink {
@@ -506,6 +508,7 @@ impl InlineHyperlink {
             document_location,
             has_unmodeled_content,
             equations: Vec::new(),
+            nested: Vec::new(),
             other_content: has_unmodeled_content,
         }
     }
@@ -524,8 +527,15 @@ impl InlineHyperlink {
         &self.equations
     }
 
-    /// Whether the hyperlink holds direct children other than runs and
-    /// inline equations.
+    /// Direct child hyperlinks in source order, paired with the number of
+    /// direct runs before each. Their runs are separate from [`Self::runs`].
+    #[must_use]
+    pub fn nested_hyperlinks(&self) -> &[(usize, Self)] {
+        &self.nested
+    }
+
+    /// Whether the hyperlink holds content beyond runs, inline equations,
+    /// nested hyperlinks and empty proofing markers.
     #[must_use]
     pub const fn has_unmodeled_content_besides_equations(&self) -> bool {
         self.other_content

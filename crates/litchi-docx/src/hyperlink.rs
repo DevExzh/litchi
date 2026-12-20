@@ -78,7 +78,8 @@ impl Hyperlink {
         }
     }
 
-    /// Get the display text of the hyperlink.
+    /// Get the display text of the hyperlink, excluding text belonging to
+    /// nested hyperlinks.
     #[inline]
     #[must_use]
     pub fn text(&self) -> &str {
@@ -171,22 +172,24 @@ impl Hyperlink {
         reader.config_mut().trim_text(false);
 
         let mut hyperlinks = Vec::new();
-        let mut in_hyperlink = false;
+        // Keep opening order. Each run belongs to the innermost hyperlink
+        // ([ECMA-376] Part 1 §17.16.22 permits hyperlink children).
+        let mut parents = Vec::new();
+        let mut current = None;
         let mut current_text = String::new();
-        let mut current_r_id: Option<String> = None;
-        let mut current_anchor: Option<String> = None;
-        let mut current_tooltip: Option<String> = None;
         let mut in_text = false;
 
         loop {
+            let in_hyperlink = current.is_some();
             match reader.read_event() {
                 Ok(Event::Start(e)) => match e.local_name().as_ref() {
                     b"hyperlink" => {
-                        in_hyperlink = true;
-                        current_text.clear();
-                        current_r_id = None;
-                        current_anchor = None;
-                        current_tooltip = None;
+                        if let Some(parent) = current.replace(hyperlinks.len()) {
+                            parents.push((parent, std::mem::take(&mut current_text)));
+                        }
+                        let mut url = None;
+                        let mut anchor = None;
+                        let mut tooltip = None;
 
                         for attr in e.checked_attributes() {
                             let attr = attr.map_err(|error| Error::Xml(error.to_string()))?;
@@ -199,17 +202,17 @@ impl Hyperlink {
                                 .into_owned();
                             match attr.key.local_name().as_ref() {
                                 b"id" => {
-                                    current_r_id = Some(value);
+                                    url = rels
+                                        .get(&value)
+                                        .filter(|rel| rel.is_external())
+                                        .map(|rel| rel.target_ref().to_owned());
                                 },
-                                b"anchor" => {
-                                    current_anchor = Some(value);
-                                },
-                                b"tooltip" => {
-                                    current_tooltip = Some(value);
-                                },
+                                b"anchor" => anchor = Some(value),
+                                b"tooltip" => tooltip = Some(value),
                                 _ => {},
                             }
                         }
+                        hyperlinks.push(Self::new(String::new(), url, anchor, tooltip));
                     },
                     b"t" if in_hyperlink => {
                         in_text = true;
@@ -240,36 +243,20 @@ impl Hyperlink {
                             .map_err(|error| Error::Xml(error.to_string()))?,
                     );
                 },
-                Ok(Event::End(e)) => {
-                    match e.local_name().as_ref() {
-                        b"hyperlink" => {
-                            // End of hyperlink element
-                            let url = if let Some(ref rid) = current_r_id {
-                                rels.get(rid).and_then(|rel| {
-                                    if rel.is_external() {
-                                        Some(rel.target_ref().to_string())
-                                    } else {
-                                        None
-                                    }
-                                })
-                            } else {
-                                None
-                            };
-
-                            hyperlinks.push(Hyperlink::new(
-                                current_text.clone(),
-                                url,
-                                current_anchor.clone(),
-                                current_tooltip.clone(),
-                            ));
-
-                            in_hyperlink = false;
-                        },
-                        b"t" => {
-                            in_text = false;
-                        },
-                        _ => {},
-                    }
+                Ok(Event::End(e)) => match e.local_name().as_ref() {
+                    b"hyperlink" => {
+                        if let Some(index) = current.take() {
+                            hyperlinks[index].text = std::mem::take(&mut current_text);
+                        }
+                        if let Some((parent, text)) = parents.pop() {
+                            current = Some(parent);
+                            current_text = text;
+                        }
+                    },
+                    b"t" => {
+                        in_text = false;
+                    },
+                    _ => {},
                 },
                 Ok(Event::Empty(e)) if in_hyperlink => match e.local_name().as_ref() {
                     b"t" => {},
