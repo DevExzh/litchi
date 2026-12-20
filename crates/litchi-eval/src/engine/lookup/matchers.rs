@@ -1,9 +1,10 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_number};
+use super::super::{EvalCtx, evaluate_expression, to_number};
 use super::helpers::{
-    Mode, find_exact_match_index, is_1d, mode_argument, not_available, value_error, values_equal,
+    Mode, find_exact_match_index, flatten_lookup_array, is_1d, mode_argument, name_error,
+    not_available, value_error, values_equal,
 };
 
 pub(crate) fn eval_match(
@@ -18,35 +19,27 @@ pub(crate) fn eval_match(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
-    let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
-
-    if !is_1d(&lookup_array) {
-        return Ok(CellValue::Error(
-            "MATCH lookup_array must be a one-dimensional range".to_string(),
-        ));
-    }
-
-    let match_type = if args.len() == 3 {
-        let mt_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-        match to_number(&mt_val) {
-            Some(0.0) => 0,
-            _ => {
-                return Ok(CellValue::Error(
-                    "MATCH currently only supports match_type = 0 (exact match)".to_string(),
-                ));
-            },
-        }
-    } else {
-        0
+    let Some(lookup_array) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
     };
 
-    if match_type != 0 {
-        return Ok(CellValue::Error(
-            "MATCH currently only supports exact match (match_type = 0)".to_string(),
-        ));
+    if !is_1d(&lookup_array) {
+        return Ok(not_available());
+    }
+
+    if let Some(mode) = args.get(2) {
+        let mode = evaluate_expression(ctx, current_sheet, mode)?;
+        if let CellValue::Error(_) = mode {
+            return Ok(mode);
+        }
+        if to_number(&mode) != Some(0.0) {
+            return Ok(CellValue::Error(
+                "MATCH currently only supports match_type = 0 (exact match)".to_string(),
+            ));
+        }
+    }
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
     }
 
     if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {
@@ -69,10 +62,9 @@ pub(crate) fn eval_xmatch(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
-    let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
+    let Some(lookup_array) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
+    };
 
     if !is_1d(&lookup_array) {
         return Ok(value_error());
@@ -83,6 +75,9 @@ pub(crate) fn eval_xmatch(
         Err(result) => return Ok(result),
     };
 
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     match find_match(&lookup_val, &lookup_array.values, reverse) {
         Some(idx) => Ok(CellValue::Int((idx + 1) as i64)),
         None => Ok(not_available()),

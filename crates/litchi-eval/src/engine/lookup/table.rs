@@ -1,8 +1,8 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_bool, to_number};
-use super::helpers::{not_available, values_equal};
+use super::super::{EvalCtx, evaluate_expression, to_bool, to_number};
+use super::helpers::{flatten_lookup_array, name_error, not_available, value_error, values_equal};
 
 pub(crate) fn eval_vlookup(
     ctx: EvalCtx<'_>,
@@ -17,23 +17,24 @@ pub(crate) fn eval_vlookup(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
-    let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
+    let Some(table) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
+    };
 
     let col_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
+    if let CellValue::Error(_) = col_index_val {
+        return Ok(col_index_val);
+    }
     let col_index = match to_number(&col_index_val) {
         Some(n) if n >= 1.0 => n as i64,
-        _ => {
-            return Ok(CellValue::Error(
-                "VLOOKUP col_index_num must be a positive number".to_string(),
-            ));
-        },
+        _ => return Ok(value_error()),
     };
 
     let exact_match_only = if args.len() == 4 {
         let rl_val = evaluate_expression(ctx, current_sheet, &args[3])?;
+        if let CellValue::Error(_) = rl_val {
+            return Ok(rl_val);
+        }
         !to_bool(&rl_val)
     } else {
         true
@@ -48,10 +49,11 @@ pub(crate) fn eval_vlookup(
     let rows = table.rows as i64;
     let cols = table.cols as i64;
 
-    if col_index < 1 || col_index > cols {
-        return Ok(CellValue::Error(
-            "VLOOKUP col_index_num out of bounds for table_array".to_string(),
-        ));
+    if col_index > cols {
+        return Ok(CellValue::Error("#REF!".into()));
+    }
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
     }
 
     for r in 0..rows {
@@ -82,7 +84,9 @@ pub(crate) fn eval_hlookup(
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
+    let Some(table) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
+    };
 
     let row_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
     let row_index = match to_number(&row_index_val) {
@@ -249,10 +253,7 @@ mod tests {
             num_expr(5.0),
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("out of bounds")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#REF!".into()));
     }
 
     #[test]

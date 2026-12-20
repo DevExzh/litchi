@@ -4,7 +4,9 @@ use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
-use super::super::{EvalCtx, FlatRange, ResolvedName, evaluate_expression, to_number, to_text};
+use super::super::{
+    EvalCtx, FlatRange, ResolvedName, evaluate_expression, flatten_range_expr, to_number,
+};
 
 pub(super) enum ReferenceLookup {
     Point((u32, u32)),
@@ -41,6 +43,31 @@ pub(super) fn is_1d(range: &FlatRange) -> bool {
     range.rows == 1 || range.cols == 1
 }
 
+/// An undefined name invalidates the array itself. A cell containing an
+/// error is still part of a valid array and participates in its shape.
+pub(super) fn flatten_lookup_array(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    expr: &Expr,
+) -> Result<Option<FlatRange>> {
+    let resolved;
+    let array = if let Expr::Name(name) = expr {
+        resolved = match ctx.resolve_name(current_sheet, name)? {
+            Some(ResolvedName::Cell { sheet, row, col }) => Expr::Reference { sheet, row, col },
+            Some(ResolvedName::Range(range)) => Expr::Range(range),
+            None => return Ok(None),
+        };
+        &resolved
+    } else {
+        expr
+    };
+    flatten_range_expr(ctx, current_sheet, array).map(Some)
+}
+
+pub(super) fn name_error() -> CellValue {
+    CellValue::Error("#NAME?".into())
+}
+
 pub(super) fn find_exact_match_index(
     lookup_val: &CellValue,
     values: &[CellValue],
@@ -54,9 +81,17 @@ pub(super) fn find_exact_match_index(
 }
 
 pub(super) fn values_equal(a: &CellValue, b: &CellValue) -> bool {
-    match (to_number(a), to_number(b)) {
-        (Some(x), Some(y)) => x == y,
-        _ => to_text(a) == to_text(b),
+    match (a, b) {
+        (CellValue::String(x), CellValue::String(y)) => {
+            if x.is_ascii() && y.is_ascii() {
+                x.eq_ignore_ascii_case(y)
+            } else {
+                x.to_uppercase() == y.to_uppercase()
+            }
+        },
+        (CellValue::Bool(x), CellValue::Bool(y)) => x == y,
+        (CellValue::Empty, CellValue::Empty) => true,
+        _ => matches!((to_number(a), to_number(b)), (Some(x), Some(y)) if x == y),
     }
 }
 
