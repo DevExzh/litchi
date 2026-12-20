@@ -725,6 +725,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.

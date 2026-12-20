@@ -3,7 +3,7 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
 use super::super::{EvalCtx, evaluate_expression, to_bool};
-use super::helpers::{flatten_lookup_array, name_error, not_available, value_error, values_equal};
+use super::helpers::{exact_matcher, flatten_lookup_array, name_error, not_available, value_error};
 
 enum Direction {
     Vertical,
@@ -60,7 +60,8 @@ fn table_lookup(
         _ => return Ok(value_error()),
     };
 
-    let approximate = if let Some(mode) = args.get(3) {
+    let range_lookup = args.get(3);
+    let approximate = if let Some(mode) = range_lookup {
         let mode = evaluate_expression(ctx, current_sheet, mode)?;
         if let CellValue::Error(_) = mode {
             return Ok(mode);
@@ -86,15 +87,17 @@ fn table_lookup(
         )));
     }
 
+    // Only an explicit FALSE opts into wildcards.
+    let matches = exact_matcher(&lookup_val, range_lookup.is_some());
     let result = match direction {
         Direction::Vertical => table
             .values
             .chunks_exact(table.cols)
-            .find(|row| values_equal(&lookup_val, &row[0]))
+            .find(|row| matches(&row[0]))
             .map(|row| &row[index - 1]),
         Direction::Horizontal => table.values[..table.cols]
             .iter()
-            .position(|key| values_equal(&lookup_val, key))
+            .position(matches)
             .map(|col| &table.values[(index - 1) * table.cols + col]),
     };
     Ok(result.cloned().unwrap_or_else(not_available))
