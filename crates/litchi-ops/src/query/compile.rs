@@ -481,7 +481,7 @@ impl<'q> Compiler<'q> {
                 }
             },
             Element::Named(name) => {
-                let (kinds, test, refinement) = self.element(name)?;
+                let (kinds, test, refinement) = self.element(name, compound.predicates())?;
                 tests.extend(test);
                 refine = refinement;
                 kinds
@@ -627,7 +627,11 @@ impl<'q> Compiler<'q> {
     }
 
     /// The kind set, structural test and refinement of a named element.
-    fn element(&mut self, name: &str) -> Result<(u128, Option<Structural>, Option<Refine>)> {
+    fn element(
+        &mut self,
+        name: &str,
+        predicates: &[Predicate<'_>],
+    ) -> Result<(u128, Option<Structural>, Option<Refine>)> {
         let vocabulary = self.tables.vocabulary;
         if let Some(&(_, _, refine)) = REFINEMENTS.iter().find(|(family, alias, _)| {
             *family == vocabulary.family && alias.eq_ignore_ascii_case(name)
@@ -642,9 +646,13 @@ impl<'q> Compiler<'q> {
                 return Ok((bit_of(shape), Some(Structural::Placeholder), None));
             }
             let mut kinds = bit_of(self.model(canonical)?);
-            // The listobject alias selects declared tables exclusively.
+            // A table ordinal must address the same ListObject as a path.
+            // Inferred blocks have range paths and never consume an ordinal.
             if vocabulary.family == Family::Workbook
                 && name.eq_ignore_ascii_case("table")
+                && !predicates
+                    .iter()
+                    .any(|p| matches!(p, Predicate::Index(_) | Predicate::Last))
                 && let Some((detected, _)) = (self.tables.from_name)("detectedtable")
             {
                 kinds |= bit_of(detected);

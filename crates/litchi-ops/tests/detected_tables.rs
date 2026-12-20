@@ -2,7 +2,7 @@
 #![cfg(all(feature = "xls", feature = "xlsb", feature = "xlsx"))]
 
 use litchi_core::FileFormat;
-use litchi_ops::{File, Key, OpenOptions, SourceMode, props};
+use litchi_ops::{Code, File, Key, OpenOptions, SourceMode, props};
 
 fn paths(file: &File, selector: &str) -> Vec<String> {
     file.query(selector)
@@ -54,7 +54,14 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
             );
             assert!(paths(&file, "listobject").is_empty());
             assert!(!paths(&file, "*").contains(&blocks[0].to_owned()));
-            let node = file.query("table[1]").unwrap().next().unwrap().unwrap();
+            assert!(paths(&file, "table[1]").is_empty());
+            assert!(paths(&file, "table[last()]").is_empty());
+            let node = file
+                .query("detectedtable[1]")
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
             assert_eq!(node.kind().as_str(), "detectedtable");
             assert_eq!(file.get(blocks[0]).unwrap().kind().as_str(), "range");
             assert!(file.get("/sheet[1]/detectedtable[1]").is_err());
@@ -78,6 +85,37 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
             );
             assert_eq!(file.to_bytes().unwrap(), bytes);
         }
+    }
+}
+
+#[test]
+fn table_positions_count_only_declared_tables() {
+    for ext in ["xlsx", "xlsb", "xls"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../test-data/microsoft-office/excel/excel-connections.{ext}"
+        ));
+        let mut file = litchi_ops::open(path).unwrap();
+        for (cell, text) in [("E1", "City"), ("F1", "Pop"), ("E2", "Oslo")] {
+            let path = format!("/sheet[1]/{cell}");
+            file = file
+                .set(path.as_str(), props! {Key::wire("value") => text})
+                .unwrap();
+        }
+        let first = "/sheet[1]/table[1]";
+        let second = "/sheet[1]/table[2]";
+        assert_eq!(paths(&file, "/sheet[1]/table"), [first, "/sheet[1]/E1:F2"]);
+        assert_eq!(
+            paths(&file, "/sheet[1]/table[columns~=City]"),
+            ["/sheet[1]/E1:F2"]
+        );
+        for selector in [first, "/sheet[1]/table[last()]"] {
+            let declared = file.get(selector).unwrap();
+            assert_eq!(declared.kind().as_str(), "table");
+            assert_eq!(paths(&file, selector), [declared.path().to_string()]);
+        }
+        assert_eq!(file.get(second).unwrap_err().code(), Code::PathNotFound);
+        assert!(paths(&file, second).is_empty());
+        assert!(paths(&file, "/sheet[1]/table[columns~=City][1]").is_empty());
     }
 }
 

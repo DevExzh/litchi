@@ -33,8 +33,11 @@
 //! # Excel table queries
 //!
 //! In XLSX, XLSB and XLS, `table` lists declared tables first on each sheet,
-//! then `detectedtable` nodes in header order. Use `listobject` for declared
-//! tables alone. Only explicit table selectors trigger detection. If an
+//! then `detectedtable` nodes in header order. Content filters such as
+//! `table[columns~=City]` match both kinds. Positions on `table`, including
+//! `table[N]` and `table[last()]`, count only declared tables, as `listobject`
+//! does. Use `detectedtable[N]` to select the Nth inferred block.
+//! Only explicit table selectors trigger detection. If an
 //! XLSB worksheet has a corrupt cell stream, `table` still lists its
 //! readable ListObjects. Use `detectedtable` to require a successful scan.
 //!
