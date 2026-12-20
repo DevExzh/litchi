@@ -171,6 +171,7 @@ enum Plan {
         indent: Option<i16>,
     },
     Preferences(litchi_ppt::slide_order::Preferences),
+    PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
     Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
@@ -1416,6 +1417,8 @@ fn dimension_plan(
         .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
     let original = size;
     let mut prefs = litchi_ppt::slide_order::Preferences::default();
+    let mut album = litchi_ppt::PhotoAlbumChange::default();
+    let mut enabled = None;
     let mut assigned = 0u64;
     for (key, value) in props.iter() {
         let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
@@ -1433,6 +1436,37 @@ fn dimension_plan(
         assigned |= 1 << index;
         entry
             .prepare(Operation::Set, value, |setter, value| {
+                if matches!(setter, DimensionSetter::PhotoAlbum) {
+                    use super::spec::{ALBUM_FRAME, ALBUM_LAYOUT};
+                    let invalid = || Error::new(Code::InvalidValue, "invalid photo album setting");
+                    match (entry.spec.name, value) {
+                        ("photoAlbum.enabled", Some(Scalar::Bool(flag))) => enabled = Some(flag),
+                        ("photoAlbum.useGrayscale", Some(Scalar::Bool(flag))) => {
+                            album.use_grayscale = Some(flag)
+                        },
+                        ("photoAlbum.hasCaptions", Some(Scalar::Bool(flag))) => {
+                            album.has_captions = Some(flag)
+                        },
+                        ("photoAlbum.layout", Some(Scalar::Token(token))) => {
+                            let index = ALBUM_LAYOUT
+                                .values()
+                                .iter()
+                                .position(|&v| v == token)
+                                .ok_or_else(invalid)?;
+                            album.layout = Some(litchi_ppt::PhotoAlbumLayout::ALL[index]);
+                        },
+                        ("photoAlbum.frameShape", Some(Scalar::Token(token))) => {
+                            let index = ALBUM_FRAME
+                                .values()
+                                .iter()
+                                .position(|&v| v == token)
+                                .ok_or_else(invalid)?;
+                            album.frame_shape = Some(litchi_ppt::PhotoAlbumFrameShape::ALL[index]);
+                        },
+                        _ => return Err(invalid()),
+                    }
+                    return Ok(());
+                }
                 if matches!(setter, DimensionSetter::Preference) {
                     return super::metadata::preference(
                         root.file(),
@@ -1476,6 +1510,18 @@ fn dimension_plan(
         ));
     }
     let mut plans = Vec::new();
+    if enabled == Some(false) {
+        if album != Default::default() {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "cannot set fields while clearing the photo album",
+            )
+            .with_format(FileFormat::Ppt));
+        }
+        plans.push(Plan::PhotoAlbum(None));
+    } else if enabled.is_some() || album != Default::default() {
+        plans.push(Plan::PhotoAlbum(Some(album)));
+    }
     if size != original {
         plans.push(Plan::Dimensions(size));
     }
@@ -2351,6 +2397,7 @@ fn stage_plans(
             Plan::Title(_)
             | Plan::Notes(_)
             | Plan::Dimensions(_)
+            | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
             | Plan::Ruler { .. }
             | Plan::Element(_) => 1,
@@ -2463,6 +2510,10 @@ fn stage_plans(
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
+            Plan::PhotoAlbum(Some(change)) => {
+                edit.set_photo_album(change).map_err(native_edit_error)?
+            },
+            Plan::PhotoAlbum(None) => edit.clear_photo_album().map_err(native_edit_error)?,
             Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
             Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => {

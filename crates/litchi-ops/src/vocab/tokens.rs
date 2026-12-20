@@ -263,6 +263,25 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `photoAlbum.frameShape`.
+    FrameShape {
+        /// `rectangle`
+        Rectangle => "rectangle",
+        /// `roundedRectangle`
+        RoundedRectangle => "roundedRectangle",
+        /// `beveled`
+        Beveled => "beveled",
+        /// `oval`
+        Oval => "oval",
+        /// `octagon`
+        Octagon => "octagon",
+        /// `cross`
+        Cross => "cross",
+        /// `plaque`
+        Plaque => "plaque",
+    }
+}
+token_enum! {
     /// The values of `hRelative`.
     HRelative {
         /// `margin`
@@ -595,6 +614,25 @@ token_enum! {
         Picture => "picture",
         /// `sldImg`
         SldImg => "sldImg",
+    }
+}
+token_enum! {
+    /// The values of `photoAlbum.layout`.
+    PhotoAlbumLayout {
+        /// `fitToSlide`
+        FitToSlide => "fitToSlide",
+        /// `onePicture`
+        OnePicture => "onePicture",
+        /// `twoPictures`
+        TwoPictures => "twoPictures",
+        /// `fourPictures`
+        FourPictures => "fourPictures",
+        /// `onePictureAndTitle`
+        OnePictureAndTitle => "onePictureAndTitle",
+        /// `twoPicturesAndTitle`
+        TwoPicturesAndTitle => "twoPicturesAndTitle",
+        /// `fourPicturesAndTitle`
+        FourPicturesAndTitle => "fourPicturesAndTitle",
     }
 }
 token_enum! {
@@ -1288,6 +1326,8 @@ pub mod placeholder {
 pub mod presentation {
     pub use super::ColorMode;
     pub use super::Direction;
+    pub use super::FrameShape;
+    pub use super::PhotoAlbumLayout;
     pub use super::SlideSize;
     pub use super::What;
 }

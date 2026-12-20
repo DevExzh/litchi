@@ -5529,6 +5529,20 @@ pub mod pbdr {
     pub const TOP: PropKey<Text> = PropKey::new("pbdr.top");
 }
 
+/// The `photoAlbum.*` properties.
+pub mod photo_album {
+    use super::*;
+
+    /// `photoAlbum.enabled` (bool): presentation in ppt.
+    pub const ENABLED: PropKey<bool> = PropKey::new("photoAlbum.enabled");
+
+    /// `photoAlbum.hasCaptions` (bool): presentation in ppt.
+    pub const HAS_CAPTIONS: PropKey<bool> = PropKey::new("photoAlbum.hasCaptions");
+
+    /// `photoAlbum.useGrayscale` (bool): presentation in ppt.
+    pub const USE_GRAYSCALE: PropKey<bool> = PropKey::new("photoAlbum.useGrayscale");
+}
+
 /// The `picture.*` properties.
 pub mod picture {
     use super::*;
@@ -6163,6 +6177,26 @@ pub mod presentation {
     /// `extended.words` (int, read only), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `photoAlbum.enabled` (bool), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const ENABLED: PropKey<bool> = PropKey::new("photoAlbum.enabled");
+
+    /// `photoAlbum.frameShape` (enum), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const FRAME_SHAPE: PropKey<tokens::presentation::FrameShape> = PropKey::new("photoAlbum.frameShape");
+
+    /// `photoAlbum.hasCaptions` (bool), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const HAS_CAPTIONS: PropKey<bool> = PropKey::new("photoAlbum.hasCaptions");
+
+    /// `photoAlbum.layout` (enum), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const LAYOUT: PropKey<tokens::presentation::PhotoAlbumLayout> = PropKey::new("photoAlbum.layout");
+
+    /// `photoAlbum.useGrayscale` (bool), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const USE_GRAYSCALE: PropKey<bool> = PropKey::new("photoAlbum.useGrayscale");
 
     /// `print.colorMode` (enum), scoped to the `presentation` element.
     /// Declared by ppt.

@@ -500,6 +500,105 @@ fn native_ppt_photo_album_settings_read_all_layouts_and_frames_without_changing_
     }
 }
 
+fn pp10(p: &Package) -> litchi_ppt::DocBinaryTagExtension10 {
+    let tags = p
+        .presentation()
+        .unwrap()
+        .programmable_tags()
+        .unwrap()
+        .unwrap();
+    tags.document_extensions().unwrap().powerpoint10.unwrap()
+}
+
+#[test]
+fn photo_album_creates_missing_owners_and_clears_only_the_atom() {
+    use litchi_ppt::{PhotoAlbumChange, PhotoAlbumFrameShape, PhotoAlbumLayout};
+    let p = Package::from_bytes(&native(PARENTS[0])).unwrap();
+    let change = PhotoAlbumChange {
+        use_grayscale: Some(true),
+        has_captions: Some(true),
+        layout: Some(PhotoAlbumLayout::TwoPicturesAndTitle),
+        frame_shape: Some(PhotoAlbumFrameShape::Plaque),
+    };
+    let mut stripped = document(&p);
+    stripped
+        .children
+        .retain(|r| r.record_type != RecordType::DocInfoList);
+    rebuild(&mut stripped);
+    for source in [seed_document(&p, &stripped), p] {
+        let mut edit = source.edit().unwrap();
+        edit.set_photo_album(change).unwrap();
+        let (album, patch) = edit.commit().unwrap().into_parts();
+        let album = reopen(&album);
+        preserved(&source, &album, RecordType::Document);
+        let atom = pp10(&album).photo_album_info.unwrap();
+        assert_eq!(atom.data.as_slice(), [1, 1, 5, 0, 6, 0]);
+        let read = |p| PhotoAlbumChange::parse(&document(p), &SourceLimits::default()).unwrap();
+        assert_eq!(read(&album), Some(change));
+        let undone = album.apply(&patch.inverse()).unwrap();
+        assert_eq!(
+            undone.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+        let mut edit = album.edit().unwrap();
+        edit.set_photo_album(change).unwrap();
+        assert!(edit.commit().unwrap().patch().is_noop());
+        let mut edit = album.edit().unwrap();
+        edit.clear_photo_album().unwrap();
+        let cleared = reopen(edit.commit().unwrap().package());
+        assert_eq!(read(&cleared), None);
+        if source
+            .presentation()
+            .unwrap()
+            .programmable_tags()
+            .unwrap()
+            .is_some()
+        {
+            assert_eq!(document(&cleared), document(&source));
+        }
+    }
+}
+
+#[test]
+fn photo_album_partial_changes_keep_unknown_codes_and_ignored_bytes() {
+    use litchi_ppt::{PhotoAlbumChange, PhotoAlbumLayout};
+    let p = Package::from_bytes(&native(PARENTS[0])).unwrap();
+    let mut ext = pp10(&p);
+    let raw = [0xff, 0, 0xfe, 0xa5, 1, 2];
+    ext.photo_album_info = Some(atom(RecordType::PhotoAlbumInfo10Atom, raw.to_vec()));
+    let source = seed_document(&p, &tagged(document(&p), 10, ext.to_payload().unwrap()));
+    let mut edit = source.edit().unwrap();
+    edit.set_preferences(litchi_ppt::slide_order::Preferences {
+        first_slide_number: Some(42),
+        ..Default::default()
+    })
+    .unwrap();
+    edit.set_photo_album(PhotoAlbumChange {
+        use_grayscale: Some(true),
+        ..Default::default()
+    })
+    .unwrap();
+    let unchanged = reopen(edit.commit().unwrap().package());
+    assert_eq!(pp10(&unchanged), ext);
+    let mut edit = unchanged.edit().unwrap();
+    edit.set_photo_album(PhotoAlbumChange {
+        has_captions: Some(true),
+        ..Default::default()
+    })
+    .unwrap();
+    let captions = reopen(edit.commit().unwrap().package());
+    let album = |p| pp10(p).photo_album_info.unwrap().data;
+    assert_eq!(album(&captions).as_slice(), [0xff, 1, 0xfe, 0xa5, 1, 2]);
+    let mut edit = captions.edit().unwrap();
+    edit.set_photo_album(PhotoAlbumChange {
+        layout: Some(PhotoAlbumLayout::OnePicture),
+        ..Default::default()
+    })
+    .unwrap();
+    let layout = reopen(edit.commit().unwrap().package());
+    assert_eq!(album(&layout).as_slice(), [0xff, 1, 1, 0xa5, 1, 2]);
+}
+
 #[test]
 fn native_ppt_invalid_photo_album_enums_report_exact_reader_errors() {
     let bytes = native(PARENTS[0]);

@@ -189,6 +189,7 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
 pub(super) enum DimensionSetter {
     Metadata,
     Preference,
+    PhotoAlbum,
     Width,
     Height,
 }
@@ -210,6 +211,32 @@ const fn dimension(
     }
 }
 
+pub(super) static ALBUM_LAYOUT: Tokens = Tokens::new(
+    "photo album layout",
+    &[
+        "fitToSlide",
+        "onePicture",
+        "twoPictures",
+        "fourPictures",
+        "onePictureAndTitle",
+        "twoPicturesAndTitle",
+        "fourPicturesAndTitle",
+    ],
+    &[],
+);
+pub(super) static ALBUM_FRAME: Tokens = Tokens::new(
+    "photo album frame shape",
+    &[
+        "rectangle",
+        "roundedRectangle",
+        "beveled",
+        "oval",
+        "octagon",
+        "cross",
+        "plaque",
+    ],
+    &[],
+);
 pub(super) static PRINT_TARGET: Tokens = Tokens::new(
     "print target",
     &[
@@ -263,7 +290,7 @@ const fn root_property(
         clear: matches!(setter, DimensionSetter::Metadata),
     }
 }
-pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 29, 0> =
+pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 34, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
@@ -330,6 +357,31 @@ pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 29,
                 "print.scaleToFitPaper",
                 ValueType::Bool,
                 DimensionSetter::Preference,
+            ),
+            root_property(
+                "photoAlbum.enabled",
+                ValueType::Bool,
+                DimensionSetter::PhotoAlbum,
+            ),
+            root_property(
+                "photoAlbum.useGrayscale",
+                ValueType::Bool,
+                DimensionSetter::PhotoAlbum,
+            ),
+            root_property(
+                "photoAlbum.hasCaptions",
+                ValueType::Bool,
+                DimensionSetter::PhotoAlbum,
+            ),
+            root_property(
+                "photoAlbum.layout",
+                ValueType::Token(&ALBUM_LAYOUT),
+                DimensionSetter::PhotoAlbum,
+            ),
+            root_property(
+                "photoAlbum.frameShape",
+                ValueType::Token(&ALBUM_FRAME),
+                DimensionSetter::PhotoAlbum,
             ),
             root_property("show.loop", ValueType::Bool, DimensionSetter::Preference),
             root_property(

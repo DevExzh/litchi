@@ -936,3 +936,47 @@ fn focused_comment_metadata_ignores_repeated_public_ids_when_bounded() -> TestRe
     assert_source_unchanged(&package, &source)?;
     Ok(())
 }
+
+#[test]
+fn root_edit_preserves_registered_author_and_timestamp() -> TestResult {
+    let package = Package::from_bytes(include_bytes!("fixtures/comment-edit-root.numbers"))?;
+    let before = package
+        .table_cell_comment_a1(0, 0, "B2")?
+        .ok_or("missing root")?;
+    let author = before.author().ok_or("missing author")?;
+    let identity = author.identity().ok_or("missing author identity")?;
+    let timestamp = before.timestamp().ok_or("missing timestamp")?;
+    let edited = package.set_table_cell_comment_a1(0, 0, "B2", "Revised comment")?;
+    let mut bytes = Vec::new();
+    edited.package().write_to(&mut bytes)?;
+    let after = Package::from_bytes(&bytes)?
+        .table_cell_comment_a1(0, 0, "B2")?
+        .ok_or("edited root")?;
+    assert_eq!(after.text(), "Revised comment");
+    assert_eq!(after.author(), Some(author));
+    assert_eq!(after.author().and_then(|a| a.identity()), Some(identity));
+    assert_eq!(after.timestamp(), Some(timestamp));
+    Ok(())
+}
+
+#[test]
+fn reply_keeps_display_metadata_without_a_linked_registry() -> TestResult {
+    use litchi_numbers::cell::comment::CommentReplyIndex;
+    let source = fixture::fixture(FixtureMode::SingleRoot, None)?;
+    let package = Package::from_bytes(&source)?;
+    let ordinal = CommentReplyIndex::new(0);
+    let before = package.table_cell_comment_reply_a1(0, 0, "A1", ordinal)?;
+    let author = before.author().ok_or("missing reply author")?;
+    assert_eq!(author.identity(), None);
+    assert_eq!(author.display_name(), Some("Reply fixture author"));
+    let edited = package.set_table_cell_comment_reply_a1(0, 0, "A1", ordinal, "Thanks")?;
+    let mut bytes = Vec::new();
+    edited.package().write_to(&mut bytes)?;
+    let reopened = Package::from_bytes(&bytes)?;
+    let after = reopened.table_cell_comment_reply_a1(0, 0, "A1", ordinal)?;
+    assert_eq!(after.text(), "Thanks");
+    assert_eq!(after.author(), Some(author));
+    assert_eq!(after.author().and_then(|a| a.identity()), None);
+    assert_eq!(after.timestamp(), before.timestamp());
+    Ok(())
+}
