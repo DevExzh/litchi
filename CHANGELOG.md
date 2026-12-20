@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
 - DOCX footnotes and endnotes support direct bold, italic, underline, font, size and color edits on plain notes, written to both ordinary and complex-script slots so a later text replacement keeps them. Notes with fields, links, content controls, tracked changes or text beside the reference mark, notes parts with compatibility markup, escaped namespace declarations or another owner, and ambiguous note identifiers are refused, as is a color change on a run painted by a Word 2010 text fill or outline.
 - XLSX edits can set font, alignment, fill, border, protection, quote-prefix and number-format properties on a worksheet created in the same edit through the matching `NewSheet` methods; equal formats on new and existing worksheets share one cell format.
