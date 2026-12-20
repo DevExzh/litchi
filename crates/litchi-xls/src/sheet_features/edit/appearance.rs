@@ -8,9 +8,12 @@ use crate::font::{FONT_RECORD_TYPE as FONT, logical_font_index};
 use crate::leniency::{Leniency, ToleranceLog};
 use crate::number_format::{FORMAT_RECORD as FORMAT, XF_RECORD as XF, XFCRC_RECORD};
 use crate::records::{BoundSheetRecord, CellRecord, Encoding, SharedStringTable};
-use crate::{Color, Font, FontUnderline, Formatting, Palette};
+use crate::{Color, Font, FontEscapement, FontUnderline, Formatting, Palette};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use stream::{EXT_SST, INDEX, Raw, SST};
+
+mod runs;
+pub use runs::RunEdit;
 
 /// Font attributes to change on an individual cell. Omitted fields retain
 /// the source font's other properties, including its script and character set.
@@ -21,6 +24,8 @@ pub struct FontChange {
     pub bold: Option<bool>,
     /// Italic text.
     pub italic: Option<bool>,
+    /// Baseline, superscript or subscript.
+    pub escapement: Option<FontEscapement>,
     /// Struck-out text.
     pub strike: Option<bool>,
     /// Underline style. Use [`FontUnderline::None`] to remove an underline.
@@ -57,23 +62,25 @@ fn invalid(reason: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, reason)
 }
 
-impl CellAppearance {
+impl FontChange {
     fn validate(&self) -> Result<()> {
-        if self
-            .font
-            .height_twips
-            .is_some_and(|n| !(20..=8191).contains(&n))
-        {
+        if self.height_twips.is_some_and(|n| !(20..=8191).contains(&n)) {
             return Err(invalid("font height must be 20 through 8191 twips"));
         }
         if self
-            .font
             .name
             .as_deref()
             .is_some_and(|s| !FontChange::is_valid_name(s))
         {
             return Err(invalid("invalid BIFF8 font name"));
         }
+        Ok(())
+    }
+}
+
+impl CellAppearance {
+    fn validate(&self) -> Result<()> {
+        self.font.validate()?;
         if self
             .number_format
             .as_deref()
@@ -113,9 +120,22 @@ impl Edit {
             targets,
             styles.xfs.len(),
             references.as_deref_mut(),
+            "inline text requires a rich-text edit",
         )?;
+        if locations.fields.len() != targets.len() {
+            return Err(unsupported(
+                "cell appearance requires an existing stored cell",
+            ));
+        }
         if let Some(references) = references {
-            check_strings(&self.stream, &globals, &locations.strings, references)?;
+            let strings = shared_strings(&self.stream, &globals, references)?;
+            if locations
+                .strings
+                .iter()
+                .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
+            {
+                return Err(unsupported("font assignments require plain shared strings"));
+            }
         }
         let mut output = self.stream.clone();
         let mut remap = HashMap::new();
@@ -156,6 +176,7 @@ fn resolve(
     targets: &[(usize, Reference)],
     xf_count: usize,
     mut references: Option<&mut FontReferences>,
+    inline_error: &'static str,
 ) -> Result<Locations> {
     let mut wanted = BTreeMap::new();
     for &(sheet, cell) in targets {
@@ -252,7 +273,7 @@ fn resolve(
                         0x0205 => 8,
                         0x027e | 0x00fd => 10,
                         0x0006 => 22 + usize::from(u16_at(p, 20)),
-                        _ => return Err(unsupported("inline text requires a rich-text edit")),
+                        _ => return Err(unsupported(inline_error)),
                     };
                     if p.len() != size {
                         return Err(unsupported("unrecognized cell record suffix"));
@@ -312,11 +333,6 @@ fn resolve(
                 ));
             }
         }
-    }
-    if out.fields.len() != targets.len() {
-        return Err(unsupported(
-            "cell appearance requires an existing stored cell",
-        ));
     }
     Ok(out)
 }
@@ -380,6 +396,7 @@ fn check_merges(
 struct FontReferences {
     used: HashSet<u16>,
     opaque: bool,
+    highest_string: Option<u32>,
 }
 
 impl FontReferences {
@@ -394,6 +411,7 @@ impl FontReferences {
         let record = records[index];
         let payload = record.payload(bytes);
         match record.kind {
+            0x00fd => self.highest_string = self.highest_string.max(Some(u32_at(payload, 6))),
             stream::BOF if index != 0 => self.chart(record.bytes(bytes)),
             crate::phonetic_info::PHONETIC_INFO_RECORD_TYPE => {
                 // PhoneticInfo starts with the font index in Phs.
@@ -418,18 +436,17 @@ impl FontReferences {
     }
 }
 
-fn check_strings(
+fn shared_strings(
     bytes: &[u8],
     globals: &Globals,
-    targets: &HashSet<u32>,
     refs: &mut FontReferences,
-) -> Result<()> {
+) -> Result<SharedStringTable> {
     let Some(start) = globals.first(SST) else {
-        return if targets.is_empty() {
-            Ok(())
-        } else {
-            Err(unsupported("missing shared strings"))
-        };
+        return Ok(SharedStringTable {
+            strings: Vec::new(),
+            properties: Vec::new(),
+            total_count: 0,
+        });
     };
     let mut end = start + 1;
     while globals
@@ -445,7 +462,7 @@ fn check_strings(
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(crate::Error::from)?;
     let mut report = crate::ToleranceReport::default();
-    let strings =
+    let (strings, _) =
         SharedStringTable::parse_from_records_tolerant(&records, &Encoding::Utf16Le, &mut report)?;
     refs.opaque |= report.count(crate::SharedStringDefect::FormattingRun) != 0;
     for properties in strings.properties.iter().flatten() {
@@ -455,13 +472,7 @@ fn check_strings(
             refs.used.insert(phonetic.font_index);
         }
     }
-    if targets
-        .iter()
-        .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
-    {
-        return Err(unsupported("font assignments require plain shared strings"));
-    }
-    Ok(())
+    Ok(strings)
 }
 
 /// The source tables and their prospective tails. Physical font positions
@@ -622,6 +633,15 @@ impl Styles {
         }
         if let Some(on) = change.bold {
             p[6..8].copy_from_slice(&if on { 700_u16 } else { 400 }.to_le_bytes());
+        }
+        if let Some(script) = change.escapement {
+            // [MS-XLS] 2.4.122 Font.sss.
+            let value: u16 = match script {
+                FontEscapement::Normal => 0,
+                FontEscapement::Superscript => 1,
+                FontEscapement::Subscript => 2,
+            };
+            p[8..10].copy_from_slice(&value.to_le_bytes());
         }
         if let Some(underline) = change.underline {
             p[10] = match underline {

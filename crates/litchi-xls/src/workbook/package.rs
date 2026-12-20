@@ -85,6 +85,7 @@ impl<R: Read + Seek> Reader<R> {
             sheets: Arc::from(Vec::<SheetMetadata>::new()),
             shared_strings: None,
             shared_string_properties: None,
+            has_rich_strings: false,
             shared_string_reference_count: 0,
             palette: crate::palette::Palette::default(),
             fonts: Vec::new(),

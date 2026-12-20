@@ -943,3 +943,92 @@ fn invalid_index_cannot_overflow_an_unrelated_splice() {
     assert_eq!(u32_at(after, 10), 0x081d + extra.len() as u32);
     refused_unchanged(&mut edit);
 }
+
+#[test]
+fn run_fonts_skip_four_and_reuse_slots_even_at_capacity() {
+    let mut edit = with_legacy_ext_sst();
+    let cell = Reference::new(2, 0).unwrap();
+    let font = change().font;
+    let add = |e: &mut Edit| {
+        e.edit_text_run(
+            0,
+            cell,
+            RunEdit::Insert {
+                index: None,
+                text: "b",
+                font: &font,
+            },
+        )
+    };
+    add(&mut edit).unwrap();
+    let g = globals(&edit.stream).unwrap();
+    let fonts = table(&g, FONT).unwrap();
+    assert_eq!(fonts.len(), 5);
+    let strings = shared_strings(&edit.stream, &g, &mut FontReferences::default()).unwrap();
+    assert_eq!(strings.strings.len(), 9);
+    assert_eq!(
+        strings.properties[0].as_ref().unwrap().formatting_runs[1].font_index,
+        5
+    );
+    let at = fonts.last().unwrap().end;
+    let padding = fonts[0].bytes(&edit.stream).repeat(510 - fonts.len());
+    stream::splice(&mut edit.stream, at, at, &padding).unwrap();
+    add(&mut edit).unwrap();
+    let before = edit.stream.clone();
+    let mut other = font;
+    other.name = Some("Another font".into());
+    assert!(
+        edit.edit_text_run(
+            0,
+            cell,
+            RunEdit::Set {
+                index: 1,
+                text: None,
+                font: &other
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(edit.stream, before);
+    edit.commit().unwrap();
+}
+
+#[test]
+fn private_run_edits_keep_the_sst_slot_and_the_following_bucket() {
+    let mut edit = with_legacy_ext_sst();
+    let cell = Reference::new(2, 0).unwrap();
+    let font = FontChange::default();
+    edit.edit_text_run(
+        0,
+        cell,
+        RunEdit::Insert {
+            index: None,
+            text: "x",
+            font: &font,
+        },
+    )
+    .unwrap();
+    for part in ["漢".repeat(6000), "short".into(), "😀".repeat(5000)] {
+        edit.edit_text_run(
+            0,
+            cell,
+            RunEdit::Set {
+                index: 1,
+                text: Some(&part),
+                font: &font,
+            },
+        )
+        .unwrap();
+        let g = globals(&edit.stream).unwrap();
+        let strings = shared_strings(&edit.stream, &g, &mut FontReferences::default()).unwrap();
+        assert_eq!(strings.strings[0], format!("A{part}"));
+        assert_eq!(
+            strings.strings[1..],
+            ["B", "C", "D", "E", "F", "G", "H", "I"]
+        );
+        let ext = g.records[g.first(EXT_SST).unwrap()].payload(&edit.stream);
+        let at = u32_at(ext, 10) as usize;
+        assert_eq!(&edit.stream[at..at + 4], &[1, 0, 0, b'I']);
+    }
+    edit.commit().unwrap();
+}

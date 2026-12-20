@@ -376,11 +376,12 @@ impl<R: Read + Seek> Reader<R> {
                         sst_idx += 1;
                     }
 
-                    let sst = SharedStringTable::parse_from_records_tolerant(
+                    let (sst, rich) = SharedStringTable::parse_from_records_tolerant(
                         &records[i..sst_idx],
                         encoding,
                         tolerance.report_mut(),
                     )?;
+                    self.has_rich_strings |= rich;
                     self.shared_string_reference_count = sst.total_count;
                     strings.extend(sst.strings);
                     string_properties.extend(sst.properties);
