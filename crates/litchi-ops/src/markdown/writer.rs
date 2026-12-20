@@ -1710,31 +1710,24 @@ impl MarkdownWriter {
     /// Close any currently open formatting.
     /// This should be called at paragraph boundaries to ensure clean output.
     fn close_formatting(&mut self) {
-        // Close in reverse order of opening (strikethrough -> italic -> bold)
-        if self.current_strikethrough {
-            self.buffer.push_str("~~");
-            self.current_strikethrough = false;
+        if !(self.current_bold || self.current_italic || self.current_strikethrough) {
+            return;
         }
-        if self.current_italic {
-            self.buffer.push('*');
-            self.current_italic = false;
-        }
+        // Spaces between equally styled runs stay inside the span. Only at
+        // its end do we know which whitespace must follow the delimiters.
+        // Inserting at the same position closes the innermost marker first.
+        let end = self.buffer.trim_end().len();
         if self.current_bold {
-            self.buffer.push_str("**");
+            self.buffer.insert_str(end, "**");
             self.current_bold = false;
         }
-    }
-
-    fn close_before_break(&mut self) {
-        if (self.current_bold || self.current_italic || self.current_strikethrough)
-            && self.buffer.ends_with([' ', '\t'])
-        {
-            let end = self.buffer.trim_end_matches([' ', '\t']).len();
-            let whitespace = self.buffer.split_off(end);
-            self.close_formatting();
-            self.buffer.push_str(&whitespace);
-        } else {
-            self.close_formatting();
+        if self.current_italic {
+            self.buffer.insert(end, '*');
+            self.current_italic = false;
+        }
+        if self.current_strikethrough {
+            self.buffer.insert_str(end, "~~");
+            self.current_strikethrough = false;
         }
     }
 
@@ -1957,7 +1950,7 @@ impl MarkdownWriter {
                     if !visible.is_empty() {
                         self.write_styled_text(visible, formatting);
                     }
-                    self.close_before_break();
+                    self.close_formatting();
                     self.buffer.push_str(&line[visible.len()..]);
                     self.manual_break();
                 } else {
@@ -1968,6 +1961,12 @@ impl MarkdownWriter {
     }
 
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
+        let changes_style = (
+            self.current_bold,
+            self.current_italic,
+            self.current_strikethrough,
+        ) != (formatting.bold, formatting.italic, formatting.strikethrough)
+            || formatting.underline;
         let mut text = text;
         if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
         {
@@ -1975,12 +1974,6 @@ impl MarkdownWriter {
                 self.write_normalized_literal(text);
                 return;
             }
-            let changes_style = (
-                self.current_bold,
-                self.current_italic,
-                self.current_strikethrough,
-            ) != (formatting.bold, formatting.italic, formatting.strikethrough)
-                || formatting.underline;
             if self.has_inline_content && changes_style {
                 let leading = &text[..text.len() - text.trim_start().len()];
                 let after_break = leading
@@ -1988,7 +1981,7 @@ impl MarkdownWriter {
                     .next()
                     .map_or(0, |(i, c)| i + c.len());
                 if after_break > 0 || !self.pending_breaks.is_empty() {
-                    self.close_before_break();
+                    self.close_formatting();
                     self.defer_heading_space(&text[..after_break]);
                     text = &text[after_break..];
                 }
@@ -2116,17 +2109,32 @@ impl MarkdownWriter {
             self.buffer.reserve(needed_capacity);
         }
 
-        if underline {
-            self.write_underlined(text, bold, italic, strikethrough);
-            return;
+        let html_strike = strikethrough
+            && self.options.strikethrough_style == litchi_markdown::StrikethroughStyle::Html;
+        let emphasized = bold || italic || strikethrough;
+        let mut content = text;
+        if changes_style && emphasized {
+            content = text.trim_start();
+            if content.len() != text.len() {
+                self.close_formatting();
+                self.write_normalized_literal(&text[..text.len() - content.len()]);
+                if content.is_empty() {
+                    return;
+                }
+                self.flush_breaks();
+            }
         }
 
-        // Apply formatting changes (only add/remove markers when formatting changes)
-        // Note: For HTML strikethrough style, we need special handling since HTML
-        // tags can't be left open across runs
-        if self.options.strikethrough_style == litchi_markdown::StrikethroughStyle::Html
-            && strikethrough
-        {
+        // The inline HTML wrappers close within this run, so their nested
+        // emphasis also has to end before any trailing whitespace here.
+        let (text, trailing) = if emphasized && (underline || html_strike) {
+            content.split_at(content.trim_end().len())
+        } else {
+            (content, "")
+        };
+        if underline {
+            self.write_underlined(text, bold, italic, strikethrough);
+        } else if html_strike {
             // HTML strikethrough: must be self-contained per run
             // Close any open markdown formatting first
             self.close_formatting();
@@ -2158,6 +2166,9 @@ impl MarkdownWriter {
             // Markdown-style formatting: can span across runs
             self.apply_formatting(bold, italic, strikethrough);
             self.write_normalized_literal(text);
+        }
+        if !trailing.is_empty() {
+            self.write_normalized_literal(trailing);
         }
     }
 

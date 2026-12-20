@@ -88,6 +88,17 @@ fn docx_markdown_omits_review_comments() {
 
 #[cfg(feature = "rtf")]
 #[test]
+fn rtf_emphasis_excludes_boundary_spaces() {
+    let file = crate::open_bytes(br"{\rtf1\ansi Start{\b  bold }and{\i  italic }end\par}".to_vec())
+        .unwrap();
+    assert_eq!(
+        file.to_markdown().unwrap(),
+        "Start **bold** and *italic* end\n\n"
+    );
+}
+
+#[cfg(feature = "rtf")]
+#[test]
 fn rtf_markdown_omits_review_comments() {
     let file = crate::open(test_data(
         "libreoffice-core/sw/qa/extras/rtfexport/data/text-with-comment.rtf",
@@ -750,6 +761,49 @@ mod docx {
         let error = file.to_markdown().unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedElement);
         assert!(error.message().contains("equation"), "{error:?}");
+    }
+
+    #[test]
+    fn emphasis_surrounds_only_the_visible_content_across_runs() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+            r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">ObjectPathId: </w:t></w:r>"#,
+            "<w:r><w:t>The</w:t></w:r>",
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve"> first </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t>part&#xA0;</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t xml:space="preserve"> and </w:t></w:r>"#,
+            "<w:r><w:rPr><w:strike/></w:rPr><w:tab/></w:r>",
+            r#"<w:r><w:rPr><w:strike/></w:rPr><w:t xml:space="preserve"> more </w:t></w:r>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        let markdown = file.to_markdown().unwrap();
+        assert_eq!(
+            markdown,
+            "**ObjectPathId:** The *first part*\u{a0} ***and*** \t ~~more~~ \n\n"
+        );
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert!(html.contains("<strong>ObjectPathId:</strong> The <em>first part</em>"));
+    }
+
+    #[test]
+    fn emphasis_inside_inline_html_keeps_spaces_outside_the_delimiters() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+            r#"<w:r><w:rPr><w:b/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> name </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:i/><w:strike/></w:rPr><w:t xml:space="preserve"> value </w:t></w:r>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        let options = MarkdownOptions::new()
+            .with_strikethrough_style(litchi_markdown::StrikethroughStyle::Html);
+        assert_eq!(
+            file.to_markdown_with_options(&options).unwrap(),
+            " <u>**name**</u>  <del>*value*</del> \n\n"
+        );
     }
 
     #[test]
