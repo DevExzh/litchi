@@ -302,15 +302,24 @@ impl PresentationSettings {
 }
 
 impl Package {
-    /// The first slide master's minor Latin typeface.
+    /// The first slide master's minor Latin typeface. Pass the result of
+    /// [`Self::theme`] from this package to reuse a shared theme.
     ///
     /// # Errors
     /// Returns an error for a malformed master or theme.
-    pub fn default_font(&self) -> Result<Option<String>> {
+    pub fn default_font(
+        &self,
+        cached: Option<&litchi_drawingml::theme::Theme>,
+    ) -> Result<Option<String>> {
         let opc = self.opc()?;
         let Some(uri) = crate::shape::theme::package::first_master_theme(opc)? else {
             return Ok(None);
         };
+        if let Some(font) =
+            crate::shape::theme::package::cached_font(opc.main_document_part()?, &uri, cached)?
+        {
+            return Ok(Some(font));
+        }
         Ok(Some(
             crate::shape::theme::load(opc, uri.as_str())?
                 .fonts

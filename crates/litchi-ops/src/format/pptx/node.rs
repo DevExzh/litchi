@@ -1450,11 +1450,12 @@ impl<'f> Node<'f> {
                         PptxOwner::Eager(p) => p.presentation_settings()?,
                     })
                 });
+                let theme = optional(self.file.presentation_theme())?.map(AsRef::as_ref);
                 let font = self.file.finish(|| {
                     use super::PptxOwner;
                     Ok(match &self.file.0.owner {
-                        PptxOwner::Source(p) => p.default_font()?,
-                        PptxOwner::Eager(p) => p.default_font()?,
+                        PptxOwner::Source(p) => p.default_font(theme)?,
+                        PptxOwner::Eager(p) => p.default_font(theme)?,
                     })
                 });
                 (
@@ -1463,7 +1464,7 @@ impl<'f> Node<'f> {
                         size: (width, height),
                         settings: Box::new(optional(settings)?),
                         font: optional(font)?,
-                        theme: optional(self.file.presentation_theme())?.map(AsRef::as_ref),
+                        theme,
                         metadata,
                     },
                 )

@@ -398,7 +398,7 @@ fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
 /// relationship target.
 pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
     let main = package.main_document_part()?;
-    if let Some(target) = theme_target(main)? {
+    if let Some(target) = theme_target(main.rels())? {
         return Ok(Some(target));
     }
     first_master_theme(package)
@@ -416,14 +416,30 @@ pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>
     if relationship.is_external() {
         return Err(invalid("slide-master relationship must be internal"));
     }
-    let master = package.get_part(&relationship.target_partname()?)?;
-    theme_target(master)
+    let master = package
+        .part_metadata(&relationship.target_partname()?)
+        .ok_or_else(|| invalid("missing slide master"))?;
+    theme_target(master.rels())
+}
+
+// Without a direct presentation relationship, theme() already selected
+// the first master. Compare OPC part names, not relationship spellings.
+pub(crate) fn cached_font(
+    root: &dyn litchi_opc::Part,
+    master_theme: &PackURI,
+    cached: Option<&Theme>,
+) -> Result<Option<String>> {
+    if let Some(theme) = cached
+        && theme_target(root.rels())?.is_none_or(|uri| uri.is_equivalent_to(master_theme))
+    {
+        return Ok(Some(theme.fonts.minor().latin.clone()));
+    }
+    Ok(None)
 }
 
 /// The internal theme relationship target of one part, if it has one.
-pub(crate) fn theme_target(part: &dyn litchi_opc::Part) -> Result<Option<PackURI>> {
-    match part
-        .rels()
+pub(crate) fn theme_target(rels: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
+    match rels
         .iter()
         .find(|relationship| is_theme_rel(relationship.reltype()) && !relationship.is_external())
     {
