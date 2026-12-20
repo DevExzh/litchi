@@ -256,6 +256,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Picture => lookup!(PICTURE_WRITE_TABLE),
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
+        Kind::Presentation => lookup!(SETTINGS),
         Kind::Theme => lookup!(THEME_WRITE_TABLE),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),
         Kind::Slide => lookup!(SLIDE_WRITE_TABLE),
@@ -571,7 +572,9 @@ impl Request {
         for ((key, value), field) in props.iter().zip(fields) {
             let k = field.key;
             let bytes = field.bytes()?;
-            if kind == Kind::Presentation
+            if kind == Kind::Presentation && SETTINGS.lookup(k).is_some() {
+                self.add(Owner::Body, bytes);
+            } else if kind == Kind::Presentation
                 && !ROOT_THEME
                     .iter()
                     .any(|(name, _)| name.eq_ignore_ascii_case(k))

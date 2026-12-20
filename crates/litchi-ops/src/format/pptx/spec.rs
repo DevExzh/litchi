@@ -488,7 +488,28 @@ pub(crate) static SLIDE_SIZE: Tokens = Tokens::new(
         "ledger",
         "custom",
     ],
-    &[],
+    &[("16:9", 0), ("4:3", 1)],
+);
+
+pub(super) static PRINT_COLOR: Tokens = Tokens::new(
+    "print color mode",
+    &["clr", "gray", "bw"],
+    &[("blackandwhite", 2), ("color", 0), ("grayscale", 1)],
+);
+pub(super) static PRINT_OUTPUT: Tokens = Tokens::new(
+    "print output",
+    &[
+        "slides",
+        "handouts1",
+        "handouts2",
+        "handouts3",
+        "handouts4",
+        "handouts6",
+        "handouts9",
+        "notes",
+        "outline",
+    ],
+    &[("handout", 1), ("handouts", 1)],
 );
 
 // ---------------------------------------------------------------------------
@@ -576,6 +597,21 @@ props! {
         SlideWidth = "slideWidth": ValueType::Length(SLIDE_LENGTH),
         SlideHeight = "slideHeight": ValueType::Length(SLIDE_LENGTH),
         SlideSize = "slideSize": ValueType::Token(&SLIDE_SIZE),
+        FirstSlideNum = "firstSlideNum": ValueType::Int,
+        CompatMode = "compatMode": ValueType::Bool,
+        Rtl = "rtl": ValueType::Bool,
+        RemovePersonalInfo = "removePersonalInfo": ValueType::Bool,
+        PrintColor = "print.colorMode": ValueType::Token(&PRINT_COLOR),
+        PrintWhat = "print.what": ValueType::Token(&PRINT_OUTPUT),
+        FrameSlides = "print.frameSlides": ValueType::Bool,
+        HiddenSlides = "print.hiddenSlides": ValueType::Bool,
+        ScaleToFitPaper = "print.scaleToFitPaper": ValueType::Bool,
+        ShowLoop = "show.loop": ValueType::Bool,
+        Narration = "show.narration": ValueType::Bool,
+        Animation = "show.animation": ValueType::Bool,
+        UseTimings = "show.useTimings": ValueType::Bool,
+        DefaultFont = "defaultFont": ValueType::Text,
+        Direction = "direction": ValueType::Token(&DIRECTION),
         Title = "title": ValueType::Text,
         Author = "author": ValueType::Text,
         Subject = "subject": ValueType::Text,
@@ -1084,11 +1120,67 @@ pub(super) const ROOT_THEME: &[(&str, ThemeKey)] = &[
     ("theme.font.minor.eastAsia", ThemeKey::BodyFontEastAsian),
 ];
 
+// The first root entries are settings. Metadata and theme keys have
+// their own admission tables. OfficeCLI writes rtl and reads direction.
+const SETTINGS_COUNT: usize = RootKey::DefaultFont as usize;
+pub(super) const SETTINGS: crate::registry::Table<RootKey, SETTINGS_COUNT, 11> = {
+    use crate::registry::{Access, Alias, Constraint, Entry, Table};
+    use crate::value::Length;
+    let mut entries = [Entry::read(ROOT_PROPS[0]); SETTINGS_COUNT];
+    let mut i = 0;
+    while i < SETTINGS_COUNT {
+        let key = RootKey::ALL[i];
+        let mut spec = ROOT_PROPS[i];
+        spec.access.get = !matches!(key, RootKey::Rtl);
+        entries[i] = Entry {
+            spec,
+            access: Access::Set(key),
+            clear: false,
+            constraint: match key {
+                RootKey::SlideWidth | RootKey::SlideHeight => Constraint::Length {
+                    min: Length::from_emu(914_400),
+                    max: Length::from_emu(51_206_400),
+                },
+                RootKey::FirstSlideNum => Constraint::Int { min: 0, max: 9999 },
+                _ => Constraint::None,
+            },
+        };
+        i += 1;
+    }
+    const fn alias(name: &'static str, key: RootKey) -> Alias {
+        Alias {
+            name,
+            entry: key as usize,
+        }
+    }
+    Table::new(
+        entries,
+        [
+            alias("width", RootKey::SlideWidth),
+            alias("height", RootKey::SlideHeight),
+            alias("compatibilitymode", RootKey::CompatMode),
+            alias("firstslidenumber", RootKey::FirstSlideNum),
+            alias("removepersonalinfoonsave", RootKey::RemovePersonalInfo),
+            alias("printwhat", RootKey::PrintWhat),
+            alias("printcolormode", RootKey::PrintColor),
+            alias("showloop", RootKey::ShowLoop),
+            alias("shownarration", RootKey::Narration),
+            alias("showanimation", RootKey::Animation),
+            alias("usetimings", RootKey::UseTimings),
+        ],
+    )
+};
+pub(crate) const SETTINGS_ALIASES: &[crate::registry::PropAlias] = &SETTINGS.prop_aliases();
+
 pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
     let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len()];
     let mut i = 0;
     while i < ROOT_PROPS.len() {
-        entries[i] = ROOT_PROPS[i];
+        entries[i] = if i < SETTINGS_COUNT {
+            SETTINGS.readable()[i]
+        } else {
+            ROOT_PROPS[i]
+        };
         i += 1;
     }
     let mut j = 0;
@@ -1728,12 +1820,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element",
         },
-        property_gap(
-            "presentation",
-            "defaultFont",
-            "not supported yet",
-            "the root does not read the theme part; read bodyFont of /theme",
-        ),
         property_gap(
             "slide",
             "notes",

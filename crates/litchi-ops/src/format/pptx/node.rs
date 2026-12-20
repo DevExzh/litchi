@@ -1443,27 +1443,27 @@ impl<'f> Node<'f> {
             Item::Presentation => {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
+                let settings = self.file.finish(|| {
+                    use super::PptxOwner;
+                    Ok(match &self.file.0.owner {
+                        PptxOwner::Source(p) => p.presentation_settings()?,
+                        PptxOwner::Eager(p) => p.presentation_settings()?,
+                    })
+                });
+                let font = self.file.finish(|| {
+                    use super::PptxOwner;
+                    Ok(match &self.file.0.owner {
+                        PptxOwner::Source(p) => p.default_font()?,
+                        PptxOwner::Eager(p) => p.default_font()?,
+                    })
+                });
                 (
                     PRESENTATION_PROPS,
                     PropKind::Root {
                         size: (width, height),
-                        // The root's optional theme fields cannot make
-                        // metadata depend on parsing a theme within limits.
-                        // Direct theme reads still return the parse error.
-                        theme: match self.file.presentation_theme() {
-                            Ok(theme) => theme.map(AsRef::as_ref),
-                            Err(e)
-                                if matches!(
-                                    e.code(),
-                                    crate::Code::InvalidValue
-                                        | crate::Code::CorruptFile
-                                        | crate::Code::LimitExceeded
-                                ) =>
-                            {
-                                None
-                            },
-                            Err(e) => return Err(e),
-                        },
+                        settings: Box::new(optional(settings)?),
+                        font: optional(font)?,
+                        theme: optional(self.file.presentation_theme())?.map(AsRef::as_ref),
                         metadata,
                     },
                 )
@@ -1779,11 +1779,28 @@ pub(crate) struct Props<'a> {
     kind: PropKind<'a>,
 }
 
+// Optional presentation parts must not make root metadata unreadable.
+fn optional<T: Default>(result: Result<T>) -> Result<T> {
+    match result {
+        Err(e)
+            if matches!(
+                e.code(),
+                crate::Code::InvalidValue | crate::Code::CorruptFile | crate::Code::LimitExceeded
+            ) =>
+        {
+            Ok(T::default())
+        },
+        other => other,
+    }
+}
+
 enum PropKind<'a> {
     Section(&'a SectionItem),
     Animation(&'a litchi_pptx::animations::EffectInstance),
     Root {
         size: (i64, i64),
+        settings: Box<litchi_pptx::opened::PresentationSettings>,
+        font: Option<String>,
         metadata: Option<&'a Metadata>,
         theme: Option<&'a litchi_drawingml::theme::Theme>,
     },
@@ -2436,6 +2453,8 @@ impl<'a> Props<'a> {
         match &self.kind {
             PropKind::Root {
                 size,
+                settings: s,
+                font,
                 metadata,
                 theme,
             } => {
@@ -2451,7 +2470,42 @@ impl<'a> Props<'a> {
                 match RootKey::at(index)? {
                     RootKey::SlideWidth => Some(length(size.0)),
                     RootKey::SlideHeight => Some(length(size.1)),
-                    RootKey::SlideSize => slide_size(size.0, size.1).map(Value::Token),
+                    RootKey::SlideSize => s
+                        .slide_type
+                        .as_deref()
+                        .and_then(super::settings::preset)
+                        .or_else(|| slide_size(size.0, size.1))
+                        .map(Value::Token),
+                    RootKey::DefaultFont => font
+                        .as_ref()
+                        .filter(|f| !f.is_empty())
+                        .map(|f| Value::Text(Cow::Owned(f.clone()))),
+                    RootKey::CompatMode => s.compatibility_mode.map(Value::Bool),
+                    RootKey::FirstSlideNum => {
+                        Some(Value::Int(i64::from(s.first_slide_number.unwrap_or(1))))
+                    },
+                    RootKey::Rtl => None,
+                    RootKey::Direction => {
+                        s.right_to_left.filter(|v| *v).map(|_| Value::Token("rtl"))
+                    },
+                    RootKey::RemovePersonalInfo => s.remove_personal_info_on_save.map(Value::Bool),
+                    RootKey::PrintColor => s
+                        .color_mode
+                        .as_deref()
+                        .and_then(|v| super::spec::PRINT_COLOR.get(v))
+                        .map(Value::Token),
+                    RootKey::PrintWhat => s
+                        .print_output
+                        .as_deref()
+                        .and_then(|v| super::spec::PRINT_OUTPUT.get(v))
+                        .map(Value::Token),
+                    RootKey::FrameSlides => s.frame_slides.map(Value::Bool),
+                    RootKey::HiddenSlides => s.hidden_slides.map(Value::Bool),
+                    RootKey::ScaleToFitPaper => s.scale_to_fit_paper.map(Value::Bool),
+                    RootKey::ShowLoop => s.loop_show.map(Value::Bool),
+                    RootKey::Narration => s.show_narration.map(Value::Bool),
+                    RootKey::Animation => s.show_animation.map(Value::Bool),
+                    RootKey::UseTimings => s.use_timings.map(Value::Bool),
                     RootKey::Title => text(metadata.and_then(|m| m.title.as_ref())),
                     RootKey::Author => text(metadata.and_then(|m| m.author.as_ref())),
                     RootKey::Subject => text(metadata.and_then(|m| m.subject.as_ref())),
