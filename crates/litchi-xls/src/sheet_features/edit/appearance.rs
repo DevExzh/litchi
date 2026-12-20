@@ -9,11 +9,11 @@ use crate::leniency::{Leniency, ToleranceLog};
 use crate::number_format::{FORMAT_RECORD as FORMAT, XF_RECORD as XF, XFCRC_RECORD};
 use crate::records::{BoundSheetRecord, CellRecord, Encoding, SharedStringTable};
 use crate::{Color, Font, FontEscapement, FontUnderline, Formatting, Palette};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use stream::{EXT_SST, INDEX, Raw, SST};
 
 mod runs;
 pub use runs::RunEdit;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use stream::{EXT_SST, INDEX, Raw, SST};
 
 /// Font attributes to change on an individual cell. Omitted fields retain
 /// the source font's other properties, including its script and character set.

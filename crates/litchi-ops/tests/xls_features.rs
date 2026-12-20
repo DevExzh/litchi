@@ -926,6 +926,18 @@ fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
 }
 
 #[test]
+fn an_implicit_prefix_uses_the_cell_font() {
+    let file = fixture("ConditionalFormattingSamples.xls");
+    let path = "/sheet[1]/B5/run[2]";
+    assert_eq!(prop(&file, path, "text").as_deref(), Some("Worksheet"));
+    assert_eq!(prop(&file, path, "bold").as_deref(), Some("true"));
+    assert_eq!(
+        prop(&file, "/sheet[1]/B5/run[3]", "text").as_deref(),
+        Some(" column.")
+    );
+}
+
+#[test]
 fn shared_string_runs_keep_their_cell_and_font_identity() {
     use litchi_ops::{Key, Placement, PropValue};
     let mut builder = litchi_xls::Builder::new();

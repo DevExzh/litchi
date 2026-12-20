@@ -101,7 +101,7 @@ impl Edit {
         }
         let base = styles
             .formatting
-            .resolved_cell_format(xf)
+            .effective_extended_format(xf)
             .ok_or_else(|| unsupported("unresolved cell font"))?
             .font_index();
         let source = &strings.strings[slot as usize];
@@ -162,7 +162,7 @@ impl Edit {
             },
         };
         let plain = matches!(edit, RunEdit::Remove(_))
-            && matches!(spans.as_slice(), [(_,id)] if *id == base);
+            && matches!(spans.as_slice(), [(_, id)] if *id == base);
         let mut runs = Vec::new();
         let mut text = String::new();
         let mut units = 0;

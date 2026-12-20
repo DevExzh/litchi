@@ -94,17 +94,18 @@ impl Run {
         }
         let f = self.font.as_ref()?;
         Some(match key {
-            "bold" => return (f.is_bold()).then_some(Value::Bool(true)),
-            "italic" => return (f.is_italic()).then_some(Value::Bool(true)),
+            "bold" => return f.is_bold().then_some(Value::Bool(true)),
+            "italic" => return f.is_italic().then_some(Value::Bool(true)),
             "superscript" => {
-                return (f.escapement() == FontEscapement::Superscript).then_some(Value::Bool(true));
+                return (f.escapement() == FontEscapement::Superscript)
+                    .then_some(Value::Bool(true));
             },
             "subscript" => {
                 return (f.escapement() == FontEscapement::Subscript).then_some(Value::Bool(true));
             },
             "font" => Value::Text(Cow::Borrowed(f.name())),
             "size" => Value::Length(Length::from_emu(i64::from(f.height_twips()) * 635)),
-            "color" => Value::Color(self.color.clone()?),
+            "color" => Value::Color(self.color?),
             _ => return None,
         })
     }
@@ -132,7 +133,7 @@ pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
     let reader = handle.package().reader_ref()?;
     let base = reader
         .formatting()
-        .resolved_cell_format(cell.xf)
+        .effective_extended_format(cell.xf)
         .map_or(0, |xf| xf.font_index());
     Ok(props
         .text_runs(text, base)?
@@ -173,14 +174,14 @@ fn admit(
             ));
         }
         entry.prepare(op, value, |key, scalar| {
-            let scalar = scalar.or(Some(Scalar::Bool(false)));
+            let scalar = scalar.unwrap_or(Scalar::Bool(false));
             let setter = match (key, &scalar) {
-                ("text", Some(Scalar::Text(s))) if text.is_none() => {
+                ("text", Scalar::Text(s)) if text.is_none() => {
                     write::validate_cell_text(s)?;
                     text = Some((*s).to_owned());
                     return Ok(());
                 },
-                ("superscript" | "subscript", Some(Scalar::Bool(on)))
+                ("superscript" | "subscript", Scalar::Bool(on))
                     if change.font.escapement.is_none() =>
                 {
                     change.font.escapement = Some(if !on {
@@ -205,7 +206,7 @@ fn admit(
                     .with_property_wire(key));
                 },
             };
-            write::stage_format(&mut change, setter, scalar)
+            write::stage_format(&mut change, setter, Some(scalar))
         })?;
     }
     let bytes = size_of::<Run>()
@@ -264,7 +265,7 @@ pub(super) fn add(
                 return Err(invalid());
             };
             if sheet != anchor.sheet_position()
-                || !matches!(&feature.data,Data::Run(run) if run.at == at)
+                || !matches!(&feature.data, Data::Run(run) if run.at == at)
             {
                 return Err(invalid());
             }
