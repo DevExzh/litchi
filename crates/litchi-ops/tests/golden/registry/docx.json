@@ -6957,7 +6957,7 @@
           "get": true
         },
         "items": {
-          "type": "string",
+          "type": "list",
           "add": true,
           "set": true,
           "get": true

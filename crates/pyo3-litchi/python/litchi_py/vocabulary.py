@@ -17,7 +17,7 @@ overloaded on the kind, so a key another kind owns is a type error.
 from __future__ import annotations
 
 import enum
-from typing import Literal, Union
+from typing import Literal, Union, Sequence
 
 from typing_extensions import TypeAlias, TypedDict
 
@@ -2090,7 +2090,7 @@ FormfieldProps = TypedDict(
     {
         "checked": bool,
         "formfieldtype": Literal["check", "checkbox", "dropdown", "text"],
-        "items": str,
+        "items": Union[str, Sequence[str]],
         "name": str,
         "result": int,
         "text": str,

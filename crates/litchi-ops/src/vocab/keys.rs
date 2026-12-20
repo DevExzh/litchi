@@ -678,8 +678,8 @@ pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
 /// `italic` (bool): endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
-/// `items` (string): formfield in docx.
-pub const ITEMS: PropKey<Text> = PropKey::new("items");
+/// `items` (list): formfield in docx.
+pub const ITEMS: PropKey<List> = PropKey::new("items");
 
 /// `keepAspect` (bool): group in ppt.
 pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
@@ -3785,9 +3785,9 @@ pub mod formfield {
     /// Declared by doc, docx.
     pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
-    /// `items` (string), scoped to the `formfield` element.
+    /// `items` (list), scoped to the `formfield` element.
     /// Declared by docx.
-    pub const ITEMS: PropKey<Text> = PropKey::new("items");
+    pub const ITEMS: PropKey<List> = PropKey::new("items");
 
     /// `name` (string), scoped to the `formfield` element.
     /// Declared by doc, docx.
