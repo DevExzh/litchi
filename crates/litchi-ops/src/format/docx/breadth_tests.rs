@@ -1125,3 +1125,109 @@ fn positional_tabs_are_distinct_from_tab_stops_and_keep_mixed_run_content() {
     assert_eq!(values(&changed, header_tab)["leader"], "middleDot");
     assert!(changed.remove(header_tab).unwrap().get(header_tab).is_err());
 }
+
+#[test]
+fn marker_refusals_name_the_paragraph_and_reason() {
+    use crate::{Code, NewNode};
+    let file = open(
+        r#"<w:p/><w:p><w:bookmarkStart w:id="3" w:name="here"/><w:bookmarkEnd w:id="3"/></w:p><w:p/>"#,
+        false,
+    );
+    let path = "/body/p[3]";
+    for (kind, id, reason) in [
+        ("bookmarkEnd", 3, "already has an end"),
+        ("permEnd", 7, "open start"),
+        ("bookmarkEnd", 8, "open start"),
+    ] {
+        let err = file
+            .add(path, NewNode::wire(kind).prop(Key::wire("id"), id))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(
+            err.message().contains(path) && err.message().contains(reason),
+            "{err}"
+        );
+    }
+    let xml =
+        format!(r#"<document xmlns="{W}"><body><p/><p><permStart id="7"/></p></body></document>"#);
+    let unprefixed = crate::open_bytes(package(&xml, None)).unwrap();
+    let err = unprefixed
+        .set(
+            "/body/p[2]/permStart[1]",
+            props! { Key::wire("ed") => "Bob" },
+        )
+        .unwrap_err();
+    assert!(
+        err.message().contains("/body/p[2]") && err.message().contains("prefixed"),
+        "{err}"
+    );
+}
+
+#[test]
+fn marker_numbers_fit_word_and_permission_ids_are_unique_across_stories() {
+    use crate::{Code, NewNode};
+    let limit = i64::from(i32::MAX);
+    let file = open(
+        r#"<w:p/><w:p><w:bookmarkStart w:id="2147483648" w:name="large"/></w:p><w:sectPr/>"#,
+        true,
+    );
+    let path = "/body/p[2]";
+    for kind in ["bookmarkEnd", "permStart", "permEnd"] {
+        let err = file
+            .add(path, NewNode::wire(kind).prop(Key::wire("id"), limit + 1))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(err.message().contains("2147483647"), "{err}");
+    }
+    assert!(
+        file.add(
+            path,
+            NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "large")
+        )
+        .is_err()
+    );
+    let start = |id: i64| NewNode::wire("permStart").prop(Key::wire("id"), id);
+    let file = file
+        .add(
+            path,
+            start(limit)
+                .prop(Key::wire("colFirst"), 0)
+                .prop(Key::wire("colLast"), limit),
+        )
+        .unwrap();
+    for key in ["colFirst", "colLast"] {
+        let err = file
+            .set("/body/p[2]/permStart[1]", props! {Key::wire(key)=>limit+1})
+            .unwrap_err();
+        assert!(err.message().contains("2147483647"), "{err}");
+    }
+    let file = file
+        .add(
+            "/",
+            NewNode::wire("header").prop(Key::wire("text"), "Header"),
+        )
+        .unwrap();
+    let header = "/header[1]/p[1]";
+    let err = file.add(header, start(limit)).unwrap_err();
+    assert!(
+        err.message().contains(header) && err.message().contains("already in use"),
+        "{err}"
+    );
+    assert!(
+        file.add(
+            header,
+            NewNode::wire("permEnd").prop(Key::wire("id"), limit)
+        )
+        .is_err()
+    );
+    let file = file.add(header, start(1)).unwrap();
+    let err = file.add(path, start(1)).unwrap_err();
+    assert!(
+        err.message().contains(path) && err.message().contains("already in use"),
+        "{err}"
+    );
+    assert!(
+        file.add(header, NewNode::wire("permEnd").prop(Key::wire("id"), 1))
+            .is_ok()
+    );
+}

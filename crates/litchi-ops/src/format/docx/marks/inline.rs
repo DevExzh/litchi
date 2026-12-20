@@ -57,18 +57,18 @@ static ALIGN: Tokens = Tokens::new("position tab alignment", marks::ALIGNMENTS, 
 static BASE: Tokens = Tokens::new("position tab base", marks::BASES, &[]);
 static LEADER: Tokens = Tokens::new("position tab leader", marks::LEADERS, &[]);
 
-const fn entry(name: &'static str, ty: ValueType) -> Entry<&'static str> {
+const fn entry(name: &'static str, ty: ValueType) -> Entry<()> {
     let mut spec = PropSpec::new(name, ty);
     spec.access.get = !matches!(name.as_bytes(), b"name");
     let access = if matches!(name.as_bytes(), b"name" | b"id") {
-        Access::Add(name)
+        Access::Add(())
     } else {
-        Access::SetAndAdd(name)
+        Access::SetAndAdd(())
     };
     let constraint = match ty {
         ValueType::Int => Constraint::Int {
             min: 0,
-            max: i64::MAX,
+            max: i32::MAX as i64,
         },
         ValueType::Text => Constraint::NotEmpty,
         _ => Constraint::None,
@@ -80,14 +80,14 @@ const fn entry(name: &'static str, ty: ValueType) -> Entry<&'static str> {
         clear: false,
     }
 }
-const ID: Entry<&str> = entry("id", ValueType::Int);
+const ID: Entry<()> = entry("id", ValueType::Int);
 crate::registry::registry! {
-    pub(crate) BOOKMARK_END_PROPS, BOOKMARK_END: &'static str {
+    pub(crate) BOOKMARK_END_PROPS, BOOKMARK_END: () {
         ID, entry("name", ValueType::Text)
     }
 }
 crate::registry::registry! {
-    pub(crate) PERM_START_PROPS, PERM_START: &'static str {
+    pub(crate) PERM_START_PROPS, PERM_START: () {
         ID,
         entry("edGrp", ValueType::Token(&GROUP)),
         entry("ed", ValueType::Text),
@@ -96,9 +96,9 @@ crate::registry::registry! {
     }
 }
 crate::registry::registry! {
-    pub(crate) PERM_END_PROPS, PERM_END: &'static str { ID }
+    pub(crate) PERM_END_PROPS, PERM_END: () { ID }
 }
-const PTAB: crate::registry::Table<&str, 3, 1> = crate::registry::Table::new(
+const PTAB: crate::registry::Table<(), 3, 1> = crate::registry::Table::new(
     [
         entry("align", ValueType::Token(&ALIGN)),
         entry("relativeTo", ValueType::Token(&BASE)),
@@ -129,7 +129,7 @@ pub(super) fn value(kind: Kind, p: &Properties, index: usize) -> Option<NodeValu
     }
 }
 
-fn admit(kind: Kind, props: &Props<'_>, op: Operation) -> Result<Properties> {
+fn admit(target: &Node<'_>, kind: Kind, props: &Props<'_>, op: Operation) -> Result<Properties> {
     let mut p = Properties::default();
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -144,8 +144,8 @@ fn admit(kind: Kind, props: &Props<'_>, op: Operation) -> Result<Properties> {
                 .with_property_wire(key.to_owned())
         })?;
         entry
-            .prepare(op, value, |name, v| {
-                match (name, v) {
+            .prepare(op, value, |(), v| {
+                match (entry.spec.name, v) {
                     ("id", Some(Scalar::Int(id))) => p.id = Some(id),
                     ("colFirst", Some(Scalar::Int(n))) => p.col_first = Some(n),
                     ("colLast", Some(Scalar::Int(n))) => p.col_last = Some(n),
@@ -160,6 +160,18 @@ fn admit(kind: Kind, props: &Props<'_>, op: Operation) -> Result<Properties> {
                 Ok(())
             })
             .map_err(|e| {
+                let e = if matches!(entry.spec.ty, ValueType::Int) && e.code() == Code::InvalidValue
+                {
+                    Error::new(
+                        Code::InvalidValue,
+                        format!(
+                            "{} requires {key} to be an integer from 0 through 2147483647",
+                            target.canonical_path()
+                        ),
+                    )
+                } else {
+                    e
+                };
                 e.with_format(FileFormat::Docx)
                     .with_property_wire(key.to_owned())
             })?;
@@ -179,13 +191,22 @@ fn apply(
         ));
     };
     let kind = leaf(kind)?;
-    if let Some((key, path)) = element::story_path(parent)? {
-        Ok(edit.edit_story(story::target(&key), |tree| {
-            tree.edit_inline_mark(&path, kind, change)
-        })?)
+    let result = if let Some((key, path)) = element::story_path(parent)? {
+        edit.edit_story_inline_mark(story::target(&key), &path, kind, change)
     } else {
-        Ok(edit.edit_inline_mark(&element::element_path(parent)?, kind, change)?)
-    }
+        edit.edit_inline_mark(&element::element_path(parent)?, kind, change)
+    };
+    result.map_err(|error| {
+        if let litchi_docx::document::Error::Refused { reason, .. } = error {
+            Error::new(
+                crate::error::refusal_code(reason.kind()),
+                format!("{} {reason}", parent.canonical_path()),
+            )
+            .with_format(FileFormat::Docx)
+        } else {
+            Error::from(error)
+        }
+    })
 }
 
 impl Docx {
@@ -201,7 +222,7 @@ impl Docx {
                 "add a range marker or positional tab under an existing paragraph",
             ));
         }
-        let props = admit(kind, node.props(), Operation::Add)?;
+        let props = admit(parent, kind, node.props(), Operation::Add)?;
         let required = match kind {
             Kind::Ptab if props.align.is_none() => Some("align"),
             Kind::Ptab => None,
@@ -235,7 +256,9 @@ impl Docx {
         if nodes.iter().any(|n| n.kind != kind) {
             return Err(element::refusal("edit one kind of inline mark at a time"));
         }
-        let values = props.map(|p| admit(kind, p, Operation::Set)).transpose()?;
+        let values = props
+            .map(|p| admit(&nodes[0], kind, p, Operation::Set))
+            .transpose()?;
         let mut edit = self.eager_work(editor)?;
         // A path selects one mark and a query walks marks in paragraph order.
         // Work backwards so removals cannot shift the remaining ordinals.
