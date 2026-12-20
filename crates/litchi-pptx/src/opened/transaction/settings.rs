@@ -282,21 +282,25 @@ impl PresentationSettings {
 
     pub(crate) fn read_preferences(&mut self, part: &dyn Part) -> Result<()> {
         let t = Tags::scan(part.blob(), b"presentationPr")?;
-        self.print_output = t
-            .attr(1, "prnWhat")?
-            .as_deref()
-            .and_then(pp::PrintOutput::from_xml_token);
-        self.color_mode = t
-            .attr(1, "clrMode")?
-            .as_deref()
-            .and_then(pp::PrintColorMode::from_xml_token);
-        self.frame_slides = t.boolean(1, "frameSlides")?;
-        self.hidden_slides = t.boolean(1, "hiddenSlides")?;
-        self.scale_to_fit_paper = t.boolean(1, "scaleToFitPaper")?;
-        self.loop_show = t.boolean(2, "loop")?;
-        self.show_narration = t.boolean(2, "showNarration")?;
-        self.show_animation = t.boolean(2, "showAnimation")?;
-        self.use_timings = t.boolean(2, "useTimings")?;
+        // Publish the optional part only after all its attributes decoded.
+        *self = Self {
+            print_output: t
+                .attr(1, "prnWhat")?
+                .as_deref()
+                .and_then(pp::PrintOutput::from_xml_token),
+            color_mode: t
+                .attr(1, "clrMode")?
+                .as_deref()
+                .and_then(pp::PrintColorMode::from_xml_token),
+            frame_slides: t.boolean(1, "frameSlides")?,
+            hidden_slides: t.boolean(1, "hiddenSlides")?,
+            scale_to_fit_paper: t.boolean(1, "scaleToFitPaper")?,
+            loop_show: t.boolean(2, "loop")?,
+            show_narration: t.boolean(2, "showNarration")?,
+            show_animation: t.boolean(2, "showAnimation")?,
+            use_timings: t.boolean(2, "useTimings")?,
+            ..*self
+        };
         Ok(())
     }
 }
@@ -334,12 +338,29 @@ impl Package {
     /// # Errors
     /// Returns an error for invalid settings parts or relationships.
     pub fn presentation_settings(&self) -> Result<PresentationSettings> {
+        let mut settings = self.presentation_attributes()?;
+        self.read_print_and_show_settings(&mut settings)?;
+        Ok(settings)
+    }
+
+    /// Read the canvas and attributes of the main presentation part.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or invalid presentation.
+    pub fn presentation_attributes(&self) -> Result<PresentationSettings> {
+        PresentationSettings::read(self.opc()?.main_document_part()?)
+    }
+
+    /// Fill the print and show fields from the optional properties part.
+    ///
+    /// # Errors
+    /// Invalid parts or relationships leave the supplied settings unchanged.
+    pub fn read_print_and_show_settings(&self, settings: &mut PresentationSettings) -> Result<()> {
         let opc = self.opc()?;
-        let mut settings = PresentationSettings::read(opc.main_document_part()?)?;
         if let Some(uri) = pp::find_properties_part(opc)? {
             settings.read_preferences(opc.get_part(&uri)?)?;
         }
-        Ok(settings)
+        Ok(())
     }
 }
 

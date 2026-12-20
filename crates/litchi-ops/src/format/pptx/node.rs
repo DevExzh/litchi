@@ -1443,27 +1443,29 @@ impl<'f> Node<'f> {
             Item::Presentation => {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
-                let settings = self.file.finish(|| {
-                    use super::PptxOwner;
-                    Ok(match &self.file.0.owner {
-                        PptxOwner::Source(p) => p.presentation_settings()?,
-                        PptxOwner::Eager(p) => p.presentation_settings()?,
-                    })
-                });
                 let theme = optional(self.file.presentation_theme())?.map(AsRef::as_ref);
-                let font = self.file.finish(|| {
+                let (settings, font) = self.file.finish(|| {
                     use super::PptxOwner;
-                    Ok(match &self.file.0.owner {
-                        PptxOwner::Source(p) => p.default_font(theme)?,
-                        PptxOwner::Eager(p) => p.default_font(theme)?,
-                    })
-                });
+                    let mut settings = optional(match &self.file.0.owner {
+                        PptxOwner::Source(p) => p.presentation_attributes(),
+                        PptxOwner::Eager(p) => p.presentation_attributes(),
+                    })?;
+                    optional(match &self.file.0.owner {
+                        PptxOwner::Source(p) => p.read_print_and_show_settings(&mut settings),
+                        PptxOwner::Eager(p) => p.read_print_and_show_settings(&mut settings),
+                    })?;
+                    let font = optional(match &self.file.0.owner {
+                        PptxOwner::Source(p) => p.default_font(theme),
+                        PptxOwner::Eager(p) => p.default_font(theme),
+                    })?;
+                    Ok((settings, font))
+                })?;
                 (
                     PRESENTATION_PROPS,
                     PropKind::Root {
                         size: (width, height),
-                        settings: Box::new(optional(settings)?),
-                        font: optional(font)?,
+                        settings: Box::new(settings),
+                        font,
                         theme,
                         metadata,
                     },
@@ -1781,8 +1783,8 @@ pub(crate) struct Props<'a> {
 }
 
 // Optional presentation parts must not make root metadata unreadable.
-fn optional<T: Default>(result: Result<T>) -> Result<T> {
-    match result {
+fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Result<T> {
+    match result.map_err(Into::into) {
         Err(e)
             if matches!(
                 e.code(),
@@ -2481,9 +2483,7 @@ impl<'a> Props<'a> {
                         .filter(|f| !f.is_empty())
                         .map(|f| Value::Text(Cow::Owned(f.clone()))),
                     RootKey::CompatMode => s.compatibility_mode.map(Value::Bool),
-                    RootKey::FirstSlideNum => {
-                        Some(Value::Int(i64::from(s.first_slide_number.unwrap_or(1))))
-                    },
+                    RootKey::FirstSlideNum => count(s.first_slide_number.filter(|&n| n != 1)),
                     RootKey::Rtl => None,
                     RootKey::Direction => {
                         s.right_to_left.filter(|v| *v).map(|_| Value::Token("rtl"))

@@ -1948,3 +1948,69 @@ fn paragraph_script_fonts_are_read_only_or_unavailable() {
         }
     }
 }
+
+#[test]
+fn presentation_attributes_survive_unreadable_print_and_show_settings() {
+    let radar = fixture("ooxml/pptx/radar-chart.pptx");
+    for file in owners(&radar) {
+        assert_eq!(value(&file, "/", "firstSlideNum"), None);
+        assert_eq!(value(&file, "/", "defaultFont").as_deref(), Some("Calibri"));
+    }
+    for kind in ["B4JIS", "B5JIS", "hagakiCard"] {
+        let bytes = edit_part(&radar, "/ppt/presentation.xml", |xml| {
+            replace(xml, r#"type="screen4x3""#, &format!(r#"type="{kind}""#))
+                .replace("saveSubsetFonts=", r#"firstSlideNum='0' rtl='true' compatMode="1" removePersonalInfoOnSave='1' saveSubsetFonts="#)
+        });
+        let bad = edit_part(&bytes, "/ppt/presProps.xml", |_| {
+            r#"<p:presentationPr xmlns:p="urn:wrong"/>"#.into()
+        });
+        for file in owners(&bad) {
+            for (key, expected) in [
+                ("firstSlideNum", "0"),
+                ("direction", "rtl"),
+                ("compatMode", "true"),
+                ("removePersonalInfo", "true"),
+                ("slideSize", "custom"),
+            ] {
+                assert_eq!(value(&file, "/", key).as_deref(), Some(expected), "{key}");
+            }
+            assert_eq!(value(&file, "/", "show.loop"), None);
+        }
+    }
+}
+
+#[test]
+fn default_font_uses_the_master_even_with_a_distinct_presentation_theme() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, constants::relationship_type as rt};
+    let radar = fixture("ooxml/pptx/radar-chart.pptx");
+    let mut package = OpcPackage::from_bytes(&radar, Default::default()).unwrap();
+    let theme = package
+        .get_part(&PackURI::new("/ppt/theme/theme1.xml").unwrap())
+        .unwrap();
+    let xml = replace(
+        std::str::from_utf8(theme.blob()).unwrap(),
+        r#"<a:minorFont><a:latin typeface="Calibri""#,
+        r#"<a:minorFont><a:latin typeface="Cambria""#,
+    );
+    package
+        .try_add_part(Box::new(BlobPart::new(
+            PackURI::new("/ppt/theme/other.xml").unwrap(),
+            theme.content_type().into(),
+            xml.into_bytes(),
+        )))
+        .unwrap();
+    let root = package
+        .get_part_mut(&PackURI::new("/ppt/presentation.xml").unwrap())
+        .unwrap();
+    root.rels_mut().remove("rId5").unwrap();
+    root.relate_to("theme/other.xml", rt::THEME);
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    for file in owners(&bytes) {
+        assert_eq!(
+            value(&file, "/", "theme.font.minor.latin").as_deref(),
+            Some("Cambria")
+        );
+        assert_eq!(value(&file, "/", "defaultFont").as_deref(), Some("Calibri"));
+    }
+}

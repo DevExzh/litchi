@@ -1834,10 +1834,32 @@ impl SourceBackedPresentation {
     /// # Errors
     /// Returns errors for invalid parts, source changes or exceeded limits.
     pub fn presentation_settings(&self) -> Result<crate::opened::PresentationSettings> {
+        let mut settings = self.presentation_attributes()?;
+        self.read_print_and_show_settings(&mut settings)?;
+        Ok(settings)
+    }
+
+    /// Read the canvas and attributes of the retained presentation root.
+    ///
+    /// # Errors
+    /// Returns errors for invalid XML, source changes or exceeded limits.
+    pub fn presentation_attributes(&self) -> Result<crate::opened::PresentationSettings> {
+        related::with_fences(&self.inner, || {
+            crate::opened::PresentationSettings::read(&self.inner._presentation)
+        })
+    }
+
+    /// Fill the print and show fields from the optional properties part.
+    ///
+    /// # Errors
+    /// Returns errors for invalid parts, source changes or exceeded limits.
+    pub fn read_print_and_show_settings(
+        &self,
+        settings: &mut crate::opened::PresentationSettings,
+    ) -> Result<()> {
         use crate::presentation_properties as pp;
         related::with_fences(&self.inner, || {
             let root = &self.inner._presentation;
-            let mut settings = crate::opened::PresentationSettings::read(root)?;
             if let Some(uri) = pp::properties_target(root)? {
                 let part = related::load_part(
                     &self.inner,
@@ -1847,7 +1869,7 @@ impl SourceBackedPresentation {
                 )?;
                 settings.read_preferences(&part)?;
             }
-            Ok(settings)
+            Ok(())
         })
     }
 
