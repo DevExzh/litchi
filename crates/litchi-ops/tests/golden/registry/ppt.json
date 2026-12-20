@@ -234,6 +234,54 @@
           "set": true,
           "get": true
         },
+        "photoAlbum.enabled": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "photoAlbum.useGrayscale": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "photoAlbum.hasCaptions": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "photoAlbum.layout": {
+          "type": "enum",
+          "values": [
+            "fitToSlide",
+            "onePicture",
+            "twoPictures",
+            "fourPictures",
+            "onePictureAndTitle",
+            "twoPicturesAndTitle",
+            "fourPicturesAndTitle"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "photoAlbum.frameShape": {
+          "type": "enum",
+          "values": [
+            "rectangle",
+            "roundedRectangle",
+            "beveled",
+            "oval",
+            "octagon",
+            "cross",
+            "plaque"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "show.loop": {
           "type": "bool",
           "add": false,

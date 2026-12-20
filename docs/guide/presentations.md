@@ -93,6 +93,30 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## Photo albums in binary PowerPoint files
+
+Set photo album preferences on `/` in a PowerPoint 97–2003 file. This
+changes the display settings and leaves the pictures and slide content
+intact. A new album defaults to fitting pictures to slides with rectangular
+frames, grayscale off and captions off. Omitted fields in an existing album
+keep their values. Set `photoAlbum.enabled` to `false` to clear the settings.
+
+```rust
+use litchi::{keys::presentation as deck, props, tokens::{FrameShape, PhotoAlbumLayout}};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ole/ppt/photo-album.ppt")?;
+    let album = file.set("/", props! {
+        deck::LAYOUT => PhotoAlbumLayout::TwoPictures,
+        deck::FRAME_SHAPE => FrameShape::Oval,
+        deck::USE_GRAYSCALE => false,
+        deck::HAS_CAPTIONS => true,
+    })?;
+    let _cleared = album.set("/", props! { deck::ENABLED => false })?;
+    Ok(())
+}
+```
+
 ## PPTX specifics
 
 Set `rotation` in clockwise degrees and `flipH` or `flipV` with a boolean.

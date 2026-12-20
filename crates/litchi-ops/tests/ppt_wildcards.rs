@@ -156,6 +156,12 @@ fn wildcard_results_on_tracked_presentations() {
         assert_eq!(names(&file, "*"), ["/slide[1]/table[1]"], "{name}");
         assert!(names(&file, "*[type=shape]").is_empty(), "{name}");
     }
+    let album = root.join("test-data/ole/ppt/photo-album.ppt");
+    let i = paths.iter().position(|p| p == &album).unwrap();
+    let file = litchi_ops::open_bytes(std::fs::read(paths.swap_remove(i)).unwrap()).unwrap();
+    for selector in ["*", "*[type=shape]"] {
+        assert_eq!(names(&file, selector), ["/slide[1]/shape[1]"]);
+    }
     paths.sort();
     assert_eq!(paths.len(), 64);
     assert_eq!(

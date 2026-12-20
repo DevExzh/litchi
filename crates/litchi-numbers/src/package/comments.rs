@@ -3,7 +3,7 @@
 //! This module is deliberately separate from the scalar-cell and formula
 //! editors.  A cell comment is a format-owned annotation graph, not a cell
 //! value.  The public boundary therefore exposes only a small archive-free
-//! semantic value; native object identifiers, table-list keys, protobuf
+//! semantic value; storage identifiers, table-list keys, protobuf
 //! messages, and archive member names remain private to this adapter while
 //! timestamps and author display metadata are projected safely.
 //!
@@ -23,6 +23,8 @@ use std::{
 use litchi_iwa_archive::package::OwnedExactArtifacts;
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
 use litchi_iwa_common::WireLimits;
+use litchi_iwa_common::color::Rgba;
+use litchi_iwa_common::comment::AuthorId;
 use litchi_iwa_common::wire::{
     WireDescent, WireView, patch_length_delimited_field, preflight_wire_tree,
 };
@@ -108,16 +110,43 @@ impl fmt::Display for CommentTimestamp {
     }
 }
 
+/// An opaque key for comparing registered authors within one document.
+/// A native save can reassign these keys.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AuthorIdentity(AuthorId);
+
+impl fmt::Debug for AuthorIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthorIdentity").finish_non_exhaustive()
+    }
+}
+
 /// Display metadata for a comment author.
 ///
-/// Native author object identifiers, storage UUIDs, and registry references
-/// never cross the Numbers package boundary. `public_id` is the semantic
-/// identifier carried by the author payload itself.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct CommentAuthor {
-    display_name: Option<Arc<str>>,
-    public_id: Option<Arc<str>>,
+/// Equality compares the display name, public identity and color. A native
+/// save can renumber the same registered author, so compare [`Self::identity`]
+/// separately when distinguishing authors within one package.
+#[derive(Clone, Default)]
+pub struct CommentAuthor(Arc<AuthorDetails>);
+
+#[derive(Clone, Default)]
+struct AuthorDetails {
+    display_name: Option<Box<str>>,
+    public_id: Option<Box<str>>,
+    identity: Option<AuthorIdentity>,
+    color: Option<Rgba>,
 }
+
+impl PartialEq for CommentAuthor {
+    fn eq(&self, other: &Self) -> bool {
+        self.display_name() == other.display_name()
+            && self.public_id() == other.public_id()
+            && self.color() == other.color()
+    }
+}
+
+// Rgba admits only finite components.
+impl Eq for CommentAuthor {}
 
 impl fmt::Debug for CommentAuthor {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -133,22 +162,43 @@ impl CommentAuthor {
     /// Construct display metadata with optional semantic fields.
     #[must_use]
     pub fn new(display_name: Option<Box<str>>, public_id: Option<Box<str>>) -> Self {
-        Self {
-            display_name: display_name.map(Arc::from),
-            public_id: public_id.map(Arc::from),
-        }
+        Self(Arc::new(AuthorDetails {
+            display_name,
+            public_id,
+            ..AuthorDetails::default()
+        }))
+    }
+
+    /// Return this author snapshot with the given annotation color.
+    /// The document's author registry remains unchanged.
+    #[must_use]
+    pub fn with_color(mut self, color: Rgba) -> Self {
+        Arc::make_mut(&mut self.0).color = Some(color);
+        self
+    }
+
+    /// Document-local identity, when confirmed by this document's author registry.
+    #[must_use]
+    pub fn identity(&self) -> Option<AuthorIdentity> {
+        self.0.identity
+    }
+
+    /// The author's RGB annotation color, when present and representable.
+    #[must_use]
+    pub fn color(&self) -> Option<Rgba> {
+        self.0.color
     }
 
     /// Return the optional display name.
     #[must_use]
     pub fn display_name(&self) -> Option<&str> {
-        self.display_name.as_deref()
+        self.0.display_name.as_deref()
     }
 
     /// Return the optional semantic public author identifier.
     #[must_use]
     pub fn public_id(&self) -> Option<&str> {
-        self.public_id.as_deref()
+        self.0.public_id.as_deref()
     }
 }
 
@@ -1100,7 +1150,7 @@ impl Package {
     /// Read the source-ordered semantic replies for one table-cell comment.
     ///
     /// The recognized native comment graph is validated package-wide before
-    /// any direct-reply text is published. Reply identities, authors, UUIDs,
+    /// any direct-reply text is published. Reply identities, UUIDs,
     /// and archive objects never cross this boundary. A cell without a root
     /// comment returns [`Refusal::CommentNotFound`]; a comment without replies
     /// returns an empty slice. Nested replies are outside this focused read
@@ -2614,9 +2664,10 @@ fn decode_comment_author(
         return Err(Error::InvalidSource { path });
     }
     comments_read::decode_author(
+        source,
+        identifier,
         object.messages[0].data.as_slice(),
         max_text,
-        source.state.options.semantic().max_references(),
         path,
     )
 }
