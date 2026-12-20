@@ -2436,22 +2436,8 @@ impl NewSheet<'_> {
     /// External targets are inert strings. The worksheet's relationships part
     /// is created at commit only when an external target needs it.
     pub fn put_hyperlink(&mut self, hyperlink: crate::hyperlinks::Hyperlink) -> Result<&mut Self> {
-        let address = hyperlink.reference().range().start();
-        let key = crate::hyperlinks::model::reference_key(hyperlink.reference().range());
-        let hyperlinks = &self.added.actions.hyperlinks;
-        if !hyperlinks.contains_key(&key) && hyperlinks.len() >= MAX_HYPERLINK_EDITS {
-            return Err(invalid(format!(
-                "worksheet hyperlink edit exceeds the {MAX_HYPERLINK_EDITS}-operation limit"
-            )));
-        }
-        let action = HyperlinkAction::Put(hyperlink);
-        let retained = self
-            .hyperlink_bytes_at(address, Some(key))
-            .saturating_add(hyperlink_action_retained_bytes(&action));
-        if let Some(budget) = self.capture_budget.as_mut() {
-            budget.set_new_sheet_relationship(self.index, address, retained)?;
-        }
-        self.added.actions.hyperlinks.insert(key, action);
+        self.added
+            .put_hyperlink(self.index, self.capture_budget.as_mut(), hyperlink)?;
         Ok(self)
     }
 
@@ -2462,36 +2448,8 @@ impl NewSheet<'_> {
         &mut self,
         reference: crate::hyperlinks::HyperlinkReference,
     ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
-        let address = reference.range().start();
-        let key = crate::hyperlinks::model::reference_key(reference.range());
-        let Some(action) = self.added.actions.hyperlinks.remove(&key) else {
-            return Ok(None);
-        };
-        let retained = self.hyperlink_bytes_at(address, None);
-        if let Some(budget) = self.capture_budget.as_mut()
-            && let Err(error) = budget.set_new_sheet_relationship(self.index, address, retained)
-        {
-            self.added.actions.hyperlinks.insert(key, action);
-            return Err(error);
-        }
-        Ok(match action {
-            HyperlinkAction::Put(value) => Some(value),
-            HyperlinkAction::Remove(_) => None,
-        })
-    }
-
-    /// Retained bytes of the staged hyperlinks anchored at one cell, leaving
-    /// out `skip`.
-    fn hyperlink_bytes_at(&self, address: Address, skip: Option<(u32, u32, u32, u32)>) -> usize {
         self.added
-            .actions
-            .hyperlinks
-            .iter()
-            .filter(|(key, _)| {
-                Some(**key) != skip && Address::at(key.0, key.1).ok() == Some(address)
-            })
-            .map(|(_, action)| hyperlink_action_retained_bytes(action))
-            .fold(0, usize::saturating_add)
+            .remove_hyperlink(self.index, self.capture_budget.as_mut(), reference)
     }
 
     /// Borrow the pending worksheet's grid-default editor.
@@ -2679,5 +2637,69 @@ impl NewSheet<'_> {
         self.rollback_capture(capture);
         self.release_capture(address);
         Ok(self)
+    }
+}
+
+impl Added {
+    pub(super) fn put_hyperlink(
+        &mut self,
+        index: usize,
+        budget: Option<&mut CaptureBudget>,
+        hyperlink: crate::hyperlinks::Hyperlink,
+    ) -> Result<()> {
+        let address = hyperlink.reference().range().start();
+        let key = crate::hyperlinks::model::reference_key(hyperlink.reference().range());
+        let hyperlinks = &self.actions.hyperlinks;
+        if !hyperlinks.contains_key(&key) && hyperlinks.len() >= MAX_HYPERLINK_EDITS {
+            return Err(invalid(format!(
+                "worksheet hyperlink edit exceeds the {MAX_HYPERLINK_EDITS}-operation limit"
+            )));
+        }
+        let action = HyperlinkAction::Put(hyperlink);
+        let retained = self
+            .hyperlink_bytes_at(address, Some(key))
+            .saturating_add(hyperlink_action_retained_bytes(&action));
+        if let Some(budget) = budget {
+            budget.set_new_sheet_relationship(index, address, retained)?;
+        }
+        self.actions.hyperlinks.insert(key, action);
+        Ok(())
+    }
+
+    pub(super) fn remove_hyperlink(
+        &mut self,
+        index: usize,
+        budget: Option<&mut CaptureBudget>,
+        reference: crate::hyperlinks::HyperlinkReference,
+    ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
+        let address = reference.range().start();
+        let key = crate::hyperlinks::model::reference_key(reference.range());
+        let Some(action) = self.actions.hyperlinks.remove(&key) else {
+            return Ok(None);
+        };
+        let retained = self.hyperlink_bytes_at(address, None);
+        if let Some(budget) = budget
+            && let Err(error) = budget.set_new_sheet_relationship(index, address, retained)
+        {
+            self.actions.hyperlinks.insert(key, action);
+            return Err(error);
+        }
+        Ok(match action {
+            HyperlinkAction::Put(value) => Some(value),
+            HyperlinkAction::Remove(_) => None,
+        })
+    }
+
+    /// Retained bytes of the staged hyperlinks anchored at one cell, leaving
+    /// out `skip`.
+    fn hyperlink_bytes_at(&self, address: Address, skip: Option<(u32, u32, u32, u32)>) -> usize {
+        self.actions
+            .hyperlinks
+            .iter()
+            .filter(|(key, _)| {
+                Some(**key) != skip && Address::at(key.0, key.1).ok() == Some(address)
+            })
+            .map(|(_, action)| hyperlink_action_retained_bytes(action))
+            .fold(0, usize::saturating_add)
     }
 }
