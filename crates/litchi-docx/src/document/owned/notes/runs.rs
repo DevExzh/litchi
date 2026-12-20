@@ -34,7 +34,7 @@ const MARKUP_COMPATIBILITY: &[u8] = b"http://schemas.openxmlformats.org/markup-c
 
 /// The Word 2010 namespace, whose text fill and outline paint glyphs over
 /// `w:color`.
-const WORD_2010: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordml";
+pub(super) const WORD_2010: &[u8] = b"http://schemas.microsoft.com/office/word/2010/wordml";
 
 /// The run properties a formatting change writes, counted per run so that a
 /// repeated element can be refused.
@@ -175,6 +175,11 @@ pub(super) struct Run {
     pub paint: bool,
     /// Occurrences of each of [`PROPERTIES`] in the run's `w:rPr`.
     pub counts: [u8; 9],
+    /// The run's first `w:rStyle`, which the run property reader reads,
+    /// and the style it names, if any.
+    pub style: Option<Option<String>>,
+    /// The index of the run's paragraph in [`Note::paragraphs`].
+    pub paragraph: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -210,6 +215,9 @@ enum Frame {
 /// The admitted note: its direct runs.
 pub(super) struct Note {
     pub runs: Vec<Run>,
+    /// Each paragraph's first own `w:pStyle`, which the paragraph property
+    /// reader reads, and the style it names, if any.
+    pub paragraphs: Vec<Option<Option<String>>>,
 }
 
 struct Scan {
@@ -225,6 +233,7 @@ struct Scan {
     /// identifier.
     found: Vec<usize>,
     runs: Vec<Run>,
+    paragraphs: Vec<Option<Option<String>>>,
 }
 
 /// Whether a raw attribute value holds a character or entity reference.
@@ -335,7 +344,10 @@ impl Scan {
                 Frame::Other
             },
             Some(Frame::Root | Frame::Other) => Frame::Other,
-            Some(Frame::Note) if is_word && local == b"p" => Frame::Paragraph,
+            Some(Frame::Note) if is_word && local == b"p" => {
+                self.paragraphs.push(None);
+                Frame::Paragraph
+            },
             Some(Frame::Note | Frame::Paragraph) if is_word && INERT.contains(&local) => {
                 Frame::Leaf
             },
@@ -349,6 +361,8 @@ impl Scan {
                     properties: false,
                     paint: false,
                     counts: [0; 9],
+                    style: None,
+                    paragraph: self.paragraphs.len().saturating_sub(1),
                 });
                 Frame::Run(self.runs.len() - 1)
             },
@@ -391,6 +405,9 @@ impl Scan {
                     let count = &mut self.runs[at].counts[slot];
                     *count = count.saturating_add(1);
                 }
+                if local == b"rStyle" && self.runs[at].style.is_none() {
+                    self.runs[at].style = Some(Self::style(tag, resolver)?);
+                }
                 Self::property(local)
             },
             Some(Frame::OtherRunProperties) if is_word && RUN_PROPERTIES.contains(&local) => {
@@ -400,6 +417,14 @@ impl Scan {
             Some(Frame::ParagraphProperties)
                 if is_word && PARAGRAPH_PROPERTIES.contains(&local) =>
             {
+                // Only the paragraph's own properties name its style; a
+                // change snapshot's do not.
+                if local == b"pStyle"
+                    && matches!(self.frames.iter().rev().nth(1), Some(Frame::Paragraph))
+                    && let Some(slot @ None) = self.paragraphs.last_mut()
+                {
+                    *slot = Some(Self::style(tag, resolver)?);
+                }
                 match local {
                     b"rPr" => Frame::OtherRunProperties,
                     b"pPrChange" => Frame::ParagraphChange,
@@ -414,6 +439,13 @@ impl Scan {
             Some(Frame::Extension) if foreign => Frame::Extension,
             Some(_) => return Err(complex()),
         })
+    }
+
+    /// The style a `w:rStyle` or `w:pStyle` names, read as the Word readers
+    /// read attributes.
+    fn style(tag: &BytesStart<'_>, resolver: &NamespaceResolver) -> Result<Option<String>> {
+        crate::namespace::word_attribute_value(tag, b"val", tag.decoder(), resolver)
+            .map_err(|_| complex())
     }
 
     /// The frame of a run property element.
@@ -466,6 +498,7 @@ impl Note {
             normal: Vec::new(),
             found: Vec::new(),
             runs: Vec::new(),
+            paragraphs: Vec::new(),
         };
         loop {
             let begin = offset(reader.buffer_position())?;
@@ -511,7 +544,10 @@ impl Note {
         {
             return Err(ambiguous());
         }
-        Ok(Self { runs: scan.runs })
+        Ok(Self {
+            runs: scan.runs,
+            paragraphs: scan.paragraphs,
+        })
     }
 }
 

@@ -396,6 +396,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
   compile. Start from `PageSetup::default()` or a setup read through
   `Features::page_setup` and assign the fields to set.
+- A DOCX footnote or endnote color change is also refused when the run inherits a Word 2010 text fill or outline from its character style, its paragraph's style, a default style or the document defaults.
 - Keynote `Effect::unknown` refuses the transition identifiers that now decode to named effects, returning `NonCanonicalEffect`. Use `Effect::from_identifier` for arbitrary identifiers.
 - PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
