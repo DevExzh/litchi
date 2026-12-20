@@ -106,7 +106,7 @@ impl<'f> SheetHandle<'f> {
                 }
             },
         )
-        .map(Grid::from_cells)
+        .map(|cells| Grid::from_cells(cells, self.package))
     }
 
     /// Text views need the same cells in the same order, but retain only
@@ -409,6 +409,9 @@ pub(super) struct Grid(Arc<GridData>);
 // Freezing the vector in place also avoids moving every cell into an Arc slice.
 #[derive(Debug)]
 struct GridData {
+    // Only coordinates whose SST slot carries formatting. A view can
+    // skip the full cell lookup even when a different sheet is rich.
+    rich: Vec<(u32, u32)>,
     cells: Box<[((u32, u32), CellData)]>,
     extent: Option<(u32, u32, u32, u32)>,
 }
@@ -421,26 +424,39 @@ impl Grid {
         Self(Arc::new(GridData {
             cells: Box::default(),
             extent: None,
+            rich: Vec::new(),
         }))
     }
 
-    fn from_cells(cells: Vec<Positioned<CellData>>) -> Self {
+    fn from_cells(cells: Vec<Positioned<CellData>>, package: &Package) -> Self {
+        let mut rich = Vec::new();
+        let has_runs = package.has_rich_strings();
         let extent: Option<(u32, u32, u32, u32)> =
-            cells.iter().fold(None, |extent, &((row, column), _)| {
-                Some(match extent {
-                    None => (row, column, row, column),
-                    Some((first_row, first_column, last_row, last_column)) => (
-                        first_row.min(row),
-                        first_column.min(column),
-                        last_row.max(row),
-                        last_column.max(column),
-                    ),
-                })
-            });
+            cells
+                .iter()
+                .fold(None, |extent, &((row, column), ref cell)| {
+                    if has_runs && cell.sst != u32::MAX && package.is_rich_string(cell.sst) {
+                        rich.push((row, column));
+                    }
+                    Some(match extent {
+                        None => (row, column, row, column),
+                        Some((first_row, first_column, last_row, last_column)) => (
+                            first_row.min(row),
+                            first_column.min(column),
+                            last_row.max(row),
+                            last_column.max(column),
+                        ),
+                    })
+                });
         Self(Arc::new(GridData {
             cells: cells.into_boxed_slice(),
             extent,
+            rich,
         }))
+    }
+
+    pub(super) fn may_have_runs(&self, at: (u32, u32)) -> bool {
+        self.0.rich.binary_search(&at).is_ok()
     }
 
     pub(super) fn record(&self, at: (u32, u32)) -> Option<&CellData> {

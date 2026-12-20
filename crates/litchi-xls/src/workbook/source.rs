@@ -2062,6 +2062,17 @@ impl SourceBackedWorkbook {
         !self.inner.sst.rich.is_empty()
     }
 
+    /// Whether a slot in the retained SST has any formatting runs.
+    /// This reads no worksheet data and performs no source access.
+    #[must_use]
+    pub(crate) fn is_rich_string(&self, index: u32) -> bool {
+        self.inner
+            .sst
+            .rich
+            .binary_search_by_key(&index, |entry| entry.0)
+            .is_ok()
+    }
+
     /// Split a LabelSst cell's text using its shared string slot and XF index.
     /// Plain entries have no run children. Invalid boundaries are ignored.
     ///

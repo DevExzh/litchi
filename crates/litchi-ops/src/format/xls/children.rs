@@ -308,7 +308,7 @@ impl<'f> Children<'f> {
                 sheet: node.sheet_position(),
                 items: chart.chart_children().to_vec().into_iter(),
             },
-            Item::Cell(_) if file.0.has_runs => State::Features {
+            Item::Cell(_) if node.has_runs() => State::Features {
                 sheet: node.sheet_position(),
                 items: super::runs::list(node)?.into_iter(),
             },
@@ -359,7 +359,7 @@ impl<'f> Children<'f> {
     fn walk_children(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
         let file = node.file();
         let state = match node.item() {
-            Item::Cell(_) if file.0.has_runs && kinds.contains(Kind::Run) => State::Features {
+            Item::Cell(_) if kinds.contains(Kind::Run) && node.has_runs() => State::Features {
                 sheet: node.sheet_position(),
                 items: super::runs::list(node)?.into_iter(),
             },

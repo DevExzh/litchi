@@ -372,6 +372,21 @@ impl<'f> Node<'f> {
         SheetHandle::at(self.file, self.sheet)
     }
 
+    /// Plain cells must keep the empty child iterator even in mixed
+    /// workbooks. Advancing a feature iterator incurs a source check.
+    pub(super) fn has_runs(&self) -> bool {
+        if !self.file.0.has_runs {
+            return false;
+        }
+        let slot = match &self.item {
+            Item::Cell(item @ CellItem::Grid(_, grid)) => return grid.may_have_runs(item.at()),
+            Item::Cell(CellItem::Direct(_, Some(cell))) => cell.sst,
+            Item::Cell(CellItem::Eager(cell)) => cell.shared_string_index().unwrap_or(u32::MAX),
+            _ => return false,
+        };
+        slot != u32::MAX && self.file.owner().is_rich_string(slot)
+    }
+
     pub(super) fn cell_state(&self) -> Result<CellState<'_>> {
         let Item::Cell(cell) = &self.item else {
             return Ok(CellState::Missing);
@@ -910,7 +925,7 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
                 Item::Column(_) => 0,
-                Item::Cell(_) if self.file.0.has_runs => super::runs::spans(self)?.len(),
+                Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
                 Item::Cell(_) => 0,
                 Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
