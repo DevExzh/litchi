@@ -1373,7 +1373,7 @@ fn prepare_cross_slide_copy_for_slides(
             limits.max_parts(),
             &reserved,
         )?;
-        reserved.insert(target.clone());
+        reserved.insert(crate::parts::PartNameKey::from(&target));
         parts.push(crate::slide_copy::Part {
             source: name,
             target,

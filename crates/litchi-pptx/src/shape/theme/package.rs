@@ -427,7 +427,8 @@ pub(crate) fn theme_target(part: &dyn litchi_opc::Part) -> Result<Option<PackURI
     }
 }
 
-/// Allocate a deterministic free part name for theme adapters.
+/// Allocate the first free numbered part name, ignoring ASCII case
+/// as required by ECMA-376 Part 2 §9.1.1.1.2.
 ///
 /// # Errors
 ///
@@ -436,7 +437,7 @@ pub fn next_part_uri(package: &OpcPackage, prefix: &str, suffix: &str) -> Result
     let mut index = 1u32;
     loop {
         let candidate = PackURI::new(format!("{prefix}{index}{suffix}")).map_err(Error::Uri)?;
-        if !package.contains_part(&candidate) {
+        if package.part_metadata(&candidate).is_none() {
             return Ok(candidate);
         }
         index = index

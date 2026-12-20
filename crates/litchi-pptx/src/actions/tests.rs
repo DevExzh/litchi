@@ -43,8 +43,37 @@ fn scans_strict_click_and_hover_namespaces() {
 }
 
 #[test]
+fn reads_only_action_attributes_in_their_own_namespace() {
+    let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+        xmlns:q="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        xmlns:x="urn:vendor"><a:hlinkClick x:history="1" endSnd=" true " x:action="foreign"
+        tooltip="A &amp; B" q:id="rId2" tgtFrame="_blank" highlightClick="&#49;"
+        id="other" action="ppaction://program" history="0" x:tooltip="foreign"/></p:sld>"#;
+    let actions = codec::scan(xml, &mut Limits::default()).unwrap();
+    let click = &actions[0];
+    assert_eq!(click.relationship_id.as_deref(), Some("rId2"));
+    assert_eq!(click.action.as_deref(), Some("ppaction://program"));
+    assert_eq!(click.tooltip.as_deref(), Some("A & B"));
+    assert_eq!(click.target_frame.as_deref(), Some("_blank"));
+    assert!(click.highlight_click);
+    assert!(!click.history);
+    assert!(click.end_sound);
+}
+
+#[test]
 fn rejects_duplicate_relationship_attributes() {
     let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:hlinkClick r:id="one" r:id="two"/></p:sld>"#;
+    assert!(codec::scan(xml, &mut Limits::default()).is_err());
+}
+
+#[test]
+fn rejects_relationship_id_aliases_even_when_the_first_is_empty() {
+    let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        xmlns:q="http://purl.oclc.org/ooxml/officeDocument/relationships">
+        <a:hlinkClick r:id="" q:id="rId2"/></p:sld>"#;
     assert!(codec::scan(xml, &mut Limits::default()).is_err());
 }
 
