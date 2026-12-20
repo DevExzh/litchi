@@ -155,6 +155,16 @@ const REPLACEMENT_RULES: &[Rules] = &[
 ];
 
 const RULES: &[Rules] = &[
+    // Check the entire request before the no-op filter can discard a
+    // preset inferred from the current aspect ratio.
+    Rules {
+        kinds: &[Kind::Presentation],
+        rules: &[Rule::Requires(
+            &["slideWidth", "slideHeight"],
+            "slideSize",
+            "custom",
+        )],
+    },
     Rules {
         kinds: &[Kind::Slide],
         rules: &[Rule::Alone("notes")],

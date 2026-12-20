@@ -4,14 +4,14 @@ use std::sync::Arc;
 use litchi_pptx::opened::PresentationSettings;
 
 use super::spec::{RootKey, SETTINGS};
-use super::structure::{bound, error};
+use super::structure::bound;
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Pptx};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
-use crate::{Code, Props, Result};
+use crate::{Props, Result};
 
 // OfficeCLI's SlideSizeDefaults in EMUs and ECMA-376 §19.2.1.39 type tokens.
 // A preset changes the canvas only. Existing shape transforms stay intact.
@@ -86,12 +86,6 @@ impl Pptx {
             })?;
         }
         if let Some(token) = s.slide_type.as_deref().filter(|t| *t != "custom") {
-            if s.width.is_some() || s.height.is_some() {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "choose a slide preset or supply custom dimensions",
-                ));
-            }
             let &(_, kind, w, h) = PRESETS
                 .iter()
                 .find(|p| p.0 == token)
