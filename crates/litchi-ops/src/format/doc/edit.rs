@@ -22,6 +22,7 @@ use litchi_doc::body_text::{
 };
 use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 
+use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -1181,7 +1182,7 @@ impl Doc {
         let result = (|| -> Result<WriteCommit> {
             let props = Props::from_props(props)?;
             if crate::format::ole_metadata::is_target(&target) {
-                return self.set_metadata(&props, limits);
+                return self.edit_metadata(Change::Properties(&props), limits);
             }
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
@@ -1440,7 +1441,19 @@ impl Doc {
         result
     }
 
-    /// Remove the selected paragraphs, or the text of the selected runs.
+    pub(crate) fn is_print_target(target: &TargetArg<'_>) -> bool {
+        target.path().is_some_and(|target| {
+            let path = target.path();
+            path.is_absolute()
+                && matches!(path.steps(), [metadata, print]
+                    if metadata.name().eq_ignore_ascii_case(crate::format::ole_metadata::SEGMENT)
+                        && print.name().eq_ignore_ascii_case("print")
+                        && metadata.predicates().is_empty()
+                        && print.predicates().is_empty())
+        })
+    }
+
+    /// Remove printer records, the selected paragraphs, or the text of the selected runs.
     pub(crate) fn remove_with_limits<'p>(
         &self,
         target: TargetArg<'p>,
@@ -1448,6 +1461,10 @@ impl Doc {
     ) -> Result<WriteCommit> {
         self.check_source()?;
         let result = (|| {
+            if Self::is_print_target(&target) {
+                limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+                return self.edit_metadata(Change::RemovePrint, limits);
+            }
             if let Some(commit) = self.remove_equation(&target, limits)? {
                 return Ok(commit);
             }

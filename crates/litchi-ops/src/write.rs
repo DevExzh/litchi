@@ -275,6 +275,9 @@ impl File {
     ///
     /// The original snapshot remains unchanged. Selection and dependency
     /// checks refuse removals that the format cannot preserve safely.
+    /// In Word 97–2003 DOC, `/metadata/print` erases the three printer records
+    /// referenced by the main FIB. Fast saves can leave older copies outside
+    /// these ranges. Reversible patches retain the original bytes.
     /// PPTX supports dependency-free slides in created or eagerly opened
     /// presentations, including their final slide.
     /// XLSB removes complete-catalog sheet tabs, or stored cell records from
@@ -357,6 +360,16 @@ impl File {
             Self::Odp(handle) => handle
                 .remove(_target.into_target()?)
                 .map(|commit| Self::Odp(commit.after)),
+            #[cfg(feature = "doc")]
+            Self::Signed(signed) if matches!(signed.file(), Self::Doc(_)) => {
+                // Only this removal can prove a signed DOC metadata no-op.
+                let target = _target.into_target().map_err(|_| protected(self))?;
+                if !crate::format::doc::Doc::is_print_target(&target) {
+                    return Err(protected(self));
+                }
+                self.edit(|edit| edit.remove(target))
+                    .map(|commit| commit.into_file())
+            },
             Self::Signed(_) => Err(protected(self)),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]

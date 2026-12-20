@@ -45,6 +45,57 @@ pub struct PrintDriver {
 }
 
 impl PrintDriver {
+    /// Build a `PrDrvr` record from four ANSI byte strings without terminators.
+    ///
+    /// Empty names and bytes above 0x7F are preserved. Each name receives a
+    /// single NUL terminator as required by [MS-DOC] 2.9.211.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidArgument`] for an embedded NUL or a record
+    /// larger than [`MAX_PRINT_METADATA_BYTES`] including its four terminators.
+    /// Returns [`crate::Error::Allocation`] if the record cannot be allocated.
+    pub fn new(printer: &[u8], port: &[u8], driver: &[u8], product: &[u8]) -> Result<Self> {
+        let names = [printer, port, driver, product];
+        let mut size = names.len();
+        for name in names {
+            if name.len() > MAX_PRINT_METADATA_BYTES - size {
+                return Err(PackageError::InvalidArgument(
+                    "printer names and their terminators exceed the 1 MiB limit",
+                ));
+            }
+            if name.contains(&0) {
+                return Err(PackageError::InvalidArgument(
+                    "printer names must not contain NUL bytes",
+                ));
+            }
+            size += name.len();
+        }
+
+        let mut source = Vec::new();
+        source
+            .try_reserve_exact(size)
+            .map_err(|source| PackageError::Allocation {
+                resource: "DOC printer driver record",
+                source,
+            })?;
+        let [printer, port, driver, product] = names.map(|name| {
+            let start = source.len();
+            source.extend_from_slice(name);
+            let range = start..source.len();
+            source.push(0);
+            range
+        });
+        Ok(Self {
+            source,
+            printer,
+            port,
+            driver,
+            product,
+            trailing: size..size,
+        })
+    }
+
     /// Parse one complete `PrDrvr` payload.
     pub fn parse_bytes(data: &[u8]) -> Result<Self> {
         if data.len() > MAX_PRINT_METADATA_BYTES {
