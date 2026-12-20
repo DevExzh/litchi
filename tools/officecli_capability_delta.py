@@ -140,10 +140,9 @@ NODE_KEYS: dict[tuple[str, str], dict[str, str]] = {
     ("xlsx", "table"): {"showFirstColumn": "firstCol", "showLastColumn": "lastCol"},
 }
 
-# OfficeCLI elements whose aliases or path forms name a Litchi element that
-# is not the same thing: a DOCX `fieldChar`, `instrText` or `ptab` is a run
-# subtype, not a run; a PPTX `diagram` (a Mermaid rendering placed on a
-# slide, path `/slide[N]/...`) is not the slide.
+# Reject fallback matches to the containing run or slide. In particular,
+# a positional tab has its own DOCX element, but its OfficeCLI run paths
+# also match ordinary runs in DOC, RTF and ODT.
 UNMATCHED: dict[str, set[str]] = {
     "docx": {"fieldChar", "instrText", "ptab"},
     "pptx": {"diagram"},
