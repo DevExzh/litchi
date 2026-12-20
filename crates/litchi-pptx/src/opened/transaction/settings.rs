@@ -195,6 +195,13 @@ impl<'a> Tags<'a> {
     fn rewrite(&self, data: &[u8], groups: &[(&str, Fields<'_>)]) -> Result<Vec<u8>> {
         // All replacements come from booleans, integers or validated enum tokens.
         // Keep the original quotes and spacing, including on unrelated attributes.
+        let (root_range, root) = self.tags[0]
+            .as_ref()
+            .ok_or_else(|| invalid("missing settings root"))?;
+        let qname = root.name();
+        let root_name = std::str::from_utf8(qname.as_ref())
+            .map_err(|_| invalid("invalid settings root name"))?;
+        let prefix = &root_name[..root_name.len() - root.local_name().as_ref().len()];
         let mut edits = Vec::new();
         for (index, (name, fields)) in groups.iter().enumerate() {
             let mut extra = String::new();
@@ -206,16 +213,18 @@ impl<'a> Tags<'a> {
                     ));
                 }
                 if let Some((range, _)) = &self.tags[index]
-                    && let Some((span, _, _)) =
-                        super::picture::unqualified_attribute(&data[range.clone()], key.as_bytes())
+                    && let Some(old) = self.attr(index, key)?
                 {
-                    let old = self.attr(index, key)?;
-                    if old.as_ref() != Some(value)
+                    if old != *value
                         && !matches!(
-                            (old.as_deref(), value.as_str()),
-                            (Some("true"), "1") | (Some("false"), "0")
+                            (old.as_str(), value.as_str()),
+                            ("true", "1") | ("false", "0")
                         )
                     {
+                        let span = crate::opened::geometry::raw_attribute_value_span(
+                            &data[range.clone()],
+                            key.as_bytes(),
+                        )?;
                         edits.push((
                             range.start + span.start..range.start + span.end,
                             value.clone(),
@@ -233,19 +242,13 @@ impl<'a> Tags<'a> {
                 edits.push((at..at, extra));
             } else {
                 let at = self.insert[index];
-                edits.push((at..at, format!(r#"<{name} xmlns="{}"{extra}/>"#, self.ns)));
+                edits.push((at..at, format!("<{prefix}{name}{extra}/>")));
             }
         }
-        if let Some((range, root)) = &self.tags[0]
-            && data[range.clone()].ends_with(b"/>")
-            && edits.iter().any(|(r, _)| r.start == range.end - 2)
-        {
-            let at = range.end - 2;
-            let name = std::str::from_utf8(root.name().as_ref())
-                .map_err(|_| invalid("invalid root name"))?
-                .to_owned();
+        let at = root_range.end - 2;
+        if data[root_range.clone()].ends_with(b"/>") && edits.iter().any(|(r, _)| r.start == at) {
             edits.insert(0, (at..at, ">".into()));
-            edits.push((at..range.end, format!("</{name}>")));
+            edits.push((at..root_range.end, format!("</{root_name}>")));
         }
         edits.sort_by_key(|(r, _)| r.start);
         let mut out = Vec::with_capacity(data.len());
@@ -533,10 +536,9 @@ mod tests {
         })
         .unwrap();
         let after = edit.commit().unwrap().into_package();
-        let expected = xml.replace("loop='true'", "loop='0'").replace(
-            "<q:showPr",
-            &format!(r#"<prnPr xmlns="{}" frameSlides="1"/><q:showPr"#, pp::P_NS),
-        );
+        let expected = xml
+            .replace("loop='true'", "loop='0'")
+            .replace("<q:showPr", r#"<q:prnPr frameSlides="1"/><q:showPr"#);
         assert_eq!(
             after.opc().unwrap().get_part(&uri).unwrap().blob(),
             expected.as_bytes()
