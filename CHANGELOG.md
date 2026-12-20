@@ -727,6 +727,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
