@@ -4,6 +4,7 @@ use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
+use super::super::criteria::{fold_char, wildcard_match};
 use super::super::{
     EvalCtx, FlatRange, ResolvedName, evaluate_expression, flatten_range_expr, to_number,
 };
@@ -68,31 +69,19 @@ pub(super) fn name_error() -> CellValue {
     CellValue::Error("#NAME?".into())
 }
 
-pub(super) fn find_exact_match_index(
-    lookup_val: &CellValue,
-    values: &[CellValue],
-) -> Option<usize> {
-    for (idx, v) in values.iter().enumerate() {
-        if values_equal(lookup_val, v) {
-            return Some(idx);
-        }
+/// Decide once per lookup whether the key needs pattern matching.
+pub(super) fn exact_matcher(key: &CellValue, wildcards: bool) -> impl Fn(&CellValue) -> bool {
+    let pattern = match key {
+        CellValue::String(s) if wildcards && s.contains(['*', '?', '~']) => Some(s),
+        _ => None,
+    };
+    move |candidate| match pattern {
+        Some(p) => matches!(candidate, CellValue::String(s) if wildcard_match(p, s)),
+        None => values_equal(key, candidate),
     }
-    None
 }
 
-/// Fold case variants such as σ and ς without expanding ß into two letters.
-fn fold_char(c: char) -> char {
-    fn single(mut mapping: impl Iterator<Item = char>) -> Option<char> {
-        let first = mapping.next()?;
-        mapping.next().is_none().then_some(first)
-    }
-
-    single(c.to_uppercase())
-        .and_then(|upper| single(upper.to_lowercase()))
-        .unwrap_or(c)
-}
-
-pub(super) fn values_equal(a: &CellValue, b: &CellValue) -> bool {
+fn values_equal(a: &CellValue, b: &CellValue) -> bool {
     match (a, b) {
         (CellValue::String(x), CellValue::String(y)) => {
             if x.is_ascii() && y.is_ascii() {

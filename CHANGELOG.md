@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX edits can set font, alignment, fill, border, protection, quote-prefix and number-format properties on a worksheet created in the same edit through the matching `NewSheet` methods; equal formats on new and existing worksheets share one cell format.
 - XLSX edits can add, replace and remove hyperlinks on a worksheet created in the same edit through `NewSheet::put_hyperlink` and `NewSheet::remove_hyperlink`; the worksheet gets a relationships part only for external links.
 - Source-backed XLSX hyperlink edits can add, retarget and remove external links. New links receive unused relationship IDs and removed links drop their relationships.
+- Both XLSX hyperlink editors preserve unrelated `mc:AlternateContent` and return `Error::Unsupported` for branch-dependent links, even when namespace declarations use character references.
 - XLSB worksheet settings edits can change the paper size, scale, orientation, fit-to-page, margins and print options of an existing worksheet through `Edit::set_page_setup`, keeping unchanged records byte-identical.
 - PPTX edits set `highlightClick`, `history` and `endSnd` on a shape's click or hover action and embed, replace or remove its WAV sound, and action settings read them back.
 - PPTX edits write hover actions on shapes and text runs, and removing or replacing a click or hover action removes the hyperlink or slide relationship it no longer uses.
@@ -725,6 +726,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.
