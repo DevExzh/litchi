@@ -26,9 +26,6 @@ impl Worksheet {
             crate::page_setup::PageSetup::default()
                 .write_with_first_page(writer, self.first_page)?;
         }
-        if let Some(sections) = &self.header_footer {
-            writer.write_encoded_records(&sections.encode(writer.limits())?)?;
-        }
         Ok(())
     }
 
