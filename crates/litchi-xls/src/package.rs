@@ -977,6 +977,28 @@ impl Package {
         }
     }
 
+    /// Whether the shared string table contains any text formatting runs.
+    /// This consults only the retained globals, even on a positional source.
+    #[must_use]
+    pub fn has_rich_strings(&self) -> bool {
+        match &self.inner.state {
+            PackageState::Eager { reader, .. } => reader.has_rich_strings,
+            PackageState::Source { workbook, .. } => workbook.has_rich_strings(),
+        }
+    }
+
+    /// Whether a slot in the retained SST has formatting runs.
+    /// This lookup does not read from the source or load a worksheet.
+    #[must_use]
+    pub fn is_rich_string(&self, index: u32) -> bool {
+        match &self.inner.state {
+            PackageState::Eager { reader, .. } => reader
+                .shared_string_properties(index)
+                .is_some_and(|p| !p.formatting_runs.is_empty()),
+            PackageState::Source { workbook, .. } => workbook.is_rich_string(index),
+        }
+    }
+
     /// The source-backed semantic owner, if present.
     #[must_use]
     pub fn source_workbook(&self) -> Option<&SourceBackedWorkbook> {

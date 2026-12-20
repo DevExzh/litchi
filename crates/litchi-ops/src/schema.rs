@@ -206,6 +206,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Xls {
         return match canonical {
             "cell" => XLS_CELL_ALIASES,
+            "run" => XLS_RUN_ALIASES,
             _ => &[],
         };
     }
@@ -223,6 +224,8 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
 
 #[cfg(feature = "xlsb")]
 const XLSB_CELL_ALIASES: &[PropAlias] = &crate::format::xlsb::CELL_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+const XLS_RUN_ALIASES: &[PropAlias] = &crate::format::xls::RUN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 const XLS_CELL_ALIASES: &[PropAlias] = &crate::format::xls::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "ods")]
@@ -406,6 +409,9 @@ impl Serialize for ElementJson {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("format", format_name(self.schema.format))?;
         map.serialize_entry("element", element.name())?;
+        if let Some(note) = element.note() {
+            map.serialize_entry("note", note)?;
+        }
         let mut parents = element.parents();
         match (parents.next(), parents.next()) {
             (None, _) => {},

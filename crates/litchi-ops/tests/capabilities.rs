@@ -245,10 +245,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Styles, numbering, headers, footers and notes.
             "style" | "abstractNum" | "num" | "level" | "header" | "footer" | "footnote"
             | "endnote" => (true, true, true),
-            // Tab stops are set, added and removed; breaks
-            // are added and removed.
-            "tab" => (true, true, true),
-            "break" => (false, true, true),
+            "tab" | "ptab" | "permStart" => (true, true, true),
+            "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
             // Bookmarks and tables of contents are set, added
             // and removed; fields are set and added.
             "bookmark" | "formfield" | "toc" => (true, true, true),
@@ -393,6 +391,13 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert!(property.get(), "comment {}", property.name());
                 assert!(property.set(), "comment {}", property.name());
                 assert!(property.add(), "comment {}", property.name());
+            } else if matches!(
+                element.name(),
+                "bookmarkEnd" | "permStart" | "permEnd" | "ptab"
+            ) {
+                assert!(property.add());
+                assert_eq!(property.get(), property.name() != "name");
+                assert_eq!(property.set(), !matches!(property.name(), "name" | "id"));
             } else if element.name() == "smartart" {
                 // Layout, text, name, alternative text and
                 // extent seed a new graphic; the projection reads layout,

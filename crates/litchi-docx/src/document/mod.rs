@@ -145,5 +145,5 @@ pub use transaction::{
     NewRun, NewTable, Operation, ParagraphEquation, ParagraphHyperlinkAddress,
     ParagraphTextReplacement, ParagraphTransfer, Patch, Refusal, Result, RevisionAction,
     RevisionKind, RevisionSelector, RunAnchor, Snapshot, TableCellAddress, TransferGraph,
-    TransferRefusal,
+    TransferRefusal, marks,
 };

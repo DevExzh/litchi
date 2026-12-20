@@ -372,6 +372,21 @@ impl<'f> Node<'f> {
         SheetHandle::at(self.file, self.sheet)
     }
 
+    /// Plain cells must keep the empty child iterator even in mixed
+    /// workbooks. Advancing a feature iterator incurs a source check.
+    pub(super) fn has_runs(&self) -> bool {
+        if !self.file.0.has_runs {
+            return false;
+        }
+        let slot = match &self.item {
+            Item::Cell(item @ CellItem::Grid(_, grid)) => return grid.may_have_runs(item.at()),
+            Item::Cell(CellItem::Direct(_, Some(cell))) => cell.sst,
+            Item::Cell(CellItem::Eager(cell)) => cell.shared_string_index().unwrap_or(u32::MAX),
+            _ => return false,
+        };
+        slot != u32::MAX && self.file.owner().is_rich_string(slot)
+    }
+
     pub(super) fn cell_state(&self) -> Result<CellState<'_>> {
         let Item::Cell(cell) = &self.item else {
             return Ok(CellState::Missing);
@@ -382,12 +397,14 @@ impl<'f> Node<'f> {
                 formula: c.is_formula(),
                 formula_text: c.formula(),
                 xf: c.xf_index(),
+                sst: c.shared_string_index().unwrap_or(u32::MAX),
             })),
             CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
                 value: CellValue::EMPTY,
                 formula: false,
                 formula_text: None,
                 xf: blank.xf,
+                sst: u32::MAX,
             })),
             CellItem::Stub(_) => Ok(CellState::Stub),
             CellItem::Direct(_, cell) => Ok(cell
@@ -537,6 +554,7 @@ pub(super) struct CellFields<'a> {
     pub(super) formula: bool,
     formula_text: Option<&'a str>,
     pub(super) xf: u16,
+    pub(super) sst: u32,
 }
 
 impl<'a> CellState<'a> {
@@ -546,6 +564,7 @@ impl<'a> CellState<'a> {
             formula: cell.formula,
             formula_text: cell.formula_text.as_deref(),
             xf: cell.xf,
+            sst: cell.sst,
         })
     }
 }
@@ -833,6 +852,17 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(feature), Some(step)) if feature.kind == Kind::Run => {
+                let super::features::Data::Run(run) = &feature.data else {
+                    return NodePath::ROOT;
+                };
+                NodePath::inline(&[
+                    PathStep::at("sheet", Position::new(self.sheet)),
+                    PathStep::cell(run.at.column(), run.at.row()),
+                    step,
+                ])
+                .unwrap_or(NodePath::ROOT)
+            },
             (Item::Feature(feature), Some(step)) if feature.parent_chart().is_some() => {
                 NodePath::inline(&[
                     PathStep::at("sheet", Position::new(self.sheet)),
@@ -894,13 +924,10 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Workbook => super::nav::tab_count(self.file)?,
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
-                Item::Cell(_) | Item::Range(_) | Item::Column(_) => {
-                    if matches!(self.item, Item::Range(_)) {
-                        Children::count(self, options)?
-                    } else {
-                        0
-                    }
-                },
+                Item::Column(_) => 0,
+                Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
+                Item::Cell(_) => 0,
+                Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
             };
             Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

@@ -1014,6 +1014,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.BookmarkEnd],
+        props: Optional[_v.BookmarkEndProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Break],
         props: Optional[_v.BreakProps] = None,
         *,
@@ -1377,6 +1388,28 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.PermEnd],
+        props: Optional[_v.PermEndProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.PermStart],
+        props: Optional[_v.PermStartProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Picture],
         props: Optional[_v.PictureProps] = None,
         *,
@@ -1390,6 +1423,17 @@ class File:
         parent: PathArg,
         type: Literal[ElementKind.Placeholder],
         props: Optional[_v.PlaceholderProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Ptab],
+        props: Optional[_v.PtabProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -2042,6 +2086,17 @@ class Edit:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.BookmarkEnd],
+        props: Optional[_v.BookmarkEndProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Break],
         props: Optional[_v.BreakProps] = None,
         *,
@@ -2405,6 +2460,28 @@ class Edit:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.PermEnd],
+        props: Optional[_v.PermEndProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.PermStart],
+        props: Optional[_v.PermStartProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Picture],
         props: Optional[_v.PictureProps] = None,
         *,
@@ -2418,6 +2495,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Placeholder],
         props: Optional[_v.PlaceholderProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Ptab],
+        props: Optional[_v.PtabProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

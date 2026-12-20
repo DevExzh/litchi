@@ -924,3 +924,226 @@ fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
         );
     }
 }
+
+#[test]
+fn an_implicit_prefix_uses_the_cell_font() {
+    let file = fixture("ConditionalFormattingSamples.xls");
+    let path = "/sheet[1]/B5/run[2]";
+    assert_eq!(prop(&file, path, "text").as_deref(), Some("Worksheet"));
+    assert_eq!(prop(&file, path, "bold").as_deref(), Some("true"));
+    assert_eq!(
+        prop(&file, "/sheet[1]/B5/run[3]", "text").as_deref(),
+        Some(" column.")
+    );
+}
+
+#[test]
+fn shared_string_runs_keep_their_cell_and_font_identity() {
+    use litchi_ops::{Key, Placement, PropValue};
+    let mut builder = litchi_xls::Builder::new();
+    let data = builder.add_worksheet("Data").unwrap();
+    for col in 0..2 {
+        builder.write_string(data, 0, col, "😀").unwrap();
+    }
+    let file = litchi_ops::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let before = file.to_bytes().unwrap();
+    let run = NewNode::wire("run")
+        .prop(Key::wire("text"), "x")
+        .prop(Key::wire("bold"), true)
+        .prop(Key::wire("italic"), true)
+        .prop(Key::wire("font"), "Liberation Serif")
+        .prop(Key::wire("size"), "14pt")
+        .prop(Key::wire("color"), "#FF0000")
+        .prop(Key::wire("superscript"), true);
+    let added = file.add("/Data/A1", run).unwrap();
+    assert_eq!(file.to_bytes().unwrap(), before);
+    assert_eq!(added.path.to_string(), "/sheet[1]/A1/run[2]");
+    let saved = added.file.to_bytes().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runs.xls");
+    std::fs::write(&path, &saved).unwrap();
+    for file in [reopen(&added.file, true), litchi_ops::open(&path).unwrap()] {
+        let second = "/Data/A1/r[2]";
+        assert_eq!(
+            file.get(second).unwrap().view().path().to_string(),
+            added.path.to_string()
+        );
+        assert_eq!(file.query("run").unwrap().count(), 2);
+        assert_eq!(
+            file.get("/Data/B1/run[1]").unwrap_err().code(),
+            Code::PathNotFound
+        );
+        for (key, want) in [
+            ("text", "x"),
+            ("bold", "true"),
+            ("italic", "true"),
+            ("font", "Liberation Serif"),
+            ("size", "14pt"),
+            ("color", "#FF0000"),
+            ("superscript", "true"),
+        ] {
+            assert_eq!(prop(&file, second, key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), saved);
+        let set = file
+            .set(
+                second,
+                props! {Key::wire("subscript")=>true, Key::wire("italic")=>PropValue::Null},
+            )
+            .unwrap();
+        assert_eq!(prop(&set, second, "superscript"), None);
+        assert_eq!(prop(&set, second, "italic"), None);
+        assert_eq!(prop(&set, second, "subscript").as_deref(), Some("true"));
+        assert_eq!(prop(&set, second, "bold").as_deref(), Some("true"));
+        let inserted = set
+            .add(
+                "/Data/A1",
+                NewNode::wire("r")
+                    .at(Placement::Start)
+                    .prop(Key::wire("text"), "a"),
+            )
+            .unwrap()
+            .file;
+        let edited = inserted
+            .set("/Data/A1/run[1]", props! {Key::wire("text")=>"水😀"})
+            .unwrap();
+        assert_eq!(
+            prop(&edited, "/Data/A1/run[3]", "text").as_deref(),
+            Some("x")
+        );
+        let plain = edited
+            .remove("/Data/A1/run[3]")
+            .unwrap()
+            .remove("/Data/A1/run[1]")
+            .unwrap();
+        assert_eq!(plain.query("run").unwrap().count(), 0);
+        assert_eq!(
+            plain
+                .get("/Data/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("😀")
+        );
+    }
+}
+
+#[test]
+fn run_on_empty_cell_and_invalid_edits() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/C4/run[1]";
+    let file = workbook()
+        .add(
+            "/Sheet1/C4",
+            NewNode::wire("run")
+                .prop(Key::wire("text"), "漢".repeat(5000))
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap()
+        .file;
+    let original = file.to_bytes().unwrap();
+    assert_eq!(prop(&file, path, "text").unwrap(), "漢".repeat(5000));
+    assert_eq!(
+        file.set(path, props! {Key::wire("font.bold")=>true})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    assert!(
+        file.set(
+            path,
+            props! {Key::wire("subscript")=>true,Key::wire("superscript")=>true}
+        )
+        .is_err()
+    );
+    assert!(file.set(path, props! {Key::wire("text")=>""}).is_err());
+    assert!(
+        file.set(path, props! {Key::wire("size")=>"12.01pt"})
+            .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let empty = file.remove(path).unwrap();
+    assert_eq!(
+        empty
+            .get("/Sheet1/C4")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("")
+    );
+}
+
+#[test]
+fn surrogate_split_is_dropped_on_read_and_refused_on_edit() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/A1";
+    let mut file = workbook()
+        .set(path, props! {Key::wire("value") => "x"})
+        .unwrap();
+    for (text, flag) in [("😀😀", "bold"), ("y", "italic")] {
+        file = file
+            .add(
+                path,
+                NewNode::wire("run")
+                    .prop(Key::wire("text"), text)
+                    .prop(Key::wire(flag), true),
+            )
+            .unwrap()
+            .file;
+    }
+    let mut bytes = file.to_bytes().unwrap();
+    // Move the last marker from after both emoji to inside the first one.
+    let markers = [0, 0, 0, 0, 1, 0, 1, 0, 5, 0, 2, 0];
+    let pos = bytes
+        .windows(markers.len())
+        .position(|window| window == markers)
+        .unwrap();
+    bytes[pos + 8] = 2;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("surrogate.xls");
+    std::fs::write(&disk, &bytes).unwrap();
+    for file in [
+        litchi_ops::open(&disk).unwrap(),
+        litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &OpenOptions::new().source_mode(SourceMode::Eager),
+        )
+        .unwrap(),
+    ] {
+        let cell = file.get(path).unwrap();
+        assert_eq!(cell.view().child_count().unwrap(), Some(2));
+        assert_eq!(cell.view().text().unwrap().as_deref(), Some("x😀😀y"));
+        assert_eq!(
+            prop(&file, "/Sheet1/A1/run[2]", "text").as_deref(),
+            Some("😀😀y")
+        );
+        assert_eq!(file.query("run").unwrap().count(), 2);
+        let error = file
+            .set("/Sheet1/A1/run[1]", props! {Key::wire("text")=>"a"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("surrogate pair"));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn inline_text_run_refusal_identifies_the_storage() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/biff8/inline-rich.xls"
+    ))
+    .unwrap();
+    let err = file
+        .add(
+            "/sheet[1]/A1",
+            NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "more"),
+        )
+        .unwrap_err();
+    assert!(err.message().contains("inline"), "{}", err.message());
+}
