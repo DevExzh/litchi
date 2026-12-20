@@ -249,8 +249,9 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
 
 fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
     let qualified = std::str::from_utf8(start.name().into_inner()).map_err(|_| TreeError)?;
-    let (prefix, name) = match qualified.split_once(':') {
-        Some((prefix, name)) => (prefix.to_owned(), name.to_owned()),
+    // Most prefixes are one byte long. A colon is always a UTF-8 boundary.
+    let (prefix, name) = match qualified.bytes().position(|byte| byte == b':') {
+        Some(at) => (qualified[..at].to_owned(), qualified[at + 1..].to_owned()),
         None => (String::new(), qualified.to_owned()),
     };
     let mut attributes = Vec::new();
