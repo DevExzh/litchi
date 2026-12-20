@@ -95,30 +95,109 @@ fn limits_count_characters_and_preserve_the_default_on_edit() {
     }
 }
 
+fn set_text(value: &str) -> FormChange {
+    FormChange {
+        text: Some(value.to_owned()),
+        ..FormChange::default()
+    }
+}
+
 #[test]
-fn typed_inputs_accept_valid_values_and_clearing() {
-    for (ty, good, bad) in [
-        ("number", "-42.5", "abc"),
-        ("number", "123", "NaN"),
-        ("date", "2024-02-29", "2023-02-29"),
-        ("date", "1/2/2020", "not a date"),
+fn typed_inputs_preserve_word_display_formats() {
+    for (ty, format, value) in [
+        ("number", "$#,##0.00", "$1,234.50"),
+        ("number", "#,##0", "1,234"),
+        ("number", "0%", "50%"),
+        ("number", "#,##0.00;(#,##0.00)", "(12.00)"),
+        ("number", "", "12"),
+        ("date", "dddd, MMMM d, yyyy", "Monday, January 6, 2020"),
+        ("date", "M/d/yy", "1/6/20"),
+        ("date", "MMMM yyyy", "January 2020"),
+        ("date", "dd-MMM-yy", "06-Jan-20"),
+        ("date", "M/d/yyyy h:mm am/pm", "1/6/2020 3:45 PM"),
+        ("date", "yyyy-MM-dd", "2020-01-06"),
+        ("date", "yyyy年M月d日", "2020年1月6日"),
     ] {
-        let control = format!(r#"<w:textInput><w:type w:val="{ty}"/></w:textInput>"#);
+        let control = format!(
+            r#"<w:textInput><w:type w:val="{ty}"/><w:format w:val="{format}"/></w:textInput>"#
+        );
         let source = document(&field("FORMTEXT", &control, SEP));
-        let change = |value: &str| FormChange {
-            text: Some(value.to_owned()),
-            ..FormChange::default()
-        };
+        let change = set_text(value);
+        let target = edit(&source, Some(&change));
+        assert_eq!(target.form_fields().unwrap()[0].text, value);
+        assert!(xml(&target).contains(&control));
+        assert_eq!(xml(&edit(&target, Some(&change))), xml(&target));
+        assert!(
+            edit(&target, Some(&set_text(""))).form_fields().unwrap()[0]
+                .text
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn number_validation_allows_grouping_but_requires_a_finite_number() {
+    let source = document(&field(
+        "FORMTEXT",
+        r#"<w:textInput><w:type w:val="number"/></w:textInput>"#,
+        SEP,
+    ));
+    for good in [
+        "-42.5",
+        "€1.234,50",
+        "1\u{a0}234,50 ₽",
+        "1\u{202f}234",
+        "₿1'234.56",
+        "1’234",
+        "(£12.50%)",
+        "(12)%",
+        "₹ 1,23,456",
+        "1.234.567",
+    ] {
+        let target = edit(&source, Some(&set_text(good)));
+        assert_eq!(target.form_fields().unwrap()[0].text, good);
+    }
+    for bad in [
+        "abc", "NaN", "-inf", "1e9999", "$", "()%", "$1a", "12%%", "(42", "1+2",
+    ] {
         assert!(
             source
                 .edit()
-                .change_form_fields(&[0], Some(&change(bad)))
-                .is_err()
+                .change_form_fields(&[0], Some(&set_text(bad)))
+                .is_err(),
+            "{bad}"
         );
-        for value in [good, ""] {
-            let changed = edit(&source, Some(&change(value)));
-            assert_eq!(changed.form_fields().unwrap()[0].text, value);
-        }
+    }
+}
+
+#[test]
+fn cached_numbers_are_replayable_and_dates_only_check_length() {
+    let result = format!(r#"{SEP}<w:r><w:t>USD 7</w:t></w:r>"#);
+    let number = document(&field(
+        "FORMTEXT",
+        r#"<w:textInput><w:type w:val="number"/><w:maxLength w:val="1"/></w:textInput>"#,
+        &result,
+    ));
+    assert_eq!(xml(&edit(&number, Some(&set_text("USD 7")))), xml(&number));
+    let date = document(&field(
+        "FORMTEXT",
+        r#"<w:textInput><w:type w:val="date"/><w:maxLength w:val="4"/></w:textInput>"#,
+        SEP,
+    ));
+    assert_eq!(
+        edit(&date, Some(&set_text("春分"))).form_fields().unwrap()[0].text,
+        "春分"
+    );
+    for (source, value) in [(&number, "12"), (&date, "abcde")] {
+        assert!(matches!(
+            source
+                .edit()
+                .change_form_fields(&[0], Some(&set_text(value))),
+            Err(super::Error::FormField {
+                reason: super::FormRefusal::MaxLength(_),
+                ..
+            })
+        ));
     }
 }
 

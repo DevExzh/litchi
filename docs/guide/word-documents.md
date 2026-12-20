@@ -187,11 +187,13 @@ existing paragraph for an inline field. New fields share their `name` with a
 bookmark. Leaving out the name generates one.
 
 The `type` is `text` by default. An input's `maxLength` limits the number of
-characters. Zero or an absent limit allows any length. Number inputs accept
-finite numbers with a decimal point for fractions. Date inputs accept
-year-first, month-first and day-first dates with dashes, slashes or dots,
-and English month names such as `12 May 2026` or `May 12, 2026`. Empty text
-clears either input.
+characters in new text. Zero or an absent limit allows any length. Setting
+the current display text again leaves it unchanged. Empty text clears the input.
+
+Number inputs accept finite numbers with currency symbols, digit grouping,
+a trailing percent sign or accounting parentheses. Litchi preserves the supplied
+text, including its separators. For dates, Litchi enforces only `maxLength`.
+Word uses the field's `w:format` and the user's locale to interpret date text.
 
 Set `checked` on a `checkbox`. Word draws the box from its state, so the text
 of a new checkbox is empty. A `dropdown` takes 1 to 25 nonempty `items`.

@@ -59,7 +59,7 @@ pub struct FormField {
     /// Cached display text.
     pub text: String,
     max_length: Option<usize>,
-    input_type: Option<String>,
+    numeric: bool,
     pub(super) field: usize,
     pub(super) proof: Vec<Range<usize>>,
     name_tag: Range<usize>,
@@ -100,23 +100,17 @@ impl super::super::Snapshot {
 
 impl FormField {
     fn validate_text(&self, value: &str) -> FormResult<()> {
-        // ECMA-376 Part 1 §17.16.26 counts characters. Treat zero as unbounded.
+        // ECMA-376-1:2016 §17.16.26 limits characters before formatting.
+        // Treat zero as unbounded. Word interprets dates using the user's locale.
         if let Some(max) = self.max_length
             && value.chars().count() > max
         {
             return Err(FormRefusal::MaxLength(max));
         }
-        if value.is_empty() {
-            return Ok(());
+        if self.numeric && !value.is_empty() && !is_form_number(value) {
+            return Err(FormRefusal::InvalidValue("text must be a finite number"));
         }
-        let text = value.trim();
-        match self.input_type.as_deref() {
-            Some("number") if !text.parse::<f64>().is_ok_and(f64::is_finite) => {
-                Err(FormRefusal::InvalidValue("text must be a finite number"))
-            },
-            Some("date") if !is_date(text) => Err(FormRefusal::InvalidValue("text must be a date")),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
     pub(super) fn matches(&self, fields: &[super::Field]) -> bool {
@@ -161,7 +155,7 @@ impl FormField {
             result: None,
             text: String::new(),
             max_length: None,
-            input_type: None,
+            numeric: false,
             name_tag: at..at,
             control: 0..0,
             state: 0..0,
@@ -206,7 +200,9 @@ impl FormField {
                                 form.max_length =
                                     val.and_then(|v| v.trim().parse().ok()).filter(|&n| n != 0);
                             },
-                            (2, b"type") if form.kind == Kind::Text => form.input_type = val,
+                            (2, b"type") if form.kind == Kind::Text => {
+                                form.numeric = val.as_deref() == Some("number")
+                            },
                             (2, b"default") => {
                                 form.default = if form.kind == Kind::CheckBox {
                                     Some(flag.to_string())
@@ -270,21 +266,45 @@ impl FormField {
     }
 }
 
-// Do not choose a locale or reformat a stored result. Accept both month/day
-// orders, year-first dates, and month names understood by the date parser.
-fn is_date(text: &str) -> bool {
-    let numeric = text.replace(['/', '.'], "-");
-    [
-        "%Y-%m-%d",
-        "%m-%d-%Y",
-        "%d-%m-%Y",
-        "%b %d, %Y",
-        "%B %d, %Y",
-        "%d %b %Y",
-        "%d %B %Y",
-    ]
-    .iter()
-    .any(|pattern| chrono::NaiveDate::parse_from_str(&numeric, pattern).is_ok())
+// Unicode 17.0 General_Category=Sc (DerivedGeneralCategory.txt).
+fn currency_symbol(c: char) -> bool {
+    matches!(u32::from(c),
+        0x24 | 0xa2..=0xa5 | 0x58f | 0x60b | 0x7fe..=0x7ff | 0x9f2..=0x9f3 |
+        0x9fb | 0xaf1 | 0xbf9 | 0xe3f | 0x17db | 0x20a0..=0x20c1 | 0xa838 |
+        0xfdfc | 0xfe69 | 0xff04 | 0xffe0..=0xffe1 | 0xffe5..=0xffe6 |
+        0x11fdd..=0x11fe0 | 0x1e2ff | 0x1ecb0
+    )
+}
+
+// Validate a display value without changing the spelling written to the run.
+// Either dot or comma can group digits. Keep the last as a possible decimal
+// point, since the numeric magnitude is never used to format the result.
+fn is_form_number(text: &str) -> bool {
+    let text = text.trim();
+    if let Ok(value) = text.parse::<f64>() {
+        return value.is_finite();
+    }
+    let decimal = text.rfind(['.', ',']);
+    let mut digits = String::with_capacity(text.len());
+    for (index, c) in text.char_indices() {
+        match c {
+            '.' | ',' if Some(index) == decimal => digits.push('.'),
+            '.' | ',' | '\'' | '’' | ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' => {},
+            _ if currency_symbol(c) => {},
+            _ => digits.push(c),
+        }
+    }
+    let (number, percent) = digits
+        .strip_suffix('%')
+        .map_or((digits.as_str(), false), |n| (n, true));
+    let mut number = number
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(number);
+    if !percent {
+        number = number.strip_suffix('%').unwrap_or(number);
+    }
+    number.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 fn invalid() -> FormRefusal {
@@ -600,7 +620,15 @@ impl Fields {
         }
         let kind = change.kind.unwrap_or(form.kind);
         let replace = kind != form.kind || change.items.is_some();
-        if !replace && change.text.is_none() && change.checked.is_none() && change.result.is_none()
+        // A stored result can include arbitrary formatting from w:format
+        // (ECMA-376-1:2016 §17.16.20). Replaying it leaves the runs intact.
+        if !replace
+            && change.checked.is_none()
+            && change.result.is_none()
+            && change
+                .text
+                .as_deref()
+                .is_none_or(|value| kind == Kind::Text && value == field.result())
         {
             return Ok(None);
         }
