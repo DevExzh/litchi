@@ -51,7 +51,7 @@ pub use durable::{Composition, History, JoinError, Prepared, ThreeWayError, Thre
 pub(crate) use formatting::{AppendLayout, ParagraphTail};
 pub use formatting::{
     BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION,
-    NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor,
+    NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor, marks,
 };
 use litchi_core::patch::{CompositionLimits, HistoryLimits};
 #[cfg(test)]

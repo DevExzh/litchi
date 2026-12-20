@@ -7,6 +7,19 @@ use super::super::transaction::fields::{Fields, Outcome, Update};
 use super::Edit;
 
 impl<P: Clone> Edit<P> {
+    /// Edit an inline mark in a paragraph of the main story.
+    ///
+    /// # Errors
+    /// As [`super::super::raw::Tree::edit_inline_mark`].
+    pub fn edit_inline_mark(
+        &mut self,
+        paragraph: &super::super::ElementPath,
+        kind: super::super::marks::Kind,
+        change: super::super::marks::Change<'_>,
+    ) -> Result<Position> {
+        self.inner_mut()?.edit_inline_mark(paragraph, kind, change)
+    }
+
     /// Index the paragraphs, fields and bookmarks of the staged main
     /// document.
     ///

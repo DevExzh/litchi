@@ -43,6 +43,7 @@ use crate::properties;
 mod equation;
 mod equation_object;
 mod grid;
+pub mod marks;
 pub use equation::ParagraphEquation;
 pub(crate) use equation_object::{FontHint, object_numbers};
 #[cfg(feature = "equation")]
