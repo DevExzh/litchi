@@ -46,24 +46,54 @@ pub enum WebColor {
     BlackTextOnWhite,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrintOutput {
-    Slides,
-    Handouts1,
-    Handouts2,
-    Handouts3,
-    Handouts4,
-    Handouts6,
-    Handouts9,
-    Notes,
-    Outline,
+// Share the XML spellings between the full properties codec and sparse edits.
+macro_rules! xml_tokens {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $xml:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $name { $($variant),+ }
+
+        impl $name {
+            /// Parse the case-sensitive PresentationML token.
+            #[must_use]
+            pub fn from_xml_token(token: &str) -> Option<Self> {
+                match token {
+                    $($xml => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            /// The PresentationML spelling of this value.
+            #[must_use]
+            pub const fn xml_token(self) -> &'static str {
+                match self { $(Self::$variant => $xml,)+ }
+            }
+        }
+    };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrintColorMode {
-    BlackWhite,
-    Gray,
-    Color,
+xml_tokens! {
+    /// Slide canvas types (ECMA-376 §19.2.1.39, ST_SlideSizeType).
+    #[non_exhaustive]
+    SlideSizeType {
+        Screen4x3 => "screen4x3", Letter => "letter", A4 => "A4",
+        Film35mm => "35mm", Overhead => "overhead", Banner => "banner",
+        Custom => "custom", Ledger => "ledger", A3 => "A3",
+        B4Iso => "B4ISO", B5Iso => "B5ISO", B4Jis => "B4JIS", B5Jis => "B5JIS",
+        HagakiCard => "hagakiCard", Screen16x9 => "screen16x9", Screen16x10 => "screen16x10",
+    }
+}
+
+xml_tokens! {
+    PrintOutput {
+        Slides => "slides", Handouts1 => "handouts1", Handouts2 => "handouts2",
+        Handouts3 => "handouts3", Handouts4 => "handouts4", Handouts6 => "handouts6",
+        Handouts9 => "handouts9", Notes => "notes", Outline => "outline",
+    }
+}
+
+xml_tokens! {
+    PrintColorMode { BlackWhite => "bw", Gray => "gray", Color => "clr" }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

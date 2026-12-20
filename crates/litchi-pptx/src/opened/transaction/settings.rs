@@ -16,19 +16,19 @@ use crate::presentation_properties as pp;
 use crate::{Package, Result};
 
 /// Presentation attributes, canvas dimensions in EMUs, and print and show
-/// preferences. Absent fields are left unchanged when editing. The slide
-/// type, print output and color mode use the XML tokens.
+/// preferences. Absent fields are left unchanged when editing.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PresentationSettings {
     pub width: Option<i64>,
     pub height: Option<i64>,
-    pub slide_type: Option<String>,
+    pub slide_type: Option<pp::SlideSizeType>,
     pub first_slide_number: Option<u32>,
     pub right_to_left: Option<bool>,
     pub compatibility_mode: Option<bool>,
     pub remove_personal_info_on_save: Option<bool>,
-    pub print_output: Option<String>,
-    pub color_mode: Option<String>,
+    pub print_output: Option<pp::PrintOutput>,
+    pub color_mode: Option<pp::PrintColorMode>,
     pub frame_slides: Option<bool>,
     pub hidden_slides: Option<bool>,
     pub scale_to_fit_paper: Option<bool>,
@@ -271,7 +271,9 @@ impl PresentationSettings {
             first_slide_number: t.attr(0, "firstSlideNum")?.and_then(|s| s.parse().ok()),
             right_to_left: t.boolean(0, "rtl")?,
             remove_personal_info_on_save: t.boolean(0, "removePersonalInfoOnSave")?,
-            slide_type: t.attr(1, "type")?,
+            slide_type: t.attr(1, "type")?.map(|v| {
+                pp::SlideSizeType::from_xml_token(&v).unwrap_or(pp::SlideSizeType::Custom)
+            }),
             width: t.attr(1, "cx")?.and_then(|s| s.parse().ok()),
             height: t.attr(1, "cy")?.and_then(|s| s.parse().ok()),
             ..Self::default()
@@ -280,8 +282,14 @@ impl PresentationSettings {
 
     pub(crate) fn read_preferences(&mut self, part: &dyn Part) -> Result<()> {
         let t = Tags::scan(part.blob(), b"presentationPr")?;
-        self.print_output = t.attr(1, "prnWhat")?;
-        self.color_mode = t.attr(1, "clrMode")?;
+        self.print_output = t
+            .attr(1, "prnWhat")?
+            .as_deref()
+            .and_then(pp::PrintOutput::from_xml_token);
+        self.color_mode = t
+            .attr(1, "clrMode")?
+            .as_deref()
+            .and_then(pp::PrintColorMode::from_xml_token);
         self.frame_slides = t.boolean(1, "frameSlides")?;
         self.hidden_slides = t.boolean(1, "hiddenSlides")?;
         self.scale_to_fit_paper = t.boolean(1, "scaleToFitPaper")?;
@@ -337,47 +345,13 @@ impl Edit {
         self.ensure_ready()?;
         // ECMA-376 §19.2.1.39, ST_SlideSizeCoordinate and ST_SlideSizeType.
         // [MS-OI29500] §2.1.1108 limits firstSlideNum to 0 through 9999.
-        const SIZES: &[&str] = &[
-            "screen16x9",
-            "screen4x3",
-            "screen16x10",
-            "A3",
-            "A4",
-            "letter",
-            "B4ISO",
-            "B5ISO",
-            "B4JIS",
-            "B5JIS",
-            "hagakiCard",
-            "35mm",
-            "overhead",
-            "banner",
-            "ledger",
-            "custom",
-        ];
-        const OUTPUTS: &[&str] = &[
-            "slides",
-            "handouts1",
-            "handouts2",
-            "handouts3",
-            "handouts4",
-            "handouts6",
-            "handouts9",
-            "notes",
-            "outline",
-        ];
         if [s.width, s.height]
             .into_iter()
             .flatten()
             .any(|v| !(914_400..=51_206_400).contains(&v))
             || s.first_slide_number.is_some_and(|v| v > 9999)
-            || s.slide_type.as_deref().is_some_and(|v| !SIZES.contains(&v))
-            || s.print_output
-                .as_deref()
-                .is_some_and(|v| !OUTPUTS.contains(&v))
-            || !matches!(s.color_mode.as_deref(), None | Some("bw" | "gray" | "clr"))
         {
-            return Err(invalid("invalid presentation size, number or print token"));
+            return Err(invalid("invalid presentation size or first slide number"));
         }
         let mut candidate = self.working.clone();
         let main = candidate.main_document_part()?;
@@ -405,7 +379,7 @@ impl Edit {
                     &[
                         ("cx", s.width.map(|v| v.to_string())),
                         ("cy", s.height.map(|v| v.to_string())),
-                        ("type", s.slide_type.clone()),
+                        ("type", s.slide_type.map(|v| v.xml_token().to_owned())),
                     ],
                 ),
             ],
@@ -425,8 +399,8 @@ impl Edit {
             }
         }
         let print: Fields<'_> = &[
-            ("prnWhat", s.print_output.clone()),
-            ("clrMode", s.color_mode.clone()),
+            ("prnWhat", s.print_output.map(|v| v.xml_token().to_owned())),
+            ("clrMode", s.color_mode.map(|v| v.xml_token().to_owned())),
             ("frameSlides", flag(s.frame_slides)),
             ("hiddenSlides", flag(s.hidden_slides)),
             ("scaleToFitPaper", flag(s.scale_to_fit_paper)),
@@ -508,7 +482,7 @@ mod tests {
         let mut edit = source.edit().unwrap();
         edit.set_presentation_settings(&PresentationSettings {
             loop_show: Some(true),
-            print_output: Some("notes".into()),
+            print_output: Some(pp::PrintOutput::Notes),
             ..Default::default()
         })
         .unwrap();

@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use litchi_pptx::opened::PresentationSettings;
+use litchi_pptx::presentation_properties::SlideSizeType;
 
 use super::spec::{RootKey, SETTINGS};
 use super::structure::bound;
@@ -15,26 +16,33 @@ use crate::{Props, Result};
 
 // OfficeCLI's SlideSizeDefaults in EMUs and ECMA-376 §19.2.1.39 type tokens.
 // A preset changes the canvas only. Existing shape transforms stay intact.
-const PRESETS: &[(&str, &str, i64, i64)] = &[
-    ("widescreen", "screen16x9", 12_192_000, 6_858_000),
-    ("standard", "screen4x3", 9_144_000, 6_858_000),
-    ("16:10", "screen16x10", 12_192_000, 7_620_000),
-    ("a4", "A4", 10_692_000, 7_560_000),
-    ("a3", "A3", 15_120_000, 10_692_000),
-    ("letter", "letter", 10_058_400, 7_772_400),
-    ("b4", "B4ISO", 11_430_000, 8_574_000),
-    ("b5", "B5ISO", 8_208_000, 5_760_000),
-    ("35mm", "35mm", 10_287_000, 6_858_000),
-    ("overhead", "overhead", 9_144_000, 6_858_000),
-    ("banner", "banner", 7_315_200, 914_400),
-    ("ledger", "ledger", 12_192_000, 9_144_000),
+const PRESETS: &[(&str, SlideSizeType, i64, i64)] = &[
+    (
+        "widescreen",
+        SlideSizeType::Screen16x9,
+        12_192_000,
+        6_858_000,
+    ),
+    ("standard", SlideSizeType::Screen4x3, 9_144_000, 6_858_000),
+    ("16:10", SlideSizeType::Screen16x10, 12_192_000, 7_620_000),
+    ("a4", SlideSizeType::A4, 10_692_000, 7_560_000),
+    ("a3", SlideSizeType::A3, 15_120_000, 10_692_000),
+    ("letter", SlideSizeType::Letter, 10_058_400, 7_772_400),
+    ("b4", SlideSizeType::B4Iso, 11_430_000, 8_574_000),
+    ("b5", SlideSizeType::B5Iso, 8_208_000, 5_760_000),
+    ("35mm", SlideSizeType::Film35mm, 10_287_000, 6_858_000),
+    ("overhead", SlideSizeType::Overhead, 9_144_000, 6_858_000),
+    ("banner", SlideSizeType::Banner, 7_315_200, 914_400),
+    ("ledger", SlideSizeType::Ledger, 12_192_000, 9_144_000),
 ];
 
-pub(super) fn preset(token: &str) -> Option<&'static str> {
-    if token == "custom" {
-        return Some("custom");
-    }
-    PRESETS.iter().find(|p| p.1 == token).map(|p| p.0)
+// JIS paper sizes and hagakiCard have no OfficeCLI preset. Report custom
+// for those explicit types. Only an absent type calls for ratio inference.
+pub(super) fn preset(kind: SlideSizeType) -> &'static str {
+    PRESETS
+        .iter()
+        .find(|p| p.1 == kind)
+        .map_or("custom", |p| p.0)
 }
 
 impl Pptx {
@@ -54,6 +62,7 @@ impl Pptx {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let mut rest = Props::new();
         let mut s = PresentationSettings::default();
+        let mut size = None;
         for (key, value) in props.iter() {
             let Some((_, entry)) = SETTINGS.lookup(key.as_str()) else {
                 rest.push(key.reborrow(), value.reborrow());
@@ -64,10 +73,14 @@ impl Pptx {
                 match (key, v) {
                     (SlideWidth, Some(Scalar::Length(n))) => s.width = Some(n.emu()),
                     (SlideHeight, Some(Scalar::Length(n))) => s.height = Some(n.emu()),
-                    (SlideSize, Some(Scalar::Token(t))) => s.slide_type = Some(t.to_owned()),
+                    (SlideSize, Some(Scalar::Token(t))) => size = Some(t),
                     (FirstSlideNum, Some(Scalar::Int(n))) => s.first_slide_number = Some(n as u32),
-                    (PrintWhat, Some(Scalar::Token(t))) => s.print_output = Some(t.to_owned()),
-                    (PrintColor, Some(Scalar::Token(t))) => s.color_mode = Some(t.to_owned()),
+                    (PrintWhat, Some(Scalar::Token(t))) => {
+                        s.print_output = litchi_pptx::PrintOutput::from_xml_token(t)
+                    },
+                    (PrintColor, Some(Scalar::Token(t))) => {
+                        s.color_mode = litchi_pptx::PrintColorMode::from_xml_token(t)
+                    },
                     (CompatMode, Some(Scalar::Bool(v))) => s.compatibility_mode = Some(v),
                     (Rtl, Some(Scalar::Bool(v))) => s.right_to_left = Some(v),
                     (RemovePersonalInfo, Some(Scalar::Bool(v))) => {
@@ -85,16 +98,16 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if let Some(token) = s.slide_type.as_deref().filter(|t| *t != "custom") {
+        if let Some(token) = size.filter(|t| *t != "custom") {
             let &(_, kind, w, h) = PRESETS
                 .iter()
                 .find(|p| p.0 == token)
                 .expect("registered slide preset");
-            s.slide_type = Some(kind.to_owned());
+            s.slide_type = Some(kind);
             s.width = Some(w);
             s.height = Some(h);
-        } else if s.width.is_some() || s.height.is_some() {
-            s.slide_type = Some("custom".into());
+        } else if size.is_some() || s.width.is_some() || s.height.is_some() {
+            s.slide_type = Some(SlideSizeType::Custom);
         }
         let first = self.try_set_metadata(target, &rest, limits)?;
         let file = first.as_ref().map_or(self, |c| &c.after);

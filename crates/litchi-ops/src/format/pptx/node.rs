@@ -2472,8 +2472,7 @@ impl<'a> Props<'a> {
                     RootKey::SlideHeight => Some(length(size.1)),
                     RootKey::SlideSize => s
                         .slide_type
-                        .as_deref()
-                        .and_then(super::settings::preset)
+                        .map(super::settings::preset)
                         .or_else(|| slide_size(size.0, size.1))
                         .map(Value::Token),
                     RootKey::DefaultFont => font
@@ -2489,16 +2488,8 @@ impl<'a> Props<'a> {
                         s.right_to_left.filter(|v| *v).map(|_| Value::Token("rtl"))
                     },
                     RootKey::RemovePersonalInfo => s.remove_personal_info_on_save.map(Value::Bool),
-                    RootKey::PrintColor => s
-                        .color_mode
-                        .as_deref()
-                        .and_then(|v| super::spec::PRINT_COLOR.get(v))
-                        .map(Value::Token),
-                    RootKey::PrintWhat => s
-                        .print_output
-                        .as_deref()
-                        .and_then(|v| super::spec::PRINT_OUTPUT.get(v))
-                        .map(Value::Token),
+                    RootKey::PrintColor => s.color_mode.map(|v| Value::Token(v.xml_token())),
+                    RootKey::PrintWhat => s.print_output.map(|v| Value::Token(v.xml_token())),
                     RootKey::FrameSlides => s.frame_slides.map(Value::Bool),
                     RootKey::HiddenSlides => s.hidden_slides.map(Value::Bool),
                     RootKey::ScaleToFitPaper => s.scale_to_fit_paper.map(Value::Bool),
