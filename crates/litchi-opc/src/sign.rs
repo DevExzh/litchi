@@ -1070,7 +1070,7 @@ fn next_signature_uri(package: &OpcPackage) -> Result<PackURI> {
     for index in 1..=candidates {
         let candidate =
             PackURI::new(format!("/_xmlsignatures/sig{index}.xml")).map_err(graph_error)?;
-        if !package.contains_part(&candidate) {
+        if package.part_metadata(&candidate).is_none() {
             return Ok(candidate);
         }
     }
@@ -1228,6 +1228,14 @@ mod tests {
             package.signatures(),
             Err(Error::Signature(litchi_sign::Error::Sha1))
         ));
+    }
+
+    #[test]
+    fn signature_name_skips_case_equivalent_parts() {
+        let mut package = package();
+        package.add_part(extra_part("/_xmlsignatures/Sig1.XML"));
+        let name = next_signature_uri(&package).unwrap();
+        assert_eq!(name.as_str(), "/_xmlsignatures/sig2.xml");
     }
 
     #[test]

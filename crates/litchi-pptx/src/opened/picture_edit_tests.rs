@@ -13,10 +13,14 @@ fn resource(data: &[u8]) -> crate::media_parts::Resource {
 }
 
 fn deck() -> Result<Package> {
+    deck_with_picture(&resource(PNG_A))
+}
+
+fn deck_with_picture(image: &crate::media_parts::Resource) -> Result<Package> {
     let source = Package::new()?;
     let mut edit = source.edit()?;
     edit.insert_slide(Position::new(0), "Blank")?;
-    edit.add_picture(0usize, "Logo", &resource(PNG_A), (0, 0, 914_400, 914_400))?;
+    edit.add_picture(0usize, "Logo", image, (0, 0, 914_400, 914_400))?;
     Ok(edit.commit()?.into_package())
 }
 
@@ -37,6 +41,106 @@ fn media(package: &Package) -> Result<Vec<(String, Vec<u8>)>> {
         .into_iter()
         .map(|name| Ok((name.to_string(), opc.get_part(&name)?.blob().to_vec())))
         .collect()
+}
+
+fn uppercase_picture_deck() -> Result<Package> {
+    let picture =
+        crate::media_parts::Resource::new("/ppt/media/IMAGE1.PNG", "image/png", PNG_B.to_vec());
+    let package = deck_with_picture(&picture)?;
+    Package::from_bytes(&package.to_bytes()?)
+}
+
+fn check_picture_parts(package: Package, expected: &str) -> Result<()> {
+    let reopened = Package::from_bytes(&package.to_bytes()?)?;
+    let parts = media(&reopened)?;
+    assert_eq!(parts.len(), 2);
+    assert!(parts.contains(&("/ppt/media/IMAGE1.PNG".into(), PNG_B.to_vec())));
+    assert!(parts.contains(&(expected.into(), PNG_A.to_vec())));
+    let snapshot = reopened.opened_presentation()?;
+    let slide = reopened.opc()?.get_part(snapshot.slides()[0].part_name())?;
+    assert!(slide.rels().iter().any(|rel| {
+        rel.target_partname()
+            .is_ok_and(|name| name.as_str() == expected)
+    }));
+    Ok(())
+}
+
+#[test]
+fn add_picture_skips_case_equivalent_names() -> Result<()> {
+    let mut edit = uppercase_picture_deck()?.edit()?;
+    edit.add_picture(0usize, "New", &resource(PNG_A), (0, 0, 914_400, 914_400))?;
+    check_picture_parts(
+        edit.commit()?.into_package(),
+        "/ppt/media/image1-transfer1.png",
+    )
+}
+
+#[test]
+fn replace_picture_skips_case_equivalent_transfer_suffixes() -> Result<()> {
+    let mut edit = uppercase_picture_deck()?.edit()?;
+    let other = crate::media_parts::Resource::new(
+        "/ppt/media/Image1-TRANSFER1.png",
+        "image/png",
+        PNG_B.to_vec(),
+    );
+    edit.add_picture(0usize, "Other", &other, (0, 0, 914_400, 914_400))?;
+    assert!(edit.set_picture_image(0usize, 1usize, &resource(PNG_A))?);
+    check_picture_parts(
+        edit.commit()?.into_package(),
+        "/ppt/media/image1-transfer2.png",
+    )
+}
+
+#[test]
+fn picture_transfer_between_slides_skips_case_equivalent_names() -> Result<()> {
+    let source = deck()?.opened_presentation()?;
+    let mut edit = uppercase_picture_deck()?.edit()?;
+    edit.transfer_shape(&source, 0usize, 0usize, 0usize)?;
+    check_picture_parts(
+        edit.commit()?.into_package(),
+        "/ppt/media/image1-transfer1.png",
+    )
+}
+
+#[test]
+fn whole_slide_copy_preserves_a_case_equivalent_destination_image() -> Result<()> {
+    let mut edit = deck()?.edit()?;
+    edit.set_slide_name(0usize, "Source")?;
+    let source = Package::from_reader(std::io::Cursor::new(
+        edit.commit()?.into_package().to_bytes()?,
+    ))?;
+    let occupied = "/ppt/media/IMAGE1-COPY1.PNG";
+    let picture = crate::media_parts::Resource::new(occupied, "image/png", PNG_B.to_vec());
+    let mut destination = Package::from_reader(std::io::Cursor::new(
+        deck_with_picture(&picture)?.to_bytes()?,
+    ))?;
+    let plan = destination.opened_presentation()?.plan_cross_slide_copy(
+        &source.opened_presentation()?,
+        0,
+        0,
+        1,
+    )?;
+    destination.apply_cross_slide_copy_plan(&source, &plan)?;
+    let reopened = Package::from_bytes(&destination.to_bytes()?)?;
+    let parts = media(&reopened)?;
+    assert!(parts.contains(&(occupied.into(), PNG_B.to_vec())));
+    assert!(parts.contains(&("/ppt/media/image1-copy2.png".into(), PNG_A.to_vec())));
+    Ok(())
+}
+
+#[test]
+fn slide_copy_skips_case_equivalent_pending_reservations() -> Result<()> {
+    let package = deck()?;
+    let source = litchi_opc::PackURI::new("/ppt/media/image1.png").unwrap();
+    let pending = litchi_opc::PackURI::new("/PPT/Media/IMAGE1-COPY1.PNG").unwrap();
+    let target = super::copy_plan::available_copy_name_avoiding(
+        package.opc()?,
+        &source,
+        10,
+        &std::collections::HashSet::from([crate::parts::PartNameKey::from(&pending)]),
+    )?;
+    assert_eq!(target.as_str(), "/ppt/media/image1-copy2.png");
+    Ok(())
 }
 
 #[test]
