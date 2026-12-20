@@ -719,7 +719,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX hyperlink edits can select worksheets created in the same edit, and patches report the final link destinations after a sheet rename.
+- XLSX edits can add and remove hyperlinks by name on worksheets created in the same edit. Hyperlink patches report the final destinations after a sheet rename.
 - MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.
 - RTF and DOCX conversions keep highlights, character shading and paragraph fills separate and leave disabled shading unpainted. Reports locate invalid RTF colour selectors by story, cell or enclosing table and identify note references moved out of cells. Signed zero selects automatic colour.
