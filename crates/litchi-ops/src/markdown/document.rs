@@ -682,11 +682,18 @@ fn doc_note_definitions(
             }
         }
         let body = writer.finish();
-        if body.trim().is_empty() {
+        // The note mark's layout tab or space can be escaped by the
+        // paragraph writer before the note prefix is attached.
+        let body = body.trim();
+        let body = body
+            .strip_prefix("&#9;")
+            .or_else(|| body.strip_prefix("&#32;"))
+            .unwrap_or(body)
+            .trim_start();
+        if body.is_empty() {
             continue;
         }
-        // The note's mark is followed by a tab or space in Word's layout.
-        super::inline::append_note_definition(&mut output, key, body.trim());
+        super::inline::append_note_definition(&mut output, key, body);
     }
     Ok(output)
 }

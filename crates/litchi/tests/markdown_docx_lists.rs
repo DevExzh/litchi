@@ -43,7 +43,7 @@ fn renders_resolved_numbering_semantics() {
     let source_document = litchi::open(temporary.path()).unwrap();
 
     let expected =
-        "- bullet \\& \\*\n\n1. one\n\n   1. nested\n\n   2. nested two\n\n3. restart\n\n";
+        "- bullet \\& \\*\n\n1. one\n\n   1. nested\n\n   2. nested two\n\n3) restart\n\n";
     assert_eq!(document.to_markdown().unwrap(), expected);
     assert_eq!(source_document.to_markdown().unwrap(), expected);
 }
@@ -155,6 +155,7 @@ fn list_children_follow_rendered_marker_columns() {
         item(2, ""),
         item(3, "&#9;child"),
         item(0, ""),
+        item(2, "under empty"),
         item(0, "twelve"),
         String::from("<w:p><w:r><w:t>break</w:t></w:r></w:p>"),
         item(2, "orphan"),
@@ -162,7 +163,7 @@ fn list_children_follow_rendered_marker_columns() {
     .concat();
     assert_eq!(
         render_list(&body, levels).unwrap(),
-        "9. &#32; nine\n\n   - bullet\n\n     1. grandchild\n\n10. ten\n\n    1. &#9;child\n\n11.\n\n12. twelve\n\nbreak\n\n- orphan\n\n"
+        "9. &#32; nine\n\n   - bullet\n\n     1. grandchild\n\n10. ten\n\n    1. &#9;child\n\n11.\n    - under empty\n\n12. twelve\n\nbreak\n\n- orphan\n\n"
     );
 }
 

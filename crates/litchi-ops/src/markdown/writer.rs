@@ -221,6 +221,14 @@ struct RunFormatting {
     vertical_pos: Option<litchi_core::VerticalPosition>,
 }
 
+#[cfg(feature = "docx")]
+struct DocxLevel {
+    level: usize,
+    column: usize,
+    number: Option<u32>,
+    parenthesis: bool,
+}
+
 /// Low-level writer for efficient Markdown generation.
 ///
 /// This struct provides optimized methods for writing Markdown elements
@@ -233,7 +241,7 @@ pub(super) struct MarkdownWriter {
     /// Normalized style and opening fence offset of the current code run.
     code_run: Option<(String, usize)>,
     #[cfg(feature = "docx")]
-    docx_levels: Vec<(usize, usize)>,
+    docx_levels: Vec<DocxLevel>,
     /// Current options
     options: MarkdownOptions,
     /// Whether the current physical block is an ATX heading.
@@ -789,13 +797,16 @@ impl MarkdownWriter {
         if list.list_type != ListType::Label && self.buffer[content_start..].trim().is_empty() {
             if list.list_type == ListType::Unordered {
                 self.buffer.truncate(start);
-                self.reset_block();
-                self.text_start = start;
                 self.docx_levels.pop();
-                return;
+            } else {
+                // Keep the number. A blank line after an empty marker
+                // would detach its first child in CommonMark.
+                self.buffer.truncate(content_start - 1);
+                self.buffer.push('\n');
             }
-            // An empty ordered item still consumes its number.
-            self.buffer.truncate(content_start - 1);
+            self.reset_block();
+            self.text_start = self.buffer.len();
+            return;
         }
         self.end_block();
     }
@@ -1078,6 +1089,50 @@ impl MarkdownWriter {
         self.write_normalized_literal(&text[start..]);
     }
 
+    #[cfg(feature = "docx")]
+    fn write_docx_prefix(&mut self, item: &ListItemInfo) -> Result<()> {
+        let mut sibling = None;
+        while self
+            .docx_levels
+            .last()
+            .is_some_and(|parent| parent.level >= item.level)
+        {
+            sibling = self.docx_levels.pop();
+        }
+        let indent = self.docx_levels.last().map_or(0, |parent| parent.column);
+        let column = indent + item.marker.len() + 1;
+        let number = item
+            .marker
+            .strip_suffix('.')
+            .and_then(|n| n.parse::<u32>().ok());
+        // CommonMark ignores the numbers after the first item. Switch
+        // delimiters on a restart so the new list has its own start value.
+        let parenthesis = sibling.is_some_and(|prev| match (prev.number, number) {
+            (Some(before), Some(next)) => prev.parenthesis ^ (before + 1 != next),
+            _ => false,
+        });
+        if !self.in_heading {
+            self.docx_levels.push(DocxLevel {
+                level: item.level,
+                column,
+                number,
+                parenthesis,
+            });
+        }
+        self.buffer
+            .try_reserve(column)
+            .map_err(|source| super::allocation("Markdown list output", source))?;
+        self.buffer.extend(std::iter::repeat_n(' ', indent));
+        self.buffer.push_str(&item.marker);
+        if parenthesis {
+            self.buffer.pop();
+            self.buffer.push(')');
+        }
+        self.buffer.push(' ');
+        self.text_start = self.buffer.len();
+        Ok(())
+    }
+
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
         #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
         if list_info.list_type == ListType::Label {
@@ -1093,25 +1148,9 @@ impl MarkdownWriter {
         }
         let spaces = match list_info.indent {
             Some(spaces) => spaces,
-            // DOC and ODT supply explicit columns. For DOCX, keep only
-            // rendered ancestors, even when the source skips levels.
             #[cfg(feature = "docx")]
             None if list_info.origin == ListOrigin::Semantic => {
-                if self.in_heading {
-                    0
-                } else {
-                    while self
-                        .docx_levels
-                        .last()
-                        .is_some_and(|(level, _)| *level >= list_info.level)
-                    {
-                        self.docx_levels.pop();
-                    }
-                    let indent = self.docx_levels.last().map_or(0, |&(_, column)| column);
-                    self.docx_levels
-                        .push((list_info.level, indent + list_info.marker.len() + 1));
-                    indent
-                }
+                return self.write_docx_prefix(list_info);
             },
             None => list_info
                 .level

@@ -414,7 +414,9 @@ decimal counter followed by a period. It starts at one unless overridden.
 This fallback leaves the stored numbering definition unchanged.
 
 DOCX lists that share a numbering definition continue the same counters.
-A start override restarts its level on first use. Nested items align with
+A start override restarts its level on first use. When the next number
+breaks the sequence, the marker switches between `.` and `)` so CommonMark
+starts a new list at the right number. Nested items align with
 the text of the nearest enclosing item, even when the source skips levels.
 Markdown omits empty bullets and keeps empty ordered items so that the
 following items retain their numbers.
