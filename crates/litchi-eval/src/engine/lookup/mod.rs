@@ -16,3 +16,246 @@ pub(crate) use reference::{eval_address, eval_areas};
 pub(crate) use table::{eval_hlookup, eval_vlookup};
 pub(crate) use vector::eval_lookup;
 pub(crate) use xlookup::{eval_xlookup, xlookup_branch};
+
+#[cfg(test)]
+mod tests {
+    use litchi_core::sheet::CellValue;
+
+    use crate::engine::evaluate_expression;
+    use crate::engine::test_helpers::TestEngine;
+    use crate::parser::parse_expression;
+
+    fn text(s: &str) -> CellValue {
+        CellValue::String(s.to_string())
+    }
+
+    fn error(code: &str) -> CellValue {
+        CellValue::Error(code.to_string())
+    }
+
+    /// A1:B3 is a vertical table, A10:C11 a horizontal one; D1 holds
+    /// #DIV/0!, which the H1:I2 and J12:K13 tables also hold as a key;
+    /// E1:F3 has a duplicate key; G1 holds the text "-1"; Z99 is blank.
+    fn engine() -> TestEngine {
+        let engine = TestEngine::new();
+        for (row, (key, value)) in [(10, "a"), (20, "b"), (30, "c")].into_iter().enumerate() {
+            let row = row as u32 + 1;
+            engine.set_cell("Sheet1", row, 1, CellValue::Int(key));
+            engine.set_cell("Sheet1", row, 2, text(value));
+        }
+        for (col, (key, value)) in [(10, "p"), (20, "q"), (30, "r")].into_iter().enumerate() {
+            let col = col as u32 + 1;
+            engine.set_cell("Sheet1", 10, col, CellValue::Int(key));
+            engine.set_cell("Sheet1", 11, col, text(value));
+        }
+        engine.set_cell("Sheet1", 1, 4, error("#DIV/0!"));
+        for (row, (key, value)) in [(10, "x"), (20, "y"), (10, "z")].into_iter().enumerate() {
+            let row = row as u32 + 1;
+            engine.set_cell("Sheet1", row, 5, CellValue::Int(key));
+            engine.set_cell("Sheet1", row, 6, text(value));
+        }
+        engine.set_cell("Sheet1", 1, 7, text("-1"));
+        engine.set_cell("Sheet1", 1, 8, error("#DIV/0!"));
+        engine.set_cell("Sheet1", 2, 8, CellValue::Int(5));
+        engine.set_cell("Sheet1", 1, 9, text("error key"));
+        engine.set_cell("Sheet1", 2, 9, text("five"));
+        engine.set_cell("Sheet1", 12, 10, error("#DIV/0!"));
+        engine.set_cell("Sheet1", 12, 11, CellValue::Int(5));
+        engine.set_cell("Sheet1", 13, 10, text("error key"));
+        engine.set_cell("Sheet1", 13, 11, text("five"));
+        engine
+    }
+
+    fn eval(engine: &TestEngine, formula: &str) -> CellValue {
+        let expr = parse_expression("Sheet1", formula).unwrap();
+        evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap()
+    }
+
+    #[test]
+    fn misses_are_na() {
+        let engine = engine();
+        for lookup in [
+            "MATCH(99,A1:A3,0)",
+            "XMATCH(99,A1:A3)",
+            "VLOOKUP(99,A1:B3,2,FALSE)",
+            "HLOOKUP(99,A10:C11,2,FALSE)",
+            "LOOKUP(5,A1:A3)",
+            "XLOOKUP(99,A1:A3,B1:B3)",
+        ] {
+            assert_eq!(eval(&engine, lookup), error("#N/A"), "{lookup}");
+            assert_eq!(
+                eval(&engine, &format!("ISNA({lookup})")),
+                CellValue::Bool(true),
+                "{lookup}"
+            );
+            assert_eq!(
+                eval(&engine, &format!(r#"IFNA({lookup},"none")"#)),
+                text("none"),
+                "{lookup}"
+            );
+            assert_eq!(
+                eval(&engine, &format!("ERROR.TYPE({lookup})")),
+                CellValue::Int(7),
+                "{lookup}"
+            );
+        }
+    }
+
+    #[test]
+    fn matches_are_unchanged() {
+        let engine = engine();
+        for (formula, expected) in [
+            ("MATCH(20,A1:A3,0)", CellValue::Int(2)),
+            ("XMATCH(30,A1:A3)", CellValue::Int(3)),
+            ("VLOOKUP(20,A1:B3,2,FALSE)", text("b")),
+            ("HLOOKUP(20,A10:C11,2,FALSE)", text("q")),
+            ("XLOOKUP(30,A1:A3,B1:B3)", text("c")),
+            (r#"XLOOKUP(99,A1:A3,B1:B3,"none")"#, text("none")),
+            ("XLOOKUP(20,A10:C10,A11:C11)", text("q")),
+            (r#"IFNA(MATCH(20,A1:A3,0),"none")"#, CellValue::Int(2)),
+            ("ISNA(VLOOKUP(20,A1:B3,2,FALSE))", CellValue::Bool(false)),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+    }
+
+    #[test]
+    fn error_lookup_value_propagates() {
+        let engine = engine();
+        for lookup in [
+            "MATCH(D1,H1:H2,0)",
+            "XMATCH(D1,H1:H2)",
+            "VLOOKUP(D1,H1:I2,2,FALSE)",
+            "HLOOKUP(D1,J12:K13,2,FALSE)",
+            "LOOKUP(D1,H1:H2,I1:I2)",
+            "XLOOKUP(D1,H1:H2,I1:I2)",
+        ] {
+            assert_eq!(eval(&engine, lookup), error("#DIV/0!"), "{lookup}");
+            assert_eq!(
+                eval(&engine, &format!("ISNA({lookup})")),
+                CellValue::Bool(false),
+                "{lookup}"
+            );
+            assert_eq!(
+                eval(&engine, &format!("ERROR.TYPE({lookup})")),
+                CellValue::Int(2),
+                "{lookup}"
+            );
+        }
+        // A literal #N/A is not matched against anything either.
+        assert_eq!(eval(&engine, "MATCH(#N/A,H1:H2,0)"), error("#N/A"));
+        assert_eq!(
+            eval(&engine, r#"IFNA(XLOOKUP(#N/A,H1:H2,I1:I2),"na")"#),
+            text("na")
+        );
+    }
+
+    #[test]
+    fn xlookup_error_lookup_value_gives_if_not_found() {
+        let engine = engine();
+        // An error lookup_value matches nothing, not even an equal error key.
+        for formula in [
+            r#"XLOOKUP(D1,H1:H2,I1:I2,"none")"#,
+            r#"XLOOKUP(D1,A1:A3,B1:B3,"none")"#,
+            r#"XLOOKUP(#N/A,H1:H2,I1:I2,"none")"#,
+        ] {
+            assert_eq!(eval(&engine, formula), text("none"), "{formula}");
+        }
+        // Invalid shapes and modes are reported before the error is
+        // considered.
+        for (formula, expected) in [
+            (r#"XLOOKUP(D1,A1:B3,B1:B3,"none")"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B2,"none")"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",7)"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",0,Z99)"#, error("#VALUE!")),
+            (r#"XLOOKUP(D1,A1:A3,B1:B3,"none",0,#N/A)"#, error("#N/A")),
+            ("XLOOKUP(D1,A1:B3,B1:B3)", error("#VALUE!")),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        // A defined match_mode this evaluator does not implement is still
+        // reported, not replaced by if_not_found.
+        match eval(&engine, r#"XLOOKUP(D1,A1:A3,B1:B3,"none",1)"#) {
+            CellValue::Error(message) => assert!(message.starts_with("XLOOKUP"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_xlookup_and_xmatch_arguments_are_value_errors() {
+        let engine = engine();
+        for formula in [
+            // lookup_array is not one row or column.
+            "XLOOKUP(10,A1:B3,B1:B3)",
+            "XMATCH(10,A1:B3)",
+            // return_array does not line up with lookup_array.
+            "XLOOKUP(10,A1:A3,B1:B2)",
+            "XLOOKUP(10,A1:A3,A10:C10)",
+            "XLOOKUP(20,A10:C10,B1:B3)",
+            // Modes the functions do not define.
+            r#"XLOOKUP(10,A1:A3,B1:B3,"none",5)"#,
+            r#"XLOOKUP(10,A1:A3,B1:B3,"none",0,3)"#,
+            r#"XLOOKUP(10,A1:A3,B1:B3,"none","exact")"#,
+            "XMATCH(10,A1:A3,7)",
+            "XMATCH(10,A1:A3,0,0)",
+            // A blank cell is 0, which is not a search_mode.
+            "XMATCH(20,A1:A3,0,Z99)",
+            r#"XLOOKUP(20,A1:A3,B1:B3,"none",0,Z99)"#,
+        ] {
+            assert_eq!(eval(&engine, formula), error("#VALUE!"), "{formula}");
+            assert_eq!(
+                eval(&engine, &format!("ERROR.TYPE({formula})")),
+                CellValue::Int(3),
+                "{formula}"
+            );
+        }
+        // An error passed as a mode is returned as is.
+        assert_eq!(eval(&engine, "XMATCH(10,A1:A3,D1)"), error("#DIV/0!"));
+        assert_eq!(
+            eval(&engine, "XLOOKUP(10,A1:A3,B1:B3,0,0,D1)"),
+            error("#DIV/0!")
+        );
+    }
+
+    #[test]
+    fn xlookup_and_xmatch_modes() {
+        let engine = engine();
+        for (formula, expected) in [
+            ("XMATCH(10,E1:E3,0,1)", CellValue::Int(1)),
+            ("XMATCH(10,E1:E3,0,-1)", CellValue::Int(3)),
+            ("XMATCH(10,E1:E3,0.5,-1.5)", CellValue::Int(3)),
+            // Modes are coerced like arithmetic operands: a blank cell is 0,
+            // a boolean 1 or 0, numeric text a number.
+            ("XMATCH(20,A1:A3,Z99)", CellValue::Int(2)),
+            (r#"XMATCH(10,A1:A3,"0")"#, CellValue::Int(1)),
+            ("XMATCH(10,A1:A3,FALSE)", CellValue::Int(1)),
+            ("XMATCH(10,E1:E3,0,TRUE)", CellValue::Int(1)),
+            (r#"XMATCH(10,E1:E3,0,"-1")"#, CellValue::Int(3)),
+            ("XMATCH(10,E1:E3,0,G1)", CellValue::Int(3)),
+            (r#"XLOOKUP(10,E1:E3,F1:F3,"none",FALSE,"-1")"#, text("z")),
+            (r#"XLOOKUP(10,E1:E3,F1:F3,"none",0,1)"#, text("x")),
+            (r#"XLOOKUP(10,E1:E3,F1:F3,"none",0,-1)"#, text("z")),
+            (r#"XLOOKUP(99,E1:E3,F1:F3,"none",0,-1)"#, text("none")),
+            ("XLOOKUP(99,E1:E3,F1:F3,Z99,Z99,-1)", CellValue::Empty),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        // Defined modes this evaluator does not implement, and a
+        // two-dimensional return_array, are reported but are not #VALUE!.
+        for formula in [
+            "XMATCH(10,A1:A3,1)",
+            "XMATCH(10,A1:A3,TRUE)",
+            "XMATCH(10,A1:A3,0,2)",
+            "XLOOKUP(10,A1:A3,B1:B3,0,-1)",
+            "XLOOKUP(10,A1:A3,B1:B3,0,0,-2)",
+            "XLOOKUP(10,A1:A3,A1:B3)",
+        ] {
+            match eval(&engine, formula) {
+                CellValue::Error(message) => {
+                    assert!(message.starts_with('X'), "{formula}: {message}")
+                },
+                other => panic!("{formula}: {other:?}"),
+            }
+        }
+    }
+}

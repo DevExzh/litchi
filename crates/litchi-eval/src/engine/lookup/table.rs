@@ -2,7 +2,7 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_bool, to_number};
-use super::helpers::values_equal;
+use super::helpers::{not_available, values_equal};
 
 pub(crate) fn eval_vlookup(
     ctx: EvalCtx<'_>,
@@ -17,6 +17,9 @@ pub(crate) fn eval_vlookup(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
 
     let col_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
@@ -60,7 +63,7 @@ pub(crate) fn eval_vlookup(
         }
     }
 
-    Ok(CellValue::Error("VLOOKUP: value not found".to_string()))
+    Ok(not_available())
 }
 
 pub(crate) fn eval_hlookup(
@@ -76,6 +79,9 @@ pub(crate) fn eval_hlookup(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
 
     let row_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
@@ -118,7 +124,7 @@ pub(crate) fn eval_hlookup(
         }
     }
 
-    Ok(CellValue::Error("HLOOKUP: value not found".to_string()))
+    Ok(not_available())
 }
 
 #[cfg(test)]
@@ -226,10 +232,7 @@ mod tests {
             num_expr(2.0),
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("not found")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#N/A".to_string()));
     }
 
     #[test]
@@ -324,10 +327,7 @@ mod tests {
             num_expr(2.0),
         ];
         let result = eval_hlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("not found")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#N/A".to_string()));
     }
 
     #[test]

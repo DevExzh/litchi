@@ -2,7 +2,9 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_number};
-use super::helpers::{find_exact_match_index, is_1d};
+use super::helpers::{
+    Mode, find_exact_match_index, is_1d, mode_argument, not_available, value_error, values_equal,
+};
 
 pub(crate) fn eval_match(
     ctx: EvalCtx<'_>,
@@ -16,6 +18,9 @@ pub(crate) fn eval_match(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
 
     if !is_1d(&lookup_array) {
@@ -47,7 +52,7 @@ pub(crate) fn eval_match(
     if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {
         Ok(CellValue::Int((idx + 1) as i64))
     } else {
-        Ok(CellValue::Error("MATCH: value not found".to_string()))
+        Ok(not_available())
     }
 }
 
@@ -64,36 +69,68 @@ pub(crate) fn eval_xmatch(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
 
     if !is_1d(&lookup_array) {
-        return Ok(CellValue::Error(
-            "XMATCH lookup_array must be a one-dimensional range".to_string(),
-        ));
+        return Ok(value_error());
     }
 
-    if args.len() >= 3 {
-        let mm_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-        match to_number(&mm_val) {
-            Some(0.0) => {},
-            _ => {
-                return Ok(CellValue::Error(
-                    "XMATCH currently only supports match_mode = 0 (exact match)".to_string(),
-                ));
-            },
-        }
-    }
+    let reverse = match exact_match_modes(ctx, current_sheet, "XMATCH", args.get(2), args.get(3))? {
+        Ok(reverse) => reverse,
+        Err(result) => return Ok(result),
+    };
 
-    if args.len() == 4 {
-        return Ok(CellValue::Error(
-            "XMATCH search_mode is not supported in this evaluator".to_string(),
-        ));
+    match find_match(&lookup_val, &lookup_array.values, reverse) {
+        Some(idx) => Ok(CellValue::Int((idx + 1) as i64)),
+        None => Ok(not_available()),
     }
+}
 
-    if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {
-        Ok(CellValue::Int((idx + 1) as i64))
+/// Reads the `match_mode` and `search_mode` arguments of XLOOKUP or XMATCH.
+/// Returns whether to search from the last item, or the value the function
+/// returns instead: `#VALUE!` for a mode the function does not define, the
+/// argument's own error, or a message for a defined mode this evaluator does
+/// not implement.
+pub(super) fn exact_match_modes(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    function: &str,
+    match_mode: Option<&Expr>,
+    search_mode: Option<&Expr>,
+) -> Result<std::result::Result<bool, CellValue>> {
+    match mode_argument(ctx, current_sheet, match_mode, 0, &[-1, 0, 1, 2])? {
+        Mode::Valid(0) => {},
+        Mode::Valid(_) => {
+            return Ok(Err(CellValue::Error(format!(
+                "{function} currently only supports match_mode = 0 (exact match)"
+            ))));
+        },
+        Mode::Invalid(result) => return Ok(Err(result)),
+    }
+    match mode_argument(ctx, current_sheet, search_mode, 1, &[1, -1, 2, -2])? {
+        Mode::Valid(1) => Ok(Ok(false)),
+        Mode::Valid(-1) => Ok(Ok(true)),
+        Mode::Valid(_) => Ok(Err(CellValue::Error(format!(
+            "{function} currently only supports search_mode = 1 or -1"
+        )))),
+        Mode::Invalid(result) => Ok(Err(result)),
+    }
+}
+
+/// The index of the first item equal to `lookup_val`, or of the last one
+/// when `reverse` is set.
+pub(super) fn find_match(
+    lookup_val: &CellValue,
+    values: &[CellValue],
+    reverse: bool,
+) -> Option<usize> {
+    if reverse {
+        values.iter().rposition(|v| values_equal(lookup_val, v))
     } else {
-        Ok(CellValue::Error("XMATCH: value not found".to_string()))
+        find_exact_match_index(lookup_val, values)
     }
 }
 
@@ -175,10 +212,7 @@ mod tests {
 
         let args = vec![num_expr(99.0), range_expr("Sheet1", 1, 1, 1, 3)];
         let result = eval_match(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("not found")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#N/A".to_string()));
     }
 
     #[test]
@@ -222,10 +256,7 @@ mod tests {
 
         let args = vec![num_expr(999.0), range_expr("Sheet1", 1, 1, 1, 2)];
         let result = eval_xmatch(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("not found")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#N/A".to_string()));
     }
 
     #[test]
