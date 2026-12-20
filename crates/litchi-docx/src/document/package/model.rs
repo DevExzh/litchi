@@ -10,7 +10,7 @@
 
 use crate::alt::Chunk;
 use crate::error::{Error, Result};
-use crate::numbering::Suffix;
+use crate::numbering::{Collection, Definition, Instance, Paragraph as ListProperties, Suffix};
 use crate::paragraph::Paragraph;
 use crate::parts::DocumentPart;
 use crate::smart_tag::SmartTag;
@@ -20,6 +20,7 @@ use crate::statistics::{
 };
 use crate::table::Table;
 use litchi_opc::OpcPackage;
+use std::collections::HashMap;
 use std::io::Write;
 
 use super::super::model::{Block, Document, Element};
@@ -141,6 +142,7 @@ impl Document {
         let numbering = self.numbering()?.unwrap_or_default();
         let paragraphs = self.paragraphs()?;
         let mut styles = self.styles()?;
+        let index = ListIndex::new(&numbering)?;
         let mut counters = crate::list::ListCounterState::new();
         let mut items = Vec::new();
         let mut repaired = crate::leniency::ToleranceReport::default();
@@ -150,7 +152,7 @@ impl Document {
                 if let Some(item) = resolve_list_item(
                     paragraph_index,
                     paragraph,
-                    &numbering,
+                    &index,
                     &mut styles,
                     &mut counters,
                     &mut repaired,
@@ -181,6 +183,7 @@ impl Document {
         let numbering = self.numbering()?.unwrap_or_default();
         let elements = self.elements()?;
         let mut styles = self.styles()?;
+        let index = ListIndex::new(&numbering)?;
         let mut counters = crate::list::ListCounterState::new();
         let mut paragraph_index = 0usize;
         let mut resolved = Vec::with_capacity(elements.len());
@@ -193,7 +196,7 @@ impl Document {
                         let item = resolve_list_item(
                             paragraph_index,
                             paragraph,
-                            &numbering,
+                            &index,
                             &mut styles,
                             &mut counters,
                             &mut repaired,
@@ -956,7 +959,7 @@ impl Document {
 fn resolve_list_item(
     paragraph_index: usize,
     paragraph: &Paragraph,
-    numbering: &crate::numbering::Collection,
+    index: &ListIndex<'_>,
     styles: &mut crate::styles::Styles<'_>,
     counters: &mut crate::list::ListCounterState,
     tolerance: &mut crate::leniency::ToleranceReport,
@@ -997,7 +1000,7 @@ fn resolve_list_item(
         None
     };
     let associated = if direct.is_none() && inherited.is_none() {
-        resolve_style_association(style_id.as_deref(), numbering)?
+        index.association(style_id.as_deref())?
     } else {
         None
     };
@@ -1009,14 +1012,8 @@ fn resolve_list_item(
     }
 
     let mut linked_num_ids = std::collections::HashSet::new();
-    loop {
-        if !linked_num_ids.insert(properties.num_id) {
-            return Err(Error::InvalidFormat(format!(
-                "numbering style-link cycle at numId {}",
-                properties.num_id
-            )));
-        }
-        let Some(num) = numbering.get_num(properties.num_id) else {
+    let (num, abstract_num) = loop {
+        let Some(&(num, abstract_num)) = index.instances.get(&properties.num_id) else {
             // Word and LibreOffice leave a paragraph whose numId names no
             // numbering instance unnumbered — including one dropped by a
             // numbering repair. Do the same and record it.
@@ -1026,14 +1023,6 @@ fn resolve_list_item(
             );
             return Ok(None);
         };
-        let abstract_num = numbering
-            .get_abstract_num(num.abstract_num_id())
-            .ok_or_else(|| {
-                Error::InvalidFormat(format!(
-                    "numId {} references a missing abstract numbering definition",
-                    properties.num_id
-                ))
-            })?;
         let Some(style_link) = abstract_num.num_style_link() else {
             if abstract_num.level(properties.level).is_none()
                 && !num
@@ -1046,8 +1035,14 @@ fn resolve_list_item(
                     paragraph_index as u64,
                 );
             }
-            break;
+            break (num, abstract_num);
         };
+        if !linked_num_ids.insert(properties.num_id) {
+            return Err(Error::InvalidFormat(format!(
+                "numbering style-link cycle at numId {}",
+                properties.num_id
+            )));
+        }
         let linked = styles.resolved_numbering(style_link)?.ok_or_else(|| {
             Error::InvalidFormat(format!("numbering style link '{style_link}' has no numPr"))
         })?;
@@ -1055,9 +1050,9 @@ fn resolve_list_item(
             return Ok(None);
         }
         properties.num_id = linked.num_id;
-    }
+    };
 
-    let resolved = counters.advance_resolved(numbering, properties)?;
+    let resolved = counters.advance_defined(num, abstract_num, properties)?;
     Ok(Some(crate::list::ResolvedListItem {
         paragraph_index,
         numbering: properties,
@@ -1070,38 +1065,58 @@ fn resolve_list_item(
     }))
 }
 
-fn resolve_style_association(
-    style_id: Option<&str>,
-    numbering: &crate::numbering::Collection,
-) -> Result<Option<crate::numbering::Paragraph>> {
-    let Some(style_id) = style_id else {
-        return Ok(None);
-    };
-    let mut found = None;
-    for num in numbering.nums() {
-        let abstract_num = numbering
-            .get_abstract_num(num.abstract_num_id())
-            .ok_or_else(|| {
-                Error::InvalidFormat(format!(
+/// Borrow the parsed parts for one list traversal. Numeric IDs may be sparse.
+struct ListIndex<'a> {
+    instances: HashMap<u32, (&'a Instance, &'a Definition)>,
+    // A second match makes a style ambiguous, but only if a paragraph needs
+    // the association after checking direct and inherited numbering.
+    associations: HashMap<&'a str, Option<ListProperties>>,
+}
+
+impl<'a> ListIndex<'a> {
+    fn new(numbering: &'a Collection) -> Result<Self> {
+        let definitions: HashMap<_, _> = numbering
+            .abstract_nums()
+            .iter()
+            .map(|definition| (definition.id(), definition))
+            .collect();
+        let mut instances = HashMap::with_capacity(numbering.num_count());
+        let mut associations = HashMap::new();
+        for num in numbering.nums() {
+            let Some(&definition) = definitions.get(&num.abstract_num_id()) else {
+                return Err(Error::InvalidFormat(format!(
                     "numId {} references a missing abstract numbering definition",
                     num.id()
-                ))
-            })?;
-        for level in abstract_num.levels() {
-            if level.paragraph_style.as_deref() != Some(style_id) {
-                continue;
-            }
-            let candidate = crate::numbering::Paragraph {
-                num_id: num.id(),
-                level: level.level,
-            };
-            if found.is_some() {
-                return Err(Error::InvalidFormat(format!(
-                    "paragraph style '{style_id}' has ambiguous numbering associations"
                 )));
+            };
+            instances.insert(num.id(), (num, definition));
+            for level in definition.levels() {
+                if let Some(style) = level.paragraph_style.as_deref() {
+                    associations
+                        .entry(style)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(ListProperties {
+                            num_id: num.id(),
+                            level: level.level,
+                        }));
+                }
             }
-            found = Some(candidate);
+        }
+        Ok(Self {
+            instances,
+            associations,
+        })
+    }
+
+    fn association(&self, style_id: Option<&str>) -> Result<Option<ListProperties>> {
+        let Some(style) = style_id else {
+            return Ok(None);
+        };
+        match self.associations.get(style) {
+            Some(None) => Err(Error::InvalidFormat(format!(
+                "paragraph style '{style}' has ambiguous numbering associations"
+            ))),
+            candidate => Ok(candidate.copied().flatten()),
         }
     }
-    Ok(found)
 }
