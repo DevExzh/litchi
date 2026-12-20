@@ -15,6 +15,13 @@ cargo install --git https://github.com/DevExzh/litchi litchi-cli
 The binary includes the Apple iWork formats, so building it needs `protoc`
 (see [Cargo features](features.md#system-requirements)).
 
+Release builds strip the CLI's symbols. From a checkout on x86-64 Linux
+with glibc, run `cargo build-cli-linux` to also omit unwind tables from
+the Rust code compiled for the CLI. The binary is written to
+`target/x86_64-unknown-linux-gnu/release/litchi`. For profiling with symbols,
+debug information and stack traces, run
+`cargo build --profile profiling -p litchi-cli`.
+
 ## Commands
 
 The file comes first, then the path, then options. Paths and selectors are
