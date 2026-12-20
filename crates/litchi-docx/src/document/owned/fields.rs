@@ -191,7 +191,7 @@ impl<P: Clone> Edit<P> {
     /// Returns an error for an invalid name, value, or insertion point.
     pub fn insert_form_field_at(
         &mut self,
-        paragraph: &super::super::ElementPath,
+        paragraph: &ElementPath,
         at: Option<Position>,
         change: &super::super::fields::FormChange,
     ) -> Result<String> {
