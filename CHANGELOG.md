@@ -393,6 +393,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
+- The release `litchi` CLI strips symbols. On x86-64 Linux with glibc, `cargo build-cli-linux` further reduces size by dropping unwind tables, which limits stack traces. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
@@ -720,6 +721,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.
 - RTF and DOCX conversions keep highlights, character shading and paragraph fills separate and leave disabled shading unpainted. Reports locate invalid RTF colour selectors by story, cell or enclosing table and identify note references moved out of cells. Signed zero selects automatic colour.

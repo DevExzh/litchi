@@ -6,3 +6,11 @@
 # applying library-only style policy to assertion code. Examples are not part
 # of the release gate because some require consumer-owned fixtures and setup.
 lint = "clippy --workspace --all-features --lib --no-deps -- -D warnings"
+
+# Pass the script only to the final CLI link. Target-wide rustflags would
+# also affect dependencies that build shared libraries.
+build-cli-linux = [
+    "rustc", "--release", "-p", "litchi-cli", "--bin", "litchi",
+    "--target", "x86_64-unknown-linux-gnu",
+    "--", "-Cpanic=abort", "-Clink-arg=-Tcrates/litchi-cli/no-unwind.ld",
+]
