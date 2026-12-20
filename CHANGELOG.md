@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX edits can set font, alignment, fill, border, protection, quote-prefix and number-format properties on a worksheet created in the same edit through the matching `NewSheet` methods; equal formats on new and existing worksheets share one cell format.
 - XLSX edits can add, replace and remove hyperlinks on a worksheet created in the same edit through `NewSheet::put_hyperlink` and `NewSheet::remove_hyperlink`; the worksheet gets a relationships part only for external links.
 - Source-backed XLSX hyperlink edits can add, retarget and remove external links. New links receive unused relationship IDs and removed links drop their relationships.
-- Source-backed XLSX edits can add, replace and remove worksheet hyperlinks while preserving unrelated `mc:AlternateContent` byte-for-byte. Editing a link inside a compatibility branch returns `Error::Unsupported`.
+- Source-backed XLSX hyperlink edits preserve unrelated `mc:AlternateContent` byte-for-byte and return `Error::Unsupported` for links inside compatibility branches.
 - XLSB worksheet settings edits can change the paper size, scale, orientation, fit-to-page, margins and print options of an existing worksheet through `Edit::set_page_setup`, keeping unchanged records byte-identical.
 - PPTX edits set `highlightClick`, `history` and `endSnd` on a shape's click or hover action and embed, replace or remove its WAV sound, and action settings read them back.
 - PPTX edits write hover actions on shapes and text runs, and removing or replacing a click or hover action removes the hyperlink or slide relationship it no longer uses.
