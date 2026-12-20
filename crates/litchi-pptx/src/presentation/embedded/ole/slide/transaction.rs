@@ -10,6 +10,7 @@ use super::validation::{
     MAX_OBJECTS, MAX_RELATIONSHIPS, validate_anchor, validate_kind, validate_name,
     validate_payload, validate_program, validate_source, validate_target, validate_text,
 };
+use crate::parts::PartNameKey;
 use crate::{Error, Result};
 
 /// Stable fingerprint of a complete slide-owned OLE source graph.
@@ -602,7 +603,11 @@ fn build_after(source: &Snapshot, working: &[Working]) -> Result<Build> {
         .iter()
         .map(|value| value.id.clone())
         .collect();
-    let mut used_parts: HashSet<PackURI> = source.package_part_names.iter().cloned().collect();
+    let mut used_parts = source
+        .package_part_names
+        .iter()
+        .map(PartNameKey::from)
+        .collect();
     let mut next_shape_id = document.max_shape_id;
     let mut relationships = source.relationships.as_ref().clone();
     let source_part_map: HashMap<PackURI, PartSource> = source
@@ -1008,14 +1013,14 @@ fn next_relationship_id(used: &mut HashSet<String>) -> String {
     unreachable!("relationship ID namespace exhausted")
 }
 
-fn next_part_name(used: &mut HashSet<PackURI>, kind: Kind) -> Result<PackURI> {
+fn next_part_name(used: &mut HashSet<PartNameKey>, kind: Kind) -> Result<PackURI> {
     let template = match kind {
         Kind::OleObject => "/ppt/embeddings/oleObject{}.bin",
         Kind::Package => "/ppt/embeddings/package{}.bin",
     };
     for index in 1..1_000_000u32 {
         let name = PackURI::new(template.replace("{}", &index.to_string())).map_err(Error::Uri)?;
-        if used.insert(name.clone()) {
+        if used.insert(PartNameKey::from(&name)) {
             return Ok(name);
         }
     }

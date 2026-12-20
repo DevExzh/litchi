@@ -121,6 +121,42 @@ fn typed_edits_preserve_opaque_xml_and_binary_parts() {
 }
 
 #[test]
+fn embedded_objects_skip_case_equivalent_and_staged_names() {
+    let mut package = package_without_object();
+    let occupied = PackURI::new("/PPT/Embeddings/OLEOBJECT1.BIN").unwrap();
+    package.add_part(Box::new(BlobPart::new(
+        occupied.clone(),
+        "application/octet-stream".into(),
+        b"keep".to_vec(),
+    )));
+    let mut edit = snapshot(&package).edit();
+    for data in [b"first".as_slice(), b"second"] {
+        edit.add(Definition::embedded(
+            Kind::OleObject,
+            Frame::new(1, 2, 300, 400),
+            data,
+        ))
+        .unwrap();
+    }
+    let commit = edit.commit().unwrap();
+    apply_patch(&mut package, commit.patch()).unwrap();
+    assert_eq!(package.get_part(&occupied).unwrap().blob(), b"keep");
+    let added = snapshot(&package);
+    let names: Vec<_> = added
+        .objects()
+        .iter()
+        .map(|object| object.target().unwrap().part_name().unwrap().as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "/ppt/embeddings/oleObject2.bin",
+            "/ppt/embeddings/oleObject3.bin"
+        ]
+    );
+}
+
+#[test]
 fn add_remove_and_inverse_manage_payload_ownership() {
     let mut package = package_without_object();
     let before = snapshot(&package);
