@@ -937,93 +937,46 @@ fn focused_comment_metadata_ignores_repeated_public_ids_when_bounded() -> TestRe
     Ok(())
 }
 
-/// Add inert resource references to comment headers only. No resource bytes exist.
-fn with_attachments(source: &[u8]) -> TestResult<Vec<u8>> {
-    let mut archive = member_archive(source, fixture::DOCUMENT_MEMBER)?;
-    for object in &mut archive.objects {
-        if object.messages[0].type_ != COMMENT_STORAGE_TYPE {
-            continue;
-        }
-        let info = &mut object.archive_info.message_infos[0];
-        if object.archive_info.identifier == Some(fixture::FIRST_REPLY_ID) {
-            info.data_references.push(88);
-            let mut field = litchi_iwa_archive::iwa::FieldInfo::default();
-            field.path.path.push(6);
-            field.data_references.extend([88, 89]);
-            info.field_infos.push(field);
-        } else {
-            info.data_references.extend([77, 42]);
-        }
-    }
-    let bytes = SnappyStream::compress(&archive.to_bytes(Default::default())?, Default::default())?;
-    Ok(
-        Catalog::from_bytes(source, Default::default())?.reassemble_to_bytes(
-            &[EntryEdit::new(fixture::DOCUMENT_MEMBER, &bytes)],
-            Limits::default(),
-        )?,
-    )
-}
-
 #[test]
-fn root_edit_preserves_registered_author_and_attachment_inventory() -> TestResult {
-    let source = with_attachments(include_bytes!("fixtures/comment-edit-root.numbers"))?;
-    let package = Package::from_bytes(&source)?;
+fn root_edit_preserves_registered_author_and_timestamp() -> TestResult {
+    let package = Package::from_bytes(include_bytes!("fixtures/comment-edit-root.numbers"))?;
     let before = package
         .table_cell_comment_a1(0, 0, "B2")?
         .ok_or("missing root")?;
-    assert_eq!(before.attachments().len(), 2);
-    assert_source_unchanged(&package, &source)?;
-    let edited = package.set_table_cell_comment_a1(
-        0,
-        0,
-        "B2",
-        "😀 (@李明) @a_b-c.d. a@example.org https://example.org/@user @ @@no",
-    )?;
+    let author = before.author().ok_or("missing author")?;
+    let identity = author.identity().ok_or("missing author identity")?;
+    let timestamp = before.timestamp().ok_or("missing timestamp")?;
+    let edited = package.set_table_cell_comment_a1(0, 0, "B2", "Revised comment")?;
     let mut bytes = Vec::new();
     edited.package().write_to(&mut bytes)?;
     let after = Package::from_bytes(&bytes)?
         .table_cell_comment_a1(0, 0, "B2")?
         .ok_or("edited root")?;
-    assert_eq!(after.attachments(), before.attachments());
-    assert_eq!(after.author(), before.author());
-    assert_eq!(
-        after.author().and_then(|a| a.identity()),
-        before.author().and_then(|a| a.identity())
-    );
-    assert_eq!(after.timestamp(), before.timestamp());
-    let spans = after.mentions().collect::<Vec<_>>();
-    assert_eq!(spans.len(), 2);
-    assert_eq!(spans[0].text(), "@李明");
-    assert_eq!(spans[0].range(), 6..13);
-    assert_eq!(&after.text()[spans[1].range()], "@a_b-c.d");
-    assert!(!format!("{spans:?}").contains("李明"));
+    assert_eq!(after.text(), "Revised comment");
+    assert_eq!(after.author(), Some(author));
+    assert_eq!(after.author().and_then(|a| a.identity()), Some(identity));
+    assert_eq!(after.timestamp(), Some(timestamp));
     Ok(())
 }
 
 #[test]
-fn reply_metadata_is_local_to_the_reply() -> TestResult {
+fn reply_keeps_display_metadata_without_a_linked_registry() -> TestResult {
     use litchi_numbers::cell::comment::CommentReplyIndex;
-    let source = with_attachments(&fixture::fixture(FixtureMode::SingleRoot, None)?)?;
+    let source = fixture::fixture(FixtureMode::SingleRoot, None)?;
     let package = Package::from_bytes(&source)?;
     let ordinal = CommentReplyIndex::new(0);
     let before = package.table_cell_comment_reply_a1(0, 0, "A1", ordinal)?;
-    assert_eq!(before.attachments().len(), 2);
-    // The synthetic document has an unlinked registry.
-    assert_eq!(before.author().ok_or("author")?.identity(), None);
-    let edited = package.set_table_cell_comment_reply_a1(0, 0, "A1", ordinal, "@Ada, thanks")?;
+    let author = before.author().ok_or("missing reply author")?;
+    assert_eq!(author.identity(), None);
+    assert_eq!(author.display_name(), Some("Reply fixture author"));
+    let edited = package.set_table_cell_comment_reply_a1(0, 0, "A1", ordinal, "Thanks")?;
     let mut bytes = Vec::new();
     edited.package().write_to(&mut bytes)?;
     let reopened = Package::from_bytes(&bytes)?;
-    let reply = reopened.table_cell_comment_reply_a1(0, 0, "A1", ordinal)?;
-    assert_eq!(reply.attachments(), before.attachments());
-    assert_eq!(reply.mentions().next().ok_or("mention")?.range(), 0..4);
-    let root = reopened.table_cell_comment_a1(0, 0, "A1")?.ok_or("root")?;
-    assert_eq!(root.attachments().len(), 2);
-    assert!(
-        root.attachments()
-            .iter()
-            .all(|r| !reply.attachments().contains(r))
-    );
-    assert_eq!(root.mentions().count(), 0);
+    let after = reopened.table_cell_comment_reply_a1(0, 0, "A1", ordinal)?;
+    assert_eq!(after.text(), "Thanks");
+    assert_eq!(after.author(), Some(author));
+    assert_eq!(after.author().and_then(|a| a.identity()), None);
+    assert_eq!(after.timestamp(), before.timestamp());
     Ok(())
 }

@@ -9,9 +9,7 @@ use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 use litchi_iwa_common::comment::AuthorId;
 use litchi_iwa_protos::annotation_author_codec;
 
-use super::{
-    Attachment, AuthorDetails, AuthorIdentity, CommentAuthor, Error, LimitKind, Package, Path,
-};
+use super::{AuthorDetails, AuthorIdentity, CommentAuthor, Error, LimitKind, Package, Path};
 use crate::package::table_headers::resolve::{local_reference_identifier, singular_length_payload};
 
 const MAX_AUTHOR_NESTING: u32 = 64;
@@ -131,42 +129,6 @@ pub(super) fn decode_author(
         color: snapshot.color().and_then(rgb),
     };
     Ok((CommentAuthor(Arc::new(author)), retained))
-}
-
-// CommentStorageArchive has no attachment field. A single-message storage
-// declares resource IDs in its message header and may mirror them per field.
-pub(super) fn attachments(
-    source: &Package,
-    component: usize,
-    object: usize,
-    path: Path,
-) -> Result<Option<Arc<[Attachment]>>, Error> {
-    let Some(info) = source
-        .state
-        .components
-        .catalog()
-        .get_index(component)
-        .and_then(|c| c.archive().objects.get(object))
-        .and_then(|o| o.archive_info.message_infos.first())
-        .filter(|info| info.type_ == super::COMMENT_STORAGE_MESSAGE_TYPE)
-    else {
-        return Ok(None);
-    };
-    let mut ids = Vec::new();
-    for &id in info
-        .data_references
-        .iter()
-        .chain(info.field_infos.iter().flat_map(|f| &f.data_references))
-    {
-        if id != 0 {
-            ids.try_reserve(1)
-                .map_err(|_| Error::Allocation { amount: 1, path })?;
-            ids.push(Attachment(id));
-        }
-    }
-    ids.sort_unstable_by_key(|attachment| attachment.0);
-    ids.dedup();
-    Ok((!ids.is_empty()).then(|| ids.into()))
 }
 
 fn copy_text(

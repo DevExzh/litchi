@@ -6,8 +6,8 @@
 //! direct replies ([`transaction::Edit`](crate::cell::comment::transaction::Edit)).
 
 pub use crate::package::comments::{
-    Attachment, AuthorIdentity, Comment, CommentAuthor, CommentReply, CommentReplyIndex,
-    CommentTimestamp, Commit, Diagnostics, Edit, Error, LimitKind, Mention, Patch, Path, Refusal,
+    AuthorIdentity, Comment, CommentAuthor, CommentReply, CommentReplyIndex, CommentTimestamp,
+    Commit, Diagnostics, Edit, Error, LimitKind, Patch, Path, Refusal,
 };
 
 pub use litchi_iwa_common::color::{RgbColorSpace, Rgba};

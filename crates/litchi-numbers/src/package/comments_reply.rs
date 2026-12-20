@@ -458,8 +458,7 @@ impl Edit<'_> {
             timestamp,
             author,
         ) {
-            Ok(mut reply) => {
-                reply.attachments = self.before[ordinal].attachments.clone();
+            Ok(reply) => {
                 let Ok(after) = clone_replies(&self.before, self.path) else {
                     self.staging_error = Some(Error::Allocation {
                         amount: self.before.len(),
@@ -770,7 +769,6 @@ fn reply_from_text(
         text: Arc::from(retained.into_boxed_str()),
         timestamp,
         author,
-        attachments: None,
     })
 }
 

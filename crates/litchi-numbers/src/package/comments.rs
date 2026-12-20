@@ -121,18 +121,6 @@ impl fmt::Debug for AuthorIdentity {
     }
 }
 
-/// An opaque reference to a package resource declared by a comment or reply.
-/// Equal references in one document identify the same resource, even when
-/// the corresponding data is missing.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Attachment(u64);
-
-impl fmt::Debug for Attachment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Attachment").finish_non_exhaustive()
-    }
-}
-
 /// Display metadata for a comment author.
 ///
 /// Equality compares the display name, public identity and color. A native
@@ -206,72 +194,16 @@ impl CommentAuthor {
     }
 }
 
-/// An `@name` token in a plain comment body, without an inferred user identity.
-///
-/// Names contain Unicode letters or numbers, underscores and internal dots
-/// or hyphens. A token starts at the beginning of the text, after whitespace
-/// or after opening punctuation. Email addresses do not start a mention.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Mention<'a> {
-    start: usize,
-    text: &'a str,
-}
-
-impl fmt::Debug for Mention<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Mention")
-            .field("range", &self.range())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'a> Mention<'a> {
-    /// The matched text including the leading `@`.
-    #[must_use]
-    pub const fn text(&self) -> &'a str {
-        self.text
-    }
-
-    /// Half-open UTF-8 byte range in the original comment or reply.
-    #[must_use]
-    pub const fn range(&self) -> std::ops::Range<usize> {
-        self.start..self.start + self.text.len()
-    }
-}
-
-fn mentions(text: &str) -> impl Iterator<Item = Mention<'_>> {
-    text.match_indices('@').filter_map(move |(start, _)| {
-        if let Some(prev) = text[..start].chars().next_back()
-            && !prev.is_whitespace()
-            && !"([{“‘\"'".contains(prev)
-        {
-            return None;
-        }
-        let rest = &text[start + 1..];
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        if !rest.starts_with(word) {
-            return None;
-        }
-        let end = rest
-            .find(|c| !word(c) && c != '.' && c != '-')
-            .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches(['.', '-']);
-        Some(Mention {
-            start,
-            text: &text[start..start + 1 + name.len()],
-        })
-    })
-}
-
 /// A semantic comment attached to one table cell.
 ///
-/// Reply identities and storage UUIDs remain private to the Numbers adapter.
+/// Native object identifiers, reply identities, and storage UUIDs remain
+/// private to the Numbers adapter. Optional creation and author metadata is
+/// retained as an archive-free semantic projection.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Comment {
     text: Arc<str>,
     timestamp: Option<CommentTimestamp>,
     author: Option<CommentAuthor>,
-    attachments: Option<Arc<[Attachment]>>,
 }
 
 impl fmt::Debug for Comment {
@@ -308,7 +240,6 @@ impl Comment {
             text: Arc::from(text.into().into_boxed_str()),
             timestamp,
             author,
-            attachments: None,
         }
     }
 
@@ -339,18 +270,6 @@ impl Comment {
     #[must_use]
     pub fn author(&self) -> Option<&CommentAuthor> {
         self.author.as_ref()
-    }
-
-    /// Plain-text `@name` spans in source order. See [`Mention`] for the matching rules.
-    pub fn mentions(&self) -> impl Iterator<Item = Mention<'_>> {
-        mentions(self.text())
-    }
-
-    /// Distinct resource references declared by this entry.
-    /// No attachment content is resolved or fetched.
-    #[must_use]
-    pub fn attachments(&self) -> &[Attachment] {
-        self.attachments.as_deref().unwrap_or_default()
     }
 
     fn try_from_text(text: &str, maximum: usize, path: Path) -> Result<Self, Error> {
@@ -384,20 +303,20 @@ impl Comment {
             text: Arc::from(retained.into_boxed_str()),
             timestamp,
             author,
-            attachments: None,
         })
     }
 }
 
 /// One archive-free semantic reply attached to a table-cell comment.
 ///
-/// Storage UUIDs and the physical archive graph remain private to the Numbers adapter.
+/// Native object identifiers, storage UUIDs, and the physical archive graph
+/// remain private to the Numbers adapter. Optional creation and author
+/// metadata is retained as an archive-free semantic projection.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CommentReply {
     text: Arc<str>,
     timestamp: Option<CommentTimestamp>,
     author: Option<CommentAuthor>,
-    attachments: Option<Arc<[Attachment]>>,
 }
 
 impl fmt::Debug for CommentReply {
@@ -429,7 +348,6 @@ impl CommentReply {
             text: Arc::from(text.into().into_boxed_str()),
             timestamp,
             author,
-            attachments: None,
         }
     }
 
@@ -449,18 +367,6 @@ impl CommentReply {
     #[must_use]
     pub fn author(&self) -> Option<&CommentAuthor> {
         self.author.as_ref()
-    }
-
-    /// Plain-text `@name` spans in source order. See [`Mention`] for the matching rules.
-    pub fn mentions(&self) -> impl Iterator<Item = Mention<'_>> {
-        mentions(self.text())
-    }
-
-    /// Distinct resource references declared by this entry.
-    /// No attachment content is resolved or fetched.
-    #[must_use]
-    pub fn attachments(&self) -> &[Attachment] {
-        self.attachments.as_deref().unwrap_or_default()
     }
 }
 
@@ -765,8 +671,7 @@ impl Edit<'_> {
             timestamp,
             author,
         ) {
-            Ok(mut comment) => {
-                comment.attachments = self.before.as_ref().and_then(|c| c.attachments.clone());
+            Ok(comment) => {
                 self.after = Some(comment);
                 self.staging_error = None;
             },
@@ -1395,12 +1300,6 @@ impl Package {
                 text: comment.text,
                 timestamp: comment.timestamp,
                 author: comment.author,
-                attachments: comments_read::attachments(
-                    self,
-                    resolved.component_index,
-                    resolved.object_index,
-                    path,
-                )?,
             });
         }
         Ok(replies.into_boxed_slice())
@@ -2351,12 +2250,7 @@ fn resolve_comment_native(source: &Package, mut target: Target) -> Result<Locate
         message_type: COMMENT_STORAGE_MESSAGE_TYPE,
     };
     let storage_message = &storage_resolved.messages[storage_message_index];
-    let details = decode_comment_storage(
-        source,
-        storage_route,
-        storage_message.data.as_slice(),
-        target.path,
-    )?;
+    let details = decode_comment_storage(source, storage_message.data.as_slice(), target.path)?;
     let entry = CommentEntryLocation {
         owner: list_location.owner,
         segment_id: list_location.segment_id,
@@ -2616,16 +2510,12 @@ impl comment_storage_codec::CommentStorageVisitor for ReplyIdCollector {
 
 fn decode_comment_storage(
     source: &Package,
-    route: MessageRoute,
     data: &[u8],
     path: Path,
 ) -> Result<CommentStorageDetails, Error> {
     let max_text = source.state.options.semantic().max_output_text_bytes();
     let mut text_budget = CommentTextBudget::new(max_text);
-    let mut details = decode_comment_storage_with_budget(source, data, path, &mut text_budget)?;
-    details.comment.attachments =
-        comments_read::attachments(source, route.component_index, route.object_index, path)?;
-    Ok(details)
+    decode_comment_storage_with_budget(source, data, path, &mut text_budget)
 }
 
 fn decode_comment_storage_graph(
@@ -3225,7 +3115,7 @@ fn rewrite_existing(
     let original = message_at_route(source, storage, located.target.path)?
         .data
         .as_slice();
-    let before = decode_comment_storage(source, storage, original, located.target.path)?.comment;
+    let before = decode_comment_storage(source, original, located.target.path)?.comment;
     let cell = located.cell_bytes.as_ref().ok_or(Error::InvalidSource {
         path: located.target.path,
     })?;
@@ -3243,7 +3133,7 @@ fn rewrite_existing(
         Some(comment.text.as_bytes()),
         located.target.path,
     )?;
-    let verified = decode_comment_storage(source, storage, &data, located.target.path)?.comment;
+    let verified = decode_comment_storage(source, &data, located.target.path)?.comment;
     if verified != *comment {
         return Err(Error::Verification);
     }
