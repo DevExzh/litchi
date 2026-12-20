@@ -224,6 +224,28 @@ pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static
             Value::Bool(print.scale_to_fit_paper),
         ));
     }
+    if let Ok(Some(album)) = litchi_ppt::PhotoAlbumChange::parse(document, &reader.source_limits())
+    {
+        out.push(("photoAlbum.enabled", Value::Bool(true)));
+        if let Some(flag) = album.use_grayscale {
+            out.push(("photoAlbum.useGrayscale", Value::Bool(flag)));
+        }
+        if let Some(flag) = album.has_captions {
+            out.push(("photoAlbum.hasCaptions", Value::Bool(flag)));
+        }
+        if let Some(layout) = album.layout {
+            out.push((
+                "photoAlbum.layout",
+                Value::Token(super::spec::ALBUM_LAYOUT.values()[layout as usize]),
+            ));
+        }
+        if let Some(frame) = album.frame_shape {
+            out.push((
+                "photoAlbum.frameShape",
+                Value::Token(super::spec::ALBUM_FRAME.values()[frame as usize]),
+            ));
+        }
+    }
     if let Ok(Some(show)) = litchi_ppt::SlideShowSettings::parse(document) {
         out.push(("show.animation", Value::Bool(!show.flags.will_skip_builds)));
         out.push((

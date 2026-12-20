@@ -1210,6 +1210,61 @@ fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
 }
 
 #[test]
+fn presentation_photo_album_settings_round_trip() {
+    use litchi_ops::props::wire_entries;
+    each_owner(&fixture("ole/ppt/photo-album.ppt"), |file| {
+        let before = file.to_bytes().unwrap();
+        assert_eq!(
+            prop(&file, "/", "photoAlbum.layout").as_deref(),
+            Some("twoPicturesAndTitle")
+        );
+        let clear = || wire_entries(&["photoAlbum.enabled=false"][..]);
+        let plain = reopen(&file.set("/", clear()).unwrap());
+        assert_eq!(prop(&plain, "/", "photoAlbum.layout"), None);
+        assert_eq!(
+            plain.set("/", clear()).unwrap().to_bytes().unwrap(),
+            plain.to_bytes().unwrap()
+        );
+        let settings = [
+            "photoAlbum.layout=fourPictures",
+            "photoAlbum.frameShape=roundedRectangle",
+            "photoAlbum.useGrayscale=true",
+            "photoAlbum.hasCaptions=true",
+        ];
+        let album = reopen(&plain.set("/", wire_entries(&settings[..])).unwrap());
+        let updated = reopen(
+            &album
+                .set("/", wire_entries(&["photoAlbum.hasCaptions=false"][..]))
+                .unwrap(),
+        );
+        for assignment in settings {
+            let (key, want) = assignment.split_once('=').unwrap();
+            assert_eq!(prop(&album, "/", key).as_deref(), Some(want));
+            let want = if key == "photoAlbum.hasCaptions" {
+                "false"
+            } else {
+                want
+            };
+            assert_eq!(prop(&updated, "/", key).as_deref(), Some(want));
+        }
+        for invalid in [
+            "photoAlbum.layout=seven",
+            "photoAlbum.frameShape=99",
+            "photoAlbum.enabled=false",
+        ] {
+            assert!(
+                file.set(
+                    "/",
+                    wire_entries(&["photoAlbum.hasCaptions=false", invalid][..])
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
 fn presentation_metadata_print_and_show_preferences_round_trip() {
     use litchi_ops::props::wire_entries;
     each_owner(&fixture("poi/test-data/slideshow/41246-1.ppt"), |file| {
