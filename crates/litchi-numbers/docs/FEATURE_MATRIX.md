@@ -51,7 +51,7 @@
 | Existing-cell Custom display format | 🟡 | ✅ | 🟡 |
 | Other generic cell display formats and rich styles | 🟡 | ✅ | 🟡 |
 | Root cell comment text | 🟡 | 🟡 | 🟡 |
-| Comment authors, mentions, and attachments | ❌ | ❌ | ❌ |
+| Comment authors, mentions, and attachments | 🟡 | 🟡 | ❌ |
 | Direct replies to root cell comments | 🟡 | ✅ | 🟡 |
 | Charts, shapes, text boxes, and media assets (chart arrangement flags writable) | 🟡 | 🟡 | 🟡 |
 | Pivots and conditional highlights | 🟡 | ✅ | 🟡 |

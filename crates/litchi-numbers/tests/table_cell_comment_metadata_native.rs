@@ -3,8 +3,10 @@
 use std::{fs, io::Read, path::PathBuf};
 
 use litchi_numbers::{
-    At, Package, SheetSelector, TableSelector, cell::Value,
-    cell::comment::Comment as TableCellComment, table::cells::Storage,
+    At, Package, SheetSelector, TableSelector,
+    cell::Value,
+    cell::comment::{Comment as TableCellComment, RgbColorSpace, Rgba},
+    table::cells::Storage,
 };
 
 const SOURCE: &[u8] = include_bytes!("fixtures/comment-edit-root.numbers");
@@ -54,6 +56,16 @@ fn native_saved_root_preserves_semantic_metadata() -> Result<(), Box<dyn std::er
         .table_cell_comment_a1("Sheet 1", "Review", "$B$2")?
         .ok_or("native B2 comment missing")?;
     assert_native_root_metadata(&native)?;
+    // Native save reassigned the author's document-local identity.
+    let original = source_root
+        .author()
+        .and_then(|a| a.identity())
+        .ok_or("source author")?;
+    let saved = native_root
+        .author()
+        .and_then(|a| a.identity())
+        .ok_or("native author")?;
+    assert_ne!(original, saved);
     assert_eq!(native_root, source_root);
     assert!(
         native
@@ -136,6 +148,18 @@ fn native_created_root_read_preserves_metadata_and_empty_replies()
         root.author().and_then(|author| author.display_name()),
         Some("Ryker Zhu")
     );
+    let author = root.author().ok_or("author missing")?;
+    assert!(author.identity().is_some());
+    assert_eq!(
+        author.color(),
+        Some(Rgba::new(
+            250.0 / 255.0,
+            239.0 / 255.0,
+            90.0 / 255.0,
+            1.0,
+            RgbColorSpace::Srgb
+        )?)
+    );
     assert_native_created_sentinel(&native)?;
     assert!(
         native
@@ -170,6 +194,10 @@ fn native_multiroot_comments_preserve_independent_metadata_and_values()
         package.table_cell_comment_a1("Sheet 1", "Table 1", "B2")?,
         original.table_cell_comment_a1("Sheet 1", "Table 1", "B2")?,
     );
+    let identity = package
+        .table_cell_comment_a1(0, 0, "B2")?
+        .and_then(|c| c.author()?.identity())
+        .ok_or("registered author missing")?;
     for (row, address, text, sentinel) in [
         (1, "B2", "Native root comment", "Native comment parity"),
         (
@@ -184,6 +212,7 @@ fn native_multiroot_comments_preserve_independent_metadata_and_values()
             .table_cell_comment("Sheet 1", "Table 1", position)?
             .ok_or("native root missing")?;
         assert_eq!(root.text(), text);
+        assert_eq!(root.author().and_then(|a| a.identity()), Some(identity));
         assert!(root.timestamp().is_some());
         assert_eq!(
             root.author().and_then(|author| author.display_name()),
