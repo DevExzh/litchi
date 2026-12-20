@@ -486,6 +486,12 @@ pub mod chart;
 pub mod edit;
 pub mod identity;
 pub mod limits;
+/// Source-bound edits to the document properties.
+pub mod metadata {
+    pub use crate::package::metadata_edit::{
+        Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
+    };
+}
 pub mod presentation;
 pub mod show;
 pub mod slide;

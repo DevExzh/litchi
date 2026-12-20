@@ -58,7 +58,7 @@
 | Pivot authoring | ❌ | N/A | ❌ |
 | Filters, general categories and groups, and validation | ❌ | ❌ | ❌ |
 | Print/page setup and workbook export | ❌ | ❌ | ❌ |
-| Source metadata | 🟡 | ✅ | ❌ |
+| Source metadata | 🟡 | ✅ | 🟡 |
 
 ## Limits, security, and saving
 
