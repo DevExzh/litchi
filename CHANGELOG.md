@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX presentations expose the default body font and support editing slide size, numbering, reading direction, compatibility, save privacy, print and slideshow settings without rescaling shapes.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
