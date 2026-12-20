@@ -382,6 +382,8 @@ pub struct Fields {
     paragraphs: Vec<Paragraph>,
     fields: Vec<Field>,
     forms: Vec<FormField>,
+    /// Hyperlinks containing a form field, with the start of each closing tag.
+    form_links: Vec<(Range<usize>, usize)>,
     bookmarks: Vec<Bookmark>,
     children: Vec<BodyChild>,
     text_width: Option<u32>,
@@ -852,6 +854,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
             paragraphs: Vec::new(),
             fields: Vec::new(),
             forms: Vec::new(),
+            form_links: Vec::new(),
             bookmarks: Vec::new(),
             children: Vec::new(),
             text_width: None,
@@ -1155,6 +1158,14 @@ impl Scanner<'_> {
                     self.out.paragraphs[index].anchor = attribute(reader, element, b"anchor")?;
                 }
             },
+            b"proofErr" if self.read_forms && empty => {
+                if let Some((index, ScanState::Result)) = self.complex.last()
+                    && let Some(form) = self.out.forms.last_mut()
+                    && form.field == *index
+                {
+                    form.proof.push(start..end);
+                }
+            },
             b"bookmarkStart" => {
                 if let Some(name) = attribute(reader, element, b"name")? {
                     let raw = attribute(reader, element, b"id")?;
@@ -1327,6 +1338,17 @@ impl Scanner<'_> {
     fn close_word(&mut self, local: &[u8], start: usize, end: usize) -> Result<()> {
         let depth = self.depth;
         match local {
+            b"hyperlink" if self.read_forms => {
+                if let Some(&open) = self.stack.last()
+                    && self
+                        .out
+                        .forms
+                        .last()
+                        .is_some_and(|f| f.control.start > open)
+                {
+                    self.out.form_links.push((open..end, start));
+                }
+            },
             b"t" if self.text.is_some() => {
                 let Some(open) = self.text.take() else {
                     return Ok(());

@@ -60,9 +60,10 @@ pub struct FormField {
     pub text: String,
     max_length: Option<usize>,
     input_type: Option<String>,
-    field: usize,
+    pub(super) field: usize,
+    pub(super) proof: Vec<Range<usize>>,
     name_tag: Range<usize>,
-    control: Range<usize>,
+    pub(super) control: Range<usize>,
     state: Range<usize>,
 }
 
@@ -150,6 +151,7 @@ impl FormField {
         let at = origin.offset(reader.buffer_position())?;
         let mut form = Self {
             field,
+            proof: Vec::new(),
             kind: Kind::Text,
             name: None,
             enabled: true,
@@ -405,6 +407,9 @@ impl Edit {
                 updates.push(super::Update::Text { field, text });
             }
         }
+        if change.is_none() && !fields.form_links.is_empty() {
+            fields.remove_empty_links(&mut splices);
+        }
         self.apply_field_updates(&fields, &updates, splices)
             .map_err(|error| match error {
                 Error::Refused { position, .. } => Error::FormField {
@@ -542,8 +547,13 @@ impl Fields {
         let start = bookmark.map_or(begin.run.end, |b| b.tag.end.max(begin.run.end));
         let mut put =
             |range: &Range<usize>, bytes: Vec<u8>| splices.push((range.start, range.end, bytes));
+        let region = next.run.end..end.run.start;
         let Some(change) = change else {
-            self.text_region(form.field).map_err(|_| unsupported())?;
+            let kept = if self.text_region(form.field).is_ok() {
+                Vec::new()
+            } else {
+                self.marked_result(form, region, None, p)?
+            };
             // Only remove dedicated marker and instruction runs. A run
             // sharing text with a marker must survive untouched.
             for range in [begin.run.clone(), start..next.run.end, end.run.clone()] {
@@ -555,7 +565,7 @@ impl Fields {
             let last = bookmark
                 .and_then(|b| b.end.as_ref())
                 .map_or(end.run.end, |r| r.end);
-            put(&(first..last), Vec::new());
+            put(&(first..last), kept);
             return Ok(None);
         };
         if let Some(name) = &change.name
@@ -608,7 +618,106 @@ impl Fields {
         }
         // A state change must not insert a separator or touch result runs.
         // Converting a different control still clears its previous result.
-        Ok((kind != Kind::CheckBox || replace).then_some((form.field, text)))
+        if kind == Kind::CheckBox && !replace {
+            return Ok(None);
+        }
+        if stage.separate().is_some() && !self.accepts_text(form.field) {
+            put(
+                &region,
+                self.marked_result(form, region.clone(), Some(&text), p)?,
+            );
+            return Ok(None);
+        }
+        Ok(Some((form.field, text)))
+    }
+
+    // Only proofing markers and complete Word cursor bookmarks may be
+    // ignored by the plain-run check. Keep their exact bytes on both edits.
+    fn marked_result(
+        &self,
+        form: &FormField,
+        region: Range<usize>,
+        text: Option<&str>,
+        prefix: &str,
+    ) -> FormResult<Vec<u8>> {
+        let mut marks = form.proof.clone();
+        for b in &self.bookmarks {
+            if b.empty
+                && b.name == "_GoBack"
+                && region.contains(&b.tag.start)
+                && let Some(end) = &b.end
+                && end.end <= region.end
+            {
+                marks.extend([b.tag.clone(), end.clone()]);
+            }
+        }
+        if marks.is_empty() {
+            return Err(FormRefusal::Complex);
+        }
+        marks.sort_unstable_by_key(|m| m.start);
+        let source = &self.xml[region.clone()];
+        let mut plain = source.to_vec();
+        // Blanking the markers keeps every text slot at its original offset.
+        for m in &marks {
+            if m.start < region.start || m.end > region.end {
+                return Err(FormRefusal::Complex);
+            }
+            plain[m.start - region.start..m.end - region.start].fill(b' ');
+        }
+        if plain.iter().all(u8::is_ascii_whitespace) {
+            let mut out = source.to_vec();
+            if let Some(t) = text {
+                out.extend_from_slice(text_run(prefix, &[], t).as_bytes());
+            }
+            return Ok(out);
+        }
+        let (mut wrapper, head, tail, owner) =
+            super::scan_run_region(&plain).map_err(|_| FormRefusal::Complex)?;
+        let Some(value) = text else {
+            return Ok(marks
+                .into_iter()
+                .flat_map(|m| self.xml[m].iter().copied())
+                .collect());
+        };
+        wrapper[head..head + source.len()].copy_from_slice(source);
+        let rewritten = super::super::rewrite_text_owner(&wrapper, &owner, value)
+            .map_err(|_| FormRefusal::Complex)?;
+        Ok(rewritten[head..rewritten.len() - tail].to_vec())
+    }
+
+    // The selected fields can share a hyperlink. Drop the wrapper only
+    // when the removals together cover every non-whitespace child.
+    fn remove_empty_links(&self, splices: &mut [(usize, usize, Vec<u8>)]) {
+        splices.sort_unstable_by_key(|s| s.0);
+        for (link, close) in &self.form_links {
+            let first = splices.partition_point(|s| s.0 < link.start);
+            let last = splices.partition_point(|s| s.0 < *close);
+            if first == last {
+                continue;
+            }
+            let mut reader = quick_xml::Reader::from_reader(&self.xml[link.clone()]);
+            if !matches!(reader.read_event(), Ok(Event::Start(_))) {
+                continue;
+            }
+            let Some(offset) = ReaderOrigin::NONE.offset(reader.buffer_position()) else {
+                continue;
+            };
+            let mut at = link.start + offset;
+            let blank = |a, b| {
+                self.xml
+                    .get(a..b)
+                    .is_some_and(|s| s.iter().all(u8::is_ascii_whitespace))
+            };
+            if splices[first..last].iter().all(|(start, end, _)| {
+                let empty = blank(at, *start);
+                at = *end;
+                empty
+            }) && blank(at, *close)
+            {
+                splices[first].0 = link.start;
+                splices[last - 1].1 = link.end;
+            }
+        }
     }
 }
 

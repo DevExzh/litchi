@@ -148,3 +148,55 @@ fn generated_names_skip_bookmarks_and_rename_both_layouts() {
         assert!(!xml(&target).contains("ff_7"));
     }
 }
+
+#[test]
+fn proofing_and_cursor_markers_survive_setting_and_removing_the_result() {
+    let start = r#"<w:proofErr w:type="spellStart"/>"#;
+    let end = r#"<w:proofErr w:type="spellEnd"/>"#;
+    let cursor = r#"<w:bookmarkStart w:id="3" w:name="_GoBack"/><w:bookmarkEnd w:id="3"/>"#;
+    let result =
+        format!(r#"{SEP}{start}<w:r><w:rPr><w:b/></w:rPr><w:t>old</w:t></w:r>{end}{cursor}"#);
+    let source = document(&field("FORMTEXT", "<w:textInput/>", &result));
+    let change = FormChange {
+        text: Some("changed".into()),
+        ..FormChange::default()
+    };
+    let updated = edit(&source, Some(&change));
+    assert_eq!(updated.form_fields().unwrap()[0].text, "changed");
+    assert!(xml(&updated).contains("<w:b/>"));
+    let removed = edit(&updated, None);
+    assert!(removed.form_fields().unwrap().is_empty());
+    for target in [&updated, &removed] {
+        for marker in [start, end, cursor] {
+            assert_eq!(xml(target).matches(marker).count(), 1);
+        }
+    }
+    let other = document(&field(
+        "FORMTEXT",
+        "<w:textInput/>",
+        &result.replace("_GoBack", "Other"),
+    ));
+    for action in [None, Some(&change)] {
+        assert!(other.edit().change_form_fields(&[0], action).is_err());
+    }
+}
+
+#[test]
+fn removal_only_unwraps_a_hyperlink_with_no_remaining_content() {
+    let control = field("FORMTEXT", "<w:textInput/>", SEP);
+    let link = |other: &str| {
+        document(&format!(
+            r#"<w:hyperlink w:anchor="A"> {control}{other} </w:hyperlink>"#
+        ))
+    };
+    assert_eq!(xml(&edit(&link(""), None)), xml(&document("")));
+    let kept = edit(&link("<w:r><w:t>keep</w:t></w:r>"), None);
+    assert!(
+        xml(&kept)
+            .contains(r#"<w:hyperlink w:anchor="A"> <w:r><w:t>keep</w:t></w:r> </w:hyperlink>"#)
+    );
+    let source = link(&control);
+    let mut both = source.edit();
+    both.change_form_fields(&[1, 0], None).unwrap();
+    assert_eq!(xml(both.projected()), xml(&document("")));
+}
