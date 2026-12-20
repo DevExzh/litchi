@@ -77,9 +77,24 @@ impl FormField {
                 .is_some_and(|word| word.eq_ignore_ascii_case(code(self.kind)))
     }
 
-    // A fork of the namespace-aware reader at the ffData start tag keeps
+    // A fork of the namespace-aware reader at a begin marker keeps
     // the exact offsets for edits without retaining markup for ordinary runs.
     pub(super) fn read(mut reader: NsReader<&[u8]>, field: usize, xml: &[u8]) -> Option<Self> {
+        // ffData is a direct child of fldChar (ECMA-376 Part 1 §17.16.18).
+        loop {
+            let event = reader.read_event().ok()?;
+            let (ns, event) = reader.resolver().resolve_event(event);
+            match event {
+                Event::Start(tag)
+                    if is_wordprocessing_namespace(&ns)
+                        && tag.local_name().as_ref() == b"ffData" =>
+                {
+                    break;
+                },
+                Event::Comment(_) | Event::Text(_) => {},
+                _ => return None,
+            }
+        }
         let origin = ReaderOrigin::of(xml);
         let at = origin.offset(reader.buffer_position())?;
         let mut form = Self {
@@ -459,14 +474,16 @@ impl Fields {
                 instruction_run(p, &format!(" {} ", code(kind))).into_bytes(),
             );
         }
-        let whole =
-            replace || kind == Kind::CheckBox && self.xml[form.control.clone()].ends_with(b"/>");
-        let (markup, text) = change.render(p, kind, (!whole).then_some(form))?;
-        if whole || kind != Kind::Text {
+        let (markup, text) = change.render(p, kind, (!replace).then_some(form))?;
+        if replace {
+            put(&form.control, markup.into_bytes());
+        } else if kind == Kind::CheckBox && self.xml[form.control.clone()].ends_with(b"/>") {
             put(
-                if whole { &form.control } else { &form.state },
-                markup.into_bytes(),
+                &form.control,
+                format!("<{p}checkBox><{p}sizeAuto/>{markup}</{p}checkBox>").into_bytes(),
             );
+        } else if kind != Kind::Text {
+            put(&form.state, markup.into_bytes());
         }
         Ok(Some((form.field, text)))
     }

@@ -1193,15 +1193,6 @@ impl Scanner<'_> {
                     markers: Vec::new(),
                 });
             },
-            b"ffData" if self.read_forms && !empty => {
-                if let Some(run) = self.runs.last()
-                    && depth == run.depth + 2
-                    && let Some(&(field, MarkerKind::Begin, None)) = run.markers.last()
-                    && let Some(form) = FormField::read(reader.clone(), field, self.xml)
-                {
-                    self.out.forms.push(form);
-                }
-            },
             b"fldSimple" if !self.paragraphs.is_empty() => {
                 let instruction = attribute(reader, element, b"instr")?.unwrap_or_default();
                 let paragraph = self.current_paragraph().unwrap_or_default();
@@ -1281,6 +1272,12 @@ impl Scanner<'_> {
                     },
                 };
                 let index = self.new_field(field)?;
+                if self.read_forms
+                    && character.is_none()
+                    && let Some(form) = FormField::read(reader.clone(), index, self.xml)
+                {
+                    self.out.forms.push(form);
+                }
                 self.complex.push((index, ScanState::Instruction));
                 if let Some(run) = self.runs.last_mut() {
                     run.markers.push((index, MarkerKind::Begin, character));

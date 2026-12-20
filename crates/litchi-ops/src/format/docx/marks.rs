@@ -339,6 +339,10 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::FormField) => {
             let mut all = forms(docx)?;
             let picked = match select {
+                Select::Name { name, .. } => Some(
+                    all.iter()
+                        .position(|form| form.name.as_deref() == Some(*name)),
+                ),
                 Select::Identity(ids) => Some(
                     all.iter()
                         .position(|form| ids.iter().all(|(_, v)| form.name.as_deref() == Some(v))),

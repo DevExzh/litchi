@@ -974,7 +974,7 @@ fn word_form_fields_keep_defaults_and_update_results() {
         assert_eq!(text["enabled"], "true");
         assert_eq!(text["hasFormFieldData"], "true");
         assert!(doc_xml(&file).contains("HELP_TEXT_010"));
-        assert!(file.get("/bookmark[Message]").is_ok());
+        assert!(file.get("/bookmark[@name=Message]").is_ok());
         let drop = "/formfield[3]";
         let file = reopened(&put(&file, drop, "result", "1"));
         let menu = values(&file, drop);
