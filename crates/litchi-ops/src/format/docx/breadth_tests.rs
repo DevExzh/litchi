@@ -947,3 +947,287 @@ fn protected_cell_reports_the_first_change_before_any_later_error() {
         }
     }
 }
+
+#[test]
+fn bookmark_ends_close_only_open_starts_in_story_order() {
+    use crate::NewNode;
+    for eager in [false, true] {
+        let file = open(
+            r#"<w:p/><w:p><w:bookmarkStart w:id="2" w:name="A"/><w:bookmarkStart w:id="3" w:name="A"/></w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"#,
+            eager,
+        );
+        let end = || NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "A");
+        assert!(file.add("/body/p[1]", end()).is_err());
+        let one = file.add("/body/p[3]", end()).unwrap();
+        assert_eq!(values(&one, "/bookmarkEnd[1]")["id"], "3");
+        assert!(
+            one.add(
+                "/body/p[3]",
+                NewNode::wire("bookmarkEnd").prop(Key::wire("id"), 3)
+            )
+            .is_err()
+        );
+        let two = reopened(&one.add("/body/p[3]", end()).unwrap());
+        assert_eq!(values(&two, "/body/p[3]/bookmarkEnd[2]")["id"], "2");
+        assert_eq!(two.query("bookmarkEnd").unwrap().count(), 2);
+        assert!(two.add("/body/p[3]", end()).is_err());
+        assert_eq!(two.query("bookmarkEnd[id=3]").unwrap().count(), 1);
+        let removed = two
+            .remove(crate::path::raw::path("/bookmarkEnd[@id=3]").unwrap())
+            .unwrap();
+        assert_eq!(removed.text().unwrap(), file.text().unwrap());
+        assert_eq!(values(&removed, "/bookmarkEnd[1]")["id"], "2");
+        assert!(doc_xml(&removed).contains(r#"<w:bookmarkStart w:id="3""#));
+        let repaired = removed.add("/body/p[3]", end()).unwrap();
+        assert_eq!(values(&repaired, "/bookmarkEnd[2]")["id"], "3");
+    }
+}
+
+#[test]
+fn range_markers_require_an_existing_paragraph() {
+    let file = open(
+        r#"<w:p><w:bookmarkStart w:id="6" w:name="here"/></w:p><w:tbl><w:tr><w:tc><w:p><x:bookmarkEnd xmlns:x="urn:foreign" w:id="6"/></w:p></w:tc></w:tr></w:tbl>"#,
+        false,
+    );
+    let before = file.to_bytes().unwrap();
+    for parent in ["/body", "/body/tbl[1]/tr[1]/tc[1]"] {
+        for (kind, id) in [("bookmarkEnd", 6), ("permStart", 7), ("permEnd", 8)] {
+            let node = crate::NewNode::wire(kind).prop(Key::wire("id"), id);
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.code(), crate::Code::UnsupportedCapability);
+            assert!(error.message().contains("under an existing paragraph"));
+        }
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let added = file
+        .add(
+            "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+            crate::NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "here"),
+        )
+        .unwrap();
+    assert_eq!(values(&added, "/bookmarkEnd[1]")["id"], "6");
+    assert_eq!(
+        added.get(&added.path).unwrap().path().to_string(),
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]/bookmarkEnd[1]"
+    );
+}
+
+#[test]
+fn permission_markers_retain_foreign_attributes_and_validate_ids() {
+    use crate::NewNode;
+    let file = open(
+        r#"<w:p><w:permStart xmlns:z="urn:other" z:ed="keep" w:id="7" w:ed="you"/></w:p><w:p/>"#,
+        false,
+    );
+    let original = file.to_bytes().unwrap();
+    let start = "/body/p[1]/permStart[1]";
+    assert_eq!(
+        file.get(crate::path::raw::path("/body/p[1]/permStart[@id=7]").unwrap())
+            .unwrap()
+            .path()
+            .to_string(),
+        start
+    );
+    assert_eq!(values(&file, start)["ed"], "you");
+    assert_eq!(file.to_bytes().unwrap(), original);
+    assert!(file.set(start, props! {Key::wire("id") => 3}).is_err());
+    assert!(
+        file.set(start, props! {Key::wire("colFirst") => 0})
+            .is_err()
+    );
+    let changed = put(&file, start, "ed", "a&b");
+    assert!(doc_xml(&changed).contains(r#"z:ed="keep""#));
+    let marker = |kind: &'static str, id: i64| NewNode::wire(kind).prop(Key::wire("id"), id);
+    assert!(changed.add("/body/p[2]", marker("permEnd", 8)).is_err());
+    assert!(changed.add("/body/p[2]", marker("permStart", 7)).is_err());
+    let closed = reopened(&changed.add("/body/p[2]", marker("permEnd", 7)).unwrap());
+    assert_eq!(values(&closed, start)["ed"], "a&b");
+    assert_eq!(values(&closed, "/body/p[2]/permEnd[1]")["id"], "7");
+    let end = "/body/p[2]/permEnd[1]";
+    let without_start = reopened(&closed.remove(start).unwrap());
+    assert_eq!(values(&without_start, end)["id"], "7");
+    let repaired = without_start
+        .add("/body/p[1]", marker("permStart", 7))
+        .unwrap();
+    assert_eq!(values(&repaired, start)["id"], "7");
+    let without_end = reopened(
+        &closed
+            .remove(crate::path::raw::path("/body/p[2]/permEnd[@id=7]").unwrap())
+            .unwrap(),
+    );
+    assert_eq!(values(&without_end, start)["ed"], "a&b");
+    let repaired = without_end.add("/body/p[2]", marker("permEnd", 7)).unwrap();
+    assert_eq!(values(&repaired, end)["id"], "7");
+    let removed = without_end.remove(start).unwrap();
+    assert!(!doc_xml(&removed).contains("w:perm"));
+    let added = removed
+        .add(
+            "/body/p[1]",
+            marker("permStart", 8)
+                .prop(Key::wire("edGrp"), "everyone")
+                .prop(Key::wire("colFirst"), 0)
+                .prop(Key::wire("colLast"), 2),
+        )
+        .unwrap();
+    let props = values(&added, "/body/p[1]/permStart[1]");
+    assert_eq!(props["edGrp"], "everyone");
+    assert_eq!(props["colFirst"], "0");
+    assert_eq!(props["colLast"], "2");
+    assert!(
+        added
+            .set(start, props! {Key::wire("colFirst") => 3})
+            .is_err()
+    );
+    let narrowed = put(&added, start, "colFirst", "1");
+    assert_eq!(values(&narrowed, start)["colFirst"], "1");
+    assert!(
+        added
+            .add(
+                "/body/p[1]",
+                marker("permStart", 9).prop(Key::wire("edGrp"), "nobody")
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn positional_tabs_are_distinct_from_tab_stops_and_keep_mixed_run_content() {
+    use crate::{NewNode, Placement};
+    let file = open(
+        r#"<w:p><w:r><w:t>A</w:t><w:ptab w:alignment="left" w:leader="dot" w:relativeTo="indent" w:extra="x"></w:ptab><w:t>B</w:t></w:r></w:p>"#,
+        true,
+    );
+    let path = "/body/p[1]/ptab[1]";
+    let f = reopened(&put(&file, path, "align", "center"));
+    assert_eq!(values(&f, path)["relativeTo"], "indent");
+    assert!(doc_xml(&f).contains(r#"w:extra="x""#));
+    assert!(doc_xml(&f).contains(r#"w:alignment="center""#));
+    let f = f.remove(path).unwrap();
+    assert_eq!(f.text().unwrap().trim(), "AB");
+    let tab = || NewNode::wire("positionaltab").prop(Key::wire("alignment"), "right");
+    let f = f
+        .add(
+            "/body/p[1]",
+            tab().at(Placement::before("/body/p[1]/r[1]").unwrap()),
+        )
+        .unwrap();
+    assert_eq!(values(&f, path)["relativeTo"], "margin");
+    assert_eq!(values(&f, path)["leader"], "none");
+    assert_eq!(f.query("ptab").unwrap().count(), 1);
+    assert!(f.add("/body/p[1]", NewNode::wire("ptab")).is_err());
+    assert!(f.set(path, props! {Key::wire("leader")=>"heavy"}).is_err());
+    let header = f
+        .add("/", NewNode::wire("header").prop(Key::wire("text"), "Top"))
+        .unwrap();
+    let with_tab = header.add("/header[1]/p[1]", tab()).unwrap();
+    let header_tab = "/header[1]/p[1]/ptab[1]";
+    let changed = reopened(&put(&with_tab, header_tab, "leader", "middleDot"));
+    assert_eq!(values(&changed, header_tab)["leader"], "middleDot");
+    assert!(changed.remove(header_tab).unwrap().get(header_tab).is_err());
+}
+
+#[test]
+fn marker_refusals_name_the_paragraph_and_reason() {
+    use crate::{Code, NewNode};
+    let file = open(
+        r#"<w:p/><w:p><w:bookmarkStart w:id="3" w:name="here"/><w:bookmarkEnd w:id="3"/></w:p><w:p/>"#,
+        false,
+    );
+    let path = "/body/p[3]";
+    for (kind, id, reason) in [
+        ("bookmarkEnd", 3, "already has an end"),
+        ("permEnd", 7, "open start"),
+        ("bookmarkEnd", 8, "open start"),
+    ] {
+        let err = file
+            .add(path, NewNode::wire(kind).prop(Key::wire("id"), id))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(
+            err.message().contains(path) && err.message().contains(reason),
+            "{err}"
+        );
+    }
+    let xml =
+        format!(r#"<document xmlns="{W}"><body><p/><p><permStart id="7"/></p></body></document>"#);
+    let unprefixed = crate::open_bytes(package(&xml, None)).unwrap();
+    let err = unprefixed
+        .set(
+            "/body/p[2]/permStart[1]",
+            props! { Key::wire("ed") => "Bob" },
+        )
+        .unwrap_err();
+    assert!(
+        err.message().contains("/body/p[2]") && err.message().contains("prefixed"),
+        "{err}"
+    );
+}
+
+#[test]
+fn marker_numbers_fit_word_and_permission_ids_are_unique_across_stories() {
+    use crate::{Code, NewNode};
+    let limit = i64::from(i32::MAX);
+    let file = open(
+        r#"<w:p/><w:p><w:bookmarkStart w:id="2147483648" w:name="large"/></w:p><w:sectPr/>"#,
+        true,
+    );
+    let path = "/body/p[2]";
+    for kind in ["bookmarkEnd", "permStart", "permEnd"] {
+        let err = file
+            .add(path, NewNode::wire(kind).prop(Key::wire("id"), limit + 1))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(err.message().contains("2147483647"), "{err}");
+    }
+    assert!(
+        file.add(
+            path,
+            NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "large")
+        )
+        .is_err()
+    );
+    let start = |id: i64| NewNode::wire("permStart").prop(Key::wire("id"), id);
+    let file = file
+        .add(
+            path,
+            start(limit)
+                .prop(Key::wire("colFirst"), 0)
+                .prop(Key::wire("colLast"), limit),
+        )
+        .unwrap();
+    for key in ["colFirst", "colLast"] {
+        let err = file
+            .set("/body/p[2]/permStart[1]", props! {Key::wire(key)=>limit+1})
+            .unwrap_err();
+        assert!(err.message().contains("2147483647"), "{err}");
+    }
+    let file = file
+        .add(
+            "/",
+            NewNode::wire("header").prop(Key::wire("text"), "Header"),
+        )
+        .unwrap();
+    let header = "/header[1]/p[1]";
+    let err = file.add(header, start(limit)).unwrap_err();
+    assert!(
+        err.message().contains(header) && err.message().contains("already in use"),
+        "{err}"
+    );
+    assert!(
+        file.add(
+            header,
+            NewNode::wire("permEnd").prop(Key::wire("id"), limit)
+        )
+        .is_err()
+    );
+    let file = file.add(header, start(1)).unwrap();
+    let err = file.add(path, start(1)).unwrap_err();
+    assert!(
+        err.message().contains(path) && err.message().contains("already in use"),
+        "{err}"
+    );
+    assert!(
+        file.add(header, NewNode::wire("permEnd").prop(Key::wire("id"), 1))
+            .is_ok()
+    );
+}

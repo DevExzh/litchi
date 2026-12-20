@@ -48,7 +48,7 @@ pub(crate) use element::{
 };
 pub use element::{
     ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION, NewCell, NewTable,
-    ParagraphEquation,
+    ParagraphEquation, marks,
 };
 #[cfg(feature = "equation")]
 pub(crate) use element::{ObjectMarkup, ObjectRewrite};

@@ -1105,7 +1105,7 @@ fn capabilities_match_live_paths_queries_and_views() {
     // and a watermark in a built document's header.
     let marked = crate::open_bytes(package(
         &format!(
-            r#"<w:document {NAMESPACES} xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:bookmarkStart w:id="1" w:name="Intro"/><w:r><w:t>One</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:br w:type="page"/></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p><w:p><w:fldSimple w:instr=" TOC \o &quot;1-3&quot; \h "><w:r><w:t>Contents</w:t></w:r></w:fldSimple></w:p><w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1828800" cy="914400"/><wp:docPr id="7" name="Box 7"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr id="7" name="Box 7"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p><w:sectPr/></w:body></w:document>"#
+            r#"<w:document {NAMESPACES} xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:bookmarkStart w:id="1" w:name="Intro"/><w:permStart w:id="2" w:edGrp="everyone"/><w:r><w:t>One</w:t></w:r><w:permEnd w:id="2"/><w:bookmarkEnd w:id="1"/><w:r><w:br w:type="page"/></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p><w:p><w:fldSimple w:instr=" TOC \o &quot;1-3&quot; \h "><w:r><w:t>Contents</w:t></w:r></w:fldSimple></w:p><w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1828800" cy="914400"/><wp:docPr id="7" name="Box 7"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr id="7" name="Box 7"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p><w:sectPr/></w:body></w:document>"#
         ),
         None,
     ))
@@ -1171,13 +1171,22 @@ fn capabilities_match_live_paths_queries_and_views() {
         )
         .expect("add a footnote")
         .into_file();
-    let parted = parted
+    let mut parted = parted
         .add(
             "/body/p[1]",
             crate::NewNode::wire("endnote").prop(crate::Key::wire("text"), "End"),
         )
         .expect("add an endnote")
         .into_file();
+    for path in ["/body/p[1]", "/header[1]/p[1]", "/footer[1]/p[1]"] {
+        parted = parted
+            .add(
+                path,
+                crate::NewNode::wire("ptab").prop(crate::Key::wire("align"), "center"),
+            )
+            .expect("add a positional tab")
+            .into_file();
+    }
     let objects = breadth::document(false);
     let file_for = |name: &str| {
         if matches!(
@@ -1194,6 +1203,7 @@ fn capabilities_match_live_paths_queries_and_views() {
                 | "footnote"
                 | "endnotes"
                 | "endnote"
+                | "ptab"
         ) {
             &parted
         } else if matches!(name, "comments" | "comment") {
@@ -1210,7 +1220,15 @@ fn capabilities_match_live_paths_queries_and_views() {
             &smartart
         } else if matches!(
             name,
-            "tab" | "break" | "bookmark" | "field" | "toc" | "textbox"
+            "tab"
+                | "break"
+                | "bookmark"
+                | "bookmarkEnd"
+                | "permStart"
+                | "permEnd"
+                | "field"
+                | "toc"
+                | "textbox"
         ) {
             &marked
         } else if name == "watermark" {
