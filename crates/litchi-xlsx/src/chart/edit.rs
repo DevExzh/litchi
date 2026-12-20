@@ -817,7 +817,7 @@ fn free_name(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<PackURI
     for index in 1_u32..=1_000_000 {
         let candidate = PackURI::new(format!("{prefix}{index}{suffix}"))
             .map_err(|error| invalid(error.to_string()))?;
-        if !package.contains_part(&candidate) {
+        if package.part_metadata(&candidate).is_none() {
             return Ok(candidate);
         }
     }
@@ -1482,6 +1482,18 @@ mod tests {
             .with_series(Series::new("S", vec![1.0, 2.0]))
             .to_xml(None)
             .unwrap()
+    }
+
+    #[test]
+    fn chart_name_skips_case_equivalent_parts() {
+        let mut package = OpcPackage::new();
+        package.add_part(Box::new(BlobPart::new(
+            PackURI::new("/XL/charts/Chart1.XML").unwrap(),
+            ct::DML_CHART.into(),
+            chart("Original"),
+        )));
+        let name = free_name(&package, "/xl/charts/chart", ".xml").unwrap();
+        assert_eq!(name.as_str(), "/xl/charts/chart2.xml");
     }
 
     #[test]
