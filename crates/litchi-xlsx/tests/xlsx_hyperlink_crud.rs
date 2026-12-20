@@ -324,6 +324,10 @@ fn package_preserves_excel_controls_and_ole_objects_when_inserting_links() {
         let (before, rest) = xml.split_once("<hyperlinks>").unwrap();
         let (_, after) = rest.split_once("</hyperlinks>").unwrap();
         assert!(after.starts_with("<pageMargins"));
+        // Package serialization drops the line break after the XML declaration.
+        // Compare the entire worksheet element outside the inserted links.
+        let before = &before[before.find("<worksheet").unwrap()..];
+        let original = &original[original.find("<worksheet").unwrap()..];
         assert_eq!(format!("{before}{after}"), original);
     }
 }
