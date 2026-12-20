@@ -71,6 +71,204 @@ mod tests {
         evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap()
     }
 
+    fn check_error(engine: &TestEngine, formula: &str, code: &str, kind: i64) {
+        let na = code == "#N/A";
+        for (expr, expected) in [
+            (formula.to_owned(), error(code)),
+            (format!("ISNA({formula})"), CellValue::Bool(na)),
+            (
+                format!(r#"IFNA({formula},"none")"#),
+                if na { text("none") } else { error(code) },
+            ),
+            (format!("ERROR.TYPE({formula})"), CellValue::Int(kind)),
+        ] {
+            assert_eq!(eval(engine, &expr), expected, "{expr}");
+        }
+    }
+
+    #[test]
+    fn exact_text_matches_ignore_case_and_keep_the_search_direction() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 1, 2, text("Éclair"));
+        engine.set_cell("Sheet1", 3, 2, text("éclair"));
+        for (formula, expected) in [
+            (r#"MATCH("éCLAIR",B1:B3,0)"#, CellValue::Int(1)),
+            (r#"XMATCH("ÉCLAIR",B1:B3,0,-1)"#, CellValue::Int(3)),
+            (r#"VLOOKUP("X",F1:F3,1,FALSE)"#, text("x")),
+            (r#"HLOOKUP("Q",A11:C11,1,FALSE)"#, text("q")),
+            (
+                r#"XLOOKUP("ÉCLAIR",B1:B3,A1:A3,0,0,-1)"#,
+                CellValue::Int(30),
+            ),
+            (r#"LOOKUP("Q",A11:C11,A10:C10)"#, CellValue::Int(20)),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+            assert_eq!(
+                eval(&engine, &format!("ISNA({formula})")),
+                CellValue::Bool(false),
+                "{formula}"
+            );
+            assert_eq!(
+                eval(&engine, &format!("IFNA({formula},0)")),
+                expected,
+                "{formula}"
+            );
+            assert_eq!(
+                eval(&engine, &format!("ERROR.TYPE({formula})")),
+                error("#N/A"),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_text_matches_fold_one_character_at_a_time() {
+        let engine = engine();
+        for (key, query) in [
+            ("straße", "STRAßE"),
+            ("İstanbul", "İSTANBUL"),
+            ("ı", "I"),
+            ("σοφος", "ΣΟΦΟΣ"),
+            ("σοφος", "σοφοσ"),
+            ("ＡＢＣ", "ａｂｃ"),
+            ("Ǆ", "ǆ"),
+            ("Ǆ", "ǅ"),
+        ] {
+            engine.set_cell("Sheet1", 1, 1, text(key));
+            let formula = format!(r#"MATCH("{query}",A1:A1,0)"#);
+            assert_eq!(
+                eval(&engine, &formula),
+                CellValue::Int(1),
+                "{key}: {formula}"
+            );
+        }
+        for (key, query) in [
+            ("straße", "STRASSE"),
+            ("straße", "strasse"),
+            ("ﬁ", "FI"),
+            ("ŉ", "ʼN"),
+            ("İstanbul", "ISTANBUL"),
+            ("İstanbul", "istanbul"),
+            ("ＡＢＣ", "abc"),
+        ] {
+            engine.set_cell("Sheet1", 1, 1, text(key));
+            check_error(&engine, &format!(r#"MATCH("{query}",A1:A1,0)"#), "#N/A", 7);
+        }
+        engine.set_cell("Sheet1", 1, 1, text("straße"));
+        assert_eq!(
+            eval(&engine, r#"XLOOKUP("STRASSE",A1:A3,B1:B3,"n",0,-1)"#),
+            text("n")
+        );
+    }
+
+    #[test]
+    fn table_indices_coerce_and_truncate_arithmetic_operands() {
+        let engine = engine();
+        for (formula, expected) in [
+            (r#"VLOOKUP(10,A1:B3,"2",FALSE)"#, text("a")),
+            ("VLOOKUP(10,A1:B3,TRUE,FALSE)", CellValue::Int(10)),
+            ("VLOOKUP(10,A1:B3,2.7,FALSE)", text("a")),
+            (r#"HLOOKUP(10,A10:C11,"2",FALSE)"#, text("p")),
+            ("HLOOKUP(10,A10:C11,TRUE,FALSE)", CellValue::Int(10)),
+            (r#"HLOOKUP(10,A10:C11,"2.7",FALSE)"#, text("p")),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        for formula in [
+            "VLOOKUP(10,A1:B3,Z99,FALSE)",
+            "HLOOKUP(10,A10:C11,Z99,FALSE)",
+        ] {
+            check_error(&engine, formula, "#VALUE!", 3);
+        }
+    }
+
+    #[test]
+    fn lookup_errors_precede_unsupported_approximate_modes() {
+        let engine = engine();
+        for formula in [
+            "MATCH(D1,A1:A3,1)",
+            "MATCH(D1,A1:A3,-1)",
+            "VLOOKUP(D1,A1:B3,2,TRUE)",
+            "HLOOKUP(D1,A10:C11,2,TRUE)",
+        ] {
+            check_error(&engine, formula, "#DIV/0!", 2);
+        }
+        for formula in [
+            "MATCH(10,A1:A3,1)",
+            "VLOOKUP(10,A1:B3,2,TRUE)",
+            "HLOOKUP(10,A10:C11,2,TRUE)",
+        ] {
+            assert!(
+                matches!(eval(&engine, formula), CellValue::Error(msg) if msg.contains("only supports")),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_matches_distinguish_numbers_and_numeric_text() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 2, 1, text("10"));
+        for formula in [
+            r#"MATCH("10",A10:C10,0)"#,
+            "XMATCH(10,A2:A3)",
+            r#"VLOOKUP("30",A1:B3,2,FALSE)"#,
+            r#"HLOOKUP("20",A10:C11,2,FALSE)"#,
+            "XLOOKUP(10,A2:A3,B2:B3)",
+            "LOOKUP(10,A2:A2)",
+        ] {
+            check_error(&engine, formula, "#N/A", 7);
+        }
+        assert_eq!(eval(&engine, r#"MATCH("10",A1:A2,0)"#), CellValue::Int(2));
+        assert_eq!(eval(&engine, "XMATCH(5+5,A1:A2,0,-1)"), CellValue::Int(1));
+        assert_eq!(eval(&engine, "LOOKUP(10,A1:A2,B1:B2)"), text("a"));
+        assert_eq!(eval(&engine, r#"LOOKUP("10",A1:A2,B1:B2)"#), text("b"));
+    }
+
+    #[test]
+    fn unresolved_lookup_arrays_are_name_errors() {
+        let engine = engine();
+        for formula in [
+            "MATCH(1,MissingKeys,0)",
+            "XMATCH(1,MissingKeys)",
+            "VLOOKUP(1,MissingKeys,2,FALSE)",
+            "HLOOKUP(1,MissingKeys,2,FALSE)",
+            "LOOKUP(1,MissingKeys)",
+            "LOOKUP(1,A1:A3,MissingValues)",
+            "XLOOKUP(1,MissingKeys,B1:B3,0)",
+            "XLOOKUP(1,A1:A3,MissingValues,0)",
+        ] {
+            check_error(&engine, formula, "#NAME?", 5);
+        }
+    }
+
+    #[test]
+    fn invalid_arguments_take_precedence_over_lookup_errors() {
+        let engine = engine();
+        for (formula, code, kind) in [
+            ("MATCH(10,A1:B3,0)", "#N/A", 7),
+            ("MATCH(D1,A1:B3,0)", "#N/A", 7),
+            ("MATCH(D1,A1:B3,1)", "#N/A", 7),
+            ("MATCH(D1,A1:A3,#N/A)", "#N/A", 7),
+            ("MATCH(D1,MissingKeys,0)", "#NAME?", 5),
+            ("XMATCH(D1,A1:B3)", "#VALUE!", 3),
+            ("XMATCH(D1,A1:A3,7)", "#VALUE!", 3),
+            ("XMATCH(D1,A1:A3,0,#N/A)", "#N/A", 7),
+            ("VLOOKUP(D1,A1:B3,0,FALSE)", "#VALUE!", 3),
+            ("VLOOKUP(D1,A1:B3,3,FALSE)", "#REF!", 4),
+            ("VLOOKUP(D1,A1:B3,#N/A,FALSE)", "#N/A", 7),
+            ("VLOOKUP(D1,A1:B3,2,#N/A)", "#N/A", 7),
+            ("VLOOKUP(D1,A1:B3,3,TRUE)", "#REF!", 4),
+            ("HLOOKUP(D1,NoSuch,2,0)", "#NAME?", 5),
+            ("HLOOKUP(D1,A10:C11,0,FALSE)", "#VALUE!", 3),
+            ("HLOOKUP(D1,A10:C11,3,TRUE)", "#REF!", 4),
+            ("HLOOKUP(D1,A10:C11,#N/A,FALSE)", "#N/A", 7),
+            ("HLOOKUP(D1,A10:C11,2,#N/A)", "#N/A", 7),
+        ] {
+            check_error(&engine, formula, code, kind);
+        }
+    }
+
     #[test]
     fn misses_are_na() {
         let engine = engine();

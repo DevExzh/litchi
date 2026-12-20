@@ -3,8 +3,8 @@ use std::cmp::Ordering;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_number};
-use super::helpers::is_1d;
+use super::super::{EvalCtx, evaluate_expression, to_number};
+use super::helpers::{flatten_lookup_array, is_1d, name_error};
 
 /// Sort-rank buckets used by Excel's approximate-match ordering:
 /// empty < number < text < boolean. Error values are never compared.
@@ -62,13 +62,17 @@ pub(crate) fn eval_lookup(
         return Ok(lookup_val);
     }
 
-    let lookup_vector = flatten_range_expr(ctx, current_sheet, &args[1])?;
+    let Some(lookup_vector) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
+    };
     if !is_1d(&lookup_vector) {
         return Ok(CellValue::Error("#N/A".to_string()));
     }
 
     let result_values = if args.len() == 3 {
-        let result_vector = flatten_range_expr(ctx, current_sheet, &args[2])?;
+        let Some(result_vector) = flatten_lookup_array(ctx, current_sheet, &args[2])? else {
+            return Ok(name_error());
+        };
         if !is_1d(&result_vector) || result_vector.values.len() != lookup_vector.values.len() {
             return Ok(CellValue::Error("#N/A".to_string()));
         }
