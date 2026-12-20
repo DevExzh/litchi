@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::mce;
 use litchi_opc::Relationships;
 use litchi_opc::constants::relationship_type as rt;
 use quick_xml::XmlVersion;
@@ -10,7 +11,7 @@ use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use super::model::{Hyperlink, HyperlinkReference, validate_text};
-use crate::error::{Result, allocation, invalid};
+use crate::error::{Error, Result, allocation, invalid};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 const TRANSITIONAL_MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -134,6 +135,7 @@ fn parse_with_event_limit(
     let mut seen_container = false;
     let mut container_depth = None;
     let mut open_hyperlink_depth = None;
+    let mut in_direct_alternate = false;
     let mut hyperlinks = Vec::new();
     let mut ranges = HashSet::new();
     let mut used_relationships = HashSet::<String>::new();
@@ -157,6 +159,12 @@ fn parse_with_event_limit(
             Event::Start(element) => {
                 let local = decode_element_local(&element)?;
                 let namespace = resolve_namespace(&namespace)?;
+                if depth == 1
+                    && local == "AlternateContent"
+                    && let Some(uri) = &namespace
+                {
+                    in_direct_alternate = decoded_namespace(uri.as_bytes())? == mce::NAMESPACE;
+                }
                 open_names.push(element.name().as_ref().to_vec().into_boxed_slice());
                 if depth == 0 {
                     if phase != RootPhase::Prolog {
@@ -198,9 +206,7 @@ fn parse_with_event_limit(
                 } else if matches!(local.as_str(), "hyperlinks" | "hyperlink")
                     && namespace.as_deref().is_some_and(is_main_namespace)
                 {
-                    return Err(invalid(
-                        "XLSX hyperlink owner is not a direct worksheet child",
-                    ));
+                    return Err(nested_link_error(in_direct_alternate));
                 }
                 depth = depth
                     .checked_add(1)
@@ -251,9 +257,7 @@ fn parse_with_event_limit(
                 } else if matches!(local.as_str(), "hyperlinks" | "hyperlink")
                     && namespace.as_deref().is_some_and(is_main_namespace)
                 {
-                    return Err(invalid(
-                        "XLSX hyperlink owner is not a direct worksheet child",
-                    ));
+                    return Err(nested_link_error(in_direct_alternate));
                 }
             },
             Event::End(element) => {
@@ -272,6 +276,9 @@ fn parse_with_event_limit(
                 }
                 if container_depth == Some(depth) {
                     container_depth = None;
+                }
+                if depth == 2 {
+                    in_direct_alternate = false;
                 }
                 if depth == 1 {
                     phase = RootPhase::Closed;
@@ -522,6 +529,20 @@ fn push_hyperlink(
 
 fn is_main_namespace(namespace: &str) -> bool {
     matches!(namespace, TRANSITIONAL_MAIN | STRICT_MAIN)
+}
+
+pub(super) fn conditional_links() -> Error {
+    Error::Unsupported {
+        feature: "editing hyperlinks that depend on an mc:AlternateContent branch",
+    }
+}
+
+fn nested_link_error(in_direct_alternate: bool) -> Error {
+    if in_direct_alternate {
+        conditional_links()
+    } else {
+        invalid("XLSX hyperlink owner is not a direct worksheet child")
+    }
 }
 
 // NsReader retains character references in namespace declarations. Match
@@ -885,6 +906,12 @@ struct RewriteLayout {
     unknown_direct_child: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Alternate {
+    Branch(usize),
+    Payload,
+}
+
 fn scan_rewrite_layout(xml: &[u8]) -> Result<RewriteLayout> {
     scan_rewrite_layout_checked(xml, &mut || Ok(()))
 }
@@ -908,7 +935,7 @@ where
     let mut container_start = None;
     let mut container_end = None;
     let mut successor_start = None;
-    let mut stack = Vec::<(Box<[u8]>, Option<usize>)>::new();
+    let mut stack = Vec::<(Box<[u8]>, Option<Alternate>)>::new();
     let mut alternate_predecessor = None;
     let mut container_depth = None;
     let mut unknown_direct_child = false;
@@ -931,26 +958,35 @@ where
         let end = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("XLSX worksheet XML position overflows usize"))?;
-        // A direct AlternateContent is indivisible. All possible worksheet
-        // children in it constrain the same insertion point, including those
-        // in nested choices. Stop at each SpreadsheetML payload root.
+        // Only payload roots constrain insertion. A link at any depth in a
+        // direct AlternateContent would make the edit branch-dependent.
         let mut alternate = stack.last().and_then(|frame| frame.1);
-        if let Some(start) = alternate
+        if let Some(scope) = alternate
             && let Event::Start(element) | Event::Empty(element) = &event
+            && (matches!(scope, Alternate::Branch(_))
+                || matches!(element.local_name().as_ref(), b"hyperlinks" | b"hyperlink"))
         {
             let (namespace, local) = reader.resolver().resolve_element(element.name());
-            if let ResolveResult::Bound(Namespace(uri)) = namespace
-                && is_main_namespace(&decoded_namespace(uri)?)
+            let uri = match namespace {
+                ResolveResult::Bound(Namespace(uri)) => Some(decoded_namespace(uri)?),
+                _ => None,
+            };
+            let local = local_name(local.as_ref());
+            let main = uri.as_deref().is_some_and(is_main_namespace);
+            if main && matches!(local, "hyperlinks" | "hyperlink") {
+                return Err(conditional_links());
+            }
+            if let Alternate::Branch(start) = scope
+                && uri.as_deref() != Some(mce::NAMESPACE)
             {
-                let local = local_name(local.as_ref());
-                if is_hyperlink_successor(local) {
-                    successor_start.get_or_insert(start);
-                } else if is_known_worksheet_child(local) {
-                    alternate_predecessor = Some(start);
-                } else {
+                if !main || !is_known_worksheet_child(local) {
                     unknown_direct_child = true;
+                } else if is_hyperlink_successor(local) {
+                    successor_start.get_or_insert(start);
+                } else {
+                    alternate_predecessor = Some(start);
                 }
-                alternate = None;
+                alternate = Some(Alternate::Payload);
             }
         }
         match event {
@@ -988,9 +1024,9 @@ where
                     && local == "AlternateContent"
                     && let ResolveResult::Bound(Namespace(uri)) =
                         reader.resolver().resolve_element(element.name()).0
-                    && decoded_namespace(uri)? == litchi_ooxml_common::mce::NAMESPACE
+                    && decoded_namespace(uri)? == mce::NAMESPACE
                 {
-                    alternate = Some(start);
+                    alternate = Some(Alternate::Branch(start));
                 } else if depth == 1 {
                     if !is_known_worksheet_child(local) || !same_element_prefix(&name, &stack[0].0)
                     {
@@ -1107,7 +1143,7 @@ where
         && let (Some(before), Some(after)) = (alternate_predecessor, successor_start)
         && before >= after
     {
-        return Err(crate::Error::Unsupported {
+        return Err(Error::Unsupported {
             feature: "hyperlink insertion without a common position across mc:AlternateContent branches",
         });
     }

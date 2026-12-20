@@ -14,7 +14,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::codec::{ParsedHyperlink, decoded_namespace};
+use super::codec::{ParsedHyperlink, conditional_links, decoded_namespace};
 use super::model::Hyperlink;
 use crate::error::{Error, Result, allocation, invalid};
 use crate::source_payload::SourcePayload;
@@ -708,12 +708,6 @@ fn validate_surface(workbook_xml: &[u8], worksheet_xml: &[u8]) -> Result<bool> {
 enum Part {
     Workbook,
     Worksheet,
-}
-
-fn conditional_links() -> Error {
-    Error::Unsupported {
-        feature: "editing hyperlinks that depend on an mc:AlternateContent branch",
-    }
 }
 
 // ECMA-376 Part 3 lets consumers select different branches. Inspect the
