@@ -70,6 +70,10 @@ enum ListType {
 enum ParagraphBlock {
     Normal,
     Quote,
+    #[cfg_attr(
+        not(feature = "docx"),
+        expect(dead_code, reason = "only DOCX exposes code paragraph styles")
+    )]
     Code(String),
 }
 
