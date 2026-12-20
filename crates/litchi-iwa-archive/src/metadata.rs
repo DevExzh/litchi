@@ -315,16 +315,6 @@ pub fn rewrite(
 #[macro_export]
 macro_rules! document_metadata_editor {
     ($source:ident, $read:ident, $reopen:ident) => {
-        pub use litchi_core::edit::Diagnostics;
-        pub use $crate::metadata::{Error, LimitKind, Refusal};
-
-        /// An edit staged against one immutable package.
-        #[derive(Debug)]
-        pub struct Edit<'a> {
-            package: &'a Package,
-            changes: $crate::metadata::Changes,
-        }
-
         impl Edit<'_> {
             /// Set the title, or remove it with `None`. NUL is refused.
             pub fn set_title(&mut self, value: Option<&str>) -> Result<&mut Self, Error> {
@@ -409,13 +399,6 @@ macro_rules! document_metadata_editor {
             }
         }
 
-        /// An exact-source reversible document-properties patch.
-        #[derive(Debug, Clone, PartialEq, Eq)]
-        pub struct Patch {
-            source: $crate::package::SharedBytes,
-            target: $crate::package::SharedBytes,
-        }
-
         impl Patch {
             /// Whether this patch changes nothing.
             #[must_use]
@@ -432,9 +415,6 @@ macro_rules! document_metadata_editor {
                 }
             }
         }
-
-        /// The verified package, its patch and diagnostics.
-        pub type Commit = litchi_core::edit::Commit<Package, Patch>;
 
         impl Package {
             /// Stage an edit of the document's metadata sidecars.

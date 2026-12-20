@@ -4,6 +4,26 @@ use litchi_iwa_archive::{SourceCatalog, package::PackageMetadataSidecars};
 
 use super::Package;
 
+pub use litchi_core::edit::Diagnostics;
+pub use litchi_iwa_archive::metadata::{Error, LimitKind, Refusal};
+
+/// An edit staged against one immutable package.
+#[derive(Debug)]
+pub struct Edit<'a> {
+    package: &'a Package,
+    changes: litchi_iwa_archive::metadata::Changes,
+}
+
+/// An exact-source reversible document-properties patch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch {
+    source: litchi_iwa_archive::package::SharedBytes,
+    target: litchi_iwa_archive::package::SharedBytes,
+}
+
+/// The verified package, its patch and diagnostics.
+pub type Commit = litchi_core::edit::Commit<Package, Patch>;
+
 litchi_iwa_archive::document_metadata_editor!(source, read, reopen);
 
 fn source(package: &Package) -> Result<&SourceCatalog, Error> {
