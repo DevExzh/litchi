@@ -552,7 +552,7 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
-            Data::Object(_) => return Ok(None),
+            Data::Object(_) | Data::Detected(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

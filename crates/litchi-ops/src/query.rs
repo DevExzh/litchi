@@ -30,6 +30,20 @@
 //! `unsupported_capability`: the workspace has no regex engine. An unknown
 //! key is a [`Diagnostic`], not an error.
 //!
+//! # Excel table queries
+//!
+//! In XLSX, XLSB and XLS, `table` lists declared tables first on each sheet,
+//! then `detectedtable` nodes in header order. Use `listobject` for declared
+//! tables alone. Only explicit table selectors trigger detection.
+//!
+//! A block starts with a contiguous run of at least two nonnumeric text
+//! cells with nothing above the first cell. Whitespace-only cells are blank.
+//! At least one row must follow with data in the header span. The first
+//! blank row across that span ends the block. Blocks overlapping declared
+//! tables are excluded. The read-only node's path addresses the underlying
+//! range. `ref` and `rowCount` include the header, `dataRange` excludes it,
+//! and `columns` lists the trimmed names separated by commas.
+//!
 //! # Example
 //!
 //! ```

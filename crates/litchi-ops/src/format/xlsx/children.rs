@@ -33,6 +33,7 @@ use super::node::{
 };
 use super::spec::Kind;
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::detected::{self, Area, Walk};
 use crate::node::ViewOptions;
 use crate::path::navigate::KindSet;
 
@@ -42,10 +43,11 @@ const BATCH: usize = 64;
 /// The children of one XLSX node, in document order.
 pub(crate) struct Children<'f> {
     file: &'f Xlsx,
-    state: State,
+    state: State<'f>,
 }
 
-enum State {
+enum State<'f> {
+    WithDetection(Box<Walk<Children<'f>, Sheet>>),
     Done,
     Workbook {
         next: usize,
@@ -176,8 +178,49 @@ impl Stream {
     }
 }
 
+fn table_area(part: &TablePart) -> Result<Area> {
+    let r = part.table().range()?;
+    Ok((
+        r.start().row().get(),
+        r.start().column().get(),
+        r.end().0 - 1,
+        r.end().1 - 1,
+    ))
+}
+
+impl detected::Source for Sheet {
+    fn detect(&self, mut tables: Vec<Area>) -> Result<Vec<Area>> {
+        let grid = self.grid()?;
+        let Some(rect) = grid.extents()?.stored() else {
+            return Ok(Vec::new());
+        };
+        let mut cells = grid.cells(rect)?.map(|(at, cell)| {
+            let value = match cell {
+                xlsx::Cell::Empty => detected::Cell::Blank,
+                xlsx::Cell::Value(xlsx::Value::Text(t)) => detected::Cell::Text(t.as_str()),
+                _ => detected::Cell::Data,
+            };
+            ((at.row().get(), at.column().get()), value)
+        });
+        if tables.is_empty() {
+            for part in self.handle.tables()? {
+                tables.push(table_area(&part)?);
+            }
+        }
+        Ok(detected::detect(&mut cells, tables))
+    }
+
+    fn header(&self, row: u32, column: u32) -> Result<&str> {
+        let at = Address::at(row, column).map_err(coordinate)?;
+        Ok(self
+            .grid()?
+            .record(at)?
+            .map_or("", super::node::display_text))
+    }
+}
+
 impl<'f> Children<'f> {
-    const fn new(file: &'f Xlsx, state: State) -> Self {
+    const fn new(file: &'f Xlsx, state: State<'f>) -> Self {
         Self { file, state }
     }
 
@@ -195,6 +238,7 @@ impl<'f> Children<'f> {
             && let SheetHandle::Source { sheet: leaf } = &sheet.handle
             && sheet.handle.is_grid()
             && kinds.contains(Kind::Cell)
+            && !kinds.contains(Kind::DetectedTable)
             && !kinds.contains(Kind::Row)
             && !kinds.contains(Kind::Column)
         {
@@ -401,6 +445,14 @@ impl<'f> Children<'f> {
             },
             _ => State::Done,
         };
+        if kinds.contains(Kind::DetectedTable)
+            && kinds != KindSet::ALL
+            && let Item::Sheet(sheet) = node.item()
+            && sheet.handle.is_grid()
+        {
+            let walk = Walk::new(Self::new(file, state), sheet.clone());
+            return Ok(Self::new(file, State::WithDetection(walk)));
+        }
         Ok(Self::new(file, state))
     }
 
@@ -422,6 +474,24 @@ impl<'f> Children<'f> {
         let file = self.file;
         loop {
             match &mut self.state {
+                State::WithDetection(walk) => {
+                    if walk.pending()
+                        && let Some(node) = walk.children.step()?
+                    {
+                        if let Item::Table(t) = node.item() {
+                            walk.tables.push(table_area(&t.part)?);
+                        }
+                        return Ok(Some(node));
+                    }
+                    return Ok(walk.next_block()?.map(|block| {
+                        let feature = super::features::Feature {
+                            kind: Kind::DetectedTable,
+                            index: 0,
+                            data: super::features::Data::Detected(block),
+                        };
+                        Node::new_feature(self.file, walk.sheet.position, feature)
+                    }));
+                },
                 State::Done => return Ok(None),
                 State::Features { sheet, items } => {
                     return Ok(items
@@ -538,7 +608,7 @@ impl std::iter::FusedIterator for Children<'_> {}
 
 /// The items of a worksheet; nothing for a chart or dialog sheet, which has
 /// no grid.
-fn sheet_items(sheet: &Sheet, want: Want, view: bool) -> Result<State> {
+fn sheet_items<'f>(sheet: &Sheet, want: Want, view: bool) -> Result<State<'f>> {
     if !sheet.handle.is_grid() || !(want.columns || want.rows || want.cells || want.tables) {
         return Ok(State::Done);
     }
@@ -884,7 +954,12 @@ fn dense_too_large(cells: u64, budget: u32) -> Error {
 }
 
 /// A chart's series and axes, as wanted.
-fn chart_parts(node: &Node<'_>, chart: &ChartItem, series: bool, axes: bool) -> Result<State> {
+fn chart_parts<'f>(
+    node: &Node<'_>,
+    chart: &ChartItem,
+    series: bool,
+    axes: bool,
+) -> Result<State<'f>> {
     let summary = chart.summary()?;
     let mut items = Vec::new();
     if series {

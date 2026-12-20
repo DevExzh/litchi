@@ -5,6 +5,7 @@ use super::node::{CellSource, Item, Node, Sheet};
 use super::owner::{CellData, Grid, SheetHandle};
 use super::spec::Kind;
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::detected::{self, Area, Walk};
 use crate::node::ViewOptions;
 use crate::path::navigate::KindSet;
 
@@ -19,6 +20,7 @@ pub(crate) struct Children<'f> {
 }
 
 enum State<'f> {
+    WithDetection(Box<Walk<Children<'f>, Sheet<'f>>>),
     EagerCells {
         sheet: usize,
         cells: litchi_xls::worksheet::StoredCellViews<'f>,
@@ -247,6 +249,45 @@ impl SheetItems {
     }
 }
 
+impl detected::Source for Sheet<'_> {
+    fn detect(&self, _tables: Vec<Area>) -> Result<Vec<Area>> {
+        use litchi_core::sheet::Cell as _;
+        let sheet = self.handle.eager_worksheet()?;
+        let tables = sheet
+            .list_objects()
+            .iter()
+            .map(|table| {
+                let r = table.range();
+                (
+                    r.first_row().into(),
+                    r.first_column().into(),
+                    r.last_row().into(),
+                    r.last_column().into(),
+                )
+            })
+            .collect();
+        let mut cells = sheet.stored_cells().map(|cell| {
+            let value = if cell.is_formula() {
+                detected::Cell::Data
+            } else {
+                cell.value().into()
+            };
+            ((cell.row(), cell.column()), value)
+        });
+        Ok(detected::detect(&mut cells, tables))
+    }
+
+    fn header(&self, row: u32, column: u32) -> Result<&str> {
+        use litchi_core::sheet::Cell as _;
+        Ok(self
+            .handle
+            .eager_worksheet()?
+            .get_cell(row, column)
+            .and_then(|c| c.value().as_str())
+            .unwrap_or(""))
+    }
+}
+
 impl<'f> Children<'f> {
     fn new(file: &'f Xls, state: State<'f>) -> Self {
         Self {
@@ -318,6 +359,18 @@ impl<'f> Children<'f> {
     pub(super) fn walk(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
         let mut children = Self::walk_children(node, kinds)?;
         children.fenced = false;
+        if kinds.contains(Kind::DetectedTable)
+            && kinds != KindSet::ALL
+            && let Item::Sheet(sheet) = node.item()
+            && sheet.handle.is_grid()
+        {
+            let mut walk = Self::new(
+                node.file(),
+                State::WithDetection(Walk::new(children, sheet.clone())),
+            );
+            walk.fenced = false;
+            return Ok(walk);
+        }
         Ok(children)
     }
 
@@ -331,6 +384,7 @@ impl<'f> Children<'f> {
         if let Item::Sheet(sheet) = node.item()
             && sheet.handle.is_grid()
             && kinds.contains(Kind::Cell)
+            && !kinds.contains(Kind::DetectedTable)
             && !kinds.contains(Kind::Row)
             && !kinds.contains(Kind::Column)
             && let Ok(Some((cursor, worksheet))) = sheet.handle.cell_cursor()
@@ -448,6 +502,21 @@ impl<'f> Children<'f> {
 
     fn step(&mut self) -> Result<Option<Node<'f>>> {
         match &mut self.state {
+            State::WithDetection(walk) => {
+                if walk.pending()
+                    && let Some(node) = walk.children.step()?
+                {
+                    return Ok(Some(node));
+                }
+                return Ok(walk.next_block()?.map(|block| {
+                    let feature = super::features::Feature {
+                        kind: Kind::DetectedTable,
+                        index: 0,
+                        data: super::features::Data::Detected(block),
+                    };
+                    Node::new_feature(self.file, walk.sheet.position, feature)
+                }));
+            },
             State::EagerCells { sheet, cells } => Ok(cells
                 .next()
                 .map(|cell| Node::eager_cell(self.file, *sheet, cell))),

@@ -594,7 +594,7 @@ impl Xls {
         let sheet = node.sheet_position();
         let index = feature.index as usize;
         let (commit, ()) = match &feature.data {
-            Data::Summary(_) => {
+            Data::Detected(_) | Data::Summary(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "this XLS worksheet feature is read-only",

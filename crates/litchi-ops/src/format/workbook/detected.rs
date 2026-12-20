@@ -1,0 +1,232 @@
+//! Query-only header blocks shared by the Excel adapters.
+
+use super::Label;
+use super::spec::DetectedKey;
+use crate::error::Result;
+use crate::node::{PathStep, Value};
+use crate::value::parse_numeric_text;
+
+/// Inclusive zero-based bounds in row-major order.
+pub(crate) type Area = (u32, u32, u32, u32);
+
+/// A sheet walk yields its usual children first. A limit reached while
+/// visiting ListObjects therefore avoids scanning the grid altogether.
+pub(crate) struct Walk<C, S> {
+    pub(crate) children: C,
+    pub(crate) sheet: S,
+    pub(crate) tables: Vec<Area>,
+    blocks: Option<std::vec::IntoIter<Area>>,
+}
+
+pub(crate) trait Source {
+    fn detect(&self, tables: Vec<Area>) -> Result<Vec<Area>>;
+    fn header(&self, row: u32, column: u32) -> Result<&str>;
+}
+
+impl<C, S: Source> Walk<C, S> {
+    pub(crate) fn new(children: C, sheet: S) -> Box<Self> {
+        Box::new(Self {
+            children,
+            sheet,
+            tables: Vec::new(),
+            blocks: None,
+        })
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.blocks.is_none()
+    }
+
+    /// Keep only coordinates for pending results. In particular, repeated
+    /// references to a long shared string do not expand across the sheet.
+    pub(crate) fn next_block(&mut self) -> Result<Option<Block>> {
+        let blocks = match &mut self.blocks {
+            Some(blocks) => blocks,
+            slot => slot.insert(
+                self.sheet
+                    .detect(std::mem::take(&mut self.tables))?
+                    .into_iter(),
+            ),
+        };
+        let Some(area @ (row, left, _, right)) = blocks.next() else {
+            return Ok(None);
+        };
+        let mut columns = String::new();
+        for col in left..=right {
+            if col != left {
+                columns.push(',');
+            }
+            columns.push_str(self.sheet.header(row, col)?.trim());
+        }
+        Ok(Some(Block { area, columns }))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Block {
+    area: Area,
+    pub(crate) columns: String,
+}
+
+impl Block {
+    pub(crate) fn step(&self) -> PathStep<'static> {
+        let (top, left, bottom, right) = self.area;
+        PathStep::range((left, top), (right, bottom))
+    }
+
+    pub(crate) fn value(&self, index: usize) -> Option<Value<'_>> {
+        let (top, left, bottom, right) = self.area;
+        let range = |row| {
+            let label = Label::range((left, row), (right, bottom));
+            Value::Text(label.as_str().to_owned().into())
+        };
+        Some(match DetectedKey::at(index)? {
+            DetectedKey::Source => Value::Text("header-sniff".into()),
+            DetectedKey::Stable => Value::Bool(false),
+            DetectedKey::Ref => range(top),
+            DetectedKey::Columns => Value::Text(self.columns.as_str().into()),
+            DetectedKey::DataRange => range(top + 1),
+            DetectedKey::RowCount => Value::Int(i64::from(bottom - top + 1)),
+            DetectedKey::ColumnCount => Value::Int(i64::from(right - left + 1)),
+        })
+    }
+}
+
+/// Only literal text can name a column. Every other value, including a
+/// formula without a cache, still occupies its position in a data row.
+#[derive(Clone, Copy)]
+pub(crate) enum Cell<'a> {
+    Blank,
+    Data,
+    Text(&'a str),
+}
+
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+impl<'a> From<&'a litchi_core::sheet::CellValue> for Cell<'a> {
+    fn from(value: &'a litchi_core::sheet::CellValue) -> Self {
+        use litchi_core::sheet::CellValue;
+        match value {
+            CellValue::Empty => Self::Blank,
+            CellValue::String(text) => Self::Text(text),
+            _ => Self::Data,
+        }
+    }
+}
+
+/// Walk stored cells in row-major order. Each active block consumes at least
+/// one stored cell per row. Index disjoint spans by their right edge so a
+/// wide sparse block never requires a scan across its missing body cells.
+/// Only the current row, column state, declared ranges and results are kept.
+pub(crate) fn detect<'a>(
+    cells: &mut dyn Iterator<Item = ((u32, u32), Cell<'a>)>,
+    mut tables: Vec<Area>,
+) -> Vec<Area> {
+    let mut cells = cells
+        .filter_map(|((r, c), cell)| {
+            let name = match cell {
+                Cell::Blank => return None,
+                Cell::Text(text) if text.trim().is_empty() => return None,
+                Cell::Text(text) => Some(text.trim()),
+                Cell::Data => None,
+            };
+            Some((r, c, name))
+        })
+        .peekable();
+    tables.sort_unstable_by_key(|t| t.0);
+    let mut tables = tables.into_iter().peekable();
+    let mut active = Vec::<Area>::new();
+    let mut blocks = Vec::new();
+    let mut row = Vec::new();
+    let mut above = Vec::new();
+    let mut excluded: Vec<u32> = Vec::new();
+    while let Some(&(r, _, _)) = cells.peek() {
+        row.clear();
+        while let Some((_, c, name)) = cells.next_if(|cell| cell.0 == r) {
+            row.push((c, name));
+        }
+        let ended = active.extract_if(.., |block| {
+            let (_, left, bottom, right) = *block;
+            let i = row.partition_point(|&(c, _)| c < left);
+            if r == bottom + 1 && row.get(i).is_some_and(|&(c, _)| c <= right) {
+                block.2 = r;
+                false
+            } else {
+                true
+            }
+        });
+        blocks.extend(ended.filter(|b| b.0 < b.2));
+        let continuing = active.len();
+        for run in row.chunk_by(|a, b| a.0 + 1 == b.0) {
+            let left = run[0].0;
+            let right = run[run.len() - 1].0;
+            if run.len() < 2
+                || above.get(left as usize) == Some(&r)
+                || spans_overlap(&active[..continuing], left, right)
+                || !run
+                    .iter()
+                    .all(|(_, name)| name.is_some_and(|s| parse_numeric_text(s).is_none()))
+            {
+                continue;
+            }
+            active.push((r, left, r, right));
+        }
+        if active.len() != continuing {
+            active.sort_unstable_by_key(|b| b.1);
+        }
+        for &(c, _) in &row {
+            if above.len() <= c as usize {
+                above.resize(c as usize + 1, 0);
+            }
+            above[c as usize] = r + 1;
+        }
+    }
+    blocks.extend(active.into_iter().filter(|b| b.0 < b.2));
+    // Blocks finish in bottom-row order. Sweep declared ranges in parallel,
+    // indexing the last covered row (one-based) per column, including blanks.
+    blocks.retain(|block| {
+        let (top, left, bottom, right) = *block;
+        while let Some((_, start, end, last)) = tables.next_if(|table| table.0 <= bottom) {
+            for col in start..=last.min(16_383) {
+                if excluded.len() <= col as usize {
+                    excluded.resize(col as usize + 1, 0);
+                }
+                let row = &mut excluded[col as usize];
+                *row = (*row).max(end.saturating_add(1));
+            }
+        }
+        !(left..=right).any(|c| excluded.get(c as usize).is_some_and(|&end| end > top))
+    });
+    blocks.sort_unstable();
+    blocks
+}
+
+fn spans_overlap(active: &[Area], left: u32, right: u32) -> bool {
+    let i = active.partition_point(|b| b.3 < left);
+    active.get(i).is_some_and(|b| b.1 <= right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cell, detect};
+
+    #[test]
+    fn full_width_header_over_a_sparse_million_rows() {
+        let mut cells = (0..16_384)
+            .map(|c| ((0, c), Cell::Text("header")))
+            .chain((1..1_048_576).map(|r| ((r, 16_383), Cell::Data)));
+        let blocks = detect(&mut cells, Vec::new());
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0], (0, 0, 1_048_575, 16_383));
+    }
+
+    #[test]
+    fn a_partial_overlap_in_the_body_excludes_the_whole_block() {
+        let mut cells = [
+            ((0, 0), Cell::Text("Name")),
+            ((0, 1), Cell::Text("Qty")),
+            ((1, 0), Cell::Data),
+        ]
+        .into_iter();
+        assert!(detect(&mut cells, vec![(1, 1, 2, 2)]).is_empty());
+    }
+}

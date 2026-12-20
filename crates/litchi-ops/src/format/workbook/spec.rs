@@ -85,11 +85,13 @@ pub(crate) enum Kind {
     Run,
     /// An OLE equation object of a worksheet drawing (gap).
     Equation,
+    /// A query-only block addressed by its range.
+    DetectedTable,
 }
 
 impl Kind {
     /// Every kind, by ordinal.
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 28] = [
         Self::Workbook,
         Self::Sheet,
         Self::Cell,
@@ -117,6 +119,7 @@ impl Kind {
         Self::ColBreak,
         Self::Run,
         Self::Equation,
+        Self::DetectedTable,
     ];
 
     /// The kind's spec entry.
@@ -155,6 +158,7 @@ impl Kind {
             Self::ColBreak => "colbreak",
             Self::Run => "run",
             Self::Equation => "equation",
+            Self::DetectedTable => "detectedtable",
         }
     }
 }
@@ -443,6 +447,20 @@ props! {
 }
 
 props! {
+    /// Synthetic header-row blocks returned by Excel table queries.
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+    DetectedKey in DETECTED_PROPS {
+        Source => "source": ValueType::Text,
+        Stable => "stable": ValueType::Bool,
+        Ref => "ref": ValueType::Text,
+        Columns => "columns": ValueType::Text,
+        DataRange => "dataRange": ValueType::Text,
+        RowCount => "rowCount": ValueType::Int,
+        ColumnCount => "columnCount": ValueType::Int,
+    }
+}
+
+props! {
     /// A table, in `TableToNode` order.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     TableKey in TABLE_PROPS {
@@ -694,6 +712,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     RowBreak,
                     ColBreak,
                     Equation,
+                    Kind::DetectedTable,
                 ],
                 &[],
                 &["/<sheet>", "/sheet[N]", "<sheet>!<A1>"],
@@ -937,6 +956,16 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[],
                 &["/<sheet>/equation[N]"],
                 &EQUATION_GAP,
+            ),
+            element(
+                Kind::DetectedTable,
+                "detectedtable",
+                &["detectedtable"],
+                SHEET,
+                &[],
+                &[],
+                &["/<sheet>/<A1>:<A1>"],
+                DETECTED_PROPS,
             ),
         ],
         gaps: &[

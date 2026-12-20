@@ -641,7 +641,15 @@ impl<'q> Compiler<'q> {
                 let shape = self.model("shape")?;
                 return Ok((bit_of(shape), Some(Structural::Placeholder), None));
             }
-            return Ok((bit_of(self.model(canonical)?), None, None));
+            let mut kinds = bit_of(self.model(canonical)?);
+            // The listobject alias selects declared tables exclusively.
+            if vocabulary.family == Family::Workbook
+                && name.eq_ignore_ascii_case("table")
+                && let Some((detected, _)) = (self.tables.from_name)("detectedtable")
+            {
+                kinds |= bit_of(detected);
+            }
+            return Ok((kinds, None, None));
         }
         if let Some(other) = vocabulary::elsewhere(vocabulary, name) {
             return Err(Error::new(
