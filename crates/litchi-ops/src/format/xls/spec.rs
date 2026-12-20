@@ -603,11 +603,6 @@ static OLE_GAP: GapSpec = gap(
     "not supported yet",
     "legacy XLS OLE objects are not projected into unified nodes yet",
 );
-static RUN_GAP: GapSpec = gap(
-    "run",
-    "not supported yet",
-    "legacy XLS rich-text runs are flattened by the native cell projection",
-);
 
 const fn with_props(
     element: &'static ElementSpec<Kind>,
@@ -684,7 +679,7 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         &workbook::SPEC.elements[24],
         super::features::COL_BREAK_PROPS,
     ),
-    with_gap(&workbook::SPEC.elements[25], &RUN_GAP),
+    with_props(&workbook::SPEC.elements[25], super::runs::PROPS),
     with_props(
         &workbook::SPEC.elements[26],
         super::features::EQUATION_PROPS,
@@ -760,6 +755,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "autofilter",
     "rowbreak",
     "colbreak",
+    "run",
     #[cfg(feature = "equation")]
     "equation",
 ];
@@ -779,6 +775,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "autofilter",
     "rowbreak",
     "colbreak",
+    "run",
     #[cfg(feature = "equation")]
     "equation",
 ];
@@ -797,6 +794,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "autofilter",
     "rowbreak",
     "colbreak",
+    "run",
     "equation",
 ];
 
