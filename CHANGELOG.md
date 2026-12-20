@@ -396,7 +396,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
-- The release `litchi` CLI strips symbols. On x86-64 Linux with glibc, `cargo build-cli-linux` further reduces size by dropping unwind tables, which limits stack traces. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
+- The release `litchi` CLI strips symbols. `cargo build-cli-small` builds for the host by default and drops unwind tables on x86-64 and AArch64 Linux with glibc or musl and a compatible linker. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
