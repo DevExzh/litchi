@@ -31,14 +31,14 @@ impl Styles<'_> {
         }
     }
 
-    fn font(&self, index: u16) -> Option<&Font> {
+    pub(super) fn font(&self, index: u16) -> Option<&Font> {
         match self {
             Self::Eager(reader) => reader.font(index),
             Self::Source { tables, .. } => tables.font(index),
         }
     }
 
-    fn palette(&self) -> &Palette {
+    pub(super) fn palette(&self) -> &Palette {
         match self {
             Self::Eager(reader) => reader.palette(),
             Self::Source { tables, .. } => tables.palette(),
