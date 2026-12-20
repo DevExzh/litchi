@@ -21,7 +21,7 @@
 | VBA digital-signature storage (`DigitalSignature` PIDDSI and `StwUser` `Sign`/`SigAgile`/`SigV3`) | 🟡 | ✅ | 🟡 |
 | Saved selection (`Selsf`, `fcWss`) | 🟡 | ✅ | 🟡 |
 | Paragraph-group properties (`PGPArray`, `PGPInfo`, `PGPOptions`) | 🟡 | ✅ | ❌ |
-| Print metadata (`PrDrvr`, `PrEnvPort`, `PrEnvLand`) | 🟡 | ✅ | ❌ |
+| Print metadata (`PrDrvr`, `PrEnvPort`, `PrEnvLand`) | 🟡 | ✅ | 🟡 |
 | Frame/list records (`RgDofr`, `Dofr`) | 🟡 | ✅ | 🟡 |
 
 ## File structure and version

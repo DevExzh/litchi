@@ -1,15 +1,17 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::mce;
 use litchi_opc::Relationships;
 use litchi_opc::constants::relationship_type as rt;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::{NsReader, Reader};
+use quick_xml::reader::NsReader;
 
 use super::model::{Hyperlink, HyperlinkReference, validate_text};
-use crate::error::{Result, allocation, invalid};
+use crate::error::{Error, Result, allocation, invalid};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 const TRANSITIONAL_MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -133,6 +135,7 @@ fn parse_with_event_limit(
     let mut seen_container = false;
     let mut container_depth = None;
     let mut open_hyperlink_depth = None;
+    let mut in_direct_alternate = false;
     let mut hyperlinks = Vec::new();
     let mut ranges = HashSet::new();
     let mut used_relationships = HashSet::<String>::new();
@@ -156,6 +159,12 @@ fn parse_with_event_limit(
             Event::Start(element) => {
                 let local = decode_element_local(&element)?;
                 let namespace = resolve_namespace(&namespace)?;
+                if depth == 1
+                    && local == "AlternateContent"
+                    && let Some(uri) = &namespace
+                {
+                    in_direct_alternate = decoded_namespace(uri.as_bytes())? == mce::NAMESPACE;
+                }
                 open_names.push(element.name().as_ref().to_vec().into_boxed_slice());
                 if depth == 0 {
                     if phase != RootPhase::Prolog {
@@ -197,9 +206,7 @@ fn parse_with_event_limit(
                 } else if matches!(local.as_str(), "hyperlinks" | "hyperlink")
                     && namespace.as_deref().is_some_and(is_main_namespace)
                 {
-                    return Err(invalid(
-                        "XLSX hyperlink owner is not a direct worksheet child",
-                    ));
+                    return Err(nested_link_error(in_direct_alternate));
                 }
                 depth = depth
                     .checked_add(1)
@@ -250,9 +257,7 @@ fn parse_with_event_limit(
                 } else if matches!(local.as_str(), "hyperlinks" | "hyperlink")
                     && namespace.as_deref().is_some_and(is_main_namespace)
                 {
-                    return Err(invalid(
-                        "XLSX hyperlink owner is not a direct worksheet child",
-                    ));
+                    return Err(nested_link_error(in_direct_alternate));
                 }
             },
             Event::End(element) => {
@@ -271,6 +276,9 @@ fn parse_with_event_limit(
                 }
                 if container_depth == Some(depth) {
                     container_depth = None;
+                }
+                if depth == 2 {
+                    in_direct_alternate = false;
                 }
                 if depth == 1 {
                     phase = RootPhase::Closed;
@@ -523,6 +531,29 @@ fn is_main_namespace(namespace: &str) -> bool {
     matches!(namespace, TRANSITIONAL_MAIN | STRICT_MAIN)
 }
 
+pub(super) fn conditional_links() -> Error {
+    Error::Unsupported {
+        feature: "editing hyperlinks that depend on an mc:AlternateContent branch",
+    }
+}
+
+fn nested_link_error(in_direct_alternate: bool) -> Error {
+    if in_direct_alternate {
+        conditional_links()
+    } else {
+        invalid("XLSX hyperlink owner is not a direct worksheet child")
+    }
+}
+
+// NsReader retains character references in namespace declarations. Match
+// the same expanded names as markup-compatibility preprocessing.
+pub(super) fn decoded_namespace(uri: &[u8]) -> Result<Cow<'_, str>> {
+    validate_raw_name(uri, "namespace URI")?;
+    let uri = std::str::from_utf8(uri).map_err(|_| invalid("invalid XLSX namespace URI"))?;
+    quick_xml::escape::unescape(uri)
+        .map_err(|error| invalid(format!("invalid XLSX namespace URI: {error}")))
+}
+
 fn decode_element_local(element: &BytesStart<'_>) -> Result<String> {
     validate_raw_name(element.name().as_ref(), "element name")?;
     decode(element.local_name().as_ref(), "element local name")
@@ -690,10 +721,12 @@ fn validate_exclusive_relationship_references(
                     )?;
                     let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
                     let namespace = resolve_namespace(&namespace)?;
+                    let Some(uri) = namespace else { continue };
                     if local.as_ref() != b"id"
-                        || namespace.as_deref().is_none_or(|namespace| {
-                            !matches!(namespace, TRANSITIONAL_REL | STRICT_REL)
-                        })
+                        || !matches!(
+                            decoded_namespace(uri.as_bytes())?.as_ref(),
+                            TRANSITIONAL_REL | STRICT_REL
+                        )
                     {
                         continue;
                     }
@@ -873,6 +906,12 @@ struct RewriteLayout {
     unknown_direct_child: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Alternate {
+    Branch(usize),
+    Payload,
+}
+
 fn scan_rewrite_layout(xml: &[u8]) -> Result<RewriteLayout> {
     scan_rewrite_layout_checked(xml, &mut || Ok(()))
 }
@@ -886,7 +925,7 @@ where
             "XLSX worksheet XML exceeds the {MAX_WORKSHEET_XML_BYTES} byte safety limit"
         )));
     }
-    let mut reader = Reader::from_reader(xml);
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = false;
     reader.config_mut().trim_text(false);
@@ -896,7 +935,8 @@ where
     let mut container_start = None;
     let mut container_end = None;
     let mut successor_start = None;
-    let mut stack = Vec::<(Box<[u8]>, usize, usize)>::new();
+    let mut stack = Vec::<(Box<[u8]>, Option<Alternate>)>::new();
+    let mut alternate_predecessor = None;
     let mut container_depth = None;
     let mut unknown_direct_child = false;
     let mut event_count = 0usize;
@@ -918,6 +958,37 @@ where
         let end = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("XLSX worksheet XML position overflows usize"))?;
+        // Only payload roots constrain insertion. A link at any depth in a
+        // direct AlternateContent would make the edit branch-dependent.
+        let mut alternate = stack.last().and_then(|frame| frame.1);
+        if let Some(scope) = alternate
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && (matches!(scope, Alternate::Branch(_))
+                || matches!(element.local_name().as_ref(), b"hyperlinks" | b"hyperlink"))
+        {
+            let (namespace, local) = reader.resolver().resolve_element(element.name());
+            let uri = match namespace {
+                ResolveResult::Bound(Namespace(uri)) => Some(decoded_namespace(uri)?),
+                _ => None,
+            };
+            let local = local_name(local.as_ref());
+            let main = uri.as_deref().is_some_and(is_main_namespace);
+            if main && matches!(local, "hyperlinks" | "hyperlink") {
+                return Err(conditional_links());
+            }
+            if let Alternate::Branch(start) = scope
+                && uri.as_deref() != Some(mce::NAMESPACE)
+            {
+                if !main || !is_known_worksheet_child(local) {
+                    unknown_direct_child = true;
+                } else if is_hyperlink_successor(local) {
+                    successor_start.get_or_insert(start);
+                } else {
+                    alternate_predecessor = Some(start);
+                }
+                alternate = Some(Alternate::Payload);
+            }
+        }
         match event {
             Event::Start(element) => {
                 let start = event_start(xml, end)?;
@@ -949,6 +1020,13 @@ where
                     }
                     container_start = Some(start);
                     container_depth = Some(depth + 1);
+                } else if depth == 1
+                    && local == "AlternateContent"
+                    && let ResolveResult::Bound(Namespace(uri)) =
+                        reader.resolver().resolve_element(element.name()).0
+                    && decoded_namespace(uri)? == mce::NAMESPACE
+                {
+                    alternate = Some(Alternate::Branch(start));
                 } else if depth == 1 {
                     if !is_known_worksheet_child(local) || !same_element_prefix(&name, &stack[0].0)
                     {
@@ -966,7 +1044,7 @@ where
                         "XLSX hyperlink owner contains unsupported child markup",
                     ));
                 }
-                stack.push((name, start, end));
+                stack.push((name, alternate));
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| invalid("XLSX worksheet XML depth overflows usize"))?;
@@ -1020,7 +1098,7 @@ where
                 }
             },
             Event::End(element) => {
-                let (name, _, _) = stack
+                let (name, _) = stack
                     .pop()
                     .ok_or_else(|| invalid("XLSX worksheet XML is not balanced"))?;
                 if name.as_ref() != element.name().as_ref() {
@@ -1060,6 +1138,14 @@ where
         root.ok_or_else(|| invalid("XLSX worksheet root is missing"))?;
     if !root_empty && (depth != 0 || !stack.is_empty()) {
         return Err(invalid("XLSX worksheet hyperlink XML is not balanced"));
+    }
+    if container_start.is_none()
+        && let (Some(before), Some(after)) = (alternate_predecessor, successor_start)
+        && before >= after
+    {
+        return Err(Error::Unsupported {
+            feature: "hyperlink insertion without a common position across mc:AlternateContent branches",
+        });
     }
     check()?;
     Ok(RewriteLayout {

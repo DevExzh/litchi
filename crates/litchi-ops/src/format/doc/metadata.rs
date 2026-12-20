@@ -1,4 +1,4 @@
-//! DOC metadata: initial metadata at creation and the `/metadata` set path.
+//! DOC property sets at `/metadata` and printer removal at `/metadata/print`.
 
 use litchi_core::{FileFormat, Metadata};
 use std::mem::size_of;
@@ -21,18 +21,25 @@ pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> 
         })
 }
 
+pub(super) enum Change<'a> {
+    Properties(&'a Props<'a>),
+    RemovePrint,
+}
+
 impl Doc {
-    /// Apply `props` to the document properties through one native metadata
-    /// transaction.
-    pub(super) fn set_metadata(
+    pub(super) fn edit_metadata(
         &self,
-        props: &Props<'_>,
+        change: Change<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        if props.len() > limits.max_operations() {
+        let operations = match change {
+            Change::Properties(props) => props.len(),
+            Change::RemovePrint => 1,
+        };
+        if operations > limits.max_operations() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::Operations,
-                observed: props.len(),
+                observed: operations,
                 maximum: limits.max_operations(),
             }
             .into());
@@ -50,7 +57,12 @@ impl Doc {
             .with_suggestion("reopen the document without `OpenOptions::retain_source(false)`"));
         };
         let mut edit = package.edit_metadata()?;
-        let operations = ole_metadata::apply(edit.properties_mut()?, props, FileFormat::Doc)?;
+        match change {
+            Change::Properties(props) => {
+                ole_metadata::apply(edit.properties_mut()?, props, FileFormat::Doc)?;
+            },
+            Change::RemovePrint => edit.remove_print_metadata()?,
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let (package, patch) = commit.into_parts();
