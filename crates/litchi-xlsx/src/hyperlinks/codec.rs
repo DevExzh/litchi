@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use litchi_core::xml::ReaderOrigin;
@@ -523,6 +524,15 @@ fn is_main_namespace(namespace: &str) -> bool {
     matches!(namespace, TRANSITIONAL_MAIN | STRICT_MAIN)
 }
 
+// NsReader retains character references in namespace declarations. Match
+// the same expanded names as markup-compatibility preprocessing.
+pub(super) fn decoded_namespace(uri: &[u8]) -> Result<Cow<'_, str>> {
+    validate_raw_name(uri, "namespace URI")?;
+    let uri = std::str::from_utf8(uri).map_err(|_| invalid("invalid XLSX namespace URI"))?;
+    quick_xml::escape::unescape(uri)
+        .map_err(|error| invalid(format!("invalid XLSX namespace URI: {error}")))
+}
+
 fn decode_element_local(element: &BytesStart<'_>) -> Result<String> {
     validate_raw_name(element.name().as_ref(), "element name")?;
     decode(element.local_name().as_ref(), "element local name")
@@ -690,10 +700,12 @@ fn validate_exclusive_relationship_references(
                     )?;
                     let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
                     let namespace = resolve_namespace(&namespace)?;
+                    let Some(uri) = namespace else { continue };
                     if local.as_ref() != b"id"
-                        || namespace.as_deref().is_none_or(|namespace| {
-                            !matches!(namespace, TRANSITIONAL_REL | STRICT_REL)
-                        })
+                        || !matches!(
+                            decoded_namespace(uri.as_bytes())?.as_ref(),
+                            TRANSITIONAL_REL | STRICT_REL
+                        )
                     {
                         continue;
                     }
@@ -928,7 +940,7 @@ where
         {
             let (namespace, local) = reader.resolver().resolve_element(element.name());
             if let ResolveResult::Bound(Namespace(uri)) = namespace
-                && (uri == TRANSITIONAL_MAIN.as_bytes() || uri == STRICT_MAIN.as_bytes())
+                && is_main_namespace(&decoded_namespace(uri)?)
             {
                 let local = local_name(local.as_ref());
                 if is_hyperlink_successor(local) {
@@ -974,8 +986,9 @@ where
                     container_depth = Some(depth + 1);
                 } else if depth == 1
                     && local == "AlternateContent"
-                    && matches!(reader.resolver().resolve_element(element.name()).0,
-                        ResolveResult::Bound(uri) if uri.as_ref() == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                    && let ResolveResult::Bound(Namespace(uri)) =
+                        reader.resolver().resolve_element(element.name()).0
+                    && decoded_namespace(uri)? == litchi_ooxml_common::mce::NAMESPACE
                 {
                     alternate = Some(start);
                 } else if depth == 1 {

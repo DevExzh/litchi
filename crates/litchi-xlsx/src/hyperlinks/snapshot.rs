@@ -14,7 +14,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::codec::ParsedHyperlink;
+use super::codec::{ParsedHyperlink, decoded_namespace};
 use super::model::Hyperlink;
 use crate::error::{Error, Result, allocation, invalid};
 use crate::source_payload::SourcePayload;
@@ -23,6 +23,7 @@ use crate::{Selector, WorksheetKind, raw};
 
 const MAIN_NAMESPACE: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_MAIN_NAMESPACE: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
+const X14_NAMESPACE: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 
 /// Semantic worksheet hyperlinks plus the exact source owner closure.
 #[derive(Clone, Debug)]
@@ -719,12 +720,6 @@ fn conditional_links() -> Error {
 // source before selection so even an inactive branch cannot change the
 // selected sheet, its protection or the set of links being edited.
 fn validate_owners(xml: &[u8], part: Part) -> Result<()> {
-    // NsReader resolves prefixes against the source spelling.
-    if mce::binds_namespace_by_reference(xml) {
-        return Err(Error::Unsupported {
-            feature: "hyperlink editing with a reference-encoded markup-compatibility namespace",
-        });
-    }
     let mut alternate_depth = None;
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().check_end_names = false;
@@ -744,8 +739,9 @@ fn validate_owners(xml: &[u8], part: Part) -> Result<()> {
                 let namespace = resolve_namespace(&namespace);
                 if alternate_depth.is_some() {
                     validate_branch_element(&part, local, namespace)?;
-                } else if namespace == Some(mce::NAMESPACE.as_bytes())
-                    && local == b"AlternateContent"
+                } else if local == b"AlternateContent"
+                    && let Some(uri) = namespace
+                    && decoded_namespace(uri)? == mce::NAMESPACE
                 {
                     if owner_depth.is_some() {
                         return Err(conditional_links());
@@ -809,10 +805,15 @@ fn validate_owners(xml: &[u8], part: Part) -> Result<()> {
 }
 
 fn validate_branch_element(part: &Part, local: &[u8], namespace: Option<&[u8]>) -> Result<()> {
-    let core = matches!(namespace, Some(MAIN_NAMESPACE | STRICT_MAIN_NAMESPACE))
-        || namespace.is_some_and(|uri| uri.contains(&b'&'));
+    let Some(uri) = namespace else { return Ok(()) };
+    let uri = decoded_namespace(uri)?;
+    if !(matches!(uri.as_bytes(), MAIN_NAMESPACE | STRICT_MAIN_NAMESPACE)
+        || (local == b"protectedRanges" && uri == X14_NAMESPACE))
+    {
+        return Ok(());
+    }
     match (part, local) {
-        (Part::Worksheet, b"hyperlinks" | b"hyperlink") if core => Err(conditional_links()),
+        (Part::Worksheet, b"hyperlinks" | b"hyperlink") => Err(conditional_links()),
         (Part::Workbook, b"sheets" | b"sheet" | b"workbookProtection")
         | (Part::Worksheet, b"sheetProtection" | b"protectedRanges") => Err(Error::Unsupported {
             feature: "hyperlink editing with sheet selection or protection inside mc:AlternateContent",

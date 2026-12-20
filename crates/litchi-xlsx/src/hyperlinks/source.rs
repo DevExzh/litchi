@@ -106,12 +106,15 @@ fn publish(
 
 impl SourceBackedWorkbook {
     /// Begin an isolated hyperlink edit of one worksheet without materializing
-    /// any unselected part body.
+    /// any unselected part body. Unrelated `mc:AlternateContent` is preserved
+    /// byte-for-byte.
     ///
     /// # Errors
     ///
     /// Returns an error when the selector does not name a worksheet, its XML
-    /// is invalid, or the source cannot be read.
+    /// is invalid, or the source cannot be read. Returns [`Error::Unsupported`]
+    /// if sheet selection, protection or hyperlinks depend on a compatibility
+    /// branch.
     pub fn edit_hyperlinks<'a>(&self, selector: impl Into<Selector<'a>>) -> Result<Edit> {
         if self.edit_package()?.has_encrypted_entries() {
             return Err(Error::Unsupported {

@@ -835,9 +835,10 @@ fn excel_controls_and_embedded_objects_survive_hyperlink_edits() {
 #[test]
 fn insertion_respects_every_alternative_and_keeps_wrappers_intact() {
     let before = r#"<m:AlternateContent><m:Choice Requires="u"><dataValidations/></m:Choice><m:Fallback/></m:AlternateContent>"#;
-    let after = r#"<m:AlternateContent><m:Choice Requires="u"><controls/></m:Choice><m:Fallback><extLst/></m:Fallback></m:AlternateContent>"#;
+    let after = r#"<m:AlternateContent><m:Choice Requires="u"><m:AlternateContent><m:Choice Requires="u"><controls/></m:Choice></m:AlternateContent></m:Choice><m:Fallback/></m:AlternateContent>"#;
+    let mc = MC.replace("/2006", "&#47;2006");
     let xml = format!(
-        r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/>{before}{after}</worksheet>"#
+        r#"<worksheet xmlns="{SML}" xmlns:m="{mc}" xmlns:u="urn:future"><sheetData/>{before}{after}</worksheet>"#
     );
     let source = fixture_with_parts(xml.clone(), None, false);
     let mut edit = open(&source).edit_hyperlinks("Sheet1").unwrap();
@@ -866,6 +867,18 @@ fn refuses_branch_dependent_hyperlinks_even_in_an_unselected_choice() {
 }
 
 #[test]
+fn refuses_alternate_links_inside_a_direct_container() {
+    let xml = format!(
+        r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/><hyperlinks><m:AlternateContent><m:Choice Requires="u"><hyperlink ref="A1" location="Sheet1!B2"/></m:Choice></m:AlternateContent></hyperlinks></worksheet>"#
+    );
+    let source = fixture_with_parts(xml, None, false);
+    assert!(matches!(
+        open(&source).edit_hyperlinks("Sheet1"),
+        Err(Error::Unsupported { feature }) if feature.contains("AlternateContent")
+    ));
+}
+
+#[test]
 fn insertion_requires_a_common_position_outside_the_branches() {
     let xml = format!(
         r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/><m:AlternateContent><m:Choice Requires="u"><dataValidations/></m:Choice><m:Fallback><pageMargins left="1" right="1" top="1" bottom="1" header="0" footer="0"/></m:Fallback></m:AlternateContent></worksheet>"#
@@ -886,6 +899,18 @@ fn inactive_branches_cannot_hide_protection_or_share_a_link_relationship() {
             r#"<m:AlternateContent xmlns:m="{MC}" xmlns:u="urn:future"><m:Choice Requires="u">{choice}</m:Choice><m:Fallback/></m:AlternateContent>"#
         )
     };
+    let mut workbook = OpcPackage::from_bytes(&fixture(false), SourceLimits::default()).unwrap();
+    let main = workbook.get_part_mut(&PackURI::new(MAIN).unwrap()).unwrap();
+    let xml = std::str::from_utf8(main.blob()).unwrap().replace(
+        "<sheets>",
+        &format!("{}<sheets>", alternate("<workbookProtection/>")),
+    );
+    main.set_blob(xml.into_bytes());
+    assert!(matches!(
+        litchi_xlsx::hyperlinks::Snapshot::load(&workbook, "Sheet1"),
+        Err(Error::Unsupported { feature }) if feature.contains("protection")
+    ));
+
     let xml = worksheet_xml().replace(
         "<hyperlinks>",
         &format!(
@@ -899,15 +924,15 @@ fn inactive_branches_cannot_hide_protection_or_share_a_link_relationship() {
         Err(Error::Unsupported { feature }) if feature.contains("protection")
     ));
 
-    let xml = worksheet_xml().replace(
-        "<extLst>",
-        &format!("{}<extLst>", alternate(r#"<u:link r:id="rIdHyperlink"/>"#)),
-    );
-    let source = fixture_with_sheet(xml, false);
-    assert!(matches!(
-        open(&source).edit_hyperlinks("Sheet1"),
-        Err(Error::Invalid(message)) if message.contains("relationship ID")
-    ));
+    for rel in [REL.to_owned(), REL.replace("/2006", "&#47;2006")] {
+        let hidden = alternate(&format!(r#"<u:link xmlns:r="{rel}" r:id="rIdHyperlink"/>"#));
+        let xml = worksheet_xml().replace("<extLst>", &format!("{hidden}<extLst>"));
+        let source = fixture_with_sheet(xml, false);
+        assert!(matches!(
+            open(&source).edit_hyperlinks("Sheet1"),
+            Err(Error::Invalid(message)) if message.contains("relationship ID")
+        ));
+    }
 }
 
 #[test]
