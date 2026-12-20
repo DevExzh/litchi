@@ -61,7 +61,7 @@ enum ListType {
     /// Unordered list (bulleted)
     Unordered,
     /// A label CommonMark has no list marker for, written as literal text
-    #[cfg(any(feature = "doc", feature = "odt"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     Label,
 }
 
@@ -166,7 +166,7 @@ impl ListItemInfo {
 
     /// A list item whose label is written as literal text in front of the
     /// paragraph, without list indentation.
-    #[cfg(any(feature = "doc", feature = "odt"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn labeled(label: String) -> Self {
         Self {
             list_type: ListType::Label,
@@ -666,7 +666,7 @@ impl MarkdownWriter {
             .next()?
             .to_digit(10)
             .and_then(|value| u8::try_from(value).ok())?;
-        (characters.next().is_none() && (1..=6).contains(&level)).then_some(level)
+        (characters.next().is_none() && (1..=9).contains(&level)).then_some(level.min(6))
     }
 
     #[cfg(feature = "docx")]
@@ -731,7 +731,10 @@ impl MarkdownWriter {
         self.end_block();
     }
 
-    fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
+    fn paragraph_style(
+        para: &Paragraph,
+        #[cfg(feature = "docx")] list: Option<&ListItemInfo>,
+    ) -> Result<(ParagraphBlock, Option<u8>)> {
         let (block, level) = match para {
             #[cfg(feature = "doc")]
             Paragraph::Doc(paragraph) => (
@@ -745,10 +748,14 @@ impl MarkdownWriter {
             Paragraph::Docx(paragraph) => {
                 let style = paragraph.style_id()?;
                 let id = style.as_deref();
-                (
-                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id),
-                    id.and_then(Self::heading_level_from_style_id),
-                )
+                let block = if id == Some("WBCode")
+                    && list.is_some_and(|item| item.list_type == ListType::Label)
+                {
+                    ParagraphBlock::Code
+                } else {
+                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id)
+                };
+                (block, id.and_then(Self::heading_level_from_style_id))
             },
             #[cfg(feature = "rtf")]
             Paragraph::Rtf(paragraph) => (
@@ -979,7 +986,7 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
-        #[cfg(any(feature = "doc", feature = "odt"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
         if list_info.list_type == ListType::Label {
             if let Some(spaces) = list_info.indent {
                 self.buffer
@@ -992,6 +999,8 @@ impl MarkdownWriter {
         }
         let spaces = match list_info.indent {
             Some(spaces) => spaces,
+            // Word's deepest numbered headings share Markdown's sixth rank.
+            None if self.in_heading && list_info.level >= 6 => 0,
             None => list_info
                 .level
                 .checked_mul(self.options.list_indent)
@@ -1008,7 +1017,7 @@ impl MarkdownWriter {
             {
                 list_info.marker.clone()
             },
-            #[cfg(any(feature = "doc", feature = "odt"))]
+            #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
             ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
@@ -1102,7 +1111,24 @@ impl MarkdownWriter {
         }
         #[cfg(feature = "doc")]
         let paragraph_start = self.buffer.len();
-        let (block, heading_level) = Self::paragraph_style(para)?;
+        let (block, heading_level) = Self::paragraph_style(
+            para,
+            #[cfg(feature = "docx")]
+            resolved_list,
+        )?;
+        #[cfg(feature = "docx")]
+        let resolved_list = if block == ParagraphBlock::Code
+            && let Some(label) = resolved_list.filter(|item| item.list_type == ListType::Label)
+        {
+            // A literal prefix belongs outside the verbatim source.
+            if !label.marker.is_empty() {
+                self.write_literal(label.marker.trim_end());
+                self.end_block();
+            }
+            None
+        } else {
+            resolved_list
+        };
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
             if projection.is_some_and(ParagraphProjection::has_non_text_content) {
@@ -1169,6 +1195,11 @@ impl MarkdownWriter {
                         return Err(unrepresentable(
                             "Markdown export cannot combine DOCX inline semantics with a display equation paragraph",
                         ));
+                    }
+                    if let Some(label) =
+                        resolved_list.filter(|item| item.list_type == ListType::Label)
+                    {
+                        self.write_list_prefix(label)?;
                     }
                     // This paragraph contains display equations
                     // Process runs and equations together in order

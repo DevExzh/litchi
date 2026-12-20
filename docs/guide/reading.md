@@ -390,6 +390,14 @@ an RTF note in a table cell or an RTF hyperlink whose text spans paragraphs,
 returns `unsupported_element`; ODT
 hyperlinks, notes and images still do.
 
+DOCX Markdown renders Heading 7 through Heading 9 as level-six headings.
+A numbering format of `none` keeps the paragraph style and suppresses the
+number. Any remaining label text, such as `Note:`, appears as literal text
+before the paragraph or above a fenced code block. If both the list and
+its override omit a referenced level, Markdown and labeled text use a
+decimal counter followed by a period. It starts at one unless overridden.
+This fallback leaves the stored numbering definition unchanged.
+
 Binary Word documents export list labels in body paragraphs and table cells.
 A missing list override leaves the paragraph's existing numbering in effect.
 A formatting override can define a level by itself. If neither the list nor
