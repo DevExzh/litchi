@@ -2,9 +2,110 @@
 
 use litchi_core::Position;
 
-use super::super::Result;
 use super::super::transaction::fields::{Fields, Outcome, Update};
+use super::super::{
+    ElementPath, Result,
+    marks::{self, Change, Kind, Properties},
+};
 use super::Edit;
+
+impl Edit<crate::Package> {
+    /// Edit a main-story mark. Permission start ids must be unique across stories.
+    /// Removing a boundary keeps its partner and all intervening text.
+    ///
+    /// # Errors
+    /// As [`super::super::raw::Tree::edit_inline_mark`]. Also returns an error
+    /// if the package cannot be checked for duplicate permission ids.
+    pub fn edit_inline_mark(
+        &mut self,
+        paragraph: &ElementPath,
+        kind: Kind,
+        change: Change<'_>,
+    ) -> Result<Position> {
+        if let (Kind::PermStart, Change::Insert(_, props)) = (kind, change) {
+            self.check_permission_start(paragraph, props)?;
+        }
+        self.inner_mut()?.edit_inline_mark(paragraph, kind, change)
+    }
+
+    /// Edit a mark in a header, footer or note. An end pairs only with an earlier
+    /// start in this story. Removing a marker leaves its partner in place.
+    ///
+    /// # Errors
+    /// As [`Self::edit_story`] and [`Self::edit_inline_mark`].
+    pub fn edit_story_inline_mark(
+        &mut self,
+        target: super::StoryTarget<'_>,
+        paragraph: &ElementPath,
+        kind: Kind,
+        change: Change<'_>,
+    ) -> Result<Position> {
+        if let (Kind::PermStart, Change::Insert(_, props)) = (kind, change) {
+            self.check_permission_start(paragraph, props)?;
+        }
+        self.edit_story(target, |tree| {
+            tree.edit_inline_mark(paragraph, kind, change)
+        })
+    }
+
+    fn check_permission_start(&self, paragraph: &ElementPath, props: &Properties) -> Result<()> {
+        use litchi_opc::constants::content_type as ct;
+        let mut parts = self
+            .story_parts()?
+            .into_iter()
+            .map(|p| p.name().to_owned())
+            .collect::<Vec<_>>();
+        self.inner_ref(|inner| {
+            for (change, forward) in inner.staged_graph_changes() {
+                if forward {
+                    for part in change.parts.iter() {
+                        if matches!(
+                            part.content_type.as_str(),
+                            ct::WML_HEADER
+                                | ct::WML_FOOTER
+                                | ct::WML_FOOTNOTES
+                                | ct::WML_ENDNOTES
+                                | ct::WML_COMMENTS
+                        ) {
+                            parts.push(part.name.clone());
+                        }
+                    }
+                }
+            }
+            marks::check_part(inner.main_xml(), props, paragraph)
+        })??;
+        for name in parts {
+            if let Some(xml) = self.part_payload(&name)? {
+                marks::check_part(&xml, props, paragraph)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Edit<crate::source_backed::Package> {
+    /// Edit a main-story mark. Removing a boundary leaves its partner in place.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable story parts or duplicate permission ids,
+    /// or when the underlying [`super::super::raw::Tree::edit_inline_mark`] fails.
+    pub fn edit_inline_mark(
+        &mut self,
+        paragraph: &ElementPath,
+        kind: Kind,
+        change: Change<'_>,
+    ) -> Result<Position> {
+        if let (Kind::PermStart, Change::Insert(_, props)) = (kind, change) {
+            self.inner_ref(|inner| marks::check_part(inner.main_xml(), props, paragraph))??;
+            for part in self.package.story_parts()? {
+                if let Some(xml) = self.package.part_xml(part.name())? {
+                    marks::check_part(&xml, props, paragraph)?;
+                }
+            }
+        }
+        self.inner_mut()?.edit_inline_mark(paragraph, kind, change)
+    }
+}
 
 impl<P: Clone> Edit<P> {
     /// Index the paragraphs, fields and bookmarks of the staged main
@@ -61,7 +162,7 @@ impl<P: Clone> Edit<P> {
     /// As [`super::super::raw::Tree::insert_bookmark_at`].
     pub fn insert_bookmark_at(
         &mut self,
-        paragraph: &super::super::ElementPath,
+        paragraph: &ElementPath,
         at: Option<Position>,
         name: &str,
         text: Option<&str>,
@@ -78,7 +179,7 @@ impl<P: Clone> Edit<P> {
     /// As [`super::super::raw::Tree::insert_field_at`].
     pub fn insert_field_at(
         &mut self,
-        paragraph: &super::super::ElementPath,
+        paragraph: &ElementPath,
         at: Option<Position>,
         instruction: &str,
         result: Option<&str>,

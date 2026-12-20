@@ -3141,6 +3141,17 @@ impl Element {
         self.data().name
     }
 
+    /// Additional element semantics shared by the capability and schema exports.
+    pub(crate) fn note(&self) -> Option<&'static str> {
+        match self.kind() {
+            ElementKind::BookmarkEnd | ElementKind::PermStart | ElementKind::PermEnd => Some(
+                "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
+            ),
+            ElementKind::Ptab => Some("Only tabs in direct paragraph runs are listed."),
+            _ => None,
+        }
+    }
+
     /// Every spelling a path step or selector may use for the element,
     /// lowercase (the type name included).
     fn names(&self) -> &'static [&'static str] {
@@ -3294,6 +3305,8 @@ impl Element {
                                 self.data().canonical,
                                 "tab"
                                     | "bookmark"
+                                    | "permStart"
+                                    | "ptab"
                                     | "field"
                                     | "toc"
                                     | "sdt"
@@ -3458,6 +3471,10 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "bookmarkEnd"
+                        | "permStart"
+                        | "permEnd"
+                        | "ptab"
                         | "field"
                         | "toc"
                         // Cells and grid columns.
@@ -3549,6 +3566,10 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "bookmarkEnd"
+                        | "permStart"
+                        | "permEnd"
+                        | "ptab"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);
@@ -4525,6 +4546,9 @@ impl Serialize for ElementJson {
             map.serialize_entry("format", format_name(format))?;
         }
         map.serialize_entry("element", element.name())?;
+        if let Some(note) = element.note() {
+            map.serialize_entry("note", note)?;
+        }
         let mut parents = element.parents();
         match (parents.next(), parents.next()) {
             (None, _) => {},
