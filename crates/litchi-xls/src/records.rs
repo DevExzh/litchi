@@ -519,6 +519,44 @@ pub struct SharedStringProperties {
     pub phonetic: Option<PhoneticString>,
 }
 
+impl SharedStringProperties {
+    /// Split the associated string into text and logical font indices.
+    /// The cell font covers any prefix before the first explicit run.
+    ///
+    /// # Errors
+    /// Returns an error for a boundary outside the text or inside a surrogate pair.
+    pub fn text_runs<'a>(&self, text: &'a str, cell_font: u16) -> Result<Vec<(&'a str, u16)>> {
+        // [MS-XLS] 2.5.132 FormatRun. Walk the UTF-8 string only once.
+        let mut spans = Vec::new();
+        let mut start = 0;
+        let mut font = cell_font;
+        let mut units = 0;
+        let mut chars = text.char_indices();
+        for run in &self.formatting_runs {
+            let target = usize::from(run.character_index);
+            while units < target {
+                let Some((_, ch)) = chars.next() else {
+                    return Err(Error::InvalidData("rich text run exceeds cell text".into()));
+                };
+                units += ch.len_utf16();
+            }
+            if units != target {
+                return Err(Error::InvalidData("invalid UTF-16 run boundary".into()));
+            }
+            let end = text.len() - chars.as_str().len();
+            if start < end {
+                spans.push((&text[start..end], font));
+            }
+            start = end;
+            font = run.font_index;
+        }
+        if start < text.len() {
+            spans.push((&text[start..], font));
+        }
+        Ok(spans)
+    }
+}
+
 /// A BIFF8 `FormatRun` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SharedStringFormatRun {

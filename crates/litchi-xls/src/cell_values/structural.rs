@@ -211,6 +211,58 @@ pub(super) fn update_shared_strings(
     resources: &[super::ResourceChange],
     shared_strings: &[String],
 ) -> Result<()> {
+    let mut inserted: Vec<_> = resources
+        .iter()
+        .filter(|change| resource_text(change).is_some() && resource_insert(change))
+        .collect();
+    inserted.sort_by_cached_key(|change| super::resource_target(change));
+    let retained = shared_strings
+        .len()
+        .checked_sub(inserted.len())
+        .ok_or(Error::Internal("effective SST is missing staged strings"))?;
+    if source.inner.shared_strings.get(..retained) != Some(&shared_strings[..retained]) {
+        return Err(Error::PatchConflict {
+            operation: "edit cells",
+            reason: "SST resource removals must form a source-table suffix",
+        });
+    }
+    if retained < source.inner.shared_strings.len() {
+        // An explicit inverse removes only the identical suffix resource.
+        effective_sst_entries(source, resources)?;
+    }
+    publish_strings(
+        workbook,
+        source.inner.shared_strings.len(),
+        retained,
+        inserted,
+    )
+}
+
+/// Append one new identity, even when the same text has another font map.
+pub(crate) fn append_string(
+    workbook: &mut Vec<u8>,
+    count: usize,
+    text: String,
+    formatting_runs: Vec<crate::records::SharedStringFormatRun>,
+) -> Result<()> {
+    let change = if formatting_runs.is_empty() {
+        super::ResourceChange::SharedString { text, insert: true }
+    } else {
+        super::ResourceChange::RichSharedString {
+            text,
+            formatting_runs,
+            insert: true,
+        }
+    };
+    publish_strings(workbook, count, count, vec![&change])
+}
+
+fn publish_strings(
+    workbook: &mut Vec<u8>,
+    source_count: usize,
+    retained: usize,
+    inserted: Vec<&super::ResourceChange>,
+) -> Result<()> {
     let globals = workbook_globals(workbook)?;
     let sst = globals.iter().find(|record| record.kind == super::SST);
     let (sst_start, family_end) = if let Some(sst) = sst {
@@ -230,7 +282,7 @@ pub(super) fn update_shared_strings(
         }
         (sst.start, family_end)
     } else {
-        if !source.inner.shared_strings.is_empty() {
+        if source_count != 0 {
             return Err(Error::InvalidData(
                 "source shared strings have no SST owner".into(),
             ));
@@ -265,31 +317,12 @@ pub(super) fn update_shared_strings(
         ));
     }
 
-    let mut inserted: Vec<_> = resources
-        .iter()
-        .filter(|change| resource_text(change).is_some() && resource_insert(change))
-        .collect();
-    inserted.sort_by_cached_key(|change| super::resource_target(change));
-    let retained = shared_strings
-        .len()
-        .checked_sub(inserted.len())
-        .ok_or(Error::Internal("effective SST is missing staged strings"))?;
-    if source.inner.shared_strings.get(..retained) != Some(&shared_strings[..retained]) {
-        return Err(Error::PatchConflict {
-            operation: "edit cells",
-            reason: "SST resource removals must form a source-table suffix",
-        });
-    }
-    if retained < source.inner.shared_strings.len() {
-        // An explicit inverse removes only the identical suffix resource.
-        effective_sst_entries(source, resources)?;
-    }
     let mut total = 0_i32;
     let mut used = vec![false; inserted.len()];
     let records = raw_records(workbook)?;
     for record in records.iter().filter(|record| record.kind == LABEL_SST) {
         let index = binary::read_u32_le_at(workbook, record.start + 10)? as usize;
-        if index >= shared_strings.len() {
+        if index >= retained + inserted.len() {
             return Err(Error::InvalidRecord {
                 record_type: LABEL_SST,
                 message: format!("LabelSst index {index} is outside the effective SST"),
@@ -318,7 +351,7 @@ pub(super) fn update_shared_strings(
                     Error::Allocation(resource)
                 },
             })?;
-    if scan.entries.len() != source.inner.shared_strings.len() {
+    if scan.entries.len() != source_count {
         return Err(Error::InvalidData(
             "SST resource count changed before publication".into(),
         ));

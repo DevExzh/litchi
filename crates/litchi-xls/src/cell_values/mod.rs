@@ -24,6 +24,7 @@ mod format;
 mod layout;
 mod record_group;
 mod structural;
+pub(crate) use structural::append_string;
 mod tabs;
 
 pub use format::FormatChange;
