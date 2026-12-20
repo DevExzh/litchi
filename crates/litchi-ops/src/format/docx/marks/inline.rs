@@ -190,7 +190,7 @@ fn apply(
 }
 
 impl Docx {
-    pub(super) fn add_inline(
+    pub(super) fn add_inline_mark(
         &self,
         editor: DocxEditor,
         parent: &Node<'_>,
@@ -240,7 +240,7 @@ impl Docx {
         ))
     }
 
-    pub(in super::super) fn change_inline(
+    pub(in super::super) fn change_inline_marks(
         &self,
         editor: DocxEditor,
         nodes: &[Node<'_>],

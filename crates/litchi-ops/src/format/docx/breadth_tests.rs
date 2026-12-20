@@ -971,7 +971,10 @@ fn bookmark_ends_close_only_open_starts_in_story_order() {
         assert_eq!(values(&two, "/body/p[3]/bookmarkEnd[2]")["id"], "2");
         assert_eq!(two.query("bookmarkEnd").unwrap().count(), 2);
         assert!(two.add("/body/p[3]", end()).is_err());
-        let removed = two.remove("/bookmarkEnd[@id=3]").unwrap();
+        assert_eq!(two.query("bookmarkEnd[id=3]").unwrap().count(), 1);
+        let removed = two
+            .remove(crate::path::raw::path("/bookmarkEnd[@id=3]").unwrap())
+            .unwrap();
         assert_eq!(removed.text().unwrap(), file.text().unwrap());
         assert_eq!(values(&removed, "/bookmarkEnd[1]")["id"], "2");
         assert!(
@@ -986,6 +989,25 @@ fn bookmark_ends_close_only_open_starts_in_story_order() {
 }
 
 #[test]
+fn bookmark_ends_cross_cells_and_match_word_namespaces() {
+    let file = open(
+        r#"<w:p><w:bookmarkStart w:id="6" w:name="here"/></w:p><w:tbl><w:tr><w:tc><w:p><x:bookmarkEnd xmlns:x="urn:foreign" w:id="6"/></w:p></w:tc></w:tr></w:tbl>"#,
+        false,
+    );
+    let added = file
+        .add(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            crate::NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "here"),
+        )
+        .unwrap();
+    assert_eq!(values(&added, "/bookmarkEnd[1]")["id"], "6");
+    assert_eq!(
+        added.get(&added.path).unwrap().path().to_string(),
+        "/body/tbl[1]/tr[1]/tc[1]/p[2]/bookmarkEnd[1]"
+    );
+}
+
+#[test]
 fn permission_markers_retain_foreign_attributes_and_validate_ids() {
     use crate::NewNode;
     let file = open(
@@ -993,9 +1015,21 @@ fn permission_markers_retain_foreign_attributes_and_validate_ids() {
         false,
     );
     let original = file.to_bytes().unwrap();
-    let start = "/body/p[1]/permStart[@id=7]";
+    let start = "/body/p[1]/permStart[1]";
+    assert_eq!(
+        file.get(crate::path::raw::path("/body/p[1]/permStart[@id=7]").unwrap())
+            .unwrap()
+            .path()
+            .to_string(),
+        start
+    );
     assert_eq!(values(&file, start)["ed"], "you");
     assert_eq!(file.to_bytes().unwrap(), original);
+    assert!(file.set(start, props! {Key::wire("id") => 3}).is_err());
+    assert!(
+        file.set(start, props! {Key::wire("colFirst") => 0})
+            .is_err()
+    );
     let changed = put(&file, start, "ed", "a&b");
     assert!(doc_xml(&changed).contains(r#"z:ed="keep""#));
     let marker = |kind: &'static str, id: i64| NewNode::wire(kind).prop(Key::wire("id"), id);
@@ -1005,7 +1039,7 @@ fn permission_markers_retain_foreign_attributes_and_validate_ids() {
     assert_eq!(values(&closed, start)["ed"], "a&b");
     assert_eq!(values(&closed, "/body/p[2]/permEnd[1]")["id"], "7");
     let removed = closed
-        .remove("/body/p[2]/permEnd[@id=7]")
+        .remove(crate::path::raw::path("/body/p[2]/permEnd[@id=7]").unwrap())
         .unwrap()
         .remove(start)
         .unwrap();
@@ -1023,6 +1057,13 @@ fn permission_markers_retain_foreign_attributes_and_validate_ids() {
     assert_eq!(props["edGrp"], "everyone");
     assert_eq!(props["colFirst"], "0");
     assert_eq!(props["colLast"], "2");
+    assert!(
+        added
+            .set(start, props! {Key::wire("colFirst") => 3})
+            .is_err()
+    );
+    let narrowed = put(&added, start, "colFirst", "1");
+    assert_eq!(values(&narrowed, start)["colFirst"], "1");
     assert!(
         added
             .add(

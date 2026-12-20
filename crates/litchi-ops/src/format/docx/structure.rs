@@ -276,7 +276,7 @@ impl Docx {
             .first()
             .is_some_and(|node| super::marks::inline::KINDS.contains(&node.kind))
         {
-            return self.change_inline(editor, &nodes, None);
+            return self.change_inline_marks(editor, &nodes, None);
         }
         // Header, footer and note paragraphs and runs.
         let editor = match self.try_remove_story(editor, &nodes)? {

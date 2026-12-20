@@ -543,7 +543,7 @@ impl Docx {
             return Ok(Err(editor));
         }
         if super::inline::KINDS.contains(&nodes[0].kind) {
-            return self.change_inline(editor, nodes, Some(props)).map(Ok);
+            return self.change_inline_marks(editor, nodes, Some(props)).map(Ok);
         }
         if nodes.iter().all(|node| {
             matches!(
@@ -596,7 +596,7 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         match kind {
-            NewMark::Inline(kind) => return self.add_inline(editor, parent, kind, node),
+            NewMark::Inline(kind) => return self.add_inline_mark(editor, parent, kind, node),
             NewMark::Bookmark => return self.add_bookmark(editor, parent, node),
             NewMark::Field(shortcut) => return self.add_field(editor, parent, shortcut, node),
             NewMark::Toc => return self.add_toc(editor, parent, node),
