@@ -5,17 +5,16 @@ use litchi_iwa_archive::SourceCatalog;
 use super::Package;
 
 pub use litchi_core::edit::Diagnostics;
-pub use litchi_iwa_archive::metadata::{Error, LimitKind, Refusal};
+litchi_iwa_archive::document_metadata_errors!("Numbers");
 
 /// An edit staged against one immutable package.
-#[derive(Debug)]
 pub struct Edit<'a> {
     package: &'a Package,
     changes: litchi_iwa_archive::metadata::Changes,
 }
 
 /// An exact-source reversible document-properties patch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Patch {
     source: litchi_iwa_archive::package::SharedBytes,
     target: litchi_iwa_archive::package::SharedBytes,
@@ -24,7 +23,7 @@ pub struct Patch {
 /// The verified package, its patch and diagnostics.
 pub type Commit = litchi_core::edit::Commit<Package, Patch>;
 
-litchi_iwa_archive::document_metadata_editor!(source, read, reopen);
+litchi_iwa_archive::document_metadata_editor!();
 
 fn source(package: &Package) -> Result<&SourceCatalog, Error> {
     package
@@ -43,7 +42,19 @@ fn read(package: &Package) -> Result<(litchi_core::Metadata, bool), Error> {
             .map(|entry| entry.data()),
         sidecars.document_identifier().map(|entry| entry.data()),
     )
-    .map_err(|_| Error::InvalidSource)?;
+    .map_err(|error| match error {
+        super::Error::SemanticLimit {
+            kind: super::SemanticLimitKind::TextBytes,
+            observed,
+            maximum: super::MAX_METADATA_SCALAR_BYTES,
+            ..
+        } => Error::Limit {
+            kind: LimitKind::PropertyValueBytes,
+            observed: u64::try_from(observed).unwrap_or(u64::MAX),
+            maximum: super::MAX_METADATA_SCALAR_BYTES as u64,
+        },
+        _ => Error::InvalidSource,
+    })?;
     Ok((metadata, false))
 }
 

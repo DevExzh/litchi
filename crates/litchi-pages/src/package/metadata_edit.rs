@@ -5,7 +5,6 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::SourceCatalog;
-use litchi_iwa_archive::metadata::{Error as SidecarError, Refusal as SidecarRefusal};
 use thiserror::Error as ThisError;
 
 use super::Package;
@@ -92,34 +91,14 @@ impl From<Refusal> for Error {
     }
 }
 
-impl From<SidecarError> for Error {
-    fn from(error: SidecarError) -> Self {
-        match error {
-            SidecarError::InvalidSource => Self::InvalidSource,
-            SidecarError::Refused(SidecarRefusal::InvalidValue) => Refusal::InvalidValue.into(),
-            SidecarError::Refused(SidecarRefusal::InvalidKeyword) => Refusal::InvalidKeyword.into(),
-            SidecarError::Limit {
-                observed, maximum, ..
-            } => Self::Limit {
-                kind: LimitKind::PropertiesBytes,
-                observed,
-                maximum,
-            },
-            SidecarError::PatchConflict => Self::PatchConflict,
-            _ => Self::Verification,
-        }
-    }
-}
-
 /// An edit staged against one immutable package.
-#[derive(Debug)]
 pub struct Edit<'a> {
     package: &'a Package,
     changes: litchi_iwa_archive::metadata::Changes,
 }
 
 /// An exact-source reversible document-properties patch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Patch {
     source: litchi_iwa_archive::package::SharedBytes,
     target: litchi_iwa_archive::package::SharedBytes,
@@ -128,7 +107,7 @@ pub struct Patch {
 /// The verified package, its patch and diagnostics.
 pub type Commit = litchi_core::edit::Commit<Package, Patch>;
 
-litchi_iwa_archive::document_metadata_editor!(source, read, reopen);
+litchi_iwa_archive::document_metadata_editor!();
 
 fn source(package: &Package) -> Result<&SourceCatalog, Error> {
     Ok(&package.state.source)

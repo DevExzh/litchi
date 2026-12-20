@@ -5,17 +5,16 @@ use litchi_iwa_archive::SourceCatalog;
 use super::Package;
 
 pub use litchi_core::edit::Diagnostics;
-pub use litchi_iwa_archive::metadata::{Error, LimitKind, Refusal};
+litchi_iwa_archive::document_metadata_errors!("Keynote", ShowTitle);
 
 /// An edit staged against one immutable package.
-#[derive(Debug)]
 pub struct Edit<'a> {
     package: &'a Package,
     changes: litchi_iwa_archive::metadata::Changes,
 }
 
 /// An exact-source reversible document-properties patch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Patch {
     source: litchi_iwa_archive::package::SharedBytes,
     target: litchi_iwa_archive::package::SharedBytes,
@@ -24,7 +23,7 @@ pub struct Patch {
 /// The verified package, its patch and diagnostics.
 pub type Commit = litchi_core::edit::Commit<Package, Patch>;
 
-litchi_iwa_archive::document_metadata_editor!(source, read, reopen);
+litchi_iwa_archive::document_metadata_editor!(ShowTitle);
 
 fn source(package: &Package) -> Result<&SourceCatalog, Error> {
     match &package.state.source {

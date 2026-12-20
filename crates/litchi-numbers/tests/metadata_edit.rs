@@ -101,3 +101,30 @@ fn xml_fallbacks_and_unknown_values() -> Result<(), Box<dyn std::error::Error>> 
     assert_eq!(parse(data)?, plist::Value::Dictionary(expected));
     Ok(())
 }
+
+#[test]
+fn scalar_budget_is_a_limit_on_the_requested_value() -> Result<(), Box<dyn std::error::Error>> {
+    let package = Package::from_bytes(SOURCE)?;
+    let mut edit = package.edit_metadata();
+    edit.set_title(Some(&"é".repeat(10_000)))?;
+    assert_eq!(format!("{edit:?}"), "Edit { staged: 1, .. }");
+    let error = edit.commit().unwrap_err();
+    assert!(error.to_string().contains("Numbers"));
+    assert!(matches!(
+        error,
+        Error::Limit {
+            kind: litchi_numbers::metadata::LimitKind::PropertyValueBytes,
+            observed: 20_000,
+            maximum: 16_384,
+        }
+    ));
+    let mut valid = package.edit_metadata();
+    valid.set_title(Some(&"é".repeat(8_192)))?;
+    let commit = valid.commit()?;
+    assert!(commit.diagnostics().changed());
+    assert_eq!(
+        format!("{:?}", commit.patch()),
+        "Patch { is_noop: false, .. }"
+    );
+    Ok(())
+}

@@ -5,8 +5,6 @@
 
 use std::fmt;
 
-use thiserror::Error as ThisError;
-
 use crate::SourceCatalog;
 use crate::package::{EntryEdit, EntryInsertion};
 
@@ -20,82 +18,104 @@ const MAX_PROPERTIES_BYTES: usize = crate::MAX_DIRECTORY_PROPERTIES_BYTES as usi
 pub enum LimitKind {
     /// Encoded bytes of the rewritten properties sidecar.
     PropertiesBytes,
+    /// Bytes in one metadata scalar.
+    PropertyValueBytes,
 }
 
 impl fmt::Display for LimitKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::PropertiesBytes => "properties bytes",
+            Self::PropertyValueBytes => "property value bytes",
         })
     }
 }
 
-/// An error raised while staging or publishing document properties.
-///
-/// Diagnostics never carry the property values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
-#[non_exhaustive]
+/// Failures returned by the shared engine, translated at the app boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// A well-formed request this route refuses; [`Refusal::kind`] classifies it.
-    #[error(transparent)]
-    Refused(Refusal),
-    /// The existing properties sidecar cannot be read or rewritten.
-    #[error("the iWork properties sidecar cannot be edited safely")]
-    InvalidSource,
-    /// A finite transaction resource ceiling was exceeded.
-    #[error(
-        "iWork document-properties {kind} limit exceeded: observed {observed}, maximum {maximum}"
-    )]
-    Limit {
-        /// Resource category that exceeded its limit.
-        kind: LimitKind,
-        /// Observed or requested amount.
-        observed: u64,
-        /// Configured maximum.
-        maximum: u64,
-    },
-    /// The reopened candidate did not reproduce the requested properties.
-    #[error("the edited iWork document properties failed verification")]
-    Verification,
-    /// The patch does not belong to this exact immutable package artifact.
-    #[error("the iWork document-properties patch does not match the exact source package")]
-    PatchConflict,
-}
-
-/// A well-formed request this family's route refuses, classified by
-/// [`Refusal::kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
-#[non_exhaustive]
-pub enum Refusal {
-    /// A value holds a NUL character, which a property list cannot carry.
-    #[error("an iWork document property cannot contain a NUL character")]
+    /// A NUL character cannot be stored.
     InvalidValue,
-    /// A show title in the presentation takes precedence over the sidecar.
-    #[error("the title is stored in the Keynote show")]
-    ShowTitle,
-    /// A keyword holds `;` or `,`, or surrounding whitespace, which the
-    /// one `Keywords` string cannot keep apart from its neighbours
-    /// (`litchi_core::metadata::keywords::join`).
-    #[error("an iWork keyword cannot be stored in the separated Keywords string")]
+    /// Keywords would not survive splitting.
     InvalidKeyword,
+    /// The title belongs to the document content.
+    ReadOnlyTitle,
+    /// A sidecar could not be selected safely.
+    InvalidSource,
+    /// The encoded dictionary is too large.
+    Limit { observed: u64, maximum: u64 },
+    /// Reassembly failed.
+    Verification,
 }
 
-impl Refusal {
-    /// The shared refusal kind litchi-ops classifies this reason by.
-    #[must_use]
-    pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
-        use litchi_core::edit::RefusalKind;
-        match self {
-            Self::ShowTitle => RefusalKind::UnsupportedProperty,
-            Self::InvalidValue { .. } | Self::InvalidKeyword { .. } => RefusalKind::InvalidValue,
+/// Define an app's property errors. Only the show editor has a title refusal.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! document_metadata_errors {
+    ($app:literal $(, $show:ident)?) => {
+        pub use $crate::metadata::LimitKind;
+
+        /// A failure to stage, publish or replay metadata.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, ::thiserror::Error)]
+        #[non_exhaustive]
+        pub enum Error {
+            /// The requested value cannot be stored.
+            #[error(transparent)]
+            Refused(#[from] self::Refusal),
+            /// The existing sidecars cannot be read or rewritten.
+            #[error("the {} properties sidecar cannot be edited safely", $app)]
+            InvalidSource,
+            /// A property or the encoded dictionary exceeded its limit.
+            #[error(
+                "{} document-properties {kind} limit exceeded: observed {observed}, maximum {maximum}",
+                $app
+            )]
+            Limit {
+                /// Resource that exceeded the limit.
+                kind: self::LimitKind,
+                /// Observed byte count.
+                observed: u64,
+                /// Maximum byte count.
+                maximum: u64,
+            },
+            /// The candidate could not be verified.
+            #[error("the edited {} document properties failed verification", $app)]
+            Verification,
+            /// The patch belongs to different source bytes.
+            #[error("the {} document-properties patch does not match the exact source package", $app)]
+            PatchConflict,
         }
-    }
-}
 
-impl From<Refusal> for Error {
-    fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
-    }
+        /// A property request that cannot be represented by the sidecar.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, ::thiserror::Error)]
+        #[non_exhaustive]
+        pub enum Refusal {
+            /// The value contains NUL.
+            #[error("a {} document property cannot contain a NUL character", $app)]
+            InvalidValue,
+            /// A keyword would not round trip through a separated string.
+            #[error("a {} keyword cannot be stored in the separated Keywords string", $app)]
+            InvalidKeyword,
+            $(
+                /// The presentation's show title takes precedence over the sidecar.
+                #[error("the title is stored in the Keynote show")]
+                $show,
+            )?
+        }
+
+        impl self::Refusal {
+            /// The shared classification of this refusal.
+            #[must_use]
+            pub const fn kind(&self) -> ::litchi_core::edit::RefusalKind {
+                match self {
+                    $(Self::$show => ::litchi_core::edit::RefusalKind::UnsupportedProperty,)?
+                    Self::InvalidValue | Self::InvalidKeyword => {
+                        ::litchi_core::edit::RefusalKind::InvalidValue
+                    }
+                }
+            }
+        }
+    };
 }
 
 /// A staged change of one property: keep, set, or remove.
@@ -165,45 +185,51 @@ impl fmt::Debug for Changes {
 impl Changes {
     fn stage(&mut self, field: Field, value: Option<&str>) -> Result<(), Error> {
         if value.is_some_and(|value| value.contains('\0')) {
-            return Err(Refusal::InvalidValue.into());
+            return Err(Error::InvalidValue);
         }
         self.fields[field as usize] = Change::Set(value.map(str::to_owned));
         Ok(())
     }
 
+    /// Stage the title, rejecting NUL.
     pub fn set_title(&mut self, value: Option<&str>) -> Result<(), Error> {
         self.stage(Field::Title, value)
     }
 
+    /// Stage the author, rejecting NUL.
     pub fn set_author(&mut self, value: Option<&str>) -> Result<(), Error> {
         self.stage(Field::Author, value)
     }
 
+    /// Stage the description, rejecting NUL.
     pub fn set_description(&mut self, value: Option<&str>) -> Result<(), Error> {
         self.stage(Field::Description, value)
     }
 
+    /// Stage the joined keywords, rejecting values that cannot round trip.
     pub fn set_keywords(&mut self, keywords: &[String]) -> Result<(), Error> {
         if keywords.iter().any(|keyword| keyword.contains('\0')) {
-            return Err(Refusal::InvalidValue.into());
+            return Err(Error::InvalidValue);
         }
         let value = if keywords.is_empty() {
             None
         } else {
             Some(
                 litchi_core::metadata::keywords::join(keywords)
-                    .map_err(|_| Refusal::InvalidKeyword)?,
+                    .map_err(|_| Error::InvalidKeyword)?,
             )
         };
         self.fields[Field::Keywords as usize] = Change::Set(value);
         Ok(())
     }
 
+    /// Request a fresh document UUID for a separately saved copy.
     pub fn regenerate_document_identifier(&mut self) {
         let uuid = litchi_core::id::generate_guid_braced();
         self.identifier = Some(uuid[1..uuid.len() - 1].to_owned());
     }
 
+    /// Whether this transaction requests a new document UUID.
     #[must_use]
     pub fn changes_identifier(&self) -> bool {
         self.identifier.is_some()
@@ -233,7 +259,7 @@ impl Changes {
             if let Some(slot) = field.slot(current) {
                 if show_title && field == Field::Title {
                     if slot != value {
-                        return Err(Refusal::ShowTitle.into());
+                        return Err(Error::ReadOnlyTitle);
                     }
                     *change = Change::Keep;
                 } else if slot != value {
@@ -317,6 +343,7 @@ pub fn sidecars(
     Ok(selected)
 }
 
+/// Reassemble the changed sidecars under the source package's limits.
 pub fn rewrite(
     source: &SourceCatalog,
     properties: &[u8],
@@ -324,7 +351,6 @@ pub fn rewrite(
 ) -> Result<std::sync::Arc<[u8]>, Error> {
     if properties.len() > MAX_PROPERTIES_BYTES {
         return Err(Error::Limit {
-            kind: LimitKind::PropertiesBytes,
             observed: u64::try_from(properties.len()).unwrap_or(u64::MAX),
             maximum: crate::MAX_DIRECTORY_PROPERTIES_BYTES,
         });
@@ -349,101 +375,170 @@ pub fn rewrite(
         .map_err(|_| Error::Verification)
 }
 
-/// The property-list codec lives in the app crates. Bind their package types
-/// and readers to the same transaction without exposing raw ZIP access.
+/// Bind an app's package, edit, patch, errors and commit to the shared editor.
+/// Each invoking module supplies source, read and reopen functions alongside
+/// those types. The app crates own the property-list codec dependency.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! document_metadata_editor {
-    ($source:ident, $read:ident, $reopen:ident) => {
-        impl Edit<'_> {
-            /// Set the title, or remove it with `None`. NUL is refused.
-            pub fn set_title(&mut self, value: Option<&str>) -> Result<&mut Self, Error> {
+    ($($show:ident)?) => {
+        impl ::core::convert::From<$crate::metadata::Error> for self::Error {
+            fn from(error: $crate::metadata::Error) -> Self {
+                match error {
+                    $crate::metadata::Error::InvalidValue => self::Refusal::InvalidValue.into(),
+                    $crate::metadata::Error::InvalidKeyword => self::Refusal::InvalidKeyword.into(),
+                    $crate::metadata::Error::InvalidSource => Self::InvalidSource,
+                    $crate::metadata::Error::Limit { observed, maximum } => Self::Limit {
+                        kind: self::LimitKind::PropertiesBytes, observed, maximum,
+                    },
+                    $($crate::metadata::Error::ReadOnlyTitle => self::Refusal::$show.into(),)?
+                    _ => Self::Verification,
+                }
+            }
+        }
+
+        impl ::core::fmt::Debug for self::Edit<'_> {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct("Edit").field("staged", &self.changes.staged()).finish_non_exhaustive()
+            }
+        }
+
+        impl ::core::fmt::Debug for self::Patch {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct("Patch").field("is_noop", &self.is_noop()).finish_non_exhaustive()
+            }
+        }
+
+        impl self::Edit<'_> {
+            /// Stage the title. `None` removes it. Writing this field also
+            /// removes the legacy `kDocumentTitleKey` fallback.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Refusal::InvalidValue`] for a value containing NUL.
+            pub fn set_title(
+                &mut self,
+                value: ::core::option::Option<&str>,
+            ) -> ::core::result::Result<&mut Self, self::Error> {
                 self.changes.set_title(value)?;
-                Ok(self)
+                ::core::result::Result::Ok(self)
             }
 
-            /// Set the author, or remove it with `None`. NUL is refused.
-            pub fn set_author(&mut self, value: Option<&str>) -> Result<&mut Self, Error> {
+            /// Stage the author. `None` removes it. Writing this field also
+            /// removes `kDocumentAuthorKey` and `kSFWPAuthorPropertyKey`.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Refusal::InvalidValue`] for a value containing NUL.
+            pub fn set_author(
+                &mut self,
+                value: ::core::option::Option<&str>,
+            ) -> ::core::result::Result<&mut Self, self::Error> {
                 self.changes.set_author(value)?;
-                Ok(self)
+                ::core::result::Result::Ok(self)
             }
 
-            /// Set the description, or remove it with `None`. NUL is refused.
-            pub fn set_description(&mut self, value: Option<&str>) -> Result<&mut Self, Error> {
+            /// Stage the description (`Comments`). `None` removes it.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Refusal::InvalidValue`] for a value containing NUL.
+            pub fn set_description(
+                &mut self,
+                value: ::core::option::Option<&str>,
+            ) -> ::core::result::Result<&mut Self, self::Error> {
                 self.changes.set_description(value)?;
-                Ok(self)
+                ::core::result::Result::Ok(self)
             }
 
-            /// Set keywords, or remove them with an empty list. Empty keywords,
-            /// surrounding whitespace, commas, semicolons and NUL are refused.
-            pub fn set_keywords(&mut self, value: &[String]) -> Result<&mut Self, Error> {
+            /// Stage keywords. An empty list removes the `Keywords` key.
+            /// The list is joined with `, ` and split at commas and semicolons
+            /// when read. An unchanged list retains its original separators.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Refusal::InvalidValue`] for NUL or [`Refusal::InvalidKeyword`]
+            /// for an empty keyword, surrounding whitespace, commas or semicolons.
+            pub fn set_keywords(
+                &mut self,
+                value: &[::std::string::String],
+            ) -> ::core::result::Result<&mut Self, self::Error> {
                 self.changes.set_keywords(value)?;
-                Ok(self)
+                ::core::result::Result::Ok(self)
             }
 
-            /// Give a separately saved copy a new document UUID. The revision,
-            /// private UUID and IWA version remain unchanged.
+            /// Give a separately saved copy a new document UUID. This replaces
+            /// `Metadata/DocumentIdentifier`, `documentUUID`, `stableDocumentUUID`
+            /// and `shareUUID`, even if the previous sharing UUID was distinct.
+            /// The revision, private UUID and IWA version remain unchanged.
             pub fn regenerate_document_identifier(&mut self) -> &mut Self {
                 self.changes.regenerate_document_identifier();
                 self
             }
 
             /// Publish the edit and verify the reopened package under its original limits.
+            /// Equal values return the exact source package and a no-op patch.
             ///
             /// # Errors
             ///
             /// Fails on malformed metadata, unsupported edits, limit violations
             /// or a mismatch with the application reader.
-            pub fn commit(mut self) -> Result<Commit, Error> {
-                let catalog = $source(self.package)?;
+            pub fn commit(mut self) -> ::core::result::Result<self::Commit, self::Error> {
+                let catalog = self::source(self.package)?;
                 let expected = if self.changes.staged() == 0 {
-                    None
+                    ::core::option::Option::None
                 } else {
-                    let (mut current, show_title) = $read(self.package)?;
+                    let (mut current, show_title) = self::read(self.package)?;
                     self.changes
                         .prepare(&mut current, show_title)?
                         .then_some(current)
                 };
                 let changed = expected.is_some();
-                let package = if let Some(expected) = expected {
+                let package = if let ::core::option::Option::Some(expected) = expected {
                     let mut properties = match $crate::metadata::properties(catalog)? {
-                        Some(data) => plist::Value::from_reader(std::io::Cursor::new(data))
-                            .ok()
-                            .and_then(plist::Value::into_dictionary)
-                            .ok_or(Error::InvalidSource)?,
-                        None => plist::Dictionary::new(),
+                        ::core::option::Option::Some(data) => {
+                            ::plist::Value::from_reader(::std::io::Cursor::new(data))
+                                .ok()
+                                .and_then(::plist::Value::into_dictionary)
+                                .ok_or(self::Error::InvalidSource)?
+                        }
+                        ::core::option::Option::None => ::plist::Dictionary::new(),
                     };
                     let new_id = self.changes.changes_identifier();
                     self.changes.write(|key, value| {
-                        if let Some(value) = value {
-                            properties.insert(key.to_owned(), plist::Value::String(value));
+                        if let ::core::option::Option::Some(value) = value {
+                            properties.insert(key.to_owned(), ::plist::Value::String(value));
                         } else {
                             properties.remove(key);
                         }
                     });
-                    let mut encoded = Vec::new();
-                    plist::Value::Dictionary(properties)
+                    let mut encoded = ::std::vec::Vec::new();
+                    ::plist::Value::Dictionary(properties)
                         .to_writer_binary(&mut encoded)
-                        .map_err(|_| Error::InvalidSource)?;
+                        .map_err(|_| self::Error::InvalidSource)?;
                     let identifier = expected.identifier.as_deref().filter(|_| new_id);
                     let bytes = $crate::metadata::rewrite(catalog, &encoded, identifier)?;
-                    let candidate = $reopen(self.package, bytes)?;
-                    if $read(&candidate)?.0 != expected {
-                        return Err(Error::Verification);
+                    let candidate = self::reopen(self.package, bytes)?;
+                    if self::read(&candidate)?.0 != expected {
+                        return ::core::result::Result::Err(self::Error::Verification);
                     }
                     candidate
                 } else {
                     self.package.clone()
                 };
-                let patch = Patch {
+                let patch = self::Patch {
                     source: catalog.source_owner(),
-                    target: $source(&package)?.source_owner(),
+                    target: self::source(&package)?.source_owner(),
                 };
-                Ok(Commit::new(package, patch, Diagnostics::new(changed)))
+                ::core::result::Result::Ok(self::Commit::new(
+                    package,
+                    patch,
+                    self::Diagnostics::new(changed),
+                ))
             }
         }
 
-        impl Patch {
+        impl self::Patch {
             /// Whether this patch changes nothing.
             #[must_use]
             pub fn is_noop(&self) -> bool {
@@ -460,13 +555,13 @@ macro_rules! document_metadata_editor {
             }
         }
 
-        impl Package {
+        impl self::Package {
             /// Stage an edit of the document's metadata sidecars.
             #[must_use]
-            pub fn edit_metadata(&self) -> Edit<'_> {
-                Edit {
+            pub fn edit_metadata(&self) -> self::Edit<'_> {
+                self::Edit {
                     package: self,
-                    changes: Default::default(),
+                    changes: ::core::default::Default::default(),
                 }
             }
 
@@ -476,20 +571,23 @@ macro_rules! document_metadata_editor {
             ///
             /// Returns a conflict for a different source or a verification
             /// error if the target cannot reopen under this package's limits.
-            pub fn apply_metadata(&self, patch: &Patch) -> Result<Commit, Error> {
-                if $source(self)?.source_owner() != patch.source {
-                    return Err(Error::PatchConflict);
+            pub fn apply_metadata(
+                &self,
+                patch: &self::Patch,
+            ) -> ::core::result::Result<self::Commit, self::Error> {
+                if self::source(self)?.source_owner() != patch.source {
+                    return ::core::result::Result::Err(self::Error::PatchConflict);
                 }
                 let changed = !patch.is_noop();
                 let package = if changed {
-                    $reopen(self, patch.target.as_slice().into())?
+                    self::reopen(self, patch.target.as_slice().into())?
                 } else {
                     self.clone()
                 };
-                Ok(Commit::new(
+                ::core::result::Result::Ok(self::Commit::new(
                     package,
                     patch.clone(),
-                    Diagnostics::new(changed),
+                    self::Diagnostics::new(changed),
                 ))
             }
         }
