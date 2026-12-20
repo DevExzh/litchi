@@ -345,7 +345,7 @@ impl VisiblePayload {
 
     /// Whether `cached`, a memoized projection of `raw`, equals this fresh
     /// projection of the same bytes; a debug cross-check for reused values.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn same_projection(&self, cached: &Self, raw: &Arc<Vec<u8>>) -> bool {
         self.positions == cached.positions
             && match (&self.projected, &cached.projected) {
