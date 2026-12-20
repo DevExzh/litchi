@@ -189,7 +189,7 @@ fn table_area(part: &TablePart) -> Result<Area> {
 }
 
 impl detected::Source for Sheet {
-    fn detect(&self, mut tables: Vec<Area>) -> Result<Vec<Area>> {
+    fn detect(&self, tables: Option<Vec<Area>>) -> Result<Vec<Area>> {
         let grid = self.grid()?;
         let Some(rect) = grid.extents()?.stored() else {
             return Ok(Vec::new());
@@ -202,11 +202,15 @@ impl detected::Source for Sheet {
             };
             ((at.row().get(), at.column().get()), value)
         });
-        if tables.is_empty() {
-            for part in self.handle.tables()? {
-                tables.push(table_area(&part)?);
-            }
-        }
+        let tables = match tables {
+            Some(tables) => tables,
+            None => self
+                .handle
+                .tables()?
+                .iter()
+                .map(table_area)
+                .collect::<Result<_>>()?,
+        };
         Ok(detected::detect(&mut cells, tables))
     }
 
@@ -450,7 +454,11 @@ impl<'f> Children<'f> {
             && let Item::Sheet(sheet) = node.item()
             && sheet.handle.is_grid()
         {
-            let walk = Walk::new(Self::new(file, state), sheet.clone());
+            let walk = Walk::new(
+                Self::new(file, state),
+                sheet.clone(),
+                kinds.contains(Kind::Table).then(Vec::new),
+            );
             return Ok(Self::new(file, State::WithDetection(walk)));
         }
         Ok(Self::new(file, state))
@@ -478,8 +486,8 @@ impl<'f> Children<'f> {
                     if walk.pending()
                         && let Some(node) = walk.children.step()?
                     {
-                        if let Item::Table(t) = node.item() {
-                            walk.tables.push(table_area(&t.part)?);
+                        if let (Item::Table(t), Some(tables)) = (node.item(), &mut walk.tables) {
+                            tables.push(table_area(&t.part)?);
                         }
                         return Ok(Some(node));
                     }

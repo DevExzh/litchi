@@ -34,7 +34,9 @@
 //!
 //! In XLSX, XLSB and XLS, `table` lists declared tables first on each sheet,
 //! then `detectedtable` nodes in header order. Use `listobject` for declared
-//! tables alone. Only explicit table selectors trigger detection.
+//! tables alone. Only explicit table selectors trigger detection. If an
+//! XLSB worksheet has a corrupt cell stream, `table` still lists its
+//! readable ListObjects. Use `detectedtable` to require a successful scan.
 //!
 //! A block starts with a contiguous run of at least two nonnumeric text
 //! cells with nothing above the first cell. Whitespace-only cells are blank.

@@ -14,21 +14,22 @@ pub(crate) type Area = (u32, u32, u32, u32);
 pub(crate) struct Walk<C, S> {
     pub(crate) children: C,
     pub(crate) sheet: S,
-    pub(crate) tables: Vec<Area>,
+    /// Ranges from the preceding ListObject walk, if one was requested.
+    pub(crate) tables: Option<Vec<Area>>,
     blocks: Option<std::vec::IntoIter<Area>>,
 }
 
 pub(crate) trait Source {
-    fn detect(&self, tables: Vec<Area>) -> Result<Vec<Area>>;
+    fn detect(&self, tables: Option<Vec<Area>>) -> Result<Vec<Area>>;
     fn header(&self, row: u32, column: u32) -> Result<&str>;
 }
 
 impl<C, S: Source> Walk<C, S> {
-    pub(crate) fn new(children: C, sheet: S) -> Box<Self> {
+    pub(crate) fn new(children: C, sheet: S, tables: Option<Vec<Area>>) -> Box<Self> {
         Box::new(Self {
             children,
             sheet,
-            tables: Vec::new(),
+            tables,
             blocks: None,
         })
     }
@@ -42,11 +43,7 @@ impl<C, S: Source> Walk<C, S> {
     pub(crate) fn next_block(&mut self) -> Result<Option<Block>> {
         let blocks = match &mut self.blocks {
             Some(blocks) => blocks,
-            slot => slot.insert(
-                self.sheet
-                    .detect(std::mem::take(&mut self.tables))?
-                    .into_iter(),
-            ),
+            slot => slot.insert(self.sheet.detect(self.tables.take())?.into_iter()),
         };
         let Some(area @ (row, left, _, right)) = blocks.next() else {
             return Ok(None);

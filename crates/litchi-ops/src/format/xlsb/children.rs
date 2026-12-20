@@ -118,19 +118,25 @@ fn table_area(part: &litchi_xlsb::package::table::Table) -> Area {
 }
 
 impl detected::Source for Sheet {
-    fn detect(&self, mut tables: Vec<Area>) -> Result<Vec<Area>> {
-        let grid = self.grid()?;
+    fn detect(&self, tables: Option<Vec<Area>>) -> Result<Vec<Area>> {
+        // A declared table query can read its parts independently of a
+        // malformed BIFF12 cell stream. Only the optional guesses are lost.
+        let grid = match self.grid() {
+            Err(error) if tables.is_some() && error.code() == Code::CorruptFile => {
+                return Ok(Vec::new());
+            },
+            result => result?,
+        };
         let Some(rect) = grid.extents()? else {
             return Ok(Vec::new());
         };
         let mut cells = grid
             .cells(rect)?
             .map(|(at, cell)| (at, cell.value().into()));
-        if tables.is_empty() {
-            for part in self.handle.tables()? {
-                tables.push(table_area(&part));
-            }
-        }
+        let tables = match tables {
+            Some(tables) => tables,
+            None => self.handle.tables()?.iter().map(table_area).collect(),
+        };
         Ok(detected::detect(&mut cells, tables))
     }
 
@@ -342,7 +348,11 @@ impl<'f> Children<'f> {
             && let Item::Sheet(sheet) = node.item()
             && sheet.handle.is_grid()
         {
-            let walk = Walk::new(Self::new(file, state), sheet.as_ref().clone());
+            let walk = Walk::new(
+                Self::new(file, state),
+                sheet.as_ref().clone(),
+                kinds.contains(Kind::Table).then(Vec::new),
+            );
             return Ok(Self::new(file, State::WithDetection(walk)));
         }
         Ok(Self::new(file, state))
@@ -365,8 +375,8 @@ impl<'f> Children<'f> {
                     if walk.pending()
                         && let Some(node) = walk.children.step()?
                     {
-                        if let Item::Table(t) = node.item() {
-                            walk.tables.push(table_area(&t.part));
+                        if let (Item::Table(t), Some(tables)) = (node.item(), &mut walk.tables) {
+                            tables.push(table_area(&t.part));
                         }
                         return Ok(Some(node));
                     }

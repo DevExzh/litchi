@@ -250,7 +250,7 @@ impl SheetItems {
 }
 
 impl detected::Source for Sheet<'_> {
-    fn detect(&self, _tables: Vec<Area>) -> Result<Vec<Area>> {
+    fn detect(&self, _tables: Option<Vec<Area>>) -> Result<Vec<Area>> {
         use litchi_core::sheet::Cell as _;
         let sheet = self.handle.eager_worksheet()?;
         let tables = sheet
@@ -366,7 +366,7 @@ impl<'f> Children<'f> {
         {
             let mut walk = Self::new(
                 node.file(),
-                State::WithDetection(Walk::new(children, sheet.as_ref().clone())),
+                State::WithDetection(Walk::new(children, sheet.as_ref().clone(), None)),
             );
             walk.fenced = false;
             return Ok(walk);
