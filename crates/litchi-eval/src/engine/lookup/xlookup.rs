@@ -49,9 +49,8 @@ pub(crate) fn xlookup_branch<'a>(
         return error("XLOOKUP cannot return more than one cell of return_array");
     }
 
-    let reverse = match exact_match_modes(ctx, current_sheet, "XLOOKUP", args.get(4), args.get(5))?
-    {
-        Ok(reverse) => reverse,
+    let modes = match exact_match_modes(ctx, current_sheet, "XLOOKUP", args.get(4), args.get(5))? {
+        Ok(modes) => modes,
         Err(result) => return Ok((Branch::Value(result), false)),
     };
 
@@ -65,7 +64,7 @@ pub(crate) fn xlookup_branch<'a>(
         });
     }
 
-    if let Some(idx) = find_match(&lookup_val, &lookup_array.values, reverse) {
+    if let Some(idx) = find_match(&lookup_val, &lookup_array.values, modes) {
         let value = return_array.values[idx].clone();
         Ok((Branch::Value(value), is_reference_syntax(&args[2])))
     } else if let Some(not_found) = args.get(3) {
