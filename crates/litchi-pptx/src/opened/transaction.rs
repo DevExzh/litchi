@@ -3353,18 +3353,6 @@ fn remove_unreferenced_dependencies(package: &mut OpcPackage, roots: Vec<PackURI
     Ok(())
 }
 
-#[test]
-fn image_name_skips_case_equivalent_parts() {
-    let mut package = OpcPackage::new();
-    package.add_part(Box::new(BlobPart::new(
-        PackURI::new("/ppt/Media/IMAGE1.png").unwrap(),
-        "image/png".into(),
-        Vec::new(),
-    )));
-    let name = free_part_name(&package, "/ppt/media/image", ".png").unwrap();
-    assert_eq!(name.as_str(), "/ppt/media/image2.png");
-}
-
 /// The first `{prefix}N{suffix}` part name not in the package.
 fn free_part_name(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<PackURI> {
     for index in 1_u32..=1_000_000 {
@@ -4330,6 +4318,23 @@ impl Commit {
     #[must_use]
     pub fn into_patch(self) -> Patch {
         self.patch
+    }
+}
+
+#[cfg(test)]
+mod part_name_tests {
+    use super::*;
+
+    #[test]
+    fn image_name_skips_case_equivalent_parts() {
+        let mut package = OpcPackage::new();
+        package.add_part(Box::new(BlobPart::new(
+            PackURI::new("/ppt/Media/IMAGE1.png").unwrap(),
+            "image/png".into(),
+            Vec::new(),
+        )));
+        let name = free_part_name(&package, "/ppt/media/image", ".png").unwrap();
+        assert_eq!(name.as_str(), "/ppt/media/image2.png");
     }
 }
 

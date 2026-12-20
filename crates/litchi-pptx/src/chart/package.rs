@@ -120,16 +120,21 @@ fn uri(value: &str, label: &str) -> Result<PackURI> {
     PackURI::new(value).map_err(Error::Uri)
 }
 
-#[test]
-fn chart_name_skips_case_equivalent_parts() {
-    let mut package = OpcPackage::new();
-    package.add_part(Box::new(BlobPart::new(
-        PackURI::new("/PPT/charts/Chart1.XML").unwrap(),
-        CONTENT_TYPE.into(),
-        Vec::new(),
-    )));
-    assert_eq!(
-        next_uri(&package).unwrap().as_str(),
-        "/ppt/charts/chart2.xml"
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chart_name_skips_case_equivalent_parts() {
+        let mut package = OpcPackage::new();
+        package.add_part(Box::new(BlobPart::new(
+            PackURI::new("/PPT/charts/Chart1.XML").unwrap(),
+            CONTENT_TYPE.into(),
+            Vec::new(),
+        )));
+        assert_eq!(
+            next_uri(&package).unwrap().as_str(),
+            "/ppt/charts/chart2.xml"
+        );
+    }
 }
