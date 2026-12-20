@@ -3,8 +3,8 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::super::{EvalCtx, evaluate_expression, to_number};
 use super::helpers::{
-    Mode, find_exact_match_index, flatten_lookup_array, is_1d, mode_argument, name_error,
-    not_available, value_error, values_equal,
+    Mode, exact_matcher, flatten_lookup_array, is_1d, mode_argument, name_error, not_available,
+    value_error,
 };
 
 pub(crate) fn eval_match(
@@ -27,7 +27,8 @@ pub(crate) fn eval_match(
         return Ok(not_available());
     }
 
-    let exact = if let Some(mode) = args.get(2) {
+    let match_type = args.get(2);
+    let exact = if let Some(mode) = match_type {
         let mode = evaluate_expression(ctx, current_sheet, mode)?;
         if let CellValue::Error(_) = mode {
             return Ok(mode);
@@ -45,7 +46,9 @@ pub(crate) fn eval_match(
         ));
     }
 
-    if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {
+    // Only an explicit zero opts into wildcards.
+    let matches = exact_matcher(&lookup_val, match_type.is_some());
+    if let Some(idx) = lookup_array.values.iter().position(matches) {
         Ok(CellValue::Int((idx + 1) as i64))
     } else {
         Ok(not_available())
@@ -73,44 +76,48 @@ pub(crate) fn eval_xmatch(
         return Ok(value_error());
     }
 
-    let reverse = match exact_match_modes(ctx, current_sheet, "XMATCH", args.get(2), args.get(3))? {
-        Ok(reverse) => reverse,
+    let modes = match exact_match_modes(ctx, current_sheet, "XMATCH", args.get(2), args.get(3))? {
+        Ok(modes) => modes,
         Err(result) => return Ok(result),
     };
 
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    match find_match(&lookup_val, &lookup_array.values, reverse) {
+    match find_match(&lookup_val, &lookup_array.values, modes) {
         Some(idx) => Ok(CellValue::Int((idx + 1) as i64)),
         None => Ok(not_available()),
     }
 }
 
-/// Reads the `match_mode` and `search_mode` arguments of XLOOKUP or XMATCH.
-/// Returns whether to search from the last item, or the value the function
-/// returns instead: `#VALUE!` for a mode the function does not define, the
-/// argument's own error, or a message for a defined mode this evaluator does
-/// not implement.
+pub(super) struct MatchModes {
+    wildcards: bool,
+    reverse: bool,
+}
+
+/// Read the matching and search modes of XLOOKUP or XMATCH.
 pub(super) fn exact_match_modes(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
     function: &str,
     match_mode: Option<&Expr>,
     search_mode: Option<&Expr>,
-) -> Result<std::result::Result<bool, CellValue>> {
-    match mode_argument(ctx, current_sheet, match_mode, 0, &[-1, 0, 1, 2])? {
-        Mode::Valid(0) => {},
+) -> Result<std::result::Result<MatchModes, CellValue>> {
+    let wildcards = match mode_argument(ctx, current_sheet, match_mode, 0, &[-1, 0, 1, 2])? {
+        Mode::Valid(0) => false,
+        Mode::Valid(2) => true,
         Mode::Valid(_) => {
             return Ok(Err(CellValue::Error(format!(
-                "{function} currently only supports match_mode = 0 (exact match)"
+                "{function} currently only supports match_mode = 0 (exact match) or 2 (wildcard match)"
             ))));
         },
         Mode::Invalid(result) => return Ok(Err(result)),
-    }
+    };
     match mode_argument(ctx, current_sheet, search_mode, 1, &[1, -1, 2, -2])? {
-        Mode::Valid(1) => Ok(Ok(false)),
-        Mode::Valid(-1) => Ok(Ok(true)),
+        Mode::Valid(direction @ (1 | -1)) => Ok(Ok(MatchModes {
+            wildcards,
+            reverse: direction == -1,
+        })),
         Mode::Valid(_) => Ok(Err(CellValue::Error(format!(
             "{function} currently only supports search_mode = 1 or -1"
         )))),
@@ -123,12 +130,13 @@ pub(super) fn exact_match_modes(
 pub(super) fn find_match(
     lookup_val: &CellValue,
     values: &[CellValue],
-    reverse: bool,
+    modes: MatchModes,
 ) -> Option<usize> {
-    if reverse {
-        values.iter().rposition(|v| values_equal(lookup_val, v))
+    let matches = exact_matcher(lookup_val, modes.wildcards);
+    if modes.reverse {
+        values.iter().rposition(matches)
     } else {
-        find_exact_match_index(lookup_val, values)
+        values.iter().position(matches)
     }
 }
 

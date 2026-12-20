@@ -122,6 +122,95 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_lookups_match_whole_text_keys_and_respect_direction() {
+        let engine = engine();
+        for (i, key) in ["Alpha", "a*b", "A😀B", "a?b", "ab", "ALPS"]
+            .iter()
+            .enumerate()
+        {
+            let n = i as u32 + 1;
+            engine.set_cell("Sheet1", n, 1, text(key));
+            engine.set_cell("Sheet1", n, 2, CellValue::Int(i as i64 + 1));
+            engine.set_cell("Sheet1", 10, n, text(key));
+            engine.set_cell("Sheet1", 11, n, CellValue::Int(i as i64 + 1));
+        }
+        for (formula, expected) in [
+            (r#"MATCH("aL*",A1:A6,0)"#, 1),
+            (r#"MATCH("a?b",A3:A6,0)"#, 1),
+            (r#"MATCH("a*b",A5:A6,0)"#, 1),
+            (r#"VLOOKUP("A~*B",A1:B6,2,FALSE)"#, 2),
+            (r#"HLOOKUP("a~?b",A10:F11,2,0)"#, 4),
+            (r#"XMATCH("a**b",A1:A6,2)"#, 2),
+            (r#"XMATCH("a**b",A1:A6,2,-1)"#, 5),
+            (r#"XLOOKUP("al*",A1:A6,B1:B6,1/0,2,-1)"#, 6),
+            (r#"XLOOKUP("*xyz",A1:A6,B1:B6,99,2)"#, 99),
+            (r#"XMATCH("a?b",A1:A6)"#, 4),
+            (r#"XMATCH("a*b",A1:A6,0,-1)"#, 2),
+            (r#"XLOOKUP("a?b",A1:A6,B1:B6,99,0)"#, 4),
+            (r#"XLOOKUP("a~?b",A1:A6,B1:B6,99,0)"#, 99),
+        ] {
+            assert_eq!(
+                eval(&engine, formula),
+                CellValue::Int(expected),
+                "{formula}"
+            );
+        }
+        for formula in [
+            r#"MATCH("lp*",A1:A6,0)"#,
+            r#"XMATCH("*lp",A1:A6,2)"#,
+            r#"XLOOKUP("al*",A1:A6,B1:B6)"#,
+        ] {
+            check_error(&engine, formula, "#N/A", 7);
+        }
+    }
+
+    #[test]
+    fn wildcard_patterns_compare_only_text_and_fold_one_character_at_a_time() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 2, 1, CellValue::Bool(true));
+        engine.set_cell("Sheet1", 3, 1, error("#DIV/0!"));
+        engine.set_cell("Sheet1", 5, 1, text("10"));
+        engine.set_cell("Sheet1", 6, 1, text("οδός"));
+        engine.set_cell("Sheet1", 7, 1, text("straße"));
+        for (formula, expected) in [
+            (r#"MATCH("*",A1:A7,0)"#, 5),
+            (r#"XMATCH("1?",A1:A7,2)"#, 5),
+            (r#"XMATCH(10,A1:A7,2,-1)"#, 1),
+            (r#"MATCH("*Σ",A1:A7,0)"#, 6),
+            (r#"COUNTIF(A1:A7,"*Σ")"#, 1),
+            (r#"COUNTIF(A1:A7,"*")"#, 3),
+        ] {
+            assert_eq!(
+                eval(&engine, formula),
+                CellValue::Int(expected),
+                "{formula}"
+            );
+        }
+        check_error(&engine, r#"MATCH("str*ss*",A1:A7,0)"#, "#N/A", 7);
+        check_error(&engine, r#"XMATCH("*",A1:A7,2,0)"#, "#VALUE!", 3);
+    }
+
+    #[test]
+    fn wildcard_tilde_escapes_are_shared_with_criteria() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 1, 2, text("a~b"));
+        engine.set_cell("Sheet1", 2, 2, text("end~"));
+        engine.set_cell("Sheet1", 3, 2, text("a~~b"));
+        for (pattern, row) in [("a~~b", 1), ("end~", 2), ("a~~~~b", 3), ("*~~b", 1)] {
+            let formula = format!(r#"MATCH("{pattern}",B1:B3,0)"#);
+            assert_eq!(eval(&engine, &formula), CellValue::Int(row), "{formula}");
+        }
+        assert_eq!(
+            eval(&engine, r#"SUMIF(B1:B3,"a~~b",A1:A3)"#),
+            CellValue::Float(10.0)
+        );
+        assert_eq!(
+            eval(&engine, r#"COUNTIF(B1:B3,"<>a~~b")"#),
+            CellValue::Int(2)
+        );
+    }
+
+    #[test]
     fn exact_text_matches_fold_one_character_at_a_time() {
         let engine = engine();
         for (key, query) in [
