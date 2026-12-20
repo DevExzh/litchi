@@ -75,6 +75,7 @@ pub(crate) struct Feature {
 #[derive(Clone)]
 pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
+    Run(Box<super::runs::Run>),
     Summary(Box<summaries::Summary>),
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
@@ -152,6 +153,7 @@ impl Feature {
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
+            Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -176,6 +178,7 @@ impl Feature {
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
+            Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
@@ -212,6 +215,7 @@ impl Feature {
     pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
         match &self.data {
             Data::Detected(block) => block.value(index),
+            Data::Run(run) => run.value(index),
             Data::Summary(summary) => summary.values.get(index)?.clone(),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
@@ -241,6 +245,7 @@ impl Feature {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::Run => "run",
         Kind::Chart => "chart",
         Kind::Series => "series",
         Kind::Axis => "axis",
@@ -264,6 +269,7 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
+        Kind::Run => super::runs::PROPS,
         Kind::Chart => CHART,
         Kind::Series => SERIES,
         Kind::Axis => AXIS,

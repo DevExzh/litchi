@@ -60,3 +60,78 @@ fn rejects_missing_numbering_definition() {
     assert!(document.to_markdown().is_err());
     assert!(source_document.to_markdown().is_err());
 }
+
+fn render_list(body: &str, levels: &str) -> litchi::Result<String> {
+    let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let bytes = docx(
+        &format!(r#"<w:document xmlns:w="{namespace}"><w:body>{body}</w:body></w:document>"#),
+        &format!(
+            r#"<w:numbering xmlns:w="{namespace}">
+               <w:abstractNum w:abstractNumId="0">{levels}</w:abstractNum>
+               <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+               </w:numbering>"#
+        ),
+    );
+    litchi::open_bytes(bytes)?.to_markdown()
+}
+
+#[test]
+fn unnumbered_levels_keep_paragraph_styles_and_literal_labels() {
+    let body = r#"
+        <w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r><w:t>a * b</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="WBCode"/></w:pPr><w:r><w:t>b * c</w:t></w:r></w:p>
+        <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>1. text</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr><w:r><w:t>read</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Note"/></w:pPr><w:r><w:t>joined</w:t></w:r></w:p>"#;
+    let levels = r#"
+        <w:lvl w:ilvl="0"><w:numFmt w:val="none"/><w:pStyle w:val="Code"/><w:lvlText w:val=""/></w:lvl>
+        <w:lvl w:ilvl="1"><w:numFmt w:val="none"/><w:pStyle w:val="Quote"/><w:lvlText w:val="*Note*:"/></w:lvl>
+        <w:lvl w:ilvl="2"><w:numFmt w:val="none"/><w:pStyle w:val="Note"/><w:suff w:val="nothing"/><w:lvlText w:val="Note:"/></w:lvl>
+        <w:lvl w:ilvl="3"><w:numFmt w:val="none"/><w:pStyle w:val="WBCode"/><w:isLgl/><w:lvlText w:val="Example%4:"/></w:lvl>"#;
+    assert_eq!(
+        render_list(body, levels).unwrap(),
+        "~~~\na * b\n~~~\n\nExample:\n\n~~~\nb * c\n~~~\n\n1\\. text\n\n> \\*Note\\*: read\n\nNote:joined\n\n"
+    );
+}
+
+#[test]
+fn unsupported_reference_in_an_unnumbered_label_is_refused() {
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="Note"/></w:pPr><w:r><w:t>body</w:t></w:r></w:p>"#;
+    let levels = r#"
+        <w:lvl w:ilvl="0"><w:numFmt w:val="ordinal"/><w:lvlText w:val="%1."/></w:lvl>
+        <w:lvl w:ilvl="1"><w:numFmt w:val="none"/><w:pStyle w:val="Note"/><w:lvlText w:val="Note %1:"/></w:lvl>"#;
+    let error = render_list(body, levels).unwrap_err();
+    assert!(error.to_string().contains("numbering level text"));
+}
+
+#[test]
+fn missing_numbering_level_uses_its_own_decimal_counter() {
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>child</w:t></w:r></w:p>"#;
+    let levels = r#"<w:multiLevelType w:val="singleLevel"/>
+        <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>"#;
+    assert_eq!(
+        render_list(&body.repeat(2), levels).unwrap(),
+        "  1. child\n\n  2. child\n\n"
+    );
+}
+
+#[test]
+fn deep_numbered_headings_use_six_hashes() {
+    let mut levels = String::new();
+    let mut body = String::new();
+    for level in 1..=9 {
+        let index = level - 1;
+        levels.push_str(&format!(
+            r#"<w:lvl w:ilvl="{index}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading{level}"/><w:lvlText w:val="%{level}."/></w:lvl>"#
+        ));
+        if level > 6 {
+            body.push_str(&format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr><w:r><w:t>Title {level}</w:t></w:r></w:p>"#
+            ));
+        }
+    }
+    assert_eq!(
+        render_list(&body, &levels).unwrap(),
+        "###### 1. Title 7\n\n###### 1. Title 8\n\n###### 1. Title 9\n\n"
+    );
+}

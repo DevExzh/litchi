@@ -49,7 +49,7 @@ pub enum ListKind {
     Unordered,
     /// A numbering level whose marker is derived from a counter.
     Ordered,
-    /// A `none` numbering level with no visible marker.
+    /// A `none` level suppresses the number but can still carry literal text.
     Unmarked,
 }
 
@@ -120,11 +120,13 @@ fn resolve_level(numbering: &Collection, num_id: u32, level: u8) -> Result<Level
     let level_override = num.overrides().iter().find(|value| value.level == level);
     let mut resolved = match level_override.and_then(|value| value.definition.clone()) {
         Some(value) => value,
-        None => abstract_num.level(level).cloned().ok_or_else(|| {
-            invalid(&format!(
-                "numId {num_id} has no definition for level {level}"
-            ))
-        })?,
+        // ECMA-376 §17.9.12 makes singleLevel a UI hint. Like LibreOffice,
+        // give an absent level its own decimal counter, even under a bullet.
+        None => abstract_num.level(level).cloned().unwrap_or_else(|| Level {
+            start: 1,
+            level_text: Some(format!("%{}.", level + 1)),
+            ..Level::new(level)
+        }),
     };
     if let Some(start) = level_override.and_then(|value| value.start_override) {
         resolved.start = start;
@@ -188,6 +190,10 @@ impl ListCounterState {
         };
 
         for deeper in properties.level.saturating_add(1)..=8 {
+            // Don't synthesize fallback levels just to reset unused counters.
+            if counters[usize::from(deeper)].is_none() {
+                continue;
+            }
             let should_reset = match resolve_level(numbering, properties.num_id, deeper) {
                 Ok(value) => match value.restart {
                     Restart::Default => true,
@@ -249,7 +255,8 @@ fn render_marker(
             if referenced <= properties.level {
                 let level = resolve_level(numbering, properties.num_id, referenced)?;
                 let value = counters[usize::from(referenced)].unwrap_or(level.start);
-                let format = if current.legal {
+                // [MS-OI29500] 2.1.278 exempts suppressed numbers from isLgl.
+                let format = if current.legal && level.format != Format::None {
                     &Format::Decimal
                 } else {
                     &level.format

@@ -667,6 +667,9 @@ impl SourceBackedWorksheetDescriptor {
 /// An owned result of one selected-cell lookup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceBackedCell {
+    // SST counts are non-negative signed 32-bit integers. The sentinel
+    // fits in the padding beside the XF and formula flag.
+    sst: u32,
     formula: bool,
     formula_text: Option<Arc<str>>,
     xf: u16,
@@ -676,6 +679,12 @@ pub struct SourceBackedCell {
 }
 
 impl SourceBackedCell {
+    /// The shared string slot for a LabelSst value, if present.
+    #[must_use]
+    pub fn shared_string_index(&self) -> Option<u32> {
+        (self.sst != u32::MAX).then_some(self.sst)
+    }
+
     /// Whether this stored cell is a formula with a cached result.
     #[must_use]
     pub const fn is_formula(&self) -> bool {
@@ -2044,6 +2053,48 @@ impl SourceBackedWorkbook {
         };
         let result = query_cell(&owner, sheet_index, row, column, None);
         self.finish_projection(&owner, result, true)
+    }
+
+    /// Whether any shared string has a formatting run. The retained
+    /// globals already contain this information before any worksheet read.
+    #[must_use]
+    pub(crate) fn has_rich_strings(&self) -> bool {
+        !self.inner.sst.rich.is_empty()
+    }
+
+    /// Whether a slot in the retained SST has any formatting runs.
+    /// This reads no worksheet data and performs no source access.
+    #[must_use]
+    pub(crate) fn is_rich_string(&self, index: u32) -> bool {
+        self.inner
+            .sst
+            .rich
+            .binary_search_by_key(&index, |entry| entry.0)
+            .is_ok()
+    }
+
+    /// Split a LabelSst cell's text using its shared string slot and XF index.
+    /// Plain entries have no run children. Invalid boundaries are ignored.
+    ///
+    /// # Errors
+    /// Returns a source-change error when the source no longer matches.
+    pub fn shared_string_runs<'a>(
+        &self,
+        index: u32,
+        text: &'a str,
+        xf: u16,
+    ) -> Result<Vec<(&'a str, u16)>> {
+        self.metadata(|inner| {
+            let rich = &inner.sst.rich;
+            let Ok(pos) = rich.binary_search_by_key(&index, |entry| entry.0) else {
+                return Vec::new();
+            };
+            let base = inner
+                .formatting
+                .effective_extended_format(xf)
+                .map_or(0, |xf| xf.font_index());
+            crate::records::split_runs(&rich[pos].1, text, base, false).unwrap_or_default()
+        })
     }
 
     /// The workbook's number formats and XF table.
@@ -4363,6 +4414,7 @@ impl<const COLLECT_INDEX: bool> CellSink for TargetCell<'_, COLLECT_INDEX> {
                 index.set_sst_chain_checkpoint(&strings.chain);
             }
             self.found = Some(SourceBackedCell {
+                sst: target.sst,
                 formula: matches!(record, CellRecord::Formula { .. }),
                 formula_text: target.formula,
                 xf: cell_xf_index(record),
@@ -4425,6 +4477,7 @@ fn target_cell_value(
         cell.value().clone()
     };
     Ok(Some(SelectedCell {
+        sst: cell.shared_string_index().unwrap_or(u32::MAX),
         value,
         formula: cell.formula_arc(),
     }))
@@ -4432,6 +4485,7 @@ fn target_cell_value(
 
 /// One selected cell's semantic value and context-free rendered formula.
 struct SelectedCell {
+    sst: u32,
     value: litchi_core::sheet::CellValue,
     formula: Option<Arc<str>>,
 }
@@ -4478,6 +4532,10 @@ where
             ),
         };
         (self.visitor)(SourceBackedCell {
+            sst: match record {
+                CellRecord::LabelSst { sst_index, .. } => *sst_index,
+                _ => u32::MAX,
+            },
             formula: matches!(record, CellRecord::Formula { .. }),
             formula_text,
             xf: cell_xf_index(record),
@@ -5011,6 +5069,7 @@ fn replay_indexed_cell(
             replay_indexed_slot(owner, sheet.end, slot, &mut cursor, execution, &mut strings)?
         {
             found = Some(SourceBackedCell {
+                sst: target.sst,
                 formula: slot.kind == 0x0006,
                 formula_text: target.formula,
                 xf: slot.xf,
@@ -6213,7 +6272,7 @@ mod tests {
                     },
                 )
                 .collect(),
-            entries: Vec::new(),
+            ..SharedStringSstScan::empty()
         }
     }
 

@@ -1413,13 +1413,13 @@ pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 /// `subject` (string): document, drawing, metadata, presentation, workbook in docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
-/// `subscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, xlsb, xlsx.
+/// `subscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, xls, xlsb, xlsx.
 pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
 /// `subtitle` (string): chart in odc.
 pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
 
-/// `superscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, xlsb, xlsx.
+/// `superscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, xls, xlsb, xlsx.
 pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
 /// `tabColor` (color): sheet in xlsb, xlsx.
@@ -6792,7 +6792,7 @@ pub mod run {
     pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
 
     /// `bold` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `cap` (enum), scoped to the `run` element.
@@ -6808,7 +6808,7 @@ pub mod run {
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `run` element.
@@ -6824,7 +6824,7 @@ pub mod run {
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `font` (string), scoped to the `run` element.
-    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hidden` (bool, read only), scoped to the `run` element.
@@ -6840,7 +6840,7 @@ pub mod run {
     pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
     /// `italic` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
@@ -6876,7 +6876,7 @@ pub mod run {
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `size` (font-size), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `smallcaps` (bool), scoped to the `run` element.
@@ -6896,15 +6896,15 @@ pub mod run {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subscript` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, xlsx.
+    /// Declared by doc, docx, odm, odt, oth, ppt, xls, xlsx.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt, xlsx.
+    /// Declared by doc, docx, odm, odt, oth, ppt, xls, xlsx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `text` (string), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `tooltip` (string), scoped to the `run` element.

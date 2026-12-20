@@ -51,7 +51,7 @@ fn invalid(key: &'static str, message: impl Into<String>) -> Error {
 }
 
 /// A leaf refusal as its unified code.
-fn native(leaf: sf::edit::Error) -> Error {
+pub(super) fn native(leaf: sf::edit::Error) -> Error {
     use sf::edit::Error as Leaf;
     match leaf {
         Leaf::Refused(refusal) => error(refusal_code(refusal.kind()), refusal.reason()),
@@ -91,7 +91,7 @@ fn native(leaf: sf::edit::Error) -> Error {
 
 impl Xls {
     /// Publish one leaf commit as a unified write.
-    fn publish_features(
+    pub(super) fn publish_features(
         &self,
         commit: sf::edit::Commit,
         limits: &SemanticLimits,
@@ -168,7 +168,7 @@ impl Xls {
         })
     }
 
-    fn feature_edit(&self, maximum: usize) -> Result<sf::edit::Edit> {
+    pub(super) fn feature_edit(&self, maximum: usize) -> Result<sf::edit::Edit> {
         self.preflight_snapshot_bytes(
             maximum,
             size_of::<litchi_xls::sheet_features::edit::Edit>(),
@@ -415,6 +415,9 @@ impl Xls {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
+        if kind == Kind::Run {
+            return super::runs::add(self, parent_node, node, limits);
+        }
         if !matches!(node.placement(), None | Some(NodePlacement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -499,7 +502,7 @@ impl Xls {
         else {
             return Ok(None);
         };
-        if !features::is_feature(kind) && kind != Kind::Axis {
+        if !features::is_feature(kind) && !matches!(kind, Kind::Axis | Kind::Run) {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -520,6 +523,10 @@ impl Xls {
             return Ok(None);
         };
         let sheet = node.sheet_position();
+        if let Data::Run(run) = &feature.data {
+            return super::runs::set(self, sheet, run, feature.index as usize, props, limits)
+                .map(Some);
+        }
         Ok(Some(match feature.kind {
             Kind::Axis => {
                 use features::AxisKey;
@@ -594,6 +601,10 @@ impl Xls {
         let sheet = node.sheet_position();
         let index = feature.index as usize;
         let (commit, ()) = match &feature.data {
+            Data::Run(run) => publish!(self, limits, |edit| {
+                edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
+                    .map_err(native)?;
+            }),
             Data::Detected(_) | Data::Summary(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
@@ -3237,7 +3248,7 @@ pub(super) fn feature_kind(name: &str, props: &Props<'_>) -> Option<(Kind, Optio
         _ => crate::path::vocabulary::WORKBOOK.canonical(name)?,
     };
     let kind = <Kind as crate::path::navigate::ElementKind>::from_name(canonical)?;
-    features::is_feature(kind).then_some((kind, None))
+    (kind == Kind::Run || features::is_feature(kind)).then_some((kind, None))
 }
 
 // ---------------------------------------------------------------------------
