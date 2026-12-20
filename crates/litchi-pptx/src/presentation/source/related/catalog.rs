@@ -588,9 +588,25 @@ impl SourceBackedPresentation {
     /// # Errors
     /// Returns typed source, execution, limit, relationship or XML errors.
     pub fn theme(&self) -> Result<Option<litchi_drawingml::theme::Theme>> {
+        self.read_theme(false)
+    }
+
+    /// The first slide master's minor Latin typeface.
+    ///
+    /// # Errors
+    /// Returns an error for source changes, a malformed master or theme.
+    pub fn default_font(&self) -> Result<Option<String>> {
+        Ok(self
+            .read_theme(true)?
+            .map(|t| t.fonts.minor().latin.clone()))
+    }
+
+    fn read_theme(&self, master_only: bool) -> Result<Option<litchi_drawingml::theme::Theme>> {
         super::with_fences(&self.inner, || {
             let presentation = presentation_part(&self.inner)?;
-            let target = match crate::shape::theme::package::theme_target(&presentation)? {
+            let target = match crate::shape::theme::package::theme_target(&presentation)?
+                .filter(|_| !master_only)
+            {
                 Some(target) => Some(target),
                 None => match master_targets(&self.inner, &presentation)?.first() {
                     Some(master) => {

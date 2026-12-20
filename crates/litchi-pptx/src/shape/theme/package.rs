@@ -401,6 +401,11 @@ pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
     if let Some(target) = theme_target(main)? {
         return Ok(Some(target));
     }
+    first_master_theme(package)
+}
+
+pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
+    let main = package.main_document_part()?;
     let presentation = crate::parts::PresentationPart::from_part(main)?;
     let Some(first) = presentation.slide_master_references()?.into_iter().next() else {
         return Ok(None);
