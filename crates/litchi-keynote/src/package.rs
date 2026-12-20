@@ -13,6 +13,7 @@ mod identity;
 pub(crate) mod image_adjustments;
 mod locale;
 pub(crate) mod media_assets;
+pub(crate) mod metadata_edit;
 mod rendering_invalidation;
 mod save;
 pub(crate) mod show_settings;
