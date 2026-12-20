@@ -718,6 +718,41 @@ mod docx {
     }
 
     #[test]
+    fn code_keeps_link_labels_and_projected_text_verbatim() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">  *x* = </w:t></w:r>"#,
+            r#"<w:hyperlink w:anchor="target"><w:r><w:rPr><w:i/></w:rPr><w:t>[y]</w:t></w:r></w:hyperlink>"#,
+            r#"<w:del w:id="1" w:author="Editor"><w:r><w:delText>gone</w:delText></w:r></w:del>"#,
+            r#"<w:r><w:br/><w:sym w:font="Symbol" w:char="03B1"/><w:tab/><w:t>~~~</w:t></w:r>"#,
+            r#"<w:fldSimple w:instr="PAGE"><w:r><w:t>2</w:t></w:r></w:fldSimple>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        for styles in [true, false] {
+            let options = MarkdownOptions::new().with_styles(styles);
+            assert_eq!(
+                file.to_markdown_with_options(&options).unwrap(),
+                "~~~~\n  *x* = [y]\nα\t~~~2\n~~~~\n\n"
+            );
+        }
+    }
+
+    #[test]
+    fn code_cannot_silently_discard_an_equation() {
+        let xml = concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr>"#,
+            "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>"
+        );
+        let file = crate::open_bytes(styled_docx(xml)).unwrap();
+        let error = file.to_markdown().unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement);
+        assert!(error.message().contains("equation"), "{error:?}");
+    }
+
+    #[test]
     fn emphasis_closes_before_a_break_and_resumes_only_for_styled_text() {
         let xml = concat!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,

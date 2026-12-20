@@ -710,17 +710,7 @@ impl MarkdownWriter {
     fn write_code_block(&mut self, text: &str) {
         let text = self.normalize_line_endings(text);
         let text = text.as_ref();
-        let mut longest_tilde_run = 0usize;
-        let mut current_tilde_run = 0usize;
-        for byte in text.bytes() {
-            if byte == b'~' {
-                current_tilde_run += 1;
-                longest_tilde_run = longest_tilde_run.max(current_tilde_run);
-            } else {
-                current_tilde_run = 0;
-            }
-        }
-        let required = longest_tilde_run.saturating_add(1).max(3);
+        let required = code_delimiter_len(text, b'~').max(3);
         self.buffer.extend(std::iter::repeat_n('~', required));
         self.buffer.push('\n');
         self.buffer.push_str(text);
@@ -729,6 +719,40 @@ impl MarkdownWriter {
         }
         self.buffer.extend(std::iter::repeat_n('~', required));
         self.end_block();
+    }
+
+    #[cfg(feature = "docx")]
+    fn write_code_list_item(&mut self, list: &ListItemInfo, text: &str) -> Result<()> {
+        self.write_list_prefix(list)?;
+        let text = self.normalize_line_endings(text);
+        // CommonMark folds line endings inside a code span to spaces.
+        for (index, line) in text.split(MANUAL_LINE_BREAKS).enumerate() {
+            if index > 0 {
+                self.buffer.push_str("<br>");
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let width = code_delimiter_len(line, b'`');
+            // Separate literal backticks from the delimiter. CommonMark
+            // removes one space on both sides unless the span is all spaces.
+            let pad = line.starts_with('`')
+                || line.ends_with('`')
+                || (line.starts_with(' ')
+                    && line.ends_with(' ')
+                    && !line.trim_matches(' ').is_empty());
+            self.buffer.extend(std::iter::repeat_n('`', width));
+            if pad {
+                self.buffer.push(' ');
+            }
+            self.buffer.push_str(line);
+            if pad {
+                self.buffer.push(' ');
+            }
+            self.buffer.extend(std::iter::repeat_n('`', width));
+        }
+        self.end_block();
+        Ok(())
     }
 
     fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
@@ -1105,15 +1129,16 @@ impl MarkdownWriter {
         let (block, heading_level) = Self::paragraph_style(para)?;
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
-            if projection.is_some_and(ParagraphProjection::has_non_text_content) {
-                return Err(unrepresentable(
-                    "Markdown export cannot combine DOCX inline semantics with a code-block paragraph style",
-                ));
-            }
-            if resolved_list.is_some() {
-                return Err(unrepresentable(
-                    "Markdown export cannot combine a semantic list item with a code-block paragraph style",
-                ));
+            if let Paragraph::Docx(paragraph) = para
+                && (resolved_list.is_some()
+                    || projection.is_some_and(ParagraphProjection::has_non_text_content))
+            {
+                let text = docx_code_text(paragraph, projection)?;
+                if let Some(list) = resolved_list {
+                    return self.write_code_list_item(list, &text);
+                }
+                self.write_code_block(&text);
+                return Ok(());
             }
             #[cfg(feature = "doc")]
             if let Some(doc) = doc
@@ -2857,6 +2882,31 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn code_list_items_preserve_backticks_spaces_and_line_breaks() -> Result<()> {
+        let mut writer = MarkdownWriter::new(MarkdownOptions::new());
+        let item = ListItemInfo::ordered(0, "3.".into());
+        let code = paragraph(r#"<w:pStyle w:val="Preformatted"/>"#, "`a``b`&#10; x ");
+        writer.write_paragraph_with_projection(
+            &code,
+            Some(&item),
+            None,
+            None,
+            #[cfg(feature = "doc")]
+            None,
+            #[cfg(feature = "rtf")]
+            None,
+        )?;
+        let markdown = writer.finish();
+        assert_eq!(markdown, "3. ``` `a``b` ```<br>`  x  `\n\n");
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert!(html.contains("<li><code>`a``b`</code><br><code> x </code></li>"));
+        Ok(())
+    }
+
     fn assert_unresolved_numbering_refused(num_id: u32) {
         let properties =
             format!(r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="{num_id}"/></w:numPr>"#);
@@ -3033,6 +3083,77 @@ fn displayed_run_text(run: &Run) -> Result<String> {
         )]
         _ => run.text(),
     }
+}
+
+/// A code delimiter must be longer than any matching run in its contents.
+fn code_delimiter_len(text: &str, marker: u8) -> usize {
+    let mut longest = 0;
+    let mut current = 0;
+    for byte in text.bytes() {
+        if byte == marker {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    longest + 1
+}
+
+/// Verbatim code uses the text Word shows, including link labels. Deletions,
+/// field results and symbols follow the same projection as ordinary prose.
+#[cfg(feature = "docx")]
+fn docx_code_text(
+    paragraph: &litchi_docx::Paragraph,
+    projection: Option<&ParagraphProjection<'_>>,
+) -> Result<String> {
+    let equation = || unrepresentable("Markdown export cannot place a DOCX equation in code");
+    if !paragraph.paragraph_level_equations()?.is_empty() {
+        return Err(equation());
+    }
+    let Some(projection) = projection else {
+        if !paragraph.omml_equations()?.is_empty() {
+            return Err(equation());
+        }
+        return Ok(paragraph.text()?);
+    };
+    if !projection.equations.is_empty() {
+        return Err(equation());
+    }
+
+    let runs = paragraph.runs()?;
+    if runs.len() != projection.runs.len() {
+        return Err(invariant(
+            "the DOCX Markdown run projection is not aligned with the paragraph runs",
+        ));
+    }
+    let mut text = String::new();
+    for (run, projected) in runs.iter().zip(&projection.runs) {
+        match projected {
+            RunProjection::Ordinary => {
+                if run.omml_equation()?.is_some() {
+                    return Err(equation());
+                }
+                text.push_str(&run.text()?);
+            },
+            RunProjection::Deleted => {},
+            RunProjection::Pieces(pieces) => {
+                for piece in pieces {
+                    match piece {
+                        RunPiece::Text(shown) => text.push_str(shown),
+                        RunPiece::ParagraphBreak => text.push('\n'),
+                        RunPiece::FieldEnd => {},
+                    }
+                }
+            },
+            RunProjection::Images(_) | RunProjection::Note(_) => {
+                return Err(unrepresentable(
+                    "Markdown export cannot place a DOCX image or note reference in code",
+                ));
+            },
+        }
+    }
+    Ok(text)
 }
 
 /// The text of the DOC paragraph `paragraph` styled as a code block: its
