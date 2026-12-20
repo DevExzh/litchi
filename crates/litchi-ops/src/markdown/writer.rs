@@ -938,7 +938,25 @@ impl MarkdownWriter {
     }
 
     fn flush_breaks(&mut self) {
-        self.buffer.push_str(&self.pending_breaks);
+        if self.pending_breaks.is_empty() {
+            return;
+        }
+        // Two manual breaks start another Markdown paragraph. Its content
+        // still belongs to the same list item in Word.
+        if let Some(last) = self.pending_breaks.rfind('\n')
+            && self.pending_breaks[..last].contains('\n')
+        {
+            self.protect_indentation();
+            self.buffer.push_str(&self.pending_breaks[..=last]);
+            #[cfg(feature = "docx")]
+            if let Some(item) = self.docx_levels.last() {
+                self.buffer.extend(std::iter::repeat_n(' ', item.column));
+            }
+            self.text_start = self.buffer.len();
+            self.buffer.push_str(&self.pending_breaks[last + 1..]);
+        } else {
+            self.buffer.push_str(&self.pending_breaks);
+        }
         self.pending_breaks.clear();
     }
 
@@ -1000,8 +1018,6 @@ impl MarkdownWriter {
             self.close_formatting();
             let kept = self.buffer.trim_end_matches([' ', '\t']).len();
             self.buffer.truncate(kept);
-            self.protect_indentation();
-            self.text_start = self.buffer.len() + 2;
             self.pending_breaks.clear();
             self.pending_breaks.push_str("\n\n");
             self.has_inline_content = false;

@@ -149,7 +149,7 @@ fn list_children_follow_rendered_marker_columns() {
     };
     let body = [
         item(0, "  nine"),
-        item(2, "bullet"),
+        item(2, "bullet</w:t><w:br/><w:br/><w:t>continuation"),
         item(3, "grandchild"),
         item(0, "ten"),
         item(2, ""),
@@ -163,7 +163,7 @@ fn list_children_follow_rendered_marker_columns() {
     .concat();
     assert_eq!(
         render_list(&body, levels).unwrap(),
-        "9. &#32; nine\n\n   - bullet\n\n     1. grandchild\n\n10. ten\n\n    1. &#9;child\n\n11.\n    - under empty\n\n12. twelve\n\nbreak\n\n- orphan\n\n"
+        "9. &#32; nine\n\n   - bullet\n\n     continuation\n\n     1. grandchild\n\n10. ten\n\n    1. &#9;child\n\n11.\n    - under empty\n\n12. twelve\n\nbreak\n\n- orphan\n\n"
     );
 }
 
