@@ -513,7 +513,7 @@ fn admit_sheet_property(
 
 /// Font-size coercion rounds to an EMU. Check the authored value first,
 /// including digits too small to survive conversion to a floating point number.
-fn exact_font_size(value: &PropValue<'_>) -> bool {
+pub(super) fn exact_font_size(value: &PropValue<'_>) -> bool {
     let points = match value {
         PropValue::Number(points) => *points,
         PropValue::Text(text) => {
@@ -711,7 +711,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
 }
 
 /// Record one formatting assignment; each field may be named once.
-fn stage_format(
+pub(super) fn stage_format(
     appearance: &mut CellAppearance,
     setter: CellSetter,
     value: Option<Scalar<'_>>,
@@ -912,7 +912,7 @@ fn valid_number(value: f64) -> bool {
     value.is_normal() || value.to_bits() == 0
 }
 
-fn validate_cell_text(value: &str) -> Result<()> {
+pub(super) fn validate_cell_text(value: &str) -> Result<()> {
     if value.encode_utf16().count() > 65_535
         || value
             .chars()

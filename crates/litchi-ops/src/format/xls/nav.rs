@@ -419,6 +419,12 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 return Ok(Lookup::Gap(gap));
             }
             match (parent.item(), step.kind) {
+                (Item::Cell(_), Kind::Run) => super::features::lookup_items(
+                    self.file,
+                    parent.sheet_position(),
+                    super::runs::list(parent)?,
+                    step.select,
+                ),
                 (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
                 (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
                 (Item::Workbook, Kind::Table) => self.workbook_table(step.select),
@@ -455,6 +461,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     ) -> Result<()> {
         finish(self.file, || {
             match (parent.item(), step.kind) {
+                (Item::Cell(_), Kind::Run) => out.kind("run", super::runs::spans(parent)?.len()),
                 (Item::Workbook, Kind::Sheet) => out.kind("sheet", tab_count(self.file)?),
                 (Item::Workbook, Kind::NamedRange) => {
                     out.kind("namedrange", super::node::defined_names(self.file)?.len());
