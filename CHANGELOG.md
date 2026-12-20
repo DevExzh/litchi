@@ -722,6 +722,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Exact lookups ignore case without expanding characters such as ß and distinguish numbers from numeric text. VLOOKUP and HLOOKUP accept numeric text and booleans as indices. Undefined lookup arrays return `#NAME?`, MATCH returns `#N/A` for two-dimensional ranges, and MATCH, XMATCH, VLOOKUP and HLOOKUP report invalid arguments before lookup value errors.
