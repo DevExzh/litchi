@@ -1501,16 +1501,6 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
             }
             .unwrap_or_else(|error| panic!("{format}: seed step failed: {error}"));
         }
-        if spec.format == FileFormat::Docx {
-            let bookmark = NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "Start");
-            let marked = file.add("/body/p[1]", bookmark).expect("add a bookmark");
-            fixtures.push(Fixture {
-                label: "open bookmark".to_owned(),
-                file: marked
-                    .remove("/bookmarkEnd[1]")
-                    .expect("leave the start open"),
-            });
-        }
         fixtures.push(Fixture {
             label: "seed".to_owned(),
             file,
@@ -1549,6 +1539,21 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
         fixtures.push(Fixture {
             label: (*relative).to_owned(),
             file,
+        });
+    }
+    if spec.format == FileFormat::Docx {
+        let file = &fixtures
+            .iter()
+            .find(|f| f.label == "seed")
+            .expect("DOCX seed")
+            .file;
+        let bookmark = NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "Start");
+        let marked = file.add("/body/p[1]", bookmark).expect("add a bookmark");
+        fixtures.push(Fixture {
+            label: "open bookmark".to_owned(),
+            file: marked
+                .remove("/bookmarkEnd[1]")
+                .expect("leave the start open"),
         });
     }
     fixtures

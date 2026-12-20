@@ -265,6 +265,10 @@ class Checklist:
     def _build(self, fmt: str, label: str) -> File:
         if label == "create()":
             return L.create(FileFormat(fmt))
+        if fmt == "docx" and label == "open bookmark":
+            seed = self.fixture(fmt, "seed")
+            marked, _ = seed.add("/body/p[1]", ElementKind.Bookmark, {"name": "Start"})
+            return marked.remove("/bookmarkEnd[1]")
         if label == "seed":
             file = self.fixture(fmt, "create()")
             if fmt in ("odt", "oth", "odm"):
