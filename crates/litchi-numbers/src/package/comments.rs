@@ -129,7 +129,7 @@ impl fmt::Debug for AuthorIdentity {
 #[derive(Clone, Default)]
 pub struct CommentAuthor(Arc<AuthorDetails>);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AuthorDetails {
     display_name: Option<Box<str>>,
     public_id: Option<Box<str>>,
@@ -167,6 +167,14 @@ impl CommentAuthor {
             public_id,
             ..AuthorDetails::default()
         }))
+    }
+
+    /// Return this author snapshot with the given annotation color.
+    /// The document's author registry remains unchanged.
+    #[must_use]
+    pub fn with_color(mut self, color: Rgba) -> Self {
+        Arc::make_mut(&mut self.0).color = Some(color);
+        self
     }
 
     /// Document-local identity, when confirmed by this document's author registry.

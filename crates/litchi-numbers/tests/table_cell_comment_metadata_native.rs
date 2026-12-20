@@ -5,7 +5,7 @@ use std::{fs, io::Read, path::PathBuf};
 use litchi_numbers::{
     At, Package, SheetSelector, TableSelector,
     cell::Value,
-    cell::comment::{Comment as TableCellComment, RgbColorSpace, Rgba},
+    cell::comment::{Comment as TableCellComment, CommentAuthor, RgbColorSpace, Rgba},
     table::cells::Storage,
 };
 
@@ -179,6 +179,26 @@ fn native_created_root_read_preserves_metadata_and_empty_replies()
         reopened
             .table_cell_comment_replies_a1("Sheet 1", "Table 1", "B2")?
             .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn constructed_comment_matches_native_author_color() -> Result<(), Box<dyn std::error::Error>> {
+    let package = Package::from_bytes(NATIVE_CREATED)?;
+    let root = package
+        .table_cell_comment_a1(0, 0, "B2")?
+        .ok_or("missing root")?;
+    let native = root.author().ok_or("missing author")?;
+    let color = native.color().ok_or("missing color")?;
+    let author = CommentAuthor::new(Some("Ryker Zhu".into()), None);
+    let colored = author.clone().with_color(color);
+    assert_eq!(author.color(), None);
+    assert_ne!(&author, native);
+    assert_eq!(colored.identity(), None);
+    assert_eq!(
+        TableCellComment::with_metadata(root.text(), root.timestamp(), Some(colored)),
+        root
     );
     Ok(())
 }
