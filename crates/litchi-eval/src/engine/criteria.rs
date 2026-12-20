@@ -76,6 +76,14 @@ pub(super) fn fold_char(c: char) -> char {
         .unwrap_or(c)
 }
 
+pub(super) fn text_equal(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.chars().map(fold_char).eq(b.chars().map(fold_char))
+    }
+}
+
 /// Match a complete criterion, or locate the first matching substring for
 /// SEARCH. Return a character offset, independent of the UTF-8 byte width.
 /// On a mismatch only the latest star can consume more characters. Once
@@ -84,6 +92,20 @@ pub(super) fn fold_char(c: char) -> char {
 pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Option<usize> {
     let mut pattern = pattern.chars().peekable();
     let mut text = text.chars();
+    // Reserve one character per literal or question mark. Each retry
+    // consumes one more character from the unreserved part, even across
+    // multiple stars. The iterator avoids counting a long input in full.
+    let mut spare = text.clone();
+    let mut tokens = pattern.clone();
+    while let Some(ch) = tokens.next() {
+        if ch == '*' {
+            continue;
+        }
+        if ch == '~' && matches!(tokens.peek(), Some('*' | '?' | '~')) {
+            tokens.next();
+        }
+        spare.next()?;
+    }
     // SEARCH can skip characters before its first segment. An explicit
     // leading star instead keeps the result at the requested start.
     let mut retry = search.then(|| (pattern.clone(), text.clone(), true));
@@ -119,6 +141,7 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
             None => {},
         }
         let (tail, after_star, scanning) = retry.as_mut()?;
+        spare.next()?;
         after_star.next()?;
         if *scanning {
             start += 1;
@@ -177,11 +200,7 @@ pub(crate) fn matches_criteria(value: &CellValue, criteria: &Criteria) -> bool {
             let text = to_text(value);
             match criteria.op {
                 CriteriaOperator::Eq | CriteriaOperator::Ne => {
-                    let equal = if pattern.is_ascii() && text.is_ascii() {
-                        text.eq_ignore_ascii_case(pattern)
-                    } else {
-                        text.to_lowercase() == pattern.to_lowercase()
-                    };
+                    let equal = text_equal(&text, pattern);
                     equal == matches!(criteria.op, CriteriaOperator::Eq)
                 },
                 CriteriaOperator::Gt => text > *pattern,
@@ -320,6 +339,10 @@ mod tests {
             ("~~*", "~end", true),
             ("*?~", "end~", true),
             ("*a?b", "A🪴B", true),
+            ("*~*?*~~*", "🌱*ä~", true),
+            ("*~*?*~~*", "*ä", false),
+            ("*?*a*?*", "🌱a🌱", true),
+            ("*?*a*?*", "🌱a", false),
             ("?*a", "a", false),
             ("a*a", "aaa", true),
             ("*ab*ac", "abababac", true),

@@ -178,6 +178,9 @@ mod tests {
             (r#"XMATCH(10,A1:A7,2,-1)"#, 1),
             (r#"MATCH("*Σ",A1:A7,0)"#, 6),
             (r#"COUNTIF(A1:A7,"*Σ")"#, 1),
+            (r#"COUNTIF(A1:A7,"οδόσ")"#, 1),
+            (r#"COUNTIF(A1:A7,"οδό?")"#, 1),
+            (r#"COUNTIF(A1:A7,"<>οδόσ")"#, 6),
             (r#"COUNTIF(A1:A7,"*")"#, 3),
         ] {
             assert_eq!(
