@@ -47,6 +47,7 @@ class ElementKind(enum.Enum):
     Connector = "connector"
     DataValidation = "dataValidation"
     Database = "database"
+    Detectedtable = "detectedtable"
     Document = "document"
     Drawing = "drawing"
     Element = "element"
@@ -145,6 +146,7 @@ ElementKindName: TypeAlias = Literal[
     "connector",
     "dataValidation",
     "database",
+    "detectedtable",
     "document",
     "drawing",
     "element",
@@ -252,6 +254,7 @@ NodeKindName: TypeAlias = Literal[
     "dataValidation",
     "database",
     "definedname",
+    "detectedtable",
     "document",
     "drawing",
     "element",
@@ -1206,6 +1209,7 @@ PropertyKey: TypeAlias = Literal[
     "spaceBeforeLines",
     "spacing",
     "src",
+    "stable",
     "starmath",
     "starmathVersion",
     "start",
@@ -1340,6 +1344,7 @@ __all__ = [
     "ConnectorProps",
     "DataValidationProps",
     "DatabaseProps",
+    "DetectedtableProps",
     "DocumentProps",
     "DrawingProps",
     "ElementProps",
@@ -1982,6 +1987,9 @@ DataValidationProps = TypedDict(
 
 DatabaseProps = TypedDict("DatabaseProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Database``."""
+
+DetectedtableProps = TypedDict("DetectedtableProps", {}, total=False)
+"""The properties ``add`` takes for ``ElementKind.Detectedtable``."""
 
 DocumentProps = TypedDict("DocumentProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Document``."""
