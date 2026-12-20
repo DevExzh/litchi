@@ -20,6 +20,8 @@ mod error;
 mod ingress;
 mod limits;
 mod logical;
+#[doc(hidden)]
+pub mod metadata;
 pub mod package;
 mod package_state;
 pub mod publication;
