@@ -2150,7 +2150,9 @@ impl Classify for litchi_doc::Error {
                 Class::raise(DOC_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
-            Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
+            Self::InvalidArgument(_) | Self::InvalidLimit { .. } => {
+                Class::of(Code::InvalidArgument)
+            },
             Self::PasswordRequired => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
             Self::ProtectionDenied(_) => Class::suggest(
                 Code::DocumentProtected,
