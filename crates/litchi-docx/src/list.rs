@@ -29,8 +29,8 @@
 //! Pure list resolution and counter state for `WordprocessingML` paragraphs.
 
 use crate::error::{Error, Result};
-use crate::numbering::{Collection, Format, Level, Paragraph, Restart, Suffix};
-use std::collections::HashMap;
+use crate::numbering::{Collection, Format, Instance, Level, Paragraph, Restart, Suffix};
+use std::collections::{HashMap, HashSet};
 
 const MAX_LEVEL_TEXT_BYTES: usize = 4096;
 const MAX_LABEL_BYTES: usize = 8192;
@@ -99,17 +99,17 @@ impl From<ResolvedListItem> for ListItem {
 
 #[derive(Debug, Clone, Default)]
 pub struct ListCounterState {
+    // Instances sharing an abstract definition continue the same sequence.
     counters: HashMap<u32, [Option<i64>; 9]>,
+    started: HashSet<(u32, u8)>,
 }
 
 /// Resolve an immutable level, applying a concrete instance's level override.
-fn resolve_level(numbering: &Collection, num_id: u32, level: u8) -> Result<Level> {
+fn resolve_level(numbering: &Collection, num: &Instance, level: u8) -> Result<Level> {
     if level > 8 {
         return Err(invalid(&format!("invalid numbering level '{level}'")));
     }
-    let num = numbering
-        .get_num(num_id)
-        .ok_or_else(|| invalid(&format!("paragraph references missing numId {num_id}")))?;
+    let num_id = num.id();
     let abstract_num = numbering
         .get_abstract_num(num.abstract_num_id())
         .ok_or_else(|| {
@@ -118,7 +118,7 @@ fn resolve_level(numbering: &Collection, num_id: u32, level: u8) -> Result<Level
             ))
         })?;
     let level_override = num.overrides().iter().find(|value| value.level == level);
-    let mut resolved = match level_override.and_then(|value| value.definition.clone()) {
+    let resolved = match level_override.and_then(|value| value.definition.clone()) {
         Some(value) => value,
         // ECMA-376 §17.9.12 makes singleLevel a UI hint. Like LibreOffice,
         // give an absent level its own decimal counter, even under a bullet.
@@ -128,9 +128,6 @@ fn resolve_level(numbering: &Collection, num_id: u32, level: u8) -> Result<Level
             ..Level::new(level)
         }),
     };
-    if let Some(start) = level_override.and_then(|value| value.start_override) {
-        resolved.start = start;
-    }
     Ok(resolved)
 }
 
@@ -167,21 +164,39 @@ impl ListCounterState {
         if properties.num_id == 0 {
             return Err(invalid("numId 0 cancels numbering and cannot be advanced"));
         }
-        let current_level = resolve_level(numbering, properties.num_id, properties.level)?;
-        let counters = self.counters.entry(properties.num_id).or_insert([None; 9]);
+        let num = numbering.get_num(properties.num_id).ok_or_else(|| {
+            invalid(&format!(
+                "paragraph references missing numId {}",
+                properties.num_id
+            ))
+        })?;
+        let current_level = resolve_level(numbering, num, properties.level)?;
+        let counters = self
+            .counters
+            .entry(num.abstract_num_id())
+            .or_insert([None; 9]);
 
         for ancestor in 0..properties.level {
             if counters[usize::from(ancestor)].is_none() {
                 counters[usize::from(ancestor)] =
-                    Some(resolve_level(numbering, properties.num_id, ancestor)?.start);
+                    Some(resolve_level(numbering, num, ancestor)?.start);
             }
         }
 
         let current_value = {
             let slot = &mut counters[usize::from(properties.level)];
-            let value = match *slot {
-                None => current_level.start,
-                Some(value) => value
+            // A startOverride restarts this level on its first explicit use
+            // in this instance. A later parent reset uses the level's start.
+            let restart = num
+                .overrides()
+                .iter()
+                .find(|entry| entry.level == properties.level)
+                .and_then(|entry| entry.start_override)
+                .filter(|_| self.started.insert((num.id(), properties.level)));
+            let value = match (restart, *slot) {
+                (Some(start), _) => start,
+                (None, None) => current_level.start,
+                (None, Some(value)) => value
                     .checked_add(1)
                     .ok_or_else(|| invalid("numbering counter overflow"))?,
             };
@@ -194,7 +209,7 @@ impl ListCounterState {
             if counters[usize::from(deeper)].is_none() {
                 continue;
             }
-            let should_reset = match resolve_level(numbering, properties.num_id, deeper) {
+            let should_reset = match resolve_level(numbering, num, deeper) {
                 Ok(value) => match value.restart {
                     Restart::Default => true,
                     Restart::Never => false,
@@ -207,7 +222,7 @@ impl ListCounterState {
             }
         }
 
-        let marker = render_marker(numbering, properties, counters, &current_level)?;
+        let marker = render_marker(numbering, num, properties, counters, &current_level)?;
         let kind = if current_level.picture_bullet_id.is_some()
             || current_level.format == Format::Bullet
         {
@@ -229,6 +244,7 @@ impl ListCounterState {
 
 fn render_marker(
     numbering: &Collection,
+    num: &Instance,
     properties: Paragraph,
     counters: &[Option<i64>; 9],
     current: &Level,
@@ -253,7 +269,7 @@ fn render_marker(
             chars.next();
             let referenced = next.to_digit(10).expect("digit checked") as u8 - 1;
             if referenced <= properties.level {
-                let level = resolve_level(numbering, properties.num_id, referenced)?;
+                let level = resolve_level(numbering, num, referenced)?;
                 let value = counters[usize::from(referenced)].unwrap_or(level.start);
                 // [MS-OI29500] 2.1.278 exempts suppressed numbers from isLgl.
                 let format = if current.legal && level.format != Format::None {
@@ -426,7 +442,7 @@ fn invalid(message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numbering::{Definition, Instance, Override};
+    use crate::numbering::{Definition, Override};
 
     fn level(index: u8, start: i64, format: Format, text: &str) -> Level {
         Level {
@@ -518,6 +534,36 @@ mod tests {
                 .0,
             ListMarker::Text("2.a)".to_owned())
         );
+    }
+
+    #[test]
+    fn instances_share_counters_and_restart_each_overridden_level_once() {
+        let mut value = numbering(vec![
+            level(0, 1, Format::Decimal, "%1."),
+            level(1, 1, Format::Decimal, "%1.%2."),
+        ]);
+        value.nums.push(Instance {
+            id: 5,
+            abstract_num_id: 1,
+            overrides: vec![Override {
+                level: 1,
+                start_override: Some(5),
+                definition: None,
+            }],
+        });
+        let mut state = ListCounterState::new();
+        for (num_id, level, expected) in [
+            (4, 0, "1."),
+            (4, 1, "1.1."),
+            (5, 1, "1.5."),
+            (4, 1, "1.6."),
+            (5, 0, "2."),
+            (5, 1, "2.1."),
+            (4, 0, "3."),
+        ] {
+            let (marker, _) = state.advance(&value, Paragraph { num_id, level }).unwrap();
+            assert_eq!(marker, ListMarker::Text(expected.to_owned()));
+        }
     }
 
     #[test]
