@@ -392,7 +392,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Release builds strip the `litchi` CLI's symbols. On x86-64 Linux with glibc, `cargo build-cli-linux` also removes unwind tables. The profiling builds of the CLI and Python extension retain symbols and debug information.
+- The release `litchi` CLI strips symbols. On x86-64 Linux with glibc, `cargo build-cli-linux` further reduces size by dropping unwind tables, which limits stack traces. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
