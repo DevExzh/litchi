@@ -138,6 +138,12 @@ impl Worksheet {
             })?;
         }
 
+        // [MS-XLSB] 2.1.7.62 places HEADERFOOTER after conditional formats,
+        // validations, hyperlinks and page setup, before drawings.
+        if let Some(sections) = &self.header_footer {
+            writer.write_encoded_records(&sections.encode(writer.limits())?)?;
+        }
+
         if !self.web_extension_bindings.is_empty() {
             writer.write_record(kind::BEGIN_WEB_EXTENSIONS, &[])?;
             for binding in &self.web_extension_bindings {

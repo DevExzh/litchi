@@ -273,8 +273,16 @@ vertical centering, gridlines, headings, fit-to-page width and height, page
 order, black-and-white and draft printing, copies, print resolution and the
 first page number. Start from `PageSetup::default()` and assign the fields to
 set. `fit_to_page` distinguishes disabled output from one-page or multi-page
-fit counts. Worksheet headers, footers and manual page breaks remain outside this
-typed surface.
+fit counts.
+
+For headers and footers, use `litchi::xlsb::sheet::settings::HeaderFooterSettings`
+with `builder::Worksheet::set_header_footer_settings` or
+`sheet::settings::Edit::set_header_footer_settings`. Start with the default
+or call `settings()` on the value returned by `Workbook::sheet_header_footer`.
+Set `different_odd_even` or `different_first` to `Some(true)` to print the
+corresponding text. You can also control scaling and alignment with the
+margins. When editing, `None` leaves a field alone and `Some("")` clears a
+section. Each new string can contain up to 255 UTF-16 code units.
 
 XLSB column metadata can be authored with
 `litchi_xlsb::builder::Worksheet::set_column_span` or
