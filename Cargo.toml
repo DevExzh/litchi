@@ -89,7 +89,7 @@ fast-float2   = "0.2.4"
 flate2        = { version = "1.1.10", path = "vendor/flate2", features = ["zlib-rs", "runtime_detection"], default-features = false }
 font-kit      = "0.14.3"
 hmac          = "0.13.0"
-image         = { version = "0.25.10", features = ["default-formats", "rayon"] }
+image         = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff"] }
 itoa          = "1.0.19"
 # Path deps to internal crates.
 litchi-biff         = { version = "0.1.0", path = "crates/litchi-biff" }
@@ -213,6 +213,9 @@ panic = "abort"
 # for a few percent more clean build time.
 codegen-units = 1
 
+[profile.release.package.litchi-cli]
+strip = "symbols"
+
 [profile.release.package.litchi-py]
 opt-level = 3
 strip = true
@@ -221,6 +224,13 @@ codegen-units = 1
 [profile.profiling]
 inherits = "release"
 debug = true
+
+# Package overrides take precedence over the profile's own strip setting.
+[profile.profiling.package.litchi-cli]
+strip = "none"
+
+[profile.profiling.package.litchi-py]
+strip = "none"
 
 [patch.crates-io]
 # Keep the reviewed allocation budgets and decoder paths in vendored sources.
