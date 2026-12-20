@@ -653,10 +653,17 @@ impl Fields {
         } else if kind != Kind::Text {
             put(&form.state, markup.into_bytes());
         }
-        // A state change must not insert a separator or touch result runs.
-        // Converting a different control still clears its previous result.
+        // Some producers cache a box as plain text. Synchronize only that
+        // existing glyph, leaving native empty results and other content alone.
         if kind == Kind::CheckBox && !replace {
-            return Ok(None);
+            let glyph = match (field.result(), change.checked) {
+                ("☐", Some(true)) => "☒",
+                ("☒" | "☑", Some(false)) => "☐",
+                _ => return Ok(None),
+            };
+            return Ok(self
+                .accepts_text(form.field)
+                .then(|| (form.field, glyph.to_owned())));
         }
         if stage.separate().is_some() && !self.accepts_text(form.field) {
             put(

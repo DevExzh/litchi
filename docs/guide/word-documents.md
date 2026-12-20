@@ -196,7 +196,10 @@ text, including its separators. For dates, Litchi enforces only `maxLength`.
 Word uses the field's `w:format` and the user's locale to interpret date text.
 
 Set `checked` on a `checkbox`. Word draws the box from its state, so the text
-of a new checkbox is empty. A `dropdown` takes 1 to 25 nonempty `items`.
+of a new checkbox is empty. If another tool stored a single box glyph as
+plain result text, toggling the checkbox updates that glyph too.
+
+A `dropdown` takes 1 to 25 nonempty `items`.
 Pass a list of strings to keep commas in labels, or use comma-separated text
 for simple labels. Select by zero-based `result` or by `text`. A matching
 label takes precedence over interpreting `text` as a number.

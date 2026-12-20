@@ -65,6 +65,28 @@ fn checkbox_state_does_not_create_a_cached_result() {
 }
 
 #[test]
+fn checkbox_toggles_sync_only_a_single_cached_box() {
+    for (old, checked, expected) in [
+        ("☐", true, "☒"),
+        ("☒", false, "☐"),
+        ("☑", false, "☐"),
+        ("☐ label", true, "☐ label"),
+    ] {
+        let result = format!("{SEP}<w:r><w:rPr><w:b/></w:rPr><w:t>{old}</w:t></w:r>");
+        let source = document(&field("FORMCHECKBOX", "<w:checkBox/>", &result));
+        let change = FormChange {
+            checked: Some(checked),
+            ..FormChange::default()
+        };
+        let target = edit(&source, Some(&change));
+        let form = &target.form_fields().unwrap()[0];
+        assert_eq!(form.checked, Some(checked));
+        assert_eq!(form.text, expected);
+        assert!(xml(&target).contains("<w:b/>"));
+    }
+}
+
+#[test]
 fn limits_count_characters_and_preserve_the_default_on_edit() {
     for (limit, valid) in [(0, true), (3, true), (2, false)] {
         let control = format!(
