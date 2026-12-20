@@ -93,9 +93,8 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
     let mut pattern = pattern.chars().peekable();
     let mut text = text.chars();
     // Reserve one character per literal or question mark. Each retry
-    // consumes one more character from the unreserved part, even across
-    // multiple stars. The iterator avoids counting a long input in full.
-    let mut spare = text.clone();
+    // consumes one spare character, even across multiple stars.
+    let mut width = 0;
     let mut tokens = pattern.clone();
     while let Some(ch) = tokens.next() {
         if ch == '*' {
@@ -104,8 +103,12 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
         if ch == '~' && matches!(tokens.peek(), Some('*' | '?' | '~')) {
             tokens.next();
         }
-        spare.next()?;
+        width += 1;
     }
+    if width == 0 && pattern.peek().is_some() {
+        return Some(0);
+    }
+    let mut spare = text.clone().count().checked_sub(width)?;
     // SEARCH can skip characters before its first segment. An explicit
     // leading star instead keeps the result at the requested start.
     let mut retry = search.then(|| (pattern.clone(), text.clone(), true));
@@ -126,22 +129,25 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
                 if literal == '~' && matches!(pattern.peek(), Some('*' | '?' | '~')) {
                     literal = pattern.next()?;
                 }
-                if text.next().is_some_and(|ch| {
-                    if ch.is_ascii() && literal.is_ascii() {
-                        ch.eq_ignore_ascii_case(&literal)
-                    } else if search {
-                        ch.to_lowercase().eq(literal.to_lowercase())
-                    } else {
-                        fold_char(ch) == fold_char(literal)
-                    }
-                }) {
+                let ch = text.next()?;
+                if ch == literal {
+                    continue;
+                }
+                let equal = if ch.is_ascii() && literal.is_ascii() {
+                    ch.eq_ignore_ascii_case(&literal)
+                } else if search {
+                    ch.to_lowercase().eq(literal.to_lowercase())
+                } else {
+                    fold_char(ch) == fold_char(literal)
+                };
+                if equal {
                     continue;
                 }
             },
             None => {},
         }
         let (tail, after_star, scanning) = retry.as_mut()?;
-        spare.next()?;
+        spare = spare.checked_sub(1)?;
         after_star.next()?;
         if *scanning {
             start += 1;
