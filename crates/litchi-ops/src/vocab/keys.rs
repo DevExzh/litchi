@@ -282,6 +282,12 @@ pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 /// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
+/// `colFirst` (int): permStart in docx.
+pub const COL_FIRST: PropKey<i64> = PropKey::new("colFirst");
+
+/// `colLast` (int): permStart in docx.
+pub const COL_LAST: PropKey<i64> = PropKey::new("colLast");
+
 /// `colSpan` (int, read only): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
@@ -434,6 +440,9 @@ pub const DURATION: PropKey<i64> = PropKey::new("duration");
 
 /// `dxfId` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
+
+/// `ed` (string): permStart in docx.
+pub const ED: PropKey<Text> = PropKey::new("ed");
 
 /// `effect` (string, read only): animation in ppt, pptx.
 pub const EFFECT: PropKey<Text> = PropKey::new("effect");
@@ -639,7 +648,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, comment, endnote, footnote, revision, section, style in doc, docx, pptx, rtf.
+/// `id` (int | string): bookmark, bookmarkEnd, comment, endnote, footnote, permEnd, permStart, revision, section, style in doc, docx, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `imprint` (bool): paragraph, run in doc, docx.
@@ -903,7 +912,7 @@ pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 /// `mute` (bool, read only): audio, video in odp.
 pub const MUTE: PropKey<bool> = PropKey::new("mute");
 
-/// `name` (string): abstractNum, audio, axis, bookmark, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in odp.
@@ -1904,6 +1913,19 @@ pub mod bookmark {
     /// `text` (string), scoped to the `bookmark` element.
     /// Declared by doc, docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `bookmarkEnd.*` properties.
+pub mod bookmark_end {
+    use super::*;
+
+    /// `id` (int), scoped to the `bookmarkEnd` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `name` (string), scoped to the `bookmarkEnd` element.
+    /// Declared by docx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
 }
 
 /// The `border.*` properties.
@@ -5529,6 +5551,40 @@ pub mod pbdr {
     pub const TOP: PropKey<Text> = PropKey::new("pbdr.top");
 }
 
+/// The `permEnd.*` properties.
+pub mod perm_end {
+    use super::*;
+
+    /// `id` (int), scoped to the `permEnd` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+}
+
+/// The `permStart.*` properties.
+pub mod perm_start {
+    use super::*;
+
+    /// `colFirst` (int), scoped to the `permStart` element.
+    /// Declared by docx.
+    pub const COL_FIRST: PropKey<i64> = PropKey::new("colFirst");
+
+    /// `colLast` (int), scoped to the `permStart` element.
+    /// Declared by docx.
+    pub const COL_LAST: PropKey<i64> = PropKey::new("colLast");
+
+    /// `ed` (string), scoped to the `permStart` element.
+    /// Declared by docx.
+    pub const ED: PropKey<Text> = PropKey::new("ed");
+
+    /// `edGrp` (enum), scoped to the `permStart` element.
+    /// Declared by docx.
+    pub const ED_GRP: PropKey<tokens::perm_start::EdGrp> = PropKey::new("edGrp");
+
+    /// `id` (int), scoped to the `permStart` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+}
+
 /// The `photoAlbum.*` properties.
 pub mod photo_album {
     use super::*;
@@ -6326,6 +6382,23 @@ pub mod protection {
 
     /// `protection.sort` (bool): sheet in xlsx.
     pub const SORT: PropKey<bool> = PropKey::new("protection.sort");
+}
+
+/// The `ptab.*` properties.
+pub mod ptab {
+    use super::*;
+
+    /// `align` (enum), scoped to the `ptab` element.
+    /// Declared by docx.
+    pub const ALIGN: PropKey<tokens::ptab::Align> = PropKey::new("align");
+
+    /// `leader` (enum), scoped to the `ptab` element.
+    /// Declared by docx.
+    pub const LEADER: PropKey<tokens::ptab::Leader> = PropKey::new("leader");
+
+    /// `relativeTo` (enum), scoped to the `ptab` element.
+    /// Declared by docx.
+    pub const RELATIVE_TO: PropKey<tokens::ptab::RelativeTo> = PropKey::new("relativeTo");
 }
 
 /// The `query.*` properties.

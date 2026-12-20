@@ -449,6 +449,22 @@
         {
           "element": "break",
           "pathSegment": "break"
+        },
+        {
+          "element": "bookmarkEnd",
+          "pathSegment": "bookmarkEnd"
+        },
+        {
+          "element": "permStart",
+          "pathSegment": "permStart"
+        },
+        {
+          "element": "permEnd",
+          "pathSegment": "permEnd"
+        },
+        {
+          "element": "ptab",
+          "pathSegment": "ptab"
         }
       ],
       "properties": {
@@ -7621,6 +7637,210 @@
           "get": false
         }
       }
+    },
+    {
+      "format": "docx",
+      "element": "bookmarkEnd",
+      "parent": [
+        "paragraph",
+        "document"
+      ],
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/bookmarkEnd[N]",
+          "/body/p[N]/bookmarkEnd[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "permStart",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/permStart[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "edGrp": {
+          "type": "enum",
+          "values": [
+            "none",
+            "everyone",
+            "administrators",
+            "contributors",
+            "editors",
+            "owners",
+            "current"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "ed": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "colFirst": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "colLast": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "permEnd",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/permEnd[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "ptab",
+      "parent": "paragraph",
+      "elementAliases": [
+        "positionaltab"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/ptab[M]",
+          "/header[N]/p[M]/ptab[K]",
+          "/footer[N]/p[M]/ptab[K]"
+        ]
+      },
+      "properties": {
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "relativeTo": {
+          "type": "enum",
+          "values": [
+            "margin",
+            "indent"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "leader": {
+          "type": "enum",
+          "values": [
+            "none",
+            "dot",
+            "hyphen",
+            "middleDot",
+            "underscore"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -7644,27 +7864,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "legacy form fields have no located reader yet"
-    },
-    {
-      "subject": "element",
-      "element": "bookmarkEnd",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "a bookmark is one node over its start and end markers; a standalone end marker is not addressed or added on its own"
-    },
-    {
-      "subject": "element",
-      "element": "permStart",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "editing-permission ranges (w:permStart, w:permEnd) are kept but not projected as nodes"
-    },
-    {
-      "subject": "element",
-      "element": "ptab",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "positional tabs (w:ptab) are kept in their runs but not projected as nodes"
     },
     {
       "subject": "element",
