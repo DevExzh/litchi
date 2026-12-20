@@ -348,6 +348,74 @@ mod tests {
             );
         }
         check_error(&engine, r#"MATCH("0",A1:A8)"#, "#N/A", 7);
+    }
+
+    #[test]
+    fn approximate_search_skips_other_types_without_renumbering_cells() {
+        use CellValue::{Bool, Int};
+
+        let engine = engine();
+        for (i, keys) in [
+            [text("t"), Int(1), Int(1), text("Header")],
+            [text("u"), text("t"), Int(3), Int(10)],
+            [text("v"), text("u"), text("b"), text("x")],
+            [text("w"), text("v"), Int(5), Int(20)],
+            [Int(5), text("w"), Int(7), text("note")],
+            [text("x"), Int(2), text("d"), Int(30)],
+            [text("y"), Int(3), Int(9), text("y")],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            engine.add_range("Sheet1", i as u32 + 1, 1, 1, 4, keys.into());
+        }
+        engine.set_cell("Sheet1", 8, 4, text("z"));
+        engine.add_range(
+            "Sheet1",
+            20,
+            1,
+            1,
+            8,
+            vec![
+                text("b"),
+                Int(3),
+                Bool(true),
+                Int(1),
+                text("a"),
+                Bool(false),
+                Int(2),
+                text("c"),
+            ],
+        );
+        for (formula, expected) in [
+            ("LOOKUP(100,A1:A7)", 5),
+            ("MATCH(100,A1:A7)", 5),
+            ("VLOOKUP(100,A1:C7,3)", 7),
+            ("LOOKUP(1000000,B1:B7)", 3),
+            ("MATCH(2.5,B1:B7)", 6),
+            ("LOOKUP(1000000,C1:C7)", 9),
+            ("MATCH(10,C1:C7)", 7),
+            ("MATCH(1000000,D1:D8)", 6),
+            ("LOOKUP(100,A20:H20)", 2),
+            ("HLOOKUP(100,A20:H20,1)", 2),
+            (r#"MATCH("z",C1:C7)"#, 6),
+        ] {
+            assert_eq!(eval(&engine, formula), Int(expected), "{formula}");
+        }
+    }
+
+    #[test]
+    fn lookup_errors_follow_name_errors_and_precede_shape_errors() {
+        let engine = engine();
+        for formula in [
+            "LOOKUP(D1,A1:B3,B1:B3)",
+            "LOOKUP(D1,A1:A3,B1:B2)",
+            "LOOKUP(D1,A1:A3,A1:B3)",
+            "LOOKUP(D1,A1:B3)",
+        ] {
+            check_error(&engine, formula, "#DIV/0!", 2);
+        }
+        check_error(&engine, "LOOKUP(D1,MissingKeys)", "#NAME?", 5);
         check_error(&engine, "LOOKUP(D1,A1:A3,MissingValues)", "#NAME?", 5);
     }
 

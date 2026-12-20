@@ -7,39 +7,15 @@ use super::super::criteria::fold_char;
 use super::super::{EvalCtx, evaluate_expression, to_number};
 use super::helpers::{flatten_lookup_array, is_1d, name_error, not_available};
 
-/// Sort-rank buckets used by Excel's approximate-match ordering:
-/// empty < number < text < boolean. Error values are never compared.
-fn order_rank(value: &CellValue) -> u8 {
-    match value {
-        CellValue::Empty => 0,
-        CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => 1,
-        CellValue::String(_) => 2,
-        CellValue::Bool(_) => 3,
-        CellValue::Error(_) | CellValue::Formula { .. } => 4,
-    }
-}
-
-/// Compares two cell values the way Excel orders values for an ascending
-/// approximate match (LOOKUP): numbers numerically, text case-insensitively,
-/// FALSE before TRUE, and each kind ordered before the next.
-fn lookup_cmp(a: &CellValue, b: &CellValue) -> Ordering {
-    let (ra, rb) = (order_rank(a), order_rank(b));
-    if ra != rb {
-        return ra.cmp(&rb);
-    }
+/// Only keys of the same kind bound the search. Numeric cells and date
+/// serials compare together. Blanks, errors and unrelated types are gaps.
+fn lookup_cmp(a: &CellValue, b: &CellValue) -> Option<Ordering> {
     match (a, b) {
-        (
-            CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_),
-            CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_),
-        ) => match (to_number(a), to_number(b)) {
-            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-            _ => Ordering::Equal,
+        (CellValue::String(x), CellValue::String(y)) => {
+            Some(x.chars().map(fold_char).cmp(y.chars().map(fold_char)))
         },
-        (CellValue::String(s1), CellValue::String(s2)) => {
-            s1.chars().map(fold_char).cmp(s2.chars().map(fold_char))
-        },
-        (CellValue::Bool(b1), CellValue::Bool(b2)) => b1.cmp(b2),
-        _ => Ordering::Equal,
+        (CellValue::Bool(x), CellValue::Bool(y)) => Some(x.cmp(y)),
+        _ => to_number(a)?.partial_cmp(&to_number(b)?),
     }
 }
 
@@ -65,24 +41,18 @@ pub(super) fn approximate_match(
         let mid = low + (high - low - 1) / 2;
         // Probe past gaps. If the probe is too far, the whole gap can
         // be discarded along with the right half.
-        let Some(i) = (mid..high)
-            .find(|&i| !matches!(values[i * stride], CellValue::Empty | CellValue::Error(_)))
+        let Some((i, order)) =
+            (mid..high).find_map(|i| lookup_cmp(&values[i * stride], key).map(|order| (i, order)))
         else {
             high = mid;
             continue;
         };
-        let candidate = &values[i * stride];
-        let order = lookup_cmp(candidate, key);
         // Once we hit the key, only another equal key can improve it.
         if order == too_far || (exact && order != Ordering::Equal) {
             high = mid;
         } else {
-            // Different kinds determine the search direction but a
-            // numeric key cannot match text or vice versa.
-            if order_rank(candidate) == order_rank(key) {
-                best = Some(i);
-                exact = order == Ordering::Equal;
-            }
+            best = Some(i);
+            exact = order == Ordering::Equal;
             low = i + 1;
         }
     }
@@ -111,29 +81,27 @@ pub(crate) fn eval_lookup(
     let Some(lookup_vector) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
     };
-    if !is_1d(&lookup_vector) {
-        return Ok(CellValue::Error("#N/A".to_string()));
-    }
-
-    let result_values = if args.len() == 3 {
-        let Some(result_vector) = flatten_lookup_array(ctx, current_sheet, &args[2])? else {
+    let result_vector = if let Some(expr) = args.get(2) {
+        let Some(vector) = flatten_lookup_array(ctx, current_sheet, expr)? else {
             return Ok(name_error());
         };
-        if !is_1d(&result_vector) || result_vector.values.len() != lookup_vector.values.len() {
-            return Ok(CellValue::Error("#N/A".to_string()));
-        }
-        Some(result_vector.values)
+        Some(vector)
     } else {
         None
     };
 
+    // Resolve both names before propagating the lookup error. Shape
+    // errors only matter when the key itself can be searched for.
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
+    let result = result_vector.as_ref().unwrap_or(&lookup_vector);
     let keys = &lookup_vector.values;
-    let results = result_values.as_deref().unwrap_or(keys);
+    if !is_1d(&lookup_vector) || !is_1d(result) || result.values.len() != keys.len() {
+        return Ok(not_available());
+    }
     Ok(approximate_match(&lookup_val, keys, 1, false)
-        .map(|idx| results[idx].clone())
+        .map(|idx| result.values[idx].clone())
         .unwrap_or_else(not_available))
 }
 
