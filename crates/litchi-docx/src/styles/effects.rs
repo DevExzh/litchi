@@ -242,12 +242,13 @@ impl StyleDefinitions {
         self.styles.iter().find(|style| style.name() == Some(name))
     }
 
-    /// Return the default style for a style kind.
+    /// Return the last style of this kind marked as default in source order
+    /// (ECMA-376 Part 1 §17.7.4.17).
     #[must_use]
     pub fn get_default(&self, style_type: Type) -> Option<&Style> {
         self.styles
             .iter()
-            .find(|style| style.is_default() && style.style_type() == style_type)
+            .rfind(|style| style.is_default() && style.style_type() == style_type)
     }
 
     /// Resolve inherited paragraph numbering with the ordinary style bounds.
@@ -2979,6 +2980,31 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-data/poi/test-data/document/Bug54849.docx"
     ));
+
+    #[test]
+    fn last_default_of_each_style_type_wins_in_source_order() {
+        for (first, last) in [("Alpha", "Beta"), ("Beta", "Alpha")] {
+            let xml = format!(
+                r#"<w:styles xmlns:w="{WORD_NAMESPACE}">
+                    <w:style w:type="paragraph" w:styleId="{first}" w:default="1"><w:name w:val="{first}"/></w:style>
+                    <w:style w:type="paragraph" w:styleId="{last}" w:default="1"><w:name w:val="{last}"/></w:style>
+                    <w:style w:type="character" w:styleId="Font" w:default="1"><w:name w:val="Font"/></w:style>
+                    <w:style w:type="paragraph" w:styleId="Other"><w:name w:val="Other"/></w:style>
+                </w:styles>"#
+            );
+            let resource = Resource::new(xml, &Limits::DEFAULT).expect("valid styles");
+            let styles = resource.styles();
+            assert_eq!(
+                styles.get_default(Type::Paragraph).map(Style::style_id),
+                Some(last)
+            );
+            assert_eq!(
+                styles.get_default(Type::Character).map(Style::style_id),
+                Some("Font")
+            );
+            assert!(styles.get_default(Type::Table).is_none());
+        }
+    }
 
     fn changed_resource(snapshot: &Snapshot) -> Resource {
         let mut xml = snapshot
