@@ -4,7 +4,8 @@ set -euo pipefail
 unset LITCHI_BLESS
 # Keep the renderer isolated from other packages' compression features.
 cargo test -q -p litchi-equation --no-default-features --features render --test render -- --ignored --exact standalone_png_bytes
-cargo test -q -p litchi-imgconv --no-default-features --lib bitmap_converts_to_avif
+cargo test -q -p litchi-imgconv --no-default-features --lib bitmap_converts_to_office_formats
+cargo test -q -p litchi-imgconv --features extra-formats --lib bitmap_converts_to_avif
 cargo test -q -p litchi-ops --all-features --test capabilities --test registry
 features=$(python3 - <<'PY'
 import tomllib
