@@ -233,7 +233,7 @@ pub use comments::{Author, Authors, Catalog};
 pub use current_user::CurrentUser;
 pub use document_atom::{DocumentAtom, DocumentDimensions, SlideSizeType};
 pub use document_properties::{
-    CustomTableStyles, DocumentProperties10, DocumentProperties12, GridSpacing,
+    CustomTableStyles, DocumentProperties10, DocumentProperties12, GridSpacing, PhotoAlbumChange,
     PhotoAlbumFrameShape, PhotoAlbumLayout, PhotoAlbumSettings,
 };
 pub use document_structure::{CustomTableStylesPlacement, DocumentStructure};

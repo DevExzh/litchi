@@ -3,10 +3,14 @@
 use super::model::Trigger;
 use super::{Limits, invalid, limit};
 use crate::{Error, Result};
+use litchi_ooxml_common::XmlError;
 use litchi_ooxml_common::mce::{Capabilities, process_markup_compatibility};
-use litchi_ooxml_common::relationships::attribute_value;
+use litchi_ooxml_common::relationships::{self, attribute_value};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{is_drawingml_name, unqualified_attribute_value};
+use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -283,34 +287,71 @@ fn maybe_push(
     };
 
     limits.add_action()?;
-    let relationship_id = bounded_optional(attribute_value(element, b"id", decoder, resolver)?)?
-        .filter(|value| !value.is_empty());
-    let action = bounded_optional(unqualified_attribute_value(element, b"action", decoder)?)?;
-    let tooltip = bounded_optional(unqualified_attribute_value(element, b"tooltip", decoder)?)?;
-    let target_frame =
-        bounded_optional(unqualified_attribute_value(element, b"tgtFrame", decoder)?)?;
-    // A missing or unreadable flag reads as its schema default, as it did
-    // before flags were read.
-    let flag = |local: &[u8], default: bool| -> bool {
-        unqualified_attribute_value(element, local, decoder)
-            .ok()
-            .flatten()
-            .as_deref()
-            .and_then(parse_boolean)
-            .unwrap_or(default)
+    let decode = |attribute: Attribute<'_>| {
+        attribute
+            .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+            .map(|value| value.into_owned())
+            .map_err(|error| XmlError::Malformed(error.to_string()))
     };
+    let mut relationship_id = None;
+    let (mut action, mut tooltip, mut target_frame) = (None, None, None);
+    let (mut highlight_click, mut history, mut end_sound) = (false, true, false);
+    for attribute in element.checked_attributes() {
+        let attribute = attribute.map_err(|error| XmlError::Malformed(error.to_string()))?;
+        // Unreadable flags keep their schema defaults. Only unqualified
+        // names control the action, except for the relationship id.
+        let flag = |default| {
+            attribute
+                .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+                .ok()
+                .as_deref()
+                .and_then(parse_boolean)
+                .unwrap_or(default)
+        };
+        match attribute.key.as_ref() {
+            b"action" => action = Some(attribute),
+            b"tooltip" => tooltip = Some(attribute),
+            b"tgtFrame" => target_frame = Some(attribute),
+            b"highlightClick" => highlight_click = flag(highlight_click),
+            b"history" => history = flag(history),
+            b"endSnd" => end_sound = flag(end_sound),
+            _ if is_relationship_id(attribute.key, resolver) => {
+                if relationship_id.is_some() {
+                    return Err(
+                        XmlError::Invalid("duplicate relationship attribute 'id'".into()).into(),
+                    );
+                }
+                relationship_id = Some(decode(attribute)?);
+            },
+            _ => {},
+        }
+    }
+    // Check the bounded values in the same order regardless of attribute order.
     actions.push(Parsed {
         trigger,
-        action,
-        relationship_id,
-        tooltip,
-        target_frame,
-        highlight_click: flag(b"highlightClick", false),
-        history: flag(b"history", true),
-        end_sound: flag(b"endSnd", false),
+        relationship_id: bounded_optional(relationship_id)?.filter(|id| !id.is_empty()),
+        action: bounded_optional(action.map(decode).transpose()?)?,
+        tooltip: bounded_optional(tooltip.map(decode).transpose()?)?,
+        target_frame: bounded_optional(target_frame.map(decode).transpose()?)?,
+        highlight_click,
+        history,
+        end_sound,
         sound: None,
     });
     Ok(true)
+}
+
+fn is_relationship_id(key: QName<'_>, resolver: &NamespaceResolver) -> bool {
+    if key.local_name().as_ref() != b"id" {
+        return false;
+    }
+    match resolver.resolve_attribute(key).0 {
+        ResolveResult::Bound(Namespace(ns)) => {
+            ns == relationships::TRANSITIONAL_NAMESPACE || ns == relationships::STRICT_NAMESPACE
+        },
+        ResolveResult::Unknown(prefix) => prefix.as_slice() == b"r",
+        ResolveResult::Unbound => false,
+    }
 }
 
 /// An `xsd:boolean` value, `None` when it is not one.

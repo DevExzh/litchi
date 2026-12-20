@@ -4059,7 +4059,7 @@ impl OpcPackage {
             })?;
 
             let candidate_uri = PackURI::new(candidate_str).map_err(OpcError::InvalidPackUri)?;
-            if !self.parts.contains_key(&candidate_uri) {
+            if self.part_metadata(&candidate_uri).is_none() {
                 return Ok(candidate_uri);
             }
 
@@ -7154,6 +7154,25 @@ mod tests {
         package.relate_to("word/document.xml", relationship_type::OFFICE_DOCUMENT);
         assert_eq!(package.main_document_part().unwrap().partname(), &first);
         assert_eq!(clone.main_document_part().unwrap().partname(), &first);
+    }
+
+    #[test]
+    fn next_partname_skips_case_equivalent_parts_and_fills_gaps() {
+        let mut package = OpcPackage::new();
+        for name in [
+            "/Word/MEDIA/Image1.PNG",
+            "/word/media/image2.png",
+            "/word/media/image4.png",
+        ] {
+            package.add_part(Box::new(BlobPart::new(
+                PackURI::new(name).unwrap(),
+                "image/png".into(),
+                Vec::new(),
+            )));
+        }
+        let free = package.next_partname("/word/media/image%d.png").unwrap();
+        assert_eq!(free.as_str(), "/word/media/image3.png");
+        package.validate_new_part_name(&free).unwrap();
     }
 
     #[test]

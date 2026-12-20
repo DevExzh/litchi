@@ -4,6 +4,7 @@ use litchi_opc::{OpcPackage, PackURI, SourceLimits};
 use litchi_xlsb::package::PackageError;
 use litchi_xlsb::raw::{Encoder, Kind, Limits, Records, kind};
 use litchi_xlsb::sheet::FeatureSet;
+use litchi_xlsb::sheet::settings::{HeaderFooter, HeaderFooterSettings};
 use litchi_xlsb::{Margins, Package, PageSetup, Workbook};
 use std::io::Cursor;
 
@@ -503,4 +504,182 @@ fn a_stored_nan_margin_writes_back_unchanged() {
     let margins = features(&bytes).page_setup.unwrap().margins.unwrap();
     assert_eq!(margins.left.to_bits(), nan.to_bits());
     assert_eq!(margins.top, 1.25);
+}
+
+fn headers(bytes: &[u8]) -> HeaderFooter {
+    Workbook::new(Cursor::new(bytes.to_vec()))
+        .unwrap()
+        .sheet_header_footer(0)
+        .unwrap()
+        .unwrap()
+}
+
+fn edit_headers(bytes: &[u8], change: &HeaderFooterSettings<'_>) -> Result<Vec<u8>, PackageError> {
+    let package = Package::from_bytes(bytes)?;
+    let mut edit = package.edit_worksheet_settings_with_options(Default::default())?;
+    edit.set_header_footer_settings(0, change)?;
+    edit.commit()?.into_package().to_bytes()
+}
+
+#[test]
+fn excel_header_footer_slots_keep_their_order_and_bytes() {
+    let all = include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb");
+    let source = headers(all);
+    let book = litchi_xlsb::SourceBackedWorkbook::from_reader(all.as_slice()).unwrap();
+    let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+    assert_eq!(sheet.header_footer().unwrap().as_ref(), Some(&source));
+    let settings = source.settings();
+    assert_eq!(
+        settings.odd_header,
+        Some("&LOddLeftHeader&COddCenterHeader&ROddRightHeader")
+    );
+    assert_eq!(
+        settings.odd_footer,
+        Some("&LOddLeftFooter&COddCenterFooter&ROddRightFooter")
+    );
+    assert_eq!(
+        settings.even_header,
+        Some("&LEvenLeftHeader&CEvenCenterHeader&REvenRightHeader\n")
+    );
+    assert_eq!(
+        settings.even_footer,
+        Some("&LEvenLeftFooter&CEvenCenterFooter&REvenRightFooter")
+    );
+    assert_eq!(
+        settings.first_header,
+        Some("&LFirstPageLeftHeader&CFirstPageCenterHeader&RFirstPageRightHeader")
+    );
+    assert_eq!(
+        settings.first_footer,
+        Some("&LFirstPageLeftFooter&CFirstPageCenterFooter&RFirstPageRightFooter")
+    );
+    assert_eq!(edit_headers(all, &settings).unwrap(), all.as_slice());
+    let odd = headers(INTERACTION);
+    assert_eq!(odd.settings().even_header, None);
+    assert_eq!(odd.settings().first_footer, None);
+    assert_eq!(
+        edit_headers(INTERACTION, &odd.settings()).unwrap(),
+        INTERACTION
+    );
+
+    // Turn off one switch at a time. Inactive text remains stored.
+    let flags: [(u8, fn(&mut HeaderFooterSettings<'_>)); 4] = [
+        (1, |s| s.different_odd_even = Some(false)),
+        (2, |s| s.different_first = Some(false)),
+        (4, |s| s.scale_with_document = Some(false)),
+        (8, |s| s.align_with_margins = Some(false)),
+    ];
+    for (bit, disable) in flags {
+        let mut change = HeaderFooterSettings::default();
+        disable(&mut change);
+        let mut expected_settings = settings;
+        disable(&mut expected_settings);
+        assert_ne!(expected_settings, settings);
+        let bytes = edit_headers(all, &change).unwrap();
+        assert_eq!(headers(&bytes).settings(), expected_settings);
+        let expected = rewrite(all, |list| {
+            list.iter_mut()
+                .find(|(k, _)| *k == kind::BEGIN_HEADER_FOOTER)
+                .unwrap()
+                .1[0] ^= bit;
+        });
+        assert_eq!(parts(&bytes), parts(&expected));
+    }
+}
+
+#[test]
+fn author_and_insert_six_sections_with_layout_and_unicode() {
+    use litchi_xlsb::{Builder, Validation, builder::Worksheet};
+
+    let longest = format!("{}字", "🧮".repeat(127));
+    let mut fields = HeaderFooterSettings::default();
+    fields.odd_header = Some("&C日期 &D");
+    fields.odd_footer = Some("&P");
+    fields.even_header = Some(&longest);
+    fields.even_footer = Some("☃");
+    fields.first_header = Some("First");
+    fields.first_footer = Some("Page &P of &N");
+    fields.different_odd_even = Some(true);
+    fields.different_first = Some(true);
+    fields.scale_with_document = Some(false);
+    fields.align_with_margins = Some(false);
+    let mut sheet = Worksheet::new("Print");
+    sheet.set_cell(0, 0, "Header test");
+    let mut rule = Validation::new(1, "A2:A4".into());
+    rule.formula1 = Some("1".into());
+    rule.formula2 = Some("4".into());
+    sheet.add_data_validation(rule);
+    sheet.set_header_footer_settings(&fields).unwrap();
+    let too_long = format!("{longest}!");
+    let mut bad = fields;
+    bad.first_footer = Some(&too_long);
+    assert!(sheet.set_header_footer_settings(&bad).is_err());
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    assert_eq!(headers(&bytes).settings(), fields);
+    assert!(
+        records(&bytes)
+            .windows(3)
+            .any(|w| w[0].0 == kind::END_D_VALS
+                && w[1].0 == kind::BEGIN_HEADER_FOOTER
+                && w[2].0 == kind::END_HEADER_FOOTER)
+    );
+
+    let bare = rewrite(INTERACTION, |list| {
+        list.retain(|(k, _)| !matches!(*k, kind::BEGIN_HEADER_FOOTER | kind::END_HEADER_FOOTER))
+    });
+    let inserted = edit_headers(&bare, &fields).unwrap();
+    assert_eq!(headers(&inserted).settings(), fields);
+    assert!(
+        records(&inserted)
+            .windows(3)
+            .any(|w| w[0].0 == kind::PAGE_SETUP
+                && w[1].0 == kind::BEGIN_HEADER_FOOTER
+                && w[2].0 == kind::END_HEADER_FOOTER)
+    );
+    assert!(edit_headers(&inserted, &bad).is_err());
+    let mut clear = HeaderFooterSettings::default();
+    clear.first_header = Some("");
+    let cleared = edit_headers(&inserted, &clear).unwrap();
+    fields.first_header = None;
+    assert_eq!(headers(&cleared).settings(), fields);
+    assert_eq!(edit_headers(&cleared, &clear).unwrap(), cleared);
+}
+
+#[test]
+fn only_changed_sections_must_be_authorable() {
+    let long = "x".repeat(256);
+    let unusual = rewrite(INTERACTION, |list| {
+        let (_, payload) = list
+            .iter_mut()
+            .find(|(k, _)| *k == kind::BEGIN_HEADER_FOOTER)
+            .unwrap();
+        payload.clear();
+        let mut writer = Encoder::new(payload, Limits::DEFAULT);
+        writer.write_u16(0x800f).unwrap();
+        for text in ["&G", "", &long, "_x0041_", "title"] {
+            writer.write_wide_string(text).unwrap();
+        }
+        writer.write_u32(u32::MAX).unwrap();
+    });
+    let stored = headers(&unusual);
+    let mut fields = stored.settings();
+    assert_eq!(fields.odd_footer, Some(""));
+    assert_eq!(fields.even_header, Some(long.as_str()));
+    assert_eq!(edit_headers(&unusual, &fields).unwrap(), unusual);
+
+    fields.first_footer = Some("changed");
+    let changed = edit_headers(&unusual, &fields).unwrap();
+    assert_eq!(headers(&changed).settings(), fields);
+    fields.first_footer = Some("");
+    assert_eq!(
+        parts(&edit_headers(&changed, &fields).unwrap()),
+        parts(&unusual)
+    );
+    fields.even_footer = Some("_x0042_");
+    assert!(edit_headers(&unusual, &fields).is_err());
+    fields.even_footer = None;
+    fields.odd_header = Some("");
+    assert!(edit_headers(&unusual, &fields).is_err());
 }

@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
 - DOCX footnotes and endnotes support direct bold, italic, underline, font, size and color edits on plain notes, written to both ordinary and complex-script slots so a later text replacement keeps them. Notes with fields, links, content controls, tracked changes or text beside the reference mark, notes parts with compatibility markup, escaped namespace declarations or another owner, and ambiguous note identifiers are refused, as is a color change on a run painted by a Word 2010 text fill or outline.
 - XLSX edits can set font, alignment, fill, border, protection, quote-prefix and number-format properties on a worksheet created in the same edit through the matching `NewSheet` methods; equal formats on new and existing worksheets share one cell format.
@@ -393,8 +395,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
-- The release `litchi` CLI strips symbols. On x86-64 Linux with glibc, `cargo build-cli-linux` further reduces size by dropping unwind tables, which limits stack traces. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
+- The release `litchi` CLI strips symbols. `cargo build-cli-small` builds for the host by default and drops unwind tables on x86-64 and AArch64 Linux with glibc or musl and a compatible linker. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
@@ -724,6 +727,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
+- PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.
 - MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Exact lookups ignore case without expanding characters such as ß and distinguish numbers from numeric text. VLOOKUP and HLOOKUP accept numeric text and booleans as indices. Undefined lookup arrays return `#NAME?`, MATCH returns `#N/A` for two-dimensional ranges, and MATCH, XMATCH, VLOOKUP and HLOOKUP report invalid arguments before lookup value errors.
 - Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.

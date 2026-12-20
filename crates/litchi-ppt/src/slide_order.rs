@@ -685,6 +685,7 @@ mod elements;
 mod layout;
 mod notes;
 mod order;
+mod photo_album;
 mod stacking;
 mod table;
 pub use layout::SlideLayout;

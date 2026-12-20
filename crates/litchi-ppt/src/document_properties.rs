@@ -28,6 +28,19 @@ pub enum PhotoAlbumLayout {
     FourPicturesAndTitle,
 }
 
+impl PhotoAlbumLayout {
+    /// Values in the order of their `[MS-PPT]` wire codes.
+    pub const ALL: [Self; 7] = [
+        Self::FitToSlide,
+        Self::OnePicture,
+        Self::TwoPictures,
+        Self::FourPictures,
+        Self::OnePictureAndTitle,
+        Self::TwoPicturesAndTitle,
+        Self::FourPicturesAndTitle,
+    ];
+}
+
 /// Shape drawn or cropped around pictures in a photo album.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhotoAlbumFrameShape {
@@ -38,6 +51,19 @@ pub enum PhotoAlbumFrameShape {
     Octagon,
     Cross,
     Plaque,
+}
+
+impl PhotoAlbumFrameShape {
+    /// Values in the order of their `[MS-PPT]` wire codes.
+    pub const ALL: [Self; 7] = [
+        Self::Rectangle,
+        Self::RoundedRectangle,
+        Self::Beveled,
+        Self::Oval,
+        Self::Octagon,
+        Self::Cross,
+        Self::Plaque,
+    ];
 }
 
 /// `PowerPoint` 10 photo-album display preferences.
@@ -312,50 +338,95 @@ fn parse_grid_spacing(record: &Record) -> Result<GridSpacing> {
     Ok(GridSpacing { grid_units: x })
 }
 
-fn parse_photo_album(record: &Record) -> Result<PhotoAlbumSettings> {
-    if record.record_type != RecordType::PhotoAlbumInfo10Atom
-        || record.version != 0
-        || record.instance != 0
-        || record.data.len() != 6
-    {
-        return Err(Error::Corrupted(
-            "PhotoAlbumInfo10Atom has an invalid record header or size".to_string(),
-        ));
+/// Fields to assign in a photo album. Omitted fields keep their original bytes.
+///
+/// A new album starts with both flags off, pictures fitted to the slide and
+/// rectangular frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PhotoAlbumChange {
+    /// Display pictures in grayscale.
+    pub use_grayscale: Option<bool>,
+    /// Display captions below pictures.
+    pub has_captions: Option<bool>,
+    /// Arrangement of pictures on each slide.
+    pub layout: Option<PhotoAlbumLayout>,
+    /// Frame drawn around each picture.
+    pub frame_shape: Option<PhotoAlbumFrameShape>,
+}
+
+impl PhotoAlbumChange {
+    /// Read the editable fields from the document's PowerPoint 10 tag.
+    /// Unknown layout and frame codes are left unassigned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for duplicate or malformed atoms or exceeded source limits.
+    pub fn parse(document: &Record, limits: &SourceLimits) -> Result<Option<Self>> {
+        let Some(tags) = document
+            .find_child(RecordType::DocInfoList)
+            .and_then(|list| list.find_child(RecordType::ProgTags))
+        else {
+            return Ok(None);
+        };
+        let mut album = None;
+        for record in tags.versioned_binary_tag_records(10, limits)? {
+            if record.record_type == RecordType::PhotoAlbumInfo10Atom {
+                if album.is_some() {
+                    return Err(Error::Corrupted("duplicate PhotoAlbumInfo10Atom".into()));
+                }
+                album = Some(Self::decode(&record)?);
+            }
+        }
+        Ok(album)
     }
-    let layout = match record.data[2] {
-        0 => PhotoAlbumLayout::FitToSlide,
-        1 => PhotoAlbumLayout::OnePicture,
-        2 => PhotoAlbumLayout::TwoPictures,
-        3 => PhotoAlbumLayout::FourPictures,
-        4 => PhotoAlbumLayout::OnePictureAndTitle,
-        5 => PhotoAlbumLayout::TwoPicturesAndTitle,
-        6 => PhotoAlbumLayout::FourPicturesAndTitle,
-        _ => {
+
+    // Apply [MS-PPT] 2.4.9 fields without normalizing true bytes or touching the unused byte.
+    pub(crate) fn apply_to(self, data: &mut [u8; 6]) {
+        for (byte, flag) in data.iter_mut().zip([self.use_grayscale, self.has_captions]) {
+            if let Some(value) = flag
+                && value != (*byte != 0)
+            {
+                *byte = u8::from(value);
+            }
+        }
+        if let Some(layout) = self.layout {
+            data[2] = layout as u8;
+        }
+        if let Some(shape) = self.frame_shape {
+            data[4..].copy_from_slice(&(shape as u16).to_le_bytes());
+        }
+    }
+
+    fn decode(record: &Record) -> Result<Self> {
+        if record.version != 0 || record.instance != 0 || record.data.len() != 6 {
             return Err(Error::Corrupted(
-                "PhotoAlbumInfo10Atom has an invalid layout".to_string(),
+                "PhotoAlbumInfo10Atom has an invalid record header or size".to_string(),
             ));
-        },
-    };
-    let frame_shape = match u16::from_le_bytes([record.data[4], record.data[5]]) {
-        0 => PhotoAlbumFrameShape::Rectangle,
-        1 => PhotoAlbumFrameShape::RoundedRectangle,
-        2 => PhotoAlbumFrameShape::Beveled,
-        3 => PhotoAlbumFrameShape::Oval,
-        4 => PhotoAlbumFrameShape::Octagon,
-        5 => PhotoAlbumFrameShape::Cross,
-        6 => PhotoAlbumFrameShape::Plaque,
-        _ => {
-            return Err(Error::Corrupted(
-                "PhotoAlbumInfo10Atom has an invalid frame shape".to_string(),
-            ));
-        },
-    };
+        }
+        let frame = u16::from_le_bytes([record.data[4], record.data[5]]);
+        Ok(Self {
+            use_grayscale: Some(record.data[0] != 0),
+            has_captions: Some(record.data[1] != 0),
+            layout: PhotoAlbumLayout::ALL
+                .get(usize::from(record.data[2]))
+                .copied(),
+            frame_shape: PhotoAlbumFrameShape::ALL.get(usize::from(frame)).copied(),
+        })
+    }
+}
+
+fn parse_photo_album(record: &Record) -> Result<PhotoAlbumSettings> {
+    let change = PhotoAlbumChange::decode(record)?;
     Ok(PhotoAlbumSettings {
         use_grayscale: record.data[0] != 0,
         has_captions: record.data[1] != 0,
-        layout,
+        layout: change
+            .layout
+            .ok_or_else(|| Error::Corrupted("PhotoAlbumInfo10Atom has an invalid layout".into()))?,
         unused: record.data[3],
-        frame_shape,
+        frame_shape: change.frame_shape.ok_or_else(|| {
+            Error::Corrupted("PhotoAlbumInfo10Atom has an invalid frame shape".into())
+        })?,
     })
 }
 
