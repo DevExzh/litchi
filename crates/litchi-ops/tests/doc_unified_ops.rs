@@ -859,7 +859,15 @@ fn doc_print_removal_is_reversible_and_obeys_write_policy() {
 #[test]
 fn doc_print_removal_without_records_keeps_the_source_and_signature() {
     let bytes = doc_fixture("HeaderFooterUnicode.doc");
-    for source in [bytes.clone(), signed_compound(bytes)] {
+    let protected =
+        include_bytes!("../../../test-data/microsoft-office/word/word-document-protection.doc");
+    let form = include_bytes!("../../../test-data/microsoft-office/word/word-legacy-form.doc");
+    for source in [
+        bytes.clone(),
+        signed_compound(bytes),
+        protected.to_vec(),
+        form.to_vec(),
+    ] {
         let file = open_bytes(source.clone()).unwrap();
         let commit = file.edit(|edit| edit.remove("/metadata/print")).unwrap();
         assert!(!commit.diagnostics().changed());
@@ -874,4 +882,11 @@ fn doc_print_removal_without_records_keeps_the_source_and_signature() {
         edit.remove_print_metadata().unwrap();
         assert!(edit.commit().unwrap().patch().is_noop());
     }
+}
+
+#[test]
+fn invalid_print_driver_input_is_a_caller_error() {
+    let error =
+        litchi_doc::PrintDriver::new(b"printer", b"bad\0port", b"drv", b"model").unwrap_err();
+    assert_eq!(litchi_ops::Error::from(error).code(), Code::InvalidArgument);
 }

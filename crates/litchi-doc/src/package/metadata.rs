@@ -324,8 +324,9 @@ impl Edit {
 
     /// Set the four NUL-terminated ANSI strings of `PrDrvr` ([MS-DOC] 2.9.211).
     ///
-    /// The portrait and landscape environments (`PrEnvPort` and `PrEnvLand`)
-    /// can contain the previous printer name. To discard them, call
+    /// Build the record with [`PrintDriver::new`]. Setting it preserves the
+    /// portrait and landscape environments (`PrEnvPort` and `PrEnvLand`),
+    /// which can contain the previous printer name. To discard them, call
     /// [`Self::remove_print_metadata`] before setting the new driver.
     ///
     /// Fast-saved documents can retain older copies outside the active ranges

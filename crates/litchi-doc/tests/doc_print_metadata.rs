@@ -139,7 +139,7 @@ fn clearing_then_setting_authors_only_the_driver() {
     let package = Package::from_bytes(WORD_97).unwrap();
     let mut edit = package.edit_metadata().unwrap();
     edit.remove_print_metadata().unwrap();
-    let driver = PrintDriver::parse_bytes(b"Office\0LPT1:\0driver\0model\0").unwrap();
+    let driver = PrintDriver::new(b"Office", b"LPT1:", b"driver", b"model").unwrap();
     edit.set_print_driver(driver.clone()).unwrap();
     let doc = edit.commit().unwrap().into_package().document();
     let print = doc.print_environment().unwrap().unwrap();
@@ -190,4 +190,30 @@ fn removal_clears_only_pairs_with_nonzero_lengths() {
     assert_eq!(clean.fib().get_table_pointer(27), Some((0, 0)));
     assert_eq!(clean.fib().get_table_pointer(28), Some((u32::MAX, 0)));
     assert_eq!(clean.fib().get_table_pointer(29), Some((0, 0)));
+}
+
+#[test]
+fn driver_constructor_preserves_ansi_bytes_and_bounds_all_four_names() {
+    use litchi_doc::Error;
+    use litchi_doc::parts::print_environment::MAX_PRINT_METADATA_BYTES;
+
+    let driver = PrintDriver::new(b"Office\xE9", b"", b"drv", b"model").unwrap();
+    assert_eq!(driver.bytes(), b"Office\xE9\0\0drv\0model\0");
+    assert_eq!(driver, PrintDriver::parse_bytes(driver.bytes()).unwrap());
+    for index in 0..4 {
+        let mut names = [b"".as_slice(); 4];
+        names[index] = b"bad\0name";
+        let [printer, port, driver, product] = names;
+        assert!(matches!(
+            PrintDriver::new(printer, port, driver, product),
+            Err(Error::InvalidArgument(_))
+        ));
+    }
+    let name = vec![b'a'; MAX_PRINT_METADATA_BYTES - 4];
+    let maximum = PrintDriver::new(&name, b"", b"", b"").unwrap();
+    assert_eq!(maximum.bytes().len(), MAX_PRINT_METADATA_BYTES);
+    assert!(matches!(
+        PrintDriver::new(&name, b"", b"", b"b"),
+        Err(Error::InvalidArgument(_))
+    ));
 }
