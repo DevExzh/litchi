@@ -1305,6 +1305,22 @@ fn presentation_metadata_print_and_show_preferences_round_trip() {
             assert_eq!(prop(&updated, "/", key).as_deref(), Some(want), "{key}");
         }
         assert_eq!(prop(&updated, "/", "rtl").as_deref(), Some("true"));
+        for (short, long) in [
+            ("clr", "color"),
+            ("gray", "grayscale"),
+            ("bw", "blackAndWhite"),
+        ] {
+            let colored = updated
+                .set(
+                    "/",
+                    props! {litchi_ops::Key::wire("print.colorMode")=>short},
+                )
+                .unwrap();
+            assert_eq!(
+                prop(&reopen(&colored), "/", "print.colorMode").as_deref(),
+                Some(long)
+            );
+        }
         for assignments in [&settings[..], &metadata[..]] {
             assert_eq!(
                 updated
