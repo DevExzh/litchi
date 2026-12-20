@@ -1,8 +1,14 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_bool, to_number};
-use super::helpers::{not_available, values_equal};
+use super::super::bin_op::arithmetic;
+use super::super::{EvalCtx, evaluate_expression, to_bool};
+use super::helpers::{flatten_lookup_array, name_error, not_available, value_error, values_equal};
+
+enum Direction {
+    Vertical,
+    Horizontal,
+}
 
 pub(crate) fn eval_vlookup(
     ctx: EvalCtx<'_>,
@@ -16,54 +22,7 @@ pub(crate) fn eval_vlookup(
         ));
     }
 
-    let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
-    let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
-
-    let col_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let col_index = match to_number(&col_index_val) {
-        Some(n) if n >= 1.0 => n as i64,
-        _ => {
-            return Ok(CellValue::Error(
-                "VLOOKUP col_index_num must be a positive number".to_string(),
-            ));
-        },
-    };
-
-    let exact_match_only = if args.len() == 4 {
-        let rl_val = evaluate_expression(ctx, current_sheet, &args[3])?;
-        !to_bool(&rl_val)
-    } else {
-        true
-    };
-
-    if !exact_match_only {
-        return Ok(CellValue::Error(
-            "VLOOKUP currently only supports exact match (range_lookup = FALSE)".to_string(),
-        ));
-    }
-
-    let rows = table.rows as i64;
-    let cols = table.cols as i64;
-
-    if col_index < 1 || col_index > cols {
-        return Ok(CellValue::Error(
-            "VLOOKUP col_index_num out of bounds for table_array".to_string(),
-        ));
-    }
-
-    for r in 0..rows {
-        let base = (r * cols) as usize;
-        let key = &table.values[base];
-        if values_equal(&lookup_val, key) {
-            let idx = base + (col_index - 1) as usize;
-            return Ok(table.values[idx].clone());
-        }
-    }
-
-    Ok(not_available())
+    table_lookup(ctx, current_sheet, args, Direction::Vertical)
 }
 
 pub(crate) fn eval_hlookup(
@@ -78,53 +37,67 @@ pub(crate) fn eval_hlookup(
         ));
     }
 
+    table_lookup(ctx, current_sheet, args, Direction::Horizontal)
+}
+
+fn table_lookup(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    direction: Direction,
+) -> Result<CellValue> {
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let Some(table) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return Ok(name_error());
+    };
+
+    let index = evaluate_expression(ctx, current_sheet, &args[2])?;
+    if let CellValue::Error(_) = index {
+        return Ok(index);
+    }
+    let index = match arithmetic(&index, ctx.is_1904_date_system()) {
+        Some(n) if n.is_finite() && n >= 1.0 => n.trunc() as usize,
+        _ => return Ok(value_error()),
+    };
+
+    let approximate = if let Some(mode) = args.get(3) {
+        let mode = evaluate_expression(ctx, current_sheet, mode)?;
+        if let CellValue::Error(_) = mode {
+            return Ok(mode);
+        }
+        to_bool(&mode)
+    } else {
+        false
+    };
+
+    let (function, limit) = match direction {
+        Direction::Vertical => ("VLOOKUP", table.cols),
+        Direction::Horizontal => ("HLOOKUP", table.rows),
+    };
+    if index > limit {
+        return Ok(CellValue::Error("#REF!".into()));
+    }
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    let table = flatten_range_expr(ctx, current_sheet, &args[1])?;
+    if approximate {
+        return Ok(CellValue::Error(format!(
+            "{function} currently only supports exact match (range_lookup = FALSE)"
+        )));
+    }
 
-    let row_index_val = evaluate_expression(ctx, current_sheet, &args[2])?;
-    let row_index = match to_number(&row_index_val) {
-        Some(n) if n >= 1.0 => n as i64,
-        _ => {
-            return Ok(CellValue::Error(
-                "HLOOKUP row_index_num must be a positive number".to_string(),
-            ));
-        },
+    let result = match direction {
+        Direction::Vertical => table
+            .values
+            .chunks_exact(table.cols)
+            .find(|row| values_equal(&lookup_val, &row[0]))
+            .map(|row| &row[index - 1]),
+        Direction::Horizontal => table.values[..table.cols]
+            .iter()
+            .position(|key| values_equal(&lookup_val, key))
+            .map(|col| &table.values[(index - 1) * table.cols + col]),
     };
-
-    let exact_match_only = if args.len() == 4 {
-        let rl_val = evaluate_expression(ctx, current_sheet, &args[3])?;
-        !to_bool(&rl_val)
-    } else {
-        true
-    };
-
-    if !exact_match_only {
-        return Ok(CellValue::Error(
-            "HLOOKUP currently only supports exact match (range_lookup = FALSE)".to_string(),
-        ));
-    }
-
-    let rows = table.rows as i64;
-    let cols = table.cols as i64;
-
-    if row_index < 1 || row_index > rows {
-        return Ok(CellValue::Error(
-            "HLOOKUP row_index_num out of bounds for table_array".to_string(),
-        ));
-    }
-
-    for c in 0..cols {
-        let key = &table.values[c as usize];
-        if values_equal(&lookup_val, key) {
-            let idx = ((row_index - 1) * cols + c) as usize;
-            return Ok(table.values[idx].clone());
-        }
-    }
-
-    Ok(not_available())
+    Ok(result.cloned().unwrap_or_else(not_available))
 }
 
 #[cfg(test)]
@@ -249,10 +222,7 @@ mod tests {
             num_expr(5.0),
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("out of bounds")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#REF!".into()));
     }
 
     #[test]
@@ -344,9 +314,6 @@ mod tests {
             num_expr(5.0),
         ];
         let result = eval_hlookup(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert!(e.contains("out of bounds")),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Error("#REF!".into()));
     }
 }

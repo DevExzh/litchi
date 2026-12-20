@@ -1294,6 +1294,44 @@ mod evaluator_tests {
     }
 
     #[tokio::test]
+    async fn named_lookup_arrays_distinguish_missing_names_from_error_cells() {
+        let formula = |text: &str| CellValue::Formula {
+            formula: text.to_owned(),
+            cached_value: None,
+            is_array: false,
+            array_range: None,
+        };
+        let book = Book {
+            names: vec!["Sheet1".into()],
+            cells: HashMap::from([
+                ((1, 1), CellValue::Error("#NAME?".into())),
+                ((2, 1), CellValue::Int(1)),
+                ((1, 2), formula("MATCH(1,Keys,0)")),
+                ((2, 2), formula("MATCH(1,ErrorCell,0)")),
+                ((3, 2), formula("MATCH(1,MissingKeys,0)")),
+            ]),
+        };
+        let mut evaluator = FormulaEvaluator::new(&book);
+        evaluator.define_name("Keys", "Sheet1!A1:A2");
+        evaluator.define_name("ErrorCell", "Sheet1!A1");
+        for (row, expected) in [
+            (1, CellValue::Int(2)),
+            (2, CellValue::Error("#N/A".into())),
+            (3, CellValue::Error("#NAME?".into())),
+        ] {
+            assert_eq!(
+                evaluator.evaluate_cell("Sheet1", row, 2).await,
+                Ok(expected)
+            );
+        }
+        let strict = evaluator.with_scalar_results();
+        assert_eq!(
+            strict.evaluate_cell("Sheet1", 3, 2).await,
+            Err(UNSUPPORTED_FORMULA)
+        );
+    }
+
+    #[tokio::test]
     async fn scalar_results_keep_evaluation_failures_distinct_from_cell_errors() {
         let formula = |text: &str| CellValue::Formula {
             formula: text.to_owned(),

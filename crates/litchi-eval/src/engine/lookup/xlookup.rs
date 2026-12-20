@@ -2,8 +2,8 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::origin::{Branch, is_reference_syntax};
-use super::super::{EvalCtx, evaluate_expression, flatten_range_expr};
-use super::helpers::{not_available, value_error};
+use super::super::{EvalCtx, evaluate_expression};
+use super::helpers::{flatten_lookup_array, not_available, value_error};
 use super::matchers::{exact_match_modes, find_match};
 
 pub(crate) fn eval_xlookup(
@@ -31,8 +31,12 @@ pub(crate) fn xlookup_branch<'a>(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let lookup_array = flatten_range_expr(ctx, current_sheet, &args[1])?;
-    let return_array = flatten_range_expr(ctx, current_sheet, &args[2])?;
+    let Some(lookup_array) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
+        return error("#NAME?");
+    };
+    let Some(return_array) = flatten_lookup_array(ctx, current_sheet, &args[2])? else {
+        return error("#NAME?");
+    };
 
     // lookup_array must be one column or one row, and return_array must
     // span as many rows or columns; any other shape is #VALUE!.
