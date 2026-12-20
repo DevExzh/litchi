@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn lookup_errors_precede_unsupported_approximate_modes() {
+    fn approximate_lookups_propagate_lookup_errors() {
         let engine = engine();
         for formula in [
             "MATCH(D1,A1:A3,1)",
@@ -282,16 +282,92 @@ mod tests {
         ] {
             check_error(&engine, formula, "#DIV/0!", 2);
         }
-        for formula in [
-            "MATCH(10,A1:A3,1)",
-            "VLOOKUP(10,A1:B3,2,TRUE)",
-            "HLOOKUP(10,A10:C11,2,TRUE)",
+    }
+
+    #[test]
+    fn approximate_lookups_use_the_last_eligible_key() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 3, 1, CellValue::Int(20));
+        engine.set_cell("Sheet1", 10, 3, CellValue::Int(20));
+        for (formula, expected) in [
+            ("MATCH(15,A1:A3)", CellValue::Int(1)),
+            ("MATCH(20,A1:A3,1)", CellValue::Int(3)),
+            ("MATCH(21,A1:A3,TRUE)", CellValue::Int(3)),
+            ("MATCH(20,A1:A3,FALSE)", CellValue::Int(2)),
+            (r#"MATCH(20,A1:A3,"0")"#, CellValue::Int(2)),
+            (r#"MATCH(20,A1:A3,"1")"#, CellValue::Int(3)),
+            ("VLOOKUP(15,A1:B3,2)", text("a")),
+            ("VLOOKUP(20,A1:B3,2,TRUE)", text("c")),
+            ("VLOOKUP(20,A1:B3,2,FALSE)", text("b")),
+            ("HLOOKUP(15,A10:C11,2)", text("p")),
+            ("HLOOKUP(20,A10:C11,2,1)", text("r")),
+            ("HLOOKUP(20,A10:C11,2,0)", text("q")),
+            ("LOOKUP(20,A1:A3,B1:B3)", text("c")),
+            (r#"MATCH("B*",B1:B3)"#, CellValue::Int(2)),
+            (r#"MATCH("?",B1:B3,FALSE)"#, CellValue::Int(1)),
+            (r#"VLOOKUP("b!",B1:B3,1,TRUE)"#, text("b")),
+            (r#"HLOOKUP("Q!",A11:C11,1)"#, text("q")),
         ] {
-            assert!(
-                matches!(eval(&engine, formula), CellValue::Error(msg) if msg.contains("only supports")),
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        for formula in [
+            "MATCH(9,A1:A3)",
+            "VLOOKUP(9,A1:B3,2,TRUE)",
+            "HLOOKUP(9,A10:C11,2)",
+            "MATCH(15,A1:A3,FALSE)",
+            r#"MATCH("20",A1:A3)"#,
+        ] {
+            check_error(&engine, formula, "#N/A", 7);
+        }
+    }
+
+    #[test]
+    fn approximate_matches_keep_positions_across_gaps_and_distinguish_key_types() {
+        let engine = engine();
+        engine.set_cell("Sheet1", 2, 1, CellValue::Empty);
+        engine.set_cell("Sheet1", 4, 1, error("#DIV/0!"));
+        engine.set_cell("Sheet1", 5, 1, CellValue::Float(40.5));
+        engine.set_cell("Sheet1", 6, 1, text("apple"));
+        engine.set_cell("Sheet1", 7, 1, CellValue::Bool(false));
+        engine.set_cell("Sheet1", 8, 1, CellValue::Bool(true));
+        for (formula, expected) in [
+            ("MATCH(25,A1:A8)", 1),
+            ("MATCH(35,A1:A8)", 3),
+            ("MATCH(45,A1:A8)", 5),
+            (r#"MATCH("Z",A1:A8)"#, 6),
+            ("MATCH(FALSE,A1:A8)", 7),
+            ("MATCH(TRUE,A1:A8)", 8),
+        ] {
+            assert_eq!(
+                eval(&engine, formula),
+                CellValue::Int(expected),
                 "{formula}"
             );
         }
+        check_error(&engine, r#"MATCH("0",A1:A8)"#, "#N/A", 7);
+        check_error(&engine, "LOOKUP(D1,A1:A3,MissingValues)", "#NAME?", 5);
+    }
+
+    #[test]
+    fn descending_match_finds_the_smallest_key_at_or_above_the_target() {
+        let engine = engine();
+        for (i, n) in [40, 30, 20, 20, 10].into_iter().enumerate() {
+            engine.set_cell("Sheet1", 10, i as u32 + 1, CellValue::Int(n));
+        }
+        for (formula, expected) in [
+            ("MATCH(39,A10:E10,-1)", 1),
+            (r#"MATCH(25,A10:E10,"-1")"#, 2),
+            ("MATCH(20,A10:E10,G1)", 4),
+            ("MATCH(15,A10:E10,-1)", 4),
+            ("MATCH(0,A10:E10,-1)", 5),
+        ] {
+            assert_eq!(
+                eval(&engine, formula),
+                CellValue::Int(expected),
+                "{formula}"
+            );
+        }
+        check_error(&engine, "MATCH(41,A10:E10,-1)", "#N/A", 7);
     }
 
     #[test]
@@ -339,6 +415,8 @@ mod tests {
             ("MATCH(D1,A1:B3,0)", "#N/A", 7),
             ("MATCH(D1,A1:B3,1)", "#N/A", 7),
             ("MATCH(D1,A1:A3,#N/A)", "#N/A", 7),
+            (r#"MATCH(D1,A1:A3,"bad")"#, "#VALUE!", 3),
+            ("MATCH(D1,A1:A3,2)", "#VALUE!", 3),
             ("MATCH(D1,MissingKeys,0)", "#NAME?", 5),
             ("XMATCH(D1,A1:B3)", "#VALUE!", 3),
             ("XMATCH(D1,A1:A3,7)", "#VALUE!", 3),

@@ -3,8 +3,9 @@ use std::cmp::Ordering;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use super::super::criteria::fold_char;
 use super::super::{EvalCtx, evaluate_expression, to_number};
-use super::helpers::{flatten_lookup_array, is_1d, name_error};
+use super::helpers::{flatten_lookup_array, is_1d, name_error, not_available};
 
 /// Sort-rank buckets used by Excel's approximate-match ordering:
 /// empty < number < text < boolean. Error values are never compared.
@@ -34,10 +35,58 @@ fn lookup_cmp(a: &CellValue, b: &CellValue) -> Ordering {
             (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
             _ => Ordering::Equal,
         },
-        (CellValue::String(s1), CellValue::String(s2)) => s1.to_uppercase().cmp(&s2.to_uppercase()),
+        (CellValue::String(s1), CellValue::String(s2)) => {
+            s1.chars().map(fold_char).cmp(s2.chars().map(fold_char))
+        },
         (CellValue::Bool(b1), CellValue::Bool(b2)) => b1.cmp(b2),
         _ => Ordering::Equal,
     }
+}
+
+/// Binary search for the last key at or below the target (at or above
+/// for descending MATCH). A vertical table has one key per row, so the
+/// stride is its column count. Positions include blanks and error cells.
+pub(super) fn approximate_match(
+    key: &CellValue,
+    values: &[CellValue],
+    stride: usize,
+    descending: bool,
+) -> Option<usize> {
+    let mut low = 0;
+    let mut high = values.len() / stride;
+    let too_far = if descending {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    };
+    let mut best = None;
+    let mut exact = false;
+    while low < high {
+        let mid = low + (high - low - 1) / 2;
+        // Probe past gaps. If the probe is too far, the whole gap can
+        // be discarded along with the right half.
+        let Some(i) = (mid..high)
+            .find(|&i| !matches!(values[i * stride], CellValue::Empty | CellValue::Error(_)))
+        else {
+            high = mid;
+            continue;
+        };
+        let candidate = &values[i * stride];
+        let order = lookup_cmp(candidate, key);
+        // Once we hit the key, only another equal key can improve it.
+        if order == too_far || (exact && order != Ordering::Equal) {
+            high = mid;
+        } else {
+            // Different kinds determine the search direction but a
+            // numeric key cannot match text or vice versa.
+            if order_rank(candidate) == order_rank(key) {
+                best = Some(i);
+                exact = order == Ordering::Equal;
+            }
+            low = i + 1;
+        }
+    }
+    best
 }
 
 /// LOOKUP(lookup_value, lookup_vector, [result_vector]) — vector form only.
@@ -58,9 +107,6 @@ pub(crate) fn eval_lookup(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
 
     let Some(lookup_vector) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
@@ -76,32 +122,19 @@ pub(crate) fn eval_lookup(
         if !is_1d(&result_vector) || result_vector.values.len() != lookup_vector.values.len() {
             return Ok(CellValue::Error("#N/A".to_string()));
         }
-        result_vector.values
+        Some(result_vector.values)
     } else {
-        lookup_vector.values.clone()
+        None
     };
 
-    // For an ascending vector the last smaller item is the closest.
-    // A later smaller item must never displace an exact match.
-    let mut exact = None;
-    let mut approximate = None;
-    for (idx, v) in lookup_vector.values.iter().enumerate() {
-        if matches!(v, CellValue::Error(_)) {
-            continue;
-        }
-        match lookup_cmp(v, &lookup_val) {
-            Ordering::Equal => exact = Some(idx),
-            Ordering::Less => approximate = Some(idx),
-            Ordering::Greater => {},
-        }
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
     }
-    let candidate = exact.or(approximate);
-
-    match candidate {
-        Some(idx) => Ok(result_values[idx].clone()),
-        // lookup_value is smaller than the first (smallest) vector value.
-        None => Ok(CellValue::Error("#N/A".to_string())),
-    }
+    let keys = &lookup_vector.values;
+    let results = result_values.as_deref().unwrap_or(keys);
+    Ok(approximate_match(&lookup_val, keys, 1, false)
+        .map(|idx| results[idx].clone())
+        .unwrap_or_else(not_available))
 }
 
 #[cfg(test)]

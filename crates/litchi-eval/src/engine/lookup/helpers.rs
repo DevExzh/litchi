@@ -107,7 +107,7 @@ pub(super) fn value_error() -> CellValue {
     CellValue::Error("#VALUE!".to_string())
 }
 
-/// A `match_mode` or `search_mode` argument of XLOOKUP or XMATCH.
+/// A match or search mode argument of MATCH, XLOOKUP or XMATCH.
 pub(super) enum Mode {
     /// One of the values the function defines.
     Valid(i64),
