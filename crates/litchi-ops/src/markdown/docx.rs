@@ -117,11 +117,12 @@ impl<'p> Bundle<'p> {
             .map_err(|source| allocation("Markdown DOCX inline projection", source))?;
         let mut used_notes = Vec::new();
 
+        let mut continuing = None;
         for element in elements {
             let projection = match element {
                 DocumentElement::Paragraph(paragraph) => match paragraph.as_ref() {
                     Paragraph::Docx(paragraph) => {
-                        let projection = project_paragraph(paragraph, &package)?;
+                        let projection = project_paragraph(paragraph, &package, &mut continuing)?;
                         for run in &projection.runs {
                             if let RunProjection::Note(key) = run
                                 && !used_notes.contains(key)
@@ -135,7 +136,13 @@ impl<'p> Bundle<'p> {
                 },
                 _ => None,
             };
+            if projection.is_none() && continuing.is_some() {
+                return Err(unfinished_link());
+            }
             paragraphs.push(projection);
+        }
+        if continuing.is_some() {
+            return Err(unfinished_link());
         }
 
         let mut notes = Vec::new();
@@ -169,8 +176,9 @@ impl<'p> Bundle<'p> {
                     ..package
                 };
                 let mut projected = Vec::new();
+                let mut note_link = None;
                 for paragraph in note.paragraphs()? {
-                    let projection = project_paragraph(&paragraph, &package)?;
+                    let projection = project_paragraph(&paragraph, &package, &mut note_link)?;
                     if projection
                         .runs
                         .iter()
@@ -181,6 +189,9 @@ impl<'p> Bundle<'p> {
                         ));
                     }
                     projected.push((paragraph, projection));
+                }
+                if note_link.is_some() {
+                    return Err(unfinished_link());
                 }
                 if projected.is_empty() {
                     return Err(unrepresentable(format!(
@@ -244,9 +255,16 @@ fn missing_note(key: NoteKey) -> Error {
     )
 }
 
+fn unfinished_link() -> Error {
+    unrepresentable(
+        "Markdown export cannot place a DOCX HYPERLINK field without an end in the same sequence of paragraphs",
+    )
+}
+
 fn project_paragraph<'p>(
     paragraph: &litchi_docx::Paragraph,
     package: &PackageContext<'p, '_>,
+    continuing: &mut Option<Link>,
 ) -> Result<ParagraphProjection<'p>> {
     let inlines = paragraph.inlines_with_relationships(package.relationships)?;
     let mut projection = ParagraphProjection {
@@ -254,9 +272,11 @@ fn project_paragraph<'p>(
         links: Vec::new(),
         equations: Vec::new(),
     };
-    let mut fields = FieldScan::default();
+    let mut fields = continuing.is_some().then(FieldScan::default);
     project_inlines(inlines, false, package, &mut fields, &mut projection)?;
-    fields.apply(&mut projection)?;
+    if let Some(fields) = fields {
+        fields.apply(&mut projection, continuing)?;
+    }
 
     let wrapper_run_count = paragraph.runs()?.len();
     if wrapper_run_count != projection.runs.len() {
@@ -274,7 +294,7 @@ fn project_inlines<'p>(
     inlines: Vec<litchi_docx::Inline>,
     deleted: bool,
     package: &PackageContext<'p, '_>,
-    fields: &mut FieldScan,
+    fields: &mut Option<FieldScan>,
     projection: &mut ParagraphProjection<'p>,
 ) -> Result<()> {
     use litchi_docx::InlineKind;
@@ -290,51 +310,7 @@ fn project_inlines<'p>(
                 });
             },
             litchi_docx::Inline::Hyperlink(hyperlink) => {
-                if deleted {
-                    projection
-                        .runs
-                        .extend(hyperlink.runs().iter().map(|_| RunProjection::Deleted));
-                    continue;
-                }
-                if hyperlink.has_unmodeled_content_besides_equations() {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve unmodeled DOCX hyperlink children",
-                    ));
-                }
-                if hyperlink.target_frame().is_some() {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve DOCX hyperlink attribute w:tgtFrame",
-                    ));
-                }
-                if hyperlink.runs().is_empty() {
-                    return Err(unrepresentable(
-                        "Markdown export cannot place a DOCX hyperlink with no runs",
-                    ));
-                }
-                let start_run = projection.runs.len();
-                for (before, omml) in hyperlink.equations() {
-                    projection.equations.push(Equation {
-                        before: start_run + before,
-                        in_link: true,
-                        omml: omml.clone(),
-                    });
-                }
-                for run in hyperlink.runs() {
-                    let index = projection.runs.len();
-                    let projected = project_run(run, package, fields, index)?;
-                    projection.runs.push(projected);
-                }
-                let end_run = projection.runs.len();
-                check_link_runs(&projection.runs[start_run..end_run])?;
-                projection.links.push(Link {
-                    start_run,
-                    end_run,
-                    destination: hyperlink_destination(
-                        hyperlink.link(),
-                        hyperlink.document_location(),
-                    )?,
-                    title: hyperlink.link().tooltip().map(str::to_owned),
-                });
+                project_hyperlink(&hyperlink, deleted, package, fields, projection)?;
             },
             litchi_docx::Inline::BookmarkStart(_) | litchi_docx::Inline::BookmarkEnd(_) => {
                 // Bookmark boundaries are invisible anchors with no Markdown
@@ -410,6 +386,77 @@ fn project_inlines<'p>(
     Ok(())
 }
 
+/// Markdown cannot nest links. Give each run its innermost target, resuming
+/// the parent's link after each child. A target frame only affects which
+/// window opens the destination.
+fn project_hyperlink<'p>(
+    hyperlink: &litchi_docx::InlineHyperlink,
+    deleted: bool,
+    package: &PackageContext<'p, '_>,
+    fields: &mut Option<FieldScan>,
+    projection: &mut ParagraphProjection<'p>,
+) -> Result<()> {
+    let runs = hyperlink.runs();
+    let nested = hyperlink.nested_hyperlinks();
+    if !deleted {
+        if hyperlink.has_unmodeled_content_besides_equations() {
+            return Err(unrepresentable(
+                "Markdown export cannot preserve unmodeled DOCX hyperlink children",
+            ));
+        }
+        if runs.is_empty() && nested.is_empty() {
+            return Err(unrepresentable(
+                "Markdown export cannot place a DOCX hyperlink with no runs",
+            ));
+        }
+        if !nested.is_empty() && !hyperlink.equations().is_empty() {
+            return Err(unrepresentable(
+                "Markdown export cannot order equations among nested DOCX hyperlinks",
+            ));
+        }
+        for (before, omml) in hyperlink.equations() {
+            projection.equations.push(Equation {
+                before: projection.runs.len() + before,
+                in_link: true,
+                omml: omml.clone(),
+            });
+        }
+    }
+    let mut from = 0;
+    for (to, child) in nested
+        .iter()
+        .map(|(at, child)| (*at, Some(child)))
+        .chain(std::iter::once((runs.len(), None)))
+    {
+        let start_run = projection.runs.len();
+        for run in &runs[from..to] {
+            let index = projection.runs.len();
+            projection.runs.push(if deleted {
+                RunProjection::Deleted
+            } else {
+                project_run(run, package, fields, index)?
+            });
+        }
+        if from < to && !deleted {
+            check_link_runs(&projection.runs[start_run..])?;
+            projection.links.push(Link {
+                start_run,
+                end_run: projection.runs.len(),
+                destination: hyperlink_destination(
+                    hyperlink.link(),
+                    hyperlink.document_location(),
+                )?,
+                title: hyperlink.link().tooltip().map(str::to_owned),
+            });
+        }
+        if let Some(child) = child {
+            project_hyperlink(child, deleted, package, fields, projection)?;
+        }
+        from = to;
+    }
+    Ok(())
+}
+
 /// Refuse a link around a note reference or a page or column break, which
 /// Markdown cannot place inside link text.
 fn check_link_runs(runs: &[RunProjection<'_>]) -> Result<()> {
@@ -471,18 +518,18 @@ impl FieldScan {
     /// shows its button text or symbol, or is refused when it draws its
     /// text. A field's instruction is never shown, nor the runs inside it
     /// (the results of fields nested in it among them), and its cached
-    /// result shows as the runs that hold it. A field that begins in another paragraph is
-    /// read no further than its result: a `HYPERLINK` field crossing a
-    /// paragraph mark is refused.
-    fn apply(self, projection: &mut ParagraphProjection<'_>) -> Result<()> {
+    /// result shows as the runs that hold it. A hyperlink result spanning
+    /// paragraphs has a separate link for each nonempty run range.
+    fn apply(
+        self,
+        projection: &mut ParagraphProjection<'_>,
+        continuing: &mut Option<Link>,
+    ) -> Result<()> {
         let Self {
             marks,
             shown,
             mut ends,
         } = self;
-        if marks.is_empty() {
-            return Ok(());
-        }
         let in_instruction =
             |stack: &[OpenField]| stack.iter().any(|field| field.separate.is_none());
         let shows = |run: usize| shown.get(&run).copied().unwrap_or(0) > 0;
@@ -545,6 +592,16 @@ impl FieldScan {
                     let this_end = *ordinal;
                     *ordinal += 1;
                     let Some(field) = stack.pop() else {
+                        if let Some(mut link) = continuing.take() {
+                            if shows(run) {
+                                return Err(shared_link_mark());
+                            }
+                            if run > 0 {
+                                link.end_run = run;
+                                check_link_runs(&projection.runs[..run])?;
+                                links.push(link);
+                            }
+                        }
                         continue;
                     };
                     // A field inside another field's instruction is not
@@ -556,9 +613,7 @@ impl FieldScan {
                         let keyword = super::inline::field_keyword(&field.instruction);
                         let link = field_link(&field.instruction)?;
                         if link.is_some() && (shows(separate) || shows(run)) {
-                            return Err(unrepresentable(
-                                "Markdown export cannot place a DOCX HYPERLINK field whose result shares a run with its field marks",
-                            ));
+                            return Err(shared_link_mark());
                         }
                         let start_run = separate + 1;
                         if start_run >= run && !shows(separate) && !shows(run) {
@@ -603,13 +658,36 @@ impl FieldScan {
                 hidden.extend(run + 1..projection.runs.len());
             }
         }
-        if stack
-            .iter()
-            .any(|field| super::inline::field_keyword(&field.instruction) == "HYPERLINK")
-        {
-            return Err(unrepresentable(
-                "Markdown export cannot place a DOCX HYPERLINK field that crosses a paragraph mark",
-            ));
+        if let Some(link) = continuing {
+            if !stack.is_empty() {
+                return Err(unfinished_link());
+            }
+            link.end_run = projection.runs.len();
+        } else if let Some(field) = stack.iter().find(|field| is_hyperlink(&field.instruction)) {
+            let Some(separate) = field.separate else {
+                return Err(unfinished_link());
+            };
+            if stack.len() != 1 {
+                return Err(unfinished_link());
+            }
+            if shows(separate) {
+                return Err(shared_link_mark());
+            }
+            if let Some((destination, title)) = field_link(&field.instruction)? {
+                *continuing = Some(Link {
+                    start_run: separate + 1,
+                    end_run: projection.runs.len(),
+                    destination,
+                    title,
+                });
+            }
+        }
+        if let Some(link) = continuing {
+            if link.start_run < link.end_run {
+                check_link_runs(&projection.runs[link.start_run..])?;
+                links.push(link.clone());
+            }
+            link.start_run = 0;
         }
         for &run in inside.keys() {
             if outside.contains_key(&run) || placed.contains(&run) {
@@ -806,7 +884,7 @@ fn refused_child(kind: litchi_docx::InlineKind) -> Error {
 fn project_run<'p>(
     run: &litchi_docx::Run,
     package: &PackageContext<'p, '_>,
-    fields: &mut FieldScan,
+    fields: &mut Option<FieldScan>,
     run_index: usize,
 ) -> Result<RunProjection<'p>> {
     let PackageContext {
@@ -1002,6 +1080,7 @@ fn project_run<'p>(
         ));
     }
     if !marks.is_empty() {
+        let fields = fields.get_or_insert_with(FieldScan::default);
         fields.shown.insert(run_index, shown_items);
         if pieces
             .iter()
@@ -1222,11 +1301,27 @@ fn unseparated_field(instruction: &str) -> Result<Option<String>> {
     Ok(button_text(instruction))
 }
 
+fn shared_link_mark() -> Error {
+    unrepresentable(
+        "Markdown export cannot place a DOCX HYPERLINK field whose result shares a run with its field marks",
+    )
+}
+
+fn is_hyperlink(instruction: &str) -> bool {
+    instruction
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\\'))
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("HYPERLINK"))
+}
+
 /// The Markdown destination and title of a `HYPERLINK` field, or `None`
 /// for another field: its target, then `#` and its bookmark, with its
 /// screen tip as the title.
 fn field_link(instruction: &str) -> Result<Option<(String, Option<String>)>> {
-    if super::inline::field_keyword(instruction) != "HYPERLINK" {
+    // Word caches its visible error text for a bare HYPERLINK. There
+    // is no destination to attach to that result.
+    if !is_hyperlink(instruction) || instruction.trim().eq_ignore_ascii_case("HYPERLINK") {
         return Ok(None);
     }
     let field = litchi_docx::Field::new(instruction.to_owned(), None, false);
