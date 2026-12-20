@@ -6,7 +6,7 @@ use litchi_opc::constants::relationship_type as rt;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::{NsReader, Reader};
+use quick_xml::reader::NsReader;
 
 use super::model::{Hyperlink, HyperlinkReference, validate_text};
 use crate::error::{Result, allocation, invalid};
@@ -886,7 +886,7 @@ where
             "XLSX worksheet XML exceeds the {MAX_WORKSHEET_XML_BYTES} byte safety limit"
         )));
     }
-    let mut reader = Reader::from_reader(xml);
+    let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = false;
     reader.config_mut().trim_text(false);
@@ -896,7 +896,8 @@ where
     let mut container_start = None;
     let mut container_end = None;
     let mut successor_start = None;
-    let mut stack = Vec::<(Box<[u8]>, usize, usize)>::new();
+    let mut stack = Vec::<(Box<[u8]>, Option<usize>)>::new();
+    let mut alternate_predecessor = None;
     let mut container_depth = None;
     let mut unknown_direct_child = false;
     let mut event_count = 0usize;
@@ -918,6 +919,28 @@ where
         let end = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("XLSX worksheet XML position overflows usize"))?;
+        // A direct AlternateContent is indivisible. All possible worksheet
+        // children in it constrain the same insertion point, including those
+        // in nested choices. Stop at each SpreadsheetML payload root.
+        let mut alternate = stack.last().and_then(|frame| frame.1);
+        if let Some(start) = alternate
+            && let Event::Start(element) | Event::Empty(element) = &event
+        {
+            let (namespace, local) = reader.resolver().resolve_element(element.name());
+            if let ResolveResult::Bound(Namespace(uri)) = namespace
+                && (uri == TRANSITIONAL_MAIN.as_bytes() || uri == STRICT_MAIN.as_bytes())
+            {
+                let local = local_name(local.as_ref());
+                if is_hyperlink_successor(local) {
+                    successor_start.get_or_insert(start);
+                } else if is_known_worksheet_child(local) {
+                    alternate_predecessor = Some(start);
+                } else {
+                    unknown_direct_child = true;
+                }
+                alternate = None;
+            }
+        }
         match event {
             Event::Start(element) => {
                 let start = event_start(xml, end)?;
@@ -949,6 +972,12 @@ where
                     }
                     container_start = Some(start);
                     container_depth = Some(depth + 1);
+                } else if depth == 1
+                    && local == "AlternateContent"
+                    && matches!(reader.resolver().resolve_element(element.name()).0,
+                        ResolveResult::Bound(uri) if uri.as_ref() == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                {
+                    alternate = Some(start);
                 } else if depth == 1 {
                     if !is_known_worksheet_child(local) || !same_element_prefix(&name, &stack[0].0)
                     {
@@ -966,7 +995,7 @@ where
                         "XLSX hyperlink owner contains unsupported child markup",
                     ));
                 }
-                stack.push((name, start, end));
+                stack.push((name, alternate));
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| invalid("XLSX worksheet XML depth overflows usize"))?;
@@ -1020,7 +1049,7 @@ where
                 }
             },
             Event::End(element) => {
-                let (name, _, _) = stack
+                let (name, _) = stack
                     .pop()
                     .ok_or_else(|| invalid("XLSX worksheet XML is not balanced"))?;
                 if name.as_ref() != element.name().as_ref() {
@@ -1060,6 +1089,14 @@ where
         root.ok_or_else(|| invalid("XLSX worksheet root is missing"))?;
     if !root_empty && (depth != 0 || !stack.is_empty()) {
         return Err(invalid("XLSX worksheet hyperlink XML is not balanced"));
+    }
+    if container_start.is_none()
+        && let (Some(before), Some(after)) = (alternate_predecessor, successor_start)
+        && before >= after
+    {
+        return Err(crate::Error::Unsupported {
+            feature: "hyperlink insertion without a common position across mc:AlternateContent branches",
+        });
     }
     check()?;
     Ok(RewriteLayout {

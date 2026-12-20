@@ -866,6 +866,51 @@ fn refuses_branch_dependent_hyperlinks_even_in_an_unselected_choice() {
 }
 
 #[test]
+fn insertion_requires_a_common_position_outside_the_branches() {
+    let xml = format!(
+        r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/><m:AlternateContent><m:Choice Requires="u"><dataValidations/></m:Choice><m:Fallback><pageMargins left="1" right="1" top="1" bottom="1" header="0" footer="0"/></m:Fallback></m:AlternateContent></worksheet>"#
+    );
+    let source = fixture_with_parts(xml, None, false);
+    let mut edit = open(&source).edit_hyperlinks("Sheet1").unwrap();
+    edit.put(internal("A1", "Sheet1!B2", None, None)).unwrap();
+    assert!(matches!(
+        edit.commit(),
+        Err(Error::Unsupported { feature }) if feature.contains("common position")
+    ));
+}
+
+#[test]
+fn inactive_branches_cannot_hide_protection_or_share_a_link_relationship() {
+    let alternate = |choice: &str| {
+        format!(
+            r#"<m:AlternateContent xmlns:m="{MC}" xmlns:u="urn:future"><m:Choice Requires="u">{choice}</m:Choice><m:Fallback/></m:AlternateContent>"#
+        )
+    };
+    let xml = worksheet_xml().replace(
+        "<hyperlinks>",
+        &format!(
+            "{}<hyperlinks>",
+            alternate(r#"<sheetProtection sheet="1"/>"#)
+        ),
+    );
+    let source = fixture_with_sheet(xml, false);
+    assert!(matches!(
+        open(&source).edit_hyperlinks("Sheet1"),
+        Err(Error::Unsupported { feature }) if feature.contains("protection")
+    ));
+
+    let xml = worksheet_xml().replace(
+        "<extLst>",
+        &format!("{}<extLst>", alternate(r#"<u:link r:id="rIdHyperlink"/>"#)),
+    );
+    let source = fixture_with_sheet(xml, false);
+    assert!(matches!(
+        open(&source).edit_hyperlinks("Sheet1"),
+        Err(Error::Invalid(message)) if message.contains("relationship ID")
+    ));
+}
+
+#[test]
 fn new_external_link_gets_a_fresh_unique_relationship() {
     let source_bytes = fixture(false);
     let mut edit = open(&source_bytes).edit_hyperlinks("Sheet1").unwrap();
