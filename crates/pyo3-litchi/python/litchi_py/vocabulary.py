@@ -586,6 +586,7 @@ PropertyKey: TypeAlias = Literal[
     "embedded",
     "emboss",
     "empty",
+    "enabled",
     "end",
     "equalAverage",
     "error",
@@ -664,6 +665,7 @@ PropertyKey: TypeAlias = Literal[
     "fontsize",
     "footer",
     "format",
+    "formfieldtype",
     "formula",
     "formula1",
     "formula2",
@@ -722,6 +724,7 @@ PropertyKey: TypeAlias = Literal[
     "isTitle",
     "italic",
     "italic.cs",
+    "items",
     "iterate",
     "justification",
     "keepAspect",
@@ -1048,6 +1051,7 @@ PropertyKey: TypeAlias = Literal[
     "replace",
     "resolved",
     "resourceCount",
+    "result",
     "reverse",
     "revisionNumber",
     "richtext",
@@ -2081,7 +2085,20 @@ FootnoteProps = TypedDict(
 FootnotesProps = TypedDict("FootnotesProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Footnotes``."""
 
-FormfieldProps = TypedDict("FormfieldProps", {}, total=False)
+FormfieldProps = TypedDict(
+    "FormfieldProps",
+    {
+        "checked": bool,
+        "formfieldtype": Literal["check", "checkbox", "dropdown", "text"],
+        "items": str,
+        "name": str,
+        "result": int,
+        "text": str,
+        "type": Literal["check", "checkbox", "dropdown", "text"],
+        "value": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Formfield``."""
 
 FrameProps = TypedDict("FrameProps", {}, total=False)
