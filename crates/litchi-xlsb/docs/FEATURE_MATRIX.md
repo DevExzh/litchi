@@ -44,7 +44,7 @@
 | AutoFilter, filter criteria, and sort state | 🟡 | ✅ | 🟡 |
 | Structured tables | ✅ | ✅ | ✅ |
 | Worksheet page setup and print options | 🟡 | 🟡 | 🟡 |
-| Worksheet header and footer text and layout | ✅ | ✅ | ✅ |
+| Worksheet header and footer text and layout | 🟡 | ✅ | 🟡 |
 | Sheet protection | 🟡 | ✅ | 🟡 |
 | Scenarios and what-if analysis | 🟡 | ✅ | ✅ |
 | Cell watches and phonetic metadata | ✅ | ✅ | ✅ |
