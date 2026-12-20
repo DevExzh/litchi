@@ -525,6 +525,9 @@ fn edit_headers(bytes: &[u8], change: &HeaderFooterSettings<'_>) -> Result<Vec<u
 fn excel_header_footer_slots_keep_their_order_and_bytes() {
     let all = include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb");
     let source = headers(all);
+    let book = litchi_xlsb::SourceBackedWorkbook::from_reader(all.as_slice()).unwrap();
+    let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+    assert_eq!(sheet.header_footer().unwrap().as_ref(), Some(&source));
     let settings = source.settings();
     assert_eq!(
         settings.odd_header,

@@ -168,6 +168,21 @@ impl SourceBackedWorksheet {
         })
     }
 
+    /// Read all header and footer sections and flags without decoding cells.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a changed source, a non-worksheet tab or a malformed collection.
+    pub fn header_footer(&self) -> Result<Option<crate::sheet::settings::HeaderFooter>> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            let data = part.data()?;
+            let limits = self.inner.raw_limits;
+            let layout = crate::part_edit::SheetLayout::scan_with_limits(data.as_bytes(), limits)?;
+            crate::sheet::settings::print::sections(data.as_bytes(), &layout, limits)
+        })
+    }
+
     /// The notes of this worksheet, in stream order.
     ///
     /// # Errors
