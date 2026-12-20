@@ -61,6 +61,21 @@ pub(crate) fn parse_criteria(spec: &str) -> Option<Criteria> {
     }
 }
 
+/// Fold case variants such as σ and ς without expanding ß into two letters.
+pub(super) fn fold_char(c: char) -> char {
+    fn single(mut mapping: impl Iterator<Item = char>) -> Option<char> {
+        let first = mapping.next()?;
+        mapping.next().is_none().then_some(first)
+    }
+
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    single(c.to_uppercase())
+        .and_then(|upper| single(upper.to_lowercase()))
+        .unwrap_or(c)
+}
+
 /// Match a complete criterion, or locate the first matching substring for
 /// SEARCH. Return a character offset, independent of the UTF-8 byte width.
 /// On a mismatch only the latest star can consume more characters. Once
@@ -76,6 +91,7 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
     loop {
         match pattern.next() {
             None if search || text.as_str().is_empty() => return Some(start),
+            Some('*') if pattern.peek().is_none() => return Some(start),
             Some('*') => {
                 retry = Some((pattern.clone(), text.clone(), false));
                 continue;
@@ -89,9 +105,13 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
                     literal = pattern.next()?;
                 }
                 if text.next().is_some_and(|ch| {
-                    ch.eq_ignore_ascii_case(&literal)
-                        || ((!ch.is_ascii() || !literal.is_ascii())
-                            && ch.to_lowercase().eq(literal.to_lowercase()))
+                    if ch.is_ascii() && literal.is_ascii() {
+                        ch.eq_ignore_ascii_case(&literal)
+                    } else if search {
+                        ch.to_lowercase().eq(literal.to_lowercase())
+                    } else {
+                        fold_char(ch) == fold_char(literal)
+                    }
                 }) {
                     continue;
                 }
@@ -108,8 +128,26 @@ pub(super) fn wildcard_position(pattern: &str, text: &str, search: bool) -> Opti
     }
 }
 
-fn wildcard_match(pattern: &str, text: &str) -> bool {
-    wildcard_position(pattern, text, false).is_some()
+pub(super) fn wildcard_match(mut pattern: &str, text: &str) -> bool {
+    // Match the fixed-width suffix from the end so a long near miss after
+    // the last star isn't retried at every position. Leave escapes to the
+    // forward matcher, which knows whether a tilde quotes the star.
+    let mut rest = text.chars();
+    if let Some((head, tail)) = pattern.rsplit_once('*')
+        && !head.ends_with('~')
+        && !tail.contains('~')
+    {
+        for literal in tail.chars().rev() {
+            let Some(ch) = rest.next_back() else {
+                return false;
+            };
+            if literal != '?' && fold_char(ch) != fold_char(literal) {
+                return false;
+            }
+        }
+        pattern = &pattern[..=head.len()];
+    }
+    wildcard_position(pattern, rest.as_str(), false).is_some()
 }
 
 pub(crate) fn matches_criteria(value: &CellValue, criteria: &Criteria) -> bool {
@@ -128,13 +166,18 @@ pub(crate) fn matches_criteria(value: &CellValue, criteria: &Criteria) -> bool {
                 false
             }
         },
+        CriteriaValue::Text(pattern)
+            if matches!(criteria.op, CriteriaOperator::Eq | CriteriaOperator::Ne)
+                && pattern.contains(['*', '?', '~']) =>
+        {
+            let equal = matches!(value, CellValue::String(s) if wildcard_match(pattern, s));
+            equal == matches!(criteria.op, CriteriaOperator::Eq)
+        },
         CriteriaValue::Text(pattern) => {
             let text = to_text(value);
             match criteria.op {
                 CriteriaOperator::Eq | CriteriaOperator::Ne => {
-                    let equal = if pattern.contains(['*', '?']) {
-                        matches!(value, CellValue::String(_)) && wildcard_match(pattern, &text)
-                    } else if pattern.is_ascii() && text.is_ascii() {
+                    let equal = if pattern.is_ascii() && text.is_ascii() {
                         text.eq_ignore_ascii_case(pattern)
                     } else {
                         text.to_lowercase() == pattern.to_lowercase()
@@ -272,6 +315,10 @@ mod tests {
             ("~?", "x", false),
             ("~*", "*", true),
             ("~*", "~", false),
+            ("~x", "~x", true),
+            ("*~?", "end?", true),
+            ("~~*", "~end", true),
+            ("*?~", "end~", true),
             ("*a?b", "A🪴B", true),
             ("?*a", "a", false),
             ("a*a", "aaa", true),
@@ -284,6 +331,8 @@ mod tests {
         let text = "x".repeat(32_767);
         let pattern = "?".repeat(250) + "*";
         assert!(wildcard_match(&pattern, &text));
+        assert!(wildcard_match(&"*".repeat(200), &text));
+        assert!(!wildcard_match(&format!("*{}y", "x".repeat(200)), &text));
         let numeric = CellValue::Int(123);
         assert!(!matches_criteria(&numeric, &parse_criteria("*").unwrap()));
     }
