@@ -315,6 +315,12 @@ pub mod create;
 pub mod formula;
 /// Checked source and semantic ingress profiles and the open envelope.
 pub mod limits;
+/// Source-bound edits to the document properties.
+pub mod metadata {
+    pub use crate::package::metadata_edit::{
+        Commit, Diagnostics, Edit, Error, LimitKind, Patch, Refusal,
+    };
+}
 /// Atomic, preservation-safe Numbers sheet and table name transactions.
 pub mod names;
 /// Native Numbers package parsing and semantic projection.
