@@ -101,7 +101,7 @@ pub enum Kind {
     Bookmark,
     /// A field.
     Field,
-    /// A legacy form field (gap).
+    /// A legacy form field.
     FormField,
     /// An inline picture.
     Picture,
@@ -1215,7 +1215,6 @@ macro_rules! gaps {
 gaps! {
     SETTINGS_GAP: "settings", "not supported yet", "the settings part has no node adapter yet";
     THEME_GAP: "theme", "not supported yet", "the theme part has no node adapter yet";
-    FORM_FIELD_GAP: "formfield", "not supported yet", "legacy form fields have no located reader yet";
 }
 
 /// A gap for an OfficeCLI element the table has no kind for:
@@ -1321,6 +1320,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::SmartArt,
                     K::Bookmark,
                     K::Field,
+                    K::FormField,
                     K::Toc,
                     K::Watermark,
                     K::Revision,
@@ -1651,13 +1651,17 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/field[N]"],
                 super::marks::FIELD_PROPS,
             ),
-            gap(
-                K::FormField,
-                "formfield",
-                &["formfield"],
-                &[K::Paragraph],
-                &["/formfield[NAME]"],
-                &FORM_FIELD_GAP,
+            identities(
+                element(
+                    K::FormField,
+                    "formfield",
+                    &["formfield"],
+                    &[K::Document],
+                    &[],
+                    &["/formfield[N]", "/formfield[@name=X]"],
+                    super::marks::write::forms::PROPS,
+                ),
+                &["name"],
             ),
             element(
                 K::Picture,

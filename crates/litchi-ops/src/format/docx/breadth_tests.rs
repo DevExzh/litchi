@@ -947,3 +947,113 @@ fn protected_cell_reports_the_first_change_before_any_later_error() {
         }
     }
 }
+
+#[test]
+fn word_form_fields_keep_defaults_and_update_results() {
+    let bytes = std::fs::read(
+        super::test_data().join("microsoft-office/word/word-legacy-form-unprotected.docx"),
+    )
+    .unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+        assert_eq!(file.query("formfield").unwrap().count(), 3);
+        let check = "/formfield[@name=FixtureCheck010]";
+        assert_eq!(values(&file, check)["checked"], "true");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let file = reopened(&put(&file, check, "checked", "false"));
+        let state = values(&file, "/formfield[2]");
+        assert_eq!(state["default"], "true");
+        assert_eq!(state["checked"], "false");
+        assert!(doc_xml(&file).contains('☐'));
+        let file = put(&file, "/formfield[FixtureText010]", "name", "Message");
+        let file = reopened(&put(&file, "/formfield[Message]", "text", "A & <B>"));
+        let text = values(&file, "/formfield[1]");
+        assert_eq!(text["text"], "A & <B>");
+        assert_eq!(text["default"], "FORM_VALUE_010");
+        assert_eq!(text["enabled"], "true");
+        assert_eq!(text["hasFormFieldData"], "true");
+        assert!(doc_xml(&file).contains("HELP_TEXT_010"));
+        assert!(file.get("/bookmark[Message]").is_ok());
+        let drop = "/formfield[3]";
+        let file = reopened(&put(&file, drop, "result", "1"));
+        let menu = values(&file, drop);
+        assert_eq!(menu["items"], "OPTION_A_010,OPTION_B_010");
+        assert_eq!(menu["result"], "1");
+        assert!(doc_xml(&file).contains(">OPTION_B_010<"));
+        assert!(file.set(drop, props! { Key::wire("result") => 2 }).is_err());
+        let file = reopened(&file.remove(drop).unwrap());
+        let xml = doc_xml(&file);
+        assert!(xml.contains("DROPDOWN_FIELD_010"));
+        assert!(!xml.contains("FixtureDropdown010") && !xml.contains("OPTION_B_010"));
+    }
+}
+
+#[test]
+fn add_and_remove_form_fields_preserves_neighboring_text() {
+    use crate::NewNode;
+    for eager in [false, true] {
+        let file = open("<w:p><w:r><w:t>Before</w:t></w:r></w:p>", eager);
+        let added = file
+            .add(
+                "/body/p[1]",
+                NewNode::wire("formfield")
+                    .prop(Key::wire("name"), "Email")
+                    .prop(Key::wire("value"), "A&B"),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), "/formfield[1]");
+        let file = reopened(&added.file);
+        assert_eq!(values(&file, "/formfield[Email]")["text"], "A&B");
+        let menu = file
+            .add(
+                "/body",
+                NewNode::wire("formfield")
+                    .prop(Key::wire("type"), "dropdown")
+                    .prop(Key::wire("items"), "A&B,C")
+                    .prop(Key::wire("result"), 1),
+            )
+            .unwrap();
+        let file = reopened(&put(&menu.file, "/formfield[2]", "text", "a&b"));
+        assert_eq!(values(&file, "/formfield[2]")["result"], "0");
+        let file = reopened(
+            &file
+                .set(
+                    "/formfield[Email]",
+                    props! {Key::wire("type") => "check", Key::wire("checked") => true},
+                )
+                .unwrap(),
+        );
+        assert_eq!(file.query("formfield[checked=true]").unwrap().count(), 1);
+        assert!(doc_xml(&file).contains("FORMCHECKBOX"));
+        let file = reopened(&file.remove("/formfield[Email]").unwrap());
+        let xml = doc_xml(&file);
+        assert!(xml.contains("Before") && !xml.contains("Email") && !xml.contains("FORMCHECKBOX"));
+    }
+}
+
+#[test]
+fn form_fields_respect_split_runs_and_ignore_ordinary_fields() {
+    let body = r#"<w:p><w:fldSimple w:instr="PAGE"/>
+      <w:r><w:fldChar w:fldCharType="begin"><w:ffData>
+        <w:enabled w:val="off"/><w:textInput/>
+      </w:ffData></w:fldChar></w:r>
+      <w:r><w:instrText> FORM</w:instrText></w:r><w:r><w:instrText>TEXT </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>a</w:t></w:r><w:r><w:t>b</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let path = "/formfield[1]";
+    let file = open(body, false);
+    let read = values(&file, path);
+    assert_eq!(read["text"], "ab");
+    assert_eq!(read["enabled"], "false");
+    let file = reopened(&put(&file, path, "text", "updated"));
+    assert_eq!(values(&file, path)["text"], "updated");
+    assert!(file.set(path, props! {Key::wire("checked")=>true}).is_err());
+    assert!(doc_xml(&file.remove(path).unwrap()).contains("PAGE"));
+    let shared = body.replace(
+        "w:fldCharType=\"end\"/>",
+        "w:fldCharType=\"end\"/><w:t>keep</w:t>",
+    );
+    assert!(open(&shared, false).remove(path).is_err());
+}

@@ -15,6 +15,8 @@
 //!
 //! Both owners take these edits: they change only the main document.
 
+pub(in crate::format::docx) mod forms;
+
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
 use litchi_docx::RunBreakType;
@@ -47,6 +49,7 @@ fn error(code: Code, message: &'static str) -> Error {
 pub(in super::super) enum NewMark {
     Tab,
     Break,
+    FormField,
     /// A bookmark.
     Bookmark,
     /// A field: `field`, or OfficeCLI's field-type shortcut (`page`,
@@ -428,6 +431,8 @@ impl NewMark {
             Some(Self::Break)
         } else if name.eq_ignore_ascii_case("bookmark") {
             Some(Self::Bookmark)
+        } else if name.eq_ignore_ascii_case("formfield") {
+            Some(Self::FormField)
         } else if name.eq_ignore_ascii_case("field") {
             Some(Self::Field(None))
         } else if name.eq_ignore_ascii_case("toc") || name.eq_ignore_ascii_case("tableofcontents") {
@@ -534,6 +539,12 @@ impl Docx {
         {
             return Ok(Err(editor));
         }
+        if nodes
+            .iter()
+            .all(|node| node.element_kind() == Kind::FormField)
+        {
+            return self.edit_forms(editor, nodes, Some(props)).map(Ok);
+        }
         if nodes.iter().all(|node| {
             matches!(
                 node.element_kind(),
@@ -585,6 +596,7 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         match kind {
+            NewMark::FormField => return self.add_form(editor, parent, node),
             NewMark::Bookmark => return self.add_bookmark(editor, parent, node),
             NewMark::Field(shortcut) => return self.add_field(editor, parent, shortcut, node),
             NewMark::Toc => return self.add_toc(editor, parent, node),
@@ -614,10 +626,12 @@ impl Docx {
                     path_with(parent, Some((Kind::Tab, Position::new(count)))),
                 ))
             },
-            NewMark::Bookmark | NewMark::Field(_) | NewMark::Toc => Err(error(
-                Code::InternalError,
-                "a field mark reached the paragraph route",
-            )),
+            NewMark::FormField | NewMark::Bookmark | NewMark::Field(_) | NewMark::Toc => {
+                Err(error(
+                    Code::InternalError,
+                    "a field mark reached the paragraph route",
+                ))
+            },
             NewMark::Break => {
                 let mut kind = RunBreakType::Page;
                 for (key, value) in node.props().iter() {
@@ -694,6 +708,13 @@ impl Docx {
         editor: DocxEditor,
         nodes: &[Node<'_>],
     ) -> Result<Commit> {
+        if !nodes.is_empty()
+            && nodes
+                .iter()
+                .all(|node| node.element_kind() == Kind::FormField)
+        {
+            return self.edit_forms(editor, nodes, None);
+        }
         enum Removal {
             Tab(ElementPath, usize),
             Run(ElementPath),

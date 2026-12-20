@@ -121,6 +121,8 @@ mod few;
 mod lists;
 mod main_part;
 mod marks;
+pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
+    &marks::write::forms::TABLE.prop_aliases();
 pub(crate) mod merge;
 mod metadata;
 mod nav;

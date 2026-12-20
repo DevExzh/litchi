@@ -3294,6 +3294,7 @@ impl Element {
                                 self.data().canonical,
                                 "tab"
                                     | "bookmark"
+                                    | "formfield"
                                     | "field"
                                     | "toc"
                                     | "sdt"
@@ -3458,6 +3459,7 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "formfield"
                         | "field"
                         | "toc"
                         // Cells and grid columns.
@@ -3549,6 +3551,7 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "formfield"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);
