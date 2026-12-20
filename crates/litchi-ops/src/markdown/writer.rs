@@ -61,7 +61,7 @@ enum ListType {
     /// Unordered list (bulleted)
     Unordered,
     /// A label CommonMark has no list marker for, written as literal text
-    #[cfg(any(feature = "doc", feature = "odt"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     Label,
 }
 
@@ -166,7 +166,7 @@ impl ListItemInfo {
 
     /// A list item whose label is written as literal text in front of the
     /// paragraph, without list indentation.
-    #[cfg(any(feature = "doc", feature = "odt"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
     pub(crate) fn labeled(label: String) -> Self {
         Self {
             list_type: ListType::Label,
@@ -666,7 +666,7 @@ impl MarkdownWriter {
             .next()?
             .to_digit(10)
             .and_then(|value| u8::try_from(value).ok())?;
-        (characters.next().is_none() && (1..=6).contains(&level)).then_some(level)
+        (characters.next().is_none() && (1..=9).contains(&level)).then_some(level.min(6))
     }
 
     #[cfg(feature = "docx")]
@@ -710,17 +710,7 @@ impl MarkdownWriter {
     fn write_code_block(&mut self, text: &str) {
         let text = self.normalize_line_endings(text);
         let text = text.as_ref();
-        let mut longest_tilde_run = 0usize;
-        let mut current_tilde_run = 0usize;
-        for byte in text.bytes() {
-            if byte == b'~' {
-                current_tilde_run += 1;
-                longest_tilde_run = longest_tilde_run.max(current_tilde_run);
-            } else {
-                current_tilde_run = 0;
-            }
-        }
-        let required = longest_tilde_run.saturating_add(1).max(3);
+        let required = code_delimiter_len(text, b'~').max(3);
         self.buffer.extend(std::iter::repeat_n('~', required));
         self.buffer.push('\n');
         self.buffer.push_str(text);
@@ -731,7 +721,44 @@ impl MarkdownWriter {
         self.end_block();
     }
 
-    fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
+    #[cfg(feature = "docx")]
+    fn write_code_list_item(&mut self, list: &ListItemInfo, text: &str) -> Result<()> {
+        self.write_list_prefix(list)?;
+        let text = self.normalize_line_endings(text);
+        // CommonMark folds line endings inside a code span to spaces.
+        for (index, line) in text.split(MANUAL_LINE_BREAKS).enumerate() {
+            if index > 0 {
+                self.buffer.push_str("<br>");
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let width = code_delimiter_len(line, b'`');
+            // Separate literal backticks from the delimiter. CommonMark
+            // removes one space on both sides unless the span is all spaces.
+            let pad = line.starts_with('`')
+                || line.ends_with('`')
+                || (line.starts_with(' ')
+                    && line.ends_with(' ')
+                    && !line.trim_matches(' ').is_empty());
+            self.buffer.extend(std::iter::repeat_n('`', width));
+            if pad {
+                self.buffer.push(' ');
+            }
+            self.buffer.push_str(line);
+            if pad {
+                self.buffer.push(' ');
+            }
+            self.buffer.extend(std::iter::repeat_n('`', width));
+        }
+        self.end_block();
+        Ok(())
+    }
+
+    fn paragraph_style(
+        para: &Paragraph,
+        #[cfg(feature = "docx")] list: Option<&ListItemInfo>,
+    ) -> Result<(ParagraphBlock, Option<u8>)> {
         let (block, level) = match para {
             #[cfg(feature = "doc")]
             Paragraph::Doc(paragraph) => (
@@ -745,10 +772,14 @@ impl MarkdownWriter {
             Paragraph::Docx(paragraph) => {
                 let style = paragraph.style_id()?;
                 let id = style.as_deref();
-                (
-                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id),
-                    id.and_then(Self::heading_level_from_style_id),
-                )
+                let block = if id == Some("WBCode")
+                    && list.is_some_and(|item| item.list_type == ListType::Label)
+                {
+                    ParagraphBlock::Code
+                } else {
+                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id)
+                };
+                (block, id.and_then(Self::heading_level_from_style_id))
             },
             #[cfg(feature = "rtf")]
             Paragraph::Rtf(paragraph) => (
@@ -979,7 +1010,7 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
-        #[cfg(any(feature = "doc", feature = "odt"))]
+        #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
         if list_info.list_type == ListType::Label {
             if let Some(spaces) = list_info.indent {
                 self.buffer
@@ -992,6 +1023,8 @@ impl MarkdownWriter {
         }
         let spaces = match list_info.indent {
             Some(spaces) => spaces,
+            // Word's deepest numbered headings share Markdown's sixth rank.
+            None if self.in_heading && list_info.level >= 6 => 0,
             None => list_info
                 .level
                 .checked_mul(self.options.list_indent)
@@ -1008,7 +1041,7 @@ impl MarkdownWriter {
             {
                 list_info.marker.clone()
             },
-            #[cfg(any(feature = "doc", feature = "odt"))]
+            #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
             ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
@@ -1102,18 +1135,36 @@ impl MarkdownWriter {
         }
         #[cfg(feature = "doc")]
         let paragraph_start = self.buffer.len();
-        let (block, heading_level) = Self::paragraph_style(para)?;
+        let (block, heading_level) = Self::paragraph_style(
+            para,
+            #[cfg(feature = "docx")]
+            resolved_list,
+        )?;
+        #[cfg(feature = "docx")]
+        let resolved_list = if block == ParagraphBlock::Code
+            && let Some(label) = resolved_list.filter(|item| item.list_type == ListType::Label)
+        {
+            // A literal prefix belongs outside the verbatim source.
+            if !label.marker.is_empty() {
+                self.write_literal(label.marker.trim_end());
+                self.end_block();
+            }
+            None
+        } else {
+            resolved_list
+        };
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
-            if projection.is_some_and(ParagraphProjection::has_non_text_content) {
-                return Err(unrepresentable(
-                    "Markdown export cannot combine DOCX inline semantics with a code-block paragraph style",
-                ));
-            }
-            if resolved_list.is_some() {
-                return Err(unrepresentable(
-                    "Markdown export cannot combine a semantic list item with a code-block paragraph style",
-                ));
+            if let Paragraph::Docx(paragraph) = para
+                && (resolved_list.is_some()
+                    || projection.is_some_and(ParagraphProjection::has_non_text_content))
+            {
+                let text = docx_code_text(paragraph, projection)?;
+                if let Some(list) = resolved_list {
+                    return self.write_code_list_item(list, &text);
+                }
+                self.write_code_block(&text);
+                return Ok(());
             }
             #[cfg(feature = "doc")]
             if let Some(doc) = doc
@@ -1169,6 +1220,11 @@ impl MarkdownWriter {
                         return Err(unrepresentable(
                             "Markdown export cannot combine DOCX inline semantics with a display equation paragraph",
                         ));
+                    }
+                    if let Some(label) =
+                        resolved_list.filter(|item| item.list_type == ListType::Label)
+                    {
+                        self.write_list_prefix(label)?;
                     }
                     // This paragraph contains display equations
                     // Process runs and equations together in order
@@ -1685,31 +1741,24 @@ impl MarkdownWriter {
     /// Close any currently open formatting.
     /// This should be called at paragraph boundaries to ensure clean output.
     fn close_formatting(&mut self) {
-        // Close in reverse order of opening (strikethrough -> italic -> bold)
-        if self.current_strikethrough {
-            self.buffer.push_str("~~");
-            self.current_strikethrough = false;
+        if !(self.current_bold || self.current_italic || self.current_strikethrough) {
+            return;
         }
-        if self.current_italic {
-            self.buffer.push('*');
-            self.current_italic = false;
-        }
+        // Spaces between equally styled runs stay inside the span. Only at
+        // its end do we know which whitespace must follow the delimiters.
+        // Inserting at the same position closes the innermost marker first.
+        let end = self.buffer.trim_end().len();
         if self.current_bold {
-            self.buffer.push_str("**");
+            self.buffer.insert_str(end, "**");
             self.current_bold = false;
         }
-    }
-
-    fn close_before_break(&mut self) {
-        if (self.current_bold || self.current_italic || self.current_strikethrough)
-            && self.buffer.ends_with([' ', '\t'])
-        {
-            let end = self.buffer.trim_end_matches([' ', '\t']).len();
-            let whitespace = self.buffer.split_off(end);
-            self.close_formatting();
-            self.buffer.push_str(&whitespace);
-        } else {
-            self.close_formatting();
+        if self.current_italic {
+            self.buffer.insert(end, '*');
+            self.current_italic = false;
+        }
+        if self.current_strikethrough {
+            self.buffer.insert_str(end, "~~");
+            self.current_strikethrough = false;
         }
     }
 
@@ -1932,7 +1981,7 @@ impl MarkdownWriter {
                     if !visible.is_empty() {
                         self.write_styled_text(visible, formatting);
                     }
-                    self.close_before_break();
+                    self.close_formatting();
                     self.buffer.push_str(&line[visible.len()..]);
                     self.manual_break();
                 } else {
@@ -1942,7 +1991,37 @@ impl MarkdownWriter {
         }
     }
 
+    // A tab or four spaces before the opening marker would start an
+    // indented code block. Count leading spaces split across runs too.
+    fn write_emphasis_whitespace(&mut self, mut whitespace: &str, at_line_start: bool) {
+        if at_line_start && whitespace.starts_with([' ', '\t']) {
+            let previous = self
+                .buffer
+                .bytes()
+                .rev()
+                .take(3)
+                .take_while(|&b| b == b' ')
+                .count();
+            let rest = whitespace.trim_start_matches(' ');
+            if previous + (whitespace.len() - rest.len()) >= 4 || rest.starts_with('\t') {
+                self.buffer.push_str(if whitespace.starts_with('\t') {
+                    "&#9;"
+                } else {
+                    "&#32;"
+                });
+                whitespace = &whitespace[1..];
+            }
+        }
+        self.write_normalized_literal(whitespace);
+    }
+
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
+        let changes_style = (
+            self.current_bold,
+            self.current_italic,
+            self.current_strikethrough,
+        ) != (formatting.bold, formatting.italic, formatting.strikethrough)
+            || formatting.underline;
         let mut text = text;
         if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
         {
@@ -1950,12 +2029,6 @@ impl MarkdownWriter {
                 self.write_normalized_literal(text);
                 return;
             }
-            let changes_style = (
-                self.current_bold,
-                self.current_italic,
-                self.current_strikethrough,
-            ) != (formatting.bold, formatting.italic, formatting.strikethrough)
-                || formatting.underline;
             if self.has_inline_content && changes_style {
                 let leading = &text[..text.len() - text.trim_start().len()];
                 let after_break = leading
@@ -1963,7 +2036,7 @@ impl MarkdownWriter {
                     .next()
                     .map_or(0, |(i, c)| i + c.len());
                 if after_break > 0 || !self.pending_breaks.is_empty() {
-                    self.close_before_break();
+                    self.close_formatting();
                     self.defer_heading_space(&text[..after_break]);
                     text = &text[after_break..];
                 }
@@ -1977,6 +2050,8 @@ impl MarkdownWriter {
         } else {
             text
         };
+        let at_line_start =
+            !self.in_heading && (!self.has_inline_content || !self.pending_breaks.is_empty());
         if !self.begin_text(text) {
             return;
         }
@@ -2091,17 +2166,33 @@ impl MarkdownWriter {
             self.buffer.reserve(needed_capacity);
         }
 
-        if underline {
-            self.write_underlined(text, bold, italic, strikethrough);
-            return;
+        let html_strike = strikethrough
+            && self.options.strikethrough_style == litchi_markdown::StrikethroughStyle::Html;
+        let emphasized = bold || italic || strikethrough;
+        let mut content = text;
+        if changes_style && emphasized {
+            content = text.trim_start();
+            if content.len() != text.len() {
+                self.close_formatting();
+                let leading = &text[..text.len() - content.len()];
+                self.write_emphasis_whitespace(leading, at_line_start);
+                if content.is_empty() {
+                    return;
+                }
+                self.flush_breaks();
+            }
         }
 
-        // Apply formatting changes (only add/remove markers when formatting changes)
-        // Note: For HTML strikethrough style, we need special handling since HTML
-        // tags can't be left open across runs
-        if self.options.strikethrough_style == litchi_markdown::StrikethroughStyle::Html
-            && strikethrough
-        {
+        // The inline HTML wrappers close within this run, so their nested
+        // emphasis also has to end before any trailing whitespace here.
+        let (text, trailing) = if emphasized && (underline || html_strike) {
+            content.split_at(content.trim_end().len())
+        } else {
+            (content, "")
+        };
+        if underline {
+            self.write_underlined(text, bold, italic, strikethrough);
+        } else if html_strike {
             // HTML strikethrough: must be self-contained per run
             // Close any open markdown formatting first
             self.close_formatting();
@@ -2133,6 +2224,9 @@ impl MarkdownWriter {
             // Markdown-style formatting: can span across runs
             self.apply_formatting(bold, italic, strikethrough);
             self.write_normalized_literal(text);
+        }
+        if !trailing.is_empty() {
+            self.write_normalized_literal(trailing);
         }
     }
 
@@ -2857,6 +2951,31 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn code_list_items_preserve_backticks_spaces_and_line_breaks() -> Result<()> {
+        let mut writer = MarkdownWriter::new(MarkdownOptions::new());
+        let item = ListItemInfo::ordered(0, "3.".into());
+        let code = paragraph(r#"<w:pStyle w:val="Preformatted"/>"#, "`a``b`&#10; x ");
+        writer.write_paragraph_with_projection(
+            &code,
+            Some(&item),
+            None,
+            None,
+            #[cfg(feature = "doc")]
+            None,
+            #[cfg(feature = "rtf")]
+            None,
+        )?;
+        let markdown = writer.finish();
+        assert_eq!(markdown, "3. ``` `a``b` ```<br>`  x  `\n\n");
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert!(html.contains("<li><code>`a``b`</code><br><code> x </code></li>"));
+        Ok(())
+    }
+
     fn assert_unresolved_numbering_refused(num_id: u32) {
         let properties =
             format!(r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="{num_id}"/></w:numPr>"#);
@@ -3033,6 +3152,77 @@ fn displayed_run_text(run: &Run) -> Result<String> {
         )]
         _ => run.text(),
     }
+}
+
+/// A code delimiter must be longer than any matching run in its contents.
+fn code_delimiter_len(text: &str, marker: u8) -> usize {
+    let mut longest = 0;
+    let mut current = 0;
+    for byte in text.bytes() {
+        if byte == marker {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    longest + 1
+}
+
+/// Verbatim code uses the text Word shows, including link labels. Deletions,
+/// field results and symbols follow the same projection as ordinary prose.
+#[cfg(feature = "docx")]
+fn docx_code_text(
+    paragraph: &litchi_docx::Paragraph,
+    projection: Option<&ParagraphProjection<'_>>,
+) -> Result<String> {
+    let equation = || unrepresentable("Markdown export cannot place a DOCX equation in code");
+    if !paragraph.paragraph_level_equations()?.is_empty() {
+        return Err(equation());
+    }
+    let Some(projection) = projection else {
+        if !paragraph.omml_equations()?.is_empty() {
+            return Err(equation());
+        }
+        return Ok(paragraph.text()?);
+    };
+    if !projection.equations.is_empty() {
+        return Err(equation());
+    }
+
+    let runs = paragraph.runs()?;
+    if runs.len() != projection.runs.len() {
+        return Err(invariant(
+            "the DOCX Markdown run projection is not aligned with the paragraph runs",
+        ));
+    }
+    let mut text = String::new();
+    for (run, projected) in runs.iter().zip(&projection.runs) {
+        match projected {
+            RunProjection::Ordinary => {
+                if run.omml_equation()?.is_some() {
+                    return Err(equation());
+                }
+                text.push_str(&run.text()?);
+            },
+            RunProjection::Deleted => {},
+            RunProjection::Pieces(pieces) => {
+                for piece in pieces {
+                    match piece {
+                        RunPiece::Text(shown) => text.push_str(shown),
+                        RunPiece::ParagraphBreak => text.push('\n'),
+                        RunPiece::FieldEnd => {},
+                    }
+                }
+            },
+            RunProjection::Images(_) | RunProjection::Note(_) => {
+                return Err(unrepresentable(
+                    "Markdown export cannot place a DOCX image or note reference in code",
+                ));
+            },
+        }
+    }
+    Ok(text)
 }
 
 /// The text of the DOC paragraph `paragraph` styled as a code block: its

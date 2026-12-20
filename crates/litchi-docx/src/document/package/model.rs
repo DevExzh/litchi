@@ -227,7 +227,7 @@ impl Document {
     /// Returns an error if the operation cannot be completed.
     pub fn text_with_list_labels(&self) -> Result<String> {
         let paragraphs = self.paragraphs()?;
-        let items = self.list_items()?;
+        let items = self.resolved_list_items()?;
         let mut by_paragraph = items.into_iter().peekable();
         let mut output = String::new();
         for (index, paragraph) in paragraphs.iter().enumerate() {
@@ -239,6 +239,7 @@ impl Document {
                 .is_some_and(|item| item.paragraph_index == index)
                 && let Some(item) = by_paragraph.next()
                 && let crate::list::ListMarker::Text(label) = item.marker
+                && (item.kind != crate::list::ListKind::Unmarked || !label.is_empty())
             {
                 output.push_str(&label);
                 match item.suffix {
@@ -1034,6 +1035,17 @@ fn resolve_list_item(
                 ))
             })?;
         let Some(style_link) = abstract_num.num_style_link() else {
+            if abstract_num.level(properties.level).is_none()
+                && !num
+                    .overrides()
+                    .iter()
+                    .any(|entry| entry.level == properties.level && entry.definition.is_some())
+            {
+                tolerance.record(
+                    crate::leniency::NumberingDefect::MissingLevel,
+                    paragraph_index as u64,
+                );
+            }
             break;
         };
         let linked = styles.resolved_numbering(style_link)?.ok_or_else(|| {
