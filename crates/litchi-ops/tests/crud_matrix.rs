@@ -693,6 +693,30 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "docx",
+        element: "bookmarkEnd",
+        fixture: "open bookmark",
+        parent: "/body/p[2]",
+        props: &[("name", "Start")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "permStart",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("id", "1"), ("edGrp", "everyone")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "permEnd",
+        fixture: "seed + add permStart",
+        parent: "/body/p[2]",
+        props: &[("id", "1")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
         element: "field",
         fixture: "seed",
         parent: "/body/p[1]",
@@ -1476,6 +1500,16 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
                 }),
             }
             .unwrap_or_else(|error| panic!("{format}: seed step failed: {error}"));
+        }
+        if spec.format == FileFormat::Docx {
+            let bookmark = NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "Start");
+            let marked = file.add("/body/p[1]", bookmark).expect("add a bookmark");
+            fixtures.push(Fixture {
+                label: "open bookmark".to_owned(),
+                file: marked
+                    .remove("/bookmarkEnd[1]")
+                    .expect("leave the start open"),
+            });
         }
         fixtures.push(Fixture {
             label: "seed".to_owned(),
