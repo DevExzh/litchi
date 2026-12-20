@@ -27,19 +27,22 @@ pub(crate) fn eval_match(
         return Ok(not_available());
     }
 
-    if let Some(mode) = args.get(2) {
+    let exact = if let Some(mode) = args.get(2) {
         let mode = evaluate_expression(ctx, current_sheet, mode)?;
         if let CellValue::Error(_) = mode {
             return Ok(mode);
         }
-        if to_number(&mode) != Some(0.0) {
-            return Ok(CellValue::Error(
-                "MATCH currently only supports match_type = 0 (exact match)".to_string(),
-            ));
-        }
-    }
+        to_number(&mode) == Some(0.0)
+    } else {
+        true
+    };
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
+    }
+    if !exact {
+        return Ok(CellValue::Error(
+            "MATCH currently only supports match_type = 0 (exact match)".to_string(),
+        ));
     }
 
     if let Some(idx) = find_exact_match_index(&lookup_val, &lookup_array.values) {

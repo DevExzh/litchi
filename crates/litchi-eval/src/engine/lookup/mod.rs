@@ -122,6 +122,90 @@ mod tests {
     }
 
     #[test]
+    fn exact_text_matches_fold_one_character_at_a_time() {
+        let engine = engine();
+        for (key, query) in [
+            ("straße", "STRAßE"),
+            ("İstanbul", "İSTANBUL"),
+            ("ı", "I"),
+            ("σοφος", "ΣΟΦΟΣ"),
+            ("σοφος", "σοφοσ"),
+            ("ＡＢＣ", "ａｂｃ"),
+            ("Ǆ", "ǆ"),
+            ("Ǆ", "ǅ"),
+        ] {
+            engine.set_cell("Sheet1", 1, 1, text(key));
+            let formula = format!(r#"MATCH("{query}",A1:A1,0)"#);
+            assert_eq!(
+                eval(&engine, &formula),
+                CellValue::Int(1),
+                "{key}: {formula}"
+            );
+        }
+        for (key, query) in [
+            ("straße", "STRASSE"),
+            ("straße", "strasse"),
+            ("ﬁ", "FI"),
+            ("ŉ", "ʼN"),
+            ("İstanbul", "ISTANBUL"),
+            ("İstanbul", "istanbul"),
+            ("ＡＢＣ", "abc"),
+        ] {
+            engine.set_cell("Sheet1", 1, 1, text(key));
+            check_error(&engine, &format!(r#"MATCH("{query}",A1:A1,0)"#), "#N/A", 7);
+        }
+        engine.set_cell("Sheet1", 1, 1, text("straße"));
+        assert_eq!(
+            eval(&engine, r#"XLOOKUP("STRASSE",A1:A3,B1:B3,"n",0,-1)"#),
+            text("n")
+        );
+    }
+
+    #[test]
+    fn table_indices_coerce_and_truncate_arithmetic_operands() {
+        let engine = engine();
+        for (formula, expected) in [
+            (r#"VLOOKUP(10,A1:B3,"2",FALSE)"#, text("a")),
+            ("VLOOKUP(10,A1:B3,TRUE,FALSE)", CellValue::Int(10)),
+            ("VLOOKUP(10,A1:B3,2.7,FALSE)", text("a")),
+            (r#"HLOOKUP(10,A10:C11,"2",FALSE)"#, text("p")),
+            ("HLOOKUP(10,A10:C11,TRUE,FALSE)", CellValue::Int(10)),
+            (r#"HLOOKUP(10,A10:C11,"2.7",FALSE)"#, text("p")),
+        ] {
+            assert_eq!(eval(&engine, formula), expected, "{formula}");
+        }
+        for formula in [
+            "VLOOKUP(10,A1:B3,Z99,FALSE)",
+            "HLOOKUP(10,A10:C11,Z99,FALSE)",
+        ] {
+            check_error(&engine, formula, "#VALUE!", 3);
+        }
+    }
+
+    #[test]
+    fn lookup_errors_precede_unsupported_approximate_modes() {
+        let engine = engine();
+        for formula in [
+            "MATCH(D1,A1:A3,1)",
+            "MATCH(D1,A1:A3,-1)",
+            "VLOOKUP(D1,A1:B3,2,TRUE)",
+            "HLOOKUP(D1,A10:C11,2,TRUE)",
+        ] {
+            check_error(&engine, formula, "#DIV/0!", 2);
+        }
+        for formula in [
+            "MATCH(10,A1:A3,1)",
+            "VLOOKUP(10,A1:B3,2,TRUE)",
+            "HLOOKUP(10,A10:C11,2,TRUE)",
+        ] {
+            assert!(
+                matches!(eval(&engine, formula), CellValue::Error(msg) if msg.contains("only supports")),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
     fn exact_matches_distinguish_numbers_and_numeric_text() {
         let engine = engine();
         engine.set_cell("Sheet1", 2, 1, text("10"));
@@ -164,6 +248,7 @@ mod tests {
         for (formula, code, kind) in [
             ("MATCH(10,A1:B3,0)", "#N/A", 7),
             ("MATCH(D1,A1:B3,0)", "#N/A", 7),
+            ("MATCH(D1,A1:B3,1)", "#N/A", 7),
             ("MATCH(D1,A1:A3,#N/A)", "#N/A", 7),
             ("MATCH(D1,MissingKeys,0)", "#NAME?", 5),
             ("XMATCH(D1,A1:B3)", "#VALUE!", 3),
@@ -173,6 +258,12 @@ mod tests {
             ("VLOOKUP(D1,A1:B3,3,FALSE)", "#REF!", 4),
             ("VLOOKUP(D1,A1:B3,#N/A,FALSE)", "#N/A", 7),
             ("VLOOKUP(D1,A1:B3,2,#N/A)", "#N/A", 7),
+            ("VLOOKUP(D1,A1:B3,3,TRUE)", "#REF!", 4),
+            ("HLOOKUP(D1,NoSuch,2,0)", "#NAME?", 5),
+            ("HLOOKUP(D1,A10:C11,0,FALSE)", "#VALUE!", 3),
+            ("HLOOKUP(D1,A10:C11,3,TRUE)", "#REF!", 4),
+            ("HLOOKUP(D1,A10:C11,#N/A,FALSE)", "#N/A", 7),
+            ("HLOOKUP(D1,A10:C11,2,#N/A)", "#N/A", 7),
         ] {
             check_error(&engine, formula, code, kind);
         }

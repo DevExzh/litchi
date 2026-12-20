@@ -80,13 +80,25 @@ pub(super) fn find_exact_match_index(
     None
 }
 
+/// Fold case variants such as σ and ς without expanding ß into two letters.
+fn fold_char(c: char) -> char {
+    fn single(mut mapping: impl Iterator<Item = char>) -> Option<char> {
+        let first = mapping.next()?;
+        mapping.next().is_none().then_some(first)
+    }
+
+    single(c.to_uppercase())
+        .and_then(|upper| single(upper.to_lowercase()))
+        .unwrap_or(c)
+}
+
 pub(super) fn values_equal(a: &CellValue, b: &CellValue) -> bool {
     match (a, b) {
         (CellValue::String(x), CellValue::String(y)) => {
             if x.is_ascii() && y.is_ascii() {
                 x.eq_ignore_ascii_case(y)
             } else {
-                x.to_uppercase() == y.to_uppercase()
+                x.chars().map(fold_char).eq(y.chars().map(fold_char))
             }
         },
         (CellValue::Bool(x), CellValue::Bool(y)) => x == y,
