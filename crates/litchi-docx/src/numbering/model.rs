@@ -381,7 +381,7 @@ pub struct Level {
 }
 
 impl Level {
-    pub(super) fn new(level: u8) -> Self {
+    pub(crate) fn new(level: u8) -> Self {
         Self {
             level,
             start: 0,
