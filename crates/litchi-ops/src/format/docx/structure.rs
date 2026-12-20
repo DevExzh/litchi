@@ -272,6 +272,12 @@ impl Docx {
         {
             return self.remove_equations(editor, &nodes);
         }
+        if nodes
+            .first()
+            .is_some_and(|node| super::marks::inline::KINDS.contains(&node.kind))
+        {
+            return self.change_inline(editor, &nodes, None);
+        }
         // Header, footer and note paragraphs and runs.
         let editor = match self.try_remove_story(editor, &nodes)? {
             Ok(commit) => return Ok(commit),

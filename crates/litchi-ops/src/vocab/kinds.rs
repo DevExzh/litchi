@@ -16,6 +16,15 @@ element_kinds! {
     Body => "body",
     /// The `bookmark` element (doc, docx, odm, odt, oth, rtf).
     Bookmark => "bookmark",
+    /// End of a bookmark.
+    BookmarkEnd => "bookmarkEnd",
+    /// Start of a range permission.
+    PermStart => "permStart",
+    /// End of a range permission.
+    PermEnd => "permEnd",
+    /// Absolute position tab in a run.
+    Ptab => "ptab",
+
     /// The `break` element (docx).
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).

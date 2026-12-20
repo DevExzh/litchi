@@ -3294,6 +3294,8 @@ impl Element {
                                 self.data().canonical,
                                 "tab"
                                     | "bookmark"
+                                    | "permStart"
+                                    | "ptab"
                                     | "field"
                                     | "toc"
                                     | "sdt"
@@ -3458,6 +3460,10 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "bookmarkEnd"
+                        | "permStart"
+                        | "permEnd"
+                        | "ptab"
                         | "field"
                         | "toc"
                         // Cells and grid columns.
@@ -3549,6 +3555,10 @@ impl Element {
                         | "tab"
                         | "break"
                         | "bookmark"
+                        | "bookmarkEnd"
+                        | "permStart"
+                        | "permEnd"
+                        | "ptab"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);

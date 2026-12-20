@@ -947,3 +947,124 @@ fn protected_cell_reports_the_first_change_before_any_later_error() {
         }
     }
 }
+
+#[test]
+fn bookmark_ends_close_only_open_starts_in_story_order() {
+    use crate::NewNode;
+    for eager in [false, true] {
+        let file = open(
+            r#"<w:p/><w:p><w:bookmarkStart w:id="2" w:name="A"/><w:bookmarkStart w:id="3" w:name="A"/></w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"#,
+            eager,
+        );
+        let end = || NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "A");
+        assert!(file.add("/body/p[1]", end()).is_err());
+        let one = file.add("/body/p[3]", end()).unwrap();
+        assert_eq!(values(&one, "/bookmarkEnd[1]")["id"], "3");
+        assert!(
+            one.add(
+                "/body/p[3]",
+                NewNode::wire("bookmarkEnd").prop(Key::wire("id"), 3)
+            )
+            .is_err()
+        );
+        let two = reopened(&one.add("/body/p[3]", end()).unwrap());
+        assert_eq!(values(&two, "/body/p[3]/bookmarkEnd[2]")["id"], "2");
+        assert_eq!(two.query("bookmarkEnd").unwrap().count(), 2);
+        assert!(two.add("/body/p[3]", end()).is_err());
+        let removed = two.remove("/bookmarkEnd[@id=3]").unwrap();
+        assert_eq!(removed.text().unwrap(), file.text().unwrap());
+        assert_eq!(values(&removed, "/bookmarkEnd[1]")["id"], "2");
+        assert!(
+            removed
+                .add(
+                    "/body",
+                    NewNode::wire("bookmarkEnd").prop(Key::wire("id"), 3)
+                )
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn permission_markers_retain_foreign_attributes_and_validate_ids() {
+    use crate::NewNode;
+    let file = open(
+        r#"<w:p><w:permStart xmlns:z="urn:other" z:ed="keep" w:id="7" w:ed="you"/></w:p><w:p/>"#,
+        false,
+    );
+    let original = file.to_bytes().unwrap();
+    let start = "/body/p[1]/permStart[@id=7]";
+    assert_eq!(values(&file, start)["ed"], "you");
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let changed = put(&file, start, "ed", "a&b");
+    assert!(doc_xml(&changed).contains(r#"z:ed="keep""#));
+    let marker = |kind: &'static str, id: i64| NewNode::wire(kind).prop(Key::wire("id"), id);
+    assert!(changed.add("/body/p[2]", marker("permEnd", 8)).is_err());
+    assert!(changed.add("/body/p[2]", marker("permStart", 7)).is_err());
+    let closed = reopened(&changed.add("/body/p[2]", marker("permEnd", 7)).unwrap());
+    assert_eq!(values(&closed, start)["ed"], "a&b");
+    assert_eq!(values(&closed, "/body/p[2]/permEnd[1]")["id"], "7");
+    let removed = closed
+        .remove("/body/p[2]/permEnd[@id=7]")
+        .unwrap()
+        .remove(start)
+        .unwrap();
+    assert!(!doc_xml(&removed).contains("w:perm"));
+    let added = removed
+        .add(
+            "/body/p[1]",
+            marker("permStart", 8)
+                .prop(Key::wire("edGrp"), "everyone")
+                .prop(Key::wire("colFirst"), 0)
+                .prop(Key::wire("colLast"), 2),
+        )
+        .unwrap();
+    let props = values(&added, "/body/p[1]/permStart[1]");
+    assert_eq!(props["edGrp"], "everyone");
+    assert_eq!(props["colFirst"], "0");
+    assert_eq!(props["colLast"], "2");
+    assert!(
+        added
+            .add(
+                "/body/p[1]",
+                marker("permStart", 9).prop(Key::wire("edGrp"), "nobody")
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn positional_tabs_are_distinct_from_tab_stops_and_keep_mixed_run_content() {
+    use crate::{NewNode, Placement};
+    let file = open(
+        r#"<w:p><w:r><w:t>A</w:t><w:ptab w:alignment="left" w:leader="dot" w:relativeTo="indent" w:extra="x"></w:ptab><w:t>B</w:t></w:r></w:p>"#,
+        true,
+    );
+    let path = "/body/p[1]/ptab[1]";
+    let f = reopened(&put(&file, path, "align", "center"));
+    assert_eq!(values(&f, path)["relativeTo"], "indent");
+    assert!(doc_xml(&f).contains(r#"w:extra="x""#));
+    assert!(doc_xml(&f).contains(r#"w:alignment="center""#));
+    let f = f.remove(path).unwrap();
+    assert_eq!(f.text().unwrap().trim(), "AB");
+    let tab = || NewNode::wire("positionaltab").prop(Key::wire("alignment"), "right");
+    let f = f
+        .add(
+            "/body/p[1]",
+            tab().at(Placement::before("/body/p[1]/r[1]").unwrap()),
+        )
+        .unwrap();
+    assert_eq!(values(&f, path)["relativeTo"], "margin");
+    assert_eq!(values(&f, path)["leader"], "none");
+    assert_eq!(f.query("ptab").unwrap().count(), 1);
+    assert!(f.add("/body/p[1]", NewNode::wire("ptab")).is_err());
+    assert!(f.set(path, props! {Key::wire("leader")=>"heavy"}).is_err());
+    let header = f
+        .add("/", NewNode::wire("header").prop(Key::wire("text"), "Top"))
+        .unwrap();
+    let with_tab = header.add("/header[1]/p[1]", tab()).unwrap();
+    let header_tab = "/header[1]/p[1]/ptab[1]";
+    let changed = reopened(&put(&with_tab, header_tab, "leader", "middleDot"));
+    assert_eq!(values(&changed, header_tab)["leader"], "middleDot");
+    assert!(changed.remove(header_tab).unwrap().get(header_tab).is_err());
+}

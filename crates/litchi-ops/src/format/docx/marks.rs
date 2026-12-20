@@ -32,6 +32,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+pub(super) mod inline;
 pub(super) mod write;
 
 /// The paragraph a tab stop or break belongs to: its value and address.
@@ -57,6 +58,7 @@ pub(crate) enum MarkValue {
         run: usize,
     },
     Bookmark(Bookmark),
+    Inline(Kind, Box<litchi_docx::document::marks::Properties>),
     Field(Field),
     Toc(Field),
     Watermark(Watermark),
@@ -74,6 +76,10 @@ pub(super) const fn is_mark_kind(kind: Kind) -> bool {
         Kind::Tab
             | Kind::Break
             | Kind::Bookmark
+            | Kind::BookmarkEnd
+            | Kind::PermStart
+            | Kind::PermEnd
+            | Kind::Ptab
             | Kind::Field
             | Kind::Toc
             | Kind::Watermark
@@ -261,6 +267,34 @@ pub(super) fn child<'f>(
                 })
             }))
         },
+        (Value::Document, Kind::BookmarkEnd) => {
+            let all = super::chart::document_inlines(docx, kind)?;
+            let index = match select {
+                Select::Identity(ids) => Some(all.iter().position(|n| {
+                    matches!(&n.value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
+                })),
+                _ => pick(all.len(), select),
+            };
+            found(index.map(|i| i.and_then(|i| all.into_iter().nth(i))))
+        },
+        (Value::Paragraph { .. }, k) if inline::KINDS.contains(&k) => {
+            let items = inline::items(&parent.value, kind)?;
+            let index = match select {
+                Select::Identity(ids) => Some(
+                    items
+                        .iter()
+                        .position(|m| ids.iter().all(|(_, v)| inline::has_id(m, v))),
+                ),
+                _ => pick(items.len(), select),
+            };
+            found(index.map(|i| {
+                i.and_then(|i| {
+                    items.into_iter().nth(i).map(|item| {
+                        node(docx, kind, item, address.with(Step::new(kind, ordinal(i))))
+                    })
+                })
+            }))
+        },
         (Value::Paragraph { .. }, Kind::Tab) => {
             let stops = tab_stops(&parent.value)?;
             found(pick(stops.len(), select).map(|index| {
@@ -409,9 +443,18 @@ impl Children {
         let address = parent.child_address();
         let pending = match &parent.value {
             Value::Paragraph { .. }
-                if [Kind::Tab, Kind::Break, Kind::Ole, Kind::Shape]
-                    .into_iter()
-                    .any(|kind| kinds.contains(kind)) =>
+                if [
+                    Kind::Tab,
+                    Kind::Break,
+                    Kind::Ole,
+                    Kind::Shape,
+                    Kind::BookmarkEnd,
+                    Kind::PermStart,
+                    Kind::PermEnd,
+                    Kind::Ptab,
+                ]
+                .into_iter()
+                .any(|kind| kinds.contains(kind)) =>
             {
                 Pending::Paragraph {
                     paragraph: parent.value.clone(),
@@ -458,6 +501,11 @@ impl Children {
                         .into_iter()
                         .enumerate()
                     {
+                        nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
+                    }
+                }
+                for kind in inline::KINDS.into_iter().filter(|k| kinds.contains(*k)) {
+                    for (index, item) in inline::items(&paragraph, kind)?.into_iter().enumerate() {
                         nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
                     }
                 }
@@ -763,7 +811,14 @@ crate::registry::registry! {
 /// The kind's property table.
 pub(super) fn table(kind: Kind) -> &'static [PropSpec] {
     match kind {
-        Kind::Revision | Kind::Shape | Kind::Ole | Kind::Section => kind.spec().props,
+        Kind::Revision
+        | Kind::Shape
+        | Kind::Ole
+        | Kind::Section
+        | Kind::BookmarkEnd
+        | Kind::PermStart
+        | Kind::PermEnd
+        | Kind::Ptab => kind.spec().props,
         Kind::Tab => TAB_PROPS,
         Kind::Break => BREAK_PROPS,
         Kind::Bookmark => BOOKMARK_PROPS,
@@ -818,6 +873,7 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
         | MarkValue::Shape(_)
         | MarkValue::Ole(_)
         | MarkValue::Section(..) => super::objects::value(mark, index),
+        MarkValue::Inline(kind, props) => inline::value(*kind, props, index),
         MarkValue::Tab { stop, .. } => match TAB_PROPS.get(index)?.name {
             "pos" => Some(NodeValue::Int(stop.position.0)),
             "val" => Some(NodeValue::Token(stop.kind.as_str())),
@@ -891,7 +947,10 @@ pub(super) fn text(mark: &MarkValue) -> Option<String> {
         MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
         MarkValue::Watermark(mark) => Some(mark.get_text().to_owned()),
         MarkValue::TextBox(text_box) => Some(text_box.text()),
-        MarkValue::Tab { .. } | MarkValue::Break { .. } | MarkValue::Bookmark(_) => None,
+        MarkValue::Tab { .. }
+        | MarkValue::Break { .. }
+        | MarkValue::Bookmark(_)
+        | MarkValue::Inline(..) => None,
     }
 }
 

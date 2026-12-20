@@ -33,6 +33,7 @@
     {"tier": "P1", "keys": ["corpus:pptx|batch||*|*"], "basis": "batch items whose element the outcome does not record: slide and shape formatting breadth"}
   ],
   "dispositions": [
+    {"id": "word-range-and-tab-gaps", "keys": ["delta:doc:bookmarkEnd", "delta:doc:permStart", "delta:doc:ptab", "delta:rtf:bookmarkEnd", "delta:rtf:permStart", "delta:rtf:ptab"], "disposition": "deferred", "reason": "DOC and RTF address bookmarks as ranges. Their adapters do not expose separate end markers, editing permissions or positional tabs."},
     {"id": "doc-family", "keys": ["delta:doc:*"], "disposition": "deferred", "reason": "DOC is outside the v1 boundary"},
     {"id": "rtf-family", "keys": ["delta:rtf:*"], "disposition": "deferred", "reason": "RTF is outside the v1 boundary (tier 3)"},
     {"id": "odt-family", "keys": ["delta:odt:*"], "disposition": "deferred", "reason": "ODT is outside the v1 boundary (tier 3)"},
