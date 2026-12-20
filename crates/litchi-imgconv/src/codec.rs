@@ -830,6 +830,15 @@ pub fn decode_data<'data>(blip: &Blip<'data>, limits: &Limits) -> Result<Cow<'da
 }
 
 /// Decodes or renders a BLIP and encodes it in a requested raster format.
+///
+/// Bitmap BLIPs can be encoded as BMP, GIF, JPEG, PNG, TIFF or WebP.
+/// Enable `extra-formats` for the other default encoders of the `image`
+/// crate, including AVIF. Metafile BLIPs support PNG, JPEG and WebP only.
+///
+/// # Errors
+///
+/// Returns an error if the BLIP cannot be decoded or rendered, the requested
+/// encoder is unavailable, or the conversion exceeds the configured limits.
 pub fn convert(blip: &Blip<'_>, format: ImageFormat, options: Options) -> Result<Vec<u8>> {
     validate_limits(&options.limits)?;
     match blip {
@@ -1915,6 +1924,26 @@ mod tests {
         record(0x6E0, 0xF01E, &body)
     }
 
+    #[test]
+    fn bitmap_converts_to_office_formats() {
+        let bytes = png_blip();
+        let blip = Blip::parse(&bytes, Default::default()).unwrap();
+        for format in [
+            ImageFormat::Bmp,
+            ImageFormat::Gif,
+            ImageFormat::Jpeg,
+            ImageFormat::Png,
+            ImageFormat::Tiff,
+            ImageFormat::WebP,
+        ] {
+            let encoded = convert(&blip, format, Options::default()).unwrap();
+            assert_eq!(image::guess_format(&encoded).unwrap(), format);
+            let decoded = image::load_from_memory(&encoded).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (4, 4), "{format:?}");
+        }
+    }
+
+    #[cfg(feature = "extra-formats")]
     #[test]
     fn bitmap_converts_to_avif() {
         let bytes = png_blip();

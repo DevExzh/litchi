@@ -392,6 +392,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. Enable `extra-formats` on `litchi-imgconv` to restore AVIF and the other previously enabled codecs.
 - The release `litchi` command-line binary is about 6 MB smaller and starts with fewer page faults: release builds use one codegen unit, and query compilation and ZIP/OPC package writing are compiled once rather than once per format or writer type.
 - **Breaking:** `litchi_xlsb::PageSetup` (also `litchi::xlsb::PageSetup`)
   gains eight fields and is `#[non_exhaustive]`, so struct literals no longer
