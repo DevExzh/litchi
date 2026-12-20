@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::wire::{CellData, ColumnInfo, RowInfo, formula_requires_context_free_authoring};
 use crate::page_setup::PageSetup;
+use crate::sheet::settings::{HeaderFooter, HeaderFooterSettings};
 
 const MAX_COLUMN_INDEX: u32 = 16_383;
 
@@ -89,7 +90,7 @@ pub struct Worksheet {
     /// Optional worksheet page and print settings.
     pub(crate) page_setup: Option<PageSetup>,
     pub(crate) first_page: Option<litchi_sheet::print::PageNumber>,
-    pub(crate) header_footer: Option<crate::sheet::settings::HeaderFooter>,
+    pub(crate) header_footer: Option<HeaderFooter>,
     /// Data validation rules.
     pub(crate) data_validations: Vec<Validation>,
     pub(crate) validation_payloads: Vec<Vec<u8>>,
@@ -235,12 +236,26 @@ impl Worksheet {
     /// Set the same header and footer on every page. Excel format codes
     /// are retained. Each string occupies at most 255 UTF-16 units.
     pub fn set_header_footer(&mut self, header: Option<&str>, footer: Option<&str>) -> Result<()> {
-        self.header_footer = if header.is_none() && footer.is_none() {
+        self.set_header_footer_settings(&HeaderFooterSettings {
+            odd_header: header,
+            odd_footer: footer,
+            ..Default::default()
+        })
+    }
+
+    /// Replace all header and footer text and flags. An unassigned settings
+    /// value removes the collection. Set the corresponding difference flags
+    /// to print separate even-page or first-page text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid text, including picture fields or a
+    /// section exceeding 255 UTF-16 code units.
+    pub fn set_header_footer_settings(&mut self, settings: &HeaderFooterSettings<'_>) -> Result<()> {
+        self.header_footer = if *settings == HeaderFooterSettings::default() {
             None
         } else {
-            Some(crate::sheet::settings::HeaderFooter::repeating(
-                header, footer,
-            )?)
+            Some(HeaderFooter::authored(settings)?)
         };
         Ok(())
     }
