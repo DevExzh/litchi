@@ -198,12 +198,9 @@ impl<'p> Bundle<'p> {
     pub(super) fn render_note_definitions(&self, options: &MarkdownOptions) -> Result<String> {
         let mut output = String::new();
         for (key, paragraphs) in &self.notes {
-            let mut bodies = Vec::new();
-            bodies
-                .try_reserve_exact(paragraphs.len())
-                .map_err(|source| allocation("Markdown DOCX note paragraphs", source))?;
+            // Consecutive code paragraphs share a fence within this note.
+            let mut writer = MarkdownWriter::new(*options);
             for (paragraph, projection) in paragraphs {
-                let mut writer = MarkdownWriter::new(*options);
                 writer.write_paragraph_with_projection(
                     &Paragraph::Docx(paragraph.clone()),
                     None,
@@ -214,9 +211,8 @@ impl<'p> Bundle<'p> {
                     #[cfg(feature = "rtf")]
                     None,
                 )?;
-                bodies.push(writer.finish().trim_end().to_owned());
             }
-            super::inline::append_note_definition(&mut output, *key, &bodies.join("\n\n"));
+            super::inline::append_note_definition(&mut output, *key, writer.finish().trim_end());
         }
         Ok(output)
     }
