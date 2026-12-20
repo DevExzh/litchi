@@ -422,19 +422,42 @@ pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>
     theme_target(master.rels())
 }
 
-// Without a direct presentation relationship, theme() already selected
-// the first master. Compare OPC part names, not relationship spellings.
-pub(crate) fn cached_font(
+/// What the caller already knows about this presentation's theme.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum ThemeRead<'a> {
+    /// No read attempted. Resolve the first master's theme normally.
+    Unread,
+    /// The theme was absent or its optional read failed.
+    Unavailable,
+    /// The parsed theme of the same presentation.
+    Parsed(&'a Theme),
+}
+
+impl<'a> From<Option<&'a Theme>> for ThemeRead<'a> {
+    fn from(cached: Option<&'a Theme>) -> Self {
+        cached.map_or(Self::Unread, Self::Parsed)
+    }
+}
+
+pub(crate) fn master_font(
     root: &dyn litchi_opc::Part,
     master_theme: &PackURI,
-    cached: Option<&Theme>,
+    cached: ThemeRead<'_>,
+    load: impl FnOnce() -> Result<Theme>,
 ) -> Result<Option<String>> {
-    if let Some(theme) = cached
-        && theme_target(root.rels())?.is_none_or(|uri| uri.is_equivalent_to(master_theme))
+    // Without a direct relationship, theme() already selected the first
+    // master. A distinct master remains readable even if that lookup failed.
+    if !matches!(cached, ThemeRead::Unread)
+        && let Ok(target) = theme_target(root.rels())
+        && target.is_none_or(|uri| uri.is_equivalent_to(master_theme))
     {
-        return Ok(Some(theme.fonts.minor().latin.clone()));
+        return Ok(match cached {
+            ThemeRead::Parsed(theme) => Some(theme.fonts.minor().latin.clone()),
+            _ => None,
+        });
     }
-    Ok(None)
+    Ok(Some(load()?.fonts.minor().latin.clone()))
 }
 
 /// The internal theme relationship target of one part, if it has one.
@@ -503,6 +526,20 @@ mod tests {
             .fold(Palette::new("Office"), |palette, slot| {
                 palette.with(slot, Color::rgb("4F81BD").unwrap())
             })
+    }
+
+    #[test]
+    fn unavailable_shared_theme_is_not_loaded_again() {
+        let package = crate::Package::new().unwrap();
+        let opc = package.opc().unwrap();
+        let root = opc.main_document_part().unwrap();
+        let target = first_master_theme(opc).unwrap().unwrap();
+        let font = master_font(root, &target, ThemeRead::Unavailable, || {
+            panic!("shared theme was already read")
+        })
+        .unwrap();
+        assert_eq!(font, None);
+        assert!(package.default_font(None).unwrap().is_some());
     }
 
     #[test]

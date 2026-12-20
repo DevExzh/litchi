@@ -638,19 +638,18 @@ impl SourceBackedPresentation {
     ///
     /// # Errors
     /// Returns an error for source changes, a malformed master or theme.
-    pub fn default_font(
+    pub fn default_font<'a>(
         &self,
-        cached: Option<&litchi_drawingml::theme::Theme>,
+        cached: impl Into<crate::shape::theme::ThemeRead<'a>>,
     ) -> Result<Option<String>> {
         super::with_fences(&self.inner, || {
             let Some(target) = self.first_master_theme()? else {
                 return Ok(None);
             };
             let root = &self.inner._presentation;
-            if let Some(font) = crate::shape::theme::package::cached_font(root, &target, cached)? {
-                return Ok(Some(font));
-            }
-            Ok(Some(self.load_theme(&target)?.fonts.minor().latin.clone()))
+            crate::shape::theme::package::master_font(root, &target, cached.into(), || {
+                self.load_theme(&target)
+            })
         })
     }
 

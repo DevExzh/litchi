@@ -346,7 +346,7 @@ struct PptxState {
     /// the first successful [`Pptx::metadata`] call for the source owner; a
     /// failed read leaves it unset so a later call can retry.
     metadata: OnceLock<Option<Metadata>>,
-    theme: OnceLock<Option<Arc<litchi_drawingml::theme::Theme>>>,
+    theme: OnceLock<Result<Option<Arc<litchi_drawingml::theme::Theme>>>>,
     /// Whether the opened source stays available for an editor
     /// ([`OpenOptions::retain_source`]).
     retain_source: bool,

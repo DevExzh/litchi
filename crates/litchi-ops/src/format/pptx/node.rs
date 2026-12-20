@@ -1454,9 +1454,11 @@ impl<'f> Node<'f> {
                         PptxOwner::Source(p) => p.read_print_and_show_settings(&mut settings),
                         PptxOwner::Eager(p) => p.read_print_and_show_settings(&mut settings),
                     })?;
+                    use litchi_pptx::shape::theme::ThemeRead;
+                    let cached = theme.map_or(ThemeRead::Unavailable, ThemeRead::Parsed);
                     let font = optional(match &self.file.0.owner {
-                        PptxOwner::Source(p) => p.default_font(theme),
-                        PptxOwner::Eager(p) => p.default_font(theme),
+                        PptxOwner::Source(p) => p.default_font(cached),
+                        PptxOwner::Eager(p) => p.default_font(cached),
                     })?;
                     Ok((settings, font))
                 })?;

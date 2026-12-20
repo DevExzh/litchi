@@ -315,26 +315,20 @@ impl Package {
     ///
     /// # Errors
     /// Returns an error for a malformed master or theme.
-    pub fn default_font(
+    pub fn default_font<'a>(
         &self,
-        cached: Option<&litchi_drawingml::theme::Theme>,
+        cached: impl Into<crate::shape::theme::ThemeRead<'a>>,
     ) -> Result<Option<String>> {
         let opc = self.opc()?;
         let Some(uri) = crate::shape::theme::package::first_master_theme(opc)? else {
             return Ok(None);
         };
-        if let Some(font) =
-            crate::shape::theme::package::cached_font(opc.main_document_part()?, &uri, cached)?
-        {
-            return Ok(Some(font));
-        }
-        Ok(Some(
-            crate::shape::theme::load(opc, uri.as_str())?
-                .fonts
-                .minor()
-                .latin
-                .clone(),
-        ))
+        crate::shape::theme::package::master_font(
+            opc.main_document_part()?,
+            &uri,
+            cached.into(),
+            || crate::shape::theme::load(opc, uri.as_str()),
+        )
     }
 
     /// Read the authored presentation, print and show settings.

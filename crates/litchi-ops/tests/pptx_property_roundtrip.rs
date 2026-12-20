@@ -2013,4 +2013,16 @@ fn default_font_uses_the_master_even_with_a_distinct_presentation_theme() {
         );
         assert_eq!(value(&file, "/", "defaultFont").as_deref(), Some("Calibri"));
     }
+    let invalid = edit_part(&bytes, "/ppt/theme/other.xml", |xml| {
+        replace(
+            xml,
+            r#"<a:clrScheme name="Office""#,
+            r#"<a:clrScheme name="""#,
+        )
+    });
+    for file in owners(&invalid) {
+        assert_eq!(value(&file, "/", "theme.font.minor.latin"), None);
+        assert_eq!(value(&file, "/", "defaultFont").as_deref(), Some("Calibri"));
+        assert_eq!(file.get("/theme").unwrap_err().code(), Code::InvalidValue);
+    }
 }
