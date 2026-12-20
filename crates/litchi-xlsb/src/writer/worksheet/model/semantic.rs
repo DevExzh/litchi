@@ -251,7 +251,10 @@ impl Worksheet {
     ///
     /// Returns an error for invalid text, including picture fields or a
     /// section exceeding 255 UTF-16 code units.
-    pub fn set_header_footer_settings(&mut self, settings: &HeaderFooterSettings<'_>) -> Result<()> {
+    pub fn set_header_footer_settings(
+        &mut self,
+        settings: &HeaderFooterSettings<'_>,
+    ) -> Result<()> {
         self.header_footer = if *settings == HeaderFooterSettings::default() {
             None
         } else {
