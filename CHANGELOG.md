@@ -717,6 +717,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Exact lookups ignore text case and distinguish numbers from numeric text. Undefined lookup arrays return `#NAME?`, MATCH returns `#N/A` for two-dimensional ranges, and MATCH, XMATCH and VLOOKUP report invalid arguments before lookup value errors.
 - MATCH, XMATCH, VLOOKUP and HLOOKUP return #N/A when nothing matches, every lookup function returns an error lookup value instead of matching it (XLOOKUP gives its `if_not_found` value when one is supplied), and XLOOKUP and XMATCH return #VALUE! for an undefined match or search mode or mismatched ranges.
 - Legacy Office exports to OOXML preserve Word section direction, Excel print gridlines and headings, and PowerPoint master bullet percentages, fonts and colours. Reports identify omitted absolute bullet sizes and print settings. Strict exports stop before writing when these settings would be lost.
 - RTF and DOCX conversions keep highlights, character shading and paragraph fills separate and leave disabled shading unpainted. Reports locate invalid RTF colour selectors by story, cell or enclosing table and identify note references moved out of cells. Signed zero selects automatic colour.
