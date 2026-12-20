@@ -16,16 +16,96 @@ pub(super) fn one(layout: &SheetLayout, kind: Kind) -> Result<Option<&Unit>> {
     Ok(first)
 }
 
-// [MS-XLSB] 2.4.90. Preserve all flags and unselected strings, including
-// the distinction between a null and a zero-length string.
+// [MS-XLSB] 2.4.90 BrtBeginHeaderFooter.
+const DIFFERENT_ODD_EVEN: u16 = 1;
+const DIFFERENT_FIRST: u16 = 2;
+const SCALE_WITH_DOCUMENT: u16 = 4;
+const ALIGN_WITH_MARGINS: u16 = 8;
+const DEFAULT_FLAGS: u16 = SCALE_WITH_DOCUMENT | ALIGN_WITH_MARGINS;
+
+/// Worksheet header and footer text and layout, including Excel field codes.
+///
+/// Start from the default or [stored settings](HeaderFooter::settings).
+/// On edit, `None` preserves a field and an empty string clears its text.
+/// New records default to repeating odd-page text, scaling with the document
+/// and aligning with the margins. Layout switches never erase stored text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HeaderFooterSettings<'a> {
+    /// Header for odd pages and pages without a separate header.
+    pub odd_header: Option<&'a str>,
+    /// Footer for odd pages and pages without a separate footer.
+    pub odd_footer: Option<&'a str>,
+    /// Header used when `different_odd_even` is true.
+    pub even_header: Option<&'a str>,
+    /// Footer used when `different_odd_even` is true.
+    pub even_footer: Option<&'a str>,
+    /// Header used when `different_first` is true.
+    pub first_header: Option<&'a str>,
+    /// Footer used when `different_first` is true.
+    pub first_footer: Option<&'a str>,
+    /// Use separate text for even pages.
+    pub different_odd_even: Option<bool>,
+    /// Use separate text for the first page.
+    pub different_first: Option<bool>,
+    /// Scale the header and footer with the printed worksheet.
+    pub scale_with_document: Option<bool>,
+    /// Align the header and footer with the page margins.
+    pub align_with_margins: Option<bool>,
+}
+
+impl<'a> HeaderFooterSettings<'a> {
+    fn texts(&self) -> [Option<&'a str>; 6] {
+        [
+            self.odd_header,
+            self.odd_footer,
+            self.even_header,
+            self.even_footer,
+            self.first_header,
+            self.first_footer,
+        ]
+    }
+
+    fn flags(&self, mut flags: u16) -> u16 {
+        for (value, bit) in [
+            (self.different_odd_even, DIFFERENT_ODD_EVEN),
+            (self.different_first, DIFFERENT_FIRST),
+            (self.scale_with_document, SCALE_WITH_DOCUMENT),
+            (self.align_with_margins, ALIGN_WITH_MARGINS),
+        ] {
+            if let Some(on) = value {
+                flags = if on { flags | bit } else { flags & !bit };
+            }
+        }
+        flags
+    }
+}
+
 /// Raw BIFF12 print strings and their layout flags.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderFooter {
     flags: u16,
     values: [Option<String>; 6],
 }
 
 impl HeaderFooter {
+    /// All stored sections, including inactive text. Null strings read as
+    /// `None` and zero-length strings as `Some("")`. All flags are populated.
+    pub fn settings(&self) -> HeaderFooterSettings<'_> {
+        HeaderFooterSettings {
+            odd_header: self.values[0].as_deref(),
+            odd_footer: self.values[1].as_deref(),
+            even_header: self.values[2].as_deref(),
+            even_footer: self.values[3].as_deref(),
+            first_header: self.values[4].as_deref(),
+            first_footer: self.values[5].as_deref(),
+            different_odd_even: Some(self.flags & DIFFERENT_ODD_EVEN != 0),
+            different_first: Some(self.flags & DIFFERENT_FIRST != 0),
+            scale_with_document: Some(self.flags & SCALE_WITH_DOCUMENT != 0),
+            align_with_margins: Some(self.flags & ALIGN_WITH_MARGINS != 0),
+        }
+    }
+
     /// Text printed as the odd-page header, including Excel format codes.
     pub fn odd_header(&self) -> Option<&str> {
         self.values[0].as_deref().filter(|s| !s.is_empty())
@@ -39,25 +119,19 @@ impl HeaderFooter {
     /// Whether repeating the odd-page strings with the default layout
     /// would lose printed information.
     pub fn has_custom_layout(&self) -> bool {
-        self.flags & 3 != 0
-            || (self.flags & 12 != 12
+        self.flags & (DIFFERENT_ODD_EVEN | DIFFERENT_FIRST) != 0
+            || (self.flags & DEFAULT_FLAGS != DEFAULT_FLAGS
                 && (self.odd_header().is_some() || self.odd_footer().is_some()))
     }
 
-    pub(crate) fn repeating(header: Option<&str>, footer: Option<&str>) -> Result<Self> {
-        if !header.into_iter().chain(footer).all(Settings::valid_text) {
+    pub(crate) fn authored(settings: &HeaderFooterSettings<'_>) -> Result<Self> {
+        let texts = settings.texts();
+        if !texts.into_iter().flatten().all(Settings::valid_text) {
             return Err(Error::InvalidFormat("invalid Excel header or footer"));
         }
         Ok(Self {
-            flags: 12,
-            values: [
-                header.map(str::to_owned),
-                footer.map(str::to_owned),
-                None,
-                None,
-                None,
-                None,
-            ],
+            flags: settings.flags(DEFAULT_FLAGS),
+            values: texts.map(|text| text.map(str::to_owned)),
         })
     }
 
@@ -66,9 +140,7 @@ impl HeaderFooter {
         let bad = || Error::InvalidFormat("invalid worksheet header/footer collection");
         let begin = records.next().transpose()?.ok_or_else(bad)?;
         let end = records.next().transpose()?.ok_or_else(bad)?;
-        // Two flag bytes and six length-prefixed UTF-16 strings.
-        if begin.payload().len() > 2 + 6 * (4 + 2 * 255)
-            || begin.kind() != kind::BEGIN_HEADER_FOOTER
+        if begin.kind() != kind::BEGIN_HEADER_FOOTER
             || end.kind() != kind::END_HEADER_FOOTER
             || !end.payload().is_empty()
             || records.next().transpose()?.is_some()
@@ -78,14 +150,10 @@ impl HeaderFooter {
         let mut cursor = Cursor::new(begin.payload(), "BrtBeginHeaderFooter", limits);
         let flags = cursor.read_u16()?;
         let mut values: [Option<String>; 6] = Default::default();
+        // The cursor enforces wire limits. Check the 255-unit authoring
+        // limit only on new or changed text so stored values can round trip.
         for section in &mut values {
             *section = cursor.read_nullable_wide_string()?;
-            if section
-                .as_deref()
-                .is_some_and(|s| s.encode_utf16().count() > 255)
-            {
-                return Err(bad());
-            }
         }
         cursor.finish()?;
         Ok(Self { flags, values })
@@ -159,15 +227,10 @@ pub(crate) fn sections(
 }
 
 pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
-    let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+    let (landscape, sections) = read_parts(bytes, limits)?;
     let mut settings = Settings::default();
-    if let Some(unit) = one(&layout, kind::PAGE_SETUP)? {
-        let payload = page_payload(&bytes[unit.span.clone()], limits)?;
-        settings.landscape = crate::page_setup::parse_page_setup(payload)?
-            .settings
-            .landscape;
-    }
-    if let Some(sections) = sections(bytes, &layout, limits)? {
+    settings.landscape = landscape;
+    if let Some(sections) = sections {
         let [header, footer, ..] = sections.values;
         settings.header = header.filter(|s| !s.is_empty());
         settings.footer = footer.filter(|s| !s.is_empty());
@@ -175,15 +238,34 @@ pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
     Ok(settings)
 }
 
-fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<u8>>> {
+fn read_parts(bytes: &[u8], limits: Limits) -> Result<(Option<bool>, Option<HeaderFooter>)> {
     let layout = SheetLayout::scan_with_limits(bytes, limits)?;
-    if alternate(bytes, &layout, limits)? != (false, false) {
+    let landscape = if let Some(unit) = one(&layout, kind::PAGE_SETUP)? {
+        let payload = page_payload(&bytes[unit.span.clone()], limits)?;
+        crate::page_setup::parse_page_setup(payload)?
+            .settings
+            .landscape
+    } else {
+        None
+    };
+    Ok((landscape, sections(bytes, &layout, limits)?))
+}
+
+fn edited(
+    bytes: &[u8],
+    limits: Limits,
+    landscape: Option<bool>,
+    change: &HeaderFooterSettings<'_>,
+) -> Result<Option<Vec<u8>>> {
+    let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+    let (alternate_sections, alternate_setup) = alternate(bytes, &layout, limits)?;
+    if alternate_sections || (landscape.is_some() && alternate_setup) {
         return Err(Error::UnsupportedFeature(
             "alternate worksheet print settings",
         ));
     }
     let mut edits = Vec::new();
-    if let Some(landscape) = change.landscape {
+    if let Some(landscape) = landscape {
         if let Some(unit) = one(&layout, kind::PAGE_SETUP)? {
             let mut payload = page_payload(&bytes[unit.span.clone()], limits)?.to_vec();
             crate::page_setup::parse_page_setup(&payload)?;
@@ -207,7 +289,8 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
             edits.push((at..at, out));
         }
     }
-    if change.header.is_some() || change.footer.is_some() {
+    let mut expected = None;
+    if *change != HeaderFooterSettings::default() {
         let (span, mut sections) = if let Some(unit) = one(&layout, kind::BEGIN_HEADER_FOOTER)? {
             (
                 unit.span.clone(),
@@ -218,17 +301,15 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
             (
                 at..at,
                 HeaderFooter {
-                    flags: 0x0c,
+                    flags: DEFAULT_FLAGS,
                     values: Default::default(),
                 },
             )
         };
-        let mut changed = false;
-        for (slot, value) in sections
-            .values
-            .iter_mut()
-            .zip([&change.header, &change.footer])
-        {
+        let flags = change.flags(sections.flags);
+        let mut changed = flags != sections.flags;
+        sections.flags = flags;
+        for (slot, value) in sections.values.iter_mut().zip(change.texts()) {
             let Some(text) = value else { continue };
             if slot.as_deref().unwrap_or_default() == text {
                 continue;
@@ -244,11 +325,12 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
                     "replacing a header or footer picture",
                 ));
             }
-            *slot = (!text.is_empty()).then(|| text.clone());
+            *slot = (!text.is_empty()).then(|| text.to_owned());
             changed = true;
         }
         if changed {
             edits.push((span, sections.encode(limits)?));
+            expected = Some(sections);
         }
     }
     if edits.is_empty() {
@@ -264,8 +346,10 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
     for (span, replacement) in edits.into_iter().rev() {
         result = std::borrow::Cow::Owned(splice(&result, span, &replacement));
     }
-    let after = read(&result, limits)?;
-    if !after.matches_update(change) {
+    let (orientation, sections) = read_parts(&result, limits)?;
+    if (landscape.is_some() && orientation != landscape)
+        || (expected.is_some() && sections != expected)
+    {
         return Err(Error::InvalidFormat(
             "inconsistent worksheet print settings",
         ));
@@ -277,8 +361,42 @@ impl Edit {
     /// Set print orientation and odd-page text on a worksheet at its catalog position.
     /// Unassigned fields and other worksheet records are preserved.
     pub fn set_print_settings(&mut self, sheet: usize, change: &Settings) -> Result<()> {
+        let headers = HeaderFooterSettings {
+            odd_header: change.header.as_deref(),
+            odd_footer: change.footer.as_deref(),
+            ..Default::default()
+        };
+        self.set_print(sheet, change.landscape, &headers)
+    }
+
+    /// Edit assigned header and footer fields at a worksheet's catalog position.
+    /// Equal values keep their original bytes, even outside the authoring domain.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid new text, replacing a picture, competing
+    /// header/footer collections, a malformed stream or a missing worksheet.
+    pub fn set_header_footer_settings(
+        &mut self,
+        sheet: usize,
+        change: &HeaderFooterSettings<'_>,
+    ) -> Result<()> {
+        self.set_print(sheet, None, change)
+    }
+
+    fn set_print(
+        &mut self,
+        sheet: usize,
+        landscape: Option<bool>,
+        change: &HeaderFooterSettings<'_>,
+    ) -> Result<()> {
         let uri = self.staged.worksheet(sheet)?;
-        if let Some(bytes) = edited(self.staged.blob(&uri)?, self.staged.raw_limits(), change)? {
+        if let Some(bytes) = edited(
+            self.staged.blob(&uri)?,
+            self.staged.raw_limits(),
+            landscape,
+            change,
+        )? {
             self.staged.replace_worksheet(&uri, bytes)?;
         }
         Ok(())
@@ -329,11 +447,14 @@ mod tests {
                 Some(String::new()),
             ],
         };
-        let mut change = Settings::default();
-        change.landscape = Some(true);
-        change.header = Some("&CCheck".into());
+        let change = HeaderFooterSettings {
+            odd_header: Some("&CCheck"),
+            ..Default::default()
+        };
         let input = worksheet(&sections, false);
-        let result = edited(&input, limits, &change).unwrap().unwrap();
+        let result = edited(&input, limits, Some(true), &change)
+            .unwrap()
+            .unwrap();
         let setup = Records::new(&result, limits).nth(3).unwrap().unwrap();
         assert_eq!(setup.payload()[32], 0x1a);
         let layout = SheetLayout::scan_with_limits(&result, limits).unwrap();
@@ -345,7 +466,11 @@ mod tests {
         let after = HeaderFooter::parse(&result[span], limits).unwrap();
         assert_eq!(after.flags, sections.flags);
         assert_eq!(after.values[1..], sections.values[1..]);
-        assert!(edited(&result, limits, &change).unwrap().is_none());
-        assert!(edited(&worksheet(&sections, true), limits, &change).is_err());
+        assert!(
+            edited(&result, limits, Some(true), &change)
+                .unwrap()
+                .is_none()
+        );
+        assert!(edited(&worksheet(&sections, true), limits, Some(true), &change).is_err());
     }
 }

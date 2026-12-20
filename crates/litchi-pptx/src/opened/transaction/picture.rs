@@ -7,7 +7,6 @@
 //! lexical: only the changed attribute value and the relationship and part
 //! entries change.
 
-use std::collections::HashSet;
 use std::ops::Range;
 
 use litchi_drawingml::lexical::escape_attribute;
@@ -15,7 +14,7 @@ use litchi_opc::{BlobPart, PackURI};
 
 use super::{
     Edit, available_transfer_name, conformance_image_relationship, invalid,
-    remove_unreferenced_dependencies, shape_relationship_ids,
+    remove_unreferenced_dependencies, shape_relationship_ids, transfer_reservations,
 };
 use crate::{Error, Result};
 
@@ -197,12 +196,7 @@ impl Edit {
                 .media_parts()
                 .constrained_by_source(self.working.read_limits()),
         )?;
-        let reserved: HashSet<_> = self
-            .working
-            .iter_parts()
-            .map(|part| part.partname().clone())
-            .collect();
-        let part_name = available_transfer_name(&preferred, &reserved)?;
+        let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
         candidate.try_add_part(Box::new(BlobPart::new(
             part_name.clone(),

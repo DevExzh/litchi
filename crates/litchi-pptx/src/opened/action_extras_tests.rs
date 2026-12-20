@@ -203,6 +203,49 @@ fn a_flag_on_a_shape_without_the_action_is_an_error() -> Result<()> {
 }
 
 #[test]
+fn action_sound_skips_a_case_equivalent_transition_sound() -> Result<()> {
+    let mut base = deck();
+    let existing = uri("/ppt/media/Audio1.WAV");
+    let opc = std::sync::Arc::make_mut(&mut base.opc);
+    opc.add_part(Box::new(litchi_opc::BlobPart::new(
+        existing.clone(),
+        "audio/wav".into(),
+        wave(4),
+    )));
+    let id = opc
+        .get_part_mut(&uri(SLIDE))?
+        .relate_to("../media/Audio1.WAV", rt::AUDIO);
+    rewrite_slide(&mut base, |xml| {
+        xml.replace(
+            "</p:sld>",
+            &format!(r#"<p:transition><p:sndAc><p:stSnd><p:snd r:embed="{id}" name="intro.wav"/></p:stSnd></p:sndAc></p:transition></p:sld>"#),
+        )
+    });
+
+    let mut edit = base.edit()?;
+    let chime = wave(8);
+    let file = SoundFile {
+        data: &chime,
+        name: "chime.wav",
+    };
+    assert!(edit.set_shape_action_sound(0_usize, 0_usize, Trigger::Click, Some(&file))?);
+    let package = reopen(&edit.commit()?.into_package());
+    let added = uri("/ppt/media/audio2.wav");
+    assert_eq!(package.opc.get_part(&existing)?.blob(), wave(4));
+    assert_eq!(package.opc.get_part(&added)?.blob(), chime);
+    let clicks = settings(&package, Trigger::Click);
+    assert_eq!(
+        clicks[0]
+            .sound()
+            .unwrap()
+            .target()
+            .and_then(actions::Target::part_name),
+        Some(&added)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_sound_adds_replaces_and_removes_its_part() -> Result<()> {
     let base = deck();
     let original = slide_xml(&base);
