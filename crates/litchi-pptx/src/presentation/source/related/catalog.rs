@@ -293,7 +293,18 @@ fn resolve_target(
 
 fn master_targets(owner: &SourceInner, presentation: &SourcePart) -> Result<Vec<Target>> {
     let presentation_part = PresentationPart::from_part(presentation)?;
-    let relationship_ids = presentation_part.slide_master_references()?;
+    resolve_masters(
+        owner,
+        presentation,
+        presentation_part.slide_master_references()?,
+    )
+}
+
+fn resolve_masters(
+    owner: &SourceInner,
+    presentation: &SourcePart,
+    relationship_ids: Vec<String>,
+) -> Result<Vec<Target>> {
     if relationship_ids.len() > MAX_REFERENCES {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::References),
@@ -592,7 +603,7 @@ impl SourceBackedPresentation {
             let root = &self.inner._presentation;
             let target = match crate::shape::theme::package::theme_target(root.rels())? {
                 Some(uri) => uri,
-                None => match self.first_master_theme()? {
+                None => match self.first_master_theme(&master_targets(&self.inner, root)?)? {
                     Some(uri) => uri,
                     None => return Ok(None),
                 },
@@ -603,11 +614,8 @@ impl SourceBackedPresentation {
 
     // The relationship table identifies the theme without inflating the
     // slide master. Master order still comes from p:sldMasterIdLst.
-    fn first_master_theme(&self) -> Result<Option<PackURI>> {
-        let Some(master) = master_targets(&self.inner, &self.inner._presentation)?
-            .into_iter()
-            .next()
-        else {
+    fn first_master_theme(&self, masters: &[Target]) -> Result<Option<PackURI>> {
+        let Some(master) = masters.first() else {
             return Ok(None);
         };
         let view = self.inner.package.part(&master.part_uri)?;
@@ -643,10 +651,12 @@ impl SourceBackedPresentation {
         cached: impl Into<crate::shape::theme::ThemeRead<'a>>,
     ) -> Result<Option<String>> {
         super::with_fences(&self.inner, || {
-            let Some(target) = self.first_master_theme()? else {
+            let root = &self.inner._presentation;
+            let ids = PresentationPart::from_part(root)?.font_master_references()?;
+            let masters = resolve_masters(&self.inner, root, ids)?;
+            let Some(target) = self.first_master_theme(&masters)? else {
                 return Ok(None);
             };
-            let root = &self.inner._presentation;
             crate::shape::theme::package::master_font(root, &target, cached.into(), || {
                 self.load_theme(&target)
             })
