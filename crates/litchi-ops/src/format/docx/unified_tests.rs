@@ -1110,6 +1110,14 @@ fn capabilities_match_live_paths_queries_and_views() {
         None,
     ))
     .expect("open the marked document");
+    let form = crate::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            crate::NewNode::wire("formfield").prop(crate::Key::wire("name"), "Intro"),
+        )
+        .expect("add a form field")
+        .into_file();
     let watermarked = {
         let mut builder = litchi_docx::Builder::new().expect("builder");
         builder
@@ -1213,6 +1221,8 @@ fn capabilities_match_live_paths_queries_and_views() {
             "tab" | "break" | "bookmark" | "field" | "toc" | "textbox"
         ) {
             &marked
+        } else if name == "formfield" {
+            &form
         } else if name == "watermark" {
             &watermarked
         } else {

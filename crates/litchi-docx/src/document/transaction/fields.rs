@@ -921,7 +921,11 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
         scanner.out.text_width = width.checked_sub(left).and_then(|w| w.checked_sub(right));
     }
     let mut out = scanner.out;
-    out.forms.retain(|form| form.matches(&out.fields));
+    if read_forms {
+        // Preserve literal leading and trailing line breaks in form results.
+        out.forms.retain(|form| form.matches(&out.fields));
+        return Ok(out);
+    }
     for field in &mut out.fields {
         let trimmed = field.result.trim_matches('\n');
         if trimmed.len() != field.result.len() {
@@ -1230,7 +1234,7 @@ impl Scanner<'_> {
                 b"t" if !empty => self.text = Some(start),
                 b"instrText" if !empty => self.instruction = Some(start),
                 b"tab" | b"ptab" => self.push_text("\t"),
-                b"br" | b"cr" => self.push_text(" "),
+                b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
                 b"noBreakHyphen" => self.push_text("\u{2011}"),
                 b"fldChar" => {
                     let kind = attribute(reader, element, b"fldCharType")?;

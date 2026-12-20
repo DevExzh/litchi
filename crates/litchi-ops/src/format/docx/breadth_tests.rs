@@ -1047,8 +1047,8 @@ fn form_fields_respect_split_runs_and_ignore_ordinary_fields() {
     let read = values(&file, path);
     assert_eq!(read["text"], "ab");
     assert_eq!(read["enabled"], "false");
-    let file = reopened(&put(&file, path, "text", "updated"));
-    assert_eq!(values(&file, path)["text"], "updated");
+    let file = reopened(&put(&file, path, "text", "\nwith\ttabs\n"));
+    assert_eq!(values(&file, path)["text"], "\nwith\ttabs\n");
     assert!(file.set(path, props! {Key::wire("checked")=>true}).is_err());
     assert!(doc_xml(&file.remove(path).unwrap()).contains("PAGE"));
     let shared = body.replace(
