@@ -1860,7 +1860,7 @@ fn resolve_cell_targets(
             )
             .with_format(FileFormat::Xlsb));
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             matched = true;
             append_cell_node(&mut targets, &mut seen, &mut non_cell, node?, limits)?;
         }
@@ -2088,7 +2088,7 @@ fn resolve_sheet_removal_targets(
     let mut seen = HashSet::new();
     let mut matched = false;
     let mut other = false;
-    for node in walk {
+    for node in walk.write_targets(Code::UnsupportedElement) {
         matched = true;
         let node = node?;
         if node.element() == Kind::Sheet {
@@ -2142,7 +2142,7 @@ pub(super) fn resolve_sheet_targets(
             .with_format(FileFormat::Xlsb));
         }
         let mut matched = false;
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             matched = true;
             append_sheet(&mut positions, &mut seen, node?, limits)?;
         }

@@ -77,7 +77,6 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
                 .unwrap();
             assert_eq!(node.kind().as_str(), "detectedtable");
             assert_eq!(file.get(blocks[0]).unwrap().kind().as_str(), "range");
-            assert!(file.get("/sheet[1]/detectedtable[1]").is_err());
             let props: serde_json::Value = node
                 .view()
                 .format()
@@ -97,6 +96,52 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
                 })
             );
             assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn detected_table_refusals_explain_the_range_path() {
+    for ext in ["xlsx", "xlsb", "xls"] {
+        let file = litchi_ops::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            format!("../../test-data/microsoft-office/excel/excel-values-formulas-chart.{ext}"),
+        ))
+        .unwrap();
+        let check = |error: litchi_ops::Error, expected| {
+            assert_eq!(error.code(), expected, "{ext} {error}");
+            assert!(error.message().contains("query-only"), "{ext} {error}");
+            assert!(error.suggestion().unwrap().contains("range path"));
+        };
+        let set = |target: &str| {
+            file.set(target, props! {Key::wire("name") => "X"})
+                .unwrap_err()
+        };
+        for path in ["/sheet[2]/detectedtable", "/sheet[2]/detectedtable[1]"] {
+            check(file.get(path).unwrap_err(), Code::UnsupportedPath);
+            check(set(path), Code::UnsupportedPath);
+            check(file.remove(path).unwrap_err(), Code::UnsupportedPath);
+        }
+        let remove_code = if ext == "xls" {
+            Code::UnsupportedCapability
+        } else {
+            Code::UnsupportedElement
+        };
+        for selector in [
+            "/sheet[2]/detectedtable[ref=A8:C24]",
+            "/sheet[2]/table[stable=false]",
+        ] {
+            assert_eq!(paths(&file, selector), ["/sheet[2]/A8:C24"]);
+            check(set(selector), Code::UnsupportedElement);
+            check(file.remove(selector).unwrap_err(), remove_code);
+        }
+        let filter = "/sheet[2]/table[columns~=Scalar]";
+        assert_eq!(paths(&file, filter), ["/sheet[2]/A8:C24"]);
+        if ext == "xls" {
+            check(set(filter), Code::UnsupportedElement);
+            check(file.remove(filter).unwrap_err(), remove_code);
+        } else {
+            check(set(filter), Code::ZeroMatches);
+            check(file.remove(filter).unwrap_err(), Code::ZeroMatches);
         }
     }
 }

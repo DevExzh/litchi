@@ -1,13 +1,67 @@
 //! Query-only header blocks shared by the Excel adapters.
 
 use super::Label;
-use super::spec::DetectedKey;
-use crate::error::Result;
-use crate::node::{PathStep, Value};
+use super::spec::{DetectedKey, Kind};
+use crate::error::{Code, Error, Result};
+use crate::node::{PathStep, Project, Value};
+use crate::path::report::{DETECTED_TABLE, DETECTED_TABLE_HELP};
+use crate::query::inspect::Inspect;
 use crate::value::parse_numeric_text;
+use crate::vocab::ElementKind;
 
 /// Inclusive zero-based bounds in row-major order.
 pub(crate) type Area = (u32, u32, u32, u32);
+
+impl<'f, N> crate::query::walk::Walk<'_, 'f, N>
+where
+    N: Inspect<'f, Kind = Kind>,
+    N::Node: Clone + Project<'f>,
+{
+    /// Keep declared-table filters on the existing mutation path. In XLSX
+    /// and XLSB an empty selection is an error even when the read selector
+    /// also finds inferred blocks. Explicit synthetic targets are read-only.
+    pub(crate) fn write_targets(
+        mut self,
+        unsupported: Code,
+    ) -> impl Iterator<Item = Result<N::Node>> {
+        let plan = self.plan();
+        let format = plan.format();
+        let detected = 1 << Kind::DetectedTable as u8;
+        let may_detect = plan.wanted & detected != 0;
+        let table_filter = format != litchi_core::FileFormat::Xls
+            && plan.wanted == detected | (1 << Kind::Table as u8)
+            // A zero binding means the key is absent on that kind.
+            && !plan.conds.iter().any(|c| c.by_kind[Kind::Table as usize] == 0
+                && c.by_kind[Kind::DetectedTable as usize] != 0);
+        let refusal = move |code| {
+            Error::new(code, DETECTED_TABLE)
+                .with_format(format)
+                .with_suggestion(DETECTED_TABLE_HELP)
+        };
+        let mut matched = false;
+        std::iter::from_fn(move || {
+            if !may_detect {
+                return self.next();
+            }
+            let mut inferred = false;
+            loop {
+                match self.next() {
+                    Some(Ok(node)) if node.kind() == ElementKind::DetectedTable => {
+                        if !table_filter {
+                            return Some(Err(refusal(unsupported)));
+                        }
+                        inferred = true;
+                    },
+                    None if inferred && !matched => return Some(Err(refusal(Code::ZeroMatches))),
+                    other => {
+                        matched = true;
+                        return other;
+                    },
+                }
+            }
+        })
+    }
+}
 
 /// A sheet walk yields its usual children first. A limit reached while
 /// visiting ListObjects therefore avoids scanning the grid altogether.

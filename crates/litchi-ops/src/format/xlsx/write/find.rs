@@ -266,7 +266,7 @@ fn scopes(file: &Xlsx, target: &TargetArg<'_>) -> Result<Vec<(usize, Rect)>> {
                 "the mutation selector contains an unsupported predicate",
             ));
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedCapability) {
             push(node?)?;
         }
     } else {

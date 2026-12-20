@@ -25,6 +25,10 @@ use super::navigate::{Available, ElementKind, GapInfo, Lookup, Navigate, Resolve
 use super::vocabulary::{ElementRule, Vocabulary};
 use crate::{Code, Error, Family};
 
+pub(crate) const DETECTED_TABLE: &str = "detectedtable nodes are query-only";
+pub(crate) const DETECTED_TABLE_HELP: &str =
+    "use the range path to address the cells or listobject to select a declared table";
+
 /// Where resolution failed: the path, the failing step and the format.
 #[derive(Clone, Copy)]
 pub(crate) struct Spot<'a, 'p> {
@@ -363,6 +367,16 @@ pub(crate) fn lookup<'f, N: Navigate<'f>>(
 ) -> Error {
     let kind = wanted.kind.name();
     match answer {
+        Lookup::NotApplicable
+            if kind == "detectedtable"
+                && matches!(
+                    spot.format,
+                    FileFormat::Xls | FileFormat::Xlsb | FileFormat::Xlsx
+                ) =>
+        {
+            spot.error(Code::UnsupportedPath, format_args!("{DETECTED_TABLE}"))
+                .with_suggestion(DETECTED_TABLE_HELP)
+        },
         Lookup::NotApplicable => {
             let error = spot.error(
                 Code::UnsupportedPath,
