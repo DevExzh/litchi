@@ -65,12 +65,19 @@ fn check_size(observed: usize, maximum: usize) -> Result<()> {
     Ok(())
 }
 
+enum Scan {
+    ReadRoot,
+    EditRoot,
+    Properties,
+}
+
 impl<'a> Tags<'a> {
-    fn scan(data: &'a [u8], root: &[u8]) -> Result<Self> {
-        let max = if root == b"presentationPr" {
-            pp::Limits::DEFAULT.max_input_bytes()
-        } else {
-            crate::notes::MAX_PRESENTATION_XML
+    fn scan(data: &'a [u8], scan: Scan) -> Result<Self> {
+        let (root, max): (&[u8], _) = match scan {
+            Scan::ReadRoot | Scan::EditRoot => {
+                (b"presentation", crate::notes::MAX_PRESENTATION_XML)
+            },
+            Scan::Properties => (b"presentationPr", pp::Limits::DEFAULT.max_input_bytes()),
         };
         check_size(data.len(), max)?;
         let mut reader = NsReader::from_reader(data);
@@ -83,6 +90,17 @@ impl<'a> Tags<'a> {
         let mut wrapped = false;
         let mut alternate = false;
         loop {
+            // Root reads need only the root attributes and the first direct
+            // sldSz. Edits still need the entire tree for duplicate detection,
+            // alternate representations and insertion positions.
+            if matches!(scan, Scan::ReadRoot) && depth == 1 && tags[1].is_some() {
+                return Ok(Self {
+                    ns,
+                    tags,
+                    insert,
+                    wrapped,
+                });
+            }
             let start = xml::position(&reader, origin)?;
             let event = crate::namespace::reader::identity_event(&mut reader)?;
             let end = xml::position(&reader, origin)?;
@@ -269,7 +287,7 @@ impl<'a> Tags<'a> {
 
 impl PresentationSettings {
     pub(crate) fn read(root: &dyn Part) -> Result<Self> {
-        let t = Tags::scan(root.blob(), b"presentation")?;
+        let t = Tags::scan(root.blob(), Scan::ReadRoot)?;
         Ok(Self {
             compatibility_mode: t.boolean(0, "compatMode")?,
             first_slide_number: t.attr(0, "firstSlideNum")?.and_then(|s| s.parse().ok()),
@@ -285,7 +303,7 @@ impl PresentationSettings {
     }
 
     pub(crate) fn read_preferences(&mut self, part: &dyn Part) -> Result<()> {
-        let t = Tags::scan(part.blob(), b"presentationPr")?;
+        let t = Tags::scan(part.blob(), Scan::Properties)?;
         // Publish the optional part only after all its attributes decoded.
         *self = Self {
             print_output: t
@@ -384,7 +402,7 @@ impl Edit {
         let mut candidate = self.working.clone();
         let main = candidate.main_document_part()?;
         let name = main.partname().clone();
-        let t = Tags::scan(main.blob(), b"presentation")?;
+        let t = Tags::scan(main.blob(), Scan::EditRoot)?;
         let ns = t.ns;
         let resize = s.width.is_some() || s.height.is_some() || s.slide_type.is_some();
         let output = t.rewrite(
@@ -451,7 +469,7 @@ impl Edit {
                 template = format!(r#"<p:presentationPr xmlns:p="{ns}"></p:presentationPr>"#);
                 template.as_bytes()
             };
-            let t = Tags::scan(data, b"presentationPr")?;
+            let t = Tags::scan(data, Scan::Properties)?;
             let output = t.rewrite(
                 data,
                 &[("presentationPr", &[]), ("prnPr", print), ("showPr", show)],
@@ -551,10 +569,27 @@ mod tests {
     }
 
     #[test]
+    fn only_root_settings_reads_stop_after_the_direct_slide_size() {
+        for size in [
+            r#"<p:sldSz type="A4"/>"#,
+            r#"<p:sldSz type="A4"></p:sldSz>"#,
+        ] {
+            let xml = format!(
+                r#"<p:presentation xmlns:p="{}" rtl="1"><p:sldIdLst><p:sldSz/></p:sldIdLst>{size}<p:notesSz/><p:sldSz/></p:presentation>"#,
+                pp::P_NS
+            );
+            let tags = Tags::scan(xml.as_bytes(), Scan::ReadRoot).unwrap();
+            assert_eq!(tags.boolean(0, "rtl").unwrap(), Some(true));
+            assert_eq!(tags.attr(1, "type").unwrap().as_deref(), Some("A4"));
+            assert!(Tags::scan(xml.as_bytes(), Scan::EditRoot).is_err());
+        }
+    }
+
+    #[test]
     fn settings_expand_empty_strict_root_in_schema_order() {
         let xml = format!("\u{feff}<q:presentationPr xmlns:q='{}'/>", pp::P_STRICT);
         let bytes = xml.as_bytes();
-        let output = Tags::scan(bytes, b"presentationPr")
+        let output = Tags::scan(bytes, Scan::Properties)
             .unwrap()
             .rewrite(
                 bytes,
