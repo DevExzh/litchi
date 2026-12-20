@@ -31,7 +31,7 @@ pub(in crate::format::docx) const TABLE: Table<&str, 9, 2> = Table::new(
         prop("name", ValueType::Text),
         prop("text", ValueType::Text),
         prop("checked", ValueType::Bool),
-        prop("items", ValueType::Text),
+        prop("items", ValueType::List),
         Entry {
             constraint: Constraint::Int {
                 min: 0,
@@ -69,7 +69,7 @@ pub(in crate::format::docx) fn value<'a>(form: &FormField, index: usize) -> Opti
         "enabled" => NodeValue::Bool(form.enabled),
         "default" => text_value(form.default.as_deref()?),
         "hasFormFieldData" => NodeValue::Bool(true),
-        "items" if form.kind == FormKind::DropDown => NodeValue::Text(form.items.join(",").into()),
+        "items" if form.kind == FormKind::DropDown => NodeValue::List(form.items.clone().into()),
         "result" => NodeValue::Int(i64::try_from(form.result?).ok()?),
         _ => return None,
     })
@@ -90,6 +90,7 @@ fn change(props: &Props<'_>, op: Operation) -> Result<FormChange> {
                 },
                 ("checked", Some(Scalar::Bool(b))) => change.checked = Some(b),
                 ("result", Some(Scalar::Int(i))) => change.result = usize::try_from(i).ok(),
+                ("items", Some(Scalar::List(items))) => change.items = Some(items.to_vec()),
                 ("items", Some(Scalar::Text(s))) => {
                     change.items = Some(s.split(',').map(str::to_owned).collect())
                 },

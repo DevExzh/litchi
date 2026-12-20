@@ -983,7 +983,7 @@ fn word_form_fields_keep_defaults_and_update_results() {
         let drop = "/formfield[3]";
         let file = reopened(&put(&file, drop, "result", "1"));
         let menu = values(&file, drop);
-        assert_eq!(menu["items"], "OPTION_A_010,OPTION_B_010");
+        assert_eq!(menu["items"], "OPTION_A_010, OPTION_B_010");
         assert_eq!(menu["result"], "1");
         assert!(doc_xml(&file).contains(">OPTION_B_010<"));
         assert!(file.set(drop, props! { Key::wire("result") => 2 }).is_err());
@@ -1091,4 +1091,37 @@ fn form_input_refusals_name_the_target_and_limit() {
         .unwrap_err();
     assert_eq!(error.code(), crate::Code::DuplicateName);
     assert!(error.message().contains("new form field"));
+}
+
+#[test]
+fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
+    let file = open("<w:p/>", false);
+    let menu = crate::NewNode::wire("formfield").prop(Key::wire("type"), "dropdown");
+    let file = file
+        .add(
+            "/body",
+            menu.prop(Key::wire("items"), vec!["x,y", "2", "z"]),
+        )
+        .unwrap()
+        .file;
+    let path = "/formfield[1]";
+    let file = reopened(&put(&file, path, "text", "2"));
+    let node = file.get(path).unwrap();
+    let value = node
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "items")
+        .unwrap();
+    assert!(
+        matches!(value.value(),crate::node::Value::List(items) if items.as_ref()==["x,y","2","z"])
+    );
+    assert_eq!(values(&file, path)["result"], "1");
+    assert_eq!(values(&put(&file, path, "result", "2"), path)["text"], "z");
+    for bad in ["", "P,,Q"] {
+        let error = file
+            .set(path, props! {Key::wire("items")=>bad})
+            .unwrap_err();
+        assert_eq!(error.code(), crate::Code::InvalidValue);
+    }
 }

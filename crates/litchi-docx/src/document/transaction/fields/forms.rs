@@ -100,7 +100,7 @@ impl super::super::Snapshot {
 
 impl FormField {
     fn validate_text(&self, value: &str) -> FormResult<()> {
-        // ECMA-376 Part 1 §17.16.24 counts characters. Zero means no limit.
+        // ECMA-376 Part 1 §17.16.26 counts characters. Treat zero as unbounded.
         if let Some(max) = self.max_length
             && value.chars().count() > max
         {
@@ -347,22 +347,31 @@ impl FormChange {
                     .as_deref()
                     .or_else(|| old.map(|f| f.items.as_slice()))
                     .unwrap_or_default();
+                // Word legacy dropdowns use at most 25 entries ([MS-DOC] 2.9.78).
+                if old.is_none()
+                    && (!(1..=25).contains(&items.len())
+                        || items.iter().any(|s| s.trim().is_empty()))
+                {
+                    return Err(FormRefusal::InvalidValue(
+                        "a dropdown needs 1 to 25 nonempty entries",
+                    ));
+                }
                 let selection = match (text, self.result) {
                     (Some(_), Some(_)) => return Err(invalid()),
-                    (Some(t), None) => Some(
-                        t.parse()
-                            .ok()
-                            .or_else(|| items.iter().position(|item| item.eq_ignore_ascii_case(t)))
-                            .ok_or_else(invalid)?,
-                    ),
-                    (None, i) => i.or_else(|| (!items.is_empty()).then_some(0)),
+                    (Some(t), None) => items
+                        .iter()
+                        .position(|item| item.eq_ignore_ascii_case(t))
+                        .or_else(|| t.parse().ok())
+                        .ok_or_else(invalid)?,
+                    (None, i) => i.unwrap_or(0),
                 };
-                let mut tag = String::new();
-                let mut visible = String::new();
-                if let Some(i) = selection {
-                    visible = items.get(i).ok_or_else(invalid)?.clone();
-                    tag = value_tag(p, "result", &i.to_string());
-                }
+                let visible = items
+                    .get(selection)
+                    .ok_or(FormRefusal::InvalidValue(
+                        "the selection is outside the dropdown entries",
+                    ))?
+                    .clone();
+                let mut tag = value_tag(p, "result", &selection.to_string());
                 if old.is_none() {
                     tag = format!("<{p}ddList>{tag}");
                     for item in items {

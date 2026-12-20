@@ -186,11 +186,22 @@ document. Address one by position (`/formfield[1]`) or name
 existing paragraph for an inline field. New fields share their `name` with a
 bookmark. Leaving out the name generates one.
 
-The `type` is `text` by default. Set `text` for a text input, `checked` for a
-`checkbox`, or the zero-based `result` for a `dropdown` with comma-separated
-`items`. Changing the type resets the control. Changing a value updates the
-visible result and leaves the stored default alone. Removing a form field
-removes the result and its matching bookmark, keeping the surrounding paragraph.
+The `type` is `text` by default. An input's `maxLength` limits the number of
+characters. Zero or an absent limit allows any length. Number inputs accept
+finite numbers with a decimal point for fractions. Date inputs accept
+year-first, month-first and day-first dates with dashes, slashes or dots,
+and English month names such as `12 May 2026` or `May 12, 2026`. Empty text
+clears either input.
+
+Set `checked` on a `checkbox`. Word draws the box from its state, so the text
+of a new checkbox is empty. A `dropdown` takes 1 to 25 nonempty `items`.
+Pass a list of strings to keep commas in labels, or use comma-separated text
+for simple labels. Select by zero-based `result` or by `text`. A matching
+label takes precedence over interpreting `text` as a number.
+
+Changing the type resets the control. Changing a value keeps the stored
+default. Removing a form field removes the result and its matching bookmark,
+keeping the surrounding paragraph.
 
 ## DOCX specifics
 

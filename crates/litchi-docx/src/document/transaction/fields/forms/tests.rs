@@ -200,3 +200,49 @@ fn removal_only_unwraps_a_hyperlink_with_no_remaining_content() {
     both.change_form_fields(&[1, 0], None).unwrap();
     assert_eq!(xml(both.projected()), xml(&document("")));
 }
+
+#[test]
+fn dropdown_selection_precedes_entries_and_preserves_the_default() {
+    for default in ["", r#"<w:default w:val="1"/>"#] {
+        let control = format!(
+            r#"<w:ddList>{default}<w:listEntry w:val="One"/><w:listEntry w:val="Two"/></w:ddList>"#
+        );
+        let source = document(&field("FORMDROPDOWN", &control, SEP));
+        assert_eq!(
+            source.form_fields().unwrap()[0].result,
+            Some(usize::from(!default.is_empty()))
+        );
+        let changed = edit(
+            &source,
+            Some(&FormChange {
+                result: Some(0),
+                ..FormChange::default()
+            }),
+        );
+        assert!(xml(&changed).contains(&format!(
+            r#"<w:ddList><w:result w:val="0"/>{default}<w:listEntry"#
+        )));
+        assert_eq!(changed.form_fields().unwrap()[0].text, "One");
+    }
+}
+
+#[test]
+fn dropdown_entry_limits_apply_when_authoring_items() {
+    for items in [
+        vec![],
+        vec!["".to_owned()],
+        vec!["X".to_owned(); 26],
+        vec!["A".to_owned(), " ".to_owned()],
+    ] {
+        let change = FormChange {
+            items: Some(items),
+            ..FormChange::default()
+        };
+        assert!(change.render("w:", Kind::DropDown, None).is_err());
+    }
+    let full = FormChange {
+        items: Some(vec!["X".to_owned(); 25]),
+        ..FormChange::default()
+    };
+    assert!(full.render("w:", Kind::DropDown, None).is_ok());
+}
