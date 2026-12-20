@@ -70,6 +70,34 @@ impl<P: Clone> Edit<P> {
             .insert_bookmark_at(paragraph, at, name, text)
     }
 
+    /// Change zero-based main-story form fields, or remove them and their
+    /// visible results when `change` is `None`.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid ordinal, incompatible properties or
+    /// a field whose surrounding content cannot be preserved.
+    pub fn change_form_fields(
+        &mut self,
+        ordinals: &[usize],
+        change: Option<&super::super::fields::FormChange>,
+    ) -> Result<()> {
+        self.inner_mut()?.change_form_fields(ordinals, change)
+    }
+
+    /// Insert a named legacy form field and return its bookmark name.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid name, value, or insertion point.
+    pub fn insert_form_field_at(
+        &mut self,
+        paragraph: &super::super::ElementPath,
+        at: Option<Position>,
+        change: &super::super::fields::FormChange,
+    ) -> Result<String> {
+        self.inner_mut()?
+            .insert_form_field_at(paragraph, at, change)
+    }
+
     /// Insert a complex field into the paragraph at `paragraph`; see
     /// [`super::super::raw::Tree::insert_field_at`].
     ///

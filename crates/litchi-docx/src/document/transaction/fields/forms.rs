@@ -1,0 +1,497 @@
+//! Legacy Word form fields (ECMA-376 Part 1 §17.16.17).
+
+use super::{
+    Edit, ElementPath, Fields, Markup, Position, ReaderOrigin, Refusal, Result, attribute,
+    check_text, escape, instruction_run, is_wordprocessing_namespace, marker_run, on, qualifier,
+    refused, scan_fields, text_run, with_attribute,
+};
+use crate::LegacyFormKind as Kind;
+use quick_xml::{NsReader, events::Event};
+use std::ops::Range;
+
+/// A complex field with form properties on its begin marker.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FormField {
+    /// The control in the form data.
+    pub kind: Kind,
+    /// Bookmark name, if supplied.
+    pub name: Option<String>,
+    /// Whether the control accepts input.
+    pub enabled: bool,
+    /// Default text, checkbox state or zero-based list index.
+    pub default: Option<String>,
+    /// Effective checkbox state.
+    pub checked: Option<bool>,
+    /// Dropdown entries in document order.
+    pub items: Vec<String>,
+    /// Effective zero-based dropdown selection.
+    pub result: Option<usize>,
+    /// Cached display text.
+    pub text: String,
+    field: usize,
+    name_tag: Range<usize>,
+    control: Range<usize>,
+    state: Range<usize>,
+}
+
+/// Properties to set on a form field. Omitted properties retain their values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormChange {
+    /// New field type. Changing it resets the old control's properties.
+    pub kind: Option<Kind>,
+    /// Name shared with the wrapping bookmark.
+    pub name: Option<String>,
+    /// Text input value, or dropdown item name or index.
+    pub text: Option<String>,
+    /// Current checkbox state.
+    pub checked: Option<bool>,
+    /// Entries for a new dropdown.
+    pub items: Option<Vec<String>>,
+    /// Zero-based dropdown selection.
+    pub result: Option<usize>,
+}
+
+impl super::super::Snapshot {
+    /// Read legacy form fields in main-story order.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or managed storage.
+    pub fn form_fields(&self) -> Result<Vec<FormField>> {
+        let mut index = scan_fields(self.shared_xml()?, true)?;
+        for form in &mut index.forms {
+            form.text = std::mem::take(&mut index.fields[form.field].result);
+        }
+        Ok(index.forms)
+    }
+}
+
+impl FormField {
+    pub(super) fn matches(&self, fields: &[super::Field]) -> bool {
+        let field = &fields[self.field];
+        matches!(&field.markup, Markup::Complex {stage,..} if stage.end().is_some())
+            && field
+                .instruction
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(code(self.kind)))
+    }
+
+    // A fork of the namespace-aware reader at the ffData start tag keeps
+    // the exact offsets for edits without retaining markup for ordinary runs.
+    pub(super) fn read(mut reader: NsReader<&[u8]>, field: usize, xml: &[u8]) -> Option<Self> {
+        let origin = ReaderOrigin::of(xml);
+        let at = origin.offset(reader.buffer_position())?;
+        let mut form = Self {
+            field,
+            kind: Kind::Text,
+            name: None,
+            enabled: true,
+            default: None,
+            checked: None,
+            items: Vec::new(),
+            result: None,
+            text: String::new(),
+            name_tag: at..at,
+            control: 0..0,
+            state: 0..0,
+        };
+        let mut depth = 0usize;
+        let mut inside = false;
+        loop {
+            let start = origin.offset(reader.buffer_position())?;
+            let event = reader.read_event().ok()?;
+            let end = origin.offset(reader.buffer_position())?;
+            let empty = matches!(event, Event::Empty(_));
+            let (ns, event) = reader.resolver().resolve_event(event);
+            match event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    depth += 1;
+                    if depth > super::MAX_DOCUMENT_DEPTH {
+                        return None;
+                    }
+                    if is_wordprocessing_namespace(&ns) && (depth == 1 || depth == 2 && inside) {
+                        let val = attribute(&reader, &tag, b"val").ok()?;
+                        let flag = val.is_none() || on(val.as_deref());
+                        match (depth, tag.local_name().as_ref()) {
+                            (1, b"name") => {
+                                form.name = val;
+                                form.name_tag = start..end;
+                            },
+                            (1, b"enabled") => form.enabled = flag,
+                            (1, local @ (b"textInput" | b"checkBox" | b"ddList")) => {
+                                if !form.control.is_empty() {
+                                    return None;
+                                }
+                                form.kind = match local {
+                                    b"checkBox" => Kind::CheckBox,
+                                    b"ddList" => Kind::DropDown,
+                                    _ => Kind::Text,
+                                };
+                                form.control = start..end;
+                                form.state = end..end;
+                                inside = !empty;
+                            },
+                            (2, b"default") => {
+                                form.default = if form.kind == Kind::CheckBox {
+                                    Some(flag.to_string())
+                                } else {
+                                    val
+                                }
+                            },
+                            (2, b"checked") if form.kind == Kind::CheckBox => {
+                                form.checked = Some(flag);
+                                form.state = start..end;
+                            },
+                            (2, b"listEntry") if form.kind == Kind::DropDown => {
+                                form.items.push(val.unwrap_or_default())
+                            },
+                            (2, b"result") if form.kind == Kind::DropDown => {
+                                form.result = val.and_then(|s| s.parse().ok());
+                                form.state = start..end;
+                            },
+                            _ => {},
+                        }
+                    }
+                    if empty {
+                        depth -= 1;
+                    }
+                },
+                Event::End(_) if depth == 0 => break,
+                Event::End(tag) => {
+                    if inside
+                        && depth == 2
+                        && !form.state.is_empty()
+                        && matches!(tag.local_name().as_ref(), b"checked" | b"result")
+                        && is_wordprocessing_namespace(&ns)
+                    {
+                        form.state.end = end;
+                    }
+                    if inside && depth == 1 {
+                        form.control.end = end;
+                        if form.kind == Kind::CheckBox && form.state.is_empty() {
+                            form.state = start..start;
+                        }
+                        inside = false;
+                    }
+                    depth -= 1;
+                },
+                Event::Eof => return None,
+                _ => {},
+            }
+        }
+        // ECMA-376 Part 1 §§17.16.8 and 17.16.28. An absent current
+        // value (or an invalid list index) falls back to the default.
+        if form.kind == Kind::CheckBox {
+            form.checked.get_or_insert(on(form.default.as_deref()));
+        } else if form.kind == Kind::DropDown {
+            let default = form.default.as_deref().and_then(|v| v.parse().ok());
+            form.result = [form.result, default, Some(0)]
+                .into_iter()
+                .flatten()
+                .find(|&i| i < form.items.len());
+        }
+        (!form.control.is_empty()).then_some(form)
+    }
+}
+
+fn invalid() -> super::Error {
+    refused(0, Refusal::InvalidPropertyValue)
+}
+
+fn code(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "FORMTEXT",
+        Kind::CheckBox => "FORMCHECKBOX",
+        Kind::DropDown => "FORMDROPDOWN",
+    }
+}
+
+fn value_tag(prefix: &str, tag: &str, value: &str) -> String {
+    let mut out = format!("<{prefix}{tag} {prefix}val=\"");
+    escape(&mut out, value);
+    out.push_str("\"/>");
+    out
+}
+
+impl FormChange {
+    // Return the control markup (or just its changed state) and cached result.
+    fn render(&self, p: &str, kind: Kind, old: Option<&FormField>) -> Result<(String, String)> {
+        let text = self.text.as_deref();
+        if self.checked.is_some() && kind != Kind::CheckBox
+            || (self.items.is_some() || self.result.is_some()) && kind != Kind::DropDown
+        {
+            return Err(invalid());
+        }
+        match kind {
+            Kind::Text => Ok((
+                format!("<{p}textInput/>"),
+                text.unwrap_or_default().to_owned(),
+            )),
+            Kind::CheckBox => {
+                if text.is_some() {
+                    return Err(invalid());
+                }
+                let checked = self.checked.unwrap_or_default();
+                let val = if checked { "1" } else { "0" };
+                let mut tag = value_tag(p, "checked", val);
+                if old.is_none() {
+                    tag = format!(
+                        "<{p}checkBox><{p}sizeAuto/>{}{tag}</{p}checkBox>",
+                        value_tag(p, "default", val)
+                    );
+                }
+                Ok((tag, if checked { "☒" } else { "☐" }.to_owned()))
+            },
+            Kind::DropDown => {
+                let items = self
+                    .items
+                    .as_deref()
+                    .or_else(|| old.map(|f| f.items.as_slice()))
+                    .unwrap_or_default();
+                let selection = match (text, self.result) {
+                    (Some(_), Some(_)) => return Err(invalid()),
+                    (Some(t), None) => Some(
+                        t.parse()
+                            .ok()
+                            .or_else(|| items.iter().position(|item| item.eq_ignore_ascii_case(t)))
+                            .ok_or_else(invalid)?,
+                    ),
+                    (None, i) => i.or_else(|| (!items.is_empty()).then_some(0)),
+                };
+                let mut tag = String::new();
+                let mut visible = String::new();
+                if let Some(i) = selection {
+                    visible = items.get(i).ok_or_else(invalid)?.clone();
+                    tag = value_tag(p, "result", &i.to_string());
+                }
+                if old.is_none() {
+                    tag = format!("<{p}ddList>{tag}");
+                    for item in items {
+                        check_text(item).map_err(|r| refused(0, r))?;
+                        if item.contains(['\n', '\t']) {
+                            return Err(invalid());
+                        }
+                        tag.push_str(&value_tag(p, "listEntry", item));
+                    }
+                    tag.push_str(&format!("</{p}ddList>"));
+                }
+                Ok((tag, visible))
+            },
+        }
+    }
+}
+
+impl Edit {
+    pub(crate) fn change_form_fields(
+        &mut self,
+        ordinals: &[usize],
+        change: Option<&FormChange>,
+    ) -> Result<()> {
+        if ordinals.len() > 1 && change.is_some_and(|c| c.name.is_some()) {
+            return Err(invalid());
+        }
+        let fields = scan_fields(self.projected.shared_xml()?, true)?;
+        let mut splices = Vec::new();
+        let mut updates = Vec::new();
+        for &index in ordinals {
+            if let Some((field, text)) = fields.edit_form(index, change, &mut splices)? {
+                updates.push(super::Update::Text { field, text });
+            }
+        }
+        self.apply_field_updates(&fields, &updates, splices)?;
+        Ok(())
+    }
+
+    pub(crate) fn insert_form_field_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        change: &FormChange,
+    ) -> Result<String> {
+        let index = scan_fields(self.projected.shared_xml()?, true)?;
+        let id = index
+            .bookmarks
+            .iter()
+            .filter_map(super::Bookmark::id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(invalid)?;
+        let name = change.name.clone().unwrap_or_else(|| format!("ff_{id}"));
+        index.validate_name(&name)?;
+        let kind = change.kind.unwrap_or(Kind::Text);
+        self.insert_run_markup_at(paragraph, at, |prefix| {
+            let p = qualifier(prefix);
+            let (control, visible) = change.render(&p, kind, None)?;
+            check_text(&visible).map_err(|r| refused(0, r))?;
+            let mut out = format!(r#"<{p}bookmarkStart {p}id="{id}" {p}name="{name}"/>"#);
+            out.push_str(&format!(
+                r#"<{p}r><{p}fldChar {p}fldCharType="begin"><{p}ffData>"#
+            ));
+            out.push_str(&value_tag(&p, "name", &name));
+            out.push_str(&format!(
+                "<{p}enabled/>{control}</{p}ffData></{p}fldChar></{p}r>"
+            ));
+            out.push_str(&instruction_run(&p, &format!(" {} ", code(kind))));
+            out.push_str(&marker_run(&p, "separate", false));
+            if !visible.is_empty() {
+                out.push_str(&text_run(&p, &[], &visible));
+            }
+            out.push_str(&marker_run(&p, "end", false));
+            out.push_str(&format!("<{p}bookmarkEnd {p}id=\"{id}\"/>"));
+            Ok(out.into_bytes())
+        })?;
+        Ok(name)
+    }
+}
+
+impl Fields {
+    fn validate_name(&self, name: &str) -> Result<()> {
+        if name.is_empty()
+            || name.chars().count() > 40
+            || name.starts_with('_')
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            || self.forms.iter().any(|f| f.name.as_deref() == Some(name))
+            || self.bookmarks.iter().any(|b| b.name == name)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn edit_form(
+        &self,
+        index: usize,
+        change: Option<&FormChange>,
+        splices: &mut Vec<(usize, usize, Vec<u8>)>,
+    ) -> Result<Option<(usize, String)>> {
+        let unsupported = || refused(index, Refusal::FieldInterior);
+        let form = self.forms.get(index).ok_or_else(unsupported)?;
+        let field = &self.fields[form.field];
+        let Markup::Complex { begin, stage } = &field.markup else {
+            return Err(unsupported());
+        };
+        let end = stage.end().ok_or_else(unsupported)?;
+        let next = stage.separate().unwrap_or(end);
+        if begin.parent != end.parent
+            || next.parent != end.parent
+            || begin.run.end > next.run.start
+            || stage.separate().is_some_and(|s| s.run.end > end.run.start)
+            || self
+                .fields
+                .get(form.field + 1)
+                .is_some_and(|f| f.parent == Some(form.field))
+            || field.begin_paragraph != field.end_paragraph
+            || field.nested_paragraph
+        {
+            return Err(unsupported());
+        }
+        let p = &self.paragraphs[field.begin_paragraph].prefix;
+        // Word puts the bookmark after the begin run. Other producers
+        // wrap the entire sequence. Never take a wider enclosing bookmark.
+        let blank = |a, b| {
+            self.xml
+                .get(a..b)
+                .is_some_and(|s| s.iter().all(u8::is_ascii_whitespace))
+        };
+        let bookmark = self.bookmarks.iter().find(|b| {
+            b.empty
+                && Some(&b.name) == form.name.as_ref()
+                && (blank(b.tag.end, begin.run.start) || blank(begin.run.end, b.tag.start))
+                && b.end.as_ref().is_some_and(|e| blank(end.run.end, e.start))
+        });
+        let start = bookmark.map_or(begin.run.end, |b| b.tag.end.max(begin.run.end));
+        let mut put =
+            |range: &Range<usize>, bytes: Vec<u8>| splices.push((range.start, range.end, bytes));
+        let Some(change) = change else {
+            self.text_region(form.field).map_err(|_| unsupported())?;
+            // Only remove dedicated marker and instruction runs. A run
+            // sharing text with a marker must survive untouched.
+            for range in [begin.run.clone(), start..next.run.end, end.run.clone()] {
+                if !only_codes(self.xml.get(range).ok_or_else(unsupported)?) {
+                    return Err(unsupported());
+                }
+            }
+            let first = bookmark.map_or(begin.run.start, |b| begin.run.start.min(b.tag.start));
+            let last = bookmark
+                .and_then(|b| b.end.as_ref())
+                .map_or(end.run.end, |r| r.end);
+            put(&(first..last), Vec::new());
+            return Ok(None);
+        };
+        if let Some(name) = &change.name
+            && Some(name) != form.name.as_ref()
+        {
+            self.validate_name(name)?;
+            if let Some(b) = bookmark {
+                put(
+                    &b.tag,
+                    with_attribute(&self.xml[b.tag.clone()], b"name", name)
+                        .ok_or_else(unsupported)?,
+                );
+            }
+            let tag = &form.name_tag;
+            put(
+                tag,
+                if tag.is_empty() {
+                    value_tag(p, "name", name).into_bytes()
+                } else {
+                    with_attribute(&self.xml[tag.clone()], b"val", name).ok_or_else(unsupported)?
+                },
+            );
+        }
+        let kind = change.kind.unwrap_or(form.kind);
+        let replace = kind != form.kind || change.items.is_some();
+        if !replace && change.text.is_none() && change.checked.is_none() && change.result.is_none()
+        {
+            return Ok(None);
+        }
+        if kind != form.kind {
+            let instruction = start..next.run.start;
+            if !only_codes(self.xml.get(instruction.clone()).ok_or_else(unsupported)?) {
+                return Err(unsupported());
+            }
+            put(
+                &instruction,
+                instruction_run(p, &format!(" {} ", code(kind))).into_bytes(),
+            );
+        }
+        let whole =
+            replace || kind == Kind::CheckBox && self.xml[form.control.clone()].ends_with(b"/>");
+        let (markup, text) = change.render(p, kind, (!whole).then_some(form))?;
+        if whole || kind != Kind::Text {
+            put(
+                if whole { &form.control } else { &form.state },
+                markup.into_bytes(),
+            );
+        }
+        Ok(Some((form.field, text)))
+    }
+}
+
+fn only_codes(bytes: &[u8]) -> bool {
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e))
+                if !matches!(
+                    e.local_name().as_ref(),
+                    b"r" | b"rPr" | b"fldChar" | b"instrText" | b"ffData"
+                ) =>
+            {
+                return false;
+            },
+            Ok(Event::Start(e)) if matches!(e.local_name().as_ref(), b"rPr" | b"ffData") => {
+                if reader.read_to_end(e.name()).is_err() {
+                    return false;
+                }
+            },
+            Ok(Event::Eof) => return true,
+            Err(_) => return false,
+            _ => {},
+        }
+    }
+}
