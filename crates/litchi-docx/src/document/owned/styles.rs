@@ -30,13 +30,19 @@ impl Edit<Package> {
     ///
     /// Returns a package-graph error, or a malformed-part error.
     pub fn style_catalog(&self) -> Result<Option<Catalog>> {
-        let Some((name, _)) = self.related_part(styles_relationship(self.is_strict()?))? else {
-            return Ok(None);
-        };
-        let Some(payload) = self.part_payload(&name)? else {
+        let Some(payload) = self.styles_payload()? else {
             return Ok(None);
         };
         Ok(Some(Catalog::from_xml(payload).map_err(Error::Document)?))
+    }
+
+    /// The styles part payload as the staged changes leave it, or `None`
+    /// when the document has none.
+    pub(crate) fn styles_payload(&self) -> Result<Option<Arc<Vec<u8>>>> {
+        let Some((name, _)) = self.related_part(styles_relationship(self.is_strict()?))? else {
+            return Ok(None);
+        };
+        self.part_payload(&name)
     }
 
     /// Add `style` to the styles part, creating the part when the document
