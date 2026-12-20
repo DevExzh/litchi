@@ -223,7 +223,7 @@ fn doc_atx_headings_keep_manual_breaks_on_one_line() {
             "govdocs1/doc/532241.doc",
             r"## **ADDENDUM to AO 96\-OSS\-03**",
         ),
-        ("ole/doc/watermark.doc", "# ** 1.\tTERM**"),
+        ("ole/doc/watermark.doc", "#  **1\\.\tTERM**"),
     ] {
         let md = crate::open(test_data(path)).unwrap().to_markdown().unwrap();
         assert!(md.lines().any(|line| line == heading), "{path}: {heading}");
@@ -761,6 +761,26 @@ mod docx {
         let error = file.to_markdown().unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedElement);
         assert!(error.message().contains("equation"), "{error:?}");
+    }
+
+    #[test]
+    fn leading_whitespace_does_not_turn_emphasis_into_indented_code() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:tab/><w:t>Label</w:t></w:r></w:p>",
+            r#"<w:p><w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">    Note</w:t></w:r></w:p>"#,
+            "</w:body></w:document>"
+        )))
+        .unwrap();
+        let markdown = file.to_markdown().unwrap();
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert_eq!(
+            html,
+            "<p>\t<strong>Label</strong></p>\n<p>    <em>Note</em></p>\n"
+        );
     }
 
     #[test]

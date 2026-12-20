@@ -1960,6 +1960,30 @@ impl MarkdownWriter {
         }
     }
 
+    // A tab or four spaces before the opening marker would start an
+    // indented code block. Count leading spaces split across runs too.
+    fn write_emphasis_whitespace(&mut self, mut whitespace: &str, at_line_start: bool) {
+        if at_line_start && whitespace.starts_with([' ', '\t']) {
+            let previous = self
+                .buffer
+                .bytes()
+                .rev()
+                .take(3)
+                .take_while(|&b| b == b' ')
+                .count();
+            let rest = whitespace.trim_start_matches(' ');
+            if previous + (whitespace.len() - rest.len()) >= 4 || rest.starts_with('\t') {
+                self.buffer.push_str(if whitespace.starts_with('\t') {
+                    "&#9;"
+                } else {
+                    "&#32;"
+                });
+                whitespace = &whitespace[1..];
+            }
+        }
+        self.write_normalized_literal(whitespace);
+    }
+
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
         let changes_style = (
             self.current_bold,
@@ -1995,6 +2019,8 @@ impl MarkdownWriter {
         } else {
             text
         };
+        let at_line_start =
+            !self.in_heading && (!self.has_inline_content || !self.pending_breaks.is_empty());
         if !self.begin_text(text) {
             return;
         }
@@ -2117,7 +2143,8 @@ impl MarkdownWriter {
             content = text.trim_start();
             if content.len() != text.len() {
                 self.close_formatting();
-                self.write_normalized_literal(&text[..text.len() - content.len()]);
+                let leading = &text[..text.len() - content.len()];
+                self.write_emphasis_whitespace(leading, at_line_start);
                 if content.is_empty() {
                     return;
                 }
