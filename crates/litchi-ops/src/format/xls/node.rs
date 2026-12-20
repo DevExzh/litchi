@@ -382,12 +382,14 @@ impl<'f> Node<'f> {
                 formula: c.is_formula(),
                 formula_text: c.formula(),
                 xf: c.xf_index(),
+                sst: c.shared_string_index().unwrap_or(u32::MAX),
             })),
             CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
                 value: CellValue::EMPTY,
                 formula: false,
                 formula_text: None,
                 xf: blank.xf,
+                sst: u32::MAX,
             })),
             CellItem::Stub(_) => Ok(CellState::Stub),
             CellItem::Direct(_, cell) => Ok(cell
@@ -537,6 +539,7 @@ pub(super) struct CellFields<'a> {
     pub(super) formula: bool,
     formula_text: Option<&'a str>,
     pub(super) xf: u16,
+    pub(super) sst: u32,
 }
 
 impl<'a> CellState<'a> {
@@ -546,6 +549,7 @@ impl<'a> CellState<'a> {
             formula: cell.formula,
             formula_text: cell.formula_text.as_deref(),
             xf: cell.xf,
+            sst: cell.sst,
         })
     }
 }
@@ -906,7 +910,8 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
                 Item::Column(_) => 0,
-                Item::Cell(_) => super::runs::list(self)?.len(),
+                Item::Cell(_) if self.file.0.has_runs => super::runs::spans(self)?.len(),
+                Item::Cell(_) => 0,
                 Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
             };

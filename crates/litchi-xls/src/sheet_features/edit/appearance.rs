@@ -120,6 +120,7 @@ impl Edit {
             targets,
             styles.xfs.len(),
             references.as_deref_mut(),
+            "inline text requires a rich-text edit",
         )?;
         if locations.fields.len() != targets.len() {
             return Err(unsupported(
@@ -175,6 +176,7 @@ fn resolve(
     targets: &[(usize, Reference)],
     xf_count: usize,
     mut references: Option<&mut FontReferences>,
+    inline_error: &'static str,
 ) -> Result<Locations> {
     let mut wanted = BTreeMap::new();
     for &(sheet, cell) in targets {
@@ -271,7 +273,7 @@ fn resolve(
                         0x0205 => 8,
                         0x027e | 0x00fd => 10,
                         0x0006 => 22 + usize::from(u16_at(p, 20)),
-                        _ => return Err(unsupported("inline text requires a rich-text edit")),
+                        _ => return Err(unsupported(inline_error)),
                     };
                     if p.len() != size {
                         return Err(unsupported("unrecognized cell record suffix"));
@@ -460,7 +462,7 @@ fn shared_strings(
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(crate::Error::from)?;
     let mut report = crate::ToleranceReport::default();
-    let strings =
+    let (strings, _) =
         SharedStringTable::parse_from_records_tolerant(&records, &Encoding::Utf16Le, &mut report)?;
     refs.opaque |= report.count(crate::SharedStringDefect::FormattingRun) != 0;
     for properties in strings.properties.iter().flatten() {

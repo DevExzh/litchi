@@ -3,7 +3,6 @@
 use super::feature_write::native;
 use super::features::{Data, Feature};
 use super::node::{CellState, Item, Node};
-use super::owner::SheetHandle;
 use super::spec::{CellSetter, Kind};
 use super::write::{self, WriteCommit};
 use super::{Nav, Xls};
@@ -111,38 +110,47 @@ impl Run {
     }
 }
 
-pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
+pub(super) fn spans<'a>(node: &'a Node<'_>) -> Result<Vec<(&'a str, u16)>> {
     let CellState::Stored(cell) = node.cell_state()? else {
         return Ok(Vec::new());
     };
-    let (Some(at), CellValue::String(text)) = (node.cell_ref(), cell.value) else {
+    let CellValue::String(text) = cell.value else {
         return Ok(Vec::new());
     };
-    let Some(handle) = SheetHandle::at(node.file(), node.sheet_position())? else {
-        return Ok(Vec::new());
-    };
-    // Only a request for runs needs the cached reader's SST properties.
-    let sheet = handle.eager_worksheet()?;
-    let Some(props) = sheet
-        .get_cell(at.row(), at.column())
-        .and_then(|c| sheet.shared_string_properties_for_cell(c))
+    let book = node.file().owner();
+    if let Some(source) = book.source_workbook() {
+        return Ok(source.shared_string_runs(cell.sst, text, cell.xf)?);
+    }
+    let reader = book.reader_ref()?;
+    let Some(props) = reader
+        .shared_string_properties(cell.sst)
         .filter(|p| !p.formatting_runs.is_empty())
     else {
         return Ok(Vec::new());
     };
-    let reader = handle.package().reader_ref()?;
     let base = reader
         .formatting()
         .effective_extended_format(cell.xf)
         .map_or(0, |xf| xf.font_index());
-    Ok(props
-        .text_runs(text, base)?
+    Ok(props.text_runs(text, base).unwrap_or_default())
+}
+
+pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
+    let spans = spans(node)?;
+    if spans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(at) = node.cell_ref() else {
+        return Ok(Vec::new());
+    };
+    let styles = super::node::styles(node.file())?;
+    Ok(spans
         .into_iter()
         .enumerate()
         .map(|(index, (text, id))| {
-            let font = reader.font(id);
+            let font = styles.font(id);
             let color = font
-                .and_then(|f| reader.palette().color(f.color_index()))
+                .and_then(|f| styles.palette().color(f.color_index()))
                 .map(|c| Color::rgb(c.red(), c.green(), c.blue()));
             Feature {
                 kind: Kind::Run,

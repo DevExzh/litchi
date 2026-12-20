@@ -91,6 +91,7 @@ impl<'f> SheetHandle<'f> {
                 formula: cell.is_formula(),
                 formula_text: cell.formula().map(Arc::from),
                 xf: cell.xf_index(),
+                sst: cell.shared_string_index().unwrap_or(u32::MAX),
                 value: cell.into_value(),
             },
             CellData::from_eager,
@@ -353,6 +354,8 @@ pub(super) struct CellData {
     pub(super) formula_text: Option<Arc<str>>,
     /// The record's cell format index.
     pub(super) xf: u16,
+    /// LabelSst slot, or u32::MAX (outside the signed SST count).
+    pub(super) sst: u32,
 }
 
 impl CellData {
@@ -362,6 +365,7 @@ impl CellData {
             formula: cell.is_formula(),
             formula_text: cell.formula().map(Arc::from),
             xf: cell.xf_index(),
+            sst: cell.shared_string_index().unwrap_or(u32::MAX),
         }
     }
 
@@ -390,6 +394,7 @@ impl CellData {
             formula: cell.is_formula(),
             formula_text,
             xf: cell.xf_index(),
+            sst: cell.shared_string_index().unwrap_or(u32::MAX),
         })
     }
 }

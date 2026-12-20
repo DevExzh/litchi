@@ -977,6 +977,16 @@ impl Package {
         }
     }
 
+    /// Whether the shared string table contains any text formatting runs.
+    /// This consults only the retained globals, even on a positional source.
+    #[must_use]
+    pub fn has_rich_strings(&self) -> bool {
+        match &self.inner.state {
+            PackageState::Eager { reader, .. } => reader.has_rich_strings,
+            PackageState::Source { workbook, .. } => workbook.has_rich_strings(),
+        }
+    }
+
     /// The source-backed semantic owner, if present.
     #[must_use]
     pub fn source_workbook(&self) -> Option<&SourceBackedWorkbook> {

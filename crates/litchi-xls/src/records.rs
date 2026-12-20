@@ -522,39 +522,56 @@ pub struct SharedStringProperties {
 impl SharedStringProperties {
     /// Split the associated string into text and logical font indices.
     /// The cell font covers any prefix before the first explicit run.
+    /// A formatting change inside a surrogate pair is dropped on read,
+    /// keeping the entire character in the preceding span.
     ///
     /// # Errors
-    /// Returns an error for a boundary outside the text or inside a surrogate pair.
+    /// Returns an error when the supplied text is shorter than a run offset.
     pub fn text_runs<'a>(&self, text: &'a str, cell_font: u16) -> Result<Vec<(&'a str, u16)>> {
-        // [MS-XLS] 2.5.132 FormatRun. Walk the UTF-8 string only once.
-        let mut spans = Vec::new();
-        let mut start = 0;
-        let mut font = cell_font;
-        let mut units = 0;
-        let mut chars = text.char_indices();
-        for run in &self.formatting_runs {
-            let target = usize::from(run.character_index);
-            while units < target {
-                let Some((_, ch)) = chars.next() else {
-                    return Err(Error::InvalidData("rich text run exceeds cell text".into()));
-                };
-                units += ch.len_utf16();
-            }
-            if units != target {
-                return Err(Error::InvalidData("invalid UTF-16 run boundary".into()));
-            }
-            let end = text.len() - chars.as_str().len();
-            if start < end {
-                spans.push((&text[start..end], font));
-            }
-            start = end;
-            font = run.font_index;
-        }
-        if start < text.len() {
-            spans.push((&text[start..], font));
-        }
-        Ok(spans)
+        split_runs(&self.formatting_runs, text, cell_font, false)
     }
+}
+
+/// [MS-XLS] 2.5.132 FormatRun offsets count UTF-16 units. Only the edit
+/// path requires every boundary to be representable in the decoded text.
+pub(crate) fn split_runs<'a>(
+    runs: &[SharedStringFormatRun],
+    text: &'a str,
+    cell_font: u16,
+    editing: bool,
+) -> Result<Vec<(&'a str, u16)>> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut font = cell_font;
+    let mut units = 0;
+    let mut chars = text.chars();
+    for run in runs {
+        let target = usize::from(run.character_index);
+        while units < target {
+            let Some(ch) = chars.next() else {
+                return Err(Error::InvalidData("rich text run exceeds cell text".into()));
+            };
+            units += ch.len_utf16();
+        }
+        if units != target {
+            if editing {
+                return Err(Error::InvalidData(
+                    "a run boundary splits a UTF-16 surrogate pair".into(),
+                ));
+            }
+            continue;
+        }
+        let end = text.len() - chars.as_str().len();
+        if start < end {
+            spans.push((&text[start..end], font));
+        }
+        start = end;
+        font = run.font_index;
+    }
+    if start < text.len() {
+        spans.push((&text[start..], font));
+    }
+    Ok(spans)
 }
 
 /// A BIFF8 `FormatRun` entry.
@@ -614,20 +631,24 @@ impl SharedStringTable {
     /// [`crate::ToleranceReport`] as [`crate::SharedStringDefect`]s.
     pub fn parse_from_records(records: &[RecordRef<'_>], encoding: &Encoding) -> Result<Self> {
         Self::parse_from_records_tolerant(records, encoding, &mut ToleranceReport::default())
+            .map(|(table, _)| table)
     }
 
-    /// [`Self::parse_from_records`], recording every repair in `report`.
+    /// Parse the SST and report whether it contains any formatting runs.
     pub(crate) fn parse_from_records_tolerant(
         records: &[RecordRef<'_>],
         _encoding: &Encoding,
         report: &mut ToleranceReport,
-    ) -> Result<Self> {
+    ) -> Result<(Self, bool)> {
         if records.is_empty() {
-            return Ok(SharedStringTable {
-                strings: Vec::new(),
-                properties: Vec::new(),
-                total_count: 0,
-            });
+            return Ok((
+                SharedStringTable {
+                    strings: Vec::new(),
+                    properties: Vec::new(),
+                    total_count: 0,
+                },
+                false,
+            ));
         }
 
         if records[0].kind().get() != 0x00FC {
@@ -662,10 +683,14 @@ impl SharedStringTable {
         _encoding: &Encoding,
         report: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::parse_cursor(SstCursor::new(segments), report)
+        Self::parse_cursor(SstCursor::new(segments), report).map(|(table, _)| table)
     }
 
-    fn parse_cursor(mut cursor: SstCursor<'_>, report: &mut ToleranceReport) -> Result<Self> {
+    fn parse_cursor(
+        mut cursor: SstCursor<'_>,
+        report: &mut ToleranceReport,
+    ) -> Result<(Self, bool)> {
+        let mut has_rich_strings = false;
         cursor.ensure_current(8, "SST header")?;
         let total_count = cursor.read_u32_continued("SST total count")?;
         let unique_count = cursor.read_u32_continued("SST unique count")?;
@@ -736,6 +761,7 @@ impl SharedStringTable {
             let property = if formatting_runs.is_empty() && phonetic.is_none() {
                 None
             } else {
+                has_rich_strings |= !formatting_runs.is_empty();
                 Some(Box::new(SharedStringProperties {
                     formatting_runs,
                     phonetic,
@@ -746,11 +772,14 @@ impl SharedStringTable {
         }
         report.absorb(std::mem::take(&mut cursor.repairs));
 
-        Ok(SharedStringTable {
-            strings,
-            properties,
-            total_count,
-        })
+        Ok((
+            SharedStringTable {
+                strings,
+                properties,
+                total_count,
+            },
+            has_rich_strings,
+        ))
     }
 }
 
@@ -1230,10 +1259,9 @@ impl<'a> SstCursor<'a> {
     /// Walks `count` formatting runs, validating each one, and hands the ones
     /// inside the text to `S`.
     ///
-    /// This is the only implementation of formatting-run validation. The eager
-    /// table instantiates it with `Vec<SharedStringFormatRun>`; the
-    /// source-backed shared-string walk, which discards what it returns,
-    /// instantiates it with [`MeasuredRuns`] and allocates nothing per string.
+    /// The eager table and the positional index retain valid formatting
+    /// runs. Decoding the text alone uses [`MeasuredRuns`] without allocating
+    /// a second copy.
     ///
     /// The reservation is part of the sink, so the measure sink also drops the
     /// refusal that guarded it: see [`MeasuredRuns`].
@@ -1420,13 +1448,18 @@ pub(crate) struct SharedStringEntryLocation {
 pub(crate) struct SharedStringSstScan {
     pub(crate) segments: Vec<SharedStringSstSegment>,
     pub(crate) entries: Vec<SharedStringEntryLocation>,
+    // Sorted by SST slot. An empty table is the workbook-wide fast path.
+    pub(crate) rich: RichStrings,
 }
+
+type RichStrings = Vec<(u32, Vec<SharedStringFormatRun>)>;
 
 impl SharedStringSstScan {
     pub(crate) fn empty() -> Self {
         Self {
             segments: Vec::new(),
             entries: Vec::new(),
+            rich: Vec::new(),
         }
     }
 }
@@ -1548,12 +1581,13 @@ fn parse_one_shared_string(
     cursor: &mut SstCursor<'_>,
     string_index: usize,
 ) -> Result<String, SharedStringScanError> {
-    walk_one_shared_string::<String>(cursor, string_index)
+    walk_one_shared_string::<String>(cursor, string_index, None)
 }
 
 fn walk_one_shared_string<T: SharedStringText>(
     cursor: &mut SstCursor<'_>,
     string_index: usize,
+    rich: Option<&mut RichStrings>,
 ) -> Result<T, SharedStringScanError> {
     cursor.string_index = string_index;
     cursor
@@ -1594,13 +1628,23 @@ fn walk_one_shared_string<T: SharedStringText>(
 
     let value = T::consume(cursor, character_count, flags & 0x01 != 0)
         .map_err(SharedStringScanError::Biff)?;
-    // Both instantiations discard the runs, so both walk them without the
-    // per-string `Vec`: the checks, their order and their messages are the
-    // eager table's. What differs is the retention and, with it, the
-    // reservation's own refusal -- see `MeasuredRuns`.
-    cursor
-        .walk_formatting_runs::<MeasuredRuns>(run_count, character_count, string_index)
-        .map_err(SharedStringScanError::Biff)?;
+    // Index the runs once, alongside the locator. Decoding an individual
+    // value later never allocates for formatting, even for a rich entry.
+    if run_count != 0
+        && let Some(rich) = rich
+    {
+        let runs = cursor.read_formatting_runs(run_count, character_count, string_index)?;
+        if !runs.is_empty() {
+            rich.try_reserve(1)
+                .map_err(|_| SharedStringScanError::Allocation {
+                    resource: "rich SST index",
+                    requested: rich.len() + 1,
+                })?;
+            rich.push((string_index as u32, runs));
+        }
+    } else {
+        cursor.walk_formatting_runs::<MeasuredRuns>(run_count, character_count, string_index)?;
+    }
     if flags & 0x04 != 0 {
         let extension = cursor
             .read_bytes(extension_length, "shared string ExtRst")
@@ -1708,18 +1752,23 @@ fn scan_shared_string_records_as<T: SharedStringText>(
             resource: "SST entry locator",
             requested: unique_count,
         })?;
+    let mut rich = Vec::new();
     for string_index in 0..unique_count {
         let start = cursor.logical_position();
         // The scan retains offsets, never text, so production walks the string
         // rather than decoding it. The walk refuses the same inputs at the same
         // point in the sequence, with the same typed errors.
-        walk_one_shared_string::<T>(&mut cursor, string_index)?;
+        walk_one_shared_string::<T>(&mut cursor, string_index, Some(&mut rich))?;
         let end = cursor.logical_position();
         entries.push(SharedStringEntryLocation { start, end });
     }
     report.absorb(std::mem::take(&mut cursor.repairs));
 
-    Ok(SharedStringSstScan { segments, entries })
+    Ok(SharedStringSstScan {
+        segments,
+        entries,
+        rich,
+    })
 }
 
 /// Decode one shared string located by a prior scan. The scan already

@@ -1077,3 +1077,73 @@ fn run_on_empty_cell_and_invalid_edits() {
         Some("")
     );
 }
+
+#[test]
+fn surrogate_split_is_dropped_on_read_and_refused_on_edit() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/A1";
+    let mut file = workbook()
+        .set(path, props! {Key::wire("value") => "x"})
+        .unwrap();
+    for (text, flag) in [("😀😀", "bold"), ("y", "italic")] {
+        file = file
+            .add(
+                path,
+                NewNode::wire("run")
+                    .prop(Key::wire("text"), text)
+                    .prop(Key::wire(flag), true),
+            )
+            .unwrap()
+            .file;
+    }
+    let mut bytes = file.to_bytes().unwrap();
+    // Move the last marker from after both emoji to inside the first one.
+    let markers = [0, 0, 0, 0, 1, 0, 1, 0, 5, 0, 2, 0];
+    let pos = bytes
+        .windows(markers.len())
+        .position(|window| window == markers)
+        .unwrap();
+    bytes[pos + 8] = 2;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("surrogate.xls");
+    std::fs::write(&disk, &bytes).unwrap();
+    for file in [
+        litchi_ops::open(&disk).unwrap(),
+        litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &OpenOptions::new().source_mode(SourceMode::Eager),
+        )
+        .unwrap(),
+    ] {
+        let cell = file.get(path).unwrap();
+        assert_eq!(cell.view().child_count().unwrap(), Some(2));
+        assert_eq!(cell.view().text().unwrap().as_deref(), Some("x😀😀y"));
+        assert_eq!(
+            prop(&file, "/Sheet1/A1/run[2]", "text").as_deref(),
+            Some("😀😀y")
+        );
+        assert_eq!(file.query("run").unwrap().count(), 2);
+        let error = file
+            .set("/Sheet1/A1/run[1]", props! {Key::wire("text")=>"a"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("surrogate pair"));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn inline_text_run_refusal_identifies_the_storage() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/biff8/inline-rich.xls"
+    ))
+    .unwrap();
+    let err = file
+        .add(
+            "/sheet[1]/A1",
+            NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "more"),
+        )
+        .unwrap_err();
+    assert!(err.message().contains("inline"), "{}", err.message());
+}

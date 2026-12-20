@@ -461,7 +461,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     ) -> Result<()> {
         finish(self.file, || {
             match (parent.item(), step.kind) {
-                (Item::Cell(_), Kind::Run) => out.kind("run", super::runs::list(parent)?.len()),
+                (Item::Cell(_), Kind::Run) => out.kind("run", super::runs::spans(parent)?.len()),
                 (Item::Workbook, Kind::Sheet) => out.kind("sheet", tab_count(self.file)?),
                 (Item::Workbook, Kind::NamedRange) => {
                     out.kind("namedrange", super::node::defined_names(self.file)?.len());

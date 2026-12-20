@@ -99,11 +99,14 @@ pub(crate) struct XlsState {
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
     links: links::Links,
+    // Skip even the grid lookup on cell views of a plain workbook.
+    has_runs: bool,
 }
 
 impl XlsState {
     fn new(package: Package) -> Self {
         Self {
+            has_runs: package.has_rich_strings(),
             package,
             sheet_catalog: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
@@ -1113,6 +1116,28 @@ mod tests {
                 error.leaf(),
                 crate::error::Source::XlsSource(SourceBackedError::SourceChanged { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn cell_run_views_do_not_require_eager_materialization() {
+        use litchi_xls::{SourceBackedLimits, SourceBackedOptions};
+        for (name, cell, count) in [
+            ("Simple.xls", "/sheet[1]/A1", 0),
+            ("ConditionalFormattingSamples.xls", "/sheet[1]/B5", 3),
+        ] {
+            let limits = SourceBackedLimits::default().with_max_materialize_bytes(1);
+            let source = SourceBackedWorkbook::from_read_at_with_options(
+                Arc::new(litchi_core::OwnedSource::new(fixture(name))),
+                SourceBackedOptions::new().limits(limits),
+            )
+            .unwrap();
+            let file = crate::File::Xls(Xls::from_source(source).unwrap());
+            for _ in 0..2 {
+                let node = file.get(cell).unwrap();
+                assert_eq!(node.view().child_count().unwrap(), Some(count));
+                assert_eq!(node.view().children().count(), count as usize);
+            }
         }
     }
 

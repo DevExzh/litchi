@@ -37,6 +37,8 @@ impl Edit {
         cell: Reference,
         edit: RunEdit<'_>,
     ) -> Result<usize> {
+        const INLINE: &str =
+            "inline text and inline rich strings are not supported for run editing";
         let next = self.next_operation()?;
         self.ensure_ready()?;
         let mut catalog = globals(&self.stream)?;
@@ -48,6 +50,7 @@ impl Edit {
             &[(sheet, cell)],
             styles.xfs.len(),
             Some(&mut styles.font_references),
+            INLINE,
         )?;
         if locations.strings.is_empty()
             && self.operations == 0
@@ -81,7 +84,14 @@ impl Edit {
                 .workbook_stream()?
                 .to_vec();
             catalog = globals(&output)?;
-            locations = resolve(&output, &catalog, &[(sheet, cell)], styles.xfs.len(), None)?;
+            locations = resolve(
+                &output,
+                &catalog,
+                &[(sheet, cell)],
+                styles.xfs.len(),
+                None,
+                INLINE,
+            )?;
         }
         let &slot = locations
             .strings
@@ -112,7 +122,9 @@ impl Edit {
                     "phonetic text requires matching pronunciation mappings",
                 ));
             },
-            Some(p) => p.text_runs(source, base)?,
+            Some(p) => crate::records::split_runs(&p.formatting_runs, source, base, true).map_err(
+                |_| unsupported("cannot edit a run boundary that splits a UTF-16 surrogate pair"),
+            )?,
             None if matches!(edit, RunEdit::Insert { .. }) => {
                 if source.is_empty() {
                     Vec::new()
