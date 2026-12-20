@@ -833,6 +833,17 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(feature), Some(step)) if feature.kind == Kind::Run => {
+                let super::features::Data::Run(run) = &feature.data else {
+                    return NodePath::ROOT;
+                };
+                NodePath::inline(&[
+                    PathStep::at("sheet", Position::new(self.sheet)),
+                    PathStep::cell(run.at.column(), run.at.row()),
+                    step,
+                ])
+                .unwrap_or(NodePath::ROOT)
+            },
             (Item::Feature(feature), Some(step)) if feature.parent_chart().is_some() => {
                 NodePath::inline(&[
                     PathStep::at("sheet", Position::new(self.sheet)),
@@ -894,13 +905,9 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Workbook => super::nav::tab_count(self.file)?,
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
-                Item::Cell(_) | Item::Range(_) | Item::Column(_) => {
-                    if matches!(self.item, Item::Range(_)) {
-                        Children::count(self, options)?
-                    } else {
-                        0
-                    }
-                },
+                Item::Column(_) => 0,
+                Item::Cell(_) => super::runs::list(self)?.len(),
+                Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
             };
             Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

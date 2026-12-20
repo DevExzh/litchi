@@ -308,7 +308,11 @@ impl<'f> Children<'f> {
                 sheet: node.sheet_position(),
                 items: chart.chart_children().to_vec().into_iter(),
             },
-            Item::Cell(_) | Item::NamedRange(_) | Item::Feature(_) => State::Done,
+            Item::Cell(_) => State::Features {
+                sheet: node.sheet_position(),
+                items: super::runs::list(node)?.into_iter(),
+            },
+            Item::NamedRange(_) | Item::Feature(_) => State::Done,
         };
         Ok(Self::new(file, state))
     }
@@ -355,6 +359,10 @@ impl<'f> Children<'f> {
     fn walk_children(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
         let file = node.file();
         let state = match node.item() {
+            Item::Cell(_) if kinds.contains(Kind::Run) => State::Features {
+                sheet: node.sheet_position(),
+                items: super::runs::list(node)?.into_iter(),
+            },
             Item::Workbook if kinds.contains(Kind::Sheet) => State::Sheets {
                 next: 0,
                 count: super::nav::tab_count(file)?,
