@@ -68,6 +68,12 @@
 //!   column break starts a new paragraph. Pages places tables and text
 //!   boxes at their body anchors and includes notes and nonempty header
 //!   and footer slots.
+//! - DOCX paragraphs styled as `Code`, `CodeBlock` or `Preformatted` use
+//!   fenced code blocks. A list item keeps its marker and uses inline
+//!   code with `<br>` between lines. Both forms keep visible text, including
+//!   link labels, and omit link destinations and inline formatting.
+//!   In prose, whitespace at the edges of bold, italic and strikethrough
+//!   spans goes outside the Markdown delimiters.
 //! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
 //!   section per slide, separated by thematic breaks. PPTX and Keynote
 //!   keep tables between the surrounding text blocks. Keynote includes
