@@ -38,10 +38,10 @@ pub struct PresentationSettings {
     pub use_timings: Option<bool>,
 }
 
-type Fields<'a> = &'a [(&'static str, Option<String>)];
+type Fields<'a> = &'a [(&'static str, Option<&'a str>)];
 
-fn flag(value: Option<bool>) -> Option<String> {
-    value.map(|b| if b { "1" } else { "0" }.to_owned())
+fn flag(value: Option<bool>) -> Option<&'static str> {
+    value.map(|b| if b { "1" } else { "0" })
 }
 
 // ECMA-376 §19.2.1.39, §19.2.1.28 and §19.2.1.30. Only direct children
@@ -202,10 +202,16 @@ impl<'a> Tags<'a> {
         let root_name = std::str::from_utf8(qname.as_ref())
             .map_err(|_| invalid("invalid settings root name"))?;
         let prefix = &root_name[..root_name.len() - root.local_name().as_ref().len()];
-        let mut edits = Vec::new();
+        // At most nine settings per part. Keep coincident insertions in
+        // schema order, including prnPr and showPr in an empty root.
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut queue = |span: Range<usize>, text| {
+            let index = edits.partition_point(|(r, _)| r.start <= span.start);
+            edits.insert(index, (span, text));
+        };
         for (index, (name, fields)) in groups.iter().enumerate() {
             let mut extra = String::new();
-            for (key, value) in *fields {
+            for &(key, value) in *fields {
                 let Some(value) = value else { continue };
                 if index != 0 && self.wrapped {
                     return Err(invalid(
@@ -215,20 +221,17 @@ impl<'a> Tags<'a> {
                 if let Some((range, _)) = &self.tags[index]
                     && let Some(old) = self.attr(index, key)?
                 {
-                    if old != *value
-                        && !matches!(
-                            (old.as_str(), value.as_str()),
-                            ("true", "1") | ("false", "0")
-                        )
+                    if old != value
+                        && !matches!((old.as_str(), value), ("true", "1") | ("false", "0"))
                     {
                         let span = crate::opened::geometry::raw_attribute_value_span(
                             &data[range.clone()],
                             key.as_bytes(),
                         )?;
-                        edits.push((
+                        queue(
                             range.start + span.start..range.start + span.end,
-                            value.clone(),
-                        ));
+                            value.to_owned(),
+                        );
                     }
                 } else {
                     extra.push_str(&format!(r#" {key}="{value}""#));
@@ -239,18 +242,19 @@ impl<'a> Tags<'a> {
             }
             if let Some((range, tag)) = &self.tags[index] {
                 let at = range.start + 1 + tag.name().as_ref().len();
-                edits.push((at..at, extra));
+                queue(at..at, extra);
             } else {
                 let at = self.insert[index];
-                edits.push((at..at, format!("<{prefix}{name}{extra}/>")));
+                queue(at..at, format!("<{prefix}{name}{extra}/>"));
             }
         }
         let at = root_range.end - 2;
-        if data[root_range.clone()].ends_with(b"/>") && edits.iter().any(|(r, _)| r.start == at) {
-            edits.insert(0, (at..at, ">".into()));
+        if data[root_range.clone()].ends_with(b"/>")
+            && let Some(index) = edits.iter().position(|(r, _)| r.start == at)
+        {
+            edits.insert(index, (at..at, ">".into()));
             edits.push((at..root_range.end, format!("</{root_name}>")));
         }
-        edits.sort_by_key(|(r, _)| r.start);
         let mut out = Vec::with_capacity(data.len());
         let mut pos = 0;
         for (r, value) in edits {
@@ -395,7 +399,10 @@ impl Edit {
                 (
                     "presentation",
                     &[
-                        ("firstSlideNum", s.first_slide_number.map(|v| v.to_string())),
+                        (
+                            "firstSlideNum",
+                            s.first_slide_number.map(|v| v.to_string()).as_deref(),
+                        ),
                         ("compatMode", flag(s.compatibility_mode)),
                         ("rtl", flag(s.right_to_left)),
                         (
@@ -407,9 +414,9 @@ impl Edit {
                 (
                     "sldSz",
                     &[
-                        ("cx", s.width.map(|v| v.to_string())),
-                        ("cy", s.height.map(|v| v.to_string())),
-                        ("type", s.slide_type.map(|v| v.xml_token().to_owned())),
+                        ("cx", s.width.map(|v| v.to_string()).as_deref()),
+                        ("cy", s.height.map(|v| v.to_string()).as_deref()),
+                        ("type", s.slide_type.map(pp::SlideSizeType::xml_token)),
                     ],
                 ),
             ],
@@ -429,8 +436,8 @@ impl Edit {
             }
         }
         let print: Fields<'_> = &[
-            ("prnWhat", s.print_output.map(|v| v.xml_token().to_owned())),
-            ("clrMode", s.color_mode.map(|v| v.xml_token().to_owned())),
+            ("prnWhat", s.print_output.map(pp::PrintOutput::xml_token)),
+            ("clrMode", s.color_mode.map(pp::PrintColorMode::xml_token)),
             ("frameSlides", flag(s.frame_slides)),
             ("hiddenSlides", flag(s.hidden_slides)),
             ("scaleToFitPaper", flag(s.scale_to_fit_paper)),
