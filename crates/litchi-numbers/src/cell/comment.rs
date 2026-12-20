@@ -6,9 +6,11 @@
 //! direct replies ([`transaction::Edit`](crate::cell::comment::transaction::Edit)).
 
 pub use crate::package::comments::{
-    Comment, CommentAuthor, CommentReply, CommentReplyIndex, CommentTimestamp, Commit, Diagnostics,
-    Edit, Error, LimitKind, Patch, Path, Refusal,
+    Attachment, AuthorIdentity, Comment, CommentAuthor, CommentReply, CommentReplyIndex,
+    CommentTimestamp, Commit, Diagnostics, Edit, Error, LimitKind, Mention, Patch, Path, Refusal,
 };
+
+pub use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 
 /// Selector-first exact-source transactions for direct comment replies.
 pub mod transaction {

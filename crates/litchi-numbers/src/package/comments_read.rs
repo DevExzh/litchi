@@ -1,32 +1,29 @@
 //! Bounded semantic readers for Numbers comment metadata.
 //!
-//! Archive object lookup stays in the parent comment adapter. This module
-//! owns only the borrowed Buffa author projection and its fallible copies, so
-//! native identifiers never become part of the public value model.
+//! Check the document registry separately from the direct author reference.
+
+use std::sync::Arc;
 
 use litchi_iwa_common::WireLimits;
+use litchi_iwa_common::color::{RgbColorSpace, Rgba};
+use litchi_iwa_common::comment::AuthorId;
 use litchi_iwa_protos::annotation_author_codec;
 
-use super::{CommentAuthor, Error, LimitKind, Path};
+use super::{
+    Attachment, AuthorDetails, AuthorIdentity, CommentAuthor, Error, LimitKind, Package, Path,
+};
+use crate::package::table_headers::resolve::{local_reference_identifier, singular_length_payload};
 
 const MAX_AUTHOR_NESTING: u32 = 64;
 
-/// Decode one strict annotation-author payload into archive-free display
-/// metadata. The returned strings are bounded copies; no reference into the
-/// source payload escapes this function.
-pub(super) fn decode_author(
-    data: &[u8],
-    max_text: usize,
-    max_references: usize,
-    path: Path,
-) -> Result<(CommentAuthor, usize), Error> {
+fn options(data: &[u8], max_references: usize) -> annotation_author_codec::DecodeOptions {
     let source_bytes = data.len().clamp(1, WireLimits::MAX_INPUT_BYTES);
     let fields = data.len().clamp(1, WireLimits::MAX_FIELDS);
     let work = data
         .len()
         .saturating_mul(64)
         .clamp(1, WireLimits::MAX_REWRITE_WORK);
-    let options = annotation_author_codec::DecodeOptions::new(
+    annotation_author_codec::DecodeOptions::new(
         source_bytes,
         fields,
         work,
@@ -38,7 +35,75 @@ pub(super) fn decode_author(
         // name and public ID below.
         source_bytes,
         fields,
+    )
+}
+
+// A legacy package can have a usable direct author without a registry.
+// Follow the embedded TN, TSA and TSK documents to avoid unrelated registries.
+fn registered_authors(source: &Package) -> Option<Vec<u64>> {
+    let state = &source.state;
+    let mut payload = Package::root_document_payload(&state.components).ok()?;
+    for field in [8, 1, 7] {
+        payload = singular_length_payload(payload, field).ok()?;
+    }
+    let id = local_reference_identifier(payload).ok()?;
+    let storage = state.index.resolve_ref_id(&state.components, id).ok()??;
+    let [message] = storage.messages else {
+        return None;
+    };
+    // TSK.AnnotationAuthorStorageArchive
+    if message.type_ != 213 {
+        return None;
+    }
+    let registry = annotation_author_codec::decode_annotation_author_storage(
+        &message.data,
+        options(&message.data, state.options.semantic().max_references()),
+    )
+    .ok()?;
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(registry.author_ref_count()).ok()?;
+    ids.extend(
+        registry
+            .author_refs()
+            .filter(|r| {
+                r.deprecated_is_external() != Some(true) && r.deprecated_type().unwrap_or(0) == 0
+            })
+            .map(|r| r.identifier()),
     );
+    ids.sort_unstable();
+    Some(ids)
+}
+
+fn rgb(color: annotation_author_codec::ColorSnapshot) -> Option<Rgba> {
+    if color.model() != 1 {
+        return None;
+    }
+    let space = match color.rgbspace() {
+        None | Some(1) => RgbColorSpace::Srgb,
+        Some(2) => RgbColorSpace::DisplayP3,
+        _ => return None,
+    };
+    Rgba::new(
+        color.red()?,
+        color.green()?,
+        color.blue()?,
+        color.alpha().unwrap_or(1.0),
+        space,
+    )
+    .ok()
+}
+
+/// Decode one strict annotation-author payload into archive-free display
+/// metadata. The returned strings are bounded copies; no reference into the
+/// source payload escapes this function.
+pub(super) fn decode_author(
+    source: &Package,
+    identifier: u64,
+    data: &[u8],
+    max_text: usize,
+    path: Path,
+) -> Result<(CommentAuthor, usize), Error> {
+    let options = options(data, source.state.options.semantic().max_references());
     let (snapshot, _report) =
         annotation_author_codec::decode_annotation_author_with_report(data, options)
             .map_err(|error| map_error(error, path))?;
@@ -52,7 +117,56 @@ pub(super) fn decode_author(
         .public_id()
         .map(|value| copy_text(value, max_text, &mut retained, path))
         .transpose()?;
-    Ok((CommentAuthor::new(display_name, public_id), retained))
+    let ids = source
+        .state
+        .comment_author_ids
+        .get_or_init(|| registered_authors(source).unwrap_or_default());
+    let identity = AuthorId::new(identifier)
+        .filter(|_| ids.binary_search(&identifier).is_ok())
+        .map(AuthorIdentity);
+    let author = AuthorDetails {
+        display_name,
+        public_id,
+        identity,
+        color: snapshot.color().and_then(rgb),
+    };
+    Ok((CommentAuthor(Arc::new(author)), retained))
+}
+
+// CommentStorageArchive has no attachment field. A single-message storage
+// declares resource IDs in its message header and may mirror them per field.
+pub(super) fn attachments(
+    source: &Package,
+    component: usize,
+    object: usize,
+    path: Path,
+) -> Result<Option<Arc<[Attachment]>>, Error> {
+    let Some(info) = source
+        .state
+        .components
+        .catalog()
+        .get_index(component)
+        .and_then(|c| c.archive().objects.get(object))
+        .and_then(|o| o.archive_info.message_infos.first())
+        .filter(|info| info.type_ == super::COMMENT_STORAGE_MESSAGE_TYPE)
+    else {
+        return Ok(None);
+    };
+    let mut ids = Vec::new();
+    for &id in info
+        .data_references
+        .iter()
+        .chain(info.field_infos.iter().flat_map(|f| &f.data_references))
+    {
+        if id != 0 {
+            ids.try_reserve(1)
+                .map_err(|_| Error::Allocation { amount: 1, path })?;
+            ids.push(Attachment(id));
+        }
+    }
+    ids.sort_unstable_by_key(|attachment| attachment.0);
+    ids.dedup();
+    Ok((!ids.is_empty()).then(|| ids.into()))
 }
 
 fn copy_text(
