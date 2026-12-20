@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use litchi_core::{ExecutionContext, ExecutionError, Selector as CoreSelector};
+use litchi_ooxml_common::mce;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{
     OpcPackage, PackURI, Relationship, Relationships, SourceBackedPackage, SourceTopologyPlan,
@@ -13,7 +14,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::codec::ParsedHyperlink;
+use super::codec::{ParsedHyperlink, conditional_links, decoded_namespace};
 use super::model::Hyperlink;
 use crate::error::{Error, Result, allocation, invalid};
 use crate::source_payload::SourcePayload;
@@ -22,7 +23,7 @@ use crate::{Selector, WorksheetKind, raw};
 
 const MAIN_NAMESPACE: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const STRICT_MAIN_NAMESPACE: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
-const MCE_NAMESPACE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
+const X14_NAMESPACE: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 
 /// Semantic worksheet hyperlinks plus the exact source owner closure.
 #[derive(Clone, Debug)]
@@ -689,8 +690,10 @@ fn copy_boxed(value: &str, resource: &'static str) -> Result<Box<str>> {
 }
 
 fn validate_surface(workbook_xml: &[u8], worksheet_xml: &[u8]) -> Result<bool> {
-    reject_mce(workbook_xml, "workbook")?;
-    validate_hyperlink_owner(worksheet_xml)?;
+    if mce::mentions_namespace(workbook_xml) {
+        validate_owners(workbook_xml, Part::Workbook)?;
+    }
+    validate_owners(worksheet_xml, Part::Worksheet)?;
     let workbook_protection =
         crate::workbook_metadata::protection::parse_workbook_protection(workbook_xml)?;
     let worksheet_protection = crate::sheet_protection::parse_protection(worksheet_xml)?;
@@ -702,19 +705,16 @@ fn validate_surface(workbook_xml: &[u8], worksheet_xml: &[u8]) -> Result<bool> {
     Ok(protected)
 }
 
-fn reject_mce(xml: &[u8], owner: &str) -> Result<()> {
-    // Literally or through a declaration spelled with references, which the
-    // namespace comparisons of the scan cannot see.
-    if litchi_ooxml_common::mce::mentions_namespace(xml) {
-        return Err(invalid(format!(
-            "XLSX {owner} hyperlink editing refuses markup-compatibility content"
-        )));
-    }
-    Ok(())
+enum Part {
+    Workbook,
+    Worksheet,
 }
 
-fn validate_hyperlink_owner(xml: &[u8]) -> Result<()> {
-    reject_mce(xml, "worksheet")?;
+// ECMA-376 Part 3 lets consumers select different branches. Inspect the
+// source before selection so even an inactive branch cannot change the
+// selected sheet, its protection or the set of links being edited.
+fn validate_owners(xml: &[u8], part: Part) -> Result<()> {
+    let mut alternate_depth = None;
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().check_end_names = false;
     reader.config_mut().trim_text(false);
@@ -724,30 +724,39 @@ fn validate_hyperlink_owner(xml: &[u8]) -> Result<()> {
     loop {
         let (namespace, event) = reader
             .read_resolved_event()
-            .map_err(|error| invalid(format!("invalid XLSX worksheet hyperlink XML: {error}")))?;
+            .map_err(|error| invalid(format!("invalid XLSX hyperlink source XML: {error}")))?;
+        let start = matches!(event, Event::Start(_));
         match event {
-            Event::Start(element) => {
-                validate_owner_element(
-                    depth,
-                    element.name().local_name().as_ref(),
-                    resolve_namespace(&namespace),
-                    &mut owner_depth,
-                    &mut owner_seen,
-                )?;
-                depth = depth
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("XLSX worksheet hyperlink XML depth overflows usize"))?;
-            },
-            Event::Empty(element) => {
-                let local = element.name().local_name();
-                validate_owner_element(
-                    depth,
-                    local.as_ref(),
-                    resolve_namespace(&namespace),
-                    &mut owner_depth,
-                    &mut owner_seen,
-                )?;
-                if local.as_ref() == b"hyperlinks" {
+            Event::Start(element) | Event::Empty(element) => {
+                let local = element.local_name();
+                let local = local.as_ref();
+                let namespace = resolve_namespace(&namespace);
+                if alternate_depth.is_some() {
+                    validate_branch_element(&part, local, namespace)?;
+                } else if local == b"AlternateContent"
+                    && let Some(uri) = namespace
+                    && decoded_namespace(uri)? == mce::NAMESPACE
+                {
+                    if owner_depth.is_some() {
+                        return Err(conditional_links());
+                    }
+                    if start {
+                        alternate_depth = Some(depth);
+                    }
+                } else if matches!(part, Part::Worksheet) {
+                    validate_owner_element(
+                        depth,
+                        local,
+                        namespace,
+                        &mut owner_depth,
+                        &mut owner_seen,
+                    )?;
+                }
+                if start {
+                    depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("XLSX hyperlink XML depth overflows usize"))?;
+                } else if local == b"hyperlinks" {
                     owner_depth = None;
                 }
             },
@@ -761,6 +770,9 @@ fn validate_hyperlink_owner(xml: &[u8]) -> Result<()> {
                     owner_depth = None;
                 }
                 depth -= 1;
+                if alternate_depth == Some(depth) {
+                    alternate_depth = None;
+                }
             },
             Event::Text(text) => {
                 if owner_depth.is_some()
@@ -786,6 +798,24 @@ fn validate_hyperlink_owner(xml: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn validate_branch_element(part: &Part, local: &[u8], namespace: Option<&[u8]>) -> Result<()> {
+    let Some(uri) = namespace else { return Ok(()) };
+    let uri = decoded_namespace(uri)?;
+    if !(matches!(uri.as_bytes(), MAIN_NAMESPACE | STRICT_MAIN_NAMESPACE)
+        || (local == b"protectedRanges" && uri == X14_NAMESPACE))
+    {
+        return Ok(());
+    }
+    match (part, local) {
+        (Part::Worksheet, b"hyperlinks" | b"hyperlink") => Err(conditional_links()),
+        (Part::Workbook, b"sheets" | b"sheet" | b"workbookProtection")
+        | (Part::Worksheet, b"sheetProtection" | b"protectedRanges") => Err(Error::Unsupported {
+            feature: "hyperlink editing with sheet selection or protection inside mc:AlternateContent",
+        }),
+        _ => Ok(()),
+    }
+}
+
 fn validate_owner_element(
     depth: usize,
     local: &[u8],
@@ -793,11 +823,6 @@ fn validate_owner_element(
     owner_depth: &mut Option<usize>,
     owner_seen: &mut bool,
 ) -> Result<()> {
-    if namespace == Some(MCE_NAMESPACE) {
-        return Err(invalid(
-            "XLSX worksheet hyperlink editing refuses markup-compatibility content",
-        ));
-    }
     if let Some(expected_depth) = *owner_depth {
         if depth != expected_depth
             || local != b"hyperlink"
