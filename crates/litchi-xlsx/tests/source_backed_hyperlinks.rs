@@ -17,6 +17,7 @@ use soapberry_zip::{PreservationIndex, ZipArchive};
 
 const SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const PACKAGE_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const MAIN: &str = "/xl/workbook.xml";
 const SHEET: &str = "/xl/worksheets/sheet1.xml";
@@ -780,6 +781,87 @@ fn assert_only_sheet_members_changed(source: &[u8], output: &[u8]) {
             continue;
         }
         assert_eq!(output_raw.get(name), Some(member), "raw member {name}");
+    }
+}
+
+fn first_sheet_xml(bytes: &[u8]) -> String {
+    let package = OpcPackage::from_bytes(bytes, SourceLimits::default()).unwrap();
+    let part = package.get_part(&PackURI::new(SHEET).unwrap()).unwrap();
+    std::str::from_utf8(part.blob()).unwrap().to_owned()
+}
+
+#[test]
+fn excel_controls_and_embedded_objects_survive_hyperlink_edits() {
+    for source in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-form-controls.xlsx")
+            .as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-links-objects.xlsx")
+            .as_slice(),
+    ] {
+        let original = first_sheet_xml(source);
+        assert!(original.contains("<mc:AlternateContent"));
+        let first = external("A1", EXTERNAL_TARGET, None, None);
+        let second = external("A2", NEW_EXTERNAL_TARGET, None, None);
+        let mut edit = open(source).edit_hyperlinks("Sheet1").unwrap();
+        edit.put(first.clone()).unwrap();
+        let inserted = commit_bytes(&edit.commit().unwrap());
+
+        let mut edit = open(&inserted).edit_hyperlinks("Sheet1").unwrap();
+        edit.replace_at(first.reference().clone(), second.clone())
+            .unwrap();
+        let replaced = commit_bytes(&edit.commit().unwrap());
+        for (output, link) in [(&inserted, first), (&replaced, second.clone())] {
+            assert_eq!(eager_links(output), [link]);
+            assert_only_sheet_members_changed(source, output);
+            let xml = first_sheet_xml(output);
+            let (before, rest) = xml.split_once("<hyperlinks").unwrap();
+            let (_, after) = rest.split_once("</hyperlinks>").unwrap();
+            assert!(after.starts_with("<pageMargins"));
+            assert_eq!(format!("{before}{after}"), original);
+        }
+
+        let mut edit = open(&replaced).edit_hyperlinks("Sheet1").unwrap();
+        assert_eq!(
+            edit.remove(second.reference().clone()).unwrap(),
+            Some(second)
+        );
+        let removed = commit_bytes(&edit.commit().unwrap());
+        assert_eq!(first_sheet_xml(&removed), original);
+        assert_eq!(sheet_relationships(&removed), sheet_relationships(source));
+        assert_only_sheet_members_changed(source, &removed);
+    }
+}
+
+#[test]
+fn insertion_respects_every_alternative_and_keeps_wrappers_intact() {
+    let before = r#"<m:AlternateContent><m:Choice Requires="u"><dataValidations/></m:Choice><m:Fallback/></m:AlternateContent>"#;
+    let after = r#"<m:AlternateContent><m:Choice Requires="u"><controls/></m:Choice><m:Fallback><extLst/></m:Fallback></m:AlternateContent>"#;
+    let xml = format!(
+        r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/>{before}{after}</worksheet>"#
+    );
+    let source = fixture_with_parts(xml.clone(), None, false);
+    let mut edit = open(&source).edit_hyperlinks("Sheet1").unwrap();
+    edit.put(internal("A1", "Sheet1!B2", None, None)).unwrap();
+    let output = commit_bytes(&edit.commit().unwrap());
+    let links = r#"<hyperlinks><hyperlink ref="A1" location="Sheet1!B2"/></hyperlinks>"#;
+    assert_eq!(
+        first_sheet_xml(&output),
+        xml.replace(after, &format!("{links}{after}"))
+    );
+}
+
+#[test]
+fn refuses_branch_dependent_hyperlinks_even_in_an_unselected_choice() {
+    let links = r#"<hyperlinks><hyperlink ref="A1" location="Sheet1!B2"/></hyperlinks>"#;
+    for (choice, fallback) in [(links, ""), ("", links), (links, links)] {
+        let xml = format!(
+            r#"<worksheet xmlns="{SML}" xmlns:m="{MC}" xmlns:u="urn:future"><sheetData/><m:AlternateContent><m:Choice Requires="u">{choice}</m:Choice><m:Fallback>{fallback}</m:Fallback></m:AlternateContent></worksheet>"#
+        );
+        let source = fixture_with_parts(xml, None, false);
+        assert!(matches!(
+            open(&source).edit_hyperlinks("Sheet1"),
+            Err(Error::Unsupported { feature }) if feature.contains("AlternateContent")
+        ));
     }
 }
 
