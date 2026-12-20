@@ -132,7 +132,7 @@ use std::fmt;
 use std::fs::{Metadata, OpenOptions as FsOpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::package::SharedBytes;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog};
@@ -623,6 +623,7 @@ struct State {
     components: Components,
     index: Index,
     document: Workbook,
+    comment_author_ids: OnceLock<Vec<u64>>,
     options: Profile,
     /// The cell-format engines' package-level proofs.
     proofs: PackageProofs,
@@ -858,6 +859,7 @@ impl Package {
                 components,
                 index,
                 document,
+                comment_author_ids: OnceLock::new(),
                 options,
                 proofs,
             }),
