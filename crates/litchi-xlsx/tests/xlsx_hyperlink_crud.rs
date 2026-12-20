@@ -1,11 +1,13 @@
 use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{PackURI, TargetMode};
-use litchi_xlsx::{Hyperlink, HyperlinkReference, Package};
+use litchi_xlsx::{Hyperlink, HyperlinkReference, Package, SourceBackedWorkbook};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT_MAIN: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 
 fn workbook() -> Package {
     Package::new().unwrap()
@@ -217,6 +219,117 @@ fn hyperlink_edit_refuses_unknown_owner_markup() {
     let mut edit = base.edit().unwrap();
     let mut sheet = edit.sheet("Sheet1").unwrap().unwrap();
     assert!(sheet.put_hyperlink(internal("A1", "Sheet1!C3")).is_err());
+}
+
+fn with_sheet_children(children: &str) -> Package {
+    let mut raw = workbook().into_plain_opc();
+    let uri = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}" xmlns:mc="{MC}" xmlns:x14="{X14}" xmlns:u="urn:future"><sheetData/>{children}</worksheet>"#
+    );
+    raw.get_part_mut(&uri).unwrap().set_blob(xml.into_bytes());
+    Package::from_opc(raw).unwrap()
+}
+
+fn put_link(base: &Package) -> litchi_xlsx::Result<Package> {
+    let mut edit = base.edit()?;
+    edit.sheet("Sheet1")?
+        .unwrap()
+        .put_hyperlink(internal("A1", "Sheet1!B2"))?;
+    Ok(edit.commit()?.into_package())
+}
+
+#[test]
+fn both_editors_refuse_branch_links_under_literal_and_escaped_namespaces() {
+    for uri in [MAIN.to_owned(), MAIN.replace("/main", "&#47;main")] {
+        for payload in [
+            r#"<s:hyperlinks><s:hyperlink ref="Z9" location="Sheet1!A1"/></s:hyperlinks>"#,
+            r#"<s:hyperlink ref="Z9" location="Sheet1!A1"/>"#,
+            r#"<controls><mc:AlternateContent><mc:Choice Requires="x14"><s:hyperlinks/></mc:Choice></mc:AlternateContent></controls>"#,
+        ] {
+            let base = with_sheet_children(&format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="x14" xmlns:s="{uri}">{payload}</mc:Choice></mc:AlternateContent>"#
+            ));
+            let bytes = base.to_bytes().unwrap();
+            assert!(
+                matches!(
+                    put_link(&base),
+                    Err(litchi_xlsx::Error::Unsupported { feature }) if feature.contains("AlternateContent")
+                ),
+                "Package accepted or misclassified {payload} with {uri}"
+            );
+            let source = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+            assert!(
+                matches!(
+                    source.edit_hyperlinks("Sheet1"),
+                    Err(litchi_xlsx::Error::Unsupported { feature }) if feature.contains("AlternateContent")
+                ),
+                "source-backed editor accepted or misclassified {payload} with {uri}"
+            );
+        }
+    }
+}
+
+#[test]
+fn foreign_branch_payload_blocks_insertion_like_a_direct_child() {
+    for children in [
+        "<u:future/>",
+        r#"<mc:AlternateContent><mc:Choice Requires="u"><u:future/></mc:Choice></mc:AlternateContent>"#,
+    ] {
+        let base = with_sheet_children(children);
+        assert!(matches!(
+            put_link(&base),
+            Err(litchi_xlsx::Error::Invalid(message)) if message.contains("unknown direct worksheet children")
+        ));
+        let bytes = base.to_bytes().unwrap();
+        let source = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+        let mut edit = source.edit_hyperlinks("Sheet1").unwrap();
+        edit.put(internal("A1", "Sheet1!B2")).unwrap();
+        assert!(matches!(
+            edit.commit(),
+            Err(litchi_xlsx::Error::Invalid(message)) if message.contains("unknown direct worksheet children")
+        ));
+    }
+}
+
+#[test]
+fn package_insertion_requires_a_common_position_across_branches() {
+    let base = with_sheet_children(
+        r#"<mc:AlternateContent><mc:Choice Requires="x14"><controls/></mc:Choice><mc:Fallback><dataValidations/></mc:Fallback></mc:AlternateContent>"#,
+    );
+    assert!(matches!(
+        put_link(&base),
+        Err(litchi_xlsx::Error::Unsupported { feature }) if feature.contains("common position")
+    ));
+}
+
+#[test]
+fn package_preserves_excel_controls_and_ole_objects_when_inserting_links() {
+    let sheet = "xl/worksheets/sheet1.xml";
+    for bytes in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-form-controls.xlsx")
+            .as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-links-objects.xlsx")
+            .as_slice(),
+    ] {
+        let original = String::from_utf8(zip_member(bytes, sheet).unwrap()).unwrap();
+        assert!(original.contains("<mc:AlternateContent"));
+        let edited = put_link(&Package::from_bytes(bytes).unwrap()).unwrap();
+        let output = edited.to_bytes().unwrap();
+        assert_eq!(
+            links(&Package::from_bytes(&output).unwrap()),
+            [internal("A1", "Sheet1!B2")]
+        );
+        let xml = String::from_utf8(zip_member(&output, sheet).unwrap()).unwrap();
+        let (before, rest) = xml.split_once("<hyperlinks>").unwrap();
+        let (_, after) = rest.split_once("</hyperlinks>").unwrap();
+        assert!(after.starts_with("<pageMargins"));
+        // Package serialization drops the line break after the XML declaration.
+        // Compare the entire worksheet element outside the inserted links.
+        let before = &before[before.find("<worksheet").unwrap()..];
+        let original = &original[original.find("<worksheet").unwrap()..];
+        assert_eq!(format!("{before}{after}"), original);
+    }
 }
 
 #[test]
