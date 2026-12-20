@@ -5104,6 +5104,7 @@ impl Edit {
             Some(Target::Added(index)) => Some(index),
             Some(Target::Base(_)) | None => None,
         };
+        let created_change_start = changes.len();
         let mut created = codec::create_sheets(
             &base,
             added,
@@ -5891,6 +5892,14 @@ impl Edit {
             )?;
         }
         let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        if !effective_renames.is_empty() {
+            // A new sheet can reuse a renamed sheet's source name. Resolve
+            // each owner in its own catalog, then read the final XML and
+            // relationships together, including any newly allocated IDs.
+            let (existing, created) = changes.split_at_mut(created_change_start);
+            refresh_hyperlink_changes(existing, &base, &workbook)?;
+            refresh_hyperlink_changes(created, &workbook, &workbook)?;
+        }
         if let Some(appended) = appended {
             appended.adopt(&workbook);
         } else {
@@ -7624,6 +7633,48 @@ fn validate_store_style_count(store: &crate::cell::Store, len: u32) -> Result<()
             entry.first,
             entry.properties.style.unwrap_or_default()
         )));
+    }
+    Ok(())
+}
+
+fn refresh_hyperlink_changes(
+    changes: &mut [Change],
+    owners: &Workbook,
+    published: &Workbook,
+) -> Result<()> {
+    // Hyperlink actions are emitted together per worksheet. Parse once
+    // per owner, matching by checked range regardless of source spelling.
+    let mut current = None;
+    let mut links = HashMap::new();
+    for change in changes {
+        let Change::Hyperlink {
+            sheet,
+            reference,
+            after,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let name = sheet.as_ref();
+        if current != Some(name) {
+            let owner = owners
+                .sheet(name)?
+                .ok_or_else(|| invalid("hyperlink worksheet disappeared during rename"))?;
+            let part = published.inner.package.get_part(&owner.data.part_uri)?;
+            links.clear();
+            let values = crate::hyperlinks::codec::parse(part.blob(), part.rels())?;
+            links
+                .try_reserve(values.len())
+                .map_err(|source| allocation("renamed worksheet hyperlinks", source))?;
+            links.extend(
+                values
+                    .into_iter()
+                    .map(|link| (link.reference().range(), link)),
+            );
+            current = Some(name);
+        }
+        *after = links.remove(&reference.range());
     }
     Ok(())
 }
