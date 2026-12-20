@@ -817,3 +817,41 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
     assert!(!noop.diagnostics().changed());
     assert_eq!(noop.file().to_bytes().unwrap(), bold.to_bytes().unwrap());
 }
+
+#[test]
+fn doc_print_removal_is_reversible_and_obeys_write_policy() {
+    let bytes = doc_fixture("HeaderFooterProblematic.doc");
+    let file = open_bytes(bytes.clone()).unwrap();
+    let commit = file.edit(|edit| edit.remove("/metadata/print")).unwrap();
+    assert!(commit.diagnostics().changed());
+    let output = commit.file().to_bytes().unwrap();
+    let package = litchi_doc::Package::from_bytes(&output).unwrap();
+    assert!(package.document().print_environment().unwrap().is_none());
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        file.remove("/metadata/print").unwrap().to_bytes().unwrap(),
+        output
+    );
+    assert!(file.remove("/metadata/print[1]").is_err());
+
+    let released =
+        open_bytes_with(bytes.clone(), &OpenOptions::new().retain_source(false)).unwrap();
+    assert_eq!(
+        released.remove("/metadata/print").unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    let signed = open_bytes(signed_compound(bytes)).unwrap();
+    assert_eq!(
+        signed.remove("/metadata/print").unwrap_err().code(),
+        Code::DocumentProtected
+    );
+}
