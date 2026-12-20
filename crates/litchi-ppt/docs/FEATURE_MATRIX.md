@@ -6,7 +6,7 @@
 
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
-| Photo album settings (`PhotoAlbumInfo10Atom`) | 🟡 | ✅ | ❌ |
+| Photo album settings (`PhotoAlbumInfo10Atom`) | ✅ | ✅ | ✅ |
 | Presentation Advisor (`PP9DocBinaryTagExtension` preferences) | 🟡 | ✅ | 🟡 |
 | Document sound collection (`SoundCollection`, `Sound`, `SoundData`) | 🟡 | ✅ | ✅ |
 | WMF recoloring (`RecolorInfo`) | 🟡 | ✅ | 🟡 |

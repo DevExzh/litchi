@@ -851,6 +851,25 @@ impl Edit {
         self.stage(1, |inner| inner.set_preferences(change))
     }
 
+    /// Create or update the photo album preferences without changing any pictures.
+    /// Omitted fields retain their bytes, including unknown layout and frame codes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous or malformed owners and changes to signed presentations.
+    pub fn set_photo_album(&mut self, change: crate::PhotoAlbumChange) -> Result<()> {
+        self.stage(1, |inner| inner.set_photo_album(Some(change)))
+    }
+
+    /// Remove the photo album preferences. An absent album is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous or malformed owners and changes to signed presentations.
+    pub fn clear_photo_album(&mut self) -> Result<()> {
+        self.stage(1, |inner| inner.set_photo_album(None))
+    }
+
     /// Resize the slide canvas in master units (576 per inch). A change
     /// selects the custom slide-size type and preserves the shapes' anchors.
     ///
