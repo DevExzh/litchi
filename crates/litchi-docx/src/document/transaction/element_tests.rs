@@ -443,3 +443,38 @@ fn table_borders_and_row_properties_are_exact_and_reversible() {
             .contains(r#"<w:tblPr><w:tblStyle w:val="Other"/><w:tblBorders>"#)
     );
 }
+
+#[test]
+fn permission_numbers_are_checked_before_the_mark_is_staged() {
+    use super::marks::{Change, Kind, Properties};
+
+    let base = snapshot("<w:p/><w:p/><w:p/>");
+    let mut edit = base.edit();
+    let path = ElementPath::new([ElementStep::Paragraph(Position::new(2))]);
+    let high = i64::from(i32::MAX);
+    for (id, first, last) in [(high + 1, 0, 1), (1, -1, 1), (1, 0, high + 1)] {
+        let props = Properties {
+            id: Some(id),
+            col_first: Some(first),
+            col_last: Some(last),
+            ..Properties::default()
+        };
+        assert!(matches!(
+            edit.edit_inline_mark(&path, Kind::PermStart, Change::Insert(None, &props)),
+            Err(Error::Refused {
+                position: 2,
+                reason: Refusal::MarkNumber
+            })
+        ));
+        assert_eq!(base.xml_bytes(), edit.projected().xml_bytes());
+    }
+    let props = Properties {
+        id: Some(high),
+        ..Properties::default()
+    };
+    for kind in [Kind::PermStart, Kind::PermEnd] {
+        edit.edit_inline_mark(&path, kind, Change::Insert(None, &props))
+            .unwrap();
+    }
+    commit_and_check(&base, edit);
+}

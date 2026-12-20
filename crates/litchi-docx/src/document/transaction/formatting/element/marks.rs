@@ -9,7 +9,9 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{NsReader, events::Event};
 
 use super::super::{invalid, seed_namespaces};
-use super::{Edit, ElementPath, ElementStep, Result, not_found, replace_range};
+use super::{
+    Edit, ElementPath, ElementStep, Error, Refusal, Result, not_found, refusal, replace_range,
+};
 use crate::namespace::{is_wordprocessing_namespace, word_attribute_value};
 use crate::picture_spans::with_attribute;
 
@@ -52,6 +54,16 @@ impl Kind {
             Self::PermEnd => "permEnd",
             Self::Ptab => "ptab",
         }
+    }
+}
+
+// [MS-OE376] 2.1.363(a), 2.1.364(a) and 2.1.365 limit Word columns
+// and permission ids to 32 bits. Edits use the nonnegative range.
+fn check_number(value: i64) -> Result<i64> {
+    if (0..=i64::from(i32::MAX)).contains(&value) {
+        Ok(value)
+    } else {
+        Err(refusal(Refusal::MarkNumber))
     }
 }
 
@@ -224,9 +236,23 @@ impl crate::Paragraph {
     }
 }
 
+// The id identifies a range permission within the document (ECMA-376
+// §17.13.7.2). Check starts in other stories, including nested text boxes.
+// No insertion point means end markers in this part cannot pair with the new start.
+pub(crate) fn check_part(xml: &[u8], props: &Properties, paragraph: &ElementPath) -> Result<()> {
+    if xml
+        .windows(b"permStart".len())
+        .any(|word| word == b"permStart")
+    {
+        resolve_id(xml, None, Kind::PermStart, props).map_err(|e| at_paragraph(e, paragraph))?;
+    }
+    Ok(())
+}
+
 // ECMA-376 §17.13.6 and §17.13.7 pair boundaries by id in story order.
 // Track ends even after the insertion point to prevent duplicate closes.
-fn resolve_id(xml: &[u8], offset: usize, kind: Kind, props: &Properties) -> Result<i64> {
+fn resolve_id(xml: &[u8], insertion: Option<usize>, kind: Kind, props: &Properties) -> Result<i64> {
+    let offset = insertion.unwrap_or_default();
     let bookmark = kind == Kind::BookmarkEnd;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -245,7 +271,8 @@ fn resolve_id(xml: &[u8], offset: usize, kind: Kind, props: &Properties) -> Resu
         let tag = match event {
             Event::Eof => break,
             Event::Start(tag)
-                if is_wordprocessing_namespace(&ns)
+                if insertion.is_some()
+                    && is_wordprocessing_namespace(&ns)
                     && tag.local_name().as_ref() == b"txbxContent" =>
             {
                 reader
@@ -270,10 +297,16 @@ fn resolve_id(xml: &[u8], offset: usize, kind: Kind, props: &Properties) -> Resu
             continue;
         }
         if kind == Kind::PermStart {
-            if start || pos < offset {
-                return Err(bad_value());
+            if start {
+                return Err(refusal(Refusal::DuplicatePermission));
+            }
+            if pos < offset {
+                return Err(refusal(Refusal::PermissionOrder));
             }
             continue;
+        }
+        if !start && props.id.is_some() {
+            return Err(refusal(Refusal::ClosedRange));
         }
         let matches = start
             && pos < offset
@@ -293,11 +326,20 @@ fn resolve_id(xml: &[u8], offset: usize, kind: Kind, props: &Properties) -> Resu
         .filter_map(|(id, pos)| Some((pos?, id)))
         .max()
         .map(|(_, id)| id)
-        .ok_or_else(bad_value)
+        .ok_or_else(|| refusal(Refusal::MissingRangeStart))
 }
 
-fn bad_value() -> super::Error {
-    super::refusal(super::Refusal::InvalidPropertyValue)
+fn at_paragraph(mut error: Error, paragraph: &ElementPath) -> Error {
+    if let Error::Refused { position, .. } = &mut error
+        && let Some(ElementStep::Paragraph(p)) = paragraph.steps().last()
+    {
+        *position = p.get();
+    }
+    error
+}
+
+fn bad_value() -> Error {
+    refusal(Refusal::InvalidPropertyValue)
 }
 
 impl Properties {
@@ -310,8 +352,8 @@ impl Properties {
             self.col_first.or(old.col_first),
             self.col_last.or(old.col_last),
         ) {
-            (Some(first), Some(last)) if first >= 0 && first <= last => Ok(()),
-            _ => Err(bad_value()),
+            (Some(first), Some(last)) if first <= last => Ok(()),
+            _ => Err(refusal(Refusal::PermissionColumns)),
         }
     }
 
@@ -329,7 +371,7 @@ impl Properties {
                 .find(|(local, _)| local == key)
                 .map_or_else(|| format!("{prefix}:{key}"), |(_, name)| name.clone());
             if name.starts_with(':') {
-                return Err(bad_value());
+                return Err(refusal(Refusal::MarkPrefix));
             }
             tag = with_attribute(&tag, &name, value).ok_or_else(bad_value)?;
             Ok(())
@@ -337,11 +379,8 @@ impl Properties {
         if self.name.is_some() && kind != Kind::BookmarkEnd {
             return Err(bad_value());
         }
-        if let Some(id) = self.id {
-            if !inserting || kind == Kind::Ptab || id < 0 {
-                return Err(bad_value());
-            }
-            set("id", &id.to_string())?;
+        if self.id.is_some() && (!inserting || kind == Kind::Ptab) {
+            return Err(bad_value());
         }
         if let Some(ed) = &self.ed {
             if kind != Kind::PermStart || ed.is_empty() {
@@ -407,9 +446,27 @@ impl Edit {
         kind: Kind,
         change: Change<'_>,
     ) -> Result<Position> {
+        self.change_mark(paragraph, kind, change)
+            .map_err(|e| at_paragraph(e, paragraph))
+    }
+
+    fn change_mark(
+        &mut self,
+        paragraph: &ElementPath,
+        kind: Kind,
+        change: Change<'_>,
+    ) -> Result<Position> {
         let (located, inherited) = self.element_with_scope(paragraph, b"p")?;
         let before = self.element_bytes(located)?;
         let spans = scan(&before, &inherited, kind)?;
+        if let Change::Insert(_, props) | Change::Set(_, props) = change {
+            for number in [props.id, props.col_first, props.col_last]
+                .into_iter()
+                .flatten()
+            {
+                check_number(number)?;
+            }
+        }
         let position = match change {
             Change::Set(pos, _) | Change::Remove(pos) => pos,
             Change::Insert(at, props) => {
@@ -424,31 +481,41 @@ impl Edit {
                     None => located.end,
                 };
                 props.check_columns(&Properties::default())?;
-                let mut value = props.clone();
-                if kind != Kind::Ptab {
-                    value.id = Some(resolve_id(self.main_xml(), offset, kind, props)?);
-                }
+                let id = if kind == Kind::Ptab {
+                    None
+                } else {
+                    Some(check_number(resolve_id(
+                        self.main_xml(),
+                        Some(offset),
+                        kind,
+                        props,
+                    )?)?)
+                };
                 let position = spans
                     .iter()
                     .filter(|s| located.start + s.start < offset)
                     .count();
                 self.insert_run_markup_at(paragraph, at, |prefix| {
-                    let prefix = std::str::from_utf8(prefix)
-                        .ok()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(bad_value)?;
-                    let tag = format!("<{prefix}:{}/>", kind.local()).into_bytes();
-                    let tag = value.apply(kind, tag, prefix, &[], true)?;
-                    if kind == Kind::Ptab {
-                        Ok([
-                            format!("<{prefix}:r>").as_bytes(),
-                            &tag,
-                            format!("</{prefix}:r>").as_bytes(),
-                        ]
-                        .concat())
-                    } else {
-                        Ok(tag)
+                    if prefix.is_empty() {
+                        return Err(refusal(Refusal::MarkPrefix));
                     }
+                    let mut mark = Vec::new();
+                    super::open(&mut mark, prefix, kind.local());
+                    if let Some(id) = id {
+                        super::attribute(&mut mark, prefix, "id", &id.to_string());
+                    }
+                    mark.extend_from_slice(b"/>");
+                    let qualifier = std::str::from_utf8(prefix).map_err(|_| bad_value())?;
+                    let mark = props.apply(kind, mark, qualifier, &[], true)?;
+                    if kind != Kind::Ptab {
+                        return Ok(mark);
+                    }
+                    let mut run = Vec::new();
+                    super::open(&mut run, prefix, "r");
+                    run.push(b'>');
+                    run.extend_from_slice(&mark);
+                    super::close(&mut run, prefix, "r");
+                    Ok(run)
                 })?;
                 return Ok(Position::new(position));
             },

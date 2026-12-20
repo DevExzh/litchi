@@ -207,6 +207,20 @@ pub enum Refusal {
     /// a reference, a range, a field, alternate content, an unknown
     /// namespace), or an attribute of another namespace.
     EquationContent,
+    /// No unique unclosed start precedes the requested range end.
+    MissingRangeStart,
+    /// A second end would close the same range twice.
+    ClosedRange,
+    /// An editing permission already uses this identifier.
+    DuplicatePermission,
+    /// A permission would start after its existing end.
+    PermissionOrder,
+    /// A table permission needs an ordered pair of column indices.
+    PermissionColumns,
+    /// A mark identifier or column lies outside the range Word accepts.
+    MarkNumber,
+    /// A new mark attribute needs a WordprocessingML prefix.
+    MarkPrefix,
 }
 
 impl Refusal {
@@ -226,11 +240,19 @@ impl Refusal {
             | Self::EquationNotFound
             | Self::BlockNotFound => RefusalKind::NotFound,
             Self::AmbiguousCompositeSelector
+            | Self::MissingRangeStart
+            | Self::ClosedRange
+            | Self::DuplicatePermission
+            | Self::PermissionOrder
+            | Self::PermissionColumns
+            | Self::MarkNumber
             | Self::EquationContent
             | Self::InvalidPropertyValue
             | Self::TransitionalValue => RefusalKind::InvalidValue,
             // The selected element is not an editable target of this route.
-            Self::SectionBreak | Self::FieldInterior => RefusalKind::UnsupportedTarget,
+            Self::SectionBreak | Self::FieldInterior | Self::MarkPrefix => {
+                RefusalKind::UnsupportedTarget
+            },
             Self::UnmodelledProperty => RefusalKind::UnsupportedProperty,
             // Content the route cannot rewrite without losing it.
             Self::ComplexRun
@@ -253,6 +275,13 @@ impl std::fmt::Display for Refusal {
             Self::AmbiguousCompositeSelector => {
                 "composite selector is empty, duplicated, or not canonically ordered"
             },
+            Self::MissingRangeStart => "no unique open start with this id or name precedes the range end",
+            Self::ClosedRange => "the range already has an end marker",
+            Self::DuplicatePermission => "the permission id is already in use",
+            Self::PermissionOrder => "the permission start must precede its end",
+            Self::PermissionColumns => "supply both colFirst and colLast with colFirst no greater than colLast",
+            Self::MarkNumber => "mark ids and columns must be integers from 0 through 2147483647",
+            Self::MarkPrefix => "a new marker or attribute needs a prefixed WordprocessingML element",
             Self::ComplexContent => "selected owner contains unsupported structural content",
             Self::ComplexRun => "selected content has no editable Word text",
             Self::HyperlinkNotFound => "direct paragraph hyperlink was not found",
