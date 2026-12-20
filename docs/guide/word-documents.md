@@ -178,6 +178,20 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## Legacy DOCX form fields
+
+Use `formfield` to query legacy text inputs, checkboxes and dropdowns in the main
+document. Address one by position (`/formfield[1]`) or name
+(`/formfield[@name=Email]`). Add it to `/body` for a new paragraph or to an
+existing paragraph for an inline field. New fields share their `name` with a
+bookmark. Leaving out the name generates one.
+
+The `type` is `text` by default. Set `text` for a text input, `checked` for a
+`checkbox`, or the zero-based `result` for a `dropdown` with comma-separated
+`items`. Changing the type resets the control. Changing a value updates the
+visible result and leaves the stored default alone. Removing a form field
+removes the result and its matching bookmark, keeping the surrounding paragraph.
+
 ## DOCX specifics
 
 The `litchi::docx` module is the Word format crate, with its own builder and
