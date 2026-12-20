@@ -19,6 +19,7 @@ use quick_xml::reader::NsReader;
 
 use super::model::{Slide, Snapshot, invalid};
 use super::patch::Patch as OpenedPatch;
+use crate::parts::PartNameKey;
 use crate::{Error, Result, SlideCopyRefusal};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
@@ -1222,7 +1223,7 @@ pub(super) fn available_copy_name_avoiding(
     package: &OpcPackage,
     source: &PackURI,
     max_candidates: usize,
-    reserved: &HashSet<PackURI>,
+    reserved: &HashSet<PartNameKey>,
 ) -> Result<PackURI> {
     let value = source.as_str();
     let (stem, extension) = value
@@ -1259,7 +1260,9 @@ pub(super) fn available_copy_name_avoiding(
         write!(&mut value, "{stem}-copy{index}{extension}")
             .map_err(|error| invalid(format!("cannot format slide-copy part name: {error}")))?;
         let candidate = PackURI::new(value).map_err(Error::Uri)?;
-        if package.validate_new_part_name(&candidate).is_ok() && !reserved.contains(&candidate) {
+        if package.validate_new_part_name(&candidate).is_ok()
+            && (reserved.is_empty() || !reserved.contains(&PartNameKey::from(&candidate)))
+        {
             return Ok(candidate);
         }
     }

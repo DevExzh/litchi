@@ -35,6 +35,7 @@ pub use litchi_core::edit::Diagnostics;
 
 use super::model::{Slide, SlideNameIndex, Snapshot, invalid};
 use super::patch::Patch;
+use crate::parts::PartNameKey;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
@@ -1394,12 +1395,7 @@ impl Edit {
                 .media_parts()
                 .constrained_by_source(self.working.read_limits()),
         )?;
-        let reserved: HashSet<_> = self
-            .working
-            .iter_parts()
-            .map(|part| part.partname().clone())
-            .collect();
-        let part_name = available_transfer_name(&preferred, &reserved)?;
+        let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
         candidate.try_add_part(Box::new(BlobPart::new(
             part_name.clone(),
@@ -4133,21 +4129,25 @@ fn plan_transfer_roots(
     }
     let mut names: Vec<_> = seen.into_iter().collect();
     names.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-    let mut reserved: HashSet<_> = destination
-        .iter_parts()
-        .map(|part| part.partname().clone())
-        .collect();
+    let mut reserved = transfer_reservations(destination);
     let mut mapping = HashMap::new();
     for source_name in names {
         let target = available_transfer_name(&source_name, &reserved)?;
-        reserved.insert(target.clone());
+        reserved.insert(PartNameKey::from(&target));
         mapping.insert(source_name, target);
     }
     Ok(mapping)
 }
 
-fn available_transfer_name(source: &PackURI, reserved: &HashSet<PackURI>) -> Result<PackURI> {
-    if !reserved.contains(source) {
+fn transfer_reservations(package: &OpcPackage) -> HashSet<PartNameKey> {
+    package
+        .iter_parts()
+        .map(|part| PartNameKey::from(part.partname()))
+        .collect()
+}
+
+fn available_transfer_name(source: &PackURI, reserved: &HashSet<PartNameKey>) -> Result<PackURI> {
+    if !reserved.contains(&PartNameKey::from(source)) {
         return Ok(source.clone());
     }
     let value = source.as_str();
@@ -4157,7 +4157,7 @@ fn available_transfer_name(source: &PackURI, reserved: &HashSet<PackURI>) -> Res
     for index in 1..=u32::MAX {
         let candidate = PackURI::new(format!("{stem}-transfer{index}{extension}"))
             .map_err(|_error| invalid("opened-presentation transferred part name is invalid"))?;
-        if !reserved.contains(&candidate) {
+        if !reserved.contains(&PartNameKey::from(&candidate)) {
             return Ok(candidate);
         }
     }

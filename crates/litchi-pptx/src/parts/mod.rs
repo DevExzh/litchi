@@ -33,6 +33,17 @@ use crate::{Error, Result};
 pub(crate) const MAX_PART_XML_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_SLIDES: usize = 100_000;
 
+/// Reservation key with the same ASCII case folding as `PackURI::is_equivalent_to`.
+/// Keep the original URI for part names and relationship targets.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct PartNameKey(String);
+
+impl From<&PackURI> for PartNameKey {
+    fn from(name: &PackURI) -> Self {
+        Self(name.as_str().to_ascii_lowercase())
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Physical XML admissions performed by opened slide capture and notes
