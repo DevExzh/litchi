@@ -12,7 +12,7 @@ use std::ops::Range;
 
 mod page;
 pub(crate) mod print;
-pub use print::{HeaderFooter, PrintContent};
+pub use print::{HeaderFooter, HeaderFooterSettings, PrintContent};
 
 family!("worksheet settings");
 snapshot_options!("worksheet settings");
