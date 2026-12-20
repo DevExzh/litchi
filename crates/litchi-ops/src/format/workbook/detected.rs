@@ -103,32 +103,41 @@ impl<C, S: Source> Walk<C, S> {
             return Ok(None);
         };
         let mut columns = String::new();
+        let mut csv: Option<String> = None;
         for col in left..=right {
             if col != left {
                 columns.push(',');
+                if let Some(csv) = &mut csv {
+                    csv.push(',');
+                }
             }
             let name = self.sheet.header(row, col)?.trim();
             if name.contains([',', '"', '\r', '\n']) {
-                columns.push('"');
+                let csv = csv.get_or_insert_with(|| columns.clone());
+                csv.push('"');
                 for ch in name.chars() {
                     if ch == '"' {
-                        columns.push('"');
+                        csv.push('"');
                     }
-                    columns.push(ch);
+                    csv.push(ch);
                 }
-                columns.push('"');
-            } else {
-                columns.push_str(name);
+                csv.push('"');
+            } else if let Some(csv) = &mut csv {
+                csv.push_str(name);
             }
+            columns.push_str(name);
         }
-        Ok(Some(Block { area, columns }))
+        Ok(Some(Block { area, columns, csv }))
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct Block {
     area: Area,
+    /// The original display and search text.
     pub(crate) columns: String,
+    /// Only needed when the wire value requires quoting.
+    csv: Option<String>,
 }
 
 impl Block {
@@ -147,7 +156,9 @@ impl Block {
             DetectedKey::Source => Value::Text("header-sniff".into()),
             DetectedKey::Stable => Value::Bool(false),
             DetectedKey::Ref => range(top),
-            DetectedKey::Columns => Value::Text(self.columns.as_str().into()),
+            DetectedKey::Columns => {
+                Value::Text(self.csv.as_deref().unwrap_or(&self.columns).into())
+            },
             DetectedKey::DataRange => range(top + 1),
             DetectedKey::RowCount => Value::Int(i64::from(bottom - top + 1)),
             DetectedKey::ColumnCount => Value::Int(i64::from(right - left + 1)),

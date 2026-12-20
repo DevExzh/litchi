@@ -20,8 +20,10 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
             ("C2", "Units"),
             ("B3", "Ada"),
             ("C4", "20"),
-            ("E2", " a,b "),
-            ("F2", "A \"quoted\" name"),
+            ("E2", "Key"),
+            ("F2", " a,b "),
+            ("G2", "A \"quoted\" name"),
+            ("H2", "Code"),
             ("F3", "A"),
             ("B6", "Reject"),
             ("C6", "123"),
@@ -45,7 +47,7 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
             )
             .unwrap(),
         ] {
-            let blocks = ["/sheet[1]/B2:C4", "/sheet[1]/E2:F3"];
+            let blocks = ["/sheet[1]/B2:C4", "/sheet[1]/E2:H3"];
             assert_eq!(paths(&file, "table"), blocks);
             assert_eq!(paths(&file, "/sheet[1]/detectedtable"), blocks);
             let second = file
@@ -60,7 +62,14 @@ fn detected_tables_are_read_only_range_nodes_in_both_owner_modes() {
                 .unwrap()
                 .find(|p| p.key() == "columns")
                 .unwrap();
-            assert_eq!(columns.value().to_string(), r#""a,b","A ""quoted"" name""#);
+            assert_eq!(
+                columns.value().to_string(),
+                r#"Key,"a,b","A ""quoted"" name",Code"#
+            );
+            assert_eq!(
+                second.view().text().unwrap().as_deref(),
+                Some(r#"Key,a,b,A "quoted" name,Code"#)
+            );
             assert_eq!(
                 paths(&file, "table[stable=false and rowCount>2]"),
                 &blocks[..1]
