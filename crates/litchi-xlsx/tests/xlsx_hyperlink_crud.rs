@@ -824,9 +824,9 @@ fn edit_reselects_pending_worksheets_for_hyperlinks() {
         .to_plain_bytes()
         .unwrap();
     let reopened = Package::from_bytes(&bytes).unwrap();
-    assert_eq!(links(&reopened), [first.clone()]);
+    assert_eq!(links(&reopened), std::slice::from_ref(&first));
     assert_eq!(sheet_links(&reopened, "First"), [first]);
-    assert_eq!(sheet_links(&reopened, "Last"), [last.clone()]);
+    assert_eq!(sheet_links(&reopened, "Last"), std::slice::from_ref(&last));
     let mut equal = reopened.edit().unwrap();
     equal.put_hyperlink("Last", last).unwrap().unwrap();
     let same = equal.commit().unwrap();
