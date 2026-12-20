@@ -715,3 +715,154 @@ fn strict_new_sheet_external_hyperlink_uses_strict_relationship() {
         rt::STRICT_HYPERLINK
     );
 }
+
+#[test]
+fn hyperlink_patch_tracks_renamed_locations_on_existing_and_created_sheets() {
+    let base = workbook();
+    let previous = internal("A1", "Sheet1!A2");
+    let removed = external("B1", "https://example.test/gone");
+    let mut setup = base.edit().unwrap();
+    setup.put_hyperlink(0, previous.clone()).unwrap().unwrap();
+    setup.put_hyperlink(0, removed.clone()).unwrap().unwrap();
+    let base = setup.commit().unwrap().into_package();
+
+    let mut edit = base.edit().unwrap();
+    edit.tab(0).unwrap().unwrap().rename("New Title").unwrap();
+    let remote = full("C1", Some("Sheet1!B5"), Some("https://example.test/file"));
+    edit.put_hyperlink(0, full("$A$1", Some("Sheet1!B3"), None))
+        .unwrap()
+        .unwrap();
+    edit.remove_hyperlink(0, removed.reference().clone())
+        .unwrap();
+    edit.put_hyperlink(0, remote.clone()).unwrap().unwrap();
+
+    // Reuse the old name and range, but with a different destination.
+    edit.add_before("Sheet1", 0)
+        .unwrap()
+        .unwrap()
+        .put_hyperlink(internal("A1", "Sheet1!C4"))
+        .unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let reopened = Package::from_bytes(&after.to_plain_bytes().unwrap()).unwrap();
+    let original = sheet_links(&reopened, "New Title");
+    let created = links(&reopened);
+    assert_eq!(
+        original,
+        [full("$A$1", Some("'New Title'!B3"), None), remote]
+    );
+    assert_eq!(created, [internal("A1", "'New Title'!C4")]);
+
+    let changes = patch
+        .changes()
+        .iter()
+        .filter_map(|change| match change {
+            litchi_xlsx::Change::Hyperlink { before, after, .. } => {
+                Some((before.as_ref(), after.as_ref()))
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        changes,
+        [
+            (Some(&previous), Some(&original[0])),
+            (Some(&removed), None),
+            (None, Some(&original[1])),
+            (None, Some(&created[0])),
+        ]
+    );
+    let restored = after.apply(&patch.inverse()).unwrap().into_package();
+    assert_eq!(
+        restored.to_plain_bytes().unwrap(),
+        base.to_plain_bytes().unwrap()
+    );
+}
+
+#[test]
+fn only_hyperlink_edits_select_a_pending_worksheet() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    let position = edit.add("New").unwrap().position();
+    assert!(edit.sheet("New").unwrap().is_none());
+    assert!(edit.sheet(position).unwrap().is_none());
+
+    let kept = internal("A1", "Sheet1!B2");
+    let removed = external("B1", "https://example.test/gone");
+    edit.put_hyperlink("New", kept.clone()).unwrap().unwrap();
+    edit.put_hyperlink("New", removed.clone()).unwrap().unwrap();
+    assert_eq!(
+        edit.remove_hyperlink("New", removed.reference().clone())
+            .unwrap(),
+        Some(removed)
+    );
+    let after = edit.commit().unwrap().into_package();
+    assert_eq!(sheet_links(&after, "New"), [kept]);
+    assert!(links(&after).is_empty());
+}
+
+#[test]
+fn hyperlink_selectors_keep_source_positions_after_insertions() {
+    let base = workbook();
+    let mut edit = base.edit().unwrap();
+    let first = internal("A1", "Sheet1!B2");
+    let last = external("A1", "https://example.test/last");
+    edit.add_before("First", 0)
+        .unwrap()
+        .unwrap()
+        .put_hyperlink(first.clone())
+        .unwrap();
+    let position = edit.add("Last").unwrap().position();
+    assert!(edit.sheet("missing").unwrap().is_none());
+    assert!(
+        edit.put_hyperlink("missing", first.clone())
+            .unwrap()
+            .is_none()
+    );
+    // Source positions remain stable even after inserting before Sheet1.
+    edit.put_hyperlink(0, first.clone()).unwrap().unwrap();
+    assert_eq!(
+        edit.remove_hyperlink("FIRST", first.reference().clone())
+            .unwrap(),
+        Some(first.clone())
+    );
+    edit.put_hyperlink("First", last.clone()).unwrap().unwrap();
+    edit.put_hyperlink("first", first.clone()).unwrap().unwrap();
+    edit.put_hyperlink(position, last.clone()).unwrap().unwrap();
+    assert_eq!(
+        edit.remove_hyperlink("Last", last.reference().clone())
+            .unwrap(),
+        Some(last.clone())
+    );
+    edit.put_hyperlink(position, last.clone()).unwrap().unwrap();
+
+    let bytes = edit
+        .commit()
+        .unwrap()
+        .into_package()
+        .to_plain_bytes()
+        .unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(links(&reopened), std::slice::from_ref(&first));
+    assert_eq!(sheet_links(&reopened, "First"), [first]);
+    assert_eq!(sheet_links(&reopened, "Last"), std::slice::from_ref(&last));
+    let mut equal = reopened.edit().unwrap();
+    equal.put_hyperlink("Last", last).unwrap().unwrap();
+    let same = equal.commit().unwrap();
+    assert!(same.patch().is_noop());
+    assert_eq!(same.into_package().to_plain_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn hyperlink_reader_rejects_a_display_label_without_a_destination() {
+    let mut raw = workbook().into_plain_opc();
+    let uri = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    raw.get_part_mut(&uri).unwrap().set_blob(
+        format!(r#"<worksheet xmlns="{MAIN}"><sheetData/><hyperlinks><hyperlink ref="A1" display="label"/></hyperlinks></worksheet>"#).into_bytes(),
+    );
+    let base = Package::from_opc(raw).unwrap();
+    let sheet = base.workbook_ref().sheet(0).unwrap().unwrap();
+    assert!(
+        matches!(sheet.hyperlinks(), Err(litchi_xlsx::Error::Invalid(message))
+        if message.contains("internal location or external target"))
+    );
+}

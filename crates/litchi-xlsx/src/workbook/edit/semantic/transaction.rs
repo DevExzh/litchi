@@ -2142,7 +2142,11 @@ impl Edit {
             .map(Some)
     }
 
-    /// Select a worksheet for short transaction-scoped operations.
+    /// Select a worksheet from the source workbook.
+    ///
+    /// Use the [`NewSheet`] returned by [`Self::add`] to edit a new worksheet.
+    /// [`Self::put_hyperlink`] and [`Self::remove_hyperlink`] can also target
+    /// worksheets created in this edit.
     pub fn sheet<'e, 's>(
         &'e mut self,
         selector: impl Into<Selector<'s>>,
@@ -2466,31 +2470,74 @@ impl Edit {
         Ok(Some(self))
     }
 
+    fn hyperlink_target(&self, selector: Selector<'_>) -> Result<Option<Target>> {
+        let snapshot = Snapshot::new(&self.base);
+        let base_len = self.base.len();
+        let target = match selector {
+            Selector::Name(name) if !self.added.is_empty() => {
+                if let Some(sheet) = snapshot.worksheet(name.as_ref())? {
+                    Some(Target::Base(sheet.position()))
+                } else {
+                    let key = crate::sheet::key(&name);
+                    self.added
+                        .iter()
+                        .position(|sheet| sheet.name.identity_key() == key.as_ref())
+                        .map(Target::Added)
+                }
+            },
+            Selector::Position(position)
+                if (base_len..base_len + self.added.len()).contains(&position.get()) =>
+            {
+                let order = FinalOrder::plan(base_len, self.order.as_ref(), &self.added)?;
+                order
+                    .target(position.get())
+                    .filter(|target| matches!(target, Target::Added(_)))
+            },
+            _ => snapshot
+                .worksheet(selector)?
+                .map(|sheet| Target::Base(sheet.position())),
+        };
+        Ok(target)
+    }
+
     /// Insert or replace one typed worksheet hyperlink by its checked range.
+    ///
+    /// Source names and positions take precedence. A worksheet created in
+    /// this edit can also be selected by its current name or a projected
+    /// position beyond the source workbook's tabs.
     pub fn put_hyperlink<'a>(
         &mut self,
         sheet: impl Into<Selector<'a>>,
         hyperlink: crate::hyperlinks::Hyperlink,
     ) -> Result<Option<&mut Self>> {
         guard::no_removal(self, "hyperlink")?;
-        let Some(sheet) = Snapshot::new(&self.base).worksheet(sheet)? else {
-            return Ok(None);
-        };
-        self.put_hyperlink_at(sheet.position(), hyperlink)?;
+        match self.hyperlink_target(sheet.into())? {
+            Some(Target::Base(position)) => self.put_hyperlink_at(position, hyperlink)?,
+            Some(Target::Added(index)) => {
+                self.added[index].put_hyperlink(index, self.capture_budget.as_mut(), hyperlink)?
+            },
+            None => return Ok(None),
+        }
         Ok(Some(self))
     }
 
     /// Remove one typed worksheet hyperlink by its checked range.
+    ///
+    /// This uses the same worksheet selectors as [`Self::put_hyperlink`],
+    /// including worksheets created in this edit.
     pub fn remove_hyperlink<'a>(
         &mut self,
         sheet: impl Into<Selector<'a>>,
         reference: crate::hyperlinks::HyperlinkReference,
     ) -> Result<Option<crate::hyperlinks::Hyperlink>> {
         guard::no_removal(self, "hyperlink")?;
-        let Some(sheet) = Snapshot::new(&self.base).worksheet(sheet)? else {
-            return Ok(None);
-        };
-        self.remove_hyperlink_at(sheet.position(), reference)
+        match self.hyperlink_target(sheet.into())? {
+            Some(Target::Base(position)) => self.remove_hyperlink_at(position, reference),
+            Some(Target::Added(index)) => {
+                self.added[index].remove_hyperlink(index, self.capture_budget.as_mut(), reference)
+            },
+            None => Ok(None),
+        }
     }
 
     /// Copy exact typed print options between two worksheets.
@@ -5112,6 +5159,7 @@ impl Edit {
             Some(Target::Added(index)) => Some(index),
             Some(Target::Base(_)) | None => None,
         };
+        let created_change_start = changes.len();
         let mut created = codec::create_sheets(
             &base,
             added,
@@ -5900,6 +5948,14 @@ impl Edit {
             )?;
         }
         let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        if !effective_renames.is_empty() {
+            // A new sheet can reuse a renamed sheet's source name. Resolve
+            // each owner in its own catalog, then read the final XML and
+            // relationships together, including any newly allocated IDs.
+            let (existing, created) = changes.split_at_mut(created_change_start);
+            refresh_hyperlink_changes(existing, &base, &workbook)?;
+            refresh_hyperlink_changes(created, &workbook, &workbook)?;
+        }
         if let Some(appended) = appended {
             appended.adopt(&workbook);
         } else {
@@ -7813,6 +7869,48 @@ pub(in crate::workbook::edit) fn validate_store_style_count(
             entry.first,
             entry.properties.style.unwrap_or_default()
         )));
+    }
+    Ok(())
+}
+
+fn refresh_hyperlink_changes(
+    changes: &mut [Change],
+    owners: &Workbook,
+    published: &Workbook,
+) -> Result<()> {
+    // Hyperlink actions are emitted together per worksheet. Parse once
+    // per owner, matching by checked range regardless of source spelling.
+    let mut current = None;
+    let mut links = HashMap::new();
+    for change in changes {
+        let Change::Hyperlink {
+            sheet,
+            reference,
+            after,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let name: &str = sheet;
+        if current != Some(name) {
+            let owner = owners
+                .sheet(name)?
+                .ok_or_else(|| invalid("hyperlink worksheet disappeared during rename"))?;
+            let part = published.inner.package.get_part(&owner.data.part_uri)?;
+            links.clear();
+            let values = crate::hyperlinks::codec::parse(part.blob(), part.rels())?;
+            links
+                .try_reserve(values.len())
+                .map_err(|source| allocation("renamed worksheet hyperlinks", source))?;
+            links.extend(
+                values
+                    .into_iter()
+                    .map(|link| (link.reference().range(), link)),
+            );
+            current = Some(name);
+        }
+        *after = links.remove(&reference.range());
     }
     Ok(())
 }
