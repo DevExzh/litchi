@@ -977,33 +977,38 @@ fn bookmark_ends_close_only_open_starts_in_story_order() {
             .unwrap();
         assert_eq!(removed.text().unwrap(), file.text().unwrap());
         assert_eq!(values(&removed, "/bookmarkEnd[1]")["id"], "2");
-        assert!(
-            removed
-                .add(
-                    "/body",
-                    NewNode::wire("bookmarkEnd").prop(Key::wire("id"), 3)
-                )
-                .is_ok()
-        );
+        assert!(doc_xml(&removed).contains(r#"<w:bookmarkStart w:id="3""#));
+        let repaired = removed.add("/body/p[3]", end()).unwrap();
+        assert_eq!(values(&repaired, "/bookmarkEnd[2]")["id"], "3");
     }
 }
 
 #[test]
-fn bookmark_ends_cross_cells_and_match_word_namespaces() {
+fn range_markers_require_an_existing_paragraph() {
     let file = open(
         r#"<w:p><w:bookmarkStart w:id="6" w:name="here"/></w:p><w:tbl><w:tr><w:tc><w:p><x:bookmarkEnd xmlns:x="urn:foreign" w:id="6"/></w:p></w:tc></w:tr></w:tbl>"#,
         false,
     );
+    let before = file.to_bytes().unwrap();
+    for parent in ["/body", "/body/tbl[1]/tr[1]/tc[1]"] {
+        for (kind, id) in [("bookmarkEnd", 6), ("permStart", 7), ("permEnd", 8)] {
+            let node = crate::NewNode::wire(kind).prop(Key::wire("id"), id);
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.code(), crate::Code::UnsupportedCapability);
+            assert!(error.message().contains("under an existing paragraph"));
+        }
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
     let added = file
         .add(
-            "/body/tbl[1]/tr[1]/tc[1]",
+            "/body/tbl[1]/tr[1]/tc[1]/p[1]",
             crate::NewNode::wire("bookmarkEnd").prop(Key::wire("name"), "here"),
         )
         .unwrap();
     assert_eq!(values(&added, "/bookmarkEnd[1]")["id"], "6");
     assert_eq!(
         added.get(&added.path).unwrap().path().to_string(),
-        "/body/tbl[1]/tr[1]/tc[1]/p[2]/bookmarkEnd[1]"
+        "/body/tbl[1]/tr[1]/tc[1]/p[1]/bookmarkEnd[1]"
     );
 }
 
@@ -1038,11 +1043,22 @@ fn permission_markers_retain_foreign_attributes_and_validate_ids() {
     let closed = reopened(&changed.add("/body/p[2]", marker("permEnd", 7)).unwrap());
     assert_eq!(values(&closed, start)["ed"], "a&b");
     assert_eq!(values(&closed, "/body/p[2]/permEnd[1]")["id"], "7");
-    let removed = closed
-        .remove(crate::path::raw::path("/body/p[2]/permEnd[@id=7]").unwrap())
-        .unwrap()
-        .remove(start)
+    let end = "/body/p[2]/permEnd[1]";
+    let without_start = reopened(&closed.remove(start).unwrap());
+    assert_eq!(values(&without_start, end)["id"], "7");
+    let repaired = without_start
+        .add("/body/p[1]", marker("permStart", 7))
         .unwrap();
+    assert_eq!(values(&repaired, start)["id"], "7");
+    let without_end = reopened(
+        &closed
+            .remove(crate::path::raw::path("/body/p[2]/permEnd[@id=7]").unwrap())
+            .unwrap(),
+    );
+    assert_eq!(values(&without_end, start)["ed"], "a&b");
+    let repaired = without_end.add("/body/p[2]", marker("permEnd", 7)).unwrap();
+    assert_eq!(values(&repaired, end)["id"], "7");
+    let removed = without_end.remove(start).unwrap();
     assert!(!doc_xml(&removed).contains("w:perm"));
     let added = removed
         .add(

@@ -8,6 +8,7 @@ use super::Edit;
 
 impl<P: Clone> Edit<P> {
     /// Edit an inline mark in a paragraph of the main story.
+    /// Removing a boundary keeps its partner and all intervening text.
     ///
     /// # Errors
     /// As [`super::super::raw::Tree::edit_inline_mark`].

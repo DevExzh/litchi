@@ -57,6 +57,7 @@ impl Kind {
 
 /// The attributes of an inline mark. Unspecified values stay unchanged on set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Properties {
     /// Identifier shared by the two range boundaries.
     pub id: Option<i64>,
@@ -86,7 +87,8 @@ pub enum Change<'a> {
     Insert(Option<Position>, &'a Properties),
     /// Change the supplied attributes of one mark.
     Set(Position, &'a Properties),
-    /// Remove one mark, keeping its surrounding text.
+    /// Remove just this mark. A matching range boundary remains in place,
+    /// so a later insertion can close or reopen the range around the same text.
     Remove(Position),
 }
 
@@ -202,7 +204,7 @@ fn scan(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)], kind: Kind) -> Res
 }
 
 impl crate::Paragraph {
-    /// Read only the requested kind of inline mark in document order.
+    /// Read direct paragraph markers or tabs in direct runs, in document order.
     ///
     /// # Errors
     /// Returns an error for invalid paragraph markup or namespace bindings.
@@ -394,6 +396,8 @@ impl Properties {
 
 impl Edit {
     /// Insert, update or remove a paragraph mark and return its zero-based position.
+    /// Removing a boundary leaves the other boundary and all intervening content intact.
+    /// This tree pairs boundaries within its story.
     ///
     /// # Errors
     /// Refuses missing targets, invalid attributes and unpaired or duplicate ends.

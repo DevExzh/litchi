@@ -1,10 +1,9 @@
 //! Range boundaries and positional tabs. These marks have their own
 //! paragraph ordinals, independent of the run and tab stop axes.
 
-use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
 use litchi_docx::document::marks::{self, Change, Kind as Leaf, Properties};
-use litchi_docx::document::{ElementStep, NewParagraph};
 
 use super::super::node::{Node, Value};
 use super::super::spec::Kind;
@@ -197,6 +196,11 @@ impl Docx {
         kind: Kind,
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
+        if parent.kind != Kind::Paragraph {
+            return Err(element::refusal(
+                "add a range marker or positional tab under an existing paragraph",
+            ));
+        }
         let props = admit(kind, node.props(), Operation::Add)?;
         let required = match kind {
             Kind::Ptab if props.align.is_none() => Some("align"),
@@ -212,27 +216,8 @@ impl Docx {
             )
             .with_property_wire(key));
         }
-        let mut edit = self.eager_work(editor)?;
-        if (parent.kind == Kind::Body && kind != Kind::Ptab)
-            || (parent.kind == Kind::Cell && kind == Kind::BookmarkEnd)
-        {
-            let container = nested::container_path(parent)?;
-            let anchor = nested::block_anchor(self, parent, &container, node.placement(), None)?;
-            let raw = edit.insert_paragraph_at(&container, anchor, &NewParagraph::new())?;
-            let path = container.child(ElementStep::Paragraph(raw));
-            let WorkEdit::Eager(eager) = &mut edit else {
-                return Err(element::refusal("range markers need the owning editor"));
-            };
-            eager.edit_inline_mark(&path, leaf(kind)?, Change::Insert(None, &props))?;
-            let commit = edit.commit(self)?;
-            let position =
-                nested::visible_child(self, commit.file(), parent, Kind::Paragraph, raw)?;
-            let paragraph = element::path_with(parent, Some((Kind::Paragraph, position)));
-            let mut steps = paragraph.steps().to_vec();
-            steps.push(Step::new(kind.step_name()).with(Predicate::Index(Position::new(0))));
-            return Ok((commit, Path::from_steps(steps)));
-        }
         let at = self.mark_run_position(parent, node)?;
+        let mut edit = self.eager_work(editor)?;
         let ordinal = apply(&mut edit, parent, kind, Change::Insert(at, &props))?;
         Ok((
             edit.commit(self)?,
@@ -252,18 +237,15 @@ impl Docx {
         }
         let values = props.map(|p| admit(kind, p, Operation::Set)).transpose()?;
         let mut edit = self.eager_work(editor)?;
-        // Remove later marks first so the source ordinals stay valid.
-        let mut targets = Vec::with_capacity(nodes.len());
-        for node in nodes {
+        // A path selects one mark and a query walks marks in paragraph order.
+        // Work backwards so removals cannot shift the remaining ordinals.
+        for node in nodes.iter().rev() {
             let step = node
                 .address
                 .steps()
                 .last()
                 .ok_or_else(|| element::refusal("missing mark position"))?;
-            targets.push((Position::new(step.ordinal as usize), node));
-        }
-        targets.sort_unstable_by_key(|(pos, _)| std::cmp::Reverse(*pos));
-        for (pos, node) in targets {
+            let pos = Position::new(step.ordinal as usize);
             let change = values
                 .as_ref()
                 .map_or(Change::Remove(pos), |v| Change::Set(pos, v));

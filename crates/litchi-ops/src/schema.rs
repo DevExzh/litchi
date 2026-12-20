@@ -402,6 +402,9 @@ impl Serialize for ElementJson {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("format", format_name(self.schema.format))?;
         map.serialize_entry("element", element.name())?;
+        if let Some(note) = element.note() {
+            map.serialize_entry("note", note)?;
+        }
         let mut parents = element.parents();
         match (parents.next(), parents.next()) {
             (None, _) => {},
