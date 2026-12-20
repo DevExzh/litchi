@@ -964,7 +964,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 SHEET,
                 &[],
                 &[],
-                &["/<sheet>/<A1>:<A1>"],
+                &["/sheet[N]/<A1>:<A1>"],
                 DETECTED_PROPS,
             ),
         ],

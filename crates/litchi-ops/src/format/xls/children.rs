@@ -366,7 +366,7 @@ impl<'f> Children<'f> {
         {
             let mut walk = Self::new(
                 node.file(),
-                State::WithDetection(Walk::new(children, sheet.clone())),
+                State::WithDetection(Walk::new(children, sheet.as_ref().clone())),
             );
             walk.fenced = false;
             return Ok(walk);

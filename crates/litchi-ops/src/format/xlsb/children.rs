@@ -342,7 +342,7 @@ impl<'f> Children<'f> {
             && let Item::Sheet(sheet) = node.item()
             && sheet.handle.is_grid()
         {
-            let walk = Walk::new(Self::new(file, state), sheet.clone());
+            let walk = Walk::new(Self::new(file, state), sheet.as_ref().clone());
             return Ok(Self::new(file, State::WithDetection(walk)));
         }
         Ok(Self::new(file, state))
