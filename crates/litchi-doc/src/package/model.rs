@@ -429,6 +429,8 @@ pub enum Error {
     Signature(litchi_sign::Error),
     /// MS-OFFCRYPTO DataSpaces inspection or patch failure.
     Crypto(litchi_crypto::spaces::Error),
+    /// A caller supplied an invalid argument to a DOC operation.
+    InvalidArgument(&'static str),
     /// Invalid DOC format
     InvalidFormat(String),
     /// Stream not found
@@ -527,6 +529,10 @@ impl std::fmt::Debug for Error {
             Self::Equation(error) => formatter
                 .debug_tuple("Error::Equation")
                 .field(error)
+                .finish(),
+            Self::InvalidArgument(reason) => formatter
+                .debug_tuple("Error::InvalidArgument")
+                .field(reason)
                 .finish(),
             Self::InvalidFormat(value) => formatter
                 .debug_tuple("Error::InvalidFormat")
@@ -640,6 +646,7 @@ impl std::fmt::Display for Error {
             Error::Crypto(_) => f.write_str("DOC DataSpaces operation failed"),
             #[cfg(feature = "equation")]
             Error::Equation(e) => write!(f, "equation error: {e}"),
+            Error::InvalidArgument(reason) => write!(f, "invalid argument: {reason}"),
             Error::InvalidFormat(s) => write!(f, "Invalid format: {s}"),
             Error::StreamNotFound(s) => write!(f, "Stream not found: {s}"),
             Error::Corrupted(s) => write!(f, "Corrupted file: {s}"),
@@ -714,7 +721,8 @@ impl std::error::Error for Error {
             #[cfg(feature = "equation")]
             Self::Equation(error) => Some(error),
             Self::Allocation { source, .. } => Some(source),
-            Self::InvalidFormat(_)
+            Self::InvalidArgument(_)
+            | Self::InvalidFormat(_)
             | Self::StreamNotFound(_)
             | Self::Corrupted(_)
             | Self::PatchConflict
@@ -1040,6 +1048,13 @@ impl From<Error> for litchi_core::Error {
             Error::Crypto(error) => core_crypto_error(error),
             #[cfg(feature = "equation")]
             Error::Equation(error) => litchi_core::Error::InvalidFormat(error.to_string()),
+            Error::InvalidArgument(reason) => {
+                litchi_core::Error::Refused(litchi_core::edit::Refusal::new(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "DOC authoring",
+                    reason,
+                ))
+            },
             Error::InvalidFormat(s) => litchi_core::Error::InvalidFormat(s),
             Error::StreamNotFound(s) => litchi_core::Error::ComponentNotFound(s),
             Error::Corrupted(s) => litchi_core::Error::CorruptedFile(s),
