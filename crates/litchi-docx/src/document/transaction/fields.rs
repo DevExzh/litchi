@@ -38,7 +38,7 @@ use super::{
 use crate::namespace::is_wordprocessing_namespace;
 
 mod forms;
-pub use forms::{FormChange, FormField};
+pub use forms::{FormChange, FormField, FormRefusal};
 
 #[cfg(test)]
 mod tests;

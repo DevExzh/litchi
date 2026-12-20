@@ -1063,3 +1063,32 @@ fn form_fields_respect_split_runs_and_ignore_ordinary_fields() {
     );
     assert!(open(&shared, false).remove(path).is_err());
 }
+
+#[test]
+fn form_input_refusals_name_the_target_and_limit() {
+    let file = super::open("microsoft-office/word/word-legacy-form-unprotected.docx");
+    let error = file
+        .set(
+            "/formfield[1]",
+            props! {Key::wire("text") => "x".repeat(25)},
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::InvalidValue);
+    assert!(error.message().contains("maxLength of 24"));
+    let error = file
+        .set(
+            "/formfield[3]",
+            props! {Key::wire("name")=>"FixtureText010"},
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::DuplicateName);
+    assert!(error.message().contains("/formfield[3]"));
+    let error = file
+        .add(
+            "/body",
+            crate::NewNode::wire("formfield").prop(Key::wire("name"), "FixtureCheck010"),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), crate::Code::DuplicateName);
+    assert!(error.message().contains("new form field"));
+}

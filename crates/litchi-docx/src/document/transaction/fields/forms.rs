@@ -1,13 +1,42 @@
 //! Legacy Word form fields (ECMA-376 Part 1 §17.16.17).
 
 use super::{
-    Edit, ElementPath, Fields, Markup, Position, ReaderOrigin, Refusal, Result, attribute,
+    Edit, ElementPath, Error, Fields, Markup, Position, ReaderOrigin, Result, attribute,
     check_text, escape, instruction_run, is_wordprocessing_namespace, marker_run, on, qualifier,
-    refused, scan_fields, text_run, with_attribute,
+    scan_fields, text_run, with_attribute,
 };
 use crate::LegacyFormKind as Kind;
 use quick_xml::{NsReader, events::Event};
 use std::ops::Range;
+
+/// Why a legacy form field edit was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum FormRefusal {
+    /// An incompatible property or an invalid value.
+    #[error("{0}")]
+    InvalidValue(&'static str),
+    /// The text would exceed the field's character limit.
+    #[error("text exceeds maxLength of {0} characters")]
+    MaxLength(usize),
+    /// Another form field or bookmark owns the requested name.
+    #[error("the name is already used by a form field or bookmark")]
+    DuplicateName,
+    /// Editing the field would also change unrelated content.
+    #[error("the field spans paragraphs, shares a marker run or contains complex content")]
+    Complex,
+}
+
+impl FormRefusal {
+    fn new_field(self) -> Error {
+        Error::FormField {
+            index: None,
+            reason: self,
+        }
+    }
+}
+
+type FormResult<T> = std::result::Result<T, FormRefusal>;
 
 /// A complex field with form properties on its begin marker.
 #[derive(Clone, Debug)]
@@ -29,6 +58,8 @@ pub struct FormField {
     pub result: Option<usize>,
     /// Cached display text.
     pub text: String,
+    max_length: Option<usize>,
+    input_type: Option<String>,
     field: usize,
     name_tag: Range<usize>,
     control: Range<usize>,
@@ -67,6 +98,26 @@ impl super::super::Snapshot {
 }
 
 impl FormField {
+    fn validate_text(&self, value: &str) -> FormResult<()> {
+        // ECMA-376 Part 1 §17.16.24 counts characters. Zero means no limit.
+        if let Some(max) = self.max_length
+            && value.chars().count() > max
+        {
+            return Err(FormRefusal::MaxLength(max));
+        }
+        if value.is_empty() {
+            return Ok(());
+        }
+        let text = value.trim();
+        match self.input_type.as_deref() {
+            Some("number") if !text.parse::<f64>().is_ok_and(f64::is_finite) => {
+                Err(FormRefusal::InvalidValue("text must be a finite number"))
+            },
+            Some("date") if !is_date(text) => Err(FormRefusal::InvalidValue("text must be a date")),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn matches(&self, fields: &[super::Field]) -> bool {
         let field = &fields[self.field];
         matches!(&field.markup, Markup::Complex {stage,..} if stage.end().is_some())
@@ -107,6 +158,8 @@ impl FormField {
             items: Vec::new(),
             result: None,
             text: String::new(),
+            max_length: None,
+            input_type: None,
             name_tag: at..at,
             control: 0..0,
             state: 0..0,
@@ -147,6 +200,11 @@ impl FormField {
                                 form.state = end..end;
                                 inside = !empty;
                             },
+                            (2, b"maxLength") if form.kind == Kind::Text => {
+                                form.max_length =
+                                    val.and_then(|v| v.trim().parse().ok()).filter(|&n| n != 0);
+                            },
+                            (2, b"type") if form.kind == Kind::Text => form.input_type = val,
                             (2, b"default") => {
                                 form.default = if form.kind == Kind::CheckBox {
                                     Some(flag.to_string())
@@ -210,8 +268,25 @@ impl FormField {
     }
 }
 
-fn invalid() -> super::Error {
-    refused(0, Refusal::InvalidPropertyValue)
+// Do not choose a locale or reformat a stored result. Accept both month/day
+// orders, year-first dates, and month names understood by the date parser.
+fn is_date(text: &str) -> bool {
+    let numeric = text.replace(['/', '.'], "-");
+    [
+        "%Y-%m-%d",
+        "%m-%d-%Y",
+        "%d-%m-%Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+        "%d %b %Y",
+        "%d %B %Y",
+    ]
+    .iter()
+    .any(|pattern| chrono::NaiveDate::parse_from_str(&numeric, pattern).is_ok())
+}
+
+fn invalid() -> FormRefusal {
+    FormRefusal::InvalidValue("the value is incompatible with this form field")
 }
 
 fn code(kind: Kind) -> &'static str {
@@ -231,7 +306,7 @@ fn value_tag(prefix: &str, tag: &str, value: &str) -> String {
 
 impl FormChange {
     // Return the control markup (or just its changed state) and cached result.
-    fn render(&self, p: &str, kind: Kind, old: Option<&FormField>) -> Result<(String, String)> {
+    fn render(&self, p: &str, kind: Kind, old: Option<&FormField>) -> FormResult<(String, String)> {
         let text = self.text.as_deref();
         if self.checked.is_some() && kind != Kind::CheckBox
             || (self.items.is_some() || self.result.is_some()) && kind != Kind::DropDown
@@ -239,10 +314,14 @@ impl FormChange {
             return Err(invalid());
         }
         match kind {
-            Kind::Text => Ok((
-                format!("<{p}textInput/>"),
-                text.unwrap_or_default().to_owned(),
-            )),
+            Kind::Text => {
+                let value = text.unwrap_or_default();
+                if let Some(form) = old {
+                    form.validate_text(value)?;
+                }
+                check_text(value).map_err(|_| invalid())?;
+                Ok((format!("<{p}textInput/>"), value.to_owned()))
+            },
             Kind::CheckBox => {
                 if text.is_some() {
                     return Err(invalid());
@@ -285,7 +364,7 @@ impl FormChange {
                 if old.is_none() {
                     tag = format!("<{p}ddList>{tag}");
                     for item in items {
-                        check_text(item).map_err(|r| refused(0, r))?;
+                        check_text(item).map_err(|_| invalid())?;
                         if item.contains(['\n', '\t']) {
                             return Err(invalid());
                         }
@@ -306,17 +385,38 @@ impl Edit {
         change: Option<&FormChange>,
     ) -> Result<()> {
         if ordinals.len() > 1 && change.is_some_and(|c| c.name.is_some()) {
-            return Err(invalid());
+            return Err(Error::FormField {
+                index: ordinals.first().copied(),
+                reason: FormRefusal::DuplicateName,
+            });
         }
         let fields = scan_fields(self.projected.shared_xml()?, true)?;
         let mut splices = Vec::new();
         let mut updates = Vec::new();
         for &index in ordinals {
-            if let Some((field, text)) = fields.edit_form(index, change, &mut splices)? {
+            if let Some((field, text)) =
+                fields
+                    .edit_form(index, change, &mut splices)
+                    .map_err(|reason| Error::FormField {
+                        index: Some(index),
+                        reason,
+                    })?
+            {
                 updates.push(super::Update::Text { field, text });
             }
         }
-        self.apply_field_updates(&fields, &updates, splices)?;
+        self.apply_field_updates(&fields, &updates, splices)
+            .map_err(|error| match error {
+                Error::Refused { position, .. } => Error::FormField {
+                    index: fields
+                        .forms
+                        .iter()
+                        .position(|f| f.field == position)
+                        .or_else(|| ordinals.first().copied()),
+                    reason: FormRefusal::Complex,
+                },
+                other => other,
+            })?;
         Ok(())
     }
 
@@ -334,14 +434,28 @@ impl Edit {
             .max()
             .unwrap_or(0)
             .checked_add(1)
-            .ok_or_else(invalid)?;
-        let name = change.name.clone().unwrap_or_else(|| format!("ff_{id}"));
-        index.validate_name(&name)?;
+            .ok_or_else(|| invalid().new_field())?;
+        let name = if let Some(name) = &change.name {
+            index.validate_name(name).map_err(FormRefusal::new_field)?;
+            name.clone()
+        } else {
+            let taken: std::collections::HashSet<_> = index
+                .bookmarks
+                .iter()
+                .map(super::Bookmark::name)
+                .chain(index.forms.iter().filter_map(|f| f.name.as_deref()))
+                .collect();
+            (id..=i64::MAX)
+                .map(|n| format!("ff_{n}"))
+                .find(|s| !taken.contains(s.as_str()))
+                .ok_or_else(|| invalid().new_field())?
+        };
         let kind = change.kind.unwrap_or(Kind::Text);
         self.insert_run_markup_at(paragraph, at, |prefix| {
             let p = qualifier(prefix);
-            let (control, visible) = change.render(&p, kind, None)?;
-            check_text(&visible).map_err(|r| refused(0, r))?;
+            let (control, visible) = change
+                .render(&p, kind, None)
+                .map_err(FormRefusal::new_field)?;
             let mut out = format!(r#"<{p}bookmarkStart {p}id="{id}" {p}name="{name}"/>"#);
             out.push_str(&format!(
                 r#"<{p}r><{p}fldChar {p}fldCharType="begin"><{p}ffData>"#
@@ -364,17 +478,22 @@ impl Edit {
 }
 
 impl Fields {
-    fn validate_name(&self, name: &str) -> Result<()> {
+    fn validate_name(&self, name: &str) -> FormResult<()> {
         if name.is_empty()
             || name.chars().count() > 40
             || name.starts_with('_')
             || !name
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
-            || self.forms.iter().any(|f| f.name.as_deref() == Some(name))
+        {
+            return Err(FormRefusal::InvalidValue(
+                "the bookmark name must have 1 to 40 letters, digits, dots, hyphens or underscores and cannot start with an underscore",
+            ));
+        }
+        if self.forms.iter().any(|f| f.name.as_deref() == Some(name))
             || self.bookmarks.iter().any(|b| b.name == name)
         {
-            return Err(invalid());
+            return Err(FormRefusal::DuplicateName);
         }
         Ok(())
     }
@@ -384,8 +503,8 @@ impl Fields {
         index: usize,
         change: Option<&FormChange>,
         splices: &mut Vec<(usize, usize, Vec<u8>)>,
-    ) -> Result<Option<(usize, String)>> {
-        let unsupported = || refused(index, Refusal::FieldInterior);
+    ) -> FormResult<Option<(usize, String)>> {
+        let unsupported = || FormRefusal::Complex;
         let form = self.forms.get(index).ok_or_else(unsupported)?;
         let field = &self.fields[form.field];
         let Markup::Complex { begin, stage } = &field.markup else {

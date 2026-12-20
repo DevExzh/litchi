@@ -696,6 +696,14 @@ pub enum Error {
         /// Stable refusal category.
         reason: Refusal,
     },
+    /// A legacy form field could not be created or edited.
+    #[error("{} edit refused because {reason}", .index.map_or_else(|| "new form field".to_owned(), |i| format!("/formfield[{}]", i.saturating_add(1))))]
+    FormField {
+        /// Zero-based form ordinal, absent for a new field.
+        index: Option<usize>,
+        /// The invalid property or unsupported field structure.
+        reason: fields::FormRefusal,
+    },
     /// A transaction resource ceiling or representable size was exceeded.
     #[error("document transaction {kind} limit exceeded: {observed} > {maximum}")]
     Limit {
