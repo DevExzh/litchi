@@ -360,6 +360,16 @@ impl File {
             Self::Odp(handle) => handle
                 .remove(_target.into_target()?)
                 .map(|commit| Self::Odp(commit.after)),
+            #[cfg(feature = "doc")]
+            Self::Signed(signed) if matches!(signed.file(), Self::Doc(_)) => {
+                // Only this removal can prove a signed DOC metadata no-op.
+                let target = _target.into_target().map_err(|_| protected(self))?;
+                if !crate::format::doc::Doc::is_print_target(&target) {
+                    return Err(protected(self));
+                }
+                self.edit(|edit| edit.remove(target))
+                    .map(|commit| commit.into_file())
+            },
             Self::Signed(_) => Err(protected(self)),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]

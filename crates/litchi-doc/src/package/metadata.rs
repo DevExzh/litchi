@@ -53,7 +53,9 @@ use litchi_ole_common::property_set::summary_properties::MetadataError;
 use super::property_set;
 use super::{Error as PackageError, OpenOptions, Package};
 use crate::parts::fib::FileInformationBlock;
-use crate::parts::print_environment::PrintDriver;
+use crate::parts::print_environment::{
+    FIB_INDEX_PR_DRVR, FIB_INDEX_PR_ENV_LAND, MAX_PRINT_METADATA_BYTES, PrintDriver,
+};
 
 /// A metadata transaction limit dimension.
 ///
@@ -235,15 +237,19 @@ impl Edit {
         })
     }
 
-    fn ensure_loaded(&mut self) -> Result<()> {
-        if self.transaction.is_some() {
-            return Ok(());
-        }
+    fn unencrypted_source(&self) -> Result<Vec<u8>> {
         let bytes = self.base.to_bytes()?;
         if is_encrypted(&bytes)? {
             return Err(Error::Encrypted);
         }
-        let source = property_set::Snapshot::from_bytes(bytes)?;
+        Ok(bytes)
+    }
+
+    fn ensure_loaded(&mut self) -> Result<()> {
+        if self.transaction.is_some() {
+            return Ok(());
+        }
+        let source = property_set::Snapshot::from_bytes(self.unencrypted_source()?)?;
         let before = source.bytes_shared();
         let transaction =
             property_set::Staging::new(source, self.options.protection_policy_value())?;
@@ -289,18 +295,28 @@ impl Edit {
         Ok(self.properties_mut()?.merge_metadata(metadata)?)
     }
 
-    /// Erase the three FIB-referenced printer records and clear their pointers.
+    /// Erase the printer records referenced by the main FIB and clear their pointers.
     ///
-    /// This also discards a staged driver. The reversible patch retains the
-    /// original bytes. Fast saves can leave earlier copies in unreferenced
-    /// data or the inactive table stream. This edit does not erase those copies.
+    /// This also discards a staged driver. If all three lengths are zero,
+    /// removal alone preserves the exact source bytes, including unused offsets.
+    ///
+    /// Fast-saved documents can retain older copies in unreferenced data and
+    /// in the inactive table stream. The patch and its inverse retain the
+    /// original bytes, including the erased printer records.
     ///
     /// # Errors
     ///
     /// Returns an error if the source cannot be opened for metadata editing.
     /// Commit refuses ranges that cannot be erased safely.
     pub fn remove_print_metadata(&mut self) -> Result<()> {
-        self.ensure_loaded()?;
+        // The property-set editor refuses signed sources even for a no-op.
+        // Only open it when a printer record actually needs erasing.
+        let doc = self.base.document();
+        if !(FIB_INDEX_PR_DRVR..=FIB_INDEX_PR_ENV_LAND)
+            .all(|index| matches!(doc.fib().get_table_pointer(index), Some((_, 0))))
+        {
+            self.ensure_loaded()?;
+        }
         self.clear_print = true;
         self.driver = None;
         Ok(())
@@ -308,8 +324,13 @@ impl Edit {
 
     /// Set the four NUL-terminated ANSI strings of `PrDrvr` ([MS-DOC] 2.9.211).
     ///
-    /// The opaque printer environments are preserved unless
-    /// [`Self::remove_print_metadata`] was staged first.
+    /// The portrait and landscape environments (`PrEnvPort` and `PrEnvLand`)
+    /// can contain the previous printer name. To discard them, call
+    /// [`Self::remove_print_metadata`] before setting the new driver.
+    ///
+    /// Fast-saved documents can retain older copies outside the active ranges
+    /// and in the inactive table stream. The patch and its inverse retain the
+    /// original bytes.
     ///
     /// # Errors
     ///
@@ -331,6 +352,10 @@ impl Edit {
     /// rewritten without loss, and [`Error::Package`] when the edited bytes
     /// cannot be republished (for example under the protection policy).
     pub fn commit(mut self) -> Result<Commit> {
+        if self.clear_print && self.transaction.is_none() {
+            let before = self.unencrypted_source()?;
+            return Ok(unchanged(self.base, Arc::from(before)));
+        }
         self.ensure_loaded()?;
         let Self {
             base,
@@ -454,8 +479,7 @@ fn is_encrypted(bytes: &[u8]) -> Result<bool> {
     Ok(fib.is_encrypted())
 }
 
-/// Append changed driver data like the other DOC table writers. Erase superseded
-/// bytes in place so removing a pointer cannot leave a recoverable printer name.
+/// Append changed driver data and erase superseded bytes in the active ranges.
 fn rewrite_print(
     bytes: Vec<u8>,
     fib: &FileInformationBlock,
@@ -464,9 +488,6 @@ fn rewrite_print(
     mut driver: Option<&PrintDriver>,
 ) -> Result<Vec<u8>> {
     use crate::parts::fib::WORD_97_NFIB;
-    use crate::parts::print_environment::{
-        FIB_INDEX_PR_DRVR, FIB_INDEX_PR_ENV_LAND, MAX_PRINT_METADATA_BYTES,
-    };
     use litchi_ole_common::object::{self, Targets};
 
     let settings = object::OpenOptions::new()
@@ -531,10 +552,10 @@ fn rewrite_print(
                 }
             }
             data.fill(0);
+            let pointer = 154 + index * 8;
+            word[pointer..pointer + 8].fill(0);
+            changed = true;
         }
-        let pointer = 154 + index * 8;
-        changed |= fc != 0 || lcb != 0;
-        word[pointer..pointer + 8].fill(0);
     }
     if let Some(driver) = driver {
         let data = driver.bytes();

@@ -147,3 +147,47 @@ fn clearing_then_setting_authors_only_the_driver() {
     assert!(print.portrait().is_none());
     assert!(print.landscape().is_none());
 }
+
+#[test]
+fn absent_print_records_ignore_offsets_even_on_protected_documents() {
+    for name in [
+        "ole/doc/HeaderFooterUnicode.doc",
+        "microsoft-office/word/word-document-protection.doc",
+        "microsoft-office/word/word-legacy-form.doc",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(name);
+        let bytes = std::fs::read(path).unwrap();
+        let package = Package::from_bytes(&bytes).unwrap();
+        let doc = package.document();
+        assert!(doc.print_environment().unwrap().is_none(), "{name}");
+        for index in 27..=29 {
+            let (fc, lcb) = doc.fib().get_table_pointer(index).unwrap();
+            assert_ne!(fc, 0, "{name}");
+            assert_eq!(lcb, 0, "{name}");
+        }
+        let mut edit = package.edit_metadata().unwrap();
+        edit.remove_print_metadata().unwrap();
+        let commit = edit.commit().unwrap_or_else(|err| panic!("{name} {err}"));
+        assert!(!commit.diagnostics().changed(), "{name}");
+        assert!(commit.patch().is_noop(), "{name}");
+        assert_eq!(commit.package().to_bytes().unwrap(), bytes, "{name}");
+    }
+}
+
+#[test]
+fn removal_clears_only_pairs_with_nonzero_lengths() {
+    let mut word = stream(WORD_2003, "WordDocument");
+    let portrait = 154 + 28 * 8;
+    word[portrait..portrait + 4].fill(0xff);
+    word[portrait + 4..portrait + 8].fill(0);
+    let source = common::with_stream(WORD_2003.to_vec(), "WordDocument", word);
+    let package = Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit_metadata().unwrap();
+    edit.remove_print_metadata().unwrap();
+    let clean = edit.commit().unwrap().into_package().document();
+    assert_eq!(clean.fib().get_table_pointer(27), Some((0, 0)));
+    assert_eq!(clean.fib().get_table_pointer(28), Some((u32::MAX, 0)));
+    assert_eq!(clean.fib().get_table_pointer(29), Some((0, 0)));
+}

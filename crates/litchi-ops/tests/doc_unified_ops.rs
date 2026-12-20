@@ -855,3 +855,23 @@ fn doc_print_removal_is_reversible_and_obeys_write_policy() {
         Code::DocumentProtected
     );
 }
+
+#[test]
+fn doc_print_removal_without_records_keeps_the_source_and_signature() {
+    let bytes = doc_fixture("HeaderFooterUnicode.doc");
+    for source in [bytes.clone(), signed_compound(bytes)] {
+        let file = open_bytes(source.clone()).unwrap();
+        let commit = file.edit(|edit| edit.remove("/metadata/print")).unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert_eq!(commit.file().is_signed(), file.is_signed());
+        assert_eq!(commit.file().to_bytes().unwrap(), source);
+        let direct = file.remove("/metadata/print").unwrap();
+        assert_eq!(direct.is_signed(), file.is_signed());
+        assert_eq!(direct.to_bytes().unwrap(), source);
+
+        let package = litchi_doc::Package::from_bytes(&source).unwrap();
+        let mut edit = package.edit_metadata().unwrap();
+        edit.remove_print_metadata().unwrap();
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
