@@ -11,7 +11,7 @@
 | General package editing | ❌ | N/A | ❌ |
 | Archive-free semantic document | ✅ | ✅ | N/A |
 | Section selection and plain-text projection | ✅ | ✅ | N/A |
-| Package metadata sidecars | 🟡 | ✅ | ❌ |
+| Package metadata sidecars | 🟡 | ✅ | 🟡 |
 | Validation and bounded resource accounting | 🟡 | ✅ | N/A |
 | Unknown fields, opaque members, and preservation-only payloads (preserved, not interpreted) | 🟡 | ✅ | 🟡 |
 

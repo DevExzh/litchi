@@ -15,7 +15,7 @@
 | Fresh `.key` package creation | 🟡 | N/A | 🟡 |
 | Durable patch serialization, composition, merge, and history | ❌ | N/A | ❌ |
 | Durable atomic filesystem save | 🟡 | N/A | 🟡 |
-| Metadata and properties sidecar | 🟡 | ✅ | ❌ |
+| Metadata and properties sidecar | 🟡 | ✅ | 🟡 |
 
 ## Slides, text, settings, and playback state
 

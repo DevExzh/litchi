@@ -1,14 +1,6 @@
-//! Rewriting the package's metadata sidecars: `Metadata/Properties.plist`
-//! and `Metadata/DocumentIdentifier`.
-//!
-//! Both are plain ZIP members outside the IWA object graph. A rewrite
-//! replaces (or appends) only those members through the archive layer's
-//! bounded reassembly, which copies every other member's records unchanged,
-//! then reopens the candidate as an ordinary exact-source package.
+//! Property list access for creating Pages documents.
 
 use std::io::Cursor;
-
-use litchi_iwa_archive::package::{EntryEdit, EntryInsertion};
 
 use super::{Package, PackageError, PackageResult};
 
@@ -57,36 +49,4 @@ pub(crate) fn encode(dictionary: &plist::Dictionary) -> PackageResult<Vec<u8>> {
         .to_writer_binary(&mut bytes)
         .map_err(|_error| invalid("the Pages properties could not be encoded"))?;
     Ok(bytes)
-}
-
-/// The package with its properties replaced by `properties` and its
-/// document identifier by `identifier` (each when given); a sidecar the
-/// package lacks is appended.
-///
-/// # Errors
-///
-/// Archive errors when the reassembly exceeds the package's retained
-/// limits; package errors when the candidate fails to reopen.
-pub(crate) fn rewrite(
-    package: &Package,
-    properties: Option<&plist::Dictionary>,
-    identifier: Option<&[u8]>,
-) -> PackageResult<Package> {
-    let encoded = properties.map(encode).transpose()?;
-    let catalog = package.state.source.package();
-    let present = |name: &str| catalog.iter().any(|entry| entry.name() == name);
-    let mut edits = Vec::new();
-    let mut insertions = Vec::new();
-    for (name, data) in [(PROPERTIES, encoded.as_deref()), (IDENTIFIER, identifier)] {
-        let Some(data) = data else { continue };
-        if present(name) {
-            edits.push(EntryEdit::new(name, data));
-        } else {
-            insertions.push(EntryInsertion::append(name, data));
-        }
-    }
-    let limits = package.state.source.limits();
-    let output = catalog.reassemble_with_changes_to_bytes(&insertions, &edits, &[], limits)?;
-    let source = package.state.source.reopen(output.into())?;
-    Package::from_source_catalog(source)
 }
