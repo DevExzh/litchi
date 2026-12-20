@@ -235,13 +235,15 @@ pub(super) fn update_shared_strings(
         source.inner.shared_strings.len(),
         retained,
         inserted,
+        None,
     )
 }
 
-/// Append one new identity, even when the same text has another font map.
-pub(crate) fn append_string(
+/// Replace a private slot, or append if another LabelSst still uses it.
+pub(crate) fn write_run_string(
     workbook: &mut Vec<u8>,
     count: usize,
+    field: usize,
     text: String,
     formatting_runs: Vec<crate::records::SharedStringFormatRun>,
 ) -> Result<()> {
@@ -254,7 +256,9 @@ pub(crate) fn append_string(
             insert: true,
         }
     };
-    publish_strings(workbook, count, count, vec![&change])
+    let slot = binary::read_u32_le_at(workbook, field)? as usize;
+    super::write_field(workbook, field, &(count as u32).to_le_bytes())?;
+    publish_strings(workbook, count, count, vec![&change], Some((slot, field)))
 }
 
 fn publish_strings(
@@ -262,6 +266,7 @@ fn publish_strings(
     source_count: usize,
     retained: usize,
     inserted: Vec<&super::ResourceChange>,
+    mut private: Option<(usize, usize)>,
 ) -> Result<()> {
     let globals = workbook_globals(workbook)?;
     let sst = globals.iter().find(|record| record.kind == super::SST);
@@ -322,6 +327,9 @@ fn publish_strings(
     let records = raw_records(workbook)?;
     for record in records.iter().filter(|record| record.kind == LABEL_SST) {
         let index = binary::read_u32_le_at(workbook, record.start + 10)? as usize;
+        if private.is_some_and(|(slot, _)| slot == index) {
+            private = None;
+        }
         if index >= retained + inserted.len() {
             return Err(Error::InvalidRecord {
                 record_type: LABEL_SST,
@@ -335,7 +343,15 @@ fn publish_strings(
             .checked_add(1)
             .ok_or_else(|| Error::InvalidData("SST reference count overflow".into()))?;
     }
-    let mut frames = Records::new(
+    // With no other reference the replacement stays at its old index.
+    // Keep the prefix as-is and copy the unchanged suffix after the new entry.
+    let prefix = if let Some((slot, field)) = private {
+        super::write_field(workbook, field, &(slot as u32).to_le_bytes())?;
+        slot
+    } else {
+        retained
+    };
+    let frames = Records::new(
         &workbook[sst_start..family_end],
         litchi_biff::Limits::default(),
     )?
@@ -371,15 +387,15 @@ fn publish_strings(
         // Drop padding after the last retained entry only when appending or
         // deleting a suffix. Existing Continue breaks (including encoding
         // switches inside character data) stay exactly where the producer put them.
-        let end = if retained < scan.entries.len() || used.iter().any(|&used| used) {
+        let end = if prefix < scan.entries.len() || used.iter().any(|&used| used) {
             scan.entries
-                .get(..retained)
+                .get(..prefix)
                 .and_then(|entries| entries.last())
                 .map_or(8, |entry| entry.end)
         } else {
             frames.iter().map(|frame| frame.payload().len()).sum()
         };
-        for (frame, segment) in frames.drain(..).zip(&scan.segments) {
+        for (frame, segment) in frames.iter().zip(&scan.segments) {
             if segment.logical_offset >= end {
                 break;
             }
@@ -392,7 +408,7 @@ fn publish_strings(
             encoded.records.push(bytes);
         }
         if ext_sst.is_some() {
-            for entry in &scan.entries[..retained] {
+            for entry in &scan.entries[..prefix] {
                 let i = scan
                     .segments
                     .partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
@@ -429,7 +445,34 @@ fn publish_strings(
         }
         appended += 1;
     }
-    if appended < used.len() {
+    if let Some((slot, _)) = private {
+        // [MS-XLS] 2.5.293. At an entry boundary a new Continue starts
+        // with the next string header, without a character encoding flag.
+        let suffix = scan.entries[slot].end;
+        let mut next = slot + 1;
+        for (frame, segment) in frames.iter().zip(&scan.segments) {
+            let start = suffix.max(segment.logical_offset);
+            let end = segment.logical_offset + segment.len;
+            if start >= end {
+                continue;
+            }
+            let bytes = &frame.payload()[start - segment.logical_offset..];
+            if ext_sst.is_some() {
+                while next < source_count && scan.entries[next].start < end {
+                    let offset = 4 + scan.entries[next].start - start;
+                    encoded.locations.push((length + offset, offset as u16));
+                    next += 1;
+                }
+            }
+            let mut record = Vec::with_capacity(bytes.len() + 4);
+            record.extend(CONTINUE.to_le_bytes());
+            record.extend((bytes.len() as u16).to_le_bytes());
+            record.extend(bytes);
+            length += record.len();
+            encoded.records.push(record);
+        }
+        appended = 0;
+    } else if appended < used.len() {
         for record in records.iter().filter(|record| record.kind == LABEL_SST) {
             let offset = record.start + 10;
             let index = binary::read_u32_le_at(workbook, offset)? as usize;

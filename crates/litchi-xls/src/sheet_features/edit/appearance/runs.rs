@@ -206,10 +206,10 @@ impl Edit {
                         p.phonetic.is_none() && p.formatting_runs == runs
                     })
             });
-        output[offset + 2..offset + 6]
-            .copy_from_slice(&(existing.unwrap_or(count) as u32).to_le_bytes());
-        if existing.is_none() {
-            crate::cell_values::append_string(&mut output, count, text, runs)?;
+        if let Some(index) = existing {
+            output[offset + 2..offset + 6].copy_from_slice(&(index as u32).to_le_bytes());
+        } else {
+            crate::cell_values::write_run_string(&mut output, count, offset + 2, text, runs)?;
         }
         if !styles.new_fonts.is_empty() {
             stream::splice(
