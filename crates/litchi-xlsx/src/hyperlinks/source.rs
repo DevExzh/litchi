@@ -112,9 +112,12 @@ impl SourceBackedWorkbook {
     /// # Errors
     ///
     /// Returns an error when the selector does not name a worksheet, its XML
-    /// is invalid, or the source cannot be read. Returns [`Error::Unsupported`]
-    /// if sheet selection, protection or hyperlinks depend on a compatibility
-    /// branch.
+    /// is invalid, or the source cannot be read. [`Error::Unsupported`] indicates
+    /// that sheet selection, protection or hyperlinks depend on a compatibility
+    /// branch. A hyperlink container nested in an `mc:ProcessContent` wrapper
+    /// returns [`Error::Invalid`]. Nonconformant compatibility markup, such as
+    /// an unbound `Requires` prefix, returns [`Error::MarkupCompatibility`]
+    /// with [`NonConformant`](litchi_ooxml_common::mce::Error::NonConformant).
     pub fn edit_hyperlinks<'a>(&self, selector: impl Into<Selector<'a>>) -> Result<Edit> {
         if self.edit_package()?.has_encrypted_entries() {
             return Err(Error::Unsupported {
