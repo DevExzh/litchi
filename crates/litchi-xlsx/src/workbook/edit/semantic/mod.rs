@@ -9,5 +9,5 @@ mod worksheet;
 
 pub use layout::{Column, Defaults, Row};
 pub use transaction::Edit;
-pub(super) use transaction::SvgLifecycleIntent;
+pub(super) use transaction::{SvgLifecycleIntent, validate_store_style_count};
 pub use worksheet::{FormControl, NewSheet, Sheet, Tab};
