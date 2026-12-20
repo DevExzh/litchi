@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- In XLSX, XLSB and XLS, `table` now finds both declared tables and read-only blocks inferred from headers. Use `listobject` or `detectedtable` to query each kind separately.
+- In XLSX, XLSB and XLS, `table` finds declared tables and read-only blocks inferred from headers. `table[N]`, `table[last()]` and `listobject` select only declared tables. Use `detectedtable` for inferred blocks only.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
