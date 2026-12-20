@@ -106,7 +106,7 @@ fn next_uri(package: &OpcPackage) -> Result<PackURI> {
     loop {
         let candidate =
             PackURI::new(format!("/ppt/charts/chart{index}.xml")).map_err(Error::Uri)?;
-        if !package.contains_part(&candidate) {
+        if package.part_metadata(&candidate).is_none() {
             return Ok(candidate);
         }
         index = index
@@ -118,4 +118,18 @@ fn next_uri(package: &OpcPackage) -> Result<PackURI> {
 fn uri(value: &str, label: &str) -> Result<PackURI> {
     let _ = label;
     PackURI::new(value).map_err(Error::Uri)
+}
+
+#[test]
+fn chart_name_skips_case_equivalent_parts() {
+    let mut package = OpcPackage::new();
+    package.add_part(Box::new(BlobPart::new(
+        PackURI::new("/PPT/charts/Chart1.XML").unwrap(),
+        CONTENT_TYPE.into(),
+        Vec::new(),
+    )));
+    assert_eq!(
+        next_uri(&package).unwrap().as_str(),
+        "/ppt/charts/chart2.xml"
+    );
 }
