@@ -148,6 +148,7 @@ pub(super) fn create_sheets<'a>(
     added: Vec<Added>,
     positions: &[usize],
     active: Option<usize>,
+    projected_style_count: Option<u32>,
     changes: &mut Vec<Change>,
     needs_recalculation: &mut bool,
     strings: impl Fn() -> Result<Option<&'a [crate::cell::Text]>>,
@@ -292,40 +293,19 @@ pub(super) fn create_sheets<'a>(
             hyperlinks,
             form_control_scalars,
         } = actions;
-        if !fonts.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "font changes on newly created worksheets",
-            });
-        }
-        if !alignments.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "alignment changes on newly created worksheets",
-            });
-        }
-        if !fills.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "fill changes on newly created worksheets",
-            });
-        }
-        if !borders.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "border changes on newly created worksheets",
-            });
-        }
-        if !protections.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "protection changes on newly created worksheets",
-            });
-        }
-        if !quote_prefixes.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "quote-prefix changes on newly created worksheets",
-            });
-        }
-        if !number_formats.is_empty() {
-            return Err(Error::Unsupported {
-                feature: "number-format changes on newly created worksheets",
-            });
+        // Property-level style requests were lowered into shared cell formats
+        // before worksheet creation; only the resulting style keys remain.
+        if !(fonts.is_empty()
+            && alignments.is_empty()
+            && fills.is_empty()
+            && borders.is_empty()
+            && protections.is_empty()
+            && quote_prefixes.is_empty()
+            && number_formats.is_empty())
+        {
+            return Err(invalid(
+                "new worksheet style requests were not lowered before creation",
+            ));
         }
         if !form_control_scalars.is_empty() {
             return Err(Error::Unsupported {
@@ -504,7 +484,10 @@ pub(super) fn create_sheets<'a>(
             )?;
         }
         let parsed = raw::worksheet::parse(&content, &strings)?;
-        workbook.inner.validate_styles(&parsed)?;
+        match projected_style_count {
+            Some(style_count) => super::semantic::validate_store_style_count(&parsed, style_count)?,
+            None => workbook.inner.validate_styles(&parsed)?,
+        }
         for change in &changes[change_start..] {
             match change {
                 Change::Merge {
