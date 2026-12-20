@@ -965,7 +965,12 @@ fn word_form_fields_keep_defaults_and_update_results() {
         let state = values(&file, "/formfield[2]");
         assert_eq!(state["default"], "true");
         assert_eq!(state["checked"], "false");
-        assert!(doc_xml(&file).contains('☐'));
+        assert_eq!(state["text"], "");
+        assert_eq!(
+            file.get(check).unwrap().view().text().unwrap().as_deref(),
+            Some("")
+        );
+        assert!(!doc_xml(&file).contains(['☐', '☒']));
         let file = put(&file, "/formfield[FixtureText010]", "name", "Message");
         let file = reopened(&put(&file, "/formfield[Message]", "text", "A & <B>"));
         let text = values(&file, "/formfield[1]");
@@ -1026,6 +1031,7 @@ fn add_and_remove_form_fields_preserves_neighboring_text() {
         );
         assert_eq!(file.query("formfield[checked=true]").unwrap().count(), 1);
         assert!(doc_xml(&file).contains("FORMCHECKBOX"));
+        assert_eq!(values(&file, "/formfield[Email]")["text"], "");
         let file = reopened(&file.remove("/formfield[Email]").unwrap());
         let xml = doc_xml(&file);
         assert!(xml.contains("Before") && !xml.contains("Email") && !xml.contains("FORMCHECKBOX"));

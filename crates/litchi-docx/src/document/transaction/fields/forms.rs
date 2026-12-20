@@ -256,7 +256,9 @@ impl FormChange {
                         value_tag(p, "default", val)
                     );
                 }
-                Ok((tag, if checked { "☒" } else { "☐" }.to_owned()))
+                // Word draws the box from ffData (ECMA-376 Part 1 §17.16.7).
+                // A cached glyph would render a second box.
+                Ok((tag, String::new()))
             },
             Kind::DropDown => {
                 let items = self
@@ -485,7 +487,9 @@ impl Fields {
         } else if kind != Kind::Text {
             put(&form.state, markup.into_bytes());
         }
-        Ok(Some((form.field, text)))
+        // A state change must not insert a separator or touch result runs.
+        // Converting a different control still clears its previous result.
+        Ok((kind != Kind::CheckBox || replace).then_some((form.field, text)))
     }
 }
 
@@ -512,3 +516,6 @@ fn only_codes(bytes: &[u8]) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

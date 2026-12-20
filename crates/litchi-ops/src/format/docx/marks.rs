@@ -936,10 +936,7 @@ pub(super) fn text(mark: &MarkValue) -> Option<String> {
         MarkValue::Revision(revision) => Some(revision.text().to_owned()),
         MarkValue::Shape(shape) => Some(shape.text().to_owned()),
         MarkValue::Ole(_) | MarkValue::Section(..) => None,
-        MarkValue::FormField(form) => Some(
-            form.checked
-                .map_or_else(|| form.text.clone(), |b| b.to_string()),
-        ),
+        MarkValue::FormField(form) => Some(form.text.clone()),
         MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
         MarkValue::Watermark(mark) => Some(mark.get_text().to_owned()),
         MarkValue::TextBox(text_box) => Some(text_box.text()),
