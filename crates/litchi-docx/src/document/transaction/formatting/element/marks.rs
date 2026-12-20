@@ -386,7 +386,7 @@ impl Properties {
             if kind != Kind::PermStart || ed.is_empty() {
                 return Err(bad_value());
             }
-            super::validate_authored_text(ed).map_err(super::refusal)?;
+            super::validate_authored_text(ed).map_err(refusal)?;
             crate::properties::validate_attribute_size(ed)?;
             set("ed", ed)?;
         }

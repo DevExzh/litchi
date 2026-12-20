@@ -8999,6 +8999,7 @@
     {
       "format": "docx",
       "element": "bookmarkEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": [
         "paragraph",
         "document"
@@ -9021,7 +9022,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 2147483647
           },
           "add": true,
           "set": false,
@@ -9048,6 +9049,7 @@
     {
       "format": "docx",
       "element": "permStart",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": "paragraph",
       "operations": {
         "add": true,
@@ -9066,7 +9068,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 2147483647
           },
           "add": true,
           "set": false,
@@ -9100,7 +9102,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 2147483647
           },
           "add": true,
           "set": true,
@@ -9110,7 +9112,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 2147483647
           },
           "add": true,
           "set": true,
@@ -9128,6 +9130,7 @@
     {
       "format": "docx",
       "element": "permEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": "paragraph",
       "operations": {
         "add": true,
@@ -9146,7 +9149,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 2147483647
           },
           "add": true,
           "set": false,
@@ -9164,6 +9167,7 @@
     {
       "format": "docx",
       "element": "ptab",
+      "note": "Only tabs in direct paragraph runs are listed.",
       "parent": "paragraph",
       "elementAliases": [
         "positionaltab"

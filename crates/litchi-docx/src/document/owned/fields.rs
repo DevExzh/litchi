@@ -162,7 +162,7 @@ impl<P: Clone> Edit<P> {
     /// As [`super::super::raw::Tree::insert_bookmark_at`].
     pub fn insert_bookmark_at(
         &mut self,
-        paragraph: &super::super::ElementPath,
+        paragraph: &ElementPath,
         at: Option<Position>,
         name: &str,
         text: Option<&str>,
@@ -179,7 +179,7 @@ impl<P: Clone> Edit<P> {
     /// As [`super::super::raw::Tree::insert_field_at`].
     pub fn insert_field_at(
         &mut self,
-        paragraph: &super::super::ElementPath,
+        paragraph: &ElementPath,
         at: Option<Position>,
         instruction: &str,
         result: Option<&str>,

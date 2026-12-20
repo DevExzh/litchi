@@ -7641,6 +7641,7 @@
     {
       "format": "docx",
       "element": "bookmarkEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": [
         "paragraph",
         "document"
@@ -7683,6 +7684,7 @@
     {
       "format": "docx",
       "element": "permStart",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": "paragraph",
       "operations": {
         "add": true,
@@ -7748,6 +7750,7 @@
     {
       "format": "docx",
       "element": "permEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
       "parent": "paragraph",
       "operations": {
         "add": true,
@@ -7780,6 +7783,7 @@
     {
       "format": "docx",
       "element": "ptab",
+      "note": "Only tabs in direct paragraph runs are listed.",
       "parent": "paragraph",
       "elementAliases": [
         "positionaltab"
