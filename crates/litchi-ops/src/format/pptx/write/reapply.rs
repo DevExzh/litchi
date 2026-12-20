@@ -25,6 +25,14 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if wanted.is_null() {
         return false;
     }
+    // A reported preset can be inferred from the aspect ratio. An explicit
+    // axis also switches the type to custom. Keep the whole settings request
+    // together and let the sparse native edit detect exact no-ops.
+    if matches!(node.item(), Item::Presentation)
+        && super::super::spec::SETTINGS.lookup(name).is_some()
+    {
+        return false;
+    }
     let kind = node.element().spec();
     let capabilities = super::super::capability_props(kind.name()).unwrap_or(kind.props);
     let Some(spec) = capabilities
