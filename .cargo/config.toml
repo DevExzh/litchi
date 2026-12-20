@@ -7,10 +7,10 @@
 # of the release gate because some require consumer-owned fixtures and setup.
 lint = "clippy --workspace --all-features --lib --no-deps -- -D warnings"
 
-# Keep panic=abort and the linker script together. The explicit target
-# leaves host build scripts and proc macros on their usual compiler flags.
+# Pass the script only to the final CLI link. Target-wide rustflags would
+# also affect dependencies that build shared libraries.
 build-cli-linux = [
-    "build", "--release", "-p", "litchi-cli", "--bin", "litchi",
+    "rustc", "--release", "-p", "litchi-cli", "--bin", "litchi",
     "--target", "x86_64-unknown-linux-gnu",
-    "--config", 'target.x86_64-unknown-linux-gnu.rustflags=["-Cpanic=abort","-Clink-arg=-Tcrates/litchi-cli/no-unwind.ld"]',
+    "--", "-Cpanic=abort", "-Clink-arg=-Tcrates/litchi-cli/no-unwind.ld",
 ]
