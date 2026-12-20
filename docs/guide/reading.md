@@ -337,6 +337,17 @@ and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
 headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 Only breaks between a block’s contents produce line-break markup.
 
+DOCX paragraphs with the `Code`, `CodeBlock` or `Preformatted` style use
+fenced code blocks. A numbered or bulleted code paragraph keeps its list
+marker and uses inline code, with `<br>` between lines. In both forms the
+export keeps the visible text of links and omits their destinations and
+inline formatting. An image, note reference or inline equation that cannot
+be shown as code returns `unsupported_element`.
+
+In prose, spaces at the edges of bold, italic and strikethrough text go
+outside the Markdown delimiters. A bold label followed by a space and
+plain text becomes `**ObjectPathId:** The identifier`.
+
 In binary Word text extraction, a manual line break becomes LF. A page,
 section or column break becomes CR in whole-file and streaming text. Paragraphs,
 runs, nodes and document views use LF for all three break characters.
