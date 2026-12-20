@@ -1,5 +1,7 @@
 //! Query-only header blocks shared by the Excel adapters.
 
+use litchi_core::FileFormat;
+
 use super::Label;
 use super::spec::{DetectedKey, Kind};
 use crate::error::{Code, Error, Result};
@@ -12,54 +14,81 @@ use crate::vocab::ElementKind;
 /// Inclusive zero-based bounds in row-major order.
 pub(crate) type Area = (u32, u32, u32, u32);
 
+/// Keep native nodes in the adapter while sharing one filter across Excel formats.
+struct WriteFilter {
+    format: FileFormat,
+    table_filter: bool,
+    matched: bool,
+    unsupported: Code,
+}
+
+impl WriteFilter {
+    fn new(plan: &crate::query::Plan<'_>, unsupported: Code) -> Option<Self> {
+        let detected = 1 << Kind::DetectedTable as u8;
+        if plan.wanted & detected == 0 {
+            return None;
+        }
+        // A zero binding means the key is absent on that kind. Only ordinary
+        // table filters can ignore inferred blocks during a write.
+        let table_filter = plan.wanted == detected | (1 << Kind::Table as u8)
+            && !plan.conds.iter().any(|c| {
+                c.by_kind[Kind::Table as usize] == 0 && c.by_kind[Kind::DetectedTable as usize] != 0
+            });
+        Some(Self {
+            format: plan.format(),
+            table_filter,
+            matched: false,
+            unsupported,
+        })
+    }
+
+    /// Advance past inferred blocks. XLS accepts an empty mutation selection.
+    #[inline(never)]
+    fn advance(&mut self, next_is_detected: &mut dyn FnMut() -> Option<bool>) -> Result<()> {
+        let mut skipped = false;
+        let code = loop {
+            match next_is_detected() {
+                Some(true) if self.table_filter => skipped = true,
+                Some(true) => break self.unsupported,
+                Some(false) => {
+                    self.matched = true;
+                    return Ok(());
+                },
+                None if skipped && !self.matched && self.format != FileFormat::Xls => {
+                    break Code::ZeroMatches;
+                },
+                None => return Ok(()),
+            }
+        };
+        Err(Error::new(code, DETECTED_TABLE)
+            .with_format(self.format)
+            .with_suggestion(DETECTED_TABLE_HELP))
+    }
+}
+
 impl<'f, N> crate::query::walk::Walk<'_, 'f, N>
 where
     N: Inspect<'f, Kind = Kind>,
     N::Node: Clone + Project<'f>,
 {
-    /// Keep declared-table filters on the existing mutation path. In XLSX
-    /// and XLSB an empty selection is an error even when the read selector
-    /// also finds inferred blocks. Explicit synthetic targets are read-only.
     pub(crate) fn write_targets(
         mut self,
         unsupported: Code,
     ) -> impl Iterator<Item = Result<N::Node>> {
-        let plan = self.plan();
-        let format = plan.format();
-        let detected = 1 << Kind::DetectedTable as u8;
-        let may_detect = plan.wanted & detected != 0;
-        let table_filter = plan.wanted == detected | (1 << Kind::Table as u8)
-            // A zero binding means the key is absent on that kind.
-            && !plan.conds.iter().any(|c| c.by_kind[Kind::Table as usize] == 0
-                && c.by_kind[Kind::DetectedTable as usize] != 0);
-        let refusal = move |code| {
-            Error::new(code, DETECTED_TABLE)
-                .with_format(format)
-                .with_suggestion(DETECTED_TABLE_HELP)
-        };
-        let mut matched = false;
+        let mut filter = WriteFilter::new(self.plan(), unsupported);
         std::iter::from_fn(move || {
-            if !may_detect {
+            let Some(filter) = &mut filter else {
                 return self.next();
-            }
-            let mut inferred = false;
-            loop {
-                match self.next() {
-                    Some(Ok(node)) if node.kind() == ElementKind::DetectedTable => {
-                        if !table_filter {
-                            return Some(Err(refusal(unsupported)));
-                        }
-                        inferred = true;
-                    },
-                    // XLS treats an empty mutation selection as a successful no-op.
-                    None if inferred && !matched && format != litchi_core::FileFormat::Xls => {
-                        return Some(Err(refusal(Code::ZeroMatches)));
-                    },
-                    other => {
-                        matched = true;
-                        return other;
-                    },
-                }
+            };
+            let mut item = None;
+            let result = filter.advance(&mut || {
+                item = self.next();
+                item.as_ref()
+                    .map(|n| matches!(n, Ok(node) if node.kind() == ElementKind::DetectedTable))
+            });
+            match result {
+                Ok(()) => item,
+                Err(error) => Some(Err(error)),
             }
         })
     }

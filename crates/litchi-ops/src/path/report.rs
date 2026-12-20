@@ -356,6 +356,13 @@ fn identity_forms(rule: &ElementRule) -> String {
     forms
 }
 
+#[cold]
+#[inline(never)]
+fn detected_table_refusal(spot: &Spot<'_, '_>) -> Error {
+    spot.error(Code::UnsupportedPath, format_args!("{DETECTED_TABLE}"))
+        .with_suggestion(DETECTED_TABLE_HELP)
+}
+
 /// The error for what [`Navigate::child`] answered other than found or
 /// missing.
 pub(crate) fn lookup<'f, N: Navigate<'f>>(
@@ -368,14 +375,12 @@ pub(crate) fn lookup<'f, N: Navigate<'f>>(
     let kind = wanted.kind.name();
     match answer {
         Lookup::NotApplicable
-            if kind == "detectedtable"
-                && matches!(
-                    spot.format,
-                    FileFormat::Xls | FileFormat::Xlsb | FileFormat::Xlsx
-                ) =>
+            if matches!(
+                N::FORMAT,
+                FileFormat::Xls | FileFormat::Xlsb | FileFormat::Xlsx
+            ) && kind == "detectedtable" =>
         {
-            spot.error(Code::UnsupportedPath, format_args!("{DETECTED_TABLE}"))
-                .with_suggestion(DETECTED_TABLE_HELP)
+            detected_table_refusal(spot)
         },
         Lookup::NotApplicable => {
             let error = spot.error(
