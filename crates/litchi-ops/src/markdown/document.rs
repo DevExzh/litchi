@@ -445,7 +445,8 @@ fn check_source(view: &DocumentView<'_>) -> Result<()> {
 fn docx_elements_with_lists(
     document: &litchi_docx::Document,
 ) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
-    use litchi_docx::list::ListKind;
+    use litchi_docx::list::{ListKind, ListMarker};
+    use litchi_docx::numbering::Suffix;
 
     let elements = document.elements_with_resolved_list_items()?;
     let mut resolved = Vec::new();
@@ -480,10 +481,17 @@ fn docx_elements_with_lists(
                 )
             },
             ListKind::Unmarked => {
-                return Err(unrepresentable(format!(
-                    "DOCX numbering format '{}' has no Markdown list marker",
-                    item.format
-                )));
+                let ListMarker::Text(mut label) = item.marker else {
+                    return Err(unrepresentable(
+                        "Markdown export cannot render the DOCX numbering level text",
+                    ));
+                };
+                if !label.is_empty() && item.suffix != Suffix::Nothing {
+                    label.push(' ');
+                }
+                // Even an empty label distinguishes a resolved numPr from
+                // a paragraph whose numbering definition is missing.
+                ListItemInfo::labeled(label)
             },
         };
         resolved.push(Some(info));

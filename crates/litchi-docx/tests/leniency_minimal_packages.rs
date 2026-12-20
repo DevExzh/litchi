@@ -277,6 +277,45 @@ fn numbering_package(numbering_xml: &str, body: &str) -> Vec<u8> {
 }
 
 #[test]
+fn missing_level_uses_decimal_without_changing_the_definition() {
+    use litchi_docx::NumberingDefect;
+    use litchi_docx::numbering::catalog::LevelChange;
+    let xml = format!(
+        r#"<w:numbering xmlns:w="{W}">
+            <w:abstractNum w:abstractNumId="0">
+              <w:lvl w:ilvl="0"><w:start w:val="4"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+            </w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/>
+              <w:lvlOverride w:ilvl="1"><w:startOverride w:val="7"/></w:lvlOverride>
+              <w:lvlOverride w:ilvl="2"><w:lvl w:ilvl="2"><w:numFmt w:val="none"/><w:lvlText w:val="Note:"/></w:lvl></w:lvlOverride>
+              <w:lvlOverride w:ilvl="3"><w:lvl w:ilvl="3"><w:numFmt w:val="none"/><w:lvlText w:val=""/></w:lvl></w:lvlOverride>
+            </w:num>
+           </w:numbering>"#
+    );
+    let parent = numbered_paragraph(1, "parent");
+    let child = numbered_paragraph(1, "child").replace(r#"ilvl w:val="0""#, r#"ilvl w:val="1""#);
+    let note = numbered_paragraph(1, "body").replace(r#"ilvl w:val="0""#, r#"ilvl w:val="2""#);
+    let plain = numbered_paragraph(1, "plain").replace(r#"ilvl w:val="0""#, r#"ilvl w:val="3""#);
+    let body = format!("{parent}{child}{child}{parent}{child}{note}{plain}");
+    let package = open(&numbering_package(&xml, &body));
+    let document = package.document().unwrap();
+    assert_eq!(
+        document.text_with_list_labels().unwrap(),
+        "4.\tparent\n7.\tchild\n8.\tchild\n5.\tparent\n7.\tchild\nNote:\tbody\nplain"
+    );
+    let report = document.tolerance_report();
+    let repairs = report
+        .defects()
+        .iter()
+        .map(|item| (item.defect, item.context))
+        .collect::<Vec<_>>();
+    let missing = Defect::Numbering(NumberingDefect::MissingLevel);
+    assert_eq!(repairs, [(missing, 1), (missing, 2), (missing, 4)]);
+    let mut edit = package.edit().unwrap();
+    assert!(edit.set_level(0, 1, &LevelChange::default()).is_err());
+}
+
+#[test]
 fn bad_numbering_values_degrade_per_item_and_list_items_still_resolve() {
     use litchi_docx::NumberingDefect;
     let numbering_xml = format!(

@@ -298,6 +298,10 @@ pub enum NumberingDefect {
     /// the other list resolvers; the context is the zero-based index of the
     /// paragraph in the main story, not a byte offset.
     MissingNumberingInstance,
+    /// Neither the abstract list nor the instance defines the paragraph's
+    /// level. The reader supplies a decimal label at that level and records
+    /// the zero-based paragraph index in the main story.
+    MissingLevel,
     /// A paragraph's `w:numPr` has no `w:numId` — typically only a `w:ilvl`
     /// level override, as LibreOffice and RTF converters emit. `CT_NumPr`
     /// makes both children optional; Word and LibreOffice take the
@@ -344,6 +348,7 @@ impl NumberingDefect {
             Self::MissingNumberingInstance => {
                 "left the paragraph unnumbered because its numbering instance does not exist"
             },
+            Self::MissingLevel => "used decimal numbering for the undefined list level",
             Self::NumPrMissingNumId => {
                 "took the numbering from the paragraph style, applying the direct level override"
             },
@@ -1070,6 +1075,7 @@ mod tests {
             Defect::from(NumberingDefect::MissingAbstractDefinition),
             Defect::from(NumberingDefect::MismatchedOverrideLevel),
             Defect::from(NumberingDefect::MissingNumberingInstance),
+            Defect::from(NumberingDefect::MissingLevel),
             Defect::from(NumberingDefect::NumPrMissingNumId),
             Defect::from(NumberingDefect::LevelOutOfRange),
             Defect::from(RevisionDefect::MissingAuthor),
