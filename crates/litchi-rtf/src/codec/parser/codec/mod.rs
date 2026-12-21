@@ -2025,6 +2025,7 @@ pub(crate) struct Parser<'a> {
     shape_groups: Vec<super::super::shape::ShapeGroup<'a>>,
     /// Stylesheet
     stylesheet: super::super::stylesheet::StyleSheet<'a>,
+    style_declarations: crate::stylesheet::DeclarationTable,
     /// Document information
     info: super::super::info::DocumentInfo<'a>,
     /// Annotations
@@ -2829,6 +2830,7 @@ pub(crate) struct ParsedDocument<'a> {
     pub shape_groups: Vec<super::super::shape::ShapeGroup<'a>>,
     /// Stylesheet
     pub stylesheet: super::super::stylesheet::StyleSheet<'a>,
+    pub style_declarations: crate::stylesheet::DeclarationTable,
     /// Document information
     pub info: super::super::info::DocumentInfo<'a>,
     /// Annotations

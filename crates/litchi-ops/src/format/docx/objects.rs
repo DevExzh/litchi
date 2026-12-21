@@ -168,7 +168,6 @@ pub(super) fn value(mark: &MarkValue, index: usize) -> Option<NodeValue<'static>
             )),
             _ => None,
         },
-        MarkValue::Section(sections, pos) => super::section::value(sections.section(*pos)?, index),
         _ => None,
     }
 }

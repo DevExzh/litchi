@@ -243,6 +243,38 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "zoom": {
+          "type": "int",
+          "constraint": {
+            "min": 10,
+            "max": 400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -326,6 +358,18 @@
           "get": true
         },
         "strike": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
           "type": "bool",
           "add": true,
           "set": true,

@@ -71,11 +71,11 @@ pub const MAX_TOTAL_POINTS: usize = 256_000;
 /// The longest title, series name or category label, in bytes.
 pub const MAX_TEXT_BYTES: usize = 32_767;
 
-const CATEGORY_AXIS_ID: u32 = 500_000_001;
-const VALUE_AXIS_ID: u32 = 500_000_002;
+pub(crate) const CATEGORY_AXIS_ID: u32 = 500_000_001;
+pub(crate) const VALUE_AXIS_ID: u32 = 500_000_002;
 const SERIES_AXIS_ID: u32 = 500_000_003;
-const SECONDARY_CATEGORY_ID: u32 = 500_000_004;
-const SECONDARY_VALUE_ID: u32 = 500_000_005;
+pub(crate) const SECONDARY_CATEGORY_ID: u32 = 500_000_004;
+pub(crate) const SECONDARY_VALUE_ID: u32 = 500_000_005;
 
 /// A chart family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -580,6 +580,12 @@ impl Spec {
     pub fn with_series_formats(mut self, formats: Vec<crate::chart::edit::SeriesFormat>) -> Self {
         self.formats = formats;
         self
+    }
+
+    /// The category and value IDs of the secondary pair, when authored.
+    #[must_use]
+    pub fn secondary_axis_ids(&self) -> Option<(u32, u32)> {
+        (!self.secondary.is_empty()).then_some((SECONDARY_CATEGORY_ID, SECONDARY_VALUE_ID))
     }
 
     /// Plot the selected zero-based series on a secondary axis pair.

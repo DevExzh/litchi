@@ -245,7 +245,11 @@ impl SourceIndex {
                                 .with_hidden(run_format.hidden())
                                 .with_all_caps(run_format.all_caps())
                                 .with_small_caps(run_format.small_caps())
-                                .with_outline(run_format.outline()),
+                                .with_outline(run_format.outline())
+                                .with_script(litchi_rtf::edit::Script::from_baseline(
+                                    run_format.baseline(),
+                                ))
+                                .with_expansion(run_format.expansion()),
                         });
                         body_offset = run_end_offset;
                     },
@@ -950,6 +954,12 @@ fn patch_changes(current: RunFormatPatch, requested: RunFormatPatch) -> bool {
         || requested
             .outline()
             .is_some_and(|value| Some(value) != current.outline())
+        || requested
+            .script()
+            .is_some_and(|value| current.script().is_none_or(|old| value.resolve(old) != old))
+        || requested
+            .expansion()
+            .is_some_and(|value| Some(value) != current.expansion())
 }
 
 fn stage_native(edit: &mut litchi_rtf::edit::Edit, base: &Rtf, items: &[Item]) -> Result<()> {

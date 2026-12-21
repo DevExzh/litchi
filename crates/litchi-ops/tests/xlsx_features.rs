@@ -1496,3 +1496,280 @@ fn cell_add_accepts_lock_link_and_merge_assignments() {
         }
     }
 }
+
+#[test]
+fn pivot_settings_preserve_cache_and_round_trip_on_both_owners() {
+    use litchi_ops::Key;
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row_Grand_Subtotals.xlsx");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let path = "/Sheet2/pivottable[1]";
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        let check = |f: &File, expected: &[(&str, &str)]| {
+            for &(key, value) in expected {
+                assert_eq!(prop(f, path, key).as_deref(), Some(value), "{key}");
+            }
+        };
+        check(
+            &file,
+            &[
+                ("name", "PivotTable1"),
+                ("style", "PivotStyleLight24"),
+                ("fieldCount", "3"),
+                ("dataFieldCount", "1"),
+                ("rows", "Type,Name"),
+                ("source", "Sheet1!A1:C6"),
+                ("values", "Price:sum"),
+                ("layout", "tabular"),
+                ("subtotals", "on"),
+                ("location", "A3:C12"),
+                ("refreshOnLoad", "false"),
+            ],
+        );
+        let styled = file
+            .set(
+                path,
+                props! {
+                    Key::wire("name") => "Totals",
+                    Key::wire("style") => "PivotStyleMedium9",
+                    Key::wire("showRowStripes") => true,
+                    Key::wire("showColHeaders") => false
+                },
+            )
+            .unwrap();
+        check(
+            &reopen(&styled, eager),
+            &[
+                ("name", "Totals"),
+                ("style", "PivotStyleMedium9"),
+                ("showRowStripes", "true"),
+                ("showColHeaders", "false"),
+                ("refreshOnLoad", "false"),
+            ],
+        );
+        let edited = styled
+            .set(
+                path,
+                props! {
+                    Key::wire("grandTotals") => "rows",
+                    Key::wire("grandTotalCaption") => "A & B _x0041_",
+                    Key::wire("layout") => "outline",
+                    Key::wire("blankRows") => true,
+                    Key::wire("subtotals") => "hide"
+                },
+            )
+            .unwrap();
+        let records = |bytes: &[u8]| {
+            litchi_opc::OpcPackage::from_bytes(bytes, Default::default())
+                .unwrap()
+                .get_part(
+                    &litchi_opc::PackURI::new("/xl/pivotCache/pivotCacheRecords1.xml").unwrap(),
+                )
+                .unwrap()
+                .blob_arc()
+        };
+        assert_eq!(records(input), records(&edited.to_bytes().unwrap()));
+        let result = reopen(&edited, eager);
+        check(
+            &result,
+            &[
+                ("rowGrandTotals", "true"),
+                ("colGrandTotals", "false"),
+                ("grandTotalCaption", "A & B _x0041_"),
+                ("subtotals", "off"),
+                ("layout", "outline"),
+                ("blankRows", "true"),
+                ("refreshOnLoad", "true"),
+                ("style", "PivotStyleMedium9"),
+                ("values", "Price:sum"),
+            ],
+        );
+        assert_eq!(result.query("pivottable").unwrap().count(), 1);
+        assert!(
+            file.set(path, props! {Key::wire("layout") => "grid"})
+                .is_err()
+        );
+        assert!(
+            file.set(
+                path,
+                props! {
+                    Key::wire("grandTotals") => "both", Key::wire("colGrandTotals") => false
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(path, props! {Key::wire("source") => "[other]Sheet1!A1:C6"})
+                .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), input.as_slice());
+    }
+}
+
+#[test]
+fn pivot_page_fields_and_linked_controls() {
+    use litchi_ops::Key;
+    let input =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsx");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let path = "/Sheet2/pivottable[1]";
+    for (key, value) in [
+        ("source", "Table1"),
+        ("rows", "Region"),
+        ("cols", "Product"),
+        ("filters", "Status"),
+        ("values", "Revenue:sum"),
+    ] {
+        assert_eq!(prop(&file, path, key).as_deref(), Some(value), "{key}");
+    }
+    assert!(file.set(path, props! {Key::wire("name")=>"New"}).is_err());
+    let updated = file
+        .set(path, props! {Key::wire("showLastColumn")=>false})
+        .unwrap();
+    assert_eq!(
+        prop(&updated, path, "showLastColumn").as_deref(),
+        Some("false")
+    );
+}
+
+fn pivot_definition(file: &File, index: u32) -> String {
+    let pkg =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let name = format!("/xl/pivotTables/pivotTable{index}.xml");
+    let part = pkg
+        .get_part(&litchi_opc::PackURI::new(name).unwrap())
+        .unwrap();
+    String::from_utf8(part.blob().to_vec()).unwrap()
+}
+
+#[test]
+fn pivot_subtotal_items_match_the_field_and_count() {
+    use litchi_ops::Key;
+    let path = "/Sheet2/pivottable[1]";
+    for (input, mode, on) in [
+        (
+            include_bytes!("../../../test-data/ooxml/xlsx/Pivot1_Row.xlsx").as_slice(),
+            "on",
+            true,
+        ),
+        (
+            include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row_Grand_Subtotals.xlsx")
+                .as_slice(),
+            "off",
+            false,
+        ),
+    ] {
+        let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+        let updated = file
+            .set(path, props! {Key::wire("subtotals") => mode})
+            .unwrap();
+        let xml = pivot_definition(&updated, 1);
+        let fields: Vec<_> = xml.split("<pivotField axis=\"axisRow\"").skip(1).collect();
+        assert_eq!(fields.len(), 2);
+        for (field, ordinary) in fields.iter().zip([5, 3]) {
+            let (flag, items) = field.split_once("<items ").unwrap();
+            let items = items.split_once("</items>").unwrap().0;
+            let n = ordinary + usize::from(on);
+            assert!(flag.contains(if on {
+                r#"defaultSubtotal="1""#
+            } else {
+                r#"defaultSubtotal="0""#
+            }));
+            assert!(items.starts_with(&format!(r#"count="{n}">"#)));
+            assert_eq!(items.matches("<item ").count(), n);
+            assert_eq!(items.matches(r#"t="default""#).count(), usize::from(on));
+            assert_eq!(items.ends_with(r#"<item t="default"/>"#), on);
+        }
+        assert_eq!(
+            prop(&reopen(&updated, false), path, "refreshOnLoad").as_deref(),
+            Some("true")
+        );
+        let repeated = updated
+            .set(path, props! {Key::wire("subtotals") => mode})
+            .unwrap();
+        assert_eq!(updated.to_bytes().unwrap(), repeated.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn pivot_equal_values_do_not_rewrite_or_request_refresh() {
+    use litchi_ops::Key;
+    let path = "/Sheet2/pivottable[1]";
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row_Grand.xlsx");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let unchanged = file
+        .set(
+            path,
+            props! {
+                Key::wire("name") => "PivotTable1",
+                Key::wire("rowGrandTotals") => true,
+                Key::wire("colGrandTotals") => true,
+                Key::wire("blankRows") => false,
+                Key::wire("layout") => "tabular",
+                Key::wire("showRowHeaders") => true
+            },
+        )
+        .unwrap();
+    assert_eq!(unchanged.to_bytes().unwrap(), input.as_slice());
+    let styled = file
+        .set(
+            path,
+            props! {Key::wire("grandTotals") => "yes", Key::wire("showRowStripes") => true},
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&styled, path, "refreshOnLoad").as_deref(),
+        Some("false")
+    );
+    for (alias, canonical) in [
+        ("0", "none"),
+        ("1", "both"),
+        ("yes", "both"),
+        ("no", "none"),
+        ("row", "rows"),
+        ("col", "cols"),
+        ("columns", "cols"),
+    ] {
+        let changed = file
+            .set(path, props! {Key::wire("grandTotals") => alias})
+            .unwrap();
+        assert_eq!(
+            prop(&changed, path, "grandTotals").as_deref(),
+            Some(canonical)
+        );
+    }
+}
+
+#[test]
+fn pivot_blank_rows_follow_axis_order_and_layout_clears_classic_drop_zones() {
+    use litchi_ops::Key;
+    let input = include_bytes!("../../../test-data/ooxml/xlsx/Pivot2_Row.xlsx");
+    let path = "/Sheet2/pivottable[1]";
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let changed = file
+        .set(path, props! {Key::wire("blankRows") => true})
+        .unwrap();
+    let xml = pivot_definition(&changed, 1);
+    let (first, rest) = xml.split_once("</pivotField>").unwrap();
+    assert!(!first.contains("insertBlankRow"));
+    assert_eq!(rest.matches(r#"insertBlankRow="1""#).count(), 1);
+    assert_eq!(prop(&changed, path, "blankRows").as_deref(), Some("true"));
+    let columns =
+        include_bytes!("../../../test-data/ooxml/xlsx/Pivot3_Column_Grand_Subtotals.xlsx");
+    let file = litchi_ops::open_bytes(columns.to_vec()).unwrap();
+    assert!(
+        file.set(path, props! {Key::wire("blankRows") => true})
+            .is_err()
+    );
+    let classic =
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/WithChartSheet.xlsx");
+    let file = litchi_ops::open_bytes(classic.to_vec()).unwrap();
+    let path = "/sheet[5]/pivottable[1]";
+    for layout in ["compact", "outline", "tabular"] {
+        let changed = file
+            .set(path, props! {Key::wire("layout")=>layout})
+            .unwrap();
+        assert_eq!(prop(&changed, path, "layout").as_deref(), Some(layout));
+        assert!(pivot_definition(&changed, 4).contains(r#"gridDropZones="0""#));
+    }
+}

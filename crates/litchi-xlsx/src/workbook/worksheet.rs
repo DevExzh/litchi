@@ -247,7 +247,7 @@ pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<
     Ok(targets.into_iter().map(|(_, uri)| uri).collect())
 }
 
-pub(super) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
+pub(crate) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
     let xml = std::str::from_utf8(xml).map_err(crate::error::malformed)?;
     crate::pivot::read_pivot_table_definition(xml)?
         .ok_or_else(|| invalid("missing pivotTableDefinition"))

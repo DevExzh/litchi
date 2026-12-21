@@ -10,10 +10,8 @@
 //!   values. `x`/`y`/`width`/`height` count cells, as OfficeCLI's do.
 //! - `get` reads `/Sheet1/chart[N]`, `/Sheet1/chart[N]/series[K]` and
 //!   `/Sheet1/chart[N]/axis[@role=ROLE]` from the chart part.
-//! - `set` edits the chart's title, legend, categories and category-axis
-//!   title, a series' name and values, and an axis title through one
-//!   source-preserving chart edit; `remove` deletes the chart's anchor and
-//!   part.
+//! - `set` applies chart, series and axis properties through the shared
+//!   chart editor. `remove` deletes the chart's anchor and part.
 
 #[cfg(feature = "xlsb")]
 pub(super) use crate::format::xlsb::plot;
@@ -39,7 +37,7 @@ use crate::node::Value;
 use crate::node::spec::PropSpec;
 use crate::placement::Placement;
 use crate::props::Props;
-use crate::registry::{Access, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Scalar, ValueType};
@@ -173,12 +171,7 @@ const _: () = assert!(ChartKey::ALL.len() == CHART_PROPS.len());
 pub(crate) const SERIES_PROPS: &[PropSpec] = shared::SERIES_PROPS;
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(&[
-    PropSpec::new("role", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("min", ValueType::Number),
-    PropSpec::new("max", ValueType::Number),
-]);
+pub(crate) use shared::axis::PROPS as AXIS_PROPS;
 
 /// Chart assignments.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -366,56 +359,21 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 10> =
-    shared::chart_table(chart_entries(), &[]);
+pub(crate) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
+    ChartSetter,
+    CHART_WRITE_COUNT,
+    10,
+> = shared::chart_table(chart_entries(), &[], CHART_FORMAT_START);
 
-pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
+pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
 pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
-#[derive(Clone, Copy)]
-pub(crate) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
-    [
-        Entry::read(AXIS_PROPS[0]),
-        Entry {
-            spec: AXIS_PROPS[1],
-            access: Access::Set(AxisSetter::Title),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: AXIS_PROPS[2],
-            access: Access::Set(AxisSetter::Min),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: AXIS_PROPS[3],
-            access: Access::Set(AxisSetter::Max),
-            constraint: Constraint::None,
-            clear: true,
-        },
-    ],
-    [],
-);
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] = &plot::extend(&AXIS_WRITE_TABLE.readable());
+pub(crate) use shared::axis::PROPS as AXIS_CAPABILITY_PROPS;
 
 fn text(value: Option<Scalar<'_>>) -> Option<String> {
     match value {
         Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
-        _ => None,
-    }
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(value)) => Some(value),
-        Some(Scalar::Int(value)) => Some(value as f64),
         _ => None,
     }
 }
@@ -490,16 +448,9 @@ pub(crate) fn series_value(item: &ChartItem, index: usize) -> Option<Value<'_>> 
 /// The value of an axis node's key (`role`, `title`).
 pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
     let axis = item.summary().ok()?.axes.get(item.child as usize)?;
-    match index {
-        0 => Some(Value::Text(Cow::Borrowed(axis.role.name()))),
-        1 => axis
-            .title
-            .as_deref()
-            .map(|title| Value::Text(Cow::Borrowed(title))),
-        2 => axis.min.and_then(Value::number),
-        3 => axis.max.and_then(Value::number),
-        _ => item.part.axis(axis.id, index),
-    }
+    item.part
+        .axis(axis.id, index)
+        .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
 impl Xlsx {
@@ -631,6 +582,7 @@ impl Xlsx {
                 )
                 .with_property_wire(entry.spec.name));
             }
+            let entry = shared::axis::input(&entry);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
@@ -788,7 +740,7 @@ impl Xlsx {
                 super::XlsxOwner::Eager(p) => p.has_theme()?,
             })
         })?;
-        let mut spec = props.into_spec()?;
+        let (mut spec, axes) = props.into_chart()?;
         for (number, cache, key) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             edits.source(index as u32, key, cache);
@@ -799,9 +751,12 @@ impl Xlsx {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
             })?;
         }
-        let xml = spec.to_xml(None).map_err(|error| {
-            Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
-        })?;
+        let xml = spec
+            .to_xml(None)
+            .and_then(|xml| litchi_drawingml::chart::edit::apply_worksheet_axis_changes(xml, &axes))
+            .map_err(|error| {
+                Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
+            })?;
         let xml = if edits.sources.is_empty() {
             xml
         } else {
@@ -1245,34 +1200,13 @@ impl Xlsx {
         let (Item::Chart(item) | Item::Series(item) | Item::Axis(item)) = node.item() else {
             return Ok(None);
         };
-        if matches!(node.item(), Item::Axis(_))
-            && let Some(change) = item
-                .part
-                .change(item.child, props, limits)
-                .map_err(|e| e.with_format(FileFormat::Xlsx))?
-        {
-            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-            let mut edit = source.edit_drawings_with_options(
-                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
-            )?;
-            edit.set_plot(node.sheet_position(), item.part.digest, &change)?;
-            let commit = edit.commit()?;
-            let changed = commit.diagnostics().changed();
-            let charge = commit.patch().retained_bytes();
-            return self
-                .publish_with_limit(
-                    source,
-                    commit.into_package(),
-                    changed,
-                    charge,
-                    limits.max_snapshot_bytes(),
-                )
-                .map(Some);
-        }
         let mut edit = ChartEdit::default();
         let mut staged = StageLedger::new(limits.max_staged_bytes());
         let mut expanded = ExpansionLedger::new(limits.max_expanded_targets());
         expanded.add(1, "chart")?;
+        if matches!(node.item(), Item::Axis(_)) {
+            staged.add(size_of::<litchi_sheet::drawing::plot::Change>(), "axis")?;
+        }
         if matches!(node.item(), Item::Series(_)) {
             staged.add(size_of::<litchi_sheet::drawing::plot::Change>(), "series")?;
             for (_, value) in props.iter() {
@@ -1293,6 +1227,7 @@ impl Xlsx {
                         .resolve(key.as_str())
                         .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
+                    let entry = shared::axis::input(&entry);
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
                         match setter {
@@ -1389,27 +1324,63 @@ impl Xlsx {
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                    let (_, entry) = AXIS_WRITE_TABLE
-                        .resolve(key.as_str())
-                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                    let entry = shared::axis::resolve(key.as_str())?;
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
-                        staged.add(scalar_text_bytes(scalar), name)?;
-                        match setter {
-                            AxisSetter::Title => edit.axis_titles.push((axis.id, text(scalar))),
-                            AxisSetter::Min | AxisSetter::Max => edit.axis_bound(
-                                axis,
-                                matches!(setter, AxisSetter::Max),
-                                number(scalar),
-                            )?,
-                        }
-                        Ok(())
+                        staged.add(
+                            value
+                                .as_text()
+                                .map_or_else(|| value.to_string().len(), str::len),
+                            name,
+                        )?;
+                        edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                     })?;
                 },
             }
         }
-        self.publish_chart(node.sheet_position(), item, edit, geometry, limits)
-            .map(Some)
+        let sheet = node.sheet_position();
+        let axis_format = matches!(node.item(), Item::Axis(_))
+            && !edit.axis_changes.is_empty()
+            && edit.axis_ranges.is_empty()
+            && edit.axis_titles.is_empty()
+            && !item.summary()?.extended;
+        if matches!(node.item(), Item::Axis(_)) {
+            item.part.check_intervals(&edit.axis_changes)?;
+        }
+        let series = edit.worksheet_formats();
+        if !axis_format && series.is_none() {
+            return self
+                .publish_chart(sheet, item, edit, geometry, limits)
+                .map(Some);
+        }
+
+        // A formatting-only child edit needs just the drawing transaction.
+        // Select and check the unique chart once for either kind of child.
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let mut drawing = source.edit_drawings_with_options(
+            super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
+        )?;
+        if let Some((index, formats)) = series {
+            drawing.format_series(sheet, item.part.digest, index, &formats)
+        } else {
+            drawing.format_axes(sheet, item.part.digest, &edit.axis_changes)
+        }
+        .map_err(|err| match err {
+            xlsx::Error::Drawing(e) if axis_format => shared::axis::error(e, &edit.axis_changes),
+            xlsx::Error::Drawing(e) => shared::native(e, edit.formats[0].1),
+            other => Error::from(other),
+        })?;
+        let commit = drawing.commit()?;
+        let changed = commit.diagnostics().changed();
+        let charge = commit.patch().retained_bytes();
+        self.publish_with_limit(
+            source,
+            commit.into_package(),
+            changed,
+            charge,
+            limits.max_snapshot_bytes(),
+        )
+        .map(Some)
     }
 
     pub(super) fn add_series(
@@ -1461,27 +1432,6 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        if let Some((index, formats)) = edit.worksheet_formats() {
-            let mut drawing = source.edit_drawings_with_options(
-                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
-            )?;
-            drawing
-                .format_series(sheet, item.part.digest, index, &formats)
-                .map_err(|err| match err {
-                    xlsx::Error::Drawing(e) => shared::native(e, edit.formats[0].1),
-                    other => Error::from(other),
-                })?;
-            let commit = drawing.commit()?;
-            let changed = commit.diagnostics().changed();
-            let charge = commit.patch().retained_bytes();
-            return self.publish_with_limit(
-                source,
-                commit.into_package(),
-                changed,
-                charge,
-                limits.max_snapshot_bytes(),
-            );
-        }
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;
@@ -1511,14 +1461,14 @@ impl Xlsx {
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;
-        if !edit.formats.is_empty() || !edit.sources.is_empty() {
+        if !edit.formats.is_empty() || !edit.sources.is_empty() || !edit.axis_changes.is_empty() {
             let drawings = source.edit_drawings_with_options(
                 super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
             )?;
             if drawings.chart_for_series(sheet, item.part.digest)? != xml {
                 return Err(error(
                     Code::UnsupportedCapability,
-                    "the chart series target is ambiguous",
+                    "the chart target is ambiguous",
                 ));
             }
         }

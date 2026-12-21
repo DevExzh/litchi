@@ -260,6 +260,18 @@
           "set": true,
           "type": "string"
         },
+        "notesHeight": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
+        "notesWidth": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
         "photoAlbum.enabled": {
           "add": false,
           "get": true,
@@ -402,6 +414,23 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "slideSize": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "standard",
+            "letter",
+            "a4",
+            "35mm",
+            "overhead",
+            "banner",
+            "custom",
+            "widescreen",
+            "16:10"
+          ]
         },
         "slideWidth": {
           "type": "length",
@@ -671,6 +700,16 @@
           "set": true,
           "type": "string"
         },
+        "autoFit": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "none",
+            "shape"
+          ]
+        },
         "bold": {
           "type": "bool",
           "add": false,
@@ -705,6 +744,54 @@
             "ltr",
             "rtl"
           ]
+        },
+        "effective.bold": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "effective.color": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "color"
+        },
+        "effective.font": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "effective.font.ea": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "effective.font.latin": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "effective.italic": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "effective.size": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "font-size"
+        },
+        "effective.underline": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
         },
         "fill": {
           "add": false,
@@ -893,11 +980,41 @@
           "set": true,
           "type": "string"
         },
+        "padding.bottom": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
+        "padding.left": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
+        "padding.right": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
+        "padding.top": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
         "rotation": {
           "add": false,
           "get": true,
           "set": true,
           "type": "number"
+        },
+        "shadow": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "shapeType": {
           "type": "string",
@@ -1434,6 +1551,12 @@
           "get": true,
           "set": true,
           "type": "number"
+        },
+        "shadow": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "tooltip": {
           "add": false,

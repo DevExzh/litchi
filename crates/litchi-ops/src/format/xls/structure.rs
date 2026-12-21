@@ -113,9 +113,12 @@ pub(crate) fn add_sheet(
         let entry = *entry;
         entry
             .prepare(Operation::Add, value, |setter, value| match setter {
-                SheetSetter::Hidden | SheetSetter::Visibility => Err(refusal(
+                SheetSetter::Hidden
+                | SheetSetter::Visibility
+                | SheetSetter::Zoom
+                | SheetSetter::Direction => Err(refusal(
                     Code::UnsupportedCapability,
-                    "set tab visibility after adding a sheet",
+                    "set tab visibility and view settings after adding a sheet",
                 )),
                 SheetSetter::Name => {
                     if name.is_some() {

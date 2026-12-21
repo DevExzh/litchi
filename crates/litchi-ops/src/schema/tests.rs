@@ -76,6 +76,9 @@ fn aliased_tables_are_exported() {
 fn docx_export_reports_units_tokens_and_flags() {
     let docx = schema(FileFormat::Docx);
     assert!(docx.registered());
+    let paragraph = docx.element_named("paragraph").unwrap();
+    let tabs = paragraph.property(crate::Key::wire("tabs")).unwrap();
+    assert!(tabs.aliases().any(|alias| alias == "tabstops"));
     let json = serde_json::to_value(docx).unwrap();
     let run = json["elements"]
         .as_array()

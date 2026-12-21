@@ -85,6 +85,7 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
+    Pivot(Arc<xlsx::pivot::Report>),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
     Drawing(Box<Element>),
@@ -133,6 +134,7 @@ impl Feature {
         Some(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display()
@@ -159,6 +161,7 @@ impl Feature {
         Some(Preview::Text(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
             Data::Drawing(element) => Cow::Borrowed(element.name.as_deref()?),
@@ -187,6 +190,7 @@ impl Feature {
         match &self.data {
             Data::Detected(block) => block.value(index),
             Data::Object(object) => object.value(index),
+            Data::Pivot(report) => super::feature_write::pivot::value(report, index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => Some(owned(format!("/{sheet}/{}", note.reference))),
                 key => comment_value(note, key),
@@ -239,7 +243,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::MergeCell => objects::MERGE,
         Kind::Sparkline => objects::SPARK,
         Kind::Slicer => objects::SLICER,
-        Kind::PivotTable => objects::PIVOT,
+        Kind::PivotTable => super::feature_write::pivot::PROPS,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,
@@ -564,22 +568,13 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
                 .map(|r| Data::Object(Object::Merge(r.to_string())))
                 .collect()
         },
-        Kind::PivotTable => {
-            let tables = match handle {
-                SheetHandle::Source { sheet } => sheet.pivot_tables()?,
-                SheetHandle::Eager { sheet, .. } => sheet.pivot_tables()?,
-            };
-            tables
-                .into_iter()
-                .map(|t| {
-                    Data::Object(Object::Pivot {
-                        name: t.name,
-                        cache: t.cache_id,
-                        range: Some(t.location_ref),
-                    })
-                })
-                .collect()
-        },
+        Kind::PivotTable => match handle {
+            SheetHandle::Source { sheet } => sheet.pivot_reports()?,
+            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports()?,
+        }
+        .into_iter()
+        .map(|report| Data::Pivot(Arc::new(report)))
+        .collect(),
         Kind::Slicer => {
             let views = match handle {
                 SheetHandle::Source { sheet } => sheet.slicer_views()?,

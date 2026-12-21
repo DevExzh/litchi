@@ -103,6 +103,7 @@ fn styles_answer_the_docx_style_keys() {
         ("name", "Heading 1"),
         ("type", "paragraph"),
         ("basedOn", "Normal"),
+        ("basedOn.path", "/styles/Normal"),
         ("next", "Normal"),
         ("linked", "Heading1Char"),
         ("qFormat", "true"),

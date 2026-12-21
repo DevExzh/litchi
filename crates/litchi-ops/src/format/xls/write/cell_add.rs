@@ -16,8 +16,7 @@ use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
 use crate::props::Props;
-use crate::registry::{Access, Operation};
-use crate::value::Scalar;
+use crate::registry::Access;
 
 fn invalid(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Xls)
@@ -98,7 +97,6 @@ pub(crate) fn add_cell(
     let mut payload = Props::new();
     let mut format = Props::new();
     let mut fill = None;
-    let mut clear = false;
     for (key, value) in node.props().iter() {
         let (_, entry) = CELL_WRITE_TABLE
             .resolve(key.as_str())
@@ -113,22 +111,8 @@ pub(crate) fn add_cell(
                         .ok_or_else(bad_ref)?,
                 );
             },
-            Access::SetAndAdd(CellSetter::Value | CellSetter::Formula) => {
+            Access::SetAndAdd(CellSetter::Value | CellSetter::Formula | CellSetter::Clear) => {
                 payload.push(key.reborrow(), value.reborrow());
-            },
-            // A new cell starts empty. Clear alone inserts a stored blank.
-            Access::SetAndAdd(CellSetter::Clear) => {
-                if clear {
-                    return Err(duplicate_cell_property("clear"));
-                }
-                clear = entry.prepare(Operation::Add, value, |_, value| {
-                    if matches!(value, Some(Scalar::Bool(true))) {
-                        Ok(true)
-                    } else {
-                        Err(invalid(Code::InvalidValue, "clear must be true")
-                            .with_property_wire("clear"))
-                    }
-                })?;
             },
             // An explicit pattern takes precedence over the default solid
             // pattern of a bare fill, regardless of property order.
@@ -150,7 +134,7 @@ pub(crate) fn add_cell(
     if let Some((key, value)) = fill {
         format.push(key.reborrow(), value.reborrow());
     }
-    if payload.is_empty() && format.is_empty() && !clear {
+    if payload.is_empty() && format.is_empty() {
         return Err(invalid(
             Code::MissingProperty,
             "add a value, formula or formatting to the cell",
