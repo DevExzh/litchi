@@ -10,13 +10,13 @@ use std::{io, time::Duration};
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::append_length_delimited_field;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_keynote::slide::media::{Point, Size};
 use litchi_keynote::{
     MovieKind, MovieSelector, OpenOptions, Package, SlideSelector, SourceLimits,
     slide::media::data::Error as SlideMediaDataError, slide::media::data::MediaPart,
 };
-use prost::Message as _;
 
 #[path = "support/slide_media_fixture.rs"]
 mod fixture;
@@ -60,7 +60,7 @@ fn changed_materialized_bytes(source: &[u8]) -> Vec<u8> {
 fn synthetic_live_video_source(with_content: bool) -> TestResult<Vec<u8>> {
     let source = synthetic_package()?;
     let payload = movie_payload_from_package(&source, MOVIES[0])?;
-    let mut movie = tsd::MovieArchive::decode(payload.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(payload.as_slice())?;
     movie.is_live_video = Some(true);
     if !with_content {
         movie.movie_data = None;
@@ -78,7 +78,7 @@ fn synthetic_live_video_source(with_content: bool) -> TestResult<Vec<u8>> {
 fn synthetic_file_without_content_source() -> TestResult<Vec<u8>> {
     let source = synthetic_package()?;
     let payload = movie_payload_from_package(&source, MOVIES[0])?;
-    let mut movie = tsd::MovieArchive::decode(payload.as_slice())?;
+    let mut movie = tsd::MovieArchive::decode_from_slice(payload.as_slice())?;
     movie.movie_data = None;
     let mut payload = movie.encode_to_vec();
     append_length_delimited_field(
@@ -143,7 +143,7 @@ fn assert_unrelated_members_preserved(before: &[u8], after: &[u8]) -> TestResult
 }
 
 fn poster_owner_list(package: &[u8]) -> TestResult<Vec<(u64, u32)>> {
-    let metadata = tsp::PackageMetadata::decode(metadata_stream(package)?.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata_stream(package)?.as_slice())?;
     let component = metadata
         .components
         .iter()
@@ -607,7 +607,7 @@ fn malformed_movie_reference_is_refused_without_mutating_source() -> TestResult 
 #[test]
 fn duplicate_registry_and_wrong_owner_records_are_refused() -> TestResult {
     let source = synthetic_package()?;
-    let metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
 
     let mut duplicate = metadata.clone();
     duplicate.datas.push(duplicate.datas[1].clone());
@@ -747,7 +747,8 @@ fn versioned_component_identity_does_not_block_current_media_closure() -> TestRe
 #[test]
 fn invalid_data_metadata_map_edge_is_rejected_before_media_access() -> TestResult {
     let source = synthetic_package()?;
-    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
     metadata.data_metadata_map = Some(tsp::Reference {
         identifier: MOVIES[0],
         ..Default::default()
@@ -774,7 +775,8 @@ fn neutral_map_reader_preserves_unselected_extensions_during_replacement() -> Te
 
     for extension_depth in 0..3 {
         let source = synthetic_package()?;
-        let mut metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+        let mut metadata =
+            tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
         metadata.data_metadata_map = Some(tsp::Reference {
             identifier: 500,
             ..Default::default()
@@ -945,7 +947,8 @@ fn authored_native_assets_replace_shared_pairs_with_exact_inverse() -> TestResul
 #[test]
 fn stale_unselected_shared_owner_is_rejected_before_replacement() -> TestResult {
     let source = synthetic_package()?;
-    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
     let shared = metadata
         .components
         .iter_mut()
@@ -971,7 +974,8 @@ fn stale_unselected_shared_owner_is_rejected_before_replacement() -> TestResult 
 #[test]
 fn cross_component_owner_must_agree_with_its_archive_data_references() -> TestResult {
     let source = synthetic_package()?;
-    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
     let unrelated = metadata
         .components
         .iter_mut()

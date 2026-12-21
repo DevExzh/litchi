@@ -6,8 +6,8 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
-use prost::Message as _;
 
 use super::*;
 
@@ -53,7 +53,7 @@ fn native_chart_title_package_with_stylesheet_registration() -> (Vec<u8>, Packag
                 .fields()
                 .filter(|field| field.number() == STYLESHEET_STYLES_FIELD)
                 .map(|field| field.payload())
-                .filter_map(|payload| tsp::Reference::decode(payload).ok())
+                .filter_map(|payload| tsp::Reference::decode_from_slice(payload).ok())
                 .any(|candidate| candidate.identifier == selection.non_style_identifier);
             if !has_reference {
                 append_length_delimited_field(
@@ -520,9 +520,9 @@ fn chart_title_rejects_malformed_stylesheet_registration_wire_membership() {
                 let mut matched = false;
                 for field in view.fields() {
                     let selected = field.number() == STYLESHEET_STYLES_FIELD
-                        && tsp::Reference::decode(field.payload()).is_ok_and(|reference| {
-                            reference.identifier == selection.non_style_identifier
-                        });
+                        && tsp::Reference::decode_from_slice(field.payload()).is_ok_and(
+                            |reference| reference.identifier == selection.non_style_identifier,
+                        );
                     if !selected {
                         output.extend_from_slice(field.raw());
                         continue;

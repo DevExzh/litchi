@@ -231,7 +231,7 @@ fn removing_the_newest_drawable_releases_the_identifier_watermark() -> TestResul
 
 /// `TSP.PackageMetadata.last_object_identifier`.
 fn watermark(package: &Package) -> TestResult<u64> {
-    use prost::Message as _;
+    use litchi_iwa_protos::Message as _;
     let output = bytes(package)?;
     let catalog = litchi_iwa_archive::package::Catalog::from_bytes(&output, Default::default())?;
     let member = catalog
@@ -243,7 +243,7 @@ fn watermark(package: &Package) -> TestResult<u64> {
     for object in &archive.objects {
         for message in &object.messages {
             if message.type_ == 11_006 {
-                return Ok(litchi_iwa_protos::tsp::PackageMetadata::decode(
+                return Ok(litchi_iwa_protos::tsp::PackageMetadata::decode_from_slice(
                     message.data.as_slice(),
                 )?
                 .last_object_identifier);

@@ -14,11 +14,11 @@ use std::{
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_common::shape::geometry::{Point, Size};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd};
 use litchi_keynote::{
     MovieKind, MovieSelector, Package, SlideSelector, slide::media::data::MediaPart,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -134,7 +134,7 @@ fn native_archives(source: &[u8]) -> TestResult<Vec<Archive>> {
 
 fn native_object_message<T>(source: &[u8], identifier: u64, message_type: u32) -> TestResult<T>
 where
-    T: prost::Message + Default,
+    T: litchi_iwa_protos::Message + Default,
 {
     for archive in native_archives(source)? {
         let Some(object) = archive.object(identifier) else {
@@ -147,7 +147,7 @@ where
         else {
             continue;
         };
-        return Ok(T::decode(message.data.as_slice())?);
+        return Ok(T::decode_from_slice(message.data.as_slice())?);
     }
     Err(io::Error::other(format!(
         "native object {identifier} message {message_type} is missing"
@@ -201,7 +201,9 @@ fn native_movie(source: &[u8], identifier: u64) -> TestResult<tsd::MovieArchive>
         else {
             continue;
         };
-        return Ok(tsd::MovieArchive::decode(message.data.as_slice())?);
+        return Ok(tsd::MovieArchive::decode_from_slice(
+            message.data.as_slice(),
+        )?);
     }
     Err(io::Error::other("native movie object is missing").into())
 }
@@ -280,7 +282,7 @@ fn native_standin_graph(
         .messages
         .iter()
         .find(|(message_type, _)| *message_type == CAPTION_INFO_MESSAGE_TYPE)
-        .map(|(_, data)| tsa::CaptionInfoArchive::decode(data.as_slice()))
+        .map(|(_, data)| tsa::CaptionInfoArchive::decode_from_slice(data.as_slice()))
         .transpose()?
         .and_then(|caption| native_caption_storage_identifier(&caption));
     let storage = storage_identifier
@@ -357,7 +359,7 @@ fn native_file_movie_ids(source: &[u8]) -> TestResult<Vec<u64>> {
             archive.object(reference.identifier).and_then(|object| {
                 object.messages.iter().find_map(|message| {
                     (message.type_ == MOVIE_MESSAGE_TYPE)
-                        .then(|| tsd::MovieArchive::decode(message.data.as_slice()).ok())
+                        .then(|| tsd::MovieArchive::decode_from_slice(message.data.as_slice()).ok())
                         .flatten()
                 })
             })
@@ -386,7 +388,7 @@ fn native_media_ids(source: &[u8]) -> TestResult<Vec<u64>> {
             archive.object(reference.identifier).and_then(|object| {
                 object.messages.iter().find_map(|message| {
                     (message.type_ == MOVIE_MESSAGE_TYPE)
-                        .then(|| tsd::MovieArchive::decode(message.data.as_slice()).ok())
+                        .then(|| tsd::MovieArchive::decode_from_slice(message.data.as_slice()).ok())
                         .flatten()
                 })
             })
@@ -454,7 +456,7 @@ fn native_comment_graph_signature(
             .iter()
             .find(|message| message.type_ == COMMENT_STORAGE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("native comment storage payload is missing"))?;
-        let comment = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+        let comment = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
         let identity = comment
             .storage_uuid
             .as_ref()

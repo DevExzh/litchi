@@ -16,6 +16,7 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::slide::table::sort::{ColumnIndex, Direction, Order, Rule, Scope};
 use litchi_keynote::{
@@ -28,7 +29,6 @@ use litchi_keynote::{
     slide::table::sort::transaction::Patch as SlideTableSortPatch,
     slide::table::sort::transaction::Path as SlideTableSortPath,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -563,7 +563,7 @@ fn rewrite_metadata(
         .position(|message| message.type_ == 11_006)
         .ok_or("missing metadata message")?;
     let mut metadata =
-        tsp::PackageMetadata::decode(object.messages[message_index].data.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(object.messages[message_index].data.as_slice())?;
     mutate(&mut metadata)?;
     object.replace_message_preserving_header(
         message_index,
@@ -704,7 +704,7 @@ fn duplicate_slide_name_package() -> TestResult<Vec<u8>> {
     rewrite_document_archive(&source, |archive| {
         let show = archive.object_mut(2).ok_or("missing show")?;
         let message = show.messages.first_mut().ok_or("missing show message")?;
-        let mut payload = kn::ShowArchive::decode(message.data.as_slice())?;
+        let mut payload = kn::ShowArchive::decode_from_slice(message.data.as_slice())?;
         payload.slide_tree.slides.push(reference(SLIDE_NODE));
         message.data = payload.encode_to_vec();
         let length = message.data.len().try_into()?;
@@ -1226,7 +1226,7 @@ fn locked_table_refuses_changed_sort_atomically() -> TestResult {
         let table = archive
             .object_mut(TABLE_INFOS[0])
             .ok_or("missing table info")?;
-        let info = tst::TableInfoArchive::decode(table.messages[0].data.as_slice())?;
+        let info = tst::TableInfoArchive::decode_from_slice(table.messages[0].data.as_slice())?;
         table.messages[0].data = tst::TableInfoArchive {
             super_: tsd::DrawableArchive {
                 locked: Some(true),
@@ -1397,7 +1397,7 @@ fn model_graph_alias_and_missing_routes_are_atomic() -> TestResult {
     });
     let missing_model = rewrite_document_archive(&fixture, |archive| {
         let table = archive.object_mut(TABLE_INFOS[0]).ok_or("missing table")?;
-        let info = tst::TableInfoArchive::decode(table.messages[0].data.as_slice())?;
+        let info = tst::TableInfoArchive::decode_from_slice(table.messages[0].data.as_slice())?;
         table.messages[0].data = tst::TableInfoArchive {
             table_model: reference(999_999),
             ..info

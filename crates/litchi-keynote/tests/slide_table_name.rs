@@ -15,6 +15,7 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tst, tswp};
 use litchi_keynote::{
     OpenOptions, Package, SemanticLimits, SlideSelector, SourceLimits, TableSelector,
@@ -28,7 +29,6 @@ use litchi_keynote::{
     slide::table::name::transaction::Patch as SlideTableNamePatch,
     slide::table::name::transaction::Path as SlideTableNamePath,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -574,7 +574,7 @@ where
     F: FnOnce(&mut tst::DataStore),
 {
     let payload = model_member_payload(package, MODELS[0])?;
-    let mut model = tst::TableModelArchive::decode(payload.as_slice())?;
+    let mut model = tst::TableModelArchive::decode_from_slice(payload.as_slice())?;
     rewrite(&mut model.base_data_store);
     // replace_model_payload deliberately preserves the model ArchiveInfo
     // header, so these mutations only change the wire-level DataStore route.
@@ -670,7 +670,7 @@ where
             .iter_mut()
             .find(|message| message.type_ == METADATA_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing metadata message"))?;
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata)?;
         message.data = metadata.encode_to_vec();
         Ok(())

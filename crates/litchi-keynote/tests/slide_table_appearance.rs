@@ -16,6 +16,7 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp, tss, tst, tswp};
 use litchi_keynote::slide::table::appearance::transaction::{
     Commit, Diagnostics, Edit, Error, LimitKind, Patch, Path,
@@ -24,7 +25,6 @@ use litchi_keynote::slide::table::appearance::{
     Appearance, Banding, GridlineVisibility, Gridlines, RowSizing,
 };
 use litchi_keynote::{OpenOptions, Package, SemanticLimits, SlideSelector, TableSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -807,7 +807,7 @@ where
     F: FnOnce(&mut tsp::PackageMetadata),
 {
     rewrite_object_message(source, METADATA_MEMBER, METADATA_OBJECT_ID, |message| {
-        let mut metadata = tsp::PackageMetadata::decode(message.data.as_slice())?;
+        let mut metadata = tsp::PackageMetadata::decode_from_slice(message.data.as_slice())?;
         rewrite(&mut metadata);
         message.data = metadata.encode_to_vec();
         Ok(())
@@ -1803,7 +1803,7 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
         "Index/Slide-2652150.iwa",
         2_652_150,
         |message| {
-            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
             payload.owned_drawables.last_mut().unwrap().deprecated_type = Some(6000);
             payload
                 .drawables_z_order
@@ -1815,7 +1815,7 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
         },
     )?;
     let bytes = rewrite_object_message(&slide, MODEL_MEMBER, 2_653_181, |message| {
-        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         info.super_.parent.as_mut().unwrap().deprecated_is_external = Some(false);
         info.table_model.deprecated_type = Some(6001);
         info.table_model.deprecated_is_external = Some(false);
@@ -1837,7 +1837,7 @@ fn optional_local_reference_fields_are_read_without_rewriting_the_slide() -> Tes
 #[test]
 fn table_admission_rejects_a_model_edge_to_the_table_info() -> TestResult {
     let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
-        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         info.table_model.identifier = 2_653_181;
         message.data = info.encode_to_vec();
         Ok(())
@@ -1852,7 +1852,7 @@ fn table_admission_rejects_a_model_edge_to_the_table_info() -> TestResult {
 #[test]
 fn external_table_model_cannot_resolve_to_an_unrelated_local_object() -> TestResult {
     let bytes = rewrite_object_message(NATIVE_CELLS, MODEL_MEMBER, 2_653_181, |message| {
-        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         info.table_model.deprecated_is_external = Some(true);
         message.data = info.encode_to_vec();
         Ok(())
@@ -1871,7 +1871,7 @@ fn slide_text_accepts_independent_reference_declarations_but_checks_ownership() 
     assert!(expected.contains("Café 北京"));
     let data = replace_member_archive(NATIVE_CELLS, member, |archive| {
         let slide = archive.object_mut(2_652_150).unwrap();
-        let payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let payload = kn::SlideArchive::decode_from_slice(slide.messages[0].data.as_slice())?;
         let info = &mut slide.archive_info.message_infos[0];
         for (field, target) in [
             (1, payload.style),
@@ -1918,7 +1918,8 @@ fn table_ownership_is_checked_even_without_an_owned_table() -> TestResult {
         let member = "Index/Slide-2652150.iwa";
         let bytes = replace_member_archive(NATIVE_CELLS, member, |archive| {
             let slide = archive.object_mut(2_652_150).unwrap();
-            let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+            let mut payload =
+                kn::SlideArchive::decode_from_slice(slide.messages[0].data.as_slice())?;
             for (field, list, remove) in [
                 (7, &mut payload.owned_drawables, remove_owned),
                 (42, &mut payload.drawables_z_order, remove_order),
@@ -1962,7 +1963,8 @@ fn populated_tile_storage_requires_a_nonzero_stride() -> TestResult {
                 .iter_mut()
                 .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
                 .unwrap();
-            let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+            let mut payload =
+                tst::TableModelArchive::decode_from_slice(model.messages[0].data.as_slice())?;
             assert!(!payload.base_data_store.tiles.tiles.is_empty());
             payload.base_data_store.tiles.tile_size = size;
             model.replace_message_preserving_header(
@@ -1991,7 +1993,8 @@ fn missing_tile_is_a_corrupt_table_not_an_empty_slide() -> TestResult {
             .iter_mut()
             .find(|o| o.messages[0].type_ == TABLE_MODEL_MESSAGE_TYPE)
             .unwrap();
-        let mut payload = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+        let mut payload =
+            tst::TableModelArchive::decode_from_slice(model.messages[0].data.as_slice())?;
         payload.base_data_store.tiles.tiles[0].tile = reference(999_999_999);
         model.replace_message_preserving_header(
             0,
@@ -2027,7 +2030,8 @@ fn repeated_non_table_references_spend_the_budget_before_target_lookup() -> Test
                         .field_infos
                         .push(field_reference(vec![42], &vec![target; count]));
                 } else {
-                    let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+                    let mut payload =
+                        kn::SlideArchive::decode_from_slice(slide.messages[0].data.as_slice())?;
                     payload
                         .drawables_z_order
                         .extend(std::iter::repeat_n(reference(target), count));
@@ -2076,7 +2080,7 @@ fn missing_drawable_fails_even_if_no_table_info_survives() -> TestResult {
     })?;
     let bytes =
         rewrite_object_message(&missing, "Index/Slide-2652150.iwa", 2_652_150, |message| {
-            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
             payload.owned_drawables.pop();
             message.data = payload.encode_to_vec();
             Ok(())
@@ -2099,7 +2103,7 @@ fn nested_table_fixture() -> TestResult<Vec<u8>> {
     let nested = 5_000_002;
     let data = replace_member_archive(NATIVE_CELLS, slide_member, |archive| {
         let owner = archive.object_mut(slide).unwrap();
-        let mut payload = kn::SlideArchive::decode(owner.messages[0].data.as_slice())?;
+        let mut payload = kn::SlideArchive::decode_from_slice(owner.messages[0].data.as_slice())?;
         for item in payload
             .owned_drawables
             .iter_mut()
@@ -2169,7 +2173,7 @@ fn nested_table_fixture() -> TestResult<Vec<u8>> {
         Ok(())
     })?;
     let data = rewrite_object_message(&data, MODEL_MEMBER, table, |message| {
-        let mut info = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         info.super_.parent = Some(reference(nested));
         message.data = info.encode_to_vec();
         Ok(())
@@ -2197,7 +2201,7 @@ fn slide_and_group_declarations_must_agree_before_rendering_children() -> TestRe
     let member = "Index/Slide-2652150.iwa";
     let orphan = replace_member_archive(&source, member, |archive| {
         let slide = archive.object_mut(2_652_150).unwrap();
-        let mut payload = kn::SlideArchive::decode(slide.messages[0].data.as_slice())?;
+        let mut payload = kn::SlideArchive::decode_from_slice(slide.messages[0].data.as_slice())?;
         let ids: Vec<_> = payload
             .owned_drawables
             .iter()
@@ -2281,7 +2285,8 @@ fn grouped_text_requires_consistent_local_storage_and_parent_edges() -> TestResu
     ] {
         let bytes = replace_member_archive(&source, member, |archive| {
             let child = archive.object_mut(5_100_004).unwrap();
-            let mut shape = tswp::ShapeInfoArchive::decode(child.messages[0].data.as_slice())?;
+            let mut shape =
+                tswp::ShapeInfoArchive::decode_from_slice(child.messages[0].data.as_slice())?;
             let parent = if mode == "parent" {
                 5_000_001
             } else {
@@ -2340,7 +2345,7 @@ fn shared_group_storage(count: usize, noise: usize) -> TestResult<Vec<u8>> {
         let storage = 8_000_001;
         let ids: Vec<_> = (9_000_000..).take(count).collect();
         let group = archive.object_mut(parent).unwrap();
-        let mut payload = tsd::GroupArchive::decode(group.messages[0].data.as_slice())?;
+        let mut payload = tsd::GroupArchive::decode_from_slice(group.messages[0].data.as_slice())?;
         payload.children.extend(ids.iter().copied().map(reference));
         group.replace_message_preserving_header(
             0,
@@ -2453,7 +2458,7 @@ fn external_placeholder_is_not_resolved_through_a_matching_local_id() -> TestRes
         "Index/Slide-2652150.iwa",
         2_652_150,
         |message| {
-            let mut payload = kn::SlideArchive::decode(message.data.as_slice())?;
+            let mut payload = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
             payload
                 .title_placeholder
                 .as_mut()
@@ -2514,7 +2519,7 @@ fn declared_tile_and_optional_storage_edges_must_match_even_without_cells() -> T
             let model = archive.object_mut(2_653_184).unwrap();
             if empty {
                 let mut payload =
-                    tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+                    tst::TableModelArchive::decode_from_slice(model.messages[0].data.as_slice())?;
                 payload.base_data_store.tiles.tiles.clear();
                 payload.base_data_store.tiles.tile_size = None;
                 payload.base_data_store.row_tile_tree = Default::default();
@@ -2586,7 +2591,7 @@ fn repeated_navigator_entries_share_slide_decoding_and_charge_every_copy() -> Te
     let expected = Package::from_bytes(&source)?.slides()?[0].plain_text();
     for n in [128, 512, 2048] {
         let repeated = rewrite_object_message(&source, DOCUMENT_MEMBER, 2_652_385, |message| {
-            let mut show = kn::ShowArchive::decode(message.data.as_slice())?;
+            let mut show = kn::ShowArchive::decode_from_slice(message.data.as_slice())?;
             show.slide_tree.slides = vec![reference(2_652_149); n];
             message.data = show.encode_to_vec();
             Ok(())
@@ -2622,7 +2627,7 @@ fn wide_lists_leave_the_original_slide_text_and_package_intact() -> TestResult {
     for width in [1u64, 8, 9, 64] {
         let input = replace_member_archive(NATIVE_CELLS, "Index/Tables/DataList.iwa", |archive| {
             let root = archive.object_mut(2_653_156).unwrap();
-            let mut list = tst::TableDataList::decode(root.messages[0].data.as_slice())?;
+            let mut list = tst::TableDataList::decode_from_slice(root.messages[0].data.as_slice())?;
             let mut entries = std::mem::take(&mut list.entries);
             let ids = 8_200_000..8_200_000 + width;
             list.segments = ids
