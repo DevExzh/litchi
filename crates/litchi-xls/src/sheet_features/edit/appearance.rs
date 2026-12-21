@@ -636,6 +636,14 @@ impl Styles {
         if let Some(found) = formats.iter().find(|f| f.code() == code) {
             return Ok(found.id());
         }
+        // Locale-specific aliases are not portable. An explicit FORMAT
+        // can also override a built-in identifier ([MS-XLS] 2.4.126).
+        if let Some(id) = (1u16..=22).chain(37..=49).find(|&id| {
+            litchi_sheet::number_format::builtin(u32::from(id)) == Some(code)
+                && self.formatting.number_format(id).is_none()
+        }) {
+            return Ok(id);
+        }
         if formats.len() >= 218 {
             return Err(unsupported("the number format table is full"));
         }

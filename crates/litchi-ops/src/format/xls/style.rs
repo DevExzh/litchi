@@ -184,10 +184,17 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             let id = format.number_format_id();
             (id != 0).then_some(Value::Int(i64::from(id)))
         },
-        CellKey::NumberFormat => formatting
-            .number_format(format.number_format_id())
-            .filter(|_| format.number_format_id() != 0)
-            .map(|format| Value::Text(Cow::Owned(format.code().to_owned()))),
+        CellKey::NumberFormat => {
+            let id = format.number_format_id();
+            if id == 0 {
+                return None;
+            }
+            let code = match formatting.number_format(id) {
+                Some(format) => Cow::Owned(format.code().to_owned()),
+                None => Cow::Borrowed(litchi_sheet::number_format::builtin(u32::from(id))?),
+            };
+            Some(Value::Text(code))
+        },
         CellKey::Type
         | CellKey::Formula
         | CellKey::CachedValue

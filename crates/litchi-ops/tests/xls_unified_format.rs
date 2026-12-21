@@ -1218,7 +1218,7 @@ fn edits_to_inserted_cells_inherit_normal_without_copying_its_extension() {
                     NewNode::wire("cell")
                         .prop(Key::wire("value"), 42)
                         .prop(Key::wire("font.bold"), true)
-                        .prop(Key::wire("numberformat"), "0.000")
+                        .prop(Key::wire("numberformat"), "0.00")
                         .prop(Key::wire("border.top"), "thin"),
                 )?;
                 tx.set(
@@ -1246,7 +1246,7 @@ fn edits_to_inserted_cells_inherit_normal_without_copying_its_extension() {
             ("border.top", "thin"),
             ("font.bold", "true"),
             ("font.italic", "true"),
-            ("numberformat", "0.000"),
+            ("numberformat", "0.00"),
         ] {
             assert_eq!(
                 property(&saved, "/sheet[1]/Z501", key).as_deref(),
