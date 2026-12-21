@@ -177,10 +177,12 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
     let props = match &node.value {
-        Value::Document => Props::Document(
-            Box::new(node.docx.metadata()?.unwrap_or_default()),
-            node.docx.app_props()?.map(Box::new),
-        ),
+        Value::Document => Props::Document(Box::new(DocumentProps {
+            metadata: node.docx.metadata()?.unwrap_or_default(),
+            app: node.docx.app_props()?,
+            theme: super::theme::Read::default(),
+            file: node.docx,
+        })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
             props: Box::new(paragraph.direct_properties()?),
@@ -373,6 +375,13 @@ pub(crate) struct SdtProps {
     id: Option<i32>,
 }
 
+pub(crate) struct DocumentProps<'a> {
+    metadata: Metadata,
+    app: Option<litchi_ooxml_common::properties::app::Props>,
+    theme: super::theme::Read,
+    file: &'a super::Docx,
+}
+
 /// A DOCX node's parsed property set, read once per `format` request; the
 /// node view's and the query walker's source of `format` values.
 pub(crate) enum Props<'a> {
@@ -380,12 +389,8 @@ pub(crate) enum Props<'a> {
     None,
     /// An equation: its mode, its LaTeX and its OMML.
     Equation(Box<super::equation::EquationProps>),
-    /// The core properties and, when the part is present and valid, the
-    /// application properties.
-    Document(
-        Box<Metadata>,
-        Option<Box<litchi_ooxml_common::properties::app::Props>>,
-    ),
+    /// Core and application properties and the lazy theme projection.
+    Document(Box<DocumentProps<'a>>),
     Paragraph {
         /// The handle the paragraph's style and list properties read the
         /// styles and numbering parts through.
@@ -430,9 +435,9 @@ impl<'a> Props<'a> {
         match self {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
-            Self::Document(metadata, app) => {
-                document(metadata, index).or_else(|| extended(app.as_deref()?, index))
-            },
+            Self::Document(root) => document(&root.metadata, index)
+                .or_else(|| extended(root.app.as_ref()?, index))
+                .or_else(|| root.theme.value(root.file, index)),
             Self::Paragraph { docx, props, id } => match index {
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)

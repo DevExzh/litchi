@@ -1522,3 +1522,21 @@ fn deferred_protection_error_precedes_argument_conversion_failures() {
         }
     }
 }
+
+#[test]
+fn absent_theme_is_omitted_and_cannot_be_set() {
+    let file = litchi_ops::open_bytes(bytes()).unwrap();
+    assert!(
+        !file
+            .get("/")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key().starts_with("theme."))
+    );
+    let error = file
+        .set("/", Props::from_wire([("theme.color.accent1", "123456")]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::PathNotFound);
+}

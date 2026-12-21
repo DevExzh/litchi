@@ -143,6 +143,7 @@ mod smartart;
 mod spec;
 mod story;
 mod structure;
+mod theme;
 pub(crate) mod views;
 pub(crate) mod write;
 

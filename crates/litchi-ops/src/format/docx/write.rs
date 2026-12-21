@@ -8,6 +8,8 @@
 
 pub(crate) mod coalesce;
 
+use std::sync::Arc;
+
 use litchi_core::{FileFormat, Position};
 use litchi_docx::source_backed;
 
@@ -64,9 +66,15 @@ pub(crate) enum StepPatch {
         litchi_docx::document::Diagnostics,
     ),
     Main {
-        before: std::sync::Arc<Vec<u8>>,
-        after: std::sync::Arc<Vec<u8>>,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
+        theme: Option<ThemeChange>,
     },
+}
+
+pub(crate) struct ThemeChange {
+    before: Arc<Vec<u8>>,
+    after: Arc<Vec<u8>>,
 }
 
 impl StepPatch {
@@ -84,6 +92,26 @@ impl StepPatch {
         }
     }
 
+    pub(crate) fn theme(&self) -> Option<(&[u8], &[u8])> {
+        match self {
+            Self::Main {
+                theme: Some(change),
+                ..
+            } => Some((&change.before, &change.after)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn snapshot_bytes(&self) -> usize {
+        self.before()
+            .len()
+            .saturating_add(self.after().len())
+            .saturating_add(
+                self.theme()
+                    .map_or(0, |(a, b)| a.len().saturating_add(b.len())),
+            )
+    }
+
     pub(crate) fn changed_graph(&self) -> bool {
         matches!(self, Self::Native(patch, _) if patch.operations().iter().any(|op|
             matches!(op, litchi_docx::document::Operation::ChangeGraph { .. })))
@@ -92,7 +120,11 @@ impl StepPatch {
     fn is_noop(&self) -> bool {
         match self {
             Self::Native(patch, _) => patch.is_noop(),
-            Self::Main { before, after } => before == after,
+            Self::Main {
+                before,
+                after,
+                theme,
+            } => before == after && theme.as_ref().is_none_or(|t| t.before == t.after),
         }
     }
 }
@@ -125,15 +157,49 @@ impl Commit {
         self.operations
     }
 
+    pub(super) fn from_theme(
+        file: Docx,
+        main: Arc<Vec<u8>>,
+        updated: Arc<Vec<u8>>,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
+        budget: usize,
+    ) -> Result<Self> {
+        let operations = usize::from(before != after);
+        let patch = StepPatch::Main {
+            before: main,
+            after: updated,
+            theme: Some(ThemeChange { before, after }),
+        };
+        let observed = patch.snapshot_bytes();
+        if observed > budget {
+            return Err(crate::transaction::Error::Limit {
+                kind: crate::transaction::LimitKind::SnapshotBytes,
+                observed,
+                maximum: budget,
+            }
+            .into());
+        }
+        Ok(Self {
+            file,
+            operations,
+            patch,
+        })
+    }
+
     pub(super) fn from_main(
         file: Docx,
-        before: std::sync::Arc<Vec<u8>>,
-        after: std::sync::Arc<Vec<u8>>,
+        before: Arc<Vec<u8>>,
+        after: Arc<Vec<u8>>,
         operations: usize,
     ) -> Self {
         Self {
             file,
-            patch: StepPatch::Main { before, after },
+            patch: StepPatch::Main {
+                before,
+                after,
+                theme: None,
+            },
             operations,
         }
     }
@@ -357,6 +423,9 @@ impl Docx {
             || crate::format::metadata::is_root(target)
         {
             let props = Props::from_props(props)?;
+            if crate::format::metadata::is_root(target) && super::theme::requested(&props) {
+                return self.set_theme(&props, snapshot_budget).map(O::from_commit);
+            }
             if Self::is_metadata_set(target, &props) {
                 return O::metadata(self, &props, snapshot_budget);
             }

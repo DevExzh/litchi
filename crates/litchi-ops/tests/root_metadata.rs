@@ -162,7 +162,7 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
             .iter()
             .map(|warning| warning.property_wire())
             .collect();
-        if format == FileFormat::Pptx {
+        if matches!(format, FileFormat::Docx | FileFormat::Pptx) {
             assert!(skipped.is_empty());
             assert_eq!(
                 root_value(commit.file(), "theme.color.dk1").as_deref(),
@@ -314,5 +314,102 @@ fn docx_root_writes_application_and_custom_properties() {
     assert_eq!(
         root_value(&replayed, "extended.company").as_deref(),
         Some("Acme")
+    );
+}
+
+#[test]
+fn docx_theme_slots_and_typefaces_follow_root_transactions() {
+    let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+    for mode in [litchi_ops::SourceMode::Eager, litchi_ops::SourceMode::Auto] {
+        let file = litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &litchi_ops::OpenOptions::new().source_mode(mode),
+        )
+        .unwrap();
+        assert_eq!(
+            root_value(&file, "theme.name").as_deref(),
+            Some("Office Theme")
+        );
+        for key in [
+            "theme.colorScheme",
+            "theme.fontScheme",
+            "theme.formatScheme",
+        ] {
+            assert_eq!(root_value(&file, key).as_deref(), Some("Office"));
+        }
+        assert_eq!(
+            root_value(&file, "theme.color.dk1").as_deref(),
+            Some("#000000")
+        );
+        assert_eq!(
+            root_value(&file, "theme.color.lt1").as_deref(),
+            Some("#FFFFFF")
+        );
+        let mut props = Props::new();
+        let mut expected = Vec::new();
+        for (i, slot) in [
+            "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "dk1", "dk2", "lt1",
+            "lt2", "hlink", "folHlink",
+        ]
+        .iter()
+        .enumerate()
+        {
+            expected.push((format!("theme.color.{slot}"), format!("#AC11{i:02X}")));
+        }
+        for family in ["major", "minor"] {
+            for script in ["latin", "eastAsia"] {
+                expected.push((
+                    format!("theme.font.{family}.{script}"),
+                    format!("{family} & '{script}'"),
+                ));
+            }
+        }
+        for (key, value) in &expected {
+            props = props.with(litchi_ops::Key::wire(key.as_str()), value.as_str());
+        }
+        let commit = file
+            .edit(|edit| {
+                edit.set("/", props.clone())?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(commit.diagnostics().changed());
+        let edited = commit.patch().apply(&file).unwrap();
+        let updated = edited.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(updated.clone()).unwrap();
+        for (key, value) in &expected {
+            assert_eq!(root_value(&reopened, key).as_ref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            reopened.set("/", props).unwrap().to_bytes().unwrap(),
+            updated
+        );
+        let restored = commit.patch().inverse().apply(&edited).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn docx_theme_refusals_are_atomic() {
+    let file = create(FileFormat::Docx).unwrap();
+    for (key, value) in [
+        ("theme.color.accent1", "accent2"),
+        ("theme.name", "A"),
+        ("theme.fontScheme", "B"),
+    ] {
+        let err = file
+            .set("/", Props::from_wire([("title", "draft"), (key, value)]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(metadata(&file).title.is_none());
+    }
+    assert_eq!(
+        file.set(
+            "/",
+            Props::from_wire([("theme.color.dk1", "123456"), ("THEME.COLOR.DK1", "987654")])
+        )
+        .unwrap_err()
+        .code(),
+        Code::InvalidArgument
     );
 }

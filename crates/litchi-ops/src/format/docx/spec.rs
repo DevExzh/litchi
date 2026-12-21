@@ -622,7 +622,19 @@ const fn write_only(
     }
 }
 
-// `GetRootNode`: the core document properties.
+const fn theme_property(name: &'static str, ty: ValueType) -> crate::registry::Entry<()> {
+    crate::registry::Entry {
+        spec: PropSpec::new(name, ty),
+        access: crate::registry::Access::Set(()),
+        constraint: match ty {
+            ValueType::Text => Constraint::Chars { max: 256 },
+            _ => Constraint::None,
+        },
+        clear: false,
+    }
+}
+
+// `GetRootNode`: the document properties and theme.
 crate::registry::registry! {
     pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: () {
     crate::registry::Entry::read(PropSpec::new("title", ValueType::Text)),
@@ -647,6 +659,26 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.lines", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
+    theme_property("theme.color.dk1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.lt1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.dk2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.lt2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent3", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent4", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent5", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent6", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.hlink", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.folHlink", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.font.major.latin", ValueType::Text),
+    theme_property("theme.font.major.eastAsia", ValueType::Text),
+    theme_property("theme.font.minor.latin", ValueType::Text),
+    theme_property("theme.font.minor.eastAsia", ValueType::Text),
+    crate::registry::Entry::read(PropSpec::new("theme.name", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.colorScheme", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.fontScheme", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.formatScheme", ValueType::Text)),
     }
 }
 

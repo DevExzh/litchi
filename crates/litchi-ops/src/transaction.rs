@@ -3845,7 +3845,7 @@ fn wrap<T>(
 ) -> Result<(Step, T)> {
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
-    let snapshot_bytes = main.before().len().saturating_add(main.after().len());
+    let snapshot_bytes = main.snapshot_bytes();
     Ok((
         Step {
             before: File::Docx(before.clone()),
@@ -4263,7 +4263,16 @@ fn changed(steps: &[Step]) -> Result<bool> {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 })
-                // A metadata step changes only the core-properties part.
+                || {
+                    let mut themes = steps.iter().filter_map(|step| match &step.leaf {
+                        Leaf::Docx(patch) => patch.theme(),
+                        #[allow(unreachable_patterns)]
+                        _ => None,
+                    });
+                    themes.next().is_some_and(|(before, after)| {
+                        before != themes.next_back().map_or(after, |(_, last)| last)
+                    })
+                }
                 || docx_metadata_changed(&first.before, &last.after)?)
         },
         #[cfg(feature = "xlsx")]

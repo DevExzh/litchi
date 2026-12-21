@@ -24,6 +24,16 @@ impl Docx {
         metadata::is_target(target) || (metadata::is_root(target) && !props.is_empty())
     }
 
+    pub(super) fn property_package(&self) -> Result<litchi_docx::Package> {
+        if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
+            return self.unsigned_package();
+        }
+        match self.owner() {
+            DocxOwner::Eager(package) => Ok(package.clone()),
+            DocxOwner::Source(package) => self.promoted(package),
+        }
+    }
+
     /// Commit the admitted document-property assignments of `props`; the
     /// handle's own edit policy applies (a signed document, one opened
     /// without its source, an authorized signature removal).
@@ -38,15 +48,7 @@ impl Docx {
             .with_property_wire(key)
             .with_format(FileFormat::Docx));
         }
-        let package = if self.signature() == crate::format::signature::Signature::RemovalAuthorized
-        {
-            self.unsigned_package()?
-        } else {
-            match self.owner() {
-                DocxOwner::Eager(package) => package.clone(),
-                DocxOwner::Source(package) => self.promoted(package)?,
-            }
-        };
+        let package = self.property_package()?;
         let mut edit = package.edit_metadata();
         edit.update(|value| assignments.apply_core(value));
         if assignments.has_app() {
