@@ -2198,6 +2198,129 @@ fn layout_value(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 #[test]
+fn paragraph_layout_and_mark_round_trip_independently_of_runs() {
+    use litchi_ops::{Key, PropValue};
+    let path = "/body/p[1]";
+    let source = XML.replacen(
+        "<w:p>",
+        r#"<w:p><w:pPr><w:framePr w:wrap="around"/><w:jc w:val="center"/><w:sectPr/></w:pPr>"#,
+        1,
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&source)).unwrap();
+    let edited = file
+        .set(
+            path,
+            props! {
+                Key::wire("markRPr.size") => "12pt",
+                Key::wire("markRPr.bold") => true,
+                Key::wire("wordWrap") => false,
+                Key::wire("tabstops") => "-180:clear,720,1440:decimal:dot",
+                Key::wire("mirrorIndents") => true,
+                Key::wire("suppressLineNumbers") => true,
+                Key::wire("textAlignment") => "baseline",
+            },
+        )
+        .unwrap();
+    let saved = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+    let xml = main_document_xml(&saved);
+    let mut rest = xml.as_str();
+    for tag in [
+        "framePr",
+        "suppressLineNumbers",
+        "tabs",
+        "wordWrap",
+        "mirrorIndents",
+        "jc",
+        "textAlignment",
+        "rPr",
+        "b",
+        "sz",
+        "sectPr",
+    ] {
+        rest = rest
+            .split_once(&format!("<w:{tag}"))
+            .unwrap_or_else(|| panic!("{tag} in {xml}"))
+            .1;
+    }
+    assert_eq!(
+        layout_value(&saved, path, "wordWrap").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        layout_value(&saved, path, "markRPr.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        layout_value(&saved, path, "tabs").as_deref(),
+        Some("-180:clear, 720, 1440:decimal:dot")
+    );
+    assert!(layout_value(&saved, "/body/p[1]/r[1]", "bold").is_none());
+    let cleared = saved
+        .set(
+            path,
+            props! {
+                Key::wire("markRPr.bold") => PropValue::Null,
+                Key::wire("wordWrap") => PropValue::Null,
+                Key::wire("tabs") => PropValue::Null,
+            },
+        )
+        .unwrap();
+    for key in ["tabs", "markRPr.bold", "wordWrap"] {
+        assert!(layout_value(&cleared, path, key).is_none());
+    }
+    assert_eq!(
+        layout_value(&cleared, path, "markRPr.size").as_deref(),
+        Some("12pt")
+    );
+    for (key, value) in [
+        ("tabs", "720,,1440"),
+        ("tabs", "31681"),
+        ("tabs", "90:invalid"),
+        ("tabs", "720:end:bad"),
+        ("markRPr.kern", "-1"),
+        ("textAlignment", "left"),
+    ] {
+        let error = saved
+            .set(
+                path,
+                props! {Key::wire("kinsoku")=>true,Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}");
+    }
+}
+
+#[test]
+fn paragraph_dump_replays_tab_descriptors_and_mark_fonts() {
+    use litchi_ops::Key;
+    let source = open(false)
+        .set(
+            "/body/p[1]",
+            props! {
+                Key::wire("tabs") => "720:left,1440:end:dot",
+                Key::wire("markRPr.font.latin") => "Georgia",
+                Key::wire("markRPr.lang.ea") => "ja-JP",
+            },
+        )
+        .unwrap();
+    let dump = source.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(
+            items(&serde_json::to_string(&dump).unwrap()),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(copy.dump().unwrap().items(), dump.items());
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "tabs").as_deref(),
+        Some("720:left, 1440:end:dot")
+    );
+}
+
+#[test]
 fn table_layout_reopens_repeats_and_rejects_invalid_values() {
     use litchi_ops::Key;
     for mode in [SourceMode::Auto, SourceMode::Eager] {

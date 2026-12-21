@@ -333,6 +333,12 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         }
     }
 
+    /// Access at the same index as a projected property.
+    #[cfg(feature = "docx")]
+    pub(crate) fn access(&self, index: usize) -> Option<Access<S>> {
+        self.entries.get(index).map(|entry| entry.access)
+    }
+
     pub(crate) const fn readable(&self) -> [PropSpec; N] {
         let mut props = [PropSpec::new("", ValueType::Text); N];
         let mut i = 0;

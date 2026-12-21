@@ -327,6 +327,13 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         );
     }
     let table = node.kind.spec().props;
+    // Skip the initial-run add keys and, on ordinary paragraphs, all
+    // paragraph-mark keys. The prefix keeps query indices unchanged.
+    let table = match &props {
+        Props::Paragraph { props, .. } if props.mark.is_none() => &table[..P_MARK],
+        Props::Paragraph { .. } => &table[..P_TEXT],
+        _ => table,
+    };
     // An axis's `role` is semantic: it selects and is shown.
     let hidden = if node.kind == Kind::Axis {
         &[]
@@ -731,6 +738,19 @@ fn border_value(border: direct::Border) -> NodeValue<'static> {
     )))
 }
 
+fn tab_description(tab: &direct::TabStop) -> String {
+    match tab.leader {
+        Some(leader) => format!(
+            "{}:{}:{}",
+            tab.position.0,
+            tab.kind.as_str(),
+            leader.as_str()
+        ),
+        None if tab.kind == direct::TabKind::Start => tab.position.0.to_string(),
+        None => format!("{}:{}", tab.position.0, tab.kind.as_str()),
+    }
+}
+
 const P_PARA_ID: usize = index_of(PARAGRAPH_PROPS, "paraId");
 const P_STYLE: usize = index_of(PARAGRAPH_PROPS, "style");
 const P_STYLE_ID: usize = index_of(PARAGRAPH_PROPS, "styleId");
@@ -755,6 +775,9 @@ const P_FIRST_LINE_CHARS: usize = index_of(PARAGRAPH_PROPS, "firstLineChars");
 const P_HANGING_CHARS: usize = index_of(PARAGRAPH_PROPS, "hangingChars");
 const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
+const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
+const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
+const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");
 const P_KEEP_LINES: usize = index_of(PARAGRAPH_PROPS, "keepLines");
 const P_PAGE_BREAK_BEFORE: usize = index_of(PARAGRAPH_PROPS, "pageBreakBefore");
@@ -824,6 +847,45 @@ pub(super) fn paragraph_value<'a>(
                 .right_chars
                 .or(indentation.end_chars)
                 .map(NodeValue::Int)
+        },
+        P_TABS..P_TEXT => {
+            use super::setters::Setter as S;
+            let crate::registry::Access::SetAndAdd(setter) =
+                super::spec::PARAGRAPH_REGISTRY.access(index)?
+            else {
+                return None;
+            };
+            match setter {
+                S::ParagraphTabs => Some(NodeValue::from(
+                    props
+                        .tabs
+                        .as_ref()?
+                        .iter()
+                        .map(tab_description)
+                        .collect::<Vec<_>>(),
+                )),
+                S::ParagraphSuppressLineNumbers => flag(props.suppress_line_numbers),
+                S::ParagraphSuppressAutoHyphens => flag(props.suppress_auto_hyphens),
+                S::ParagraphKinsoku => flag(props.kinsoku),
+                S::ParagraphWordWrap => flag(props.word_wrap),
+                S::ParagraphOverflowPunct => flag(props.overflow_punctuation),
+                S::ParagraphTopLinePunct => flag(props.top_line_punctuation),
+                S::ParagraphAutoSpaceDE => flag(props.auto_space_east_asian_latin),
+                S::ParagraphAutoSpaceDN => flag(props.auto_space_east_asian_numbers),
+                S::ParagraphAdjustRightInd => flag(props.adjust_right_indent),
+                S::ParagraphSnapToGrid => flag(props.snap_to_grid),
+                S::ParagraphMirrorIndents => flag(props.mirror_indents),
+                S::ParagraphSuppressOverlap => flag(props.suppress_overlap),
+                S::ParagraphTextDirection => Some(NodeValue::Token(props.text_direction?.as_str())),
+                S::ParagraphTextAlignment => Some(NodeValue::Token(props.text_alignment?.as_str())),
+                S::ParagraphTextboxTightWrap => {
+                    Some(NodeValue::Token(props.textbox_tight_wrap?.as_str()))
+                },
+                S::ParagraphMark(i) => run(props.mark.as_ref()?, usize::from(i)),
+                S::ParagraphMarkRtl => flag(props.mark.as_ref()?.right_to_left),
+                S::ParagraphMarkKern => Some(NodeValue::Int(props.mark.as_ref()?.kerning?.0)),
+                _ => None,
+            }
         },
         P_KEEP_NEXT => flag(props.keep_next),
         P_KEEP_LINES => flag(props.keep_lines),
