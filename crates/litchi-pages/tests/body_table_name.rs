@@ -16,12 +16,12 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{Archive, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp;
 use litchi_pages::{
     BodyTableSelector, Package, table::name::Error as BodyTableNameValueError,
     table::name::Name as BodyTableName, table::name::transaction::Error,
 };
-use prost::Message as _;
 
 #[path = "body_table_header_settings.rs"]
 mod header_fixture;
@@ -376,7 +376,7 @@ fn rewrite_metadata(
         .position(|message| message.type_ == METADATA_MESSAGE_TYPE)
         .ok_or("missing metadata message")?;
     let mut metadata =
-        tsp::PackageMetadata::decode(metadata_object.messages[index].data.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_object.messages[index].data.as_slice())?;
     mutate(&mut metadata)?;
     metadata_object.replace_message_preserving_header(
         index,
