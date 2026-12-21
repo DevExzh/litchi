@@ -432,7 +432,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `highlight`.
+    /// The values of `highlight`, `markRPr.highlight`.
     Highlight {
         /// `none`
         None => "none",
@@ -471,7 +471,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.hint`.
+    /// The values of `font.hint`, `markRPr.font.hint`.
     Hint {
         /// `default`
         Default => "default",
@@ -1248,6 +1248,21 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `textAlignment`.
+    TextAlignment {
+        /// `top`
+        Top => "top",
+        /// `center`
+        Center => "center",
+        /// `baseline`
+        Baseline => "baseline",
+        /// `bottom`
+        Bottom => "bottom",
+        /// `auto`
+        Auto => "auto",
+    }
+}
+token_enum! {
     /// The values of `textDirection`.
     TextDirection {
         /// `tb`
@@ -1291,7 +1306,22 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`.
+    /// The values of `textboxTightWrap`.
+    TextboxTightWrap {
+        /// `none`
+        None => "none",
+        /// `allLines`
+        AllLines => "allLines",
+        /// `firstAndLastLine`
+        FirstAndLastLine => "firstAndLastLine",
+        /// `firstLineOnly`
+        FirstLineOnly => "firstLineOnly",
+        /// `lastLineOnly`
+        LastLineOnly => "lastLineOnly",
+    }
+}
+token_enum! {
+    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`, `markRPr.font.asciiTheme`, `markRPr.font.csTheme`, `markRPr.font.eaTheme`, `markRPr.font.hAnsiTheme`.
     ThemeFont {
         /// `majorEastAsia`
         MajorEastAsia => "majorEastAsia",
@@ -1490,7 +1520,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `underline`.
+    /// The values of `markRPr.underline`, `underline`.
     Underline {
         /// `none`
         None => "none",
@@ -1821,6 +1851,9 @@ pub mod paragraph {
     pub use super::LineRule;
     pub use super::ListStyle;
     pub use super::Strike;
+    pub use super::TextAlignment;
+    pub use super::TextDirection;
+    pub use super::TextboxTightWrap;
     pub use super::ThemeFont;
     pub use super::Underline;
     pub use super::VertAlign;
