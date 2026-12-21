@@ -193,11 +193,15 @@ opc = ["dep:litchi-opc"]
 # and `yaml` writes document properties as YAML front matter; each mirrors
 # the facade feature of the same name, which turns it on.
 markdown = ["dep:base64", "dep:flate2", "dep:litchi-markdown"]
-equation = [
-    "dep:base64",
+# The CLI needs Word math rendering without enabling equation editing in other formats.
+markdown-equations = [
     "dep:litchi-equation",
     "litchi-doc?/equation",
     "litchi-docx?/equation",
+]
+equation = [
+    "dep:base64",
+    "markdown-equations",
     "litchi-ppt?/equation",
     "litchi-pptx?/equation",
     "litchi-xls?/equation",

@@ -102,14 +102,14 @@ impl<'p> Bundle<'p> {
     pub(super) fn build(
         elements: &[DocumentElement],
         document: &'p litchi_docx::Document,
+        images: &ImageBudget,
     ) -> Result<Self> {
         let opc = document.opc_package();
         let main_part = opc.main_document_part()?;
-        let images = ImageBudget::new();
         let package = PackageContext {
             relationships: main_part.rels(),
             opc,
-            images: &images,
+            images,
         };
         let mut paragraphs = Vec::new();
         paragraphs
@@ -206,11 +206,16 @@ impl<'p> Bundle<'p> {
         Ok(Self { paragraphs, notes })
     }
 
-    pub(super) fn render_note_definitions(&self, options: &MarkdownOptions) -> Result<String> {
+    pub(super) fn render_note_definitions(
+        &self,
+        options: &MarkdownOptions,
+        omit_empty: bool,
+    ) -> Result<String> {
         let mut output = String::new();
         for (key, paragraphs) in &self.notes {
             // Consecutive code paragraphs share a fence within this note.
             let mut writer = MarkdownWriter::new(*options);
+            writer.omit_empty = omit_empty;
             for (paragraph, projection) in paragraphs {
                 writer.write_paragraph_with_projection(
                     &Paragraph::Docx(paragraph.clone()),
@@ -279,6 +284,15 @@ fn project_paragraph<'p>(
         fields.apply(&mut projection, continuing)?;
     }
 
+    if package.images.export.is_some() {
+        for projected in &mut projection.runs {
+            if let RunProjection::Images(images) = projected {
+                for image in images {
+                    image.prepare(package.images);
+                }
+            }
+        }
+    }
     let wrapper_run_count = paragraph.runs()?.len();
     if wrapper_run_count != projection.runs.len() {
         return Err(invariant(
@@ -406,6 +420,9 @@ fn project_hyperlink<'p>(
             ));
         }
         if runs.is_empty() && nested.is_empty() {
+            if package.images.export.is_some() && hyperlink.equations().is_empty() {
+                return Ok(());
+            }
             return Err(unrepresentable(
                 "Markdown export cannot place a DOCX hyperlink with no runs",
             ));
@@ -446,6 +463,7 @@ fn project_hyperlink<'p>(
                 destination: hyperlink_destination(
                     hyperlink.link(),
                     hyperlink.document_location(),
+                    package.images.export.is_some(),
                 )?,
                 title: hyperlink.link().tooltip().map(str::to_owned),
             });
@@ -888,11 +906,6 @@ fn project_run<'p>(
     fields: &mut Option<FieldScan>,
     run_index: usize,
 ) -> Result<RunProjection<'p>> {
-    let PackageContext {
-        relationships,
-        opc,
-        images: budget,
-    } = *package;
     let contents = run.contents()?;
     // Ordinary text is read with its formatting by the writer. It has
     // neither field marks nor breaks that need a separate text buffer.
@@ -964,37 +977,15 @@ fn project_run<'p>(
                 }
             },
             litchi_docx::RunContent::Image(image) => {
-                let bytes = image.data(opc, relationships)?;
-                let format = image.format(opc, relationships)?;
-                images.push(PackageImage::new(
-                    budget,
-                    image.description().to_owned(),
-                    (!image.name().is_empty()).then(|| image.name().to_owned()),
-                    format.mime_type(),
-                    bytes,
-                ));
+                images.push(if package.images.export.is_some() {
+                    resolved_image(&image, package)
+                } else {
+                    package_image(&image, package)?
+                });
             },
             litchi_docx::RunContent::EmbeddedObject(object) => {
                 let preview = object.preview_image();
-                let resolved = preview.and_then(|preview| {
-                    preview
-                        .data(opc, relationships)
-                        .and_then(|bytes| {
-                            preview
-                                .format(opc, relationships)
-                                .map(|format| (bytes, format))
-                        })
-                        .ok()
-                        .map(|(bytes, format)| {
-                            PackageImage::new(
-                                budget,
-                                preview.description().to_owned(),
-                                (!preview.name().is_empty()).then(|| preview.name().to_owned()),
-                                format.mime_type(),
-                                bytes,
-                            )
-                        })
-                });
+                let resolved = preview.and_then(|preview| package_image(preview, package).ok());
                 // An object whose preview cannot be resolved degrades to an
                 // alt-text placeholder rather than failing the export.
                 images.push(resolved.unwrap_or_else(|| {
@@ -1070,6 +1061,9 @@ fn project_run<'p>(
             ));
         }
     }
+    if package.images.export.is_some_and(|e| e.omit_empty) {
+        images.retain(|image| !image.is_placeholder());
+    }
     if (!images.is_empty() || note.is_some()) && has_visible_text {
         return Err(unrepresentable(
             "Markdown export cannot preserve interleaved DOCX text and embedded semantics in one run",
@@ -1113,24 +1107,41 @@ fn resolved_image<'p>(
     image: &litchi_docx::image::InlineImage,
     package: &PackageContext<'p, '_>,
 ) -> PackageImage<'p> {
-    let alt = image.description().to_owned();
-    let read = image
-        .data(package.opc, package.relationships)
-        .and_then(|bytes| {
-            image
-                .format(package.opc, package.relationships)
-                .map(|format| (bytes, format))
-        });
-    match read {
-        Ok((bytes, format)) => PackageImage::new(
-            package.images,
-            alt,
-            (!image.name().is_empty()).then(|| image.name().to_owned()),
-            format.mime_type(),
-            bytes,
-        ),
-        Err(_) => PackageImage::placeholder(alt),
-    }
+    package_image(image, package)
+        .unwrap_or_else(|_| PackageImage::placeholder(image.description().to_owned()))
+}
+
+fn package_image<'p>(
+    image: &litchi_docx::image::InlineImage,
+    package: &PackageContext<'p, '_>,
+) -> Result<PackageImage<'p>> {
+    let bytes = image.data(package.opc, package.relationships)?;
+    // PICT has no fixed magic. A damaged metafile can also lose its signature.
+    let fallback = package.images.export.and_then(|_| {
+        let target = package.relationships.get(image.r_embed())?.target_path();
+        match target.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+            "wmf" => Some("image/x-wmf"),
+            "emf" => Some("image/x-emf"),
+            "pict" | "pct" => Some("image/x-pict"),
+            _ => None,
+        }
+    });
+    let mime = match litchi_docx::ImageFormat::detect_from_bytes(&bytes) {
+        Some(format) => format.mime_type(),
+        None => match fallback {
+            Some(mime) => mime,
+            None => image
+                .format(package.opc, package.relationships)?
+                .mime_type(),
+        },
+    };
+    Ok(PackageImage::new(
+        package.images,
+        image.description().to_owned(),
+        (!image.name().is_empty()).then(|| image.name().to_owned()),
+        mime,
+        bytes,
+    ))
 }
 
 /// What a run child the typed model does not cover shows.
@@ -1205,6 +1216,7 @@ fn set_note(slot: &mut Option<NoteKey>, key: NoteKey) -> Result<()> {
 fn hyperlink_destination(
     link: &litchi_docx::Hyperlink,
     document_location: Option<&str>,
+    allow_empty: bool,
 ) -> Result<String> {
     if document_location.is_some() && link.anchor().is_some() {
         return Err(unrepresentable(
@@ -1213,8 +1225,9 @@ fn hyperlink_destination(
     }
     let mut destination = match (link.url(), link.anchor()) {
         (Some(url), _) => url.to_owned(),
+        (None, Some("")) if allow_empty => String::new(),
         (None, Some(anchor)) => format!("#{anchor}"),
-        (None, None) if document_location.is_some() => String::new(),
+        (None, None) if allow_empty || document_location.is_some() => String::new(),
         (None, None) => {
             return Err(unrepresentable(
                 "Markdown export cannot resolve a DOCX hyperlink target",

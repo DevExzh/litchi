@@ -39,7 +39,7 @@ pub(super) struct DocContext<'d> {
     footnote_story: Option<litchi_doc::CpRange>,
     endnote_story: Option<litchi_doc::CpRange>,
     /// What the export may spend on its pictures.
-    images: ImageBudget,
+    images: &'d ImageBudget,
 }
 
 /// A hyperlink field's Markdown destination.
@@ -73,7 +73,7 @@ impl<'d> DocContext<'d> {
     /// The field table and the endnotes are read leniently: a document whose
     /// field table cannot be read still hides field instructions, and one
     /// whose endnotes cannot be read keeps their text in the body.
-    pub(super) fn new(document: &'d litchi_doc::Document) -> Result<Self> {
+    pub(super) fn new(document: &'d litchi_doc::Document, images: &'d ImageBudget) -> Result<Self> {
         let mut links = HashMap::new();
         if let Ok(fields) = document.fields() {
             for field in fields {
@@ -116,7 +116,7 @@ impl<'d> DocContext<'d> {
             endnote_starts,
             footnote_story: document.story_range(Story::Footnote).ok().flatten(),
             endnote_story: document.story_range(Story::Endnote).ok().flatten(),
-            images: ImageBudget::new(),
+            images,
         })
     }
 
@@ -197,6 +197,10 @@ impl<'d> DocContext<'d> {
                 },
                 _ => Some(Cow::Borrowed(data)),
             })
+    }
+
+    pub(super) fn omit_empty(&self) -> bool {
+        self.images.export.is_some_and(|e| e.omit_empty)
     }
 
     /// Project `paragraph` into pieces, each with the index of its run in
@@ -404,16 +408,34 @@ impl<'d> DocContext<'d> {
                 .into_iter()
                 .map(|key| (last, Held::Piece(Piece::Note(key)))),
         );
-        let pieces = output
-            .into_iter()
-            .map(|(index, held)| {
-                let piece = match held {
-                    Held::Piece(piece) => piece,
-                    Held::Picture(image) => Piece::Image(self.image(&image)),
-                };
-                (index, piece)
-            })
-            .collect();
+        let omit_empty = self.omit_empty();
+        let mut pieces = Vec::with_capacity(output.len());
+        let mut link_start = 0;
+        for (index, held) in output {
+            let piece = match held {
+                Held::Picture(image) => Piece::Image(self.image(&image)),
+                Held::Piece(piece) => piece,
+            };
+            // Drop empty links before the cell writer adds Markdown or HTML delimiters.
+            if omit_empty {
+                match &piece {
+                    Piece::Image(image) if image.is_placeholder() => continue,
+                    Piece::LinkStart => link_start = pieces.len(),
+                    Piece::LinkEnd { .. }
+                        if pieces[link_start..].iter().all(|(_, p)| match p {
+                            Piece::LinkStart => true,
+                            Piece::Text(text) | Piece::Plain(text) => text.trim().is_empty(),
+                            _ => false,
+                        }) =>
+                    {
+                        pieces.truncate(link_start);
+                        continue;
+                    },
+                    _ => {},
+                }
+            }
+            pieces.push((index, piece));
+        }
         Ok((runs, pieces))
     }
 }
