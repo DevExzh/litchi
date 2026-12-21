@@ -132,6 +132,20 @@ class Comparison(unittest.TestCase):
     def oc(self, name: str, properties: dict, aliases: list[str] | None = None) -> delta.OcElement:
         return delta.OcElement(name, name, aliases or [], ["sheet"], {}, properties)
 
+    def test_xlsx_cell_setter_alias_does_not_claim_a_read(self) -> None:
+        write_only = dict(READ, add=True, set=True, get=False)
+        schemas = [self.oc("cell", {"locked": write_only, "protection.locked": READ})]
+        properties = {"protection.locked": dict(write_only, get=True, aliases=["locked"])}
+        rows = delta.compare("xlsx", schemas, report([element("cell", properties)])).properties
+        self.assertEqual(rows[0][4:], ("write-only", "", "as-", "supported"))
+        self.assertEqual(rows[1][4], "supported")
+
+    def test_write_only_alias_counts_only_registered_verbs(self) -> None:
+        schemas = [self.oc("cell", {"border": dict(READ, add=True, set=True, get=False)})]
+        properties = {"border.all": dict(READ, set=True, aliases=["border"])}
+        rows = delta.compare("xlsb", schemas, report([element("cell", properties)])).properties
+        self.assertEqual(rows[0][4:], ("write-only", "", "-s-", "partial"))
+
     def test_xlsb_uses_spreadsheet_property_aliases_and_raw_policy(self) -> None:
         schemas = self.schemas(self.oc("table", {"showFirstColumn": READ}), self.oc("cell", {"numFmtId": READ}))
         capability = report([element("table", {"firstCol": {"get": True}}), element("cell", {})])
