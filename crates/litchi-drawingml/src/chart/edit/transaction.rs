@@ -504,6 +504,10 @@ fn apply_axes(
     if changes.is_empty() {
         return Ok(xml);
     }
+    if let Some(updated) = codec::axis::fields(&xml, changes, worksheet)? {
+        crate::chart::reader::read(updated.as_slice(), &crate::chart::Limits::DEFAULT)?;
+        return Ok(updated);
+    }
     let mut edit = Package::from_xml(xml)?.edit();
     edit.worksheet = worksheet;
     for (id, change) in changes {

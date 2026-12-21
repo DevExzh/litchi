@@ -60,12 +60,19 @@ impl Node {
 #[derive(Debug, Clone)]
 pub(crate) struct Document {
     nodes: Vec<Node>,
+    count: usize,
     root: usize,
     namespaces: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Document {
     pub(crate) fn parse(xml: &[u8]) -> Result<Self> {
+        Self::index(xml, false)
+    }
+
+    // Keep counting all XML nodes and checking nesting, but do not allocate
+    // offsets or copy names for series caches when only axes can be edited.
+    fn index(xml: &[u8], axes_only: bool) -> Result<Self> {
         if xml.len() > validation::MAX_XML_BYTES {
             return Err(validation::limit(
                 crate::LimitKind::XmlBytes,
@@ -82,6 +89,8 @@ impl Document {
         let mut buffer = Vec::new();
         let mut stack = Vec::new();
         let mut nodes = Vec::new();
+        let mut count = 0;
+        let mut skipped = 0;
 
         loop {
             let event = reader
@@ -90,21 +99,33 @@ impl Document {
             let end = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| Error::Invalid("chart XML position exceeds usize".into()))?;
+            if matches!(event, Event::Start(_) | Event::Empty(_)) {
+                count += 1;
+                if count > validation::MAX_XML_NODES {
+                    return Err(validation::limit(
+                        crate::LimitKind::XmlNodes,
+                        count,
+                        validation::MAX_XML_NODES,
+                    ));
+                }
+            }
             match event {
                 Event::Start(element) => {
-                    if nodes.len() >= validation::MAX_XML_NODES {
-                        return Err(validation::limit(
-                            crate::LimitKind::XmlNodes,
-                            nodes.len() + 1,
-                            validation::MAX_XML_NODES,
-                        ));
-                    }
-                    if stack.len() >= validation::MAX_XML_DEPTH {
+                    if stack.len() + skipped >= validation::MAX_XML_DEPTH {
                         return Err(validation::limit(
                             crate::LimitKind::XmlDepth,
-                            stack.len() + 1,
+                            stack.len() + skipped + 1,
                             validation::MAX_XML_DEPTH,
                         ));
+                    }
+                    if skipped > 0
+                        || (axes_only
+                            && stack.len() >= 4
+                            && element.local_name().as_ref() == b"ser")
+                    {
+                        skipped += 1;
+                        buffer.clear();
+                        continue;
                     }
                     let start = tag_start(xml, end)?;
                     let index = nodes.len();
@@ -119,14 +140,9 @@ impl Document {
                     });
                     stack.push(index);
                 },
+                Event::Empty(_) if skipped > 0 => {},
+                Event::End(_) if skipped > 0 => skipped -= 1,
                 Event::Empty(element) => {
-                    if nodes.len() >= validation::MAX_XML_NODES {
-                        return Err(validation::limit(
-                            crate::LimitKind::XmlNodes,
-                            nodes.len() + 1,
-                            validation::MAX_XML_NODES,
-                        ));
-                    }
                     let start = tag_start(xml, end)?;
                     nodes.push(Node {
                         qname: element.name().as_ref().to_vec(),
@@ -168,7 +184,7 @@ impl Document {
             buffer.clear();
         }
 
-        if !stack.is_empty() {
+        if !stack.is_empty() || skipped != 0 {
             return Err(Error::Invalid("chart editor XML is not closed".into()));
         }
         let roots: Vec<_> = nodes
@@ -186,6 +202,7 @@ impl Document {
         let namespaces = parse_namespace_attributes(xml, &nodes[root])?;
         Ok(Self {
             nodes,
+            count,
             root,
             namespaces,
         })
@@ -633,7 +650,7 @@ pub(crate) fn set_axis_range(
     max: Option<f64>,
 ) -> Result<Vec<u8>> {
     validation::validate_axis_range(min, max)?;
-    let document = Document::parse(xml)?;
+    let document = Document::index(xml, true)?;
     let axis = document.axis(xml, axis_id)?;
     let scaling = document
         .child(axis, b"scaling", NamespaceKind::Chart)?
@@ -689,7 +706,17 @@ pub(crate) fn set_axis_range(
 /// keeps adjacent insertions in schema order, including before a removed node.
 fn apply_ranges(xml: &[u8], mut patches: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
     patches.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut out = Vec::with_capacity(xml.len());
+    let size = patches.iter().fold(xml.len(), |size, (range, text)| {
+        size + text.len() - range.len()
+    });
+    if size > validation::MAX_XML_BYTES {
+        return Err(validation::limit(
+            crate::LimitKind::XmlBytes,
+            size,
+            validation::MAX_XML_BYTES,
+        ));
+    }
+    let mut out = Vec::with_capacity(size);
     let mut cursor = 0;
     for (range, text) in patches {
         out.extend_from_slice(&xml[cursor..range.start]);
@@ -697,13 +724,6 @@ fn apply_ranges(xml: &[u8], mut patches: Vec<(Range<usize>, String)>) -> Result<
         cursor = range.end;
     }
     out.extend_from_slice(&xml[cursor..]);
-    if out.len() > validation::MAX_XML_BYTES {
-        return Err(validation::limit(
-            crate::LimitKind::XmlBytes,
-            out.len(),
-            validation::MAX_XML_BYTES,
-        ));
-    }
     Ok(out)
 }
 

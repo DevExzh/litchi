@@ -4,7 +4,7 @@ use NamespaceKind::Drawing;
 
 // ECMA-376 Part 1 §21.2. The union of the series sequences is ordered
 // consistently. Each family admits only a subset of these children.
-fn sequence(parent: &[u8]) -> &'static str {
+pub(super) fn sequence(parent: &[u8]) -> &'static str {
     match parent {
         b"ser" => {
             "idx order tx spPr invertIfNegative marker pictureOptions explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"

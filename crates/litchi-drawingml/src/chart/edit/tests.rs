@@ -416,3 +416,30 @@ fn range_edits_use_one_scaling_element_and_preserve_opaque_content() {
         Package::from_xml(xml.as_bytes()).unwrap().value()
     );
 }
+
+#[test]
+fn worksheet_axis_fields_preserve_source_offsets_and_schema_order() {
+    use super::{AxisChange as C, apply_worksheet_axis_changes};
+    let input = std::str::from_utf8(CHART).unwrap().replace(
+        r#"<c:crossAx val="1"/>"#,
+        r#"<c:numFmt sourceLinked="1" x:keep="a" formatCode="General"/><c:crossAx val="1"/>"#,
+    );
+    let changes = [
+        (2, C::MinorUnit(1.)),
+        (2, C::MajorUnit(5.)),
+        (2, C::Format("0 & 1".into())),
+        (2, C::MinorGridlines(true)),
+        (2, C::MajorGridlines(true)),
+        (2, C::Visible(false)),
+    ];
+    let output = apply_worksheet_axis_changes(input.into_bytes(), &changes).unwrap();
+    let text = std::str::from_utf8(&output).unwrap();
+    assert!(text.contains(r#"<c:majorGridlines></c:majorGridlines><c:minorGridlines></c:minorGridlines><c:numFmt sourceLinked="0" x:keep="a" formatCode="0 &amp; 1"></c:numFmt>"#));
+    assert!(
+        text.contains(r#"<c:majorUnit val="5"></c:majorUnit><c:minorUnit val="1"></c:minorUnit>"#)
+    );
+    assert_eq!(
+        output,
+        apply_worksheet_axis_changes(output.clone(), &changes).unwrap()
+    );
+}

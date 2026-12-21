@@ -649,6 +649,19 @@ impl Summary {
         self.axis_field(self.axis(role)?, key.name())
     }
 
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn axis_intervals(&self, id: u32) -> Option<(Option<f64>, Option<f64>)> {
+        self.chart
+            .as_ref()?
+            .plot_area
+            .axes
+            .iter()
+            .find_map(|axis| match axis {
+                Axis::Value(a) if a.common.axis_id == id => Some((a.major_unit, a.minor_unit)),
+                _ => None,
+            })
+    }
+
     pub(crate) fn axis_value(&self, axis: &AxisSummary, index: usize) -> Option<Value<'static>> {
         self.axis_field(axis, PROPS.get(index)?.name)
     }

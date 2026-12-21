@@ -32,8 +32,8 @@ impl Part {
         self.summary.get()
     }
 
-    // The shared chart reader is sufficient for series edits. Only project
-    // the worksheet-specific plot information when a read or axis edit needs it.
+    // Edits use the shared chart reader. Project worksheet-specific
+    // plot data only when a property read needs it.
     fn properties(&self) -> Option<&Properties> {
         self.properties
             .get_or_init(|| (self.read_plot)(&self.summary.xml))
@@ -91,11 +91,7 @@ impl Part {
                 "the worksheet chart cannot represent these axis intervals",
             )
         };
-        let axis = self
-            .properties()
-            .and_then(|p| p.axes.get(&id))
-            .ok_or_else(unavailable)?;
-        let (mut major, mut minor) = (axis.major_unit, axis.minor_unit);
+        let (mut major, mut minor) = self.get()?.axis_intervals(id).ok_or_else(unavailable)?;
         for (_, change) in changes {
             match change {
                 AxisChange::MajorUnit(n) => major = Some(*n),
