@@ -346,27 +346,6 @@ fn settings_xml(
     rewrite_children(xml, &tree, 0, "settings", &children, SETTINGS_ORDER)
 }
 
-// A default namespace never qualifies an attribute. Reuse a Word
-// prefix or declare a fresh one without shadowing an extension binding.
-fn property_prefix(tree: &Tree, i: usize) -> (std::borrow::Cow<'_, str>, Option<&'static str>) {
-    let p = &tree.elements[i].prefix;
-    if !p.is_empty() {
-        return (String::from_utf8_lossy(p), None);
-    }
-    let ns = match namespace(tree, i, b"") {
-        Some(crate::settings::STRICT_WORD_NAMESPACE) => super::stories::STRICT_WORD_NAMESPACE,
-        _ => super::stories::WORD_NAMESPACE,
-    };
-    let mut name = String::from("w");
-    while let Some(bound) = namespace(tree, i, name.as_bytes()) {
-        if bound == ns.as_bytes() {
-            return (name.into(), None);
-        }
-        name.push('w');
-    }
-    (name.into(), Some(ns))
-}
-
 fn leaf(
     xml: &[u8],
     tree: &Tree,
@@ -395,37 +374,34 @@ fn leaf(
             return Ok(None);
         }
         let key;
-        let declared;
-        let (old, key) = if let Some((key, _)) = val_attr {
-            (old, key)
+        let mut declaration = None;
+        let name = if let Some((name, _)) = val_attr {
+            name
         } else {
-            let (prefix, declare) = property_prefix(tree, i);
-            key = format!("{prefix}:val");
-            let head = if let Some(ns) = declare {
-                declared =
-                    crate::picture_spans::with_attribute(old, &format!("xmlns:{prefix}"), ns)
-                        .ok_or_else(|| {
-                            crate::Error::InvalidFormat("invalid settings tag".into())
-                        })?;
-                declared.as_slice()
-            } else {
-                old
-            };
-            (head, key.as_str())
+            let (prefix, declare) = part_scan::property_prefix(&e.prefix, &mut tree.bindings(i))?;
+            declaration = declare;
+            key = part_scan::qualified(&prefix, "val");
+            &key
         };
         let mut tag =
-            crate::picture_spans::with_attribute(old, key, if val.is_empty() { "1" } else { val })
+            crate::picture_spans::with_attribute(old, name, if val.is_empty() { "1" } else { val })
                 .ok_or_else(|| crate::Error::InvalidFormat("invalid settings tag".into()))?;
+        if let Some(declaration) = declaration {
+            let pos = 1 + e.local.len();
+            tag.splice(pos..pos, declaration.bytes());
+        }
         tag.extend_from_slice(&xml[e.tag_end..e.end]);
         return Ok(Some(tag));
     }
     let Some(value) = value else {
         return Ok(None);
     };
-    let (p, declare) = property_prefix(tree, at);
+    let (prefix, declare) =
+        part_scan::property_prefix(&tree.elements[at].prefix, &mut tree.bindings(at))?;
+    let p = String::from_utf8_lossy(&prefix);
     let mut tag = format!("<{p}:{local}");
-    if let Some(ns) = declare {
-        tag.push_str(&format!(r#" xmlns:{p}="{ns}""#));
+    if let Some(declaration) = declare {
+        tag.push_str(&declaration);
     }
     if local == "compatSetting" {
         tag.push_str(&format!(

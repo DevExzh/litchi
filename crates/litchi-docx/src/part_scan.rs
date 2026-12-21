@@ -334,6 +334,38 @@ pub(crate) fn on_off(value: Option<&str>) -> Option<bool> {
     }
 }
 
+// A default namespace applies to elements only. The property splicer needs
+// a named binding for attributes such as w:val, even on an unprefixed part.
+pub(crate) fn property_prefix(
+    prefix: &[u8],
+    bindings: &mut Bindings,
+) -> Result<(Vec<u8>, Option<String>)> {
+    if !prefix.is_empty() {
+        return Ok((prefix.to_vec(), None));
+    }
+    let (_, namespace) = bindings
+        .iter()
+        .find(|(name, _)| name.is_none())
+        .ok_or_else(|| Error::InvalidFormat("missing default Word namespace".into()))?;
+    if let Some((Some(name), _)) = bindings
+        .iter()
+        .find(|(name, uri)| name.is_some() && uri == namespace)
+    {
+        return Ok((name.clone(), None));
+    }
+    let mut name = String::from("w");
+    while bindings
+        .iter()
+        .any(|(bound, _)| bound.as_deref() == Some(name.as_bytes()))
+    {
+        name.push('w');
+    }
+    let declaration = format!(r#" xmlns:{name}="{}""#, String::from_utf8_lossy(namespace));
+    let prefix = name.into_bytes();
+    bindings.push((Some(prefix.clone()), namespace.clone()));
+    Ok((prefix, Some(declaration)))
+}
+
 /// `prefix:local`, or `local` for an empty prefix.
 pub(crate) fn qualified(prefix: &[u8], local: &str) -> String {
     if prefix.is_empty() {
