@@ -219,26 +219,29 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 4> = Table::new(
+pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 11> = Table::new(
     chart_entries(),
-    [
-        Alias {
-            name: "type",
-            entry: 0,
-        },
-        Alias {
-            name: "htitle",
-            entry: 4,
-        },
-        Alias {
-            name: "vtitle",
-            entry: 11,
-        },
-        Alias {
-            name: "description",
-            entry: 7,
-        },
-    ],
+    shared::chart_aliases(
+        &[
+            Alias {
+                name: "type",
+                entry: 0,
+            },
+            Alias {
+                name: "htitle",
+                entry: 4,
+            },
+            Alias {
+                name: "vtitle",
+                entry: 11,
+            },
+            Alias {
+                name: "description",
+                entry: 7,
+            },
+        ],
+        CHART_FORMAT_START,
+    ),
 );
 
 /// The chart element's properties: the write table, readable where `get`

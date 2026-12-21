@@ -62,8 +62,25 @@ fn chart_and_series_formatting_round_trip() {
             )
             .unwrap()
             .file;
-        let changed=added.set(path.as_str(),props!{Key::wire("series2")=>"Costs:4,5,6",Key::wire("marker")=>"circle:7:DD0044",Key::wire("errBars")=>"percent:10"}).unwrap()
-            .set(second.as_str(),props!{Key::wire("markerColor")=>"#20AFFF",Key::wire("lineWidth")=>1.5,Key::wire("smooth")=>true}).unwrap();
+        let changed = added
+            .set(
+                path.as_str(),
+                props! {
+                    Key::wire("series2") => "Costs:4,5,6",
+                    Key::wire("marker") => "circle:7:DD0044",
+                    Key::wire("errBars") => "percent:10",
+                },
+            )
+            .unwrap()
+            .set(
+                second.as_str(),
+                props! {
+                    Key::wire("markerColor") => "#20AFFF",
+                    Key::wire("lineWidth") => 1.5,
+                    Key::wire("smooth") => true,
+                },
+            )
+            .unwrap();
         let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
         for (key, value) in [
             ("marker", "circle"),
@@ -108,7 +125,18 @@ fn series_append_and_secondary_axis() {
             )
             .unwrap()
             .file;
-        let changed=appended.set(path.as_str(),props!{Key::wire("secondaryAxis")=>"3",Key::wire("seriesOutline")=>"002244:0.5:dot",Key::wire("seriesShadow")=>"000000-5-45-3-50",Key::wire("transparency")=>30,Key::wire("invertIfNeg")=>true}).unwrap();
+        let changed = appended
+            .set(
+                path.as_str(),
+                props! {
+                    Key::wire("secondaryAxis") => "3",
+                    Key::wire("seriesOutline") => "002244:0.5:dot",
+                    Key::wire("series.shadow") => "000000-5-45-3-50",
+                    Key::wire("transparency") => 30,
+                    Key::wire("invertIfNeg") => true,
+                },
+            )
+            .unwrap();
         let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
         for (key, value) in [
             ("name", "Net"),

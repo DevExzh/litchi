@@ -368,6 +368,39 @@ pub(crate) const SERIES_CHART_PROPS: [(FormatKey, PropSpec); 9] = [
     ),
 ];
 
+/// The alternate OfficeCLI spellings use the same chart entries and validation.
+pub(crate) const fn chart_aliases<const N: usize>(
+    base: &[crate::registry::Alias],
+    start: usize,
+) -> [crate::registry::Alias; N] {
+    use crate::registry::Alias;
+    let extra = [
+        ("marker.color", 0),
+        ("dash", 2),
+        ("invertifnegative", 3),
+        ("errorbars", 4),
+        ("series.outline", 6),
+        ("series.shadow", 7),
+        ("secondary", 9),
+    ];
+    assert!(base.len() + extra.len() == N);
+    let mut aliases = [base[0]; N];
+    let mut i = 0;
+    while i < base.len() {
+        aliases[i] = base[i];
+        i += 1;
+    }
+    while i < N {
+        let (name, offset) = extra[i - base.len()];
+        aliases[i] = Alias {
+            name,
+            entry: start + offset,
+        };
+        i += 1;
+    }
+    aliases
+}
+
 /// The formatting keys with their value types, OfficeCLI's spellings.
 pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 46] = [
     SERIES_CHART_PROPS[0],
@@ -1307,6 +1340,7 @@ impl AddProps {
                 ("data-label position", "labelPos"),
                 ("color", "colors"),
                 ("gridline", "gridlines"),
+                ("secondary axis", "secondaryAxis"),
                 ("axis", "axisMin"),
                 ("marker, line width or 3D view", "marker"),
                 ("format value", "holeSize"),

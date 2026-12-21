@@ -3236,23 +3236,26 @@ const _: () = assert!(
 );
 /// The first formatting key of [`CHART_WRITE_TABLE`].
 pub(super) const CHART_FORMAT_INDEX: usize = CHART_FORMAT_START;
-pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 3> =
+pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 10> =
     crate::registry::Table::new(
         chart_write_entries(),
-        [
-            crate::registry::Alias {
-                name: "type",
-                entry: ChartKey::ChartType as usize,
-            },
-            crate::registry::Alias {
-                name: "htitle",
-                entry: ChartKey::CatTitle as usize,
-            },
-            crate::registry::Alias {
-                name: "vtitle",
-                entry: CHART_PROPS.len() + 1,
-            },
-        ],
+        crate::format::chart::chart_aliases(
+            &[
+                crate::registry::Alias {
+                    name: "type",
+                    entry: ChartKey::ChartType as usize,
+                },
+                crate::registry::Alias {
+                    name: "htitle",
+                    entry: ChartKey::CatTitle as usize,
+                },
+                crate::registry::Alias {
+                    name: "vtitle",
+                    entry: CHART_PROPS.len() + 1,
+                },
+            ],
+            CHART_FORMAT_START,
+        ),
     );
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 

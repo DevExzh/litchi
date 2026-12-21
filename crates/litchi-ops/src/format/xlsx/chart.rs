@@ -373,22 +373,25 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 3> = Table::new(
+pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 10> = Table::new(
     chart_entries(),
-    [
-        Alias {
-            name: "type",
-            entry: 0,
-        },
-        Alias {
-            name: "htitle",
-            entry: 4,
-        },
-        Alias {
-            name: "vtitle",
-            entry: 8,
-        },
-    ],
+    shared::chart_aliases(
+        &[
+            Alias {
+                name: "type",
+                entry: 0,
+            },
+            Alias {
+                name: "htitle",
+                entry: 4,
+            },
+            Alias {
+                name: "vtitle",
+                entry: 8,
+            },
+        ],
+        CHART_FORMAT_START,
+    ),
 );
 
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
