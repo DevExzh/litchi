@@ -333,6 +333,16 @@ pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<
             _ => {},
         }
     }
+    if !seen[1] && source.fonts.major().east_asian != fonts.major().east_asian {
+        return Err(invalid(
+            "the major theme font is missing its East Asian (ea) element",
+        ));
+    }
+    if !seen[3] && source.fonts.minor().east_asian != fonts.minor().east_asian {
+        return Err(invalid(
+            "the minor theme font is missing its East Asian (ea) element",
+        ));
+    }
     out.extend_from_slice(&xml[cursor..]);
     if read_for_edit(&out, limits)?.fonts != *fonts {
         return Err(invalid("the requested typefaces could not be applied"));

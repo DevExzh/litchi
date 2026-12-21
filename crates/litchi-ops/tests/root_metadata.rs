@@ -413,3 +413,65 @@ fn docx_theme_refusals_are_atomic() {
         Code::InvalidArgument
     );
 }
+
+#[test]
+fn docx_theme_read_and_write_choose_the_same_typed_target() {
+    use litchi_opc::{
+        BlobPart, PackURI,
+        constants::{content_type, relationship_type},
+    };
+    use litchi_ops::{OpenOptions, SourceMode};
+    let original = litchi_docx::Package::new().unwrap();
+    let theme = original.theme_xml().unwrap().unwrap();
+    let first = PackURI::new("/word/theme/theme1.xml").unwrap();
+    let second = PackURI::new("/word/theme/custom.xml").unwrap();
+    let mut edit = original.edit_opc();
+    edit.package_mut().add_part(Box::new(BlobPart::new_shared(
+        first.clone(),
+        "application/xml".into(),
+        theme.clone(),
+    )));
+    let untyped = edit.commit().unwrap().into_package();
+    let mut edit = original.edit_opc();
+    let opc = edit.package_mut();
+    opc.add_part(Box::new(BlobPart::new(
+        second,
+        content_type::OFC_THEME.into(),
+        std::str::from_utf8(&theme)
+            .unwrap()
+            .replace("Office Theme", "Custom")
+            .into_bytes(),
+    )));
+    let main = opc.main_document_part().unwrap().partname().clone();
+    opc.get_part_mut(&main)
+        .unwrap()
+        .rels_mut()
+        .add_relationship(
+            relationship_type::THEME.into(),
+            "theme/custom.xml".into(),
+            "aFirst".into(),
+            false,
+        );
+    let duplicate = edit.commit().unwrap().into_package();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let options = OpenOptions::new().source_mode(mode);
+        let set =
+            |file: &File| file.set("/", Props::from_wire([("theme.color.accent1", "E13759")]));
+        let file = litchi_ops::open_bytes_with(untyped.to_bytes().unwrap(), &options).unwrap();
+        assert_eq!(root_value(&file, "theme.name"), None);
+        assert_eq!(set(&file).unwrap_err().code(), Code::PathNotFound);
+        let file = litchi_ops::open_bytes_with(duplicate.to_bytes().unwrap(), &options).unwrap();
+        assert_eq!(root_value(&file, "theme.name").as_deref(), Some("Custom"));
+        let bytes = set(&file).unwrap().to_bytes().unwrap();
+        let saved = litchi_docx::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            saved.opc_package().get_part(&first).unwrap().blob(),
+            theme.as_slice()
+        );
+        let updated = litchi_ops::open_bytes_with(bytes, &options).unwrap();
+        assert_eq!(
+            root_value(&updated, "theme.color.accent1").as_deref(),
+            Some("#E13759")
+        );
+    }
+}

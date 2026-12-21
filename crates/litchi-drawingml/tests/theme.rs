@@ -203,3 +203,24 @@ fn theme_properties_do_not_depend_on_every_slot_being_rgb() {
     }
     assert!(codec::read_for_edit(xml.as_bytes(), Limits::DEFAULT).is_err());
 }
+
+#[test]
+fn missing_east_asian_face_names_the_affected_font() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(r#"<a:ea typeface=""/>"#, "");
+    let update = FontSet::new(
+        "Office",
+        Face::new("Heading"),
+        Face::new("Body").east_asian("Mincho"),
+    );
+    let error = codec::replace_typefaces(xml.as_bytes(), &update, Limits::DEFAULT).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("minor theme font is missing its East Asian")
+    );
+}

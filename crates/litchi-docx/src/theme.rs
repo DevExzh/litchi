@@ -188,31 +188,50 @@ impl Default for Theme {
 
 // ECMA-376 Part 1 §20.1.6. Follow the main document's Theme relationship,
 // including Strict packages and producers using a different part name.
-pub(crate) fn target(rels: &litchi_opc::Relationships) -> Result<Option<litchi_opc::PackURI>> {
+// Relationship iteration is unordered. For duplicate links, read and
+// update the valid internal target with the lexicographically first ID.
+pub(crate) fn target(
+    rels: &litchi_opc::Relationships,
+    is_theme: impl Fn(&litchi_opc::PackURI) -> Result<bool>,
+) -> Result<Option<litchi_opc::PackURI>> {
     use litchi_opc::constants::relationship_type::THEME;
     const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/theme";
-    let mut themes = rels
+    let mut selected = None;
+    for rel in rels
         .iter()
-        .filter(|r| matches!(r.reltype(), THEME | STRICT));
-    let Some(rel) = themes.next() else {
-        return Ok(None);
-    };
-    if rel.is_external() || themes.next().is_some() {
-        return Err(Error::InvalidRelationship(
-            "expected one internal theme".into(),
-        ));
+        .filter(|r| !r.is_external() && matches!(r.reltype(), THEME | STRICT))
+    {
+        let uri = rel.target_partname()?;
+        match is_theme(&uri) {
+            Ok(true) => {
+                if selected.as_ref().is_none_or(|(id, _)| rel.r_id() < *id) {
+                    selected = Some((rel.r_id(), uri));
+                }
+            },
+            Ok(false) | Err(Error::Opc(litchi_opc::OpcError::PartNotFound(_))) => {},
+            Err(error) => return Err(error),
+        }
     }
-    Ok(Some(rel.target_partname()?))
+    Ok(selected.map(|(_, uri)| uri))
+}
+
+fn theme_target(opc: &litchi_opc::OpcPackage) -> Result<Option<litchi_opc::PackURI>> {
+    target(opc.main_document_part()?.rels(), |uri| {
+        Ok(opc
+            .get_part(uri)?
+            .content_type()
+            .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_THEME))
+    })
 }
 
 impl crate::Package {
     /// The existing main-document theme part, if present.
     ///
     /// # Errors
-    /// Returns an error for an ambiguous or unreadable theme relationship.
+    /// Returns an error for an unreadable theme relationship.
     pub fn theme_xml(&self) -> Result<Option<std::sync::Arc<Vec<u8>>>> {
         let opc = self.opc_package();
-        let Some(uri) = target(opc.main_document_part()?.rels())? else {
+        let Some(uri) = theme_target(opc)? else {
             return Ok(None);
         };
         Ok(Some(opc.get_part(&uri)?.blob_arc()))
@@ -229,19 +248,12 @@ impl crate::Package {
         fonts: &litchi_drawingml::theme::FontSet,
     ) -> Result<Self> {
         use litchi_drawingml::theme::codec::{self, Limits};
-        use litchi_opc::constants::content_type::OFC_THEME;
         self.check_document_edit_policy()?;
         let mut next = self.clone();
         next.edit_semantic_opc("update document theme", |opc| {
-            let uri = target(opc.main_document_part()?.rels())?
-                .ok_or_else(|| Error::PartNotFound("document theme".into()))?;
+            let uri =
+                theme_target(opc)?.ok_or_else(|| Error::PartNotFound("document theme".into()))?;
             let part = opc.get_part_mut(&uri)?;
-            if !part.content_type().eq_ignore_ascii_case(OFC_THEME) {
-                return Err(Error::ContentType {
-                    expected: OFC_THEME.into(),
-                    actual: part.content_type().into(),
-                });
-            }
             let limits = Limits::DEFAULT;
             let current = codec::read_for_edit(part.blob(), limits)?;
             if current.colors != *colors {

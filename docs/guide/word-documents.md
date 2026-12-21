@@ -58,8 +58,11 @@ fonts. Changing a typeface removes the old font's `panose`, `pitchFamily` and
 
 The four names `theme.name`,
 `theme.colorScheme`, `theme.fontScheme` and `theme.formatScheme` are
-read-only. If the document has no theme part, these properties are absent
-and a theme write returns `path_not_found`.
+read-only. Only internal relationships to parts with the theme content type
+qualify. If several qualify, reads and edits use the first relationship ID
+in lexicographic order. If none qualify, the properties are absent and a
+theme write returns `path_not_found`. Setting an East Asian font requires
+the corresponding `a:ea` element, which may have an empty typeface.
 
 ```rust
 use litchi::{FileFormat, keys::theme, props, value::Color};
