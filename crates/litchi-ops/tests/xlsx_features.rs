@@ -1418,14 +1418,26 @@ fn cell_add_accepts_lock_link_and_merge_assignments() {
         )
         .unwrap()
         .file;
+    let styled = merged
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A3")
+                .prop(Key::wire("clear"), true)
+                .prop(Key::wire("font.bold"), true),
+        )
+        .unwrap()
+        .file;
     for eager in [false, true] {
-        let file = reopen(&merged, eager);
+        let file = reopen(&styled, eager);
         for (path, key, value) in [
             ("/Sheet1/A1", "protection.locked", "false"),
             ("/Sheet1/A1", "link", "https://example.org/"),
             ("/Sheet1/A1", "tooltip", "visit"),
             ("/Sheet1/hyperlink[1]", "display", "site"),
             ("/Sheet1/A2", "merge", "A2:B2"),
+            ("/Sheet1/A3", "empty", "true"),
+            ("/Sheet1/A3", "font.bold", "true"),
         ] {
             assert_eq!(prop(&file, path, key).as_deref(), Some(value), "{key}");
         }

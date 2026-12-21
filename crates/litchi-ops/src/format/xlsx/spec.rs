@@ -388,7 +388,7 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
         },
         Entry {
             spec: write_only("clear", ValueType::Bool),
-            access: Access::Set(CellSetter::Clear),
+            access: Access::SetAndAdd(CellSetter::Clear),
             constraint: Constraint::None,
             clear: false,
         },
@@ -1733,10 +1733,9 @@ mod tests {
             .iter()
             .find(|property| property.name == "formula")
             .expect("formula capability");
-        // An added cell takes the payload setters; `clear` is
-        // set-only.
+        // An added blank cell can combine `clear` with formatting.
         assert!(!value.access.get && value.access.set && value.access.add);
-        assert!(!clear.access.get && clear.access.set && !clear.access.add);
+        assert!(!clear.access.get && clear.access.set && clear.access.add);
         assert!(formula.access.get && formula.access.set && formula.access.add);
     }
 
