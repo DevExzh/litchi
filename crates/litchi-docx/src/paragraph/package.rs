@@ -181,7 +181,9 @@ fn direct_hyperlink(
     let xml = source.bytes();
     // The first link is the physical root. Its descendants have their
     // own targets and do not contribute direct runs or edit positions.
-    let link = Hyperlink::extract_from_paragraph(xml, rels)?
+    let links = Hyperlink::extract_from_paragraph(xml, rels)?;
+    let nested_markup = links.len() > 1;
+    let link = links
         .into_iter()
         .next()
         .ok_or_else(|| crate::Error::InvalidFormat("hyperlink XML has no root".into()))?;
@@ -336,6 +338,7 @@ fn direct_hyperlink(
         target_frame,
         document_location,
         has_unmodeled_content,
+        nested_markup,
     )
     .with_equations(equations, other_content);
     Ok((hyperlink, check_children))

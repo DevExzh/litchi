@@ -489,6 +489,7 @@ pub struct InlineHyperlink {
     equations: Vec<(usize, String)>,
     /// Nested hyperlinks, with the number of direct runs before each.
     pub(super) nested: Vec<(usize, Self)>,
+    nested_markup: bool,
     /// Whether unmodeled children other than equations are present.
     pub(super) other_content: bool,
 }
@@ -500,6 +501,7 @@ impl InlineHyperlink {
         target_frame: Option<String>,
         document_location: Option<String>,
         has_unmodeled_content: bool,
+        nested_markup: bool,
     ) -> Self {
         Self {
             link,
@@ -509,6 +511,7 @@ impl InlineHyperlink {
             has_unmodeled_content,
             equations: Vec::new(),
             nested: Vec::new(),
+            nested_markup,
             other_content: has_unmodeled_content,
         }
     }
@@ -532,6 +535,14 @@ impl InlineHyperlink {
     #[must_use]
     pub fn nested_hyperlinks(&self) -> &[(usize, Self)] {
         &self.nested
+    }
+
+    /// Whether the text reader encountered a nested `hyperlink` element.
+    /// This includes markup inside opaque wrappers and foreign namespaces
+    /// whose text is excluded from the outer link's display text.
+    #[must_use]
+    pub const fn has_nested_hyperlink_markup(&self) -> bool {
+        self.nested_markup
     }
 
     /// Whether the hyperlink holds content beyond runs, inline equations,
