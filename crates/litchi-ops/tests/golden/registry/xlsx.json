@@ -4201,10 +4201,17 @@
             "cols"
           ],
           "valueAliases": {
+            "0": "none",
+            "1": "both",
+            "col": "cols",
+            "columns": "cols",
             "false": "none",
+            "no": "none",
             "off": "none",
             "on": "both",
-            "true": "both"
+            "row": "rows",
+            "true": "both",
+            "yes": "both"
           },
           "add": false,
           "set": true,

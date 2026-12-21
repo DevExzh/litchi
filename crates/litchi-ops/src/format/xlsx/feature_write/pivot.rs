@@ -1,13 +1,12 @@
 //! XLSX report settings for existing worksheet pivots.
 
 use super::{
-    Commit, Operation, Props, Result, SemanticLimits, Xlsx, admit, authored, invalid,
-    part_edit_options,
+    Code, Commit, Props, Result, SemanticLimits, Xlsx, authored, error, invalid, part_edit_options,
 };
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Constraint, Entry, Table};
+
 use crate::value::{
-    Tokens,
+    Scalar, Tokens,
     ValueType::{self, Bool, Int, Text, Token},
 };
 use litchi_xlsx::pivot::{
@@ -32,68 +31,76 @@ static SUBTOTALS: Tokens = Tokens::new(
 static TOTALS: Tokens = Tokens::new(
     "grandTotals",
     &["both", "none", "rows", "cols"],
-    &[("false", 1), ("off", 1), ("on", 0), ("true", 0)],
+    &[
+        ("0", 1),
+        ("1", 0),
+        ("col", 3),
+        ("columns", 3),
+        ("false", 1),
+        ("no", 1),
+        ("off", 1),
+        ("on", 0),
+        ("row", 2),
+        ("true", 0),
+        ("yes", 0),
+    ],
 );
 
-const fn set(key: u8, name: &'static str, ty: ValueType) -> Entry<u8> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::Set(key),
-        constraint: Constraint::None,
-        clear: false,
+const fn set(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut spec = PropSpec::new(name, ty);
+    spec.access.set = true;
+    spec
+}
+
+// The same index selects both the read projection and the scalar setter.
+pub(crate) static PROPS: &[PropSpec] = &[
+    set("name", Text),
+    set("style", Text),
+    set("showRowHeaders", Bool),
+    set("showColHeaders", Bool),
+    set("showRowStripes", Bool),
+    set("showColStripes", Bool),
+    set("showLastColumn", Bool),
+    set("rowGrandTotals", Bool),
+    set("colGrandTotals", Bool),
+    set("grandTotalCaption", Text),
+    set("layout", Token(&LAYOUT)),
+    set("subtotals", Token(&SUBTOTALS)),
+    set("blankRows", Bool),
+    set("grandTotals", Token(&TOTALS)),
+    PropSpec::new("cacheId", Int),
+    PropSpec::new("ref", Text),
+    PropSpec::new("location", Text),
+    PropSpec::new("source", Text),
+    PropSpec::new("rows", Text),
+    PropSpec::new("cols", Text),
+    PropSpec::new("filters", Text),
+    PropSpec::new("values", Text),
+    PropSpec::new("fieldCount", Int),
+    PropSpec::new("dataFieldCount", Int),
+    PropSpec::new("refreshOnLoad", Bool),
+    PropSpec::new("dataOnRows", Bool),
+    PropSpec::new("dataCaption", Text),
+    PropSpec::new("repeatLabels", Bool),
+    PropSpec::new("axisAsDataField", Bool),
+    PropSpec::new("sortByField", Text),
+    PropSpec::new("collapsedFields", Text),
+    PropSpec::new("dataFieldNumberFormats", Text),
+];
+
+fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
+    let mut joined = String::new();
+    for i in 0..len {
+        if i > 0 {
+            joined.push(',');
+        }
+        item(&mut joined, i);
     }
+    Value::Text(joined.into())
 }
-const fn get(name: &'static str, ty: ValueType) -> Entry<u8> {
-    Entry::read(PropSpec::new(name, ty))
-}
-static TABLE: Table<u8, 32, 0> = Table::new(
-    [
-        set(0, "name", Text),
-        set(1, "style", Text),
-        set(2, "showRowHeaders", Bool),
-        set(3, "showColHeaders", Bool),
-        set(4, "showRowStripes", Bool),
-        set(5, "showColStripes", Bool),
-        set(6, "showLastColumn", Bool),
-        set(7, "rowGrandTotals", Bool),
-        set(8, "colGrandTotals", Bool),
-        set(9, "grandTotalCaption", Text),
-        set(10, "layout", Token(&LAYOUT)),
-        set(11, "subtotals", Token(&SUBTOTALS)),
-        set(12, "blankRows", Bool),
-        set(13, "grandTotals", Token(&TOTALS)),
-        get("cacheId", Int),
-        get("ref", Text),
-        get("location", Text),
-        get("source", Text),
-        get("rows", Text),
-        get("cols", Text),
-        get("filters", Text),
-        get("values", Text),
-        get("fieldCount", Int),
-        get("dataFieldCount", Int),
-        get("refreshOnLoad", Bool),
-        get("dataOnRows", Bool),
-        get("dataCaption", Text),
-        get("repeatLabels", Bool),
-        get("axisAsDataField", Bool),
-        get("sortByField", Text),
-        get("collapsedFields", Text),
-        get("dataFieldNumberFormats", Text),
-    ],
-    [],
-);
-pub(crate) static PROPS: &[PropSpec] = &TABLE.readable();
 
 fn axis(fields: &[PivotFieldRole]) -> Value<'static> {
-    Value::Text(
-        fields
-            .iter()
-            .map(|f| f.field_name.as_str())
-            .collect::<Vec<_>>()
-            .join(",")
-            .into(),
-    )
+    list(fields.len(), &mut |s, i| s.push_str(&fields[i].field_name))
 }
 
 fn aggregate(f: Function) -> &'static str {
@@ -164,14 +171,12 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
         18 => axis(&t.row_fields),
         19 => axis(&t.column_fields),
         20 => axis(&t.filter_fields),
-        21 => Value::Text(
-            t.data_fields
-                .iter()
-                .map(|f| format!("{}:{}", f.field_name, aggregate(f.function)))
-                .collect::<Vec<_>>()
-                .join(",")
-                .into(),
-        ),
+        21 => list(t.data_fields.len(), &mut |s, i| {
+            let f = &t.data_fields[i];
+            s.push_str(&f.field_name);
+            s.push(':');
+            s.push_str(aggregate(f.function));
+        }),
         22 => Value::Int(t.field_names.len() as i64),
         23 => Value::Int(t.data_fields.len() as i64),
         24 => Value::Bool(r.refresh_on_load?),
@@ -179,32 +184,23 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
         26 => Value::Text(r.data_caption.as_str().into()),
         27 => Value::Bool(r.repeat_labels),
         28 => Value::Bool(r.axis_as_data_field),
-        29 => Value::Text(
-            r.sorted_fields
-                .iter()
-                .map(|(name, sort)| {
-                    format!(
-                        "{name}:{}",
-                        if *sort == SortType::Ascending {
-                            "asc"
-                        } else {
-                            "desc"
-                        }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-                .into(),
-        ),
+        29 => list(r.sorted_fields.len(), &mut |s, i| {
+            let (name, sort) = &r.sorted_fields[i];
+            s.push_str(name);
+            s.push_str(if *sort == SortType::Ascending {
+                ":asc"
+            } else {
+                ":desc"
+            });
+        }),
         30 => Value::Text(r.collapsed_fields.join(",").into()),
-        31 if r.number_formats.iter().any(Option::is_some) => Value::Text(
-            r.number_formats
-                .iter()
-                .map(|n| n.map_or_else(String::new, |v| v.to_string()))
-                .collect::<Vec<_>>()
-                .join(",")
-                .into(),
-        ),
+        31 if r.number_formats.iter().any(Option::is_some) => {
+            list(r.number_formats.len(), &mut |s, i| {
+                if let Some(fmt) = r.number_formats[i] {
+                    s.push_str(&fmt.to_string());
+                }
+            })
+        },
         _ => return None,
     })
 }
@@ -218,46 +214,60 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let mut change = Settings::default();
-        let args = admit(&TABLE, Operation::Set, props)?;
-        if args.iter().any(|(key, _, _)| *key == 13)
-            && args.iter().any(|(key, _, _)| matches!(key, 7 | 8))
-        {
+        let mut seen = [false; PROPS.len()];
+        for (key, prop) in props.iter() {
+            let (i, spec) = PROPS
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(key.as_str()))
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedProperty,
+                        "unknown or read-only pivot property",
+                    )
+                    .with_property_wire(key.as_str())
+                })?;
+            if std::mem::replace(&mut seen[i], true) {
+                return Err(error(Code::InvalidArgument, "duplicate pivot property")
+                    .with_property_wire(spec.name));
+            }
+            prop.with_coerced(spec.ty, |v| {
+                use Scalar::{Bool, Text, Token};
+                match (i, v) {
+                    (0, Some(Text(v))) => change.name = Some(v.to_owned()),
+                    (1, Some(Text(v))) => change.style.name = Some(v.to_owned()),
+                    (2, Some(Bool(v))) => change.style.show_row_headers = Some(v),
+                    (3, Some(Bool(v))) => change.style.show_col_headers = Some(v),
+                    (4, Some(Bool(v))) => change.style.show_row_stripes = Some(v),
+                    (5, Some(Bool(v))) => change.style.show_col_stripes = Some(v),
+                    (6, Some(Bool(v))) => change.style.show_last_column = Some(v),
+                    (7, Some(Bool(v))) => change.row_grand_totals = Some(v),
+                    (8, Some(Bool(v))) => change.col_grand_totals = Some(v),
+                    (9, Some(Text(v))) => change.grand_total_caption = Some(v.to_owned()),
+                    (10, Some(Token(v))) => {
+                        change.layout = Some(match v {
+                            "outline" => Layout::Outline,
+                            "tabular" => Layout::Tabular,
+                            _ => Layout::Compact,
+                        })
+                    },
+                    (11, Some(Token(v))) => change.subtotals = Some(v == "on"),
+                    (12, Some(Bool(v))) => change.blank_rows = Some(v),
+                    (13, Some(Token(v))) => {
+                        change.row_grand_totals = Some(matches!(v, "both" | "rows"));
+                        change.col_grand_totals = Some(matches!(v, "both" | "cols"));
+                    },
+                    _ => return Err(invalid(spec.name, "the property cannot be cleared")),
+                }
+                Ok(())
+            })
+            .map_err(|e| e.with_property_wire(spec.name))?;
+        }
+        if seen[13] && (seen[7] || seen[8]) {
             return Err(invalid(
                 "grandTotals",
                 "use grandTotals or the individual axis flags",
             ));
-        }
-        for (key, _, arg) in args {
-            let flag = Some(arg.flag());
-            match key {
-                0 => change.name = arg.text(),
-                1 => change.style.name = arg.text(),
-                2 => change.style.show_row_headers = flag,
-                3 => change.style.show_col_headers = flag,
-                4 => change.style.show_row_stripes = flag,
-                5 => change.style.show_col_stripes = flag,
-                6 => change.style.show_last_column = flag,
-                7 => change.row_grand_totals = flag,
-                8 => change.col_grand_totals = flag,
-                9 => change.grand_total_caption = arg.text(),
-                10 => {
-                    change.layout = Some(match arg.text().as_deref() {
-                        Some("outline") => Layout::Outline,
-                        Some("tabular") => Layout::Tabular,
-                        _ => Layout::Compact,
-                    })
-                },
-                11 => change.subtotals = Some(arg.text().as_deref() == Some("on")),
-                12 => change.blank_rows = flag,
-                13 => {
-                    let total = arg.text();
-                    change.row_grand_totals =
-                        Some(matches!(total.as_deref(), Some("both" | "rows")));
-                    change.col_grand_totals =
-                        Some(matches!(total.as_deref(), Some("both" | "cols")));
-                },
-                _ => unreachable!(),
-            }
         }
         let maximum = limits.max_snapshot_bytes();
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;

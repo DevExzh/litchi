@@ -101,11 +101,14 @@ source, row and column fields, page filters and `Field:aggregate` values.
 with an empty entry for an unspecified format. Use `set` to change the name,
 style, headers, stripes, totals, grand total caption, blank rows or layout.
 Renaming requires a workbook without charts, slicers or timelines.
+`blankRows` applies only to the outermost row field and requires a row axis.
+Choosing `compact`, `outline` or `tabular` turns off classic in-grid drop zones.
 
 Changes to totals, captions, blank rows or layout require a refreshable
 local worksheet range. They set `refreshOnLoad` on the shared cache.
-Saved cells and cache records stay unchanged until the spreadsheet application
-refreshes the report. Creating or removing pivots and changing their source
+Field subtotal items change immediately. Saved cells, row and column items,
+and cache records stay unchanged until the spreadsheet application refreshes
+the report. Creating or removing pivots and changing their source
 or field assignments are unsupported.
 
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number

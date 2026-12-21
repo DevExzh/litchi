@@ -85,7 +85,7 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
-    Pivot(Box<xlsx::pivot::Report>),
+    Pivot(Arc<xlsx::pivot::Report>),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
     Drawing(Box<Element>),
@@ -495,7 +495,7 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
             SheetHandle::Eager { sheet, .. } => sheet.pivot_reports()?,
         }
         .into_iter()
-        .map(|report| Data::Pivot(Box::new(report)))
+        .map(|report| Data::Pivot(Arc::new(report)))
         .collect(),
         Kind::Slicer => {
             let views = match handle {
