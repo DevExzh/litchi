@@ -1299,7 +1299,7 @@ impl<'f> Node<'f> {
             ),
             Item::Table(table) => (TABLE_PROPS, Props::Table(table.part.table())),
             Item::Chart(chart) => (
-                crate::format::chart::properties(litchi_core::FileFormat::Xlsx)
+                crate::format::chart::properties(FileFormat::Xlsx)
                     .unwrap_or(super::chart::CHART_CAPABILITY_PROPS),
                 Props::Chart(
                     Arc::clone(chart.summary()?),

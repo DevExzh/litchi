@@ -1548,7 +1548,7 @@ impl<'f> Node<'f> {
                     })),
                 ),
                 Kind::Chart => (
-                    crate::format::chart::properties(litchi_core::FileFormat::Pptx)
+                    crate::format::chart::properties(FileFormat::Pptx)
                         .unwrap_or(super::spec::CHART_CAPABILITY_PROPS),
                     PropKind::Chart(Box::new(ChartProps {
                         tree: TreeProps::read(tree, false)?,
