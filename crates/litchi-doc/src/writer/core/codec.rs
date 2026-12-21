@@ -431,14 +431,7 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
     }
     // Alignment. Emit a compatible physical value before the authoritative logical value.
     if let Some(jc) = fmt.alignment {
-        let physical = match jc {
-            0..=3 => Some(jc),
-            4 | 5 => Some(4),
-            7 | 8 => Some(5),
-            9 => Some(3),
-            _ => None,
-        };
-        if let Some(physical) = physical {
+        if let Some(physical) = PhysicalJustification::compatibility_code(jc) {
             push_byte(&mut grp, SPRM_P_JC, physical);
         }
         push_byte(&mut grp, SPRM_P_JC_LOGICAL, jc);

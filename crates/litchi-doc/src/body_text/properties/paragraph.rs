@@ -2,7 +2,7 @@
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
-use crate::parts::pap::{Justification, ParagraphProperties};
+use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties, PhysicalJustification};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
@@ -11,11 +11,18 @@ use crate::sprm_operations::{
 };
 use litchi_core::Position;
 
+// A single-entry PAPX page needs two FCs, a BX and a count byte.
+const MAX_PAPX_BYTES: usize = 487;
+
 /// A direct paragraph setting for [`crate::Edit::set_paragraph_values`].
 /// Distances are whole twips (1/20 point), at most 31,680 in magnitude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParagraphValue {
+    /// A Boolean paragraph setting, such as sprmPFWidowControl (0x2431).
+    Flag(ParagraphFlag, bool),
+    /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
+    OutlineLevel(u8),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -41,6 +48,8 @@ impl ParagraphValue {
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
     fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Flag(flag, _) => flag.opcodes(),
+            Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
             Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
@@ -53,13 +62,33 @@ impl ParagraphValue {
         }
     }
 
+    // [MS-DOC] 2.6.2. Word 97 reads sprmPJc80 (0x2403) and the physical
+    // indent operands (0x840F, 0x840E, 0x8411) before the logical variants.
+    fn encode_physical(self, output: &mut Vec<u8>) {
+        match self {
+            Self::Alignment(value) => {
+                if let Some(code) = PhysicalJustification::compatibility_code(value as u8) {
+                    output.extend_from_slice(&SPRM_P_JC.to_le_bytes());
+                    output.push(code);
+                }
+            },
+            Self::LeftIndent(value) | Self::RightIndent(value) | Self::FirstLineIndent(value) => {
+                output.extend_from_slice(&self.opcodes()[1].to_le_bytes());
+                output.extend_from_slice(&value.to_le_bytes());
+            },
+            _ => {},
+        }
+    }
+
     fn encode(self, output: &mut Vec<u8>) -> Result<()> {
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
-            Self::KeepNext(value) | Self::KeepLines(value) | Self::PageBreakBefore(value) => {
-                output.push(u8::from(value))
-            },
+            Self::Flag(_, value)
+            | Self::KeepNext(value)
+            | Self::KeepLines(value)
+            | Self::PageBreakBefore(value) => output.push(u8::from(value)),
             Self::SpaceBefore(value) | Self::SpaceAfter(value) if value <= 31_680 => {
                 output.extend_from_slice(&value.to_le_bytes())
             },
@@ -77,15 +106,39 @@ impl ParagraphValue {
     /// control such as automatic spacing that would override the value.
     #[must_use]
     pub fn matches(self, properties: &ParagraphProperties) -> bool {
-        self.holds(properties).unwrap_or(false)
+        self.holds(properties, &[]).unwrap_or(false)
     }
 
-    fn holds(self, p: &ParagraphProperties) -> Result<bool> {
-        let horizontal = !p.bi_directional && !p.mirror_indents;
+    /// Whether all the requested settings are stored together. A flag such
+    /// as automatic spacing can coexist with its fallback distance when
+    /// both are explicitly requested, including during dump replay.
+    #[must_use]
+    pub fn matches_all(values: &[Self], properties: &ParagraphProperties) -> bool {
+        values
+            .iter()
+            .all(|v| v.holds(properties, values).unwrap_or(false))
+    }
+
+    fn holds(self, p: &ParagraphProperties, values: &[Self]) -> Result<bool> {
+        let specified = |flag| {
+            values
+                .iter()
+                .any(|v| matches!(v, Self::Flag(key, _) if *key == flag))
+        };
+        let horizontal =
+            !p.bi_directional && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
         let indent = horizontal
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
         match self {
+            Self::Flag(flag, v) => Ok(flag.value(p) == v),
+            // Heading styles 1 through 9 determine their own level ([MS-DOC] 2.6.2).
+            Self::OutlineLevel(v)
+                if !matches!(p.style_index, Some(1..=9))
+                    || p.style_index == Some(u16::from(v) + 1) =>
+            {
+                Ok(p.outline_level == Some(v))
+            },
             Self::Alignment(v) if horizontal => Ok(p.justification == v),
             Self::LeftIndent(v) if indent && p.indent_left_chars.is_none() => {
                 Ok(p.indent_left == Some(i32::from(v)))
@@ -97,23 +150,44 @@ impl ParagraphValue {
                 Ok(p.indent_first_line == Some(i32::from(v)))
             },
             Self::SpaceBefore(v)
-                if !p.space_before_auto
+                if (!p.space_before_auto || specified(ParagraphFlag::SpaceBeforeAuto))
                     && p.space_before_lines.is_none()
-                    && !p.contextual_spacing =>
+                    && (!p.contextual_spacing || specified(ParagraphFlag::ContextualSpacing)) =>
             {
                 Ok(p.space_before == Some(v))
             },
             Self::SpaceAfter(v)
-                if !p.space_after_auto
+                if (!p.space_after_auto || specified(ParagraphFlag::SpaceAfterAuto))
                     && p.space_after_lines.is_none()
-                    && !p.contextual_spacing =>
+                    && (!p.contextual_spacing || specified(ParagraphFlag::ContextualSpacing)) =>
             {
                 Ok(p.space_after == Some(v))
             },
             Self::KeepNext(v) => Ok(p.keep_with_next == v),
             Self::KeepLines(v) => Ok(p.keep_on_page == v),
             Self::PageBreakBefore(v) => Ok(p.page_break_before == v),
-            _ => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+            _ => {
+                let control = match self {
+                    Self::OutlineLevel(_) => "the outline level of the heading style",
+                    Self::SpaceBefore(_) | Self::SpaceAfter(_)
+                        if p.contextual_spacing && !specified(ParagraphFlag::ContextualSpacing) =>
+                    {
+                        "contextualSpacing"
+                    },
+                    Self::SpaceBefore(_) if p.space_before_lines.is_some() => "spaceBeforeLines",
+                    Self::SpaceAfter(_) if p.space_after_lines.is_some() => "spaceAfterLines",
+                    Self::SpaceBefore(_) => "spaceBeforeAuto",
+                    Self::SpaceAfter(_) => "spaceAfterAuto",
+                    _ if p.bi_directional => "the paragraph direction",
+                    _ if !horizontal => "mirrorIndents",
+                    _ if !indent => "list numbering",
+                    Self::LeftIndent(_) => "leftChars",
+                    Self::RightIndent(_) => "rightChars",
+                    Self::FirstLineIndent(_) => "firstLineChars",
+                    _ => return Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+                };
+                Err(Error::Refused(Refusal::ParagraphLayoutConflict { control }))
+            },
         }
     }
 }
@@ -198,20 +272,47 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
+        let flags = if values
+            .iter()
+            .any(|v| matches!(v, ParagraphValue::Flag(_, false)))
+        {
+            crate::parts::pap::ParagraphFlags::from_sprm(&direct)
+                .with_style(&sheet, properties.style_index)
+        } else {
+            Default::default()
+        };
         encoded.clear();
         remove.clear();
         for &value in values {
-            if !value.holds(&properties)? {
+            // A stored off must override Word's default even if the legacy
+            // Boolean projection already reads false for an omitted setting.
+            if !value.holds(&properties, values)?
+                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
+            {
                 value.encode(&mut encoded)?;
                 remove.extend_from_slice(value.opcodes());
             }
         }
         let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
+            if !properties.mirror_indents
+                && !values.contains(&ParagraphValue::Flag(ParagraphFlag::MirrorIndents, true))
+            {
+                let start = layout.len();
+                for &value in values {
+                    if remove.contains(&value.opcodes()[0]) {
+                        value.encode_physical(&mut layout);
+                    }
+                }
+                // Leave space for the two-byte istd and all logical settings.
+                if 2 + layout.len() + encoded.len() > MAX_PAPX_BYTES {
+                    layout.truncate(start);
+                }
+            }
             layout.extend_from_slice(&encoded);
             let check = resolve(style, &layout)?;
             for &value in values {
-                if !value.holds(&check)? {
+                if !value.holds(&check, values)? {
                     return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
                 }
             }
@@ -255,8 +356,7 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TrackedText));
         }
-        // A single-entry page needs two FCs, a BX and a count byte.
-        if after.len() > 487 {
+        if after.len() > MAX_PAPX_BYTES {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         if before != after {

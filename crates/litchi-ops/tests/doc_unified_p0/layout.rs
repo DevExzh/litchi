@@ -570,7 +570,7 @@ fn appended_run_changes_are_reported_individually_and_never_reach_the_next_mark(
             .unwrap(),
         base.to_bytes().unwrap()
     );
-    commands[5].props = Some(Props::new().with(Key::wire("underline"), "double"));
+    commands[5].props = Some(Props::new().with(Key::wire("underline"), "wave"));
     let err = base.batch(&commands, BatchMode::Atomic).unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedCapability);
     assert_eq!(err.item(), Some(5));
@@ -1558,4 +1558,114 @@ fn successive_replay_items_preserve_both_members_of_exclusive_pairs() {
             }
         }
     }
+}
+
+#[test]
+fn style_flags_distinguish_explicit_off_from_inheritance() {
+    let mut builder = Builder::new();
+    // [MS-DOC] 2.6.2, sprmPFWidowControl (0x2431), sprmPFAutoSpaceDN (0x2438).
+    let parent = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Parent")
+                .with_base_style(0)
+                .with_property_sets(vec![vec![0x31, 0x24, 0, 0x38, 0x24, 1], vec![]]),
+        )
+        .unwrap();
+    builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Child")
+                .with_base_style(parent)
+                .with_property_sets(vec![vec![16, 0, 0x38, 0x24, 0], vec![]]),
+        )
+        .unwrap();
+    builder.add_paragraph("Before").unwrap();
+    let file = built(builder);
+    assert_eq!(
+        prop(&file, "/styles/Parent", "widowControl").as_deref(),
+        Some("false")
+    );
+    assert_eq!(prop(&file, "/styles/Child", "widowControl"), None);
+    assert_eq!(
+        prop(&file, "/styles/Child", "autoSpaceDN").as_deref(),
+        Some("false")
+    );
+    let added = file
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("p")
+                .prop(Key::wire("text"), "Child text")
+                .prop(Key::wire("style"), "Child"),
+        )
+        .unwrap();
+    let p = added.path.to_string();
+    let file = reopen(&added.file);
+    assert_eq!(prop(&file, &p, "widowControl").as_deref(), Some("false"));
+    let same = file
+        .set(p.as_str(), props! {Key::wire("widowControl")=>false})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn replay_preserves_distances_alongside_their_controls() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    let p = "/body/p[2]";
+    let file = file
+        .set(
+            p,
+            props! {
+                Key::wire("spaceBefore")=>"6pt", Key::wire("spaceBeforeAuto")=>true,
+                Key::wire("spaceAfter")=>"9pt", Key::wire("contextualSpacing")=>true,
+                Key::wire("mirrorIndents")=>true, Key::wire("hangingIndent")=>"4pt"
+            },
+        )
+        .unwrap();
+    let replayed = replay(&file);
+    assert_eq!(prop(&replayed, p, "hangingIndent").as_deref(), Some("4pt"));
+    assert_eq!(prop(&replayed, p, "spaceBefore").as_deref(), Some("6pt"));
+    assert_eq!(prop(&replayed, p, "spaceAfter").as_deref(), Some("9pt"));
+    assert!(
+        replayed
+            .set(p, props! {Key::wire("spaceBefore")=>"5pt"})
+            .is_err()
+    );
+}
+
+#[test]
+fn formatted_add_names_empty_text_and_inherited_layout_conflicts() {
+    use litchi_ops::{NewNode, Placement};
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/Lists.doc").to_vec()).unwrap();
+    for text in [None, Some("")] {
+        let mut node = NewNode::wire("p").prop(Key::wire("bold"), true);
+        if let Some(text) = text {
+            node = node.prop(Key::wire("text"), text);
+        }
+        let error = file.add("/body", node).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("text"));
+        assert!(error.message().contains("non-empty text"));
+    }
+    for (index, key, value, conflict) in [
+        (6, "spaceBefore", "12pt", "contextualSpacing"),
+        (0, "outlineLvl", "3", "heading style"),
+    ] {
+        let node = NewNode::wire("p")
+            .prop(Key::wire("text"), "Added")
+            .prop(Key::wire(key), value)
+            .at(Placement::Position(litchi_core::Position::new(index)));
+        let error = file.add("/body", node).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains(conflict), "{error}");
+    }
+    let empty = file
+        .add(
+            "/body",
+            NewNode::wire("p").prop(Key::wire("keepLines"), true),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&empty.file, &empty.path.to_string(), "keepLines").as_deref(),
+        Some("true")
+    );
 }
