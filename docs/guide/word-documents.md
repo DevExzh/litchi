@@ -178,6 +178,36 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## Legacy DOCX form fields
+
+Use `formfield` to query legacy text inputs, checkboxes and dropdowns in the main
+document. Address one by position (`/formfield[1]`) or name
+(`/formfield[@name=Email]`). Add it to `/body` for a new paragraph or to an
+existing paragraph for an inline field. New fields share their `name` with a
+bookmark. Leaving out the name generates one.
+
+The `type` is `text` by default. An input's `maxLength` limits the number of
+characters in new text. Zero or an absent limit allows any length. Setting
+the current display text again leaves it unchanged. Empty text clears the input.
+
+Number inputs accept finite numbers with currency symbols, digit grouping,
+a trailing percent sign or accounting parentheses. Litchi preserves the supplied
+text, including its separators. For dates, Litchi enforces only `maxLength`.
+Word uses the field's `w:format` and the user's locale to interpret date text.
+
+Set `checked` on a `checkbox`. Word draws the box from its state, so the text
+of a new checkbox is empty. If another tool stored a single box glyph as
+plain result text, toggling the checkbox updates that glyph too.
+
+A `dropdown` takes 1 to 25 nonempty `items`.
+Pass a list of strings to keep commas in labels, or use comma-separated text
+for simple labels. Select by zero-based `result` or by `text`. A matching
+label takes precedence over interpreting `text` as a number.
+
+Changing the type resets the control. Changing a value keeps the stored
+default. Removing a form field removes the result and its matching bookmark,
+keeping the surrounding paragraph.
+
 ## DOCX specifics
 
 The `litchi::docx` module is the Word format crate, with its own builder and

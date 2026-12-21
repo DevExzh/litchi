@@ -902,6 +902,12 @@ token_enum! {
         EvenPage => "evenPage",
         /// `oddPage`
         OddPage => "oddPage",
+        /// `text`
+        Text => "text",
+        /// `checkbox`
+        Checkbox => "checkbox",
+        /// `dropdown`
+        Dropdown => "dropdown",
         /// `page`
         Page => "page",
         /// `column`
@@ -1284,6 +1290,10 @@ pub mod footer {
 pub mod footnote {
     pub use super::Class;
     pub use super::Underline;
+}
+
+pub mod formfield {
+    pub use super::Type;
 }
 
 pub mod frame {

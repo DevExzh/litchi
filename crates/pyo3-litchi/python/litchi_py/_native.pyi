@@ -1190,6 +1190,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Formfield],
+        props: Optional[_v.FormfieldProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Header],
         props: Optional[_v.HeaderProps] = None,
         *,
@@ -2242,6 +2253,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Footnote],
         props: Optional[_v.FootnoteProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Formfield],
+        props: Optional[_v.FormfieldProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

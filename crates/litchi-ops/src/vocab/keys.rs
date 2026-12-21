@@ -264,7 +264,7 @@ pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 /// `chartType` (string): chart, series in docx, odc, odp, ppt, pptx, xls, xlsb, xlsx.
 pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
 
-/// `checked` (bool, read only): formfield in doc.
+/// `checked` (bool): formfield in doc, docx.
 pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
 /// `childCount` (int, read only): element in odf.
@@ -399,7 +399,7 @@ pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 /// `decreaseColor` (string): chart in docx, pptx, xlsx.
 pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
-/// `default` (bool, read only): style in doc, docx.
+/// `default` (bool | string, read only): formfield, style in doc, docx.
 pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
 /// `defaultFont` (string, read only): presentation in pptx.
@@ -467,6 +467,9 @@ pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
 /// `empty` (bool, read only): cell in ods, xls, xlsb, xlsx.
 pub const EMPTY: PropKey<bool> = PropKey::new("empty");
+
+/// `enabled` (bool, read only): formfield in docx.
+pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
 /// `end` (int, read only): formfield, revision in doc.
 pub const END: PropKey<i64> = PropKey::new("end");
@@ -624,7 +627,7 @@ pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 /// `hangingIndent` (length): paragraph, style in docx.
 pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
-/// `hasFormFieldData` (bool, read only): formfield in doc.
+/// `hasFormFieldData` (bool, read only): formfield in doc, docx.
 pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
 /// `header` (bool | string): row, sheet in doc, docx, rtf, xlsb, xlsx.
@@ -689,6 +692,9 @@ pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
 
 /// `italic` (bool): endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+/// `items` (list): formfield in docx.
+pub const ITEMS: PropKey<List> = PropKey::new("items");
 
 /// `keepAspect` (bool): group in ppt.
 pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
@@ -1151,6 +1157,9 @@ pub const RESOLVED: PropKey<bool> = PropKey::new("resolved");
 
 /// `resourceCount` (int, read only): image in odi.
 pub const RESOURCE_COUNT: PropKey<i64> = PropKey::new("resourceCount");
+
+/// `result` (int): formfield in docx.
+pub const RESULT: PropKey<i64> = PropKey::new("result");
 
 /// `reverse` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
@@ -3787,32 +3796,48 @@ pub mod footnotes {
 pub mod formfield {
     use super::*;
 
-    /// `checked` (bool, read only), scoped to the `formfield` element.
-    /// Declared by doc.
+    /// `checked` (bool), scoped to the `formfield` element.
+    /// Declared by doc, docx.
     pub const CHECKED: PropKey<bool> = PropKey::new("checked");
+
+    /// `default` (string, read only), scoped to the `formfield` element.
+    /// Declared by docx.
+    pub const DEFAULT: PropKey<Text> = PropKey::new("default");
+
+    /// `enabled` (bool, read only), scoped to the `formfield` element.
+    /// Declared by docx.
+    pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
     /// `end` (int, read only), scoped to the `formfield` element.
     /// Declared by doc.
     pub const END: PropKey<i64> = PropKey::new("end");
 
     /// `hasFormFieldData` (bool, read only), scoped to the `formfield` element.
-    /// Declared by doc.
+    /// Declared by doc, docx.
     pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
-    /// `name` (string, read only), scoped to the `formfield` element.
-    /// Declared by doc.
+    /// `items` (list), scoped to the `formfield` element.
+    /// Declared by docx.
+    pub const ITEMS: PropKey<List> = PropKey::new("items");
+
+    /// `name` (string), scoped to the `formfield` element.
+    /// Declared by doc, docx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `result` (int), scoped to the `formfield` element.
+    /// Declared by docx.
+    pub const RESULT: PropKey<i64> = PropKey::new("result");
 
     /// `start` (int, read only), scoped to the `formfield` element.
     /// Declared by doc.
     pub const START: PropKey<i64> = PropKey::new("start");
 
-    /// `text` (string, read only), scoped to the `formfield` element.
-    /// Declared by doc.
+    /// `text` (string), scoped to the `formfield` element.
+    /// Declared by doc, docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `type` (string, read only), scoped to the `formfield` element.
-    /// Declared by doc.
+    /// `type` (enum | string), scoped to the `formfield` element.
+    /// Declared by doc, docx.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 
     /// `value` (string, read only), scoped to the `formfield` element.
@@ -9582,6 +9607,12 @@ pub mod docx {
         /// `width` in `docx`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Text> = PropKey::new("width");
+    }
+    pub mod formfield {
+        use super::super::*;
+        /// `type` in `docx`'s `formfield` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<tokens::formfield::Type> = PropKey::new("type");
     }
     pub mod paragraph {
         use super::super::*;

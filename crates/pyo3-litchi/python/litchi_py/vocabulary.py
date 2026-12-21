@@ -17,7 +17,7 @@ overloaded on the kind, so a key another kind owns is a type error.
 from __future__ import annotations
 
 import enum
-from typing import Literal, Union
+from typing import Literal, Union, Sequence
 
 from typing_extensions import TypeAlias, TypedDict
 
@@ -606,6 +606,7 @@ PropertyKey: TypeAlias = Literal[
     "embedded",
     "emboss",
     "empty",
+    "enabled",
     "end",
     "equalAverage",
     "error",
@@ -685,6 +686,7 @@ PropertyKey: TypeAlias = Literal[
     "fontsize",
     "footer",
     "format",
+    "formfieldtype",
     "formula",
     "formula1",
     "formula2",
@@ -743,6 +745,7 @@ PropertyKey: TypeAlias = Literal[
     "isTitle",
     "italic",
     "italic.cs",
+    "items",
     "iterate",
     "justification",
     "keepAspect",
@@ -1074,6 +1077,7 @@ PropertyKey: TypeAlias = Literal[
     "replace",
     "resolved",
     "resourceCount",
+    "result",
     "reverse",
     "revisionNumber",
     "richtext",
@@ -2125,7 +2129,20 @@ FootnoteProps = TypedDict(
 FootnotesProps = TypedDict("FootnotesProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Footnotes``."""
 
-FormfieldProps = TypedDict("FormfieldProps", {}, total=False)
+FormfieldProps = TypedDict(
+    "FormfieldProps",
+    {
+        "checked": bool,
+        "formfieldtype": Literal["check", "checkbox", "dropdown", "text"],
+        "items": Union[str, Sequence[str]],
+        "name": str,
+        "result": int,
+        "text": str,
+        "type": Literal["check", "checkbox", "dropdown", "text"],
+        "value": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Formfield``."""
 
 FrameProps = TypedDict("FrameProps", {}, total=False)
