@@ -2556,7 +2556,7 @@
           "get": false
         },
         "labelFont.size": {
-          "type": "number",
+          "type": "font-size",
           "add": true,
           "set": true,
           "get": true
@@ -2656,12 +2656,6 @@
           "add": true,
           "set": true,
           "get": true
-        },
-        "transparency": {
-          "type": "number",
-          "add": true,
-          "set": true,
-          "get": false
         },
         "series1": {
           "type": "string",

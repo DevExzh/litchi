@@ -1847,7 +1847,7 @@
           "get": false
         },
         "labelFont.size": {
-          "type": "number",
+          "type": "font-size",
           "add": false,
           "set": true,
           "get": true
@@ -1947,12 +1947,6 @@
           "add": false,
           "set": true,
           "get": true
-        },
-        "transparency": {
-          "type": "number",
-          "add": false,
-          "set": true,
-          "get": false
         }
       },
       "predicates": {

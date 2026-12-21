@@ -1530,9 +1530,6 @@ pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
 /// `transition` (string): slide in ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
-/// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
-pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
-
 /// `trigger` (string, read only): animation in ppt, pptx.
 pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 
@@ -2744,10 +2741,6 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
-    /// `transparency` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsb, xlsx.
-    pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
-
     /// `underflowBin` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
@@ -2792,9 +2785,9 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LABEL_FONT_NAME: PropKey<Text> = PropKey::new("labelFont.name");
 
-    /// `labelFont.size` (number), scoped to the `chart` element.
+    /// `labelFont.size` (font-size), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
-    pub const LABEL_FONT_SIZE: PropKey<f64> = PropKey::new("labelFont.size");
+    pub const LABEL_FONT_SIZE: PropKey<Length> = PropKey::new("labelFont.size");
 
     /// `legend.overlay` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -4528,8 +4521,8 @@ pub mod label_font {
     /// `labelFont.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("labelFont.name");
 
-    /// `labelFont.size` (number): chart in docx, pptx, xlsb, xlsx.
-    pub const SIZE: PropKey<f64> = PropKey::new("labelFont.size");
+    /// `labelFont.size` (font-size): chart in docx, pptx, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("labelFont.size");
 }
 
 /// The `lang.*` properties.
