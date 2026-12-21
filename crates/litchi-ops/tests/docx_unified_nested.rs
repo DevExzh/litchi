@@ -15,10 +15,10 @@ const WORD_MAIN: &str =
 
 fn package(document: &str) -> Vec<u8> {
     let content_types = format!(
-        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{WORD_MAIN}"/></Types>"#
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{WORD_MAIN}"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#
     );
     let root_relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
-    let document_relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.test/" TargetMode="External"/></Relationships>"#;
+    let document_relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.test/" TargetMode="External"/><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -27,6 +27,10 @@ fn package(document: &str) -> Vec<u8> {
         ("_rels/.rels", root_relationships),
         ("word/_rels/document.xml.rels", document_relationships),
         ("word/document.xml", document),
+        (
+            "word/styles.xml",
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+        ),
     ] {
         zip.start_file(name, options).expect("start fixture member");
         zip.write_all(contents.as_bytes())
@@ -160,6 +164,82 @@ fn hyperlink_runs_and_hyperlink_text_are_writable() {
             )
             .expect_err("bold seeds a new hyperlink only");
         assert_eq!(error.code(), Code::UnsupportedProperty);
+    }
+}
+
+#[test]
+fn nested_links_refuse_hyperlink_nodes_but_keep_direct_run_edits() {
+    let bytes = package(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:hyperlink w:anchor="outer"><w:hyperlink w:anchor="inner"><w:r><w:t>only</w:t></w:r></w:hyperlink></w:hyperlink></w:p>
+            <w:p><w:r><w:t>x</w:t></w:r><w:hyperlink w:anchor="outer"><w:r><w:t>a</w:t></w:r><w:hyperlink w:anchor="inner"><w:r><w:t>b</w:t></w:r></w:hyperlink><w:r><w:t>c</w:t></w:r></w:hyperlink></w:p>
+        </w:body></w:document>"#,
+    );
+    for eager in [false, true] {
+        let file = open(eager, bytes.clone());
+        let error = file
+            .query("hyperlink")
+            .and_then(|mut matches| matches.next().transpose())
+            .expect_err("a wrapper must not be listed as an empty link");
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("nested hyperlinks"), "{error}");
+        for path in ["/body/p[1]/hyperlink[1]", "/body/p[2]/hyperlink[1]"] {
+            let errors = [
+                file.get(path).unwrap_err(),
+                file.set(path, props! { litchi_ops::Key::wire("tooltip") => "tip" })
+                    .unwrap_err(),
+                file.set(
+                    path,
+                    props! { litchi_ops::Key::wire("url") => "https://example.test/new" },
+                )
+                .unwrap_err(),
+                file.remove(path).unwrap_err(),
+            ];
+            for error in errors {
+                assert_eq!(error.code(), Code::UnsupportedCapability, "{path}: {error}");
+            }
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let edited = file
+            .set(
+                "/body/p[2]/r[1]",
+                props! { litchi_ops::Key::wire("text") => "X" },
+            )
+            .unwrap()
+            .set(
+                "/body/p[2]/r[2]",
+                props! { litchi_ops::Key::wire("text") => "A" },
+            )
+            .unwrap();
+        let reopened = reopen(&edited, eager);
+        assert_eq!(text(&reopened, "/body/p[2]/r[1]"), "X");
+        assert_eq!(text(&reopened, "/body/p[2]/r[2]"), "A");
+        #[cfg(feature = "markdown")]
+        {
+            use litchi_markdown::ToMarkdown;
+            assert_eq!(
+                reopened.to_markdown().unwrap(),
+                "[only](<#inner>)\n\nX[A](<#outer>)[b](<#inner>)[c](<#outer>)\n\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn opaque_children_must_not_hide_a_nested_link_from_node_selection() {
+    for child in [
+        r#"<w:smartTag w:uri="u" w:element="e"><w:hyperlink w:anchor="inner"><w:r><w:t>b</w:t></w:r></w:hyperlink></w:smartTag>"#,
+        r#"<q:hyperlink xmlns:q="urn:foreign"><w:r><w:t>b</w:t></w:r></q:hyperlink>"#,
+    ] {
+        let bytes = package(&format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:hyperlink w:anchor="outer"><w:r><w:t>a</w:t></w:r>{child}</w:hyperlink></w:p></w:body></w:document>"#
+        ));
+        for eager in [false, true] {
+            let file = open(eager, bytes.clone());
+            let error = file.remove("/body/p[1]/hyperlink[1]").unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
     }
 }
 
