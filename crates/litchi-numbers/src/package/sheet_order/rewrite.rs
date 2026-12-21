@@ -1142,8 +1142,8 @@ mod tests {
     use litchi_iwa_archive::{Limits, package::to_bytes};
     use litchi_iwa_common::wire::append_length_delimited_field;
     use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{numbers_sheet_order_codec, tn, tsk, tsp};
-    use prost::Message as _;
 
     use super::super::Error;
     use super::{metadata_reorder_report, reorder_raw_records, reordered_identifiers};

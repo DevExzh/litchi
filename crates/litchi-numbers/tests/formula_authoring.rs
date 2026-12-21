@@ -8,6 +8,7 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{patch_length_delimited_field, patch_nested_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{
     numbers_table_cell_storage_codec::{self, StorageVisitor},
     tn, tsce, tsp, tst,
@@ -25,7 +26,6 @@ use litchi_numbers::{
     },
 };
 use litchi_numbers_wire::{BncCell, CachedScalar};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -335,7 +335,7 @@ fn two_table_formula_package() -> TestResult<Package> {
         &components[root_component].archive.objects[root_object],
         DOCUMENT_MESSAGE_TYPE,
     )?;
-    let document = tn::DocumentArchive::decode(
+    let document = tn::DocumentArchive::decode_from_slice(
         components[root_component].archive.objects[root_object].messages[root_message]
             .data
             .as_slice(),
@@ -357,7 +357,7 @@ fn two_table_formula_package() -> TestResult<Package> {
         &components[sheet_component].archive.objects[sheet_object],
         SHEET_MESSAGE_TYPE,
     )?;
-    let mut sheet = tn::SheetArchive::decode(
+    let mut sheet = tn::SheetArchive::decode_from_slice(
         components[sheet_component].archive.objects[sheet_object].messages[sheet_message]
             .data
             .as_slice(),
@@ -373,7 +373,7 @@ fn two_table_formula_package() -> TestResult<Package> {
         &components[info_component].archive.objects[info_object],
         TABLE_INFO_MESSAGE_TYPE,
     )?;
-    let table_info = tst::TableInfoArchive::decode(
+    let table_info = tst::TableInfoArchive::decode_from_slice(
         components[info_component].archive.objects[info_object].messages[info_message]
             .data
             .as_slice(),
@@ -402,7 +402,7 @@ fn two_table_formula_package() -> TestResult<Package> {
         &components[engine_component].archive.objects[engine_object],
         ENGINE_MESSAGE_TYPE,
     )?;
-    let mut engine = tsce::CalculationEngineArchive::decode(
+    let mut engine = tsce::CalculationEngineArchive::decode_from_slice(
         components[engine_component].archive.objects[engine_object].messages[engine_message]
             .data
             .as_slice(),
@@ -416,7 +416,7 @@ fn two_table_formula_package() -> TestResult<Package> {
             &components[route.0].archive.objects[route.1],
             OWNER_MESSAGE_TYPE,
         )?;
-        let owner = tsce::FormulaOwnerDependenciesArchive::decode(
+        let owner = tsce::FormulaOwnerDependenciesArchive::decode_from_slice(
             components[route.0].archive.objects[route.1].messages[message]
                 .data
                 .as_slice(),
@@ -662,7 +662,7 @@ fn data_list_entries(
             .flat_map(|object| object.messages.iter())
             .filter(|message| matches!(message.type_, 6_005 | 6_201))
         {
-            let Ok(list) = tst::TableDataList::decode(message.data.as_slice()) else {
+            let Ok(list) = tst::TableDataList::decode_from_slice(message.data.as_slice()) else {
                 continue;
             };
             if list.list_type == kind as i32 {
@@ -708,7 +708,7 @@ fn formula_cell(package: &[u8], position: At) -> TestResult<BncCell> {
             .flat_map(|object| object.messages.iter())
             .filter(|message| message.type_ == 6_002)
         {
-            let tile = tst::Tile::decode(message.data.as_slice())?;
+            let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
             let Some(row) = tile
                 .row_infos
                 .iter()

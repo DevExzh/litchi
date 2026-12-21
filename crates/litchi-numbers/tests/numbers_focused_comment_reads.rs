@@ -13,10 +13,10 @@ use litchi_iwa_archive::{
     iwa::{Archive, SnappyStream},
     package::{Catalog, EntryEdit},
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsk, tsp, tst};
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 #[path = "support/numbers_comment_fixture.rs"]
 mod fixture;
@@ -80,7 +80,7 @@ where
         .ok_or_else(|| {
             io::Error::other(format!("comment storage {identifier} payload is missing"))
         })?;
-    let mut payload = tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+    let mut payload = tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
     rewrite(&mut payload);
     message.data = payload.encode_to_vec();
     let compressed =
@@ -117,7 +117,7 @@ where
         .iter_mut()
         .find(|message| message.type_ == ANNOTATION_AUTHOR_TYPE)
         .ok_or_else(|| io::Error::other(format!("author {identifier} payload is missing")))?;
-    let mut payload = tsk::AnnotationAuthorArchive::decode(message.data.as_slice())?;
+    let mut payload = tsk::AnnotationAuthorArchive::decode_from_slice(message.data.as_slice())?;
     rewrite(&mut payload);
     message.data = payload.encode_to_vec();
     let compressed =
@@ -163,7 +163,7 @@ fn storage_payload(source: &[u8], identifier: u64) -> TestResult<tsd::CommentSto
             ))
             .into());
         }
-        return Ok(tsd::CommentStorageArchive::decode(
+        return Ok(tsd::CommentStorageArchive::decode_from_slice(
             messages[0].data.as_slice(),
         )?);
     }
@@ -187,7 +187,7 @@ fn author_payload(source: &[u8], identifier: u64) -> TestResult<WireAuthor> {
             ))
             .into());
         }
-        let author = tsk::AnnotationAuthorArchive::decode(messages[0].data.as_slice())?;
+        let author = tsk::AnnotationAuthorArchive::decode_from_slice(messages[0].data.as_slice())?;
         return Ok(WireAuthor {
             display_name: author.name,
             public_id: author.public_id,
@@ -225,7 +225,7 @@ fn unique_comment_storage_identifier(source: &[u8]) -> TestResult<u64> {
             };
             for message in object.messages {
                 if message.type_ == COMMENT_STORAGE_TYPE {
-                    tsd::CommentStorageArchive::decode(message.data.as_slice())?;
+                    tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())?;
                     identifiers.push(identifier);
                 }
             }
@@ -243,7 +243,7 @@ fn wire_comment_key(source: &[u8], row: usize) -> TestResult<Option<u32>> {
     let mut keys = Vec::new();
     for object in &archive.objects {
         for payload in &object.messages {
-            let Ok(tile) = tst::Tile::decode(payload.data.as_slice()) else {
+            let Ok(tile) = tst::Tile::decode_from_slice(payload.data.as_slice()) else {
                 continue;
             };
             let Some(row_info) = tile.row_infos.get(row) else {
@@ -275,7 +275,8 @@ fn wire_root_identifier(source: &[u8], row: usize) -> TestResult<u64> {
     for object in &archive.objects {
         for payload in &object.messages {
             if payload.type_ == fixture::TABLE_DATA_LIST_TYPE || payload.type_ == 6_201 {
-                let Ok(list) = tst::TableDataList::decode(payload.data.as_slice()) else {
+                let Ok(list) = tst::TableDataList::decode_from_slice(payload.data.as_slice())
+                else {
                     continue;
                 };
                 if list.list_type != tst::table_data_list::ListType::CommentStorage as i32 {
@@ -291,7 +292,8 @@ fn wire_root_identifier(source: &[u8], row: usize) -> TestResult<u64> {
             if payload.type_ != 6_011 {
                 continue;
             }
-            let Ok(segment) = tst::TableDataListSegment::decode(payload.data.as_slice()) else {
+            let Ok(segment) = tst::TableDataListSegment::decode_from_slice(payload.data.as_slice())
+            else {
                 continue;
             };
             if segment.list_type != tst::table_data_list::ListType::CommentStorage as i32 {

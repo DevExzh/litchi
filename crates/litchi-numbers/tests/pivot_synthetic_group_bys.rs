@@ -9,6 +9,7 @@
 
 use litchi_iwa_archive::iwa::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::{tsce, tsk, tsp, tst};
 use litchi_numbers::Package;
 use litchi_numbers::cell::Value;
@@ -16,7 +17,6 @@ use litchi_numbers::formula::{BinaryOperator, CachedValue, Expression};
 use litchi_numbers::table::At;
 use litchi_numbers::table::cells::{Error, Refusal, Storage};
 use litchi_numbers::table::pivot::{Aggregate, Category};
-use prost::Message;
 
 const BASIC: &[u8] = include_bytes!("../../../test-data/iwork/numbers/basic.numbers");
 const ENGINE: &str = "Index/CalculationEngine.iwa";
@@ -244,7 +244,7 @@ fn category_formula(bytes: &[u8]) -> TestResult<Vec<u8>> {
             .flat_map(|object| &object.messages)
             .filter(|message| message.type_ == FORMULA_MESSAGE_LIST)
         {
-            let list = tst::TableDataList::decode(message.data.as_slice())?;
+            let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
             for formula in list.entries.into_iter().filter_map(|entry| entry.formula) {
                 if formula
                     .ast_node_array
@@ -273,7 +273,7 @@ fn c3_edges(bytes: &[u8]) -> TestResult<Vec<(u32, u32, u32)>> {
             .flat_map(|object| &object.messages)
             .filter(|message| message.type_ == CELL_RECORD_TILE)
         {
-            let tile = tsce::CellRecordTileArchive::decode(message.data.as_slice())?;
+            let tile = tsce::CellRecordTileArchive::decode_from_slice(message.data.as_slice())?;
             for record in tile.cell_records {
                 if (record.row, record.column) == (2, 2) {
                     let expanded = record.expanded_edges.ok_or("C3 has no expanded edges")?;

@@ -166,7 +166,6 @@ doc = false
 bench = false
 
 [dependencies]
-prost = "0.14.6"
 litchi-numbers-wire = { path = "../../litchi-numbers-wire" }
 litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
 litchi-iwa-core = { path = "../../litchi-iwa-core" }

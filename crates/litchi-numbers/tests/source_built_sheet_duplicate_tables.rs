@@ -5,6 +5,7 @@ use std::io;
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers::{
     Builder, Identity, Package, SheetSelector, TableSelector,
@@ -13,7 +14,6 @@ use litchi_numbers::{
     table::{At, cells::Storage},
 };
 use litchi_numbers_wire::{BncCell, CachedScalar, StoredValue};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -79,7 +79,7 @@ fn formula_caches_at(package: &Package, position: At) -> TestResult<Vec<CachedSc
             .flat_map(|object| object.messages.iter())
             .filter(|message| message.type_ == 6_002)
         {
-            let tile = tst::Tile::decode(message.data.as_slice())?;
+            let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
             let Some(row) = tile
                 .row_infos
                 .iter()

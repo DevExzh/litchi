@@ -15,10 +15,10 @@ use fixture::*;
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsp, tst};
 use litchi_numbers::cell::comment::{CommentReplyIndex, transaction};
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -193,7 +193,7 @@ fn root_comment_creation_populates_an_empty_author_storage_atomically() -> TestR
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == METADATA_TYPE)
         .ok_or_else(|| io::Error::other("package metadata is missing"))?;
-    let metadata = tsp::PackageMetadata::decode(metadata_payload.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata_payload.data.as_slice())?;
     assert_eq!(metadata.last_object_identifier, WATERMARK + 2);
     let document = metadata
         .components
@@ -246,7 +246,7 @@ fn root_comment_creation_builds_a_missing_comment_list_atomically() -> TestResul
         .filter(|object| {
             object.messages.iter().any(|message| {
                 message.type_ == TABLE_DATA_LIST_TYPE
-                    && tst::TableDataList::decode(message.data.as_slice())
+                    && tst::TableDataList::decode_from_slice(message.data.as_slice())
                         .map(|list| {
                             list.list_type == tst::table_data_list::ListType::CommentStorage as i32
                         })
@@ -258,7 +258,7 @@ fn root_comment_creation_builds_a_missing_comment_list_atomically() -> TestResul
     let model = archive
         .object(TABLE_MODEL_ID)
         .ok_or_else(|| io::Error::other("table model is missing"))?;
-    let decoded = tst::TableModelArchive::decode(model.messages[0].data.as_slice())?;
+    let decoded = tst::TableModelArchive::decode_from_slice(model.messages[0].data.as_slice())?;
     let list_identifier = decoded
         .base_data_store
         .comment_storage_table
@@ -284,7 +284,7 @@ fn root_comment_creation_builds_a_missing_comment_list_atomically() -> TestResul
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == METADATA_TYPE)
         .ok_or_else(|| io::Error::other("package metadata is missing"))?;
-    let metadata = tsp::PackageMetadata::decode(metadata_payload.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata_payload.data.as_slice())?;
     assert_eq!(metadata.last_object_identifier, WATERMARK + 3);
     let document = metadata
         .components
@@ -381,7 +381,7 @@ fn root_comment_creation_builds_a_missing_author_storage_atomically() -> TestRes
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == METADATA_TYPE)
         .ok_or_else(|| io::Error::other("package metadata is missing"))?;
-    let metadata = tsp::PackageMetadata::decode(metadata_payload.data.as_slice())?;
+    let metadata = tsp::PackageMetadata::decode_from_slice(metadata_payload.data.as_slice())?;
     assert_eq!(metadata.last_object_identifier, WATERMARK + 3);
     let document = metadata
         .components
