@@ -51,12 +51,14 @@ impl Catalog {
         for (local, tag) in [("rPrDefault", "r"), ("pPrDefault", "p")] {
             let child = defaults.and_then(|index| tree.child(index, local.as_bytes()));
             let scope = child.or(defaults).unwrap_or(0);
-            let prefix = &tree.elements[scope].prefix;
-            let bindings = tree.bindings(scope);
-            let wrapper = child.map_or_else(
-                || wrap(prefix, tag, &[]),
-                |index| fragment(xml, &tree, index, tag),
-            );
+            let element_prefix = &tree.elements[scope].prefix;
+            let mut bindings = tree.bindings(scope);
+            let (prefix, declaration) = property_prefix(element_prefix, &mut bindings)?;
+            let inner = child.map_or(&[][..], |index| {
+                let element = &tree.elements[index];
+                &xml[element.tag_end..element.close]
+            });
+            let wrapper = wrap(&prefix, tag, inner);
             let spliced = if tag == "r" {
                 let current = properties::parse_run(&wrapper, &bindings)?;
                 properties::splice_run(&wrapper, &current, &target.run, &bindings)
@@ -72,11 +74,15 @@ impl Catalog {
             }
             .map_err(part_scan::splice_error)?;
             let Some(spliced) = spliced else { continue };
-            let content = part_scan::unwrap(prefix, tag, &spliced)?;
-            let bytes = match child {
+            let content = part_scan::unwrap(&prefix, tag, &spliced)?;
+            let mut bytes = match child {
                 Some(index) => fill(xml, &tree.elements[index], local, content),
-                None => wrap(prefix, local, content),
+                None => wrap(element_prefix, local, content),
             };
+            if let Some(declaration) = declaration {
+                let at = 1 + local.len();
+                bytes.splice(at..at, declaration.bytes());
+            }
             changes.push(Child {
                 local,
                 bytes: Some(bytes),
@@ -139,6 +145,38 @@ fn fragment(xml: &[u8], tree: &Tree, index: usize, tag: &str) -> Vec<u8> {
     wrap(&element.prefix, tag, &xml[element.tag_end..element.close])
 }
 
+// A default namespace applies to elements only. The property splicer needs
+// a named binding for attributes such as w:val, even on an unprefixed part.
+fn property_prefix(
+    prefix: &[u8],
+    bindings: &mut part_scan::Bindings,
+) -> Result<(Vec<u8>, Option<String>)> {
+    if !prefix.is_empty() {
+        return Ok((prefix.to_vec(), None));
+    }
+    let (_, namespace) = bindings
+        .iter()
+        .find(|(name, _)| name.is_none())
+        .ok_or_else(|| Error::InvalidFormat("missing default Word namespace".into()))?;
+    if let Some((Some(name), _)) = bindings
+        .iter()
+        .find(|(name, uri)| name.is_some() && uri == namespace)
+    {
+        return Ok((name.clone(), None));
+    }
+    let mut name = String::from("w");
+    while bindings
+        .iter()
+        .any(|(bound, _)| bound.as_deref() == Some(name.as_bytes()))
+    {
+        name.push('w');
+    }
+    let declaration = format!(r#" xmlns:{name}="{}""#, String::from_utf8_lossy(namespace));
+    let prefix = name.into_bytes();
+    bindings.push((Some(prefix.clone()), namespace.clone()));
+    Ok((prefix, Some(declaration)))
+}
+
 // Keep this scan out of ordinary style lookups. A foreign element with the
 // same local name must never become the target of a defaults edit.
 fn locate(xml: &[u8]) -> Result<Tree> {
@@ -197,6 +235,23 @@ mod tests {
             assert_eq!(styles.document_defaults().unwrap(), defaults);
             assert!(styles.with_defaults(&defaults).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn unprefixed_defaults_bind_new_attributes_without_shadowing_extensions() {
+        let xml = br#"<styles xmlns="http://purl.oclc.org/ooxml/wordprocessingml/main" xmlns:w="urn:other"><docDefaults><rPrDefault><w:other/></rPrDefault></docDefaults></styles>"#;
+        let styles = Catalog::from_xml(xml.to_vec().into()).unwrap();
+        let mut target = styles.document_defaults().unwrap();
+        target.run.size = Some(properties::HalfPoints(24));
+        let bytes = styles.with_defaults(&target).unwrap().unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains("<w:other/>"));
+        assert_eq!(
+            Catalog::from_xml(bytes.into())
+                .unwrap()
+                .document_defaults()
+                .unwrap(),
+            target
+        );
     }
 
     #[test]
