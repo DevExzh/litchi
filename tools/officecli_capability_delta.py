@@ -898,9 +898,9 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 None,
             )
             litchi_spec = target.properties[hit] if hit is not None else None
-            # XLSX cell setters include write-only aliases such as "locked"
-            # whose readback uses a separate canonical key, "protection.locked".
-            if fmt == "xlsx" and schema.name == "cell" and not spec.get("get") and hit is None:
+            # A setter alias can satisfy a write-only key. Readback still
+            # belongs to the canonical key, which may have its own row.
+            if not spec.get("get") and hit is None:
                 for prop in target.properties.values():
                     if key in prop.get("aliases", ()):
                         litchi_spec = dict(prop, get=False)
