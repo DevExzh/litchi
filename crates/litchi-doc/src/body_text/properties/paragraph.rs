@@ -145,7 +145,28 @@ impl ParagraphValue {
             Self::KeepNext(v) => Ok(p.keep_with_next == v),
             Self::KeepLines(v) => Ok(p.keep_on_page == v),
             Self::PageBreakBefore(v) => Ok(p.page_break_before == v),
-            _ => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+            _ => {
+                let control = match self {
+                    Self::OutlineLevel(_) => "the outline level of the heading style",
+                    Self::SpaceBefore(_) | Self::SpaceAfter(_)
+                        if p.contextual_spacing && !specified(ParagraphFlag::ContextualSpacing) =>
+                    {
+                        "contextualSpacing"
+                    },
+                    Self::SpaceBefore(_) if p.space_before_lines.is_some() => "spaceBeforeLines",
+                    Self::SpaceAfter(_) if p.space_after_lines.is_some() => "spaceAfterLines",
+                    Self::SpaceBefore(_) => "spaceBeforeAuto",
+                    Self::SpaceAfter(_) => "spaceAfterAuto",
+                    _ if p.bi_directional => "the paragraph direction",
+                    _ if !horizontal => "mirrorIndents",
+                    _ if !indent => "list numbering",
+                    Self::LeftIndent(_) => "leftChars",
+                    Self::RightIndent(_) => "rightChars",
+                    Self::FirstLineIndent(_) => "firstLineChars",
+                    _ => return Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
+                };
+                Err(Error::Refused(Refusal::ParagraphLayoutConflict { control }))
+            },
         }
     }
 }

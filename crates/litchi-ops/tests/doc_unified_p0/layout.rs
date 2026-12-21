@@ -1630,3 +1630,42 @@ fn replay_preserves_distances_alongside_their_controls() {
             .is_err()
     );
 }
+
+#[test]
+fn formatted_add_names_empty_text_and_inherited_layout_conflicts() {
+    use litchi_ops::{NewNode, Placement};
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/Lists.doc").to_vec()).unwrap();
+    for text in [None, Some("")] {
+        let mut node = NewNode::wire("p").prop(Key::wire("bold"), true);
+        if let Some(text) = text {
+            node = node.prop(Key::wire("text"), text);
+        }
+        let error = file.add("/body", node).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("text"));
+        assert!(error.message().contains("non-empty text"));
+    }
+    for (index, key, value, conflict) in [
+        (6, "spaceBefore", "12pt", "contextualSpacing"),
+        (0, "outlineLvl", "3", "heading style"),
+    ] {
+        let node = NewNode::wire("p")
+            .prop(Key::wire("text"), "Added")
+            .prop(Key::wire(key), value)
+            .at(Placement::Position(litchi_core::Position::new(index)));
+        let error = file.add("/body", node).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains(conflict), "{error}");
+    }
+    let empty = file
+        .add(
+            "/body",
+            NewNode::wire("p").prop(Key::wire("keepLines"), true),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&empty.file, &empty.path.to_string(), "keepLines").as_deref(),
+        Some("true")
+    );
+}

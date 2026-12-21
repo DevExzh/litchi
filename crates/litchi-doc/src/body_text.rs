@@ -651,6 +651,8 @@ pub enum Refusal {
     /// Physical text ownership or competing paragraph settings prevent
     /// an isolated change to the selected paragraph's layout.
     ParagraphLayoutDependency,
+    /// A named layout control would override a requested paragraph property.
+    ParagraphLayoutConflict { control: &'static str },
     /// A known CP-indexed table has coupled records outside the resize model.
     PositionDependency { fib_index: usize },
     /// Non-main stories currently permit exact-length replacement only.
@@ -789,6 +791,7 @@ impl Refusal {
             | Self::CharacterFormattingCapacity
             | Self::FormattingDependency
             | Self::ParagraphLayoutDependency
+            | Self::ParagraphLayoutConflict { .. }
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
@@ -836,6 +839,9 @@ impl std::fmt::Display for Refusal {
             },
             Self::EmptyParagraph => {
                 formatter.write_str("empty body paragraph has no editable text formatting run")
+            },
+            Self::ParagraphLayoutConflict { control } => {
+                write!(formatter, "DOC paragraph layout conflicts with {control}")
             },
             Self::ParagraphLayoutDependency => formatter.write_str(
                 "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",

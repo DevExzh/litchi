@@ -1624,6 +1624,12 @@ impl Doc {
         let mut assignment = Assignment::parse(props, false)?;
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
+        if text.is_empty() && !assignment.formats.is_empty() {
+            return Err(invalid(
+                "character formatting on an added DOC paragraph requires non-empty text",
+                "text",
+            ));
+        }
         let operations = assignment.len() + usize::from(assignment.text.is_none());
         limit(LimitKind::Operations, operations, limits.max_operations())?;
         limit(
