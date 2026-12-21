@@ -1,6 +1,7 @@
 //! The document defaults in the styles part (ECMA-376 §17.7.5).
 
 use super::catalog::Catalog;
+use crate::document;
 use crate::error::{Error, Result};
 use crate::namespace::{STRICT_WORDPROCESSINGML_NAMESPACE, WORDPROCESSINGML_NAMESPACE};
 use crate::part_scan::{self, Child, Element, Tree, qualified, wrap};
@@ -41,7 +42,7 @@ impl Catalog {
         Ok(defaults)
     }
 
-    pub(crate) fn with_defaults(&self, target: &Defaults) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn with_defaults(&self, target: &Defaults) -> document::Result<Option<Vec<u8>>> {
         let xml = self.xml();
         let tree = locate(xml)?;
         let defaults = tree.child(0, b"docDefaults");
@@ -72,7 +73,14 @@ impl Catalog {
                     &bindings,
                 )
             }
-            .map_err(part_scan::splice_error)?;
+            .map_err(|error| match error {
+                properties::SpliceError::Refused(reason) => document::Error::Refused {
+                    position: 0,
+                    reason,
+                },
+                properties::SpliceError::Document(error) => document::Error::Document(error),
+                properties::SpliceError::Transaction(error) => error,
+            })?;
             let Some(spliced) = spliced else { continue };
             let content = part_scan::unwrap(&prefix, tag, &spliced)?;
             let mut bytes = match child {
@@ -92,15 +100,14 @@ impl Catalog {
             return Ok(None);
         }
         if let Some(index) = defaults {
-            return part_scan::rewrite_children(
+            return Ok(Some(part_scan::rewrite_children(
                 xml,
                 &tree,
                 index,
                 "docDefaults",
                 &changes,
                 &["rPrDefault", "pPrDefault"],
-            )
-            .map(Some);
+            )?));
         }
         // CT_Styles starts with docDefaults, before latentStyles and style.
         let root = tree.root()?;

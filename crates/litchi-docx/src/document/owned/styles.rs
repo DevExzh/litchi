@@ -88,7 +88,7 @@ impl Edit<Package> {
     ///
     /// Returns an error for malformed styles or a property that cannot be written.
     pub fn set_document_defaults(&mut self, defaults: &Defaults) -> Result<&mut Self> {
-        self.update_styles(|catalog| catalog.with_defaults(defaults).map_err(Error::Document))
+        self.update_styles(|catalog| catalog.with_defaults(defaults))
     }
 
     fn update_styles(

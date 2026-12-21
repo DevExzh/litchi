@@ -638,6 +638,30 @@ fn story_paragraphs_and_runs_are_read_and_written() {
 }
 
 #[test]
+fn strict_default_alignment_matches_direct_paragraph_alignment() {
+    let strict = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/ooxmlexport/data/strict.docx"
+    );
+    let file = open(false, strict.to_vec());
+    for token in ["left", "right", "invalid", "start", "end", "center", "both"] {
+        let set = |path, key| file.set(path, litchi_ops::Props::from_wire([(key, token)]));
+        let direct = set("/body/p[1]", "align");
+        let default = set("/", "docDefaults.alignment");
+        match direct {
+            Ok(paragraph) => assert_eq!(
+                property(&default.unwrap(), "/", "docDefaults.alignment"),
+                property(&paragraph, "/body/p[1]", "align"),
+                "{token}"
+            ),
+            Err(error) => {
+                assert_eq!(error.code(), Code::InvalidValue, "{token}");
+                assert_eq!(default.unwrap_err().code(), error.code(), "{token}");
+            },
+        }
+    }
+}
+
+#[test]
 fn document_direction_reads_paragraph_bidi_and_removes_legacy_run_rtl() {
     let mut edit = litchi_docx::Package::new().unwrap().edit().unwrap();
     let xml = br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rtl/><w:i/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#;
