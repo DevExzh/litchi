@@ -245,3 +245,29 @@ fn alpha_supplies_a_color_without_replacing_existing_theme_choices() {
         xml.replace("80000", "60000").as_bytes()
     );
 }
+
+#[test]
+fn trend_and_error_bar_edits_keep_unassigned_children() {
+    use super::SeriesFormat as F;
+    use crate::chart::series::{ErrorBarValueType, TrendlineType};
+    let style = r#"<c:spPr><a:ln><a:prstDash val='sysDot'/></a:ln></c:spPr>"#;
+    let ext = r#"<c:extLst><c:ext uri="kept"><x:future/></c:ext></c:extLst>"#;
+    let labels = r#"<c:forward val="3"/><c:intercept val="2"/><c:dispRSqr val="1"/><c:dispEq val="1"/><c:trendlineLbl><c:numFmt formatCode="0%" sourceLinked="0"/></c:trendlineLbl>"#;
+    let xml=String::from_utf8(CHART.to_vec()).unwrap().replace("<c:cat>",&format!(r#"<c:trendline><c:name>Forecast</c:name>{style}<c:trendlineType val="poly"/><c:order val="3"/>{labels}{ext}</c:trendline><c:errBars><c:errDir val="y"/><c:errBarType val="minus"/><c:errValType val="fixedVal"/><c:noEndCap val="1"/><c:val val="7"/>{style}{ext}</c:errBars><c:cat>"#));
+    let mut edit = Package::from_xml(xml.as_bytes()).unwrap().edit();
+    edit.format_series(None, F::Trend(Some((TrendlineType::Linear, 2, 0., 0.))))
+        .unwrap();
+    edit.format_series(
+        None,
+        F::ErrorBars(Some((ErrorBarValueType::Percentage, 5.))),
+    )
+    .unwrap();
+    let expected = xml
+        .replace(r#""poly"/><c:order val="3""#, r#""linear""#)
+        .replace("fixedVal", "percentage")
+        .replace(r#"<c:val val="7"/>"#, r#"<c:val val="5"/>"#);
+    assert_eq!(
+        edit.commit().unwrap().package().xml_bytes(),
+        expected.as_bytes()
+    );
+}

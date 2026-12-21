@@ -46,6 +46,53 @@ impl Update<'_> {
         })
     }
 
+    // Only the type and its parameters belong to the assignment. Preserve
+    // the producer's spelling of every other child, including extensions.
+    fn parameters(
+        &self,
+        parent: usize,
+        kind: &str,
+        token: &str,
+        params: &str,
+        replace: &[&str],
+    ) -> Result<String> {
+        let node = self.doc.node(parent);
+        let ty = self.find(parent, kind, Chart).ok_or_else(invalid)?;
+        let attr = self
+            .doc
+            .find_attribute(self.xml, ty, b"val")?
+            .ok_or_else(invalid)?;
+        let mut out = self.xml[node.start..attr.value_range.start].to_vec();
+        out.extend_from_slice(token.as_bytes());
+        let mut cursor = attr.value_range.end;
+        let mut at = self.doc.node(ty).end;
+        if kind == "errValType"
+            && let Some(cap) = self.find(parent, "noEndCap", Chart)
+        {
+            at = self.doc.node(cap).end;
+        }
+        if at < cursor {
+            return Err(invalid());
+        }
+        out.extend_from_slice(&self.xml[cursor..at]);
+        out.extend_from_slice(params.as_bytes());
+        cursor = at;
+        for child in self.children(parent) {
+            let item = self.doc.node(child);
+            if self.doc.matches_namespace(item, Chart)
+                && replace.iter().any(|name| item.local == name.as_bytes())
+            {
+                if item.start < cursor || self.children(child).next().is_some() {
+                    return Err(invalid());
+                }
+                out.extend_from_slice(&self.xml[cursor..item.start]);
+                cursor = item.end;
+            }
+        }
+        out.extend_from_slice(&self.xml[cursor..node.end]);
+        String::from_utf8(out).map_err(|_| invalid())
+    }
+
     fn patch(&self, ser: usize, change: SeriesFormat) -> Result<Option<(Range<usize>, String)>> {
         use SeriesFormat as F;
         let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
@@ -78,6 +125,7 @@ impl Update<'_> {
         let mut attr = "val";
         let mut value = String::new();
         let mut clear = false;
+        let mut parameters = None;
         let path = match change {
             F::Marker(v) => {
                 value = v.xml_value().into();
@@ -172,13 +220,17 @@ impl Update<'_> {
                             .as_deref()
                             == Some(b"bar")
                     });
-                    let mut fields = c("errDir", if horizontal { "x" } else { "y" })
+                    let scalar = if kind == Bars::StdErr {
+                        String::new()
+                    } else {
+                        c("val", &n.to_string())
+                    };
+                    let fields = c("errDir", if horizontal { "x" } else { "y" })
                         + &c("errBarType", "both")
-                        + &c("errValType", ty);
-                    if kind != Bars::StdErr {
-                        fields += &c("val", &n.to_string());
-                    }
+                        + &c("errValType", ty)
+                        + &scalar;
                     body = element(&self.chart, "errBars", "", &fields);
+                    parameters = Some(("errValType", ty, scalar, &["plus", "minus", "val"][..]));
                 } else {
                     clear = true;
                 }
@@ -198,7 +250,7 @@ impl Update<'_> {
                         Trend::MovingAverage if (2..=255).contains(&n) => "movingAvg",
                         _ => return Err(invalid()),
                     };
-                    let mut fields = c("trendlineType", ty);
+                    let mut fields = String::new();
                     if kind == Trend::Polynomial {
                         fields += &c("order", &n.to_string());
                     }
@@ -212,9 +264,15 @@ impl Update<'_> {
                         fields += &c("backward", &b.to_string());
                     }
                     // Some consumers display both labels when these flags are absent.
-                    fields += &c("dispRSqr", "0");
-                    fields += &c("dispEq", "0");
-                    body = element(&self.chart, "trendline", "", &fields);
+                    let new =
+                        c("trendlineType", ty) + &fields + &c("dispRSqr", "0") + &c("dispEq", "0");
+                    body = element(&self.chart, "trendline", "", &new);
+                    let replace = if f > 0.0 || b > 0.0 {
+                        &["order", "period", "forward", "backward"][..]
+                    } else {
+                        &["order", "period"][..]
+                    };
+                    parameters = Some(("trendlineType", ty, fields, replace));
                 } else {
                     clear = true;
                 }
@@ -278,6 +336,10 @@ impl Update<'_> {
                     }
                     let end = node.open_end - if node.is_empty() { 2 } else { 1 };
                     return Ok(Some((end..end, format!(r#" {attr}="{value}""#))));
+                }
+                if let Some((field, ty, params, replace)) = &parameters {
+                    body = self.parameters(i, field, ty, params, replace)?;
+                    return Ok(Some((node.start..node.end, body)));
                 }
                 if self.children(i).any(|j| {
                     self.doc.node(j).local == b"extLst"
