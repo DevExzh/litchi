@@ -80,6 +80,28 @@ fn column() -> NewNode<'static> {
 }
 
 #[test]
+fn pptx_chart_frame_edits_preserve_the_formatted_chart() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/chart[1]";
+    let chart = column()
+        .prop(Key::wire("name"), "Revenue")
+        .prop(Key::wire("chartFill"), "FFEEDD");
+    let file = ok(deck().add("/slide[1]", chart)).file;
+    assert_eq!(prop(&file, path, "name").as_deref(), Some("Revenue"));
+    let edited = ok(file.set(
+        path,
+        props! {Key::wire("name")=>"Totals", Key::wire("alt")=>"Quarterly totals"},
+    ));
+    let read = reopen(&edited, true);
+    assert_eq!(prop(&read, path, "name").as_deref(), Some("Totals"));
+    assert_eq!(
+        prop(&read, path, "alt").as_deref(),
+        Some("Quarterly totals")
+    );
+    assert_eq!(prop(&read, path, "chartFill").as_deref(), Some("#FFEEDD"));
+}
+
+#[test]
 fn docx_charts_round_trip_through_every_path() {
     let file = document();
     let added = file

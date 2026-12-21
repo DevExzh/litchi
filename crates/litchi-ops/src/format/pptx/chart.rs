@@ -24,7 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{CHART_WRITE_TABLE, ChartSetter, Kind};
+use super::spec::{ChartSetter, Kind, chart_assignment};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -104,8 +104,7 @@ impl Pptx {
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
         for (key, value) in node.props().iter() {
-            let (index, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
+            let (index, entry) = chart_assignment(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
@@ -437,8 +436,7 @@ fn admit_set(
     for (key, value) in props.iter() {
         match which {
             SetTarget::Chart => {
-                let (index, entry) = CHART_WRITE_TABLE
-                    .resolve(key.as_str())
+                let (index, entry) = chart_assignment(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 let name = entry.spec.name;
                 let entry = shared::axis::input(&entry);
