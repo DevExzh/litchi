@@ -401,6 +401,7 @@ impl SourceWorksheet {
         self.finish_result(crate::pivot::reader::reports::source(
             &self.owner.package,
             &self.data.part_uri,
+            self.name(),
         ))
     }
 

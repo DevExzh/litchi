@@ -62,7 +62,6 @@ impl crate::Package {
                 }
             }
         }
-        crate::part_edit::core_edit_names(xml, &[b"pivotTableStyleInfo", b"pivotFields"])?;
         let output = rewrite(xml, change)?;
         validate_xml_limits(&output, limits)?;
         if output != xml
@@ -109,6 +108,7 @@ fn refresh(pkg: &OpcPackage, uri: &PackURI, id: u32) -> Result<Vec<u8>> {
     let (definition, start) = super::cache_metadata(xml)?;
     if definition.source_type != "worksheet"
         || !definition.enable_refresh
+        || definition.source_relationship_id.is_some()
         || definition.source_connection_id.is_some()
         || definition.source_name.is_some()
         || !catalog
@@ -198,6 +198,7 @@ fn rewrite(xml: &[u8], change: &Settings) -> Result<Vec<u8>> {
     let decoder = quick_xml::Reader::from_reader(xml).decoder();
     let end = visit(xml, &mut |tag, e, span| {
         let changes = match tag {
+            Tag::Alternate => return Err(invalid("ambiguous pivot settings")),
             Tag::Root => {
                 if let Some(p) = e.name().prefix() {
                     prefix = format!("{}:", std::str::from_utf8(p.as_ref()).map_err(malformed)?);

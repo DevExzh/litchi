@@ -37,6 +37,8 @@ pub struct Settings {
     pub grand_total_caption: Option<String>,
     pub layout: Option<Layout>,
     pub blank_rows: Option<bool>,
+    /// Default subtotal for the outer row field, or the outer column field
+    /// when there are no row fields. Edits apply to both axes.
     pub subtotals: Option<bool>,
 }
 
@@ -45,13 +47,21 @@ pub struct Settings {
 pub struct Report {
     pub table: PivotTable,
     pub settings: Settings,
+    /// Refresh policy if the table has a readable cache.
     pub refresh_on_load: Option<bool>,
+    /// Whether the values field is placed on rows.
     pub data_on_rows: bool,
+    /// Caption used for the values field.
     pub data_caption: String,
+    /// Whether any axis field requests repeated labels.
     pub repeat_labels: bool,
+    /// Whether an axis field is also a data field.
     pub axis_as_data_field: bool,
+    /// Axis fields with at least one collapsed item.
     pub collapsed_fields: Vec<String>,
+    /// Axis fields with explicit ascending or descending sort order.
     pub sorted_fields: Vec<(String, super::super::SortType)>,
+    /// Number format IDs in data field order. An absent ID inherits formatting.
     pub number_formats: Vec<Option<u32>>,
 }
 
@@ -73,7 +83,7 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
     link.target_partname().ok()
 }
 
-pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI) -> Result<Vec<Report>> {
+pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
     let limits = package.read_limits();
     table_names(package.get_part(sheet)?.rels())?
         .iter()
@@ -83,6 +93,7 @@ pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI) -> Result<Vec<Report>
                 .and_then(|uri| package.get_part(&uri).ok())
                 .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
             read(
+                name,
                 part.content_type(),
                 part.blob(),
                 cache.map(|c| c.blob()),
@@ -92,7 +103,11 @@ pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI) -> Result<Vec<Report>
         .collect()
 }
 
-pub(crate) fn source(package: &SourceBackedPackage, sheet: &PackURI) -> Result<Vec<Report>> {
+pub(crate) fn source(
+    package: &SourceBackedPackage,
+    sheet: &PackURI,
+    name: &str,
+) -> Result<Vec<Report>> {
     let limits = package.read_limits();
     table_names(package.part(sheet)?.rels())?
         .iter()
@@ -104,6 +119,7 @@ pub(crate) fn source(package: &SourceBackedPackage, sheet: &PackURI) -> Result<V
                 .map(|c| c.data())
                 .transpose()?;
             read(
+                name,
                 part.content_type(),
                 part.data()?.as_bytes(),
                 cache.as_ref().map(|c| c.as_bytes()),
@@ -114,6 +130,7 @@ pub(crate) fn source(package: &SourceBackedPackage, sheet: &PackURI) -> Result<V
 }
 
 fn read(
+    sheet: &str,
     content_type: &str,
     xml: &[u8],
     cache: Option<&[u8]>,
@@ -133,10 +150,10 @@ fn read(
     };
     let xml_str = std::str::from_utf8(xml).map_err(malformed)?;
     let fields = cache.as_ref().map(|c| c.cache_fields.as_slice());
-    let mut table = parse_pivot_table_definition_with_cache(xml_str, "", fields)
+    let mut table = parse_pivot_table_definition_with_cache(xml_str, sheet, fields)
         .or_else(|e| {
             if fields.is_some() {
-                super::codec::read_pivot_table_definition(xml_str)
+                parse_pivot_table_definition_with_cache(xml_str, sheet, None)
             } else {
                 Err(e)
             }
@@ -186,6 +203,7 @@ enum Tag {
     Extension,
     Labels,
     Tail,
+    Alternate,
     Other,
 }
 
@@ -231,6 +249,10 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         ) => Tail,
                         _ => Other,
                     }
+                } else if local.as_ref() == b"AlternateContent"
+                    && matches!(parent, Some(Root | Fields | Field | Cache | CacheSource))
+                {
+                    Alternate
                 } else if parent == Some(Extension)
                     && local.as_ref() == b"pivotField"
                     && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == X14)
@@ -266,6 +288,7 @@ fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
     let mut worksheet = false;
     visit(xml, &mut |tag, e, span| {
         match tag {
+            Tag::Alternate => return Err(invalid("ambiguous pivot cache source")),
             Tag::Cache => {
                 root = Some(span.start);
                 cache.refresh_on_load =
@@ -282,10 +305,18 @@ fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
             },
             Tag::WorksheetSource => {
                 mark_once(&mut worksheet, "worksheetSource")?;
-                // A linked worksheet can refer to another workbook.
+                // Preserve field names even when the source points outside the workbook.
                 for attr in e.checked_attributes() {
-                    if attr.map_err(malformed)?.key.local_name().as_ref() == b"id" {
-                        return Err(invalid("linked pivot source"));
+                    let attr = attr.map_err(malformed)?;
+                    if attr.key.local_name().as_ref() == b"id" {
+                        cache.source_relationship_id = Some(
+                            attr.decoded_and_normalized_value(
+                                quick_xml::XmlVersion::Implicit1_0,
+                                decoder,
+                            )
+                            .map_err(malformed)?
+                            .into_owned(),
+                        );
                     }
                 }
                 cache.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
@@ -337,7 +368,10 @@ impl Report {
                     } else {
                         Layout::Tabular
                     });
-                    self.data_on_rows = flag(b"dataOnRows").unwrap_or(false);
+                    self.data_on_rows = flag(b"dataOnRows").unwrap_or(matches!(
+                        self.table.data_layout,
+                        Some((super::super::PivotAxis::Row, _))
+                    ));
                     self.data_caption = text(b"dataCaption").unwrap_or_default();
                 },
                 Tag::Style => {

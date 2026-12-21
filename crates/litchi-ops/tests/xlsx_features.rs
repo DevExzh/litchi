@@ -1480,13 +1480,23 @@ fn pivot_settings_preserve_cache_and_round_trip_on_both_owners() {
             ],
         );
         assert_eq!(result.query("pivottable").unwrap().count(), 1);
-        for bad in [
-            props! {Key::wire("layout")=>"grid"},
-            props! {Key::wire("grandTotals") => "both", Key::wire("colGrandTotals") => false},
-            props! {Key::wire("source")=>"[other]Sheet1!A1:C6"},
-        ] {
-            assert!(file.set(path, bad).is_err());
-        }
+        assert!(
+            file.set(path, props! {Key::wire("layout") => "grid"})
+                .is_err()
+        );
+        assert!(
+            file.set(
+                path,
+                props! {
+                    Key::wire("grandTotals") => "both", Key::wire("colGrandTotals") => false
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(path, props! {Key::wire("source") => "[other]Sheet1!A1:C6"})
+                .is_err()
+        );
         assert_eq!(file.to_bytes().unwrap(), input.as_slice());
     }
 }
