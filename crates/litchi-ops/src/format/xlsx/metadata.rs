@@ -88,11 +88,14 @@ impl Xlsx {
         use crate::registry::Operation;
         use crate::value::Scalar;
         use xlsx::calculation_properties::Mode;
-        use xlsx::workbook::settings::{Calculation, Extended, Update, theme::Colors};
+        use xlsx::workbook::settings::{
+            Calculation, Extended, Flags, ShowObjects, Update, theme::Colors,
+        };
 
         let mut update = Update::default();
         let mut extended = Extended::default();
         let mut calculation = Calculation::default();
+        let mut flags = Flags::default();
         let mut colors = Colors::default();
         let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
         for (name, value) in props.iter() {
@@ -108,6 +111,29 @@ impl Xlsx {
             entry
                 .prepare(Operation::Set, value, |key, value| {
                     match (key, value) {
+                        (Key::DateCompatibility, Some(Scalar::Bool(v))) => {
+                            flags.date_compatibility = Some(v)
+                        },
+                        (Key::FilterPrivacy, Some(Scalar::Bool(v))) => {
+                            flags.filter_privacy = Some(v)
+                        },
+                        (Key::LockStructure, Some(Scalar::Bool(v))) => {
+                            flags.lock_structure = Some(v)
+                        },
+                        (Key::LockWindows, Some(Scalar::Bool(v))) => flags.lock_windows = Some(v),
+                        (Key::ShowObjects, Some(Scalar::Token(v))) => {
+                            flags.show_objects = Some(match v {
+                                "all" => ShowObjects::All,
+                                "placeholders" => ShowObjects::Placeholders,
+                                "none" => ShowObjects::None,
+                                _ => {
+                                    return Err(Error::new(
+                                        Code::InvalidValue,
+                                        "invalid object visibility",
+                                    ));
+                                },
+                            })
+                        },
                         (Key::Date1904, Some(Scalar::Bool(v))) => update.date_1904 = Some(v),
                         (Key::FirstSheet, Some(Scalar::Int(v))) => {
                             if v as usize >= self.0.owner.len() {
@@ -197,6 +223,14 @@ impl Xlsx {
             bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
         }
+        if flags != Flags::default() {
+            let options =
+                xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
+            let commit = target.set_workbook_flags(flags, options)?;
+            changed |= commit.diagnostics().changed();
+            bytes = bytes.saturating_add(commit.patch().retained_bytes());
+            target = commit.into_package();
+        }
         let app = extended != Extended::default();
         if app {
             let options =
@@ -223,8 +257,9 @@ impl Xlsx {
             bytes,
             maximum,
         )?;
-        commit.check_settings_ownership =
-            calculation != Calculation::default() || colors.iter().any(Option::is_some);
+        commit.check_settings_ownership = flags != Flags::default()
+            || calculation != Calculation::default()
+            || colors.iter().any(Option::is_some);
         Ok(commit)
     }
 

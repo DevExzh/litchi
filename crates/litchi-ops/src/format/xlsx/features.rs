@@ -295,22 +295,101 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // ---------------------------------------------------------------------------
 // Listing
 
+pub(crate) struct SheetSettings {
+    common: super::spec::print::Settings,
+    paper: Option<u32>,
+    fit: Option<(u16, u16)>,
+    breaks: xlsx::page_breaks::PageBreaks,
+    verifier: Option<xlsx::sheet_protection::ProtectionPasswordVerifier>,
+}
+
+fn manual_breaks(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for b in collection?.breaks().iter().filter(|b| b.is_manual()) {
+        if !text.is_empty() {
+            text.push(',');
+        }
+        // ECMA-376 §18.3.1.3. A break sits above or left of its zero-based id.
+        write!(text, "{}", b.id() + 1).ok()?;
+    }
+    (!text.is_empty()).then(|| owned(text))
+}
+
+impl SheetSettings {
+    pub(super) fn value(&self, index: usize) -> Option<Value<'static>> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use xlsx::sheet_protection::ProtectionPasswordVerifier::{Legacy, Strong};
+        // The XLSX-only keys follow the common sheet print table.
+        let Some(slot) = index.checked_sub(super::spec::print::SHEET.len()) else {
+            return self.common.value(index);
+        };
+        match slot {
+            0 => self.paper.map(int),
+            1 => self.fit.map(|(w, h)| owned(format!("{w}x{h}"))),
+            2 => manual_breaks(self.breaks.horizontal()),
+            3 => manual_breaks(self.breaks.vertical()),
+            _ => Some(match (slot, self.verifier.as_ref()?) {
+                (4, Legacy(n)) => owned(format!("{n:04X}")),
+                (5, Strong(v)) => owned(v.algorithm_name().to_owned()),
+                (6, Strong(v)) => owned(STANDARD.encode(v.hash_value())),
+                (7, Strong(v)) => owned(STANDARD.encode(v.salt_value())),
+                (8, Strong(v)) => int(v.spin_count()),
+                _ => return None,
+            }),
+        }
+    }
+}
+
 impl SheetHandle {
     pub(super) fn settings(
         &self,
         file: &Xlsx,
         pos: usize,
         request: Option<&str>,
-    ) -> Result<super::spec::print::Settings> {
-        let sheet = self.sheet_settings(file, pos, request)?;
-        super::spec::print::Settings::load(sheet, request, || {
+    ) -> Result<SheetSettings> {
+        let mut verifier = None;
+        let sheet = self.sheet_settings(file, pos, request, &mut verifier)?;
+        let mut paper = None;
+        let mut fit = None;
+        let mut breaks = Default::default();
+        let extra = matches!(
+            request,
+            Some("paperSize" | "fitToPage" | "rowBreaks" | "colBreaks")
+        );
+        let common = super::spec::print::Settings::load(sheet, request.filter(|_| !extra), || {
             if !self.is_grid() {
                 return Ok(Default::default());
             }
-            Ok(match self {
-                Self::Eager { sheet, .. } => sheet.print_settings()?,
-                Self::Source { sheet } => sheet.print_settings()?,
-            })
+            if request.is_some() && !extra {
+                return Ok(match self {
+                    Self::Eager { sheet, .. } => sheet.print_settings()?,
+                    Self::Source { sheet } => sheet.print_settings()?,
+                });
+            }
+            let details = match self {
+                Self::Eager { sheet, .. } => sheet.print_details()?,
+                Self::Source { sheet } => sheet.print_details()?,
+            };
+            breaks = details.breaks;
+            if let Some(setup) = details.setup {
+                paper = setup.paper.map(|p| p.get());
+                // ECMA-376 §18.3.1.63. Each missing fit dimension defaults to one page.
+                if setup.fit_to_width.is_some() || setup.fit_to_height.is_some() {
+                    fit = Some((
+                        setup.fit_to_width.unwrap_or_default().get(),
+                        setup.fit_to_height.unwrap_or_default().get(),
+                    ));
+                }
+            }
+            Ok(details.settings)
+        })?;
+        Ok(SheetSettings {
+            common,
+            paper,
+            fit,
+            breaks,
+            verifier,
         })
     }
 
@@ -319,6 +398,7 @@ impl SheetHandle {
         file: &Xlsx,
         pos: usize,
         request: Option<&str>,
+        verifier: &mut Option<xlsx::sheet_protection::ProtectionPasswordVerifier>,
     ) -> Result<crate::format::workbook::settings::Settings> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
@@ -347,12 +427,17 @@ impl SheetHandle {
                     .with_spreadsheet_tint(c.tint())
             });
         }
-        if wants(request, "protect") {
+        if wants(request, "protect")
+            || request.is_some_and(|k| k == "passwordHash" || k.starts_with("protection."))
+        {
             let value = match self {
                 Self::Eager { sheet, .. } => sheet.protection()?,
                 Self::Source { sheet } => sheet.protection()?,
             };
-            out.protected = value.sheet_protection().is_some_and(|p| p.sheet_locked());
+            if let Some(protection) = value.sheet_protection() {
+                out.protected = protection.sheet_locked();
+                *verifier = protection.verifier().cloned();
+            }
         }
         if wants(request, "autoFilter") {
             out.filter = self

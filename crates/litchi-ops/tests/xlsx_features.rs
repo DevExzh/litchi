@@ -1391,3 +1391,43 @@ fn native_excel_controls_survive_a_view_edit_byte_for_byte() {
         Some("C2")
     );
 }
+
+#[test]
+fn cell_add_accepts_lock_link_and_merge_assignments() {
+    use litchi_ops::Key;
+    let linked = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A1")
+                .prop(Key::wire("value"), "site")
+                .prop(Key::wire("locked"), false)
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("tooltip"), "visit")
+                .prop(Key::wire("display"), "site"),
+        )
+        .unwrap()
+        .file;
+    let merged = linked
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A2")
+                .prop(Key::wire("value"), "merged")
+                .prop(Key::wire("merge"), "A2:B2"),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        let file = reopen(&merged, eager);
+        for (path, key, value) in [
+            ("/Sheet1/A1", "protection.locked", "false"),
+            ("/Sheet1/A1", "link", "https://example.org/"),
+            ("/Sheet1/A1", "tooltip", "visit"),
+            ("/Sheet1/hyperlink[1]", "display", "site"),
+            ("/Sheet1/A2", "merge", "A2:B2"),
+        ] {
+            assert_eq!(prop(&file, path, key).as_deref(), Some(value), "{key}");
+        }
+    }
+}

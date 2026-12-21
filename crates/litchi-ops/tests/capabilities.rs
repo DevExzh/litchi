@@ -972,8 +972,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             // An added cell takes the cell setters; an added sheet takes its
             // tab color and auto-filter.
             let cell_add = element.name() == "cell"
-                && cell_write
-                && !matches!(property.name(), "clear" | "merge");
+                && (cell_write || link_write)
+                && property.name() != "clear";
             let sheet_add =
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(

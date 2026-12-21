@@ -1104,3 +1104,150 @@ fn strict_workbook_accepts_empty_x14_marker_without_changing_the_extension() {
         );
     }
 }
+
+fn expect_properties(file: &File, path: &str, expected: &[(&str, &str)]) {
+    let node = file.get(path).unwrap();
+    let actual: std::collections::BTreeMap<_, _> = node
+        .view()
+        .format()
+        .unwrap()
+        .map(|p| (p.key(), p.to_string()))
+        .collect();
+    for &(key, value) in expected {
+        assert_eq!(actual.get(key).map(String::as_str), Some(value), "{key}");
+    }
+}
+
+#[test]
+fn workbook_flags_round_trip_in_schema_order_and_undo() {
+    let bytes = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let change = || {
+        props! {
+            Key::wire("workbook.dateCompatibility") => true, Key::wire("filterprivacy") => false,
+            Key::wire("workbook.showObjects") => "placeholders", Key::wire("lockstructure") => true,
+            Key::wire("workbook.lockWindows") => false
+        }
+    };
+    for eager in [false, true] {
+        let original = open_bytes_owner(bytes.clone(), eager);
+        let edit = original.edit(|e| e.set("/", change())).unwrap();
+        let saved = edit.file().to_bytes().unwrap();
+        let xml = String::from_utf8(member(&saved, "xl/workbook.xml")).unwrap();
+        assert!(xml.find("<workbookPr ").unwrap() < xml.find("<workbookProtection ").unwrap());
+        assert!(xml.find("<workbookProtection ").unwrap() < xml.find("<sheets>").unwrap());
+        assert!(!xml.contains("date1904"));
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let file = open_bytes_owner(saved.clone(), eager);
+        expect_properties(
+            &file,
+            "/",
+            &[
+                ("workbook.dateCompatibility", "true"),
+                ("workbook.filterPrivacy", "false"),
+                ("workbook.showObjects", "placeholders"),
+                ("workbook.lockStructure", "true"),
+                ("workbook.lockWindows", "false"),
+            ],
+        );
+        assert_eq!(file.set("/", change()).unwrap().to_bytes().unwrap(), saved);
+        let updated = file
+            .set("/", props! {Key::wire("workbook.lockStructure") => false})
+            .unwrap();
+        expect_properties(
+            &updated,
+            "/",
+            &[
+                ("workbook.lockStructure", "false"),
+                ("workbook.showObjects", "placeholders"),
+            ],
+        );
+        assert!(
+            file.set("/", props! {Key::wire("showobjects") => "hidden"})
+                .is_err()
+        );
+        assert!(file.set("/",props!{Key::wire("lockwindows") => false, Key::wire("workbook.lockWindows") => true}).is_err());
+    }
+}
+
+#[test]
+fn direct_calculation_print_and_protection_properties() {
+    let bytes = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    for strong in [false, true] {
+        let input = modify(&bytes, |parts| {
+            let book = parts.get_mut("xl/workbook.xml").unwrap();
+            *book = book
+                .replace(
+                    "<sheets>",
+                    concat!(
+                        r#"<workbookPr backupFile="0" codeName="Book&amp;One"/>"#,
+                        r#"<workbookProtection workbookPassword="BCDE" lockStructure="1"/><sheets>"#
+                    ),
+                )
+                .replace(
+                    "</workbook>",
+                    r#"<calcPr fullCalcOnLoad="1" refMode="R1C1"/></workbook>"#,
+                );
+            let verifier = if strong {
+                r#"algorithmName="SHA-512" hashValue="AQI=" saltValue="AwQ=" spinCount="100000""#
+            } else {
+                r#"password="ABCD""#
+            };
+            let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+            *sheet=sheet.replace("</worksheet>",&format!(concat!(
+                r#"<sheetProtection sheet="1" {}/><pageSetup paperSize="9" fitToHeight="0"/>"#,
+                r#"<rowBreaks count="3" manualBreakCount="2"><brk id="2" man="1"/><brk id="4"/><brk id="8" man="1"/></rowBreaks>"#,
+                r#"<colBreaks count="1" manualBreakCount="1"><brk id="1" man="1"/></colBreaks></worksheet>"#),verifier));
+        });
+        for eager in [false, true] {
+            let file = open_bytes_owner(input.clone(), eager);
+            expect_properties(
+                &file,
+                "/",
+                &[
+                    ("calc.fullCalcOnLoad", "true"),
+                    ("calc.refMode", "R1C1"),
+                    ("workbook.backupFile", "false"),
+                    ("workbook.codeName", "Book&One"),
+                    ("workbook.lockStructure", "true"),
+                ],
+            );
+            expect_properties(
+                &file,
+                "/Sheet1",
+                &[
+                    ("paperSize", "9"),
+                    ("fitToPage", "1x0"),
+                    ("rowBreaks", "3,9"),
+                    ("colBreaks", "2"),
+                ],
+            );
+            if strong {
+                expect_properties(
+                    &file,
+                    "/Sheet1",
+                    &[
+                        ("protection.algorithm", "SHA-512"),
+                        ("protection.hash", "AQI="),
+                        ("protection.salt", "AwQ="),
+                        ("protection.spinCount", "100000"),
+                    ],
+                );
+            } else {
+                expect_properties(&file, "/Sheet1", &[("passwordHash", "ABCD")]);
+            }
+            assert!(
+                file.set("/", props! {Key::wire("lockstructure") => false})
+                    .is_err()
+            );
+            assert_eq!(file.to_bytes().unwrap(), input);
+        }
+    }
+}

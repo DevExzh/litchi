@@ -12,14 +12,33 @@ pub(super) use crate::format::xlsb::print;
 #[cfg(not(feature = "xlsb"))]
 #[path = "../xlsx_print.rs"]
 pub(super) mod print;
-pub(crate) use print::SHEET as SHEET_PROPS;
+pub(crate) static SHEET_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 9];
+    let mut i = 0;
+    while i < print::SHEET.len() {
+        props[i] = print::SHEET[i];
+        i += 1;
+    }
+    props[i] = PropSpec::new("paperSize", ValueType::Int);
+    props[i + 1] = PropSpec::new("fitToPage", ValueType::Text);
+    props[i + 2] = PropSpec::new("rowBreaks", ValueType::Text);
+    props[i + 3] = PropSpec::new("colBreaks", ValueType::Text);
+    props[i + 4] = PropSpec::new("passwordHash", ValueType::Text);
+    props[i + 5] = PropSpec::new("protection.algorithm", ValueType::Text);
+    props[i + 6] = PropSpec::new("protection.hash", ValueType::Text);
+    props[i + 7] = PropSpec::new("protection.salt", ValueType::Text);
+    props[i + 8] = PropSpec::new("protection.spinCount", ValueType::Int);
+    props
+};
 pub(crate) use workbook::{
     COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
     SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
 
-pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); EXCEL_PROPS.len() + 12];
+static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
+pub(super) const DIRECT_PROPERTIES: usize = EXCEL_PROPS.len() + 12;
+pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
     let mut i = 0;
     while i < EXCEL_PROPS.len() {
         props[i] = EXCEL_PROPS[i];
@@ -38,6 +57,16 @@ pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
     props[i + 9] = PropSpec::new("theme.color.accent6", color);
     props[i + 10] = PropSpec::new("theme.color.hlink", color);
     props[i + 11] = PropSpec::new("theme.color.folHlink", color);
+    let i = DIRECT_PROPERTIES;
+    props[i] = PropSpec::new("calc.fullCalcOnLoad", ValueType::Bool);
+    props[i + 1] = PropSpec::new("calc.refMode", ValueType::Text);
+    props[i + 2] = PropSpec::new("workbook.backupFile", ValueType::Bool);
+    props[i + 3] = PropSpec::new("workbook.codeName", ValueType::Text);
+    props[i + 4] = PropSpec::new("workbook.dateCompatibility", ValueType::Bool);
+    props[i + 5] = PropSpec::new("workbook.filterPrivacy", ValueType::Bool);
+    props[i + 6] = PropSpec::new("workbook.showObjects", ValueType::Token(&OBJECTS));
+    props[i + 7] = PropSpec::new("workbook.lockStructure", ValueType::Bool);
+    props[i + 8] = PropSpec::new("workbook.lockWindows", ValueType::Bool);
     props
 };
 pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();
@@ -921,19 +950,19 @@ pub(crate) const CELL_LINK_TABLE: Table<CellLinkSetter, 3, 2> = Table::new(
     [
         Entry {
             spec: write_only("link", ValueType::Text),
-            access: Access::Set(CellLinkSetter::Link),
+            access: Access::SetAndAdd(CellLinkSetter::Link),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: write_only("tooltip", ValueType::Text),
-            access: Access::Set(CellLinkSetter::Tooltip),
+            access: Access::SetAndAdd(CellLinkSetter::Tooltip),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: write_only("display", ValueType::Text),
-            access: Access::Set(CellLinkSetter::Display),
+            access: Access::SetAndAdd(CellLinkSetter::Display),
             constraint: Constraint::None,
             clear: true,
         },
@@ -975,6 +1004,11 @@ const fn cell_capability_array() -> [PropSpec; CELL_CAPABILITY_LEN] {
         let mut i = 0;
         while i < setters.len() {
             let mut setter = setters[i];
+            // Cell add delegates merge to the ordinary cell setter. The shared
+            // range and sheet registry only accepts merge on existing targets.
+            if same_name(setter.name, "merge") {
+                setter.access.add = true;
+            }
             let mut read = 0;
             while read < CELL_PROPS.len() && !same_name(props[read].name, setter.name) {
                 read += 1;
@@ -1093,6 +1127,11 @@ pub(crate) static SHEET_CAPABILITY_PROPS: &[PropSpec] = &sheet_capability_array(
 /// The workbook settings and application statistics admitted on `/`.
 #[derive(Clone, Copy)]
 pub(crate) enum WorkbookSetter {
+    DateCompatibility,
+    FilterPrivacy,
+    ShowObjects,
+    LockStructure,
+    LockWindows,
     Date1904,
     FirstSheet,
     CalculationMode,
@@ -1132,7 +1171,7 @@ const COUNT: Constraint = Constraint::Int {
     min: 0,
     max: i32::MAX as i64,
 };
-pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 20, 3> = Table::new(
+pub(crate) static WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 25, 8> = Table::new(
     [
         setting(
             "workbook.date1904",
@@ -1220,6 +1259,31 @@ pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 20, 3> = Table::new
             WorkbookSetter::Theme(7),
             Constraint::None,
         ),
+        setting(
+            "workbook.dateCompatibility",
+            WorkbookSetter::DateCompatibility,
+            Constraint::None,
+        ),
+        setting(
+            "workbook.filterPrivacy",
+            WorkbookSetter::FilterPrivacy,
+            Constraint::None,
+        ),
+        setting(
+            "workbook.showObjects",
+            WorkbookSetter::ShowObjects,
+            Constraint::None,
+        ),
+        setting(
+            "workbook.lockStructure",
+            WorkbookSetter::LockStructure,
+            Constraint::None,
+        ),
+        setting(
+            "workbook.lockWindows",
+            WorkbookSetter::LockWindows,
+            Constraint::None,
+        ),
     ],
     [
         Alias {
@@ -1233,6 +1297,26 @@ pub(crate) const WORKBOOK_WRITE_TABLE: Table<WorkbookSetter, 20, 3> = Table::new
         Alias {
             name: "iterate",
             entry: 8,
+        },
+        Alias {
+            name: "datecompatibility",
+            entry: 20,
+        },
+        Alias {
+            name: "filterprivacy",
+            entry: 21,
+        },
+        Alias {
+            name: "showobjects",
+            entry: 22,
+        },
+        Alias {
+            name: "lockstructure",
+            entry: 23,
+        },
+        Alias {
+            name: "lockwindows",
+            entry: 24,
         },
     ],
 );
@@ -1687,7 +1771,7 @@ mod tests {
             .find(|property| property.name == "merge")
             .expect("cell merge capability");
         assert_eq!(cell.ty, crate::value::ValueType::Text);
-        assert!(cell.access.get && cell.access.set && !cell.access.add);
+        assert!(cell.access.get && cell.access.set && cell.access.add);
 
         assert_eq!(RANGE_PROPS.len(), 1);
         assert_eq!(RANGE_PROPS[0].name, "merge");
