@@ -76,18 +76,6 @@ static SERIES_WRITE_TABLE: Table<Setter, 26, 2> = Table::new(
 );
 pub(crate) const SERIES_PROPS: &[PropSpec; 26] = &SERIES_WRITE_TABLE.readable();
 
-#[cfg(feature = "xlsb")]
-static CHART_STYLES: [Entry<Setter>; SERIES_CHART_PROPS.len()] = {
-    let mut entries = [ENTRIES[0]; SERIES_CHART_PROPS.len()];
-    let mut i = 0;
-    while i < entries.len() {
-        let spec = SERIES_CHART_PROPS[i].1;
-        entries[i] = field(spec.name, spec.ty, Setter::Style);
-        i += 1;
-    }
-    entries
-};
-
 fn shape_attr(
     shape: Option<&litchi_drawingml::chart::ShapeProperties>,
     path: &str,
@@ -210,9 +198,7 @@ impl Summary {
             "secondaryAxis" => Value::Bool(group.common().axis_ids.get(1).is_some_and(|id| {
                 self.axes
                     .iter()
-                    .filter(|a| a.role == Role::Value)
-                    .skip(1)
-                    .any(|a| a.id == *id)
+                    .any(|a| a.role == Role::Value2 && a.id == *id)
             })),
             "trendline.dispEq" => Value::Bool(s.trendlines.first()?.display_equation),
             "trendline.dispRSqr" => Value::Bool(s.trendlines.first()?.display_r_squared),
@@ -461,19 +447,6 @@ impl ChartEdit {
         key: &str,
         value: &crate::PropValue<'_>,
     ) -> Result<()> {
-        #[cfg(feature = "xlsb")]
-        if index.is_none() {
-            let entry = CHART_STYLES
-                .iter()
-                .find(|e| e.spec.name.eq_ignore_ascii_case(key))
-                .ok_or_else(|| {
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        "set series formatting separately",
-                    )
-                })?;
-            return self.assign_series(index, entry, value);
-        }
         let (_, entry) = SERIES_WRITE_TABLE
             .resolve(key)
             .map_err(|e| e.with_property_wire(key.to_owned()))?;

@@ -565,3 +565,53 @@ impl Axis {
         self.common().axis_id
     }
 }
+
+impl AxisCommon {
+    /// Tick-label rotation in units of 1/60000 degree.
+    #[must_use]
+    pub fn label_rotation(&self) -> Option<i32> {
+        let value = self.label_attr(&[b"bodyPr"], b"rot")?;
+        let angle: i32 = crate::lexical::integer(&value).ok()?;
+        // Producers also write -60000000 for automatic rotation.
+        (-5_400_000..=5_400_000).contains(&angle).then_some(angle)
+    }
+
+    /// Latin typeface of the default tick-label run.
+    #[must_use]
+    pub fn label_font(&self) -> Option<String> {
+        self.label_attr(&[b"p", b"pPr", b"defRPr", b"latin"], b"typeface")
+    }
+
+    fn label_attr(&self, path: &[&[u8]], key: &[u8]) -> Option<String> {
+        use quick_xml::events::Event;
+        let mut reader = quick_xml::Reader::from_reader(self.text_properties.as_ref()?.as_xml());
+        let mut depth = 0usize;
+        let mut matched = 0;
+        loop {
+            let event = reader.read_event().ok()?;
+            match &event {
+                Event::Start(e) | Event::Empty(e) => {
+                    if depth == matched + 1
+                        && path.get(matched).copied() == Some(e.local_name().as_ref())
+                    {
+                        if matched + 1 == path.len() {
+                            return crate::lexical::attribute(e, key, reader.decoder()).ok()?;
+                        }
+                        if matches!(event, Event::Start(_)) {
+                            matched += 1;
+                        }
+                    }
+                    if matches!(event, Event::Start(_)) {
+                        depth += 1;
+                    }
+                },
+                Event::End(_) => {
+                    depth = depth.checked_sub(1)?;
+                    matched = matched.min(depth.saturating_sub(1));
+                },
+                Event::Eof => return None,
+                _ => {},
+            }
+        }
+    }
+}

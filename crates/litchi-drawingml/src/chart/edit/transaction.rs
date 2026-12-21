@@ -65,6 +65,7 @@ impl Package {
             base: self.clone(),
             working_xml: self.xml.as_ref().to_vec(),
             working: self.value.clone(),
+            worksheet: false,
         }
     }
 }
@@ -75,9 +76,17 @@ pub struct Edit {
     base: Package,
     working_xml: Vec<u8>,
     working: Chart,
+    worksheet: bool,
 }
 
+const LOG_MINIMUM: &str = "a logarithmic axis minimum must be greater than 0";
+
 impl Edit {
+    /// Use Excel's explicit end tags when formatting worksheet chart leaves.
+    pub fn use_worksheet_spelling(&mut self) {
+        self.worksheet = true;
+    }
+
     /// Borrow the projected chart value after pending edits.
     #[must_use]
     pub const fn value(&self) -> &Chart {
@@ -202,8 +211,76 @@ impl Edit {
         max: Option<f64>,
     ) -> Result<&mut Self> {
         validation::validate_axis_range(min, max)?;
+        if min.is_some_and(|n| n <= 0.0)
+            && self
+                .value_axis(axis_id)
+                .is_some_and(|a| a.log_base.is_some())
+        {
+            return Err(Error::Invalid(LOG_MINIMUM.into()));
+        }
         let candidate = codec::set_axis_range(&self.working_xml, axis_id, min, max)?;
         self.apply(candidate)
+    }
+
+    /// Change one property of the axis identified by its chart ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an absent or ambiguous axis, an inapplicable
+    /// property, or an invalid value or resulting chart.
+    pub fn set_axis_property(&mut self, id: u32, change: &super::AxisChange) -> Result<&mut Self> {
+        if let Some(axis) = self
+            .working
+            .plot_area
+            .axes
+            .iter()
+            .find(|a| a.axis_id() == id)
+        {
+            if self.worksheet {
+                let common = axis.common();
+                match change {
+                    super::AxisChange::Visible(on) if *on != common.deleted => return Ok(self),
+                    super::AxisChange::Format(code)
+                        if common
+                            .number_format
+                            .as_ref()
+                            .is_some_and(|fmt| fmt.format_code == *code) =>
+                    {
+                        return Ok(self);
+                    },
+                    _ => {},
+                }
+            }
+            if !change.applies_to(axis.axis_type()) {
+                return Err(Error::Invalid(format!(
+                    "property does not apply to {}",
+                    axis.axis_type().xml_element_name()
+                )));
+            }
+            if matches!(change, super::AxisChange::LogBase(Some(_)))
+                && let crate::chart::Axis::Value(a) = axis
+                && a.min.is_some_and(|min| min <= 0.0)
+            {
+                return Err(Error::Invalid(LOG_MINIMUM.into()));
+            }
+        }
+        self.apply(super::set_axis_change(
+            &self.working_xml,
+            id,
+            change,
+            self.worksheet,
+        )?)
+    }
+
+    fn value_axis(&self, id: u32) -> Option<&crate::chart::ValueAxis> {
+        self.working
+            .plot_area
+            .axes
+            .iter()
+            .find_map(|axis| match axis {
+                crate::chart::Axis::Value(a) if a.common.axis_id == id => Some(a),
+                _ => None,
+            })
     }
 
     /// Set the position of an axis selected by its ID.
@@ -280,7 +357,14 @@ impl Edit {
         index: Option<u32>,
         change: super::SeriesFormat,
     ) -> Result<&mut Self> {
-        self.apply(codec::series::apply(&self.working_xml, index, change)?)
+        self.apply(codec::series::apply_one(
+            &self.working_xml,
+            index,
+            change,
+            // Chart-wide styles keep their compact XML. Excel's explicit
+            // leaf spelling applies to a selected worksheet series.
+            self.worksheet && index.is_some(),
+        )?)
     }
 
     /// Replace the values of a series selected by its stable index (its Y
@@ -366,7 +450,11 @@ impl Edit {
     pub fn commit(self) -> Result<Commit> {
         let changed = self.working_xml != self.base.xml.as_ref();
         let package = if changed {
-            Package::from_xml(self.working_xml)?
+            // apply validates each candidate and advances these fields together.
+            Package {
+                xml: Arc::from(self.working_xml.into_boxed_slice()),
+                value: self.working,
+            }
         } else {
             self.base.clone()
         };
@@ -386,6 +474,46 @@ impl Edit {
         self.working = value;
         Ok(self)
     }
+}
+
+/// Apply the requested axis edits to a finished chart part in order.
+///
+/// # Errors
+///
+/// Returns an error if the part is invalid or a change cannot be applied.
+pub fn apply_axis_changes(xml: Vec<u8>, changes: &[(u32, super::AxisChange)]) -> Result<Vec<u8>> {
+    apply_axes(xml, changes, false)
+}
+
+/// Format the axes of a finished worksheet chart with Excel's leaf spelling.
+///
+/// # Errors
+/// Returns an error for an invalid chart or an inapplicable edit.
+pub fn apply_worksheet_axis_changes(
+    xml: Vec<u8>,
+    changes: &[(u32, super::AxisChange)],
+) -> Result<Vec<u8>> {
+    apply_axes(xml, changes, true)
+}
+
+fn apply_axes(
+    xml: Vec<u8>,
+    changes: &[(u32, super::AxisChange)],
+    worksheet: bool,
+) -> Result<Vec<u8>> {
+    if changes.is_empty() {
+        return Ok(xml);
+    }
+    if let Some(updated) = codec::axis::fields(&xml, changes, worksheet)? {
+        crate::chart::reader::read(updated.as_slice(), &crate::chart::Limits::DEFAULT)?;
+        return Ok(updated);
+    }
+    let mut edit = Package::from_xml(xml)?.edit();
+    edit.worksheet = worksheet;
+    for (id, change) in changes {
+        edit.set_axis_property(*id, change)?;
+    }
+    Ok(edit.working_xml)
 }
 
 /// A successful source-preserving chart publication.

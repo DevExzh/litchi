@@ -4,49 +4,8 @@ use super::*;
 use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 use NamespaceKind::{Chart, Drawing};
 
-// ECMA-376 Part 1 §21.2. The union of the series sequences is ordered
-// consistently. Each family admits only a subset of these children.
-fn sequence(parent: &[u8]) -> &'static str {
-    match parent {
-        b"ser" => {
-            "idx order tx spPr invertIfNegative marker pictureOptions explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
-        },
-        b"marker" => "symbol size spPr extLst",
-        b"spPr" => {
-            "xfrm prstGeom custGeom noFill solidFill gradFill blipFill pattFill grpFill ln effectLst effectDag scene3d sp3d extLst"
-        },
-        b"ln" => {
-            "noFill solidFill gradFill pattFill prstDash custDash round bevel miter headEnd tailEnd extLst"
-        },
-        b"effectLst" => "blur fillOverlay glow innerShdw outerShdw prstShdw reflection softEdge",
-        _ => "",
-    }
-}
-
-struct Update<'a> {
-    xml: &'a [u8],
-    doc: &'a Document,
-    chart: Vec<u8>,
-    drawing: Vec<u8>,
-    worksheet: bool,
-}
-
+use super::order::Update;
 impl Update<'_> {
-    // Restrict searches to direct children in the selected subtree. In
-    // particular, never select a second series inside an extension.
-    fn children(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
-        (id + 1..self.doc.nodes.len())
-            .take_while(move |&i| self.doc.node(i).start < self.doc.node(id).end)
-            .filter(move |&i| self.doc.node(i).parent == Some(id))
-    }
-
-    fn find(&self, id: usize, name: &str, ns: NamespaceKind) -> Option<usize> {
-        self.children(id).find(|&i| {
-            self.doc.node(i).local == name.as_bytes()
-                && self.doc.matches_namespace(self.doc.node(i), ns)
-        })
-    }
-
     // Only the type and its parameters belong to the assignment. Preserve
     // the producer's spelling of every other child, including extensions.
     fn parameters(
@@ -94,7 +53,13 @@ impl Update<'_> {
         String::from_utf8(out).map_err(|_| invalid())
     }
 
-    fn patch(&self, ser: usize, change: SeriesFormat) -> Result<Option<(Range<usize>, String)>> {
+    fn patch(
+        &self,
+        ser: usize,
+        change: SeriesFormat,
+        chart: &[u8],
+        drawing: &[u8],
+    ) -> Result<Option<(Range<usize>, String)>> {
         use SeriesFormat as F;
         let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
         let family = self.doc.node(group).local.as_slice();
@@ -113,17 +78,9 @@ impl Update<'_> {
         if !supported {
             return Ok(None);
         }
-        let c = |name: &str, v: &str| element(&self.chart, name, &format!(r#" val="{v}""#), "");
-        let a = |name: &str, attr: &str, body: &str| element(&self.drawing, name, attr, body);
-        let color = |rgb: crate::color::Rgb| {
-            let clr = qname(&self.drawing, "srgbClr");
-            let value = if self.worksheet {
-                format!(r#"<{clr} val="{rgb}"></{clr}>"#)
-            } else {
-                format!(r#"<{clr} val="{rgb}"/>"#)
-            };
-            a("solidFill", "", &value)
-        };
+        let c = |name: &str, v: &str| element(chart, name, &format!(r#" val="{v}""#), "");
+        let a = |name: &str, attr: &str, body: &str| element(drawing, name, attr, body);
+        let color = |rgb: crate::color::Rgb| self.solid_fill(drawing, rgb.into());
         let mut body = String::new();
         let mut attr = "val";
         let mut value = String::new();
@@ -232,7 +189,7 @@ impl Update<'_> {
                         + &c("errBarType", "both")
                         + &c("errValType", ty)
                         + &scalar;
-                    body = element(&self.chart, "errBars", "", &fields);
+                    body = element(chart, "errBars", "", &fields);
                     parameters = Some(("errValType", ty, scalar, &["plus", "minus", "val"][..]));
                 } else {
                     clear = true;
@@ -269,7 +226,7 @@ impl Update<'_> {
                     // Some consumers display both labels when these flags are absent.
                     let new =
                         c("trendlineType", ty) + &fields + &c("dispRSqr", "0") + &c("dispEq", "0");
-                    body = element(&self.chart, "trendline", "", &new);
+                    body = element(chart, "trendline", "", &new);
                     let replace = if f > 0.0 || b > 0.0 {
                         &["order", "period", "forward", "backward"][..]
                     } else {
@@ -327,32 +284,14 @@ impl Update<'_> {
                     continue;
                 }
                 if body.is_empty() && !clear && node.local == name.as_bytes() {
-                    if let Some(old) = self.doc.find_attribute(self.xml, i, attr.as_bytes())? {
-                        if old.value == value.as_bytes()
-                            || value
-                                .parse::<u32>()
-                                .is_ok_and(|n| parse_u32(&old.value).ok() == Some(n))
-                        {
-                            return Ok(Some((0..0, String::new())));
-                        }
-                        // Preserve Excel's explicit end tags for changed leaves.
-                        if self.worksheet
-                            && node.is_empty()
-                            && matches!(name, "symbol" | "size" | "prstDash")
-                        {
-                            let tail =
-                                std::str::from_utf8(&self.xml[old.value_range.end..node.end - 2])
-                                    .map_err(|_| invalid())?;
-                            let qname = String::from_utf8_lossy(&node.qname);
-                            return Ok(Some((
-                                old.value_range.start..node.end,
-                                format!("{value}{tail}></{qname}>"),
-                            )));
-                        }
-                        return Ok(Some((old.value_range, value)));
-                    }
-                    let end = node.open_end - if node.is_empty() { 2 } else { 1 };
-                    return Ok(Some((end..end, format!(r#" {attr}="{value}""#))));
+                    return self
+                        .attribute(
+                            i,
+                            attr,
+                            &value,
+                            matches!(name, "symbol" | "size" | "prstDash"),
+                        )
+                        .map(Some);
                 }
                 if let Some((field, ty, params, replace)) = &parameters {
                     body = self.parameters(i, field, ty, params, replace)?;
@@ -406,38 +345,17 @@ impl Update<'_> {
                     tag,
                     "marker" | "symbol" | "size" | "spPr" | "smooth" | "invertIfNegative"
                 ) {
-                    &self.chart
+                    chart
                 } else {
-                    &self.drawing
+                    drawing
                 };
-                if self.worksheet
-                    && body.is_empty()
-                    && matches!(tag, "prstDash" | "symbol" | "size")
-                {
-                    let name = qname(prefix, tag);
-                    body = format!("<{name}{attributes}></{name}>");
+                body = if body.is_empty() && matches!(tag, "prstDash" | "symbol" | "size") {
+                    self.leaf(prefix, tag, &attributes)
                 } else {
-                    body = element(prefix, tag, &attributes, &body);
-                }
+                    element(prefix, tag, &attributes, &body)
+                };
             }
-            if p.is_empty() {
-                let n = String::from_utf8_lossy(&p.qname);
-                return Ok(Some((p.open_end - 2..p.open_end, format!(">{body}</{n}>"))));
-            }
-            let order = sequence(&p.local);
-            let after = order
-                .split_ascii_whitespace()
-                .skip_while(|&x| x != name)
-                .skip(1);
-            let at = self
-                .children(parent)
-                .map(|i| self.doc.node(i))
-                .find(|node| {
-                    self.doc.matches_namespace(node, ns)
-                        && after.clone().any(|x| x.as_bytes() == node.local)
-                })
-                .map_or(p.close_start.ok_or_else(invalid)?, |n| n.start);
-            return Ok(Some((at..at, body)));
+            return self.insert_ordered(parent, name, ns, body).map(Some);
         }
         Err(invalid())
     }
@@ -481,35 +399,20 @@ pub fn format_worksheet_series(
     Ok(result)
 }
 
-fn apply_one(
+pub(crate) fn apply_one(
     xml: &[u8],
     index: Option<u32>,
     change: SeriesFormat,
     worksheet: bool,
 ) -> Result<Vec<u8>> {
-    let doc = Document::parse(xml)?;
-    let Some(drawing) = doc.namespace_prefix(Drawing) else {
-        if doc.namespaces.iter().any(|(p, _)| p == b"a") {
-            return Err(invalid());
-        }
-        let uri = if doc.namespace_uri(&doc.node(doc.root).qname) == Some(CHART_STRICT) {
-            DRAWING_STRICT
-        } else {
-            DRAWING_TRANSITIONAL
-        };
-        return apply_one(
-            &ensure_namespace(xml, &doc, b"a", uri)?,
-            index,
-            change,
-            worksheet,
-        );
-    };
+    let mut doc = Document::parse(xml)?;
+    let (drawing, amended) = order::drawing_prefix(&mut doc, xml)?;
+    let xml = amended.as_deref().unwrap_or(xml);
+    let chart = doc.prefix(doc.root);
     let u = Update {
         xml,
         doc: &doc,
-        chart: doc.prefix(doc.root),
         worksheet,
-        drawing,
     };
     let plot = doc.plot_area()?;
     let mut output = Vec::with_capacity(xml.len());
@@ -528,7 +431,7 @@ fn apply_one(
                     continue;
                 }
             }
-            if let Some((range, body)) = u.patch(s, change)? {
+            if let Some((range, body)) = u.patch(s, change, &chart, &drawing)? {
                 count += 1;
                 if range.end == 0 {
                     continue;
