@@ -1675,7 +1675,18 @@ fn table_layout(
 
 fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<Assignment<'a>>> {
     match kind {
-        TargetKind::Paragraph => admit_table(&PARAGRAPH_REGISTRY, kind, props),
+        TargetKind::Paragraph => {
+            if props.len() > 1
+                && props.get(Key::wire("tabs")).is_some()
+                && props.get(Key::wire("tabstops")).is_some()
+            {
+                return Err(
+                    Error::new(Code::InvalidValue, "use only one of tabs and tabstops")
+                        .with_property_wire("tabs"),
+                );
+            }
+            admit_table(&PARAGRAPH_REGISTRY, kind, props)
+        },
         TargetKind::Run => admit_table(&RUN_REGISTRY, kind, props),
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
         TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),

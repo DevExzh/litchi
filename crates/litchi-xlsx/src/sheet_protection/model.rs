@@ -30,6 +30,25 @@ pub enum ProtectedRangeSource {
     Office2010,
 }
 
+/// Direct worksheet protection attributes for display. Verifier text is
+/// available only when sheet protection is active and retains its XML spelling.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct ProtectionDetails {
+    /// Whether sheet protection is active.
+    pub protected: bool,
+    /// Legacy hexadecimal verifier.
+    pub password_hash: Option<String>,
+    /// Hash algorithm of the strong verifier.
+    pub algorithm: Option<String>,
+    /// Stored base64 hash, including any embedded whitespace.
+    pub hash: Option<String>,
+    /// Stored base64 salt, including any embedded whitespace.
+    pub salt: Option<String>,
+    /// Number of hash iterations.
+    pub spin_count: Option<u32>,
+}
+
 /// Password-verifier metadata. This type does not verify passwords.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtectionPasswordVerifier {

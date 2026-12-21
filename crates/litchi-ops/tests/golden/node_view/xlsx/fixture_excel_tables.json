@@ -18,7 +18,8 @@
     "theme.color.accent5": "#4BACC6",
     "theme.color.accent6": "#F79646",
     "theme.color.hlink": "#0000FF",
-    "theme.color.folHlink": "#800080"
+    "theme.color.folHlink": "#800080",
+    "workbook.filterPrivacy": true
   },
   "children": [
     {
@@ -27,7 +28,8 @@
       "preview": "ExcelTable",
       "format": {
         "name": "ExcelTable",
-        "orientation": "portrait"
+        "orientation": "portrait",
+        "paperSize": 9
       },
       "children": []
     }
@@ -40,7 +42,8 @@
   "childCount": 4,
   "format": {
     "name": "ExcelTable",
-    "orientation": "portrait"
+    "orientation": "portrait",
+    "paperSize": 9
   },
   "children": [
     {

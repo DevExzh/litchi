@@ -5,6 +5,7 @@ use crate::value::ValueType;
 use std::borrow::Cow;
 
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
+#[cfg(feature = "xlsb")]
 pub(crate) const PIVOT: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cacheId", ValueType::Int),
@@ -25,6 +26,7 @@ pub(crate) const SPARK: &[PropSpec] = &[
 #[derive(Clone)]
 pub(crate) enum Object {
     Merge(String),
+    #[cfg(feature = "xlsb")]
     Pivot {
         name: String,
         cache: u32,
@@ -47,7 +49,9 @@ impl Object {
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Merge(reference) => reference,
-            Self::Pivot { name, .. } | Self::Slicer { name, .. } => name,
+            #[cfg(feature = "xlsb")]
+            Self::Pivot { name, .. } => name,
+            Self::Slicer { name, .. } => name,
             Self::Sparkline { location, .. } => location,
         }
     }
@@ -58,7 +62,9 @@ impl Object {
             return Some(Value::Text(Cow::Borrowed(self.label())));
         }
         Some(match (self, index) {
+            #[cfg(feature = "xlsb")]
             (Self::Pivot { cache, .. }, 1) => Value::Int((*cache).into()),
+            #[cfg(feature = "xlsb")]
             (Self::Pivot { range, .. }, 2) => Value::Text(Cow::Borrowed(range.as_deref()?)),
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),

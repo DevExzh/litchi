@@ -241,7 +241,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Equations are added, set and removed.
             "equation" => (true, true, true),
             "sdt" => (true, false, true),
-            "revision" | "section" => (true, false, false),
+            "revision" => (true, false, false),
+            "section" => (true, true, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -515,11 +516,14 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
             } else if element.name() == "section" {
-                assert!(
-                    property.set() && property.get() && !property.add(),
-                    "section {}",
-                    property.name()
-                );
+                let name = property.name();
+                let read_only = name.starts_with("headerRef")
+                    || name.starts_with("footerRef")
+                    || name == "colSpaces"
+                    || name.starts_with("pgBorders.") && name.matches('.').count() == 2;
+                assert_eq!(property.get(), name != "pgBorders", "{name}");
+                assert_eq!(property.set(), !read_only, "{name}");
+                assert_eq!(property.add(), !read_only, "{name}");
             } else if element.name() == "revision" {
                 assert_eq!(property.set(), property.name() == "action");
                 assert_eq!(property.get(), property.name() != "action");
@@ -990,9 +994,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             );
             // An added cell takes the cell setters; an added sheet takes its
             // tab color and auto-filter.
-            let cell_add = element.name() == "cell"
-                && cell_write
-                && !matches!(property.name(), "clear" | "merge");
+            let cell_add = element.name() == "cell" && (cell_write || link_write);
             let sheet_add =
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
@@ -1034,10 +1036,36 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
         assert!(property.get() && property.set(), "table.{key}");
     }
-    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
+    let operations = pivot.operations();
+    assert!(operations.get && operations.query && operations.set);
+    assert!(!operations.add && !operations.remove);
+    for property in pivot.properties() {
+        assert!(property.get() && !property.add());
+        assert_eq!(
+            property.set(),
+            matches!(
+                property.name(),
+                "name"
+                    | "style"
+                    | "showRowHeaders"
+                    | "showColHeaders"
+                    | "showRowStripes"
+                    | "showColStripes"
+                    | "showLastColumn"
+                    | "rowGrandTotals"
+                    | "colGrandTotals"
+                    | "grandTotalCaption"
+                    | "layout"
+                    | "subtotals"
+                    | "blankRows"
+                    | "grandTotals"
+            )
+        );
+    }
+    // Merged ranges, sparklines and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::PivotTable,
         litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {

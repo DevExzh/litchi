@@ -3335,6 +3335,7 @@ impl Element {
                     self.data().canonical,
                     "workbook"
                         | "table"
+                        | "pivottable"
                         | "cell"
                         | "range"
                         | "sheet"
@@ -3479,7 +3480,8 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "picture"
+                    "section"
+                        | "picture"
                         | "chart"
                         | "equation"
                         | "smartart"

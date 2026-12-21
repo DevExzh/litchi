@@ -446,7 +446,7 @@ impl<'a> Source<'a> {
             #[cfg(feature = "xls")]
             Self::Xls(ref props) => props.get(index),
             #[cfg(feature = "doc")]
-            Self::Doc(ref props) => props.get(index),
+            Self::Doc(ref mut props) => props.get(index),
             #[cfg(feature = "ods")]
             Self::Ods(ref props) => props.get(index),
             #[cfg(feature = "odt")]
