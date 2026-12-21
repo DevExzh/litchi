@@ -367,7 +367,7 @@ impl SourceWorksheet {
         )
     }
 
-    /// Printed sections, page setup and manual break metadata outside the cell grid.
+    /// Printed sections, page setup and break metadata outside the cell grid.
     pub fn print_details(&self) -> Result<crate::sheet::settings::PrintDetails> {
         self.finish_result(
             self.blocks()

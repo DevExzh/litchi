@@ -1328,8 +1328,8 @@ fn direct_calculation_print_and_protection_properties() {
                 &[
                     ("paperSize", "9"),
                     ("fitToPage", "1x0"),
-                    ("rowBreaks", "3,9"),
-                    ("colBreaks", "2"),
+                    ("rowBreaks", "2,4,8"),
+                    ("colBreaks", "1"),
                 ],
             );
             if strong {

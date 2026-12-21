@@ -598,6 +598,8 @@ fn validations_autofilter_and_breaks() {
             prop(&file, "/Sheet1/autofilter", "range").as_deref(),
             Some("A1:C10")
         );
+        assert_eq!(prop(&file, "/Sheet1", "rowBreaks").as_deref(), Some("20"));
+        assert_eq!(prop(&file, "/Sheet1", "colBreaks").as_deref(), Some("3"));
         assert_eq!(
             prop(&file, "/Sheet1/rowbreak[1]", "row").as_deref(),
             Some("20")

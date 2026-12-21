@@ -303,15 +303,15 @@ pub(crate) struct SheetSettings {
     verifier: Option<xlsx::sheet_protection::ProtectionPasswordVerifier>,
 }
 
-fn manual_breaks(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {
+fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {
     use std::fmt::Write;
     let mut text = String::new();
-    for b in collection?.breaks().iter().filter(|b| b.is_manual()) {
+    for b in collection?.breaks() {
         if !text.is_empty() {
             text.push(',');
         }
-        // ECMA-376 §18.3.1.3. A break sits above or left of its zero-based id.
-        write!(text, "{}", b.id() + 1).ok()?;
+        // Match the raw brk@id used by rowbreak.row and colbreak.col.
+        write!(text, "{}", b.id()).ok()?;
     }
     (!text.is_empty()).then(|| owned(text))
 }
@@ -327,8 +327,8 @@ impl SheetSettings {
         match slot {
             0 => self.paper.map(int),
             1 => self.fit.map(|(w, h)| owned(format!("{w}x{h}"))),
-            2 => manual_breaks(self.breaks.horizontal()),
-            3 => manual_breaks(self.breaks.vertical()),
+            2 => break_ids(self.breaks.horizontal()),
+            3 => break_ids(self.breaks.vertical()),
             _ => Some(match (slot, self.verifier.as_ref()?) {
                 (4, Legacy(n)) => owned(format!("{n:04X}")),
                 (5, Strong(v)) => owned(v.algorithm_name().to_owned()),
