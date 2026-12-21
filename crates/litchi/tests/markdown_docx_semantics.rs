@@ -185,11 +185,35 @@ fn source_path_mce_projection_matches_eager_markdown() {
 }
 
 #[test]
-fn unsupported_link_placement_metadata_is_refused() {
+fn target_frame_leaves_the_markdown_destination_unchanged() {
     let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:hyperlink r:id="rIdLink" w:tgtFrame="_blank"><w:r><w:t>site</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#;
-    let (_temporary, routes) = routes(&docx(document_xml));
-    for (route, file) in &routes {
-        assert_refused(file.to_markdown(), "w:tgtFrame", route);
+    assert_markdown(document_xml, "[site](<https://example.test/a%20b>)\n\n");
+}
+
+#[test]
+fn innermost_link_owns_its_runs_and_proofing_marks_are_invisible() {
+    let inner = r#"<w:hyperlink r:id="rIdLink" w:anchor="part" w:tooltip="tip"><w:r><w:t>on</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:t>e</w:t></w:r><w:proofErr w:type="spellEnd"></w:proofErr></w:hyperlink>"#;
+    assert_markdown(
+        &body_document(&format!(
+            r#"<w:p><w:hyperlink w:anchor="outer">{inner}</w:hyperlink></w:p><w:p><w:hyperlink w:anchor="outer"><w:r><w:t>a</w:t></w:r>{inner}<w:r><w:t>b</w:t></w:r></w:hyperlink></w:p>"#
+        )),
+        "[one](<https://example.test/a%20b#part> \"tip\")\n\n[a](<#outer>)[one](<https://example.test/a%20b#part> \"tip\")[b](<#outer>)\n\n",
+    );
+}
+
+#[test]
+fn unknown_hyperlink_children_are_still_refused() {
+    for child in [
+        r#"<x:proofErr xmlns:x="urn:foreign"/>"#,
+        "<w:proofErr>unexpected</w:proofErr>",
+    ] {
+        let document_xml = body_document(&format!(
+            r#"<w:p><w:hyperlink w:anchor="part"><w:r><w:t>link</w:t></w:r>{child}</w:hyperlink></w:p>"#,
+        ));
+        let (_temporary, routes) = routes(&docx(&document_xml));
+        for (route, file) in &routes {
+            assert_refused(file.to_markdown(), "hyperlink children", route);
+        }
     }
 }
 
@@ -346,14 +370,59 @@ fn hyperlink_fields_become_links() {
 }
 
 #[test]
-fn hyperlink_field_crossing_a_paragraph_mark_is_refused() {
+fn hyperlink_field_crossing_a_paragraph_mark_links_each_result() {
     let document_xml = body_document(
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     );
-    let (_temporary, routes) = routes(&docx(&document_xml));
-    for (route, file) in &routes {
-        assert_refused(file.to_markdown(), "crosses a paragraph mark", route);
+    assert_markdown(
+        &document_xml,
+        "[one](<https://example.test/x>)\n\n[two](<https://example.test/x>)\n\n",
+    );
+}
+
+#[test]
+fn split_link_instruction_with_end_at_start_of_next_paragraph() {
+    let field = complex_field(
+        r#" HYPERLINK "https://example.test/a b" \l "ch</w:instrText></w:r><w:r><w:instrText>apter" \o "say \"hi\"" \t "_blank" \h "#,
+        Some("<w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p><w:p>"),
+    );
+    let next = complex_field(
+        r#" HYPERLINK \l "last" "#,
+        Some("<w:r><w:t>three</w:t></w:r>"),
+    );
+    assert_markdown(
+        &body_document(&format!("<w:p>{field}{next}</w:p>")),
+        "[one](<https://example.test/a%20b#chapter> \"say \\\"hi\\\"\")\n\n[two](<https://example.test/a%20b#chapter> \"say \\\"hi\\\"\")\n\n[three](<#last>)\n\n",
+    );
+}
+
+#[test]
+fn a_hyperlink_cannot_leak_into_another_story() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK\l "part"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>open</w:t></w:r></w:p>"#,
+    );
+    let file = litchi::open_bytes(docx(&document_xml)).unwrap();
+    assert_refused(file.to_markdown(), "without an end", "bytes");
+}
+
+#[test]
+fn bare_hyperlink_shows_cached_error_but_a_malformed_target_is_refused() {
+    for instruction in [" HYPERLINK ", r" HYPERLINK \* MERGEFORMAT "] {
+        let field = complex_field(
+            instruction,
+            Some("<w:r><w:t>Error! Hyperlink reference not valid.</w:t></w:r>"),
+        );
+        assert_markdown(
+            &body_document(&format!("<w:p>{field}</w:p>")),
+            "Error\\! Hyperlink reference not valid.\n\n",
+        );
     }
+    let field = complex_field(
+        r#"HYPERLINK \l "broken"#,
+        Some("<w:r><w:t>link</w:t></w:r>"),
+    );
+    let file = litchi::open_bytes(docx(&body_document(&format!("<w:p>{field}</w:p>")))).unwrap();
+    assert_refused(file.to_markdown(), "target", "bytes");
 }
 
 #[test]
