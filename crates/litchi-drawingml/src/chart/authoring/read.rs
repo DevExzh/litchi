@@ -359,7 +359,9 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             },
             Axis::Value(axis) => {
                 value_axes += 1;
-                if value_axes > 1 && !xy {
+                // The authored secondary scale has its own defaults. Other
+                // producers retain their existing last-axis projection.
+                if value_axes > 1 && !xy && axis.common.axis_id == super::SECONDARY_VALUE_ID {
                     continue;
                 }
                 // A scatter chart's first value axis is its horizontal one.

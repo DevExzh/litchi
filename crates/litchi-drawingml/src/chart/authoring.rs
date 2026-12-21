@@ -74,6 +74,8 @@ pub const MAX_TEXT_BYTES: usize = 32_767;
 const CATEGORY_AXIS_ID: u32 = 500_000_001;
 const VALUE_AXIS_ID: u32 = 500_000_002;
 const SERIES_AXIS_ID: u32 = 500_000_003;
+const SECONDARY_CATEGORY_ID: u32 = 500_000_004;
+const SECONDARY_VALUE_ID: u32 = 500_000_005;
 
 /// A chart family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1739,8 +1741,8 @@ impl Spec {
         if self.secondary.is_empty() {
             plot_area.type_groups = groups;
         } else {
-            let x = SERIES_AXIS_ID + 1;
-            let y = x + 1;
+            let x = SECONDARY_CATEGORY_ID;
+            let y = SECONDARY_VALUE_ID;
             let horizontal = self.variant.kind == Kind::Bar;
             let mut category = CategoryAxis::new(
                 x,
