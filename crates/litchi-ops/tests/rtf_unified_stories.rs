@@ -694,3 +694,44 @@ fn picture_removal_runs_split_at_the_native_cap() {
         sequential.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn local_style_properties_resolve_resources_and_skip_absent_paragraphs() {
+    let input = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red32\green64\blue128;}{\stylesheet{\s0 Normal;}{\s1\sbasedon0\snext0\qc\sb120\keepn\outlinelevel2\b\f0\fs32\cf1 Heading;}{\*\cs10\i\uldb\expndtw30 Emph;}}\pard\widctlpar\outlinelevel2 Hello}";
+    let file = open_bytes(input).unwrap();
+    for (key, expected) in [
+        ("basedOn", "Normal"),
+        ("next", "Normal"),
+        ("align", "center"),
+        ("spaceBefore", "6pt"),
+        ("keepNext", "true"),
+        ("outlineLvl", "2"),
+        ("bold", "true"),
+        ("size", "16pt"),
+        ("font", "Arial"),
+        ("color", "#204080"),
+    ] {
+        assert_eq!(
+            property(&file, "/styles/Heading", key).as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    assert_eq!(property(&file, "/styles/Emph", "align"), None);
+    assert_eq!(
+        property(&file, "/styles/Emph", "underline").as_deref(),
+        Some("double")
+    );
+    assert_eq!(
+        property(&file, "/styles/Emph", "charSpacing").as_deref(),
+        Some("1.5pt")
+    );
+    assert_eq!(
+        property(&file, "/body/p[1]", "widowControl").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        property(&file, "/body/p[1]", "outlineLvl").as_deref(),
+        Some("2")
+    );
+}

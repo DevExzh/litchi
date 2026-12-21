@@ -196,7 +196,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
         )
         .with_format(FileFormat::Rtf));
     }
-    let text = add_text(node.props())?;
+    let props = node.props();
+    let mut run = RunFormatPatch::new();
+    let properties = paragraph_fields(props, Some(&mut run))?;
+    let text = properties.text.unwrap_or_default();
+    if !run.is_empty() && text.is_empty() {
+        return Err(Error::new(
+            Code::MissingProperty,
+            "RTF character formatting requires nonempty paragraph text",
+        )
+        .with_property_wire("text")
+        .with_format(FileFormat::Rtf));
+    }
     let count = file.0.package.paragraph_count();
     let position = add_position(file, count, node.placement())?;
 
@@ -223,9 +234,21 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(Error::from)?;
     let options = EditOptions::new().semantic_limits(native_limits);
     let mut edit = file.0.package.edit_with_options(options);
-    edit.insert_paragraph(Position::new(position), text)
+    let native =
+        if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
+            edit.commit_formatted_paragraph(
+                Position::new(position),
+                text,
+                properties.alignment,
+                properties.layout.unwrap_or_default(),
+                run,
+            )
+        } else {
+            edit.insert_paragraph(Position::new(position), text)
+                .map_err(Error::from)?;
+            edit.commit()
+        }
         .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
 
     let changed = native.diagnostics().changed();
     let operation_count = native.diagnostics().operation_count();
@@ -398,38 +421,6 @@ fn run_sibling_position(node: Node<'_>, paragraph: Position) -> Result<usize> {
             Code::UnsupportedType,
             "RTF run placement target has no source position",
         )
-        .with_format(FileFormat::Rtf)
-    })
-}
-
-fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
-    if props.is_empty() {
-        return Ok("");
-    }
-    if props.len() != 1 {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "RTF paragraph additions accept exactly one `text` property",
-        )
-        .with_format(FileFormat::Rtf));
-    }
-    let Some((key, value)) = props.iter().next() else {
-        unreachable!("the length check above admits one property")
-    };
-    if !key.eq_ignore_ascii_case("text") {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "the requested RTF add property is not supported",
-        )
-        .with_property_wire(key.as_str().to_owned())
-        .with_format(FileFormat::Rtf));
-    }
-    value.as_text().ok_or_else(|| {
-        Error::new(
-            Code::InvalidValue,
-            "RTF paragraph text requires a text property value",
-        )
-        .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Rtf)
     })
 }
@@ -1029,36 +1020,101 @@ fn run_format_patch(props: &Props<'_>) -> Result<RunFormatPatch> {
         let name = key.as_str();
         if name.eq_ignore_ascii_case("text") {
             continue;
-        } else if name.eq_ignore_ascii_case("bold") {
-            patch = patch.with_bold(run_bool(value, "bold")?);
-        } else if name.eq_ignore_ascii_case("italic") {
-            patch = patch.with_italic(run_bool(value, "italic")?);
-        } else if name.eq_ignore_ascii_case("underline") {
-            patch = patch.with_underline(run_underline(value)?);
-        } else if name.eq_ignore_ascii_case("size") {
-            patch = patch.with_size(run_size(value)?);
-        } else if name.eq_ignore_ascii_case("strike") {
-            patch = patch.with_strike(run_bool(value, "strike")?);
-        } else if name.eq_ignore_ascii_case("dstrike") {
-            patch = patch.with_double_strike(run_bool(value, "dstrike")?);
-        } else if name.eq_ignore_ascii_case("vanish") {
-            patch = patch.with_hidden(run_bool(value, "vanish")?);
-        } else if name.eq_ignore_ascii_case("caps") {
-            patch = patch.with_all_caps(run_bool(value, "caps")?);
-        } else if name.eq_ignore_ascii_case("smallcaps") {
-            patch = patch.with_small_caps(run_bool(value, "smallcaps")?);
-        } else if name.eq_ignore_ascii_case("outline") {
-            patch = patch.with_outline(run_bool(value, "outline")?);
-        } else {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "the requested RTF run property is not writable",
-            )
-            .with_property_wire(name.to_owned())
-            .with_format(FileFormat::Rtf));
         }
+        patch = run_property(patch, name, value)?;
     }
     Ok(patch)
+}
+
+fn run_property(
+    patch: RunFormatPatch,
+    name: &str,
+    value: &PropValue<'_>,
+) -> Result<RunFormatPatch> {
+    use litchi_rtf::edit::Script;
+    let Some((index, spec)) = super::spec::RUN_PROPS
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.access.add && p.name.eq_ignore_ascii_case(name))
+    else {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "the requested RTF run property is not writable",
+        )
+        .with_property_wire(name.to_owned())
+        .with_format(FileFormat::Rtf));
+    };
+    let flag = || run_bool(value, spec.name);
+    Ok(match index {
+        2 => patch.with_size(run_size(value)?),
+        3 => patch.with_bold(flag()?),
+        4 => patch.with_italic(flag()?),
+        6 => patch.with_underline(run_underline(value)?),
+        7 => patch.with_strike(flag()?),
+        8 => patch.with_double_strike(flag()?),
+        9 => patch.with_hidden(flag()?),
+        10 => patch.with_all_caps(flag()?),
+        11 => patch.with_small_caps(flag()?),
+        12 => patch.with_outline(flag()?),
+        14..=16 => {
+            let script = match index {
+                14 => {
+                    if flag()? {
+                        Script::Super
+                    } else {
+                        Script::ClearSuper
+                    }
+                },
+                15 => {
+                    if flag()? {
+                        Script::Sub
+                    } else {
+                        Script::ClearSub
+                    }
+                },
+                _ => value
+                    .with_coerced(spec.ty, |v| match v {
+                        Some(Scalar::Token("superscript")) => Ok(Script::Super),
+                        Some(Scalar::Token("subscript")) => Ok(Script::Sub),
+                        Some(Scalar::Token("baseline")) => Ok(Script::Normal),
+                        _ => Err(Error::new(
+                            Code::InvalidValue,
+                            "expected an RTF script placement",
+                        )),
+                    })
+                    .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
+            };
+            if let Some(prior) = patch.script() {
+                if prior.resolve(script) != script.resolve(prior) {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "conflicting RTF script placements",
+                    )
+                    .with_format(FileFormat::Rtf)
+                    .with_property_wire(spec.name));
+                }
+                patch.with_script(prior.resolve(script))
+            } else {
+                patch.with_script(script)
+            }
+        },
+        17 => {
+            let twips = paragraph_twips(value, spec.name, false)?;
+            let spacing = i16::try_from(twips)
+                .ok()
+                .filter(|n| n.unsigned_abs() <= 31_680)
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::InvalidValue,
+                        "RTF character spacing exceeds the supported range",
+                    )
+                    .with_format(FileFormat::Rtf)
+                    .with_property_wire(spec.name)
+                })?;
+            patch.with_expansion(litchi_rtf::text::Expansion::Twips(spacing))
+        },
+        _ => unreachable!("all writable run formatting properties are handled"),
+    })
 }
 
 fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
@@ -1547,18 +1603,34 @@ struct ParagraphProperties<'a> {
 }
 
 fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<'a>> {
-    for (key, _) in props.iter() {
-        let supported = key.eq_ignore_ascii_case("text")
-            || key.eq_ignore_ascii_case("align")
-            || key.eq_ignore_ascii_case("spaceBefore")
-            || key.eq_ignore_ascii_case("spaceAfter")
-            || key.eq_ignore_ascii_case("indent")
-            || key.eq_ignore_ascii_case("rightIndent")
-            || key.eq_ignore_ascii_case("firstLineIndent")
-            || key.eq_ignore_ascii_case("keepNext")
-            || key.eq_ignore_ascii_case("keepLines")
-            || key.eq_ignore_ascii_case("pageBreakBefore");
+    paragraph_fields(props, None)
+}
+
+fn paragraph_fields<'a>(
+    props: &'a Props<'_>,
+    mut initial: Option<&mut RunFormatPatch>,
+) -> Result<ParagraphProperties<'a>> {
+    let mut has_text = false;
+    for (key, value) in props.iter() {
+        if initial.is_some()
+            && key.eq_ignore_ascii_case("text")
+            && std::mem::replace(&mut has_text, true)
+        {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "RTF paragraph additions accept one text assignment",
+            )
+            .with_property_wire("text")
+            .with_format(FileFormat::Rtf));
+        }
+        let supported = super::spec::PARAGRAPH_PROPS
+            .iter()
+            .any(|p| p.access.set && key.eq_ignore_ascii_case(p.name));
         if !supported {
+            if let Some(run) = initial.as_deref_mut() {
+                *run = run_property(*run, key.as_str(), value)?;
+                continue;
+            }
             return Err(Error::new(
                 Code::UnsupportedCapability,
                 "the requested RTF property is not writable",
@@ -1579,6 +1651,13 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
         })
     });
     let text = text.transpose()?;
+    if initial.is_some() && (props.is_empty() || (props.len() == 1 && text.is_some())) {
+        return Ok(ParagraphProperties {
+            text,
+            alignment: None,
+            layout: None,
+        });
+    }
     let alignment = props
         .get(crate::Key::wire("align"))
         .map(|value| paragraph_alignment(value));
@@ -1619,7 +1698,7 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
         has_layout = true;
     }
 
-    if text.is_none() && alignment.is_none() && !has_layout {
+    if initial.is_none() && text.is_none() && alignment.is_none() && !has_layout {
         return Err(Error::new(
             Code::UnsupportedCapability,
             "RTF paragraph writes require a `text`, `align`, or layout property",

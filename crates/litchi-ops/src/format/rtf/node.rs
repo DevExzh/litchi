@@ -575,7 +575,7 @@ impl<'a> Props<'a> {
     )]
     pub(crate) fn get(&self, index: usize) -> Option<crate::node::Value<'a>> {
         use crate::node::Value;
-        use crate::value::{Color, Length};
+        use crate::value::Length;
         let int = |value: usize| i64::try_from(value).ok().map(Value::Int);
         match *self {
             Self::Paragraph { doc, paragraph } => {
@@ -606,6 +606,10 @@ impl<'a> Props<'a> {
                     12 => format
                         .list_level()
                         .map(|level| Value::Int(i64::from(level))),
+                    13 => format
+                        .outline_level()
+                        .map(|level| Value::Int(i64::from(level))),
+                    14 => Some(Value::Bool(format.widow_control())),
                     _ => None,
                 }
             },
@@ -621,15 +625,7 @@ impl<'a> Props<'a> {
                     )))),
                     3 => Some(Value::Bool(format.bold())),
                     4 => Some(Value::Bool(format.italic())),
-                    5 => format.foreground().and_then(|value| match value {
-                        litchi_rtf::color::Value::Automatic => Some(Value::Color(Color::AUTO)),
-                        litchi_rtf::color::Value::Rgb(color) => Some(Value::Color(Color::rgb(
-                            color.red(),
-                            color.green(),
-                            color.blue(),
-                        ))),
-                        _ => None,
-                    }),
+                    5 => paint(format.foreground()?),
                     6 => Some(Value::Token(super::underline_name(format.underline()))),
                     7 => Some(Value::Bool(format.strike())),
                     8 => Some(Value::Bool(format.double_strike())),
@@ -641,6 +637,15 @@ impl<'a> Props<'a> {
                         super::stories::style_name(doc, litchi_rtf::style::Kind::Character, id)
                             .map(|name| Value::Text(Cow::Borrowed(name)))
                     }),
+                    14 => Some(Value::Bool(
+                        format.baseline() == litchi_rtf::text::Baseline::Superscript,
+                    )),
+                    15 => Some(Value::Bool(
+                        format.baseline() == litchi_rtf::text::Baseline::Subscript,
+                    )),
+                    16 => Some(script(format)),
+                    17 => Some(spacing(format)),
+                    18 => paint(format.highlight()?),
                     _ => None,
                 }
             },
@@ -747,6 +752,7 @@ impl<'a> Props<'a> {
                 _ => None,
             },
             Self::Style { doc, style } => {
+                let f = doc.0.package.body().style_format(style);
                 let named = |id: Option<u16>| {
                     id.and_then(|id| super::stories::style_name(doc, style.style_type, id))
                         .map(|name| Value::Text(Cow::Borrowed(name)))
@@ -762,6 +768,38 @@ impl<'a> Props<'a> {
                     2 => Some(Value::Int(i64::from(style.id))),
                     3 => named(style.based_on),
                     4 => named(style.next_style),
+                    5 => Some(Value::Token(super::alignment_name(
+                        style.paragraph.as_ref()?.alignment,
+                    ))),
+                    6 => Some(Value::Length(Length::from_twips(
+                        style.paragraph.as_ref()?.spacing.before,
+                    ))),
+                    7 => Some(Value::Length(Length::from_twips(
+                        style.paragraph.as_ref()?.spacing.after,
+                    ))),
+                    8 => Some(Value::Bool(style.paragraph.as_ref()?.keep_together)),
+                    9 => Some(Value::Bool(style.paragraph.as_ref()?.keep_next)),
+                    10 => Some(Value::Bool(style.paragraph.as_ref()?.page_break_before)),
+                    11 => Some(Value::Bool(style.paragraph.as_ref()?.widow_control)),
+                    12 => Some(Value::Int(i64::from(
+                        style.paragraph.as_ref()?.outline_level?,
+                    ))),
+                    13 => Some(Value::Text(Cow::Borrowed(f.font()?.name()))),
+                    14 => Some(Value::Length(Length::from_half_points(i32::from(
+                        f.size().get(),
+                    )))),
+                    15 => Some(Value::Bool(f.bold())),
+                    16 => Some(Value::Bool(f.italic())),
+                    17 => Some(Value::Token(super::underline_name(f.underline()))),
+                    18 => Some(Value::Bool(f.strike())),
+                    19 => Some(Value::Bool(f.double_strike())),
+                    20 => Some(Value::Bool(f.all_caps())),
+                    21 => Some(Value::Bool(f.small_caps())),
+                    22 => Some(Value::Bool(f.hidden())),
+                    23 => Some(script(f)),
+                    24 => Some(spacing(f)),
+                    25 => paint(f.foreground()?),
+                    26 => paint(f.highlight()?),
                     _ => None,
                 }
             },
@@ -808,7 +846,38 @@ impl<'a> Props<'a> {
     }
 }
 
-/// A nonnegative twips extent as a length; a negative one reads as absent.
+fn paint(value: litchi_rtf::color::Value) -> Option<crate::node::Value<'static>> {
+    use crate::value::Color;
+    Some(crate::node::Value::Color(match value {
+        litchi_rtf::color::Value::Automatic => Color::AUTO,
+        litchi_rtf::color::Value::Rgb(color) => {
+            Color::rgb(color.red(), color.green(), color.blue())
+        },
+        _ => return None,
+    }))
+}
+
+fn script(format: litchi_rtf::text::Format<'_>) -> crate::node::Value<'static> {
+    use litchi_rtf::text::Baseline;
+    crate::node::Value::Token(match format.baseline() {
+        Baseline::Superscript => "superscript",
+        Baseline::Subscript => "subscript",
+        _ => "baseline",
+    })
+}
+
+// RTF 1.9.1 Character Formatting Properties. expnd is in quarter points
+// and expndtw is in twentieths of a point.
+fn spacing(format: litchi_rtf::text::Format<'_>) -> crate::node::Value<'static> {
+    use litchi_rtf::text::Expansion;
+    crate::node::Value::Length(crate::value::Length::from_twips(match format.expansion() {
+        Expansion::None => 0,
+        Expansion::Twips(n) => i32::from(n),
+        Expansion::QuarterPoints(n) => 5 * i32::from(n),
+    }))
+}
+
+/// A nonnegative twips extent as a length. Negative values read as absent.
 fn twips_length(twips: i32) -> Option<crate::node::Value<'static>> {
     (twips >= 0).then(|| crate::node::Value::Length(crate::value::Length::from_twips(twips)))
 }

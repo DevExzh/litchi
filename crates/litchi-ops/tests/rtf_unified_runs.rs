@@ -177,6 +177,10 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
         "caps",
         "smallcaps",
         "outline",
+        "superscript",
+        "subscript",
+        "vertAlign",
+        "charSpacing",
     ];
     for property in run.properties() {
         assert!(property.get());
@@ -336,4 +340,164 @@ fn resolved_fonts_and_colors_are_native_local_values() {
     assert_eq!(property(&file, "/body/p[1]/r[2]", "color"), "auto");
     assert_eq!(texts(&file, "r[color=#FF0000]"), ["Red"]);
     assert_eq!(texts(&file, "r[color=auto]"), ["Auto"]);
+}
+
+#[test]
+fn formatted_paragraphs_are_scoped_and_reversible() {
+    use litchi_ops::{Key, Placement, create};
+    let input = br"{\rtf1\ansi{\*\vendor keep{\b this}}\pard\qr\newfeature42\i Before\par After}";
+    for (source, position) in [
+        (create(FileFormat::Rtf).unwrap(), 0),
+        (open_bytes(input).unwrap(), 0),
+        (open_bytes(input).unwrap(), 1),
+        (open_bytes(input).unwrap(), 2),
+    ] {
+        let before = source.to_bytes().unwrap();
+        let node = NewNode::wire("p")
+            .at(Placement::Position(Position::new(position)))
+            .prop(Key::wire("text"), " 12 {café} 水")
+            .prop(Key::wire("align"), "justify")
+            .prop(Key::wire("spaceBefore"), "6pt")
+            .prop(Key::wire("spaceAfter"), "3pt")
+            .prop(Key::wire("indent"), "12pt")
+            .prop(Key::wire("rightIndent"), "4pt")
+            .prop(Key::wire("firstLineIndent"), "-2pt")
+            .prop(Key::wire("keepLines"), true)
+            .prop(Key::wire("keepNext"), true)
+            .prop(Key::wire("pageBreakBefore"), true)
+            .prop(Key::wire("bold"), true)
+            .prop(Key::wire("italic"), false)
+            .prop(Key::wire("caps"), true)
+            .prop(Key::wire("underline"), "double")
+            .prop(Key::wire("size"), "14pt");
+        let commit = source.edit(|edit| edit.add("/body", node)).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        if before == input {
+            assert!(
+                bytes
+                    .windows(br"\newfeature42".len())
+                    .any(|w| w == br"\newfeature42")
+            );
+            assert!(
+                bytes
+                    .windows(br"{\*\vendor keep{\b this}}".len())
+                    .any(|w| w == br"{\*\vendor keep{\b this}}")
+            );
+        }
+        let reopened = open_bytes(bytes).unwrap();
+        let path = format!("/body/p[{}]", position + 1);
+        for (key, expected) in [
+            ("align", "justify"),
+            ("spaceBefore", "6pt"),
+            ("spaceAfter", "3pt"),
+            ("indent", "12pt"),
+            ("rightIndent", "4pt"),
+            ("firstLineIndent", "-2pt"),
+            ("keepNext", "true"),
+            ("keepLines", "true"),
+            ("pageBreakBefore", "true"),
+        ] {
+            assert_eq!(property(&reopened, &path, key), expected);
+        }
+        assert_eq!(
+            reopened
+                .get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(" 12 {café} 水")
+        );
+        for (key, expected) in [
+            ("bold", "true"),
+            ("italic", "false"),
+            ("caps", "true"),
+            ("size", "14pt"),
+            ("underline", "double"),
+        ] {
+            assert_eq!(property(&reopened, &format!("{path}/r[1]"), key), expected);
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn script_and_spacing_round_trip_on_run_and_initial_text() {
+    use litchi_ops::Key;
+    let input = br"{\rtf1\ansi A{\i\expnd2 B}C}";
+    let path = "/body/p[1]/r[2]";
+    let source = open_bytes(input).unwrap();
+    assert_eq!(property(&source, path, "charSpacing"), "0.5pt");
+    let updated = source
+        .set(
+            path,
+            props! {Key::wire("superscript")=>true,Key::wire("charSpacing")=>"-1pt"},
+        )
+        .unwrap();
+    let reopened = open_bytes(updated.to_bytes().unwrap()).unwrap();
+    assert_eq!(property(&reopened, path, "superscript"), "true");
+    assert_eq!(property(&reopened, path, "italic"), "true");
+    assert_eq!(property(&reopened, path, "charSpacing"), "-1pt");
+    assert_eq!(property(&reopened, "/body/p[1]/r[3]", "charSpacing"), "0pt");
+    let sub = reopened
+        .set(
+            path,
+            props! {Key::wire("vertAlign")=>"sub", Key::wire("text")=>"changed"},
+        )
+        .unwrap();
+    assert_eq!(property(&sub, path, "subscript"), "true");
+    let same = sub
+        .set(path, props! { Key::wire("superscript") => false })
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), sub.to_bytes().unwrap());
+    let normal = sub
+        .set(
+            path,
+            props! { Key::wire("subscript") => false, Key::wire("charSpacing") => "0pt" },
+        )
+        .unwrap();
+    assert_eq!(property(&normal, path, "vertAlign"), "baseline");
+    assert_eq!(property(&normal, path, "charSpacing"), "0pt");
+    assert_eq!(property(&sub, path, "superscript"), "false");
+    assert!(
+        source
+            .set(
+                path,
+                props! {Key::wire("subscript")=>true,Key::wire("superscript")=>true}
+            )
+            .is_err()
+    );
+    assert!(
+        source
+            .set(path, props! {Key::wire("charSpacing")=>"2000pt"})
+            .is_err()
+    );
+    for (kind, parent) in [("p", "/body"), ("r", "/body/p[1]")] {
+        let result = source
+            .add(
+                parent,
+                NewNode::wire(kind)
+                    .prop(Key::wire("text"), "new")
+                    .prop(Key::wire("subscript"), true)
+                    .prop(Key::wire("charSpacing"), "2pt"),
+            )
+            .unwrap();
+        let path = if kind == "p" {
+            "/body/p[2]/r[1]"
+        } else {
+            "/body/p[1]/r[4]"
+        };
+        assert_eq!(property(&result.file, path, "vertAlign"), "subscript");
+        assert_eq!(property(&result.file, path, "charSpacing"), "2pt");
+    }
 }
