@@ -24,13 +24,13 @@ ryu          = { workspace = true }
 xml-minifier = { workspace = true }
 zerocopy     = { workspace = true, features = ["derive"] }
 
-# The Linux font discovery test compares include resolution with fontdb.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-fontconfig-parser = { version = "=0.5.9", default-features = false }
-
 [dev-dependencies]
 quick-xml = { workspace = true }
 tempfile = { workspace = true }
+
+# The Linux font discovery test compares include resolution with fontdb.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+fontconfig-parser = { version = "=0.5.9", default-features = false }
 
 [lints]
 workspace = true
