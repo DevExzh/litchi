@@ -119,6 +119,12 @@ pub(super) fn read(style: &GraphicProperties<'_>, key: Attr) -> Option<Value<'st
         },
         Attr::Padding => {
             let sides = SIDES.map(|k| style.get(k).or_else(|| value.clone()));
+            for side in sides.iter().flatten() {
+                let length = litchi_odf_common::value::parse_length(side.trim()).ok()?;
+                if length.value() < 0.0 {
+                    return None;
+                }
+            }
             if sides.iter().all(|v| v == &sides[0]) {
                 let [first, ..] = sides;
                 return Some(Value::Text(Cow::Owned(first?)));
@@ -131,7 +137,26 @@ pub(super) fn read(style: &GraphicProperties<'_>, key: Attr) -> Option<Value<'st
     }
 }
 
-pub(super) fn stage(changes: &mut Vec<(Attr, String)>, key: Attr, value: Scalar<'_>) -> Result<()> {
+fn already_painted(target: Option<&super::Node<'_>>) -> Result<bool> {
+    let Some(node) = target else { return Ok(false) };
+    let Some(object) = node.object() else {
+        return Ok(false);
+    };
+    let file = node.file();
+    Ok(node.scene().has_stroke(
+        file.content_xml()?,
+        object,
+        file.automatic_styles()?,
+        file.common_styles()?,
+    ))
+}
+
+pub(super) fn stage(
+    changes: &mut Vec<(Attr, String)>,
+    target: Option<&super::Node<'_>>,
+    key: Attr,
+    value: Scalar<'_>,
+) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
     let mut put = |attr, value: &str| changes.push((attr, value.to_owned()));
     match (key, value) {
@@ -152,13 +177,16 @@ pub(super) fn stage(changes: &mut Vec<(Attr, String)>, key: Attr, value: Scalar<
                 if !rgb.is_opaque() || !parsed.transforms().is_empty() {
                     return Err(invalid());
                 }
-                put(key, on);
+                if key != Attr::Stroke || !already_painted(target)? {
+                    put(key, on);
+                }
                 put(color, &rgb.to_string());
             }
         },
         (Attr::StrokeWidth, Scalar::Length(length)) => put(key, &odf_length(length)),
         (Attr::Opacity | Attr::StrokeOpacity, Scalar::Number(n)) => {
-            changes.push((key, format!("{}%", n * 100.0)))
+            let percent = (n * 1_000_000.0).round() / 10_000.0;
+            changes.push((key, format!("{percent}%")))
         },
         (Attr::StrokeLineCap, Scalar::Token(s)) => put(key, if s == "flat" { "butt" } else { s }),
         (Attr::StrokeLineJoin, Scalar::Text(s @ ("round" | "bevel" | "miter"))) => put(key, s),

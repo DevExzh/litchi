@@ -500,11 +500,10 @@ fn edits_never_open_a_replacement_fifo() {
 }
 
 #[test]
-fn graphic_edits_derive_the_presentation_style_and_keep_its_other_children() {
+fn graphic_edits_reuse_the_private_presentation_style_and_keep_its_other_properties() {
     use litchi_ops::Key;
     let file = open("odf/corpus/impress-basic.odp");
     let path = "/slide[1]/shape[1]";
-    let source = content(&file);
     let original = prop(&file, path, "style").unwrap();
     assert_eq!(prop(&file, path, "valign").as_deref(), Some("center"));
     let commit = file
@@ -530,13 +529,10 @@ fn graphic_edits_derive_the_presentation_style_and_keep_its_other_children() {
     let changed = reopen(commit.file());
     let xml = content(&changed);
     let derived = prop(&changed, path, "style").unwrap();
-    assert_ne!(derived, original);
+    assert_eq!(derived, original);
     assert!(xml.contains(&format!("presentation:style-name=\"{derived}\"")));
-    let start = source
-        .find(&format!("<style:style style:name=\"{original}\""))
-        .unwrap();
-    let end = start + source[start..].find("</style:style>").unwrap();
-    assert!(xml.contains(&source[start..end]));
+    assert!(xml.contains(r#"style:parent-style-name="Default-title""#));
+    assert!(xml.contains(r#"fo:min-height="2.916cm""#));
     assert!(xml.contains("draw:opacity=\"35%\""));
     assert_eq!(
         changed
@@ -691,8 +687,8 @@ fn connector_references_and_shared_graphic_styles_use_document_prefixes() {
         ("shape", "curve"),
         ("startShape", "a"),
         ("endShape", "b"),
-        ("startIdx", "1"),
-        ("endIdx", "3"),
+        ("startIdx", "3"),
+        ("endIdx", "1"),
     ] {
         assert_eq!(prop(&file, path, key).as_deref(), Some(value));
     }
@@ -713,4 +709,213 @@ fn connector_references_and_shared_graphic_styles_use_document_prefixes() {
         Some("#112233")
     );
     assert_eq!(content(&saved).matches("fo:text-align=").count(), 2);
+}
+
+fn drawing_with_styles(styles: &str, objects: &str, common: &str) -> File {
+    use litchi_odp::core::{PackageWriter, StreamingArchiveLimits};
+    let namespaces = concat!(
+        r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" "#,
+        r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" "#,
+        r#"xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" office:version="1.3""#
+    );
+    let xml = format!(
+        r#"<office:document-content {namespaces}><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:presentation><draw:page draw:name="A">{objects}</draw:page></office:presentation></office:body></office:document-content>"#
+    );
+    let common = format!(
+        "<office:document-styles {namespaces}><office:styles>{common}</office:styles></office:document-styles>"
+    );
+    let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.presentation")
+        .unwrap();
+    writer.add_file("content.xml", xml.as_bytes()).unwrap();
+    writer.add_file("styles.xml", common.as_bytes()).unwrap();
+    litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn outline_colour_preserves_local_and_inherited_dashes() {
+    use litchi_ops::Key;
+    let file = drawing_with_styles(
+        r#"<style:style style:name="local" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="Fine"/></style:style>
+        <style:style style:name="inherited" style:family="graphic" style:parent-style-name="parent"/>
+        <style:style style:name="off" style:family="graphic" style:parent-style-name="parent"><style:graphic-properties draw:stroke="none"/></style:style>"#,
+        r#"<draw:rect draw:style-name="local"/><draw:rect draw:style-name="inherited"/><draw:rect draw:style-name="off"/><draw:rect draw:style-name="parent"/><draw:rect/>"#,
+        r#"<style:style style:name="parent" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="Fine"/></style:style>"#,
+    );
+    for (index, solid) in [(1, 0), (2, 0), (3, 1), (4, 0), (5, 1)] {
+        let path = format!("/slide[1]/shape[{index}]");
+        let edited = reopen(
+            &file
+                .set(path.as_str(), props! {Key::wire("line") => "ff0000"})
+                .unwrap(),
+        );
+        let xml = content(&edited);
+        assert_eq!(
+            xml.matches("draw:stroke=\"solid\"").count(),
+            solid,
+            "{path}: {xml}"
+        );
+        assert!(xml.contains("draw:stroke=\"dash\" draw:stroke-dash=\"Fine\""));
+        assert_eq!(prop(&edited, &path, "line").as_deref(), Some("#FF0000"));
+    }
+}
+
+#[test]
+fn repeated_style_edits_preserve_identity_and_compact_percentages() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    let file = drawing_with_styles(
+        r#"<style:style style:name="only" style:family="graphic"/>"#,
+        r#"<draw:rect draw:style-name="only"/><draw:frame draw:style-name="other" presentation:style-name="title"/>"#,
+        "",
+    );
+    let commit = file
+        .edit(|tx| {
+            tx.set(path, props! { Key::wire("opacity") => 0.07 })?;
+            tx.set(path, props! { Key::wire("lineOpacity") => 0.3 })?;
+            Ok(())
+        })
+        .unwrap();
+    let edited = reopen(commit.file());
+    let xml = content(&edited);
+    assert_eq!(xml.matches("<style:style ").count(), 1, "{xml}");
+    assert!(xml.contains("draw:opacity=\"7%\""));
+    assert!(xml.contains("svg:stroke-opacity=\"30%\""));
+    assert_eq!(prop(&edited, path, "style").as_deref(), Some("only"));
+    let error = edited
+        .set("/slide[1]/shape[2]", props! {Key::wire("fill")=>"abcdef"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(prop(&open("odf/odp/tdf169979.odp"), path, "margin").is_none());
+}
+
+#[test]
+fn transformed_position_updates_both_coordinates_without_losing_rotation() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    let file = drawing_with_styles(
+        "",
+        r#"<draw:custom-shape draw:transform="rotate (0.5) translate (3cm 5cm)"/>"#,
+        "",
+    );
+    let x = file.set(path, props! {Key::wire("x") => "2cm"}).unwrap();
+    assert!(content(&x).contains("rotate (0.5) translate (2cm 5cm)"));
+    let both = reopen(
+        &x.set(
+            path,
+            props! {Key::wire("x") => "1cm",Key::wire("y") => "-4cm"},
+        )
+        .unwrap(),
+    );
+    let xml = content(&both);
+    assert!(xml.contains("rotate (0.5) translate (1cm -4cm)"), "{xml}");
+    assert!(!xml.contains("svg:x=") && !xml.contains("svg:y="));
+    assert_eq!(prop(&both, path, "x").as_deref(), Some("1cm"));
+    assert_eq!(prop(&both, path, "y").as_deref(), Some("-4cm"));
+}
+
+#[test]
+fn presentation_writes_validate_each_key_and_undo_as_one_edit() {
+    use litchi_ops::Key;
+    let file = open("odf/corpus/impress-basic.odp");
+    for (key, value, code) in [
+        ("opacity", "0", Code::UnsupportedProperty),
+        ("show.loop", "wrong", Code::InvalidValue),
+        ("show.pause", "00:00:05", Code::InvalidValue),
+        ("show.startPage", "missing", Code::InvalidValue),
+    ] {
+        let error = file.set("/", props! {Key::wire(key)=>value}).unwrap_err();
+        assert_eq!(error.code(), code, "{key}");
+        assert_eq!(error.property_wire(), Some(key));
+    }
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                "/",
+                props! {Key::wire("title")=>"Together",Key::wire("show.loop")=>true},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let saved = reopen(commit.file());
+    assert_eq!(prop(&saved, "/", "title").as_deref(), Some("Together"));
+    assert_eq!(prop(&saved, "/", "show.loop").as_deref(), Some("true"));
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn matching_batch_edits_share_one_style_and_keep_nested_references() {
+    use litchi_ops::Key;
+    let file = drawing_with_styles(
+        r#"<style:style style:name="both" style:family="graphic"/>
+        <style:style style:name="nested" style:family="graphic"/>"#,
+        r#"<draw:rect draw:style-name="both"/><draw:rect draw:style-name="both"/>
+        <draw:rect draw:style-name="nested"/><draw:g><draw:rect draw:style-name="n&#101;sted"/></draw:g>"#,
+        "",
+    );
+    let commit = file
+        .edit(|tx| {
+            for index in 1..=3 {
+                tx.set(
+                    format!("/slide[1]/shape[{index}]").as_str(),
+                    props! {Key::wire("fill") => "ABCDEF"},
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let changed = reopen(commit.file());
+    assert_eq!(content(&changed).matches("<style:style ").count(), 3);
+    for index in 1..=3 {
+        let path = format!("/slide[1]/shape[{index}]");
+        assert_eq!(prop(&changed, &path, "fill").as_deref(), Some("#ABCDEF"));
+    }
+    assert_eq!(prop(&changed, "/slide[1]/group[1]/shape[1]", "fill"), None);
+}
+
+#[test]
+fn connectors_report_presets_and_preserve_custom_glue_points() {
+    let file = drawing_with_styles(
+        "",
+        r#"<draw:rect draw:id="a"/>
+        <draw:connector draw:start-shape="a" draw:end-shape="a" draw:end-glue-point="7"/>
+        <draw:connector draw:type="line"/><draw:connector draw:type="lines"/>"#,
+        "",
+    );
+    for (i, expected) in [(1, "elbow"), (2, "straight"), (3, "elbow")] {
+        assert_eq!(
+            prop(&file, &format!("/slide[1]/connector[{i}]"), "shape").as_deref(),
+            Some(expected)
+        );
+    }
+    assert_eq!(
+        prop(&file, "/slide[1]/connector[1]", "startIdx").as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        prop(&file, "/slide[1]/connector[1]", "endIdx").as_deref(),
+        Some("7")
+    );
+}
+
+#[test]
+fn indented_flat_styles_support_graphic_and_text_edits() {
+    use litchi_ops::Key;
+    let file = open("libreoffice-core/xmloff/qa/unit/data/theme.fodp");
+    let path = "/slide[1]/shape[1]";
+    let saved = reopen(
+        &file
+            .set(
+                path,
+                props! {Key::wire("fill") => "AABBCC",Key::wire("bold") => true},
+            )
+            .unwrap_or_else(|e| panic!("{}", e.message())),
+    );
+    assert_eq!(prop(&saved, path, "fill").as_deref(), Some("#AABBCC"));
+    assert_eq!(prop(&saved, path, "bold").as_deref(), Some("true"));
+    assert_eq!(text(&saved, path), text(&file, path));
 }

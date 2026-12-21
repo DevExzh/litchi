@@ -788,15 +788,41 @@ impl<'a> Props<'a> {
                 if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>
             {
                 let (local, spec) = super::spec::ENDPOINTS[index - super::spec::GROUP_PROPS.len()];
-                let value = file.scene().ok()?.connector_attribute(
-                    file.content_xml().ok()?,
-                    object,
-                    local,
-                )?;
-                match spec.ty {
-                    crate::value::ValueType::Int => value.parse().ok().map(Value::Int),
-                    _ => owned(Some(value)),
+                let scene = file.scene().ok()?;
+                let xml = file.content_xml().ok()?;
+                let get = |attr| scene.connector_attribute(xml, object, attr);
+                let value = get(local);
+                // ODF 1.3 Part 3 §§19.187, 19.229.2. Rectangular glue points
+                // run clockwise from the top. PPTX counts left before right.
+                if local == "type" {
+                    let shape = match value.as_deref() {
+                        Some("line") => "straight",
+                        Some("curve") => "curve",
+                        None if object.kind() == ObjectKind::Line => "straight",
+                        Some("standard" | "lines") | None => "elbow",
+                        _ => return None,
+                    };
+                    return text(Some(shape));
                 }
+                if matches!(spec.ty, crate::value::ValueType::Int) {
+                    let idx = match value {
+                        Some(value) => value.parse::<u32>().ok()?,
+                        None => {
+                            get(if local == "start-glue-point" {
+                                "start-shape"
+                            } else {
+                                "end-shape"
+                            })?;
+                            0
+                        },
+                    };
+                    return Some(Value::Int(i64::from(match idx {
+                        1 => 3,
+                        3 => 1,
+                        other => other,
+                    })));
+                }
+                owned(value)
             },
             PropValues::Object(object, story, file, _) => match object_value(object, key) {
                 Some(value) => Some(value),
@@ -978,8 +1004,8 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
         "placeholderType" => text(object.class()),
         "isTitle" => Some(Value::Bool(object.class() == Some("title"))),
         "source" => text(object.href()),
-        "x" => length(object.x()),
-        "y" => length(object.y()),
+        "x" => length(object.translation().map(|xy| xy[0]).or_else(|| object.x())),
+        "y" => length(object.translation().map(|xy| xy[1]).or_else(|| object.y())),
         "width" => length(object.width()),
         "height" => length(object.height()),
         "zorder" => object

@@ -41,6 +41,8 @@ pub(crate) enum Patch {
     Edit(litchi_odp::edit::Patch),
     /// A `/metadata` commit of the metadata family.
     Metadata(litchi_odp::metadata::Patch),
+    /// Both native proofs for one root set, in publication order.
+    Presentation(Box<(litchi_odp::metadata::Patch, litchi_odp::edit::Patch)>),
 }
 
 impl Patch {
@@ -48,6 +50,7 @@ impl Patch {
         match self {
             Self::Edit(patch) => patch.is_noop(),
             Self::Metadata(patch) => patch.is_noop(),
+            Self::Presentation(pair) => pair.0.is_noop() && pair.1.is_noop(),
         }
     }
 }
@@ -127,25 +130,27 @@ pub(crate) fn set_with_limits<'p, 'v>(
 
 /// Metadata and slide-show settings live in different package members.
 fn set_presentation(file: &Odp, props: &Props<'_>, limits: &SemanticLimits) -> Result<WriteCommit> {
-    if props.iter().all(|(key, _)| {
-        super::spec::ROOT[1..]
-            .iter()
-            .any(|spec| spec.name.eq_ignore_ascii_case(key.as_str()))
-    }) {
-        return set_metadata(file, props, limits);
-    }
+    let mut metadata = Props::new();
     let mut properties = Vec::new();
     let mut staged = 0usize;
     for (key, value) in props.iter() {
         use litchi_odp::scene::ShowAttribute::*;
+        if super::spec::ROOT[1..]
+            .iter()
+            .any(|spec| key.eq_ignore_ascii_case(spec.name))
+        {
+            metadata.push(key.reborrow(), value.reborrow());
+            continue;
+        }
         let &(attr, spec) = super::spec::SHOW
             .iter()
             .find(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
             .ok_or_else(|| {
                 Error::new(
                     Code::UnsupportedProperty,
-                    "set slide-show settings separately from presentation metadata",
+                    "the presentation has no such writable property",
                 )
+                .with_format(FileFormat::Odp)
                 .with_property_wire(key.as_str().to_owned())
             })?;
         if properties.iter().any(|(k, _)| *k == attr) {
@@ -154,26 +159,65 @@ fn set_presentation(file: &Odp, props: &Props<'_>, limits: &SemanticLimits) -> R
                 "duplicate slide-show setting",
             ));
         }
-        let raw = value.with_coerced(spec.ty, |v| {
-            Ok(match (attr, v) {
-                (Animations | TransitionOnClick, Some(Scalar::Bool(b))) => {
-                    if b { "enabled" } else { "disabled" }.to_owned()
-                },
-                (ForceManual, Some(Scalar::Bool(b))) => (!b).to_string(),
-                (_, Some(v)) => v.to_string(),
-                _ => {
-                    return Err(Error::new(
-                        Code::InvalidValue,
-                        "a slide-show setting requires a value",
-                    ));
-                },
+        let raw = value
+            .with_coerced(spec.ty, |v| {
+                Ok(match (attr, v) {
+                    (Animations | TransitionOnClick, Some(Scalar::Bool(b))) => {
+                        if b { "enabled" } else { "disabled" }.to_owned()
+                    },
+                    (ForceManual, Some(Scalar::Bool(b))) => (!b).to_string(),
+                    (_, Some(v)) => v.to_string(),
+                    _ => {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            "a slide-show setting requires a value",
+                        ));
+                    },
+                })
             })
-        })?;
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(spec.name))?;
+        if !file.scene()?.valid_show_value(attr, &raw) {
+            let message = if attr == StartPage {
+                "show.startPage must name an existing slide"
+            } else {
+                "show.pause requires an XML duration such as PT5S"
+            };
+            return Err(Error::new(Code::InvalidValue, message)
+                .with_format(FileFormat::Odp)
+                .with_property_wire(spec.name));
+        }
         staged = staged.saturating_add(raw.len());
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         properties.push((attr, raw));
     }
-    commit_changes(file, &[Change::SetShow { properties }], limits)
+    if properties.is_empty() {
+        return set_metadata(file, &metadata, limits);
+    }
+    let changes = [Change::SetShow { properties }];
+    if metadata.is_empty() {
+        return commit_changes(file, &changes, limits);
+    }
+    // The caller sees only the final snapshot. Keep both proofs for undo.
+    let first = set_metadata(file, &metadata, limits)?;
+    let mut last = commit_changes(&first.after, &changes, limits)?;
+    if first.patch.is_noop() {
+        return Ok(last);
+    }
+    if last.patch.is_noop() {
+        return Ok(first);
+    }
+    let (Patch::Metadata(meta), Patch::Edit(show)) = (first.patch, last.patch) else {
+        unreachable!("root writes combine metadata and a scene patch")
+    };
+    let size = first
+        .snapshot_bytes
+        .saturating_add(last.after.package()?.as_bytes().len());
+    bound(LimitKind::SnapshotBytes, size, limits.max_snapshot_bytes())?;
+    last.before = first.before;
+    last.snapshot_bytes = size;
+    last.operations += first.operations;
+    last.patch = Patch::Presentation(Box::new((meta, show)));
+    Ok(last)
 }
 
 /// The `link` and `tooltip` a hyperlink write assigns.
@@ -302,7 +346,7 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(node.element(), props, Operation::Set, limits)?;
+        let values = admit(Some(node), props, limits)?;
         plan_node(node, values, &mut plan)?;
         bound(
             LimitKind::StagedBytes,
@@ -315,12 +359,11 @@ pub(crate) fn plan_set(
 
 /// Resolve the element-specific entry before coercion so add and set share
 /// the same property handling for all drawing targets.
-fn admit(
-    kind: Kind,
-    props: &Props<'_>,
-    operation: Operation,
-    limits: &SemanticLimits,
-) -> Result<Values> {
+fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) -> Result<Values> {
+    let (kind, operation) = match target {
+        Some(node) => (node.element(), Operation::Set),
+        None => (Kind::Shape, Operation::Add),
+    };
     let mut values = Values::default();
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
@@ -362,6 +405,7 @@ fn admit(
                     Setter::Graphic(key) => {
                         super::graphic::stage(
                             &mut values.graphic,
+                            target,
                             key,
                             value.expect("graphic properties cannot be cleared"),
                         )?;
@@ -806,7 +850,7 @@ pub(crate) fn add_with_limits(
                 .with_format(FileFormat::Odp)
                 .with_suggestion("add without a placement, then move the shape"));
             }
-            let values = admit(Kind::Shape, node.props(), Operation::Add, limits)?;
+            let values = admit(None, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
             let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
                 Change::InsertTextBox { page: *page, text_box }
