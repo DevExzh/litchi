@@ -21,38 +21,10 @@ pub(crate) fn convert_image(mime: &str, data: &[u8]) -> Option<(&'static str, Ve
     {
         return Some(("image/png", png));
     }
-    let mut image =
+    let image =
         litchi_imgconv::convert_metafile(data, input, OutputFormat::Auto, Options::default())
             .ok()?;
-    // Auto classifies EMF records, but EMF+ drawing instructions live in
-    // comments. Check the converter's emitted drawing for bitmap-only output.
-    if input == InputFormat::Emf
-        && image.format == litchi_imgconv::ConvertedFormat::Svg
-        && bitmap_drawing(&image.bytes)
-    {
-        drop(image);
-        image =
-            litchi_imgconv::convert_metafile(data, input, OutputFormat::Png, Options::default())
-                .ok()?;
-    }
     Some((image.mime_type, image.bytes))
-}
-
-/// Only accept the converter's own PNG image and group elements. Any
-/// additional drawing element or nested vector image keeps the SVG.
-fn bitmap_drawing(svg: &[u8]) -> bool {
-    let Ok(svg) = std::str::from_utf8(svg) else {
-        return false;
-    };
-    let mut painted = false;
-    for tag in svg.split('<').skip(1) {
-        if tag.starts_with("image ") && tag.contains("href=\"data:image/png;") {
-            painted = true;
-        } else if !tag.starts_with('/') && !tag.starts_with("svg ") && !tag.starts_with("g ") {
-            return false;
-        }
-    }
-    painted
 }
 
 /// A single unscaled SRCCOPY can use the DIB encoder directly. This avoids

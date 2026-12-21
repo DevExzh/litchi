@@ -226,6 +226,10 @@ fn convert_metafile_at(
     check_encoded(data.len(), &options.limits)?;
     let (svg, source_width, source_height, bitmap_only, mut diagnostics) =
         raw_metafile_svg(data, input, &options.limits)?;
+    // EMF+ instructions live in comments. The selected playback track can
+    // consist of bitmaps even when the classic record list is inconclusive.
+    let bitmap_only = bitmap_only
+        || (output == OutputFormat::Auto && input == InputFormat::Emf && bitmap_drawing(&svg));
     let (source_width, source_height) = natural_size.unwrap_or((source_width, source_height));
     let selected = match output {
         OutputFormat::Auto if bitmap_only => ConvertedFormat::Png,
@@ -765,6 +769,20 @@ fn read_u16_at(data: &[u8], offset: usize) -> Option<u16> {
 fn read_u32_at(data: &[u8], offset: usize) -> Option<u32> {
     let bytes = data.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// Only accept the converter's own PNG image and group elements. Any
+/// additional drawing element or nested vector image keeps the SVG.
+fn bitmap_drawing(svg: &str) -> bool {
+    let mut painted = false;
+    for tag in svg.split('<').skip(1) {
+        if tag.starts_with("image ") && tag.contains("href=\"data:image/png;") {
+            painted = true;
+        } else if !tag.starts_with('/') && !tag.starts_with("svg ") && !tag.starts_with("g ") {
+            return false;
+        }
+    }
+    painted
 }
 
 fn is_emf_bitmap_paint(record_type: u32) -> bool {
