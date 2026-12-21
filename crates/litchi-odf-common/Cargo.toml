@@ -38,6 +38,7 @@ xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+rand = { workspace = true, features = ["std_rng"] }
 tempfile = { workspace = true }
 zip = { workspace = true }
 
