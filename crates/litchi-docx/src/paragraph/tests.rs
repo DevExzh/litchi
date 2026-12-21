@@ -823,6 +823,50 @@ fn inlines_keep_bookmarks_without_ids_opaque() {
 }
 
 #[test]
+fn nested_hyperlinks_keep_their_own_targets_and_edit_boundaries() {
+    use crate::document::raw::{Limits, Tree};
+    use litchi_core::Position;
+
+    let xml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:hyperlink w:anchor="outer"><w:r><w:t>a</w:t></w:r>
+            <w:hyperlink w:anchor="inner"><w:r><w:t>b</w:t></w:r></w:hyperlink>
+            <w:r><w:t>c</w:t></w:r></w:hyperlink></w:p>"#;
+    let paragraph = Paragraph::new(xml.as_bytes().to_vec());
+    let relationships = litchi_opc::rel::Relationships::new("/word/document.xml".to_owned());
+    let links = paragraph.hyperlinks(&relationships).unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].anchor(), Some("outer"));
+    assert_eq!(links[0].text(), "ac");
+    assert_eq!(links[1].anchor(), Some("inner"));
+    assert_eq!(links[1].text(), "b");
+    let inlines = paragraph
+        .inlines_with_relationships(&relationships)
+        .unwrap();
+    let [Inline::Hyperlink(link)] = &inlines[..] else {
+        panic!("expected one direct hyperlink")
+    };
+    assert_eq!(link.link().anchor(), Some("outer"));
+    assert_eq!(link.runs().len(), 2);
+    assert!(link.has_unmodeled_content());
+    let [(1, nested)] = link.nested_hyperlinks() else {
+        panic!("expected a child after the first run")
+    };
+    assert_eq!(nested.link().anchor(), Some("inner"));
+    assert_eq!(nested.runs()[0].text().unwrap(), "b");
+
+    let document = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{xml}</w:body></w:document>"#
+    );
+    let limits = Limits::default();
+    let mut edit = Tree::from_xml(document.as_bytes().to_vec(), limits).unwrap();
+    assert!(
+        edit.replace_hyperlink_text(Position::new(0), Position::new(0), "replacement")
+            .is_err()
+    );
+    assert_eq!(edit.to_bytes(limits).unwrap(), document.as_bytes());
+}
+
+#[test]
 fn relationship_projection_groups_hyperlink_runs_without_exposing_rids() {
     let paragraph = Paragraph::new(
         br#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>before</w:t></w:r><w:hyperlink w:anchor="section" w:tooltip="jump" w:tgtFrame="_self" w:docLocation="part"><w:r><w:t>one</w:t></w:r><w:r><w:tab/><w:t>two</w:t></w:r></w:hyperlink><w:bookmarkStart w:id="1" w:name="section"/></w:p>"#
