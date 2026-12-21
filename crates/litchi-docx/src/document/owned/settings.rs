@@ -1,0 +1,476 @@
+//! Document settings and East Asian paragraph defaults, edited in place.
+
+use super::super::{Error, Refusal, Result};
+use super::{Edit, stories::SETTINGS_ORDER};
+use crate::part_scan::{self, Child, Tree, on_off, rewrite_children};
+use crate::settings::{COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI, ProtectionType};
+use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+
+const STRICT_SETTINGS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/settings";
+const PARAGRAPH_FLAGS: &[&str] = &["autoSpaceDE", "autoSpaceDN", "kinsoku", "overflowPunct"];
+const FLAGS: &[&str] = &[
+    "embedTrueTypeFonts",
+    "embedSystemFonts",
+    "saveSubsetFonts",
+    "mirrorMargins",
+    "gutterAtTop",
+    "bookFoldPrinting",
+    "evenAndOddHeaders",
+    "updateFields",
+    "autoHyphenation",
+    "trackRevisions",
+    "displayBackgroundShape",
+    "removePersonalInformation",
+    "removeDateAndTime",
+    "printFormsData",
+];
+
+/// One document preference. Flags only change Word's instructions for the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Setting {
+    /// A supported on/off element by XML local name, including paragraph defaults.
+    Toggle(&'static str, bool),
+    /// Character compression for East Asian text, as an ST_CharacterSpacing token.
+    CharacterSpacing(&'static str),
+    /// The Word compatibility mode.
+    CompatibilityMode(i32),
+    /// Default tab interval in twips, up to 32767.
+    DefaultTabStop(u16),
+}
+
+/// Direct settings in the related settings part, without applying defaults.
+#[derive(Debug, Default)]
+pub struct Preferences {
+    flags: Vec<(&'static str, bool)>,
+    /// Character compression token.
+    pub character_spacing: Option<String>,
+    /// The value of the named compatibility setting.
+    pub compatibility_mode: Option<String>,
+    /// Number of sheets per booklet.
+    pub book_fold_printing_sheets: Option<i64>,
+    /// Editing restriction declared by documentProtection.
+    pub protection: Option<ProtectionType>,
+    /// OfficeCLI's projection of enforcement, independent of edit admission.
+    pub protection_enforced: bool,
+}
+
+impl Preferences {
+    /// The explicit value of an on/off setting, by XML local name.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        self.flags
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, on)| *on)
+    }
+
+    pub(crate) fn read(xml: &[u8]) -> crate::Result<Self> {
+        let tree = scan(xml, false)?;
+        let child = |name: &[u8]| tree.child(0, name).map(|i| &tree.elements[i]);
+        let val = |name: &[u8]| child(name)?.attribute(b"val");
+        let protection = child(b"documentProtection");
+        let edit = protection.and_then(|p| p.attribute(b"edit"));
+        let mode = tree
+            .child(0, b"compat")
+            .and_then(|i| tree.child(i, b"compatSetting"));
+        let flags = FLAGS
+            .iter()
+            .chain(["bookFoldRevPrinting", "doNotDisplayPageBoundaries"].iter())
+            .filter_map(|&key| Some((key, on_off(child(key.as_bytes())?.attribute(b"val"))?)))
+            .collect();
+        Ok(Self {
+            flags,
+            character_spacing: val(b"characterSpacingControl").map(str::to_owned),
+            compatibility_mode: mode
+                .and_then(|i| tree.elements[i].attribute(b"val"))
+                .map(str::to_owned),
+            book_fold_printing_sheets: val(b"bookFoldPrintingSheets").and_then(|s| s.parse().ok()),
+            protection: edit.and_then(ProtectionType::from_xml),
+            protection_enforced: protection
+                .and_then(|p| p.attribute(b"enforcement"))
+                .map_or(edit.is_some(), |v| on_off(Some(v)) == Some(true)),
+        })
+    }
+}
+
+// Keep the byte ranges of other compatibility entries and extension elements, but
+// never treat their local names as Word properties.
+fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
+    let mut tree = if styles {
+        part_scan::scan_kept(xml, 4, |name| name == b"docDefaults")?
+    } else {
+        part_scan::scan(xml, 2)?
+    };
+    for i in 0..tree.elements.len() {
+        let e = &tree.elements[i];
+        let mut current = Some(i);
+        let mut word = false;
+        while let Some(at) = current {
+            let parent = &tree.elements[at];
+            if let Some((_, ns)) = parent
+                .declarations
+                .iter()
+                .find(|(p, _)| p.as_deref().unwrap_or_default() == e.prefix.as_ref())
+            {
+                word = matches!(
+                    ns.as_slice(),
+                    crate::settings::TRANSITIONAL_WORD_NAMESPACE
+                        | crate::settings::STRICT_WORD_NAMESPACE
+                );
+                break;
+            }
+            current = parent.parent;
+        }
+        if (!word && !matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary"))
+            || (e.is(b"compatSetting")
+                && e.attribute(b"name") != Some(COMPATIBILITY_MODE_SETTING_NAME))
+        {
+            tree.elements[i].local = Box::default();
+        }
+    }
+    if !tree
+        .root()?
+        .is(if styles { b"styles" } else { b"settings" })
+    {
+        return Err(crate::Error::InvalidFormat(
+            "unexpected Word settings or styles root".into(),
+        ));
+    }
+    Ok(tree)
+}
+
+impl Edit<crate::Package> {
+    /// Stage document preferences, creating missing settings and styles parts.
+    ///
+    /// # Errors
+    /// Returns an error for invalid names or values, malformed XML or package errors.
+    pub fn set_preferences(&mut self, changes: &[Setting]) -> Result<&mut Self> {
+        let strict = self.is_strict()?;
+        let mut flags = Vec::new();
+        let mut paragraph = Vec::new();
+        let mut mode = None;
+        for &change in changes {
+            match change {
+                Setting::Toggle(key, on) if PARAGRAPH_FLAGS.contains(&key) => {
+                    paragraph.push((key, Some(u8::from(on).to_string())))
+                },
+                Setting::Toggle(key, on) if FLAGS.contains(&key) => {
+                    flags.push((key, on.then(String::new)))
+                },
+                Setting::CompatibilityMode(value) => mode = Some(value.to_string()),
+                Setting::CharacterSpacing(
+                    value @ ("compressPunctuation"
+                    | "compressPunctuationAndJapaneseKana"
+                    | "doNotCompress"),
+                ) => flags.push(("characterSpacingControl", Some(value.to_owned()))),
+                Setting::DefaultTabStop(value @ 0..=32767) => {
+                    flags.push(("defaultTabStop", Some(value.to_string())))
+                },
+                _ => {
+                    return Err(Error::Refused {
+                        position: 0,
+                        reason: Refusal::InvalidPropertyValue,
+                    });
+                },
+            }
+        }
+        if !paragraph.is_empty() {
+            let rel = if strict {
+                rt::STRICT_STYLES
+            } else {
+                rt::STYLES
+            };
+            self.change_preferences(rel, "styles", ct::WML_STYLES, &paragraph, None)?;
+        }
+        if !flags.is_empty() || mode.is_some() {
+            let rel = if strict {
+                STRICT_SETTINGS
+            } else {
+                rt::SETTINGS
+            };
+            self.change_preferences(rel, "settings", ct::WML_SETTINGS, &flags, mode)?;
+        }
+        Ok(self)
+    }
+
+    fn change_preferences(
+        &mut self,
+        rel: &str,
+        root: &str,
+        content_type: &str,
+        changes: &[(&'static str, Option<String>)],
+        mode: Option<String>,
+    ) -> Result<()> {
+        let ns = if self.is_strict()? {
+            super::stories::STRICT_WORD_NAMESPACE
+        } else {
+            super::stories::WORD_NAMESPACE
+        };
+        let part = self.related_part(rel)?;
+        let xml = match &part {
+            Some((name, _)) => self
+                .part_payload(name)?
+                .ok_or_else(|| crate::Error::PartNotFound(name.clone()))?,
+            None => std::sync::Arc::new(format!(r#"<w:{root} xmlns:w="{ns}"/>"#).into_bytes()),
+        };
+        let styles = root == "styles";
+        let tree = scan(&xml, styles)?;
+        // ECMA-376 §17.7.5 puts the CJK flags in the default paragraph properties.
+        let (at, missing) = container(
+            &tree,
+            if styles {
+                &["docDefaults", "pPrDefault", "pPr"]
+            } else {
+                &[]
+            },
+        );
+        let order = if styles {
+            crate::properties::PARAGRAPH_ORDER
+        } else {
+            SETTINGS_ORDER
+        };
+        let mut children = Vec::new();
+        for &(local, ref value) in changes.iter().rev() {
+            if children.iter().any(|e: &Child| e.local == local) {
+                continue;
+            }
+            let bytes = leaf(&xml, &tree, at, local, value.as_deref(), ns)?;
+            children.push(Child { local, bytes });
+        }
+        if let Some(mode) = mode {
+            // CT_Compat ends with a repeatable compatSetting. Select by name,
+            // preserving the other entries and all compatibility flags.
+            let (at, missing) = container(&tree, &["compat"]);
+            let local = "compatSetting";
+            let bytes = leaf(&xml, &tree, at, local, Some(&mode), ns)?;
+            let entry = Child { local, bytes };
+            let compat = if missing.is_empty() {
+                let e = &tree.elements[at];
+                let next = rewrite_children(&xml, &tree, at, "compat", &[entry], &[local])?;
+                next[e.start..next.len() - (xml.len() - e.end)].to_vec()
+            } else {
+                part_scan::wrap(
+                    &tree.elements[0].prefix,
+                    "compat",
+                    entry.bytes.as_deref().unwrap_or_default(),
+                )
+            };
+            children.push(Child {
+                local: "compat",
+                bytes: Some(compat),
+            });
+        }
+        let updated = nested(&xml, &tree, at, missing, children, order)?;
+        if let Some((name, _)) = part {
+            self.replace_part(&name, updated)?;
+        } else {
+            self.stage_related_part(rel, ("", root, ".xml"), true, content_type, updated)?;
+        }
+        Ok(())
+    }
+}
+
+fn container<'a>(tree: &Tree, path: &'a [&'static str]) -> (usize, &'a [&'static str]) {
+    let mut at = 0;
+    for (i, name) in path.iter().enumerate() {
+        let Some(child) = tree.child(at, name.as_bytes()) else {
+            return (at, &path[i..]);
+        };
+        at = child;
+    }
+    (at, &[])
+}
+
+fn nested(
+    xml: &[u8],
+    tree: &Tree,
+    at: usize,
+    missing: &[&'static str],
+    mut children: Vec<Child>,
+    order: &[&str],
+) -> crate::Result<Vec<u8>> {
+    let parent = &tree.elements[at];
+    let name = String::from_utf8_lossy(&parent.local);
+    let Some((&first, _)) = missing.split_first() else {
+        return rewrite_children(xml, tree, at, &name, &children, order);
+    };
+    children.sort_by_key(|child| order.iter().position(|key| key == &child.local));
+    let mut bytes: Vec<u8> = children
+        .into_iter()
+        .filter_map(|c| c.bytes)
+        .flatten()
+        .collect();
+    for local in missing.iter().rev() {
+        bytes = part_scan::wrap(&parent.prefix, local, &bytes);
+    }
+    if first == "docDefaults" && !parent.empty {
+        return Ok(part_scan::splice(
+            xml,
+            parent.tag_end,
+            parent.tag_end,
+            &bytes,
+        ));
+    }
+    let child = Child {
+        local: first,
+        bytes: Some(bytes),
+    };
+    rewrite_children(xml, tree, at, &name, &[child], &[first])
+}
+
+fn leaf(
+    xml: &[u8],
+    tree: &Tree,
+    at: usize,
+    local: &str,
+    value: Option<&str>,
+    ns: &str,
+) -> crate::Result<Option<Vec<u8>>> {
+    let existing = tree.child(at, local.as_bytes()).map(|i| &tree.elements[i]);
+    if let Some(e) = existing {
+        let old = &xml[e.start..e.tag_end];
+        // A plain false flag is removed. Preserve any extension payload on
+        // the element by expressing false explicitly in that case.
+        if value.is_none()
+            && e.attributes.iter().all(|(k, _)| k.as_ref() == b"val")
+            && e.tag_end == e.close
+        {
+            return Ok(None);
+        }
+        let val = value.unwrap_or("0");
+        if e.attribute(b"val").unwrap_or("") == val
+            || (val.is_empty() && on_off(e.attribute(b"val")) == Some(true))
+        {
+            return Ok(Some(xml[e.start..e.end].to_vec()));
+        }
+        let key = crate::picture_spans::attribute_named(old, "val")
+            .unwrap_or_else(|| part_scan::qualified(&e.prefix, "val"));
+        let mut tag =
+            crate::picture_spans::with_attribute(old, &key, if val.is_empty() { "1" } else { val })
+                .ok_or_else(|| crate::Error::InvalidFormat("invalid settings tag".into()))?;
+        tag.extend_from_slice(&xml[e.tag_end..e.end]);
+        return Ok(Some(tag));
+    }
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let prefix = String::from_utf8_lossy(&tree.elements[at].prefix);
+    let (p, decl) = if prefix.is_empty() {
+        ("w", format!(r#" xmlns:w="{ns}""#))
+    } else {
+        (prefix.as_ref(), String::new())
+    };
+    let mut tag = format!("<{p}:{local}{decl}");
+    if local == "compatSetting" {
+        tag.push_str(&format!(
+            r#" {p}:name="{COMPATIBILITY_MODE_SETTING_NAME}" {p}:uri="{COMPATIBILITY_SETTING_URI}""#
+        ));
+    }
+    if !value.is_empty() {
+        tag.push_str(&format!(r#" {p}:val="{value}""#));
+    }
+    tag.push_str("/>");
+    Ok(Some(tag.into_bytes()))
+}
+
+// A settings edit that only removes the tracking switch is a review action.
+// Verify the exact bytes even for replayed patches. Document protection still
+// applies, and no content operations qualify.
+impl super::super::Patch {
+    pub(crate) fn disables_tracking(&self, opc: &litchi_opc::OpcPackage) -> crate::Result<bool> {
+        let [super::super::Operation::ChangeGraph { change, forward }] = self.operations() else {
+            return Ok(false);
+        };
+        let [part] = change.replaced.as_ref() else {
+            return Ok(false);
+        };
+        if !change.relationships.is_empty()
+            || !change.parts.is_empty()
+            || !change.part_relationships.is_empty()
+            || self.source().xml_bytes() != self.target().xml_bytes()
+        {
+            return Ok(false);
+        }
+        let main = opc.main_document_part()?;
+        let Some(rel) = main
+            .rels()
+            .iter()
+            .find(|r| !r.is_external() && matches!(r.reltype(), rt::SETTINGS | STRICT_SETTINGS))
+        else {
+            return Ok(false);
+        };
+        if rel.target_partname()?.as_str() != part.name {
+            return Ok(false);
+        }
+        let (before, after) = if *forward {
+            (&part.before, &part.after)
+        } else {
+            (&part.after, &part.before)
+        };
+        let source = opc.get_part(&rel.target_partname()?)?.blob();
+        if before.as_slice() != source {
+            return Ok(false);
+        }
+        let tree = scan(source, false)?;
+        let Some(i) = tree.child(0, b"trackRevisions") else {
+            return Ok(false);
+        };
+        let bytes = leaf(source, &tree, 0, "trackRevisions", None, "")?;
+        let e = &tree.elements[i];
+        Ok(after
+            .strip_prefix(&before[..e.start])
+            .and_then(|tail| tail.strip_suffix(&before[e.end..]))
+            == Some(bytes.as_deref().unwrap_or_default()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const W: &str = super::super::stories::WORD_NAMESPACE;
+
+    #[test]
+    fn scoped_settings_preserve_extensions_and_other_compatibility_flags() {
+        let other = r#"<x:compatSetting x:name="other" x:uri="urn:other" x:val="1"/>"#;
+        let extension = r#"<w14:docId w14:val="00005678"/><w15:other><w15:item /></w15:other>"#;
+        let settings = format!(
+            r#"<x:settings xmlns:x="{W}" xmlns:w14="urn:14" xmlns:w15="urn:15"><x:zoom x:percent="100"/><x:doNotDisplayPageBoundaries x:val="0"/><x:bookFoldRevPrinting/><x:bookFoldPrintingSheets x:val="6"/><x:compat>{other}<x:compatSetting x:name="compatibilityMode" x:uri="{COMPATIBILITY_SETTING_URI}" x:val="14"/></x:compat><x:rsids/>{extension}</x:settings>"#
+        );
+        let package = crate::Builder::new().unwrap().build().unwrap();
+        let mut edit = package.edit().unwrap();
+        let (name, _) = edit.related_part(rt::SETTINGS).unwrap().unwrap();
+        edit.replace_part(&name, settings.into_bytes()).unwrap();
+        edit.set_preferences(&[
+            Setting::Toggle("updateFields", true),
+            Setting::CompatibilityMode(15),
+            Setting::Toggle("printFormsData", true),
+        ])
+        .unwrap();
+        let xml = edit.part_payload(&name).unwrap().unwrap();
+        let p = Preferences::read(&xml).unwrap();
+        assert_eq!(p.compatibility_mode.as_deref(), Some("15"));
+        assert_eq!(p.flag("bookFoldRevPrinting"), Some(true));
+        assert_eq!(p.flag("doNotDisplayPageBoundaries"), Some(false));
+        assert_eq!(p.book_fold_printing_sheets, Some(6));
+        let text = std::str::from_utf8(&xml).unwrap();
+        assert!(text.contains(extension) && text.contains(other));
+        assert!(text.contains("<x:updateFields/><x:compat>"));
+        assert!(text.contains("<x:printFormsData/><x:bookFoldRevPrinting/>"));
+    }
+
+    #[test]
+    fn document_protection_is_read_even_when_not_enforced() {
+        for (attr, enforced) in [
+            ("", true),
+            ("w:enforcement='0'", false),
+            ("w:enforcement='1'", true),
+        ] {
+            let xml = format!(
+                r#"<w:settings xmlns:w="{W}"><w:documentProtection w:edit="comments" {attr}/></w:settings>"#
+            );
+            let p = Preferences::read(xml.as_bytes()).unwrap();
+            assert_eq!(p.protection, Some(ProtectionType::Comments));
+            assert_eq!(p.protection_enforced, enforced);
+        }
+    }
+}

@@ -156,7 +156,7 @@ const MARK_ORDER: &[&str] = &[
 ];
 
 /// `CT_PPrBase` in schema order, then the rest of `CT_PPr`.
-const PARAGRAPH_ORDER: &[&str] = &[
+pub(crate) const PARAGRAPH_ORDER: &[&str] = &[
     "pStyle",
     "keepNext",
     "keepLines",
