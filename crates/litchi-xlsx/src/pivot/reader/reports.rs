@@ -1,0 +1,397 @@
+//! Worksheet PivotTable reports. Resolve the view and cache definition only
+//! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
+
+use super::super::{
+    PivotTable,
+    cache::{Definition, Field as CacheField},
+    styles::Style,
+};
+use super::codec::{optional_xstring, parse_pivot_table_definition_with_cache};
+use crate::error::{Result, invalid, malformed};
+use crate::raw::namespace::is_spreadsheetml_name;
+use crate::source_limits::validate_xml_limits;
+use crate::workbook::worksheet::related_names;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::unqualified_attribute_value;
+use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, SourceLimits};
+use quick_xml::{NsReader, events::Event, name::ResolveResult};
+
+mod edit;
+
+/// Report form shared by the view and its axis fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    Compact,
+    Outline,
+    Tabular,
+}
+
+/// Presentation settings. Unspecified settings are preserved on edit.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub name: Option<String>,
+    pub style: Style,
+    pub row_grand_totals: Option<bool>,
+    pub col_grand_totals: Option<bool>,
+    pub grand_total_caption: Option<String>,
+    pub layout: Option<Layout>,
+    pub blank_rows: Option<bool>,
+    pub subtotals: Option<bool>,
+}
+
+/// A pivot view with display settings and cache-backed field names.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub table: PivotTable,
+    pub settings: Settings,
+    pub refresh_on_load: Option<bool>,
+    pub data_on_rows: bool,
+    pub data_caption: String,
+    pub repeat_labels: bool,
+    pub axis_as_data_field: bool,
+    pub collapsed_fields: Vec<String>,
+    pub sorted_fields: Vec<(String, super::super::SortType)>,
+    pub number_formats: Vec<Option<u32>>,
+}
+
+fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
+    related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
+}
+
+fn cache_name(rels: &Relationships) -> Option<PackURI> {
+    let mut links = rels.iter().filter(|r| {
+        matches!(
+            r.reltype(),
+            rt::PIVOT_CACHE_DEFINITION | rt::STRICT_PIVOT_CACHE_DEFINITION
+        )
+    });
+    let link = links.next()?;
+    if link.is_external() || links.next().is_some() {
+        return None;
+    }
+    link.target_partname().ok()
+}
+
+pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI) -> Result<Vec<Report>> {
+    let limits = package.read_limits();
+    table_names(package.get_part(sheet)?.rels())?
+        .iter()
+        .map(|uri| {
+            let part = package.get_part(uri)?;
+            let cache = cache_name(part.rels())
+                .and_then(|uri| package.get_part(&uri).ok())
+                .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
+            read(
+                part.content_type(),
+                part.blob(),
+                cache.map(|c| c.blob()),
+                limits,
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn source(package: &SourceBackedPackage, sheet: &PackURI) -> Result<Vec<Report>> {
+    let limits = package.read_limits();
+    table_names(package.part(sheet)?.rels())?
+        .iter()
+        .map(|uri| {
+            let part = package.part(uri)?;
+            let cache = cache_name(part.rels())
+                .and_then(|uri| package.part(&uri).ok())
+                .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
+                .map(|c| c.data())
+                .transpose()?;
+            read(
+                part.content_type(),
+                part.data()?.as_bytes(),
+                cache.as_ref().map(|c| c.as_bytes()),
+                limits,
+            )
+        })
+        .collect()
+}
+
+fn read(
+    content_type: &str,
+    xml: &[u8],
+    cache: Option<&[u8]>,
+    limits: SourceLimits,
+) -> Result<Report> {
+    if content_type != ct::SML_PIVOT_TABLE {
+        return Err(invalid("unexpected pivot table content type"));
+    }
+    validate_xml_limits(xml, limits)?;
+    // Some producers omit the definition or use an unsupported cache type.
+    // Keep the independently readable table in those cases.
+    let cache = if let Some(bytes) = cache {
+        validate_xml_limits(bytes, limits)?;
+        cache_metadata(bytes).ok().map(|(c, _)| c)
+    } else {
+        None
+    };
+    let xml_str = std::str::from_utf8(xml).map_err(malformed)?;
+    let fields = cache.as_ref().map(|c| c.cache_fields.as_slice());
+    let mut table = parse_pivot_table_definition_with_cache(xml_str, "", fields)
+        .or_else(|e| {
+            if fields.is_some() {
+                super::codec::read_pivot_table_definition(xml_str)
+            } else {
+                Err(e)
+            }
+        })?
+        .ok_or_else(|| invalid("missing pivotTableDefinition"))?;
+    let refresh_on_load = cache.map(|c| {
+        if c.source_type == "worksheet" && c.source_relationship_id.is_none() {
+            table.source_ref = c.source_ref;
+            table.source_sheet = c.source_worksheet;
+            table.source_name = c.source_name;
+        }
+        c.refresh_on_load
+    });
+    let mut report = Report {
+        table,
+        settings: Settings::default(),
+        refresh_on_load,
+        data_on_rows: false,
+        data_caption: String::new(),
+        repeat_labels: false,
+        axis_as_data_field: false,
+        collapsed_fields: Vec::new(),
+        sorted_fields: Vec::new(),
+        number_formats: Vec::new(),
+    };
+    report.inspect(xml)?;
+    Ok(report)
+}
+
+// Keep extension lookalikes out of both the read and write paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tag {
+    Cache,
+    CacheSource,
+    WorksheetSource,
+    CacheFields,
+    CacheField,
+    Root,
+    Style,
+    Fields,
+    Field,
+    Items,
+    Item,
+    DataFields,
+    DataField,
+    Extensions,
+    Extension,
+    Labels,
+    Tail,
+    Other,
+}
+
+type Visitor<'a> =
+    dyn FnMut(Tag, &quick_xml::events::BytesStart<'_>, std::ops::Range<usize>) -> Result<()> + 'a;
+/// Visit supported opening tags and return the start of the root closing tag.
+fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
+    use Tag::*;
+    const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+    let mut reader = NsReader::from_reader(xml);
+    let mut stack = Vec::new();
+    loop {
+        let start = reader.buffer_position() as usize;
+        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
+        let push = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let local = e.local_name();
+                let parent = stack.last().copied();
+                let tag = if is_spreadsheetml_name(&ns, e.name(), local.as_ref()) {
+                    match (parent, local.as_ref()) {
+                        (None, b"pivotCacheDefinition") => Cache,
+                        (Some(Cache), b"cacheSource") => CacheSource,
+                        (Some(CacheSource), b"worksheetSource") => WorksheetSource,
+                        (Some(Cache), b"cacheFields") => CacheFields,
+                        (Some(CacheFields), b"cacheField") => CacheField,
+                        (None, b"pivotTableDefinition") => Root,
+                        (Some(Root), b"pivotTableStyleInfo") => Style,
+                        (Some(Root), b"pivotFields") => Fields,
+                        (Some(Fields), b"pivotField") => Field,
+                        (Some(Field), b"items") => Items,
+                        (Some(Items), b"item") => Item,
+                        (Some(Root), b"dataFields") => DataFields,
+                        (Some(DataFields), b"dataField") => DataField,
+                        (Some(Field), b"extLst") => Extensions,
+                        (Some(Extensions), b"ext") => Extension,
+                        (
+                            Some(Root),
+                            b"filters"
+                            | b"rowHierarchiesUsage"
+                            | b"colHierarchiesUsage"
+                            | b"extLst",
+                        ) => Tail,
+                        _ => Other,
+                    }
+                } else if parent == Some(Extension)
+                    && local.as_ref() == b"pivotField"
+                    && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == X14)
+                {
+                    Labels
+                } else {
+                    Other
+                };
+                visitor(tag, &e, start..reader.buffer_position() as usize)?;
+                if push {
+                    stack.push(tag);
+                }
+            },
+            Event::End(_) => {
+                if matches!(stack.pop(), Some(Root | Cache)) {
+                    return Ok(start);
+                }
+            },
+            Event::Eof => return Err(invalid("missing pivot table end tag")),
+            _ => {},
+        }
+    }
+}
+
+// Keep only the field names and source. The full cache reader also
+// materializes every shared item, which a report never needs.
+fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
+    use super::validation::{mark_once, optional_bool};
+    let decoder = NsReader::from_reader(xml).decoder();
+    let mut cache = Definition::default();
+    let mut root = None;
+    let mut source = false;
+    let mut worksheet = false;
+    visit(xml, &mut |tag, e, span| {
+        match tag {
+            Tag::Cache => {
+                root = Some(span.start);
+                cache.refresh_on_load =
+                    optional_bool(e, b"refreshOnLoad", decoder, "refreshOnLoad")?.unwrap_or(false);
+                cache.enable_refresh =
+                    optional_bool(e, b"enableRefresh", decoder, "enableRefresh")?.unwrap_or(true);
+            },
+            Tag::CacheSource => {
+                mark_once(&mut source, "cacheSource")?;
+                cache.source_type =
+                    unqualified_attribute_value(e, b"type", decoder)?.unwrap_or_default();
+                cache.source_connection_id =
+                    super::validation::optional_u32(e, b"connectionId", decoder, "connectionId")?;
+            },
+            Tag::WorksheetSource => {
+                mark_once(&mut worksheet, "worksheetSource")?;
+                // A linked worksheet can refer to another workbook.
+                for attr in e.checked_attributes() {
+                    if attr.map_err(malformed)?.key.local_name().as_ref() == b"id" {
+                        return Err(invalid("linked pivot source"));
+                    }
+                }
+                cache.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
+                cache.source_name = optional_xstring(e, b"name", decoder)?;
+                cache.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
+            },
+            Tag::CacheField => cache.cache_fields.push(CacheField {
+                name: optional_xstring(e, b"name", decoder)?
+                    .ok_or_else(|| invalid("missing cache field name"))?,
+                ..CacheField::default()
+            }),
+            _ => {},
+        }
+        Ok(())
+    })?;
+    Ok((
+        cache,
+        root.ok_or_else(|| invalid("missing pivot cache root"))?,
+    ))
+}
+
+impl Report {
+    fn inspect(&mut self, xml: &[u8]) -> Result<()> {
+        use super::super::SortType;
+        let s = &mut self.settings;
+        s.name = Some(self.table.name.clone());
+        let mut names = self.table.field_names.iter();
+        let mut field_name = None;
+        let mut collapsed = false;
+        let mut axis = false;
+        let decoder = NsReader::from_reader(xml).decoder();
+        visit(xml, &mut |tag, e, _| {
+            let attr = |key: &[u8]| unqualified_attribute_value(e, key, decoder).ok().flatten();
+            let flag = |key: &[u8]| match attr(key).as_deref() {
+                Some("1" | "true") => Some(true),
+                Some("0" | "false") => Some(false),
+                _ => None,
+            };
+            let text = |key: &[u8]| optional_xstring(e, key, decoder).ok().flatten();
+            match tag {
+                Tag::Root => {
+                    s.row_grand_totals = flag(b"rowGrandTotals");
+                    s.col_grand_totals = flag(b"colGrandTotals");
+                    s.grand_total_caption = text(b"grandTotalCaption");
+                    s.layout = Some(if flag(b"compact").unwrap_or(true) {
+                        Layout::Compact
+                    } else if flag(b"outline") == Some(true) {
+                        Layout::Outline
+                    } else {
+                        Layout::Tabular
+                    });
+                    self.data_on_rows = flag(b"dataOnRows").unwrap_or(false);
+                    self.data_caption = text(b"dataCaption").unwrap_or_default();
+                },
+                Tag::Style => {
+                    s.style = Style {
+                        name: text(b"name"),
+                        show_row_headers: flag(b"showRowHeaders"),
+                        show_col_headers: flag(b"showColHeaders"),
+                        show_row_stripes: flag(b"showRowStripes"),
+                        show_col_stripes: flag(b"showColStripes"),
+                        show_last_column: flag(b"showLastColumn"),
+                    };
+                },
+                Tag::Field => {
+                    let name = names.next().ok_or_else(|| invalid("missing pivot field"))?;
+                    field_name = Some(name);
+                    collapsed = false;
+                    axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
+                    if axis {
+                        self.axis_as_data_field |= flag(b"dataField") == Some(true);
+                        if self
+                            .table
+                            .row_fields
+                            .first()
+                            .or(self.table.column_fields.first())
+                            .is_some_and(|f| f.field_name == *name)
+                        {
+                            s.subtotals = Some(flag(b"defaultSubtotal").unwrap_or(true));
+                        }
+                        if flag(b"insertBlankRow") == Some(true) {
+                            s.blank_rows = Some(true);
+                        }
+                        if let Some(direction) = attr(b"sortType")
+                            .map(|v| SortType::parse_str(&v))
+                            .filter(|v| *v != SortType::Manual)
+                        {
+                            self.sorted_fields.push((name.clone(), direction));
+                        }
+                    }
+                },
+                Tag::Item if axis && !collapsed && flag(b"sd") == Some(false) => {
+                    if let Some(name) = field_name {
+                        self.collapsed_fields.push(name.clone());
+                    }
+                    collapsed = true;
+                },
+                // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
+                Tag::Labels if axis => self.repeat_labels |= flag(b"fillDownLabels") == Some(true),
+                Tag::DataField => self
+                    .number_formats
+                    .push(attr(b"numFmtId").and_then(|s| s.parse().ok())),
+                _ => {},
+            }
+            Ok(())
+        })
+        .map(drop)
+    }
+}

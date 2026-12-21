@@ -19,7 +19,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
-fn optional_xstring(
+pub(super) fn optional_xstring(
     element: &BytesStart<'_>,
     name: &[u8],
     decoder: Decoder,

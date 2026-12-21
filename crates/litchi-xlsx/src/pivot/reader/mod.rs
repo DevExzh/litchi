@@ -7,6 +7,7 @@
 mod codec;
 mod model;
 mod package;
+pub(crate) mod reports;
 mod validation;
 
 #[cfg(test)]
