@@ -162,7 +162,117 @@ fn border(text: &str) -> Option<Border> {
     })
 }
 
-pub(crate) fn assign(f: &mut Formatting, key: Field, value: Option<Scalar<'_>>) -> Result<()> {
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    pub(crate) format: Formatting,
+    assigned: u32,
+}
+
+impl Changes {
+    pub(crate) fn property(&self) -> &'static str {
+        super::FORMAT_PROPS[super::BASE_FORMAT.len() + self.assigned.trailing_zeros() as usize]
+            .1
+            .name
+    }
+
+    pub(super) fn check_spec(&self, spec: &super::Spec) -> Result<()> {
+        if spec.variant().kind.is_extended() {
+            return Err(invalid(
+                "formatting requires a classic chart",
+                self.property(),
+            ));
+        }
+        self.check(
+            spec.title().is_some(),
+            spec.legend().is_some(),
+            spec.variant().three_d,
+            false,
+        )
+    }
+
+    pub(crate) fn check_chart(
+        &self,
+        chart: &super::Chart,
+        title: bool,
+        legend: bool,
+    ) -> Result<()> {
+        use super::TypeGroup;
+        let groups = &chart.plot_area.type_groups;
+        self.check(
+            title,
+            legend,
+            groups.iter().any(|g| {
+                matches!(
+                    g,
+                    TypeGroup::Bar3D(_)
+                        | TypeGroup::Area3D(_)
+                        | TypeGroup::Line3D(_)
+                        | TypeGroup::Pie3D(_)
+                        | TypeGroup::Surface3D(_)
+                )
+            }),
+            groups
+                .iter()
+                .any(|g| matches!(g, TypeGroup::Surface(_) | TypeGroup::Surface3D(_))),
+        )
+    }
+
+    fn check(&self, title: bool, legend: bool, three_d: bool, surface: bool) -> Result<()> {
+        for &(key, prop) in &super::FORMAT_PROPS[super::BASE_FORMAT.len()..] {
+            let super::FormatKey::Formatting(field) = key else {
+                continue;
+            };
+            if self.assigned & (1 << field as u8) == 0 {
+                continue;
+            }
+            let message = match field {
+                Field::TitleBold
+                | Field::TitleSize
+                | Field::TitleColor
+                | Field::TitleFont
+                | Field::TitleOverlay
+                    if !title =>
+                {
+                    "formatting requires a chart title"
+                },
+                Field::LegendFont if !legend => "formatting requires a chart legend",
+                Field::LabelFont
+                | Field::LabelName
+                | Field::LabelSize
+                | Field::LabelColor
+                | Field::LabelBold
+                    if surface =>
+                {
+                    "surface charts do not have data labels"
+                },
+                Field::Perspective | Field::RotateX | Field::RotateY if !three_d => {
+                    "view settings require a 3D chart"
+                },
+                _ => continue,
+            };
+            return Err(invalid(message, prop.name));
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "xlsb")]
+    pub(crate) fn check_binary(
+        &self,
+        summary: &super::Summary,
+        title: bool,
+        legend: bool,
+    ) -> Result<()> {
+        let chart = summary
+            .chart
+            .as_deref()
+            .ok_or_else(|| invalid("formatting requires a classic chart", self.property()))?;
+        self.check_chart(chart, title, legend)
+    }
+}
+
+pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>) -> Result<()> {
+    change.assigned |= 1 << key as u8;
+    let f = &mut change.format;
     let bad = || invalid("invalid chart formatting value", key.name());
     let text = match value {
         Some(Scalar::Text(s)) => super::bounded(s, key.name())?.trim(),

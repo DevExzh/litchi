@@ -729,6 +729,15 @@ impl Xlsb {
                 },
             }
         }
+        if let Some(change) = &formatting {
+            change.check_binary(
+                summary,
+                title
+                    .as_ref()
+                    .map_or(summary.title.is_some(), Option::is_some),
+                legend.unwrap_or(summary.legend).is_some(),
+            )?;
+        }
         let base = self.editor_for_write()?;
         let mut edit = base.edit_drawings_with_options(feature_edit_options!(
             drawing,
@@ -753,8 +762,8 @@ impl Xlsb {
             if let Some(legend) = legend {
                 edit.set_legend(legend)?;
             }
-            if let Some(change) = formatting {
-                edit.format(&change)?;
+            if let Some(change) = &formatting {
+                edit.format(&change.format)?;
             }
             if (min.is_some() || max.is_some())
                 && let Some(a) = axis
@@ -763,7 +772,10 @@ impl Xlsb {
             }
             Ok(())
         })
-        .map_err(authored)?;
+        .map_err(|e| match formatting {
+            Some(ref change) => authored(e).with_property_wire(change.property()),
+            None => authored(e),
+        })?;
         self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
             .map(Some)
     }

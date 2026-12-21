@@ -191,8 +191,13 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let id =
-            edit.add_formatted_chart(slide.into(), &spec, &name, bounds, formatting.as_deref())?;
+        let id = edit.add_formatted_chart(
+            slide.into(),
+            &spec,
+            &name,
+            bounds,
+            formatting.as_ref().map(|f| &f.format),
+        )?;
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Chart)?;
         let (target, patch) = edit.commit()?.into_parts();

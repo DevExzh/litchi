@@ -712,7 +712,12 @@ impl Docx {
             return Err(refusal("charts need the owning package editor"));
         };
         let ordinal = eager
-            .insert_formatted_chart_at(&paragraph, direct, &chart, formatting.as_deref())
+            .insert_formatted_chart_at(
+                &paragraph,
+                direct,
+                &chart,
+                formatting.as_ref().map(|f| &f.format),
+            )
             .map_err(Error::from)?;
         let commit = edit.commit(self)?;
         Ok((commit, path_with(parent, Some((Kind::Chart, ordinal)))))

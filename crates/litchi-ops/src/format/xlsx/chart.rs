@@ -868,7 +868,10 @@ impl Xlsx {
             Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
         })?;
         if let Some(change) = formatting {
-            xml = change.apply(&xml).map_err(|e| shared::native(e, "chart"))?;
+            xml = change
+                .format
+                .apply(&xml)
+                .map_err(|e| shared::native(e, change.property()))?;
         }
         let to_col = origin[0].saturating_add(span[0]);
         let to_row = origin[1].saturating_add(span[1]);

@@ -809,7 +809,7 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
-    pub(crate) formatting: Option<Box<Formatting>>,
+    pub(crate) formatting: Option<Box<formatting::Changes>>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<Option<LegendPosition>>,
@@ -1140,9 +1140,12 @@ impl AddProps {
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
-    pub(crate) fn build(mut self) -> Result<(Spec, Option<Box<Formatting>>)> {
+    pub(crate) fn build(mut self) -> Result<(Spec, Option<Box<formatting::Changes>>)> {
         let formatting = self.formatting.take();
         let spec = self.into_spec()?;
+        if let Some(change) = &formatting {
+            change.check_spec(&spec)?;
+        }
         Ok((spec, formatting))
     }
 
@@ -1830,7 +1833,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
-    pub(crate) formatting: Option<Box<Formatting>>,
+    pub(crate) formatting: Option<Box<formatting::Changes>>,
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
@@ -2090,8 +2093,10 @@ impl ChartEdit {
                 .map_err(|error| native(error, "min"))?;
         }
         if let Some(change) = self.formatting {
-            edit.format(&change)
-                .map_err(|error| native(error, "chart"))?;
+            let chart = edit.value();
+            change.check_chart(chart, chart.title.is_some(), chart.legend.is_some())?;
+            edit.format(&change.format)
+                .map_err(|error| native(error, change.property()))?;
         }
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
@@ -2207,7 +2212,11 @@ impl ChartEdit {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("chart")
             })?;
         if let Some(change) = self.formatting {
-            rebuilt = change.apply(&rebuilt).map_err(|e| native(e, "chart"))?;
+            change.check_spec(&spec)?;
+            rebuilt = change
+                .format
+                .apply(&rebuilt)
+                .map_err(|e| native(e, change.property()))?;
         }
         if rebuilt == xml {
             return Ok(None);

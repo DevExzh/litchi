@@ -610,3 +610,40 @@ fn chart_formatting_is_independent_of_the_authoring_family() {
         }
     }
 }
+
+#[test]
+fn chart_format_errors_name_the_requested_field() {
+    use litchi_ops::Key;
+    for (file, parent) in [
+        (deck(), "/slide[1]"),
+        (workbook(), "/Sheet1"),
+        (document(), "/body/p[2]"),
+    ] {
+        for (key, value) in [
+            ("title.bold", "true"),
+            ("legendFont", "12:333333"),
+            ("view3d.rotateX", "30"),
+        ] {
+            let node = NewNode::wire("chart")
+                .prop(Key::wire("data"), "A:1,2")
+                .prop(Key::wire("legend"), "none")
+                .prop(Key::wire(key), value);
+            let error = file.add(parent, node).unwrap_err();
+            assert_eq!(error.property_wire(), Some(key), "{error}");
+        }
+    }
+    for ext in ["xlsx", "xlsb"] {
+        let file = litchi_ops::open(format!(
+            "{}/../../test-data/microsoft-office/excel/excel-chart-families.{ext}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let error = file
+            .set(
+                "/sheet[5]/chart[1]",
+                props! {Key::wire("chartFill")=>"778899", Key::wire("labelfont")=>"10:222222"},
+            )
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some("labelfont"), "{error}");
+    }
+}
