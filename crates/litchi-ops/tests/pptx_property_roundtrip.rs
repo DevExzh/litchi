@@ -2026,3 +2026,104 @@ fn default_font_uses_the_master_even_with_a_distinct_presentation_theme() {
         assert_eq!(file.get("/theme").unwrap_err().code(), Code::InvalidValue);
     }
 }
+
+#[test]
+fn connector_presets_keep_existing_connections() {
+    let bytes = fixture("ooxml/pptx/connectorConnection.pptx");
+    let path = "/slide[1]/connector[1]";
+    assert_reapply(&bytes, path, "shape");
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(
+        value(&file, path, "shape").as_deref(),
+        Some("bentConnector5")
+    );
+    let changed = file
+        .set(
+            path,
+            props! {Key::wire("shape") => "curve", Key::wire("tailEnd") => "arrow"},
+        )
+        .unwrap();
+    let saved = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    for (key, expected) in [
+        ("shape", "curvedConnector3"),
+        ("tailEnd", "arrow"),
+        ("startShape", "8"),
+        ("startIdx", "0"),
+        ("endShape", "9"),
+        ("endIdx", "2"),
+    ] {
+        assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+    }
+}
+
+#[test]
+fn add_and_style_a_connector_beside_a_named_shape() {
+    let file = open_bytes(fixture("ooxml/pptx/connectorConnection.pptx")).unwrap();
+    let named = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "1in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("name"), "A & B"),
+        )
+        .unwrap();
+    assert_eq!(
+        value(&named.file, &named.path.to_string(), "name").as_deref(),
+        Some("A & B")
+    );
+    let path = "/slide[1]/connector[2]";
+    let added = named
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("connector")
+                .prop(Key::wire("shape"), "bentConnector2")
+                .prop(Key::wire("x"), "-1cm")
+                .prop(Key::wire("y"), "1cm")
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), 0)
+                .prop(Key::wire("name"), "Path & arrow")
+                .prop(Key::wire("color"), "112233")
+                .prop(Key::wire("lineWidth"), "2pt")
+                .prop(Key::wire("lineDash"), "longdash")
+                .prop(Key::wire("lineJoin"), "miter")
+                .prop(Key::wire("miterLimit"), 800000)
+                .prop(Key::wire("headEnd"), "oval")
+                .prop(Key::wire("tailEnd"), "arrow"),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), path);
+    let saved = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+    for (key, expected) in [
+        ("shape", "bentConnector3"),
+        ("name", "Path & arrow"),
+        ("color", "#112233"),
+        ("lineDash", "lgDash"),
+        ("lineJoin", "miter"),
+        ("miterLimit", "800000"),
+        ("headEnd", "oval"),
+        ("tailEnd", "arrow"),
+    ] {
+        assert_eq!(value(&saved, path, key).as_deref(), Some(expected), "{key}");
+    }
+    assert_eq!(value(&saved, path, "startShape"), None);
+    let before = saved.to_bytes().unwrap();
+    for (key, bad) in [
+        ("shape", "rect"),
+        ("height", "-1cm"),
+        ("startIdx", "2"),
+        ("name", ""),
+    ] {
+        assert!(
+            saved
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("connector").prop(Key::wire(key), bad)
+                )
+                .is_err()
+        );
+    }
+    assert_eq!(before, saved.to_bytes().unwrap());
+    saved.remove(path).unwrap();
+}

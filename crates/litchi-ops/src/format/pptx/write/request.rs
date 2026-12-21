@@ -503,6 +503,7 @@ impl Request {
         if matches!(
             kind,
             Kind::Shape
+                | Kind::Connector
                 | Kind::Picture
                 | Kind::Table
                 | Kind::Media

@@ -60,6 +60,7 @@ impl Pptx {
                     matches!(
                         step.name(),
                         "shape"
+                            | "connector"
                             | "picture"
                             | "table"
                             | "chart"
@@ -175,8 +176,14 @@ impl Pptx {
                 "this element kind cannot be added to a PPTX presentation yet",
             )
             .with_suggestion(
-                "addable: slide, shape (textbox), picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
+                "addable: slide, shape (textbox), connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
             ));
+        }
+        if ["connector", "connection"]
+            .iter()
+            .any(|k| node.kind_name().eq_ignore_ascii_case(k))
+        {
+            return self.add_connector(parent, node, limits);
         }
         if ["picture", "image", "img"]
             .iter()
@@ -475,6 +482,8 @@ const ADDABLE: &[&str] = &[
     "slide",
     "shape",
     "textbox",
+    "connector",
+    "connection",
     "picture",
     "image",
     "img",

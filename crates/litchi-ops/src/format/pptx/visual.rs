@@ -178,7 +178,7 @@ impl Visual {
         match key {
             "fill" | "background" => self.fill.clone().map(|s| Value::Text(Cow::Owned(s))),
             "line" => self.line.clone().map(|s| Value::Text(Cow::Owned(s))),
-            "geometry" => self.geometry.clone().map(|s| Value::Text(Cow::Owned(s))),
+            "geometry" | "shape" => self.geometry.clone().map(|s| Value::Text(Cow::Owned(s))),
             "lineWidth" => self.width.map(|v| Value::Length(Length::from_emu(v))),
             "crop" => {
                 let [left, top, right, bottom] = self.crop?;
@@ -243,6 +243,10 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
             }
             .to_owned(),
         )),
+        ("startShape", Attribute::StartConnection(id, _))
+        | ("endShape", Attribute::EndConnection(id, _)) => Value::Int(i64::from(*id)),
+        ("startIdx", Attribute::StartConnection(_, idx))
+        | ("endIdx", Attribute::EndConnection(_, idx)) => Value::Int(i64::from(*idx)),
         ("lineJoin", Attribute::Join(s)) => Value::Token(s),
         ("miterLimit", Attribute::MiterLimit(v)) => Value::Int(*v),
         ("cmpd", Attribute::Compound(s))
