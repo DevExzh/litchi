@@ -392,6 +392,17 @@ impl TryFrom<u8> for PhysicalJustification {
 }
 
 impl PhysicalJustification {
+    /// Compatible sprmPJc80 operand for a logical sprmPJc value ([MS-DOC] 2.6.2).
+    pub(crate) fn compatibility_code(logical: u8) -> Option<u8> {
+        match logical {
+            0..=3 => Some(logical),
+            4 | 5 => Some(4),
+            7 | 8 => Some(5),
+            9 => Some(3),
+            _ => None,
+        }
+    }
+
     pub(super) fn normalized(self) -> Justification {
         match self {
             Self::Left => Justification::Left,

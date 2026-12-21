@@ -2,7 +2,7 @@
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
-use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties};
+use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties, PhysicalJustification};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
@@ -10,6 +10,9 @@ use crate::sprm_operations::{
     SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000, SPRM_P_TABLE_PROPS, SPRM_P_WALL,
 };
 use litchi_core::Position;
+
+// A single-entry PAPX page needs two FCs, a BX and a count byte.
+const MAX_PAPX_BYTES: usize = 487;
 
 /// A direct paragraph setting for [`crate::Edit::set_paragraph_values`].
 /// Distances are whole twips (1/20 point), at most 31,680 in magnitude.
@@ -56,6 +59,24 @@ impl ParagraphValue {
             Self::KeepNext(_) => &[SPRM_P_F_KEEP_FOLLOW],
             Self::KeepLines(_) => &[SPRM_P_F_KEEP],
             Self::PageBreakBefore(_) => &[SPRM_P_F_PAGE_BREAK_BEFORE],
+        }
+    }
+
+    // [MS-DOC] 2.6.2. Word 97 reads sprmPJc80 (0x2403) and the physical
+    // indent operands (0x840F, 0x840E, 0x8411) before the logical variants.
+    fn encode_physical(self, output: &mut Vec<u8>) {
+        match self {
+            Self::Alignment(value) => {
+                if let Some(code) = PhysicalJustification::compatibility_code(value as u8) {
+                    output.extend_from_slice(&SPRM_P_JC.to_le_bytes());
+                    output.push(code);
+                }
+            },
+            Self::LeftIndent(value) | Self::RightIndent(value) | Self::FirstLineIndent(value) => {
+                output.extend_from_slice(&self.opcodes()[1].to_le_bytes());
+                output.extend_from_slice(&value.to_le_bytes());
+            },
+            _ => {},
         }
     }
 
@@ -274,6 +295,20 @@ impl Edit {
         }
         let after = if !encoded.is_empty() || style != original_style {
             let mut layout = papx_body_without(body, &remove)?;
+            if !properties.mirror_indents
+                && !values.contains(&ParagraphValue::Flag(ParagraphFlag::MirrorIndents, true))
+            {
+                let start = layout.len();
+                for &value in values {
+                    if remove.contains(&value.opcodes()[0]) {
+                        value.encode_physical(&mut layout);
+                    }
+                }
+                // Leave space for the two-byte istd and all logical settings.
+                if 2 + layout.len() + encoded.len() > MAX_PAPX_BYTES {
+                    layout.truncate(start);
+                }
+            }
             layout.extend_from_slice(&encoded);
             let check = resolve(style, &layout)?;
             for &value in values {
@@ -321,8 +356,7 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TrackedText));
         }
-        // A single-entry page needs two FCs, a BX and a count byte.
-        if after.len() > 487 {
+        if after.len() > MAX_PAPX_BYTES {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         if before != after {
