@@ -136,7 +136,7 @@ litchi-ograph       = { version = "0.1.0", path = "crates/litchi-ograph" }
 litchi-ole-common   = { version = "0.1.0", path = "crates/litchi-ole-common" }
 litchi-ooxml-common = { version = "0.1.0", path = "crates/litchi-ooxml-common" }
 litchi-opc          = { version = "0.1.0", path = "crates/litchi-opc", default-features = false }
-litchi-ops          = { version = "0.1.0", path = "crates/litchi-ops", default-features = false }
+litchi-ops          = { version = "0.1.0", path = "crates/litchi-ops" }
 litchi-oth          = { version = "0.1.0", path = "crates/litchi-oth", default-features = false }
 litchi-pages        = { version = "0.1.0", path = "crates/litchi-pages" }
 litchi-ppt          = { version = "0.1.0", path = "crates/litchi-ppt" }

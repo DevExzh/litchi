@@ -4,7 +4,7 @@ use litchi_odf_common::{
     core::{OwnedPackage, PackageWriter},
 };
 use litchi_odg::{
-    Builder, FormControl, Package, edit,
+    FormControl, Package, edit,
     page::Page,
     shape::{Shape, ShapeKind},
     style::Style,
@@ -520,7 +520,9 @@ fn advanced_named_style_resources_are_dependency_checked_and_durable() {
 #[cfg(all(feature = "encryption", feature = "sign"))]
 #[test]
 fn fresh_password_and_signing_lifecycle_is_explicit_and_verifiable() {
-    use litchi_odg::{DocumentSigner, EncryptionProfile, SignatureAlgorithm, SignatureValidity};
+    use litchi_odg::{
+        Builder, DocumentSigner, EncryptionProfile, SignatureAlgorithm, SignatureValidity,
+    };
     const RSA_KEY: &[u8] =
         include_bytes!("../../litchi-odf-common/tests/fixtures/signatures/rsa-key.pk8");
     const RSA_CERT: &[u8] =

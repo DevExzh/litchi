@@ -46,7 +46,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["odf-encryption", "odf-sign"]
+default = []
 odf-encryption = ["litchi-odf-common?/encryption", "litchi-ops?/odf-encryption"]
 odf-sign = ["litchi-odf-common?/sign", "litchi-ops?/odf-sign"]
 conversion = [

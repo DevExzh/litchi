@@ -1,9 +1,8 @@
 # Cargo features and requirements
 
-The `litchi` crate enables no formats by default. Its two default features,
-`odf-encryption` and `odf-sign`, apply only when you select OpenDocument
-support. Use `default-features = false` to omit both and enable either
-independently as needed.
+The `litchi` crate has no default features. Enable the formats and
+capabilities your application uses; `default-features = false` is therefore
+optional.
 
 ```toml
 [dependencies]

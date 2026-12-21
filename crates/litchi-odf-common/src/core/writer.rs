@@ -2781,6 +2781,7 @@ mod tests {
         assert_eq!(archive.read("Pictures/a.png").unwrap(), b"image");
     }
 
+    #[cfg(feature = "encryption")]
     #[test]
     fn copying_auxiliary_files_rejects_encrypted_manifest_entries() {
         let mut bytes = Vec::new();

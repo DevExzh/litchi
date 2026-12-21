@@ -6,7 +6,7 @@
 
 ## Add the crate
 
-Enable the formats your application uses. No formats are enabled by default.
+Litchi has no default features: enable the formats your application uses.
 
 ```toml
 [dependencies]

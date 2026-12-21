@@ -10,7 +10,6 @@ const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
-const MIMETYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 
 fn info(comment: &str) -> String {
     format!(
@@ -911,7 +910,7 @@ fn encrypted_content_is_refused_before_a_tracked_change_transaction_can_begin() 
     use litchi_odf_common::core::{PackageWriter, Profile};
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer
-        .set_mimetype(MIMETYPE)
+        .set_mimetype(litchi_odf_common::constants::ODF_SPREADSHEET)
         .expect("test fixture or operation should succeed");
     writer
         .set_encryption("tracked-change-password", Profile::compatible())
