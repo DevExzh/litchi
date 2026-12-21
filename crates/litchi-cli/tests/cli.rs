@@ -362,23 +362,33 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
         std::fs::read(dir.path().join("assets/image1.wmf")).unwrap(),
         b"broken"
     );
+    let empty = PICTURE.replace("logo", "");
     let body = format!(
-        r#"<w:p><w:hyperlink><w:r><w:t>label</w:t></w:r></w:hyperlink></w:p>{PICTURE}<w:p><w:hyperlink w:anchor="unused"><w:r/></w:hyperlink></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+        r#"<w:p><w:hyperlink><w:r><w:t>label</w:t></w:r></w:hyperlink></w:p>{PICTURE}{empty}<w:p><w:hyperlink w:anchor="unused"><w:r/></w:hyperlink></w:p><w:p><w:hyperlink w:anchor="before"/><w:r><w:t>end</w:t></w:r><w:hyperlink w:anchor="after"/></w:p>"#
     );
     let path = markdown_docx(dir.path(), &body, "wmf", b"");
     assert_eq!(
         expect(0, ["markdown", arg(&path)]).stdout,
-        "label\n\nend\n\n"
+        "label\n\n![logo]\n\nend\n\n"
     );
     let kept = expect(0, ["markdown", arg(&path), "--keep-empty"]).stdout;
     assert!(
-        kept.contains("[label](<>)") && kept.contains("![logo]") && kept.contains("[](<#unused>)"),
+        kept.contains("[label](<>)")
+            && kept.contains("![]")
+            && kept.contains("[](<#unused>)")
+            && kept.contains("[](<#before>)end[](<#after>)"),
         "{kept}"
     );
 }
 
 #[test]
 fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
+    let chart = fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx");
+    assert!(
+        expect(0, ["markdown", arg(&chart)])
+            .stdout
+            .contains("![Chart]")
+    );
     let book = fixture("iwork/numbers/table-relocation-native-resaved.numbers");
     let text = expect(0, ["markdown", arg(&book), "--json"]).json();
     let kept = expect(0, ["markdown", arg(&book), "--keep-empty"]).stdout;

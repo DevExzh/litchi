@@ -189,7 +189,7 @@ impl<'a> Book<'a> {
 
     #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
     pub(crate) fn placeholder(&mut self, kind: &str) -> Result<()> {
-        if self.omit_empty {
+        if self.omit_empty && kind == "Image" {
             return Ok(());
         }
         write!(self.out, "![{kind}]\n\n").map_err(byte_limit)

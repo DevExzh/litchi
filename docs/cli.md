@@ -104,9 +104,12 @@ links at the directory or file destinations.
 - DOC and DOCX supply image bytes. The CLI converts PICT, WMF and EMF
   (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.
   Failed conversions keep the original image. Use `--no-convert-images`
-  to keep all original formats.
-- Empty links and missing images are omitted. A link without a destination
-  keeps its label. Use `--keep-empty` to retain placeholders and empty links.
+  to keep all original formats. Exported DOC WMF files include their
+  original picture frame so standalone viewers can place the drawing.
+- Empty links and images without data or a label are omitted. A link without
+  a destination keeps its label. Descriptive image labels and informational
+  markers such as `![Chart inventory unavailable]` remain visible. Use
+  `--keep-empty` to retain empty links and unlabeled image placeholders.
 - `--math dollar` is the default. It writes inline math as `$x$` and puts
   display math between lines containing `$$`. Use `--math latex` for
   `\(x\)` and `\[x\]`.

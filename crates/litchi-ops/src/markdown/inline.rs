@@ -62,6 +62,10 @@ impl<T> EmbeddedImage<T> {
         self.source.is_none()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.is_placeholder() && self.alt.trim().is_empty()
+    }
+
     fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
         output.push_str("![");
         output.push_str(&escape::text(&self.alt));

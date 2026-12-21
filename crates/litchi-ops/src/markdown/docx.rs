@@ -416,20 +416,27 @@ fn project_hyperlink<'p>(
 ) -> Result<()> {
     let runs = hyperlink.runs();
     let nested = hyperlink.nested_hyperlinks();
+    let empty = runs.is_empty() && nested.is_empty();
     if !deleted {
         if hyperlink.has_unmodeled_content_besides_equations() {
             return Err(unrepresentable(
                 "Markdown export cannot preserve unmodeled DOCX hyperlink children",
             ));
         }
-        if runs.is_empty() && nested.is_empty() {
-            if package.images.export.is_some() && hyperlink.equations().is_empty() {
+        if empty {
+            let Some(export) = package
+                .images
+                .export
+                .filter(|_| hyperlink.equations().is_empty())
+            else {
+                return Err(unrepresentable(
+                    "Markdown export cannot place a DOCX hyperlink with no runs",
+                ));
+            };
+            if export.omit_empty {
                 projection.omitted = true;
                 return Ok(());
             }
-            return Err(unrepresentable(
-                "Markdown export cannot place a DOCX hyperlink with no runs",
-            ));
         }
         if !nested.is_empty() && !hyperlink.equations().is_empty() {
             return Err(unrepresentable(
@@ -459,7 +466,7 @@ fn project_hyperlink<'p>(
                 project_run(run, package, fields, index)?
             });
         }
-        if from < to && !deleted {
+        if (from < to || empty) && !deleted {
             check_link_runs(&projection.runs[start_run..])?;
             projection.links.push(Link {
                 start_run,

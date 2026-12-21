@@ -437,7 +437,7 @@ impl<'d> DocContext<'d> {
             // Drop empty links before the cell writer adds Markdown or HTML delimiters.
             if self.omit_empty() {
                 match &piece {
-                    Piece::Image(image) if image.is_placeholder() => continue,
+                    Piece::Image(image) if image.is_empty() => continue,
                     Piece::LinkStart => link_start = pieces.len(),
                     Piece::LinkEnd { .. }
                         if pieces[link_start..].iter().all(|(_, p)| match p {

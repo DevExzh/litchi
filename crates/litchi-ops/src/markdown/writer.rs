@@ -1710,12 +1710,26 @@ impl MarkdownWriter {
         // break asks the content after it to start a new paragraph.
         let content_start = self.buffer.len();
         let mut paragraph_break = false;
-        for (run_index, (run, projected)) in runs.iter().zip(&projection.runs).enumerate() {
+        // An empty link occupies a boundary, including the one after the final run.
+        let mut runs = runs.iter().zip(&projection.runs);
+        for run_index in 0..=runs.len() {
             while let Some(equation) =
                 equations.next_if(|equation| equation.before == run_index && !equation.in_link)
             {
                 self.write_inline_equation(&equation.omml)?;
             }
+            while let Some(link) = projection.links.get(link_index)
+                && link.start_run == run_index
+                && link.end_run == run_index
+            {
+                self.close_formatting();
+                let start = self.begin_link();
+                self.end_link(start, &link.destination, link.title.as_deref());
+                link_index += 1;
+            }
+            let Some((run, projected)) = runs.next() else {
+                break;
+            };
             if let Some(link) = projection.links.get(link_index)
                 && link.start_run == run_index
             {
@@ -1770,7 +1784,7 @@ impl MarkdownWriter {
                 RunProjection::Images(images) => {
                     self.close_formatting();
                     for image in images {
-                        if self.omit_empty && image.is_placeholder() {
+                        if self.omit_empty && image.is_empty() {
                             continue;
                         }
                         // An embedded object whose preview could not be
