@@ -67,7 +67,7 @@
 # their STATUS result after the last paragraph mark, and fdo82071.rtf (both copies) and
 # tdf134614_toc_indent.rtf their TOC entries, each a link to its heading.
 govdocs1/doc/161786.doc	6865:48050f358b50dca9	=	6847:f957711d8dda6089	=	7309:7bdd7bda1bf1fa79	=
-govdocs1/doc/381233.doc	3384:5cf76921cfd5e3c8	=	3311:8c947c3f357673b9	=	3775:fb2b7b822d175953	=
+govdocs1/doc/381233.doc	3399:cbd26604ebbb07e4	=	3326:1f4c430919e5b025	=	3790:c2aabf079faaaa15	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	825:bedeaf15b4a4453b	=	814:4d402a608d948dca	=	1203:ca3999afcecba72d	=
 govdocs1/doc/894533.doc	2618:81aac8de961003e1	=	2590:0d2c66ab3f619391	=	3297:ccdc4f636473f517	=
@@ -99,10 +99,10 @@ libreoffice-core/sw/qa/core/text/data/A011-charheight.rtf	4:591942d2de944f05	=	=
 libreoffice-core/sw/qa/extras/layout/data/A020-min.rtf	2:08547e07b5084555	=	=	=	=	=
 libreoffice-core/sw/qa/extras/odfexport/data/Formcontrol needs high z-index.odt	1574:ec963965b9f07327	=	=	=	1908:70bb9768d1339495	=
 libreoffice-core/sw/qa/extras/odfexport/data/footnote_spacing_hanging_para.rtf	190:f8ddcf18ab6db30b	=	=	=	448:cee27e8edf70cf75	=
-libreoffice-core/sw/qa/extras/odfexport/data/tdf165315.rtf	28:921480a4bd1794b5	=	21:1a7852dc0eb51283	=	306:f9ee5e114d99b0c7	=
+libreoffice-core/sw/qa/extras/odfexport/data/tdf165315.rtf	28:921480a4bd1794b5	=	24:85f4aedddaebc7d1	=	306:f9ee5e114d99b0c7	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/NumberedList.docx	125:e45bd3e6c0f785c3	=	=	=	272:26bfedcae5766854	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/decimal-numbering-no-leveltext.docx	10:4cbae76319266247	=	=	=	178:a125bdba3514f3b0	=
-libreoffice-core/sw/qa/extras/ooxmlexport/data/listWithLgl.docx	30:5a6d5640019b96ed	=	=	=	=	=
+libreoffice-core/sw/qa/extras/ooxmlexport/data/listWithLgl.docx	28:8b7215dfc90d558b	=	=	=	=	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/lvlPicBulletId.docx	405:ba098051386c85ed	=	=	=	552:af4b563f6e1c1767	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/mailmerge.docx	15:04e7f42c43ba47da	=	=	=	173:e479d31e9114c093	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/ooo39250-1-min.rtf	23:ad8b4648d682ed34	=	19:348947db6fdafc30	=	395:d656498338915c21	=
@@ -155,7 +155,7 @@ libreoffice-core/sw/qa/extras/rtfexport/data/rhbz1065629.rtf	48:dc6dd1968b4a3040
 libreoffice-core/sw/qa/extras/rtfexport/data/rtl-gutter.rtf	7:8a7794b77af2325b	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/shptxt-pard.rtf	23:f9e2fa56b4eaae1d	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/shpz-dhgt.rtf	2:08547e07b5084555	=	=	=	=	=
-libreoffice-core/sw/qa/extras/rtfexport/data/tab-stop-fill-chars.rtf	32:3df43f96f4427992	=	=	=	=	=
+libreoffice-core/sw/qa/extras/rtfexport/data/tab-stop-fill-chars.rtf	44:a5fcb37d5f10b5a6	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/table-rtl.rtf	38:50d32bdd610950c8	=	=	=	65:0bb8ca4b6f0e10e6	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf100507.rtf	18:358208cf6113b714	=	14:61a6a0d4a9c59648	=	18:358208cf6113b714	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf107480.rtf	10:65545d517ead1386	=	=	=	=	=
@@ -173,7 +173,7 @@ libreoffice-core/sw/qa/extras/rtfexport/data/tdf153613_inlineAfterPgBreak.rtf	8:
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf158762.rtf	111:e809c415a18f84ef	=	90:a7941f64066cd4bc	=	615:c24d554215aa573f	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf158830.rtf	53:112e1dd03fef4d49	=	49:b98dc3d71485f559	=	285:ce499477f13e305b	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf158982.rtf	1646:d14dbfa99cd4a55c	=	1642:349b85db2807a060	=	4103:ff9da044454f4410	=
-libreoffice-core/sw/qa/extras/rtfexport/data/tdf161878.rtf	66:14cceca69c1b8590	=	=	=	334:e1b54a618997e541	=
+libreoffice-core/sw/qa/extras/rtfexport/data/tdf161878.rtf	69:296e7ef07c87061a	=	=	=	337:957fb034f3da9545	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569-2.rtf	2:08547e07b5084555	=	=	=	234:5d7484fb1a4b8766	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569.rtf	12:0e8a0a323fbdfa00	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf66543.rtf	103:1a7ad93c89e4b096	=	=	=	=	=
@@ -268,7 +268,7 @@ ole/doc/DiffFirstPageHeadFoot.doc	481:c66c28f35696e909	=	477:9f22ecca426b50ed	=	
 ole/doc/FancyFoot.doc	319:4ddef5bf22a5001e	=	315:8f01bf01deb27cf2	=	639:3464f7b20ba3d93d	=
 ole/doc/FloatingPictures.doc	437281:50bd608f3e70e4f1	=	437171:943de0ee234cbfab	=	437782:4166b5337f560dfd	=
 ole/doc/HeaderFooterProblematic.doc	16068:fd3e67be13b71c43	=	=	=	20467:f5a727d66969f52a	=
-ole/doc/HeaderFooterUnicode.doc	582:53003aa17dfc30e0	=	576:fd28999876b6a926	=	902:0947f15bb8d54a44	=
+ole/doc/HeaderFooterUnicode.doc	591:35b4e364ef8ec5a0	=	585:3954eb812f8227a6	=	911:062cd9bd021161f4	=
 ole/doc/Lists.doc	707:34dff69a983558e7	=	703:139e6a137cebe9a3	=	988:1a6ab843900ba164	=
 ole/doc/NoHeadFoot.doc	195:d03de3ab583ba034	=	191:37d55cf9db295c10	=	515:67674043b9ab83c7	=
 ole/doc/PasswordProtected.doc	!InvalidFormat	=	=	=	=	=
@@ -307,7 +307,7 @@ ole/ppt/empty_textbox.ppt	76:3f7b50fe63db0546	=	=	=	327:808606b21f07a759	=
 ole/ppt/ppt_with_png.ppt	32:e3f5d66e7b78df77	=	=	=	270:721722e5d242d0b0	=
 ole/ppt/text-margins.ppt	36:fe6b68a75ef91eb6	=	=	=	307:43ad13c3fbf8ea76	=
 ole/ppt/text_shapes.ppt	74:702b6f4b633f51b6	=	=	=	295:438cd9e5187685e6	=
-ooxml/docx/ComplexNumberedLists.docx	320:5014840cf5fd6518	=	=	=	456:1cf47933c80771fb	=
+ooxml/docx/ComplexNumberedLists.docx	323:4649985393f7b33d	=	=	=	459:38bdb630dc1ea2c4	=
 ooxml/docx/FancyFoot.docx	220:4526741065cbd9c6	=	=	=	394:e880075927324c63	=
 ooxml/docx/Headers.docx	10:df5f962be533f115	=	=	=	170:90f6353a9d0ee4f0	=
 ooxml/docx/Hyperlink.docx	72:5bf752228ac90413	=	=	=	246:55656eabde5d10e0	=
@@ -318,7 +318,7 @@ ooxml/docx/documentProtection_forms_no_password.docx	31:aa46d41c3f93706d	=	=	=	1
 ooxml/docx/documentProtection_no_protection.docx	15:b4d3f8f3743cfa8d	=	=	=	147:633799cea1721d3c	=
 ooxml/docx/documentProtection_readonly_no_password.docx	26:3e078d26eae07a15	=	=	=	158:c85d6979b903b7c5	=
 ooxml/docx/drawing.docx	!Unsupported	=	=	=	=	=
-ooxml/docx/endnotes.docx	1017:2f266df613c1bb0d	=	=	=	1143:e5f133f3aa91d14a	=
+ooxml/docx/endnotes.docx	1057:19b7bc43650ed30b	=	=	=	1183:354b440d4db95990	=
 ooxml/docx/footnotes.docx	59:d894147d00ef7828	=	=	=	237:12aacc06ecede735	=
 ooxml/docx/headerFooter.docx	2:08547e07b5084555	=	=	=	172:4542310832c942ec	=
 ooxml/docx/headerPic.docx	2:08547e07b5084555	=	=	=	264:6f65024833f1d8f2	=
@@ -387,10 +387,10 @@ poi/test-data/document/47950_normal.doc	32:ed7d1d2cb7838597	=	=	=	354:afc581f1d8
 poi/test-data/document/61745.docx	!Unsupported	=	=	=	=	=
 poi/test-data/document/Bug53453Section.doc	20:4d08f94ee52c22ac	=	=	=	329:f0cc8f997f5caa52	=
 poi/test-data/document/Bug54849.docx	!Unsupported	=	=	=	=	=
-poi/test-data/document/ComplexNumberedLists.docx	320:5014840cf5fd6518	=	=	=	456:1cf47933c80771fb	=
+poi/test-data/document/ComplexNumberedLists.docx	323:4649985393f7b33d	=	=	=	459:38bdb630dc1ea2c4	=
 poi/test-data/document/EmbeddedDocument.docx	4049:c7ee55c214c6f45f	=	=	=	4181:d691c56649461156	=
-poi/test-data/document/Numbering.docx	213:d241af28b3628e98	=	=	=	400:116c2ac05e4747c8	=
-poi/test-data/document/NumberingWOverrides.docx	74:d353bed8b8153e7e	=	70:879ae27e5ca98bce	=	293:f6976e01e55aa271	=
+poi/test-data/document/Numbering.docx	226:f4bb4144403b0501	=	=	=	413:f8552a3d972367b1	=
+poi/test-data/document/NumberingWOverrides.docx	74:0e73de4912a1036e	=	70:d7d81caa87b2797e	=	293:565f7451333f6131	=
 poi/test-data/document/NumberingWithOutOfOrderId.docx	11:95bb8f5cd67ecf31	=	=	=	198:8ca01ddd5c659621	=
 poi/test-data/document/au.edu.utas.www___data_assets_word_doc_0003_154335_International-Travel-Approval-Request-Form.doc	7679:e2b2a8d54f37f130	=	7607:0d62741adc385e7a	=	9778:01c0fbb6532aab99	=
 poi/test-data/document/ca.kwsymphony.www_education_School_Concert_Seat_Booking_Form_2011-12.doc	1078930:b5df369a0e11a51c	=	1078890:60e7a56a3cbb4e90	=	1080248:7ca76dc6d8d13399	=
@@ -398,11 +398,11 @@ poi/test-data/document/heading123.docx	1818:55f4bf55792d57a9	=	=	=	1988:050d9c05
 poi/test-data/document/password_password_cryptoapi.doc	!InvalidFormat	=	=	=	=	=
 poi/test-data/document/password_tika_binaryrc4.doc	!InvalidFormat	=	=	=	=	=
 poi/test-data/document/saut_page.docx	41:8e4a923d36ab7739	=	=	=	228:2e984747d60335df	=
-poi/test-data/document/saved-by-table.doc	28408:db48946c6ee127b6	=	28028:6d11b80a3beb13da	=	28827:587eb7739de7e999	=
+poi/test-data/document/saved-by-table.doc	28411:c14643428309907a	=	28031:ab2cd29497c1433e	=	28830:af85e7b42abede3f	=
 poi/test-data/document/test.doc	540:f40d6d8dabafa59f	=	497:d7afefee5713f9f0	=	540:f40d6d8dabafa59f	=
 poi/test-data/document/testComment.docx	31:7de90cff77d2d694	=	=	=	275:bbbfe9b04825d225	=
 poi/test-data/document/word_with_embeded.doc	22549:7c100648f0b79f62	=	=	=	22884:4056b6601e7c6b53	=
-poi/test-data/hpsf/TestBug52117.doc	706:7e30073524f72597	=	=	=	1058:f46207d528018eb2	=
+poi/test-data/hpsf/TestBug52117.doc	757:35bd527f28f8db0f	=	=	=	1109:f45aaf1488d5b518	=
 poi/test-data/hpsf/TestGermanWord90.doc	117:f1cbab41bfed7bd7	=	=	=	591:2255d66c1fb7599c	=
 poi/test-data/hpsf/TestMickey.doc	626:20edad90be3c9ba9	=	580:d80321a229b3b969	=	1089:779bec3284c22f16	=
 poi/test-data/hpsf/TestNon4ByteBoundary.doc	238:232c42d4936863a7	=	204:e57f41f4060bc9d5	=	575:0dfac5be2389497e	=

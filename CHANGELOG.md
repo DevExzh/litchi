@@ -735,6 +735,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
 - DOCX Markdown keeps unnumbered paragraph styles and literal labels, supplies decimal numbers for undefined list levels and renders Heading 7–9 as level-six headings.
+- DOCX Markdown preserves nesting and numbering across empty bullets, removes note separator tabs, protects indented prose and groups consecutive paragraphs of the same code style in one fence.
 - Markdown export keeps visible DOCX code and list markers, and places spaces outside bold, italic and strikethrough delimiters.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
