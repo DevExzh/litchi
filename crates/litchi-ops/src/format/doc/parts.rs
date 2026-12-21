@@ -111,20 +111,20 @@ pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
 /// read.
 #[derive(Debug)]
 pub(crate) struct StyleView {
+    flags: std::sync::OnceLock<litchi_doc::parts::pap::ParagraphFlags>,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
 }
 
 impl StyleView {
     pub(super) fn of(style: &StyleDefinition) -> Self {
-        let paragraph = style
-            .paragraph_properties()
-            .and_then(|upx| upx.get(2..))
-            .and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
+        let group = style.paragraph_sprms();
+        let paragraph = group.and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
         let character = style
             .character_properties()
             .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
         Self {
+            flags: std::sync::OnceLock::new(),
             paragraph,
             character,
         }
@@ -202,7 +202,7 @@ keys! { spec::STYLE_PROPS;
     S_LEFT = "leftIndent", S_RIGHT = "rightIndent", S_OUTLINE = "outlineLvl",
     S_KEEP_NEXT = "keepNext", S_KEEP_LINES = "keepLines",
     S_PAGE_BREAK = "pageBreakBefore", S_WIDOW = "widowControl",
-    S_CONTEXTUAL = "contextualSpacing",
+    S_BASE_PATH = "basedOn.path",
 }
 
 keys! { spec::LEVEL_PROPS;
@@ -420,13 +420,20 @@ pub(super) fn style_value<'a>(
         S_PAGE_BREAK => paragraph
             .filter(|paragraph| paragraph.page_break_before)
             .map(|_| Value::Bool(true)),
-        S_WIDOW => paragraph
-            .filter(|paragraph| paragraph.widow_control)
-            .map(|_| Value::Bool(true)),
-        S_CONTEXTUAL => paragraph
-            .filter(|paragraph| paragraph.contextual_spacing)
-            .map(|_| Value::Bool(true)),
-        _ => None,
+        S_BASE_PATH => Some(Value::Text(Cow::Owned(format!(
+            "/styles/{}",
+            doc.style_id(style.base_style?)?
+        )))),
+        S_WIDOW.. => view
+            .flags
+            .get_or_init(|| {
+                style
+                    .paragraph_sprms()
+                    .map(litchi_doc::parts::pap::ParagraphFlags::from_sprm)
+                    .unwrap_or_default()
+            })
+            .get(*spec::FLAGS.get(index - S_WIDOW)?, paragraph?)
+            .map(Value::Bool),
     }
 }
 

@@ -3357,8 +3357,14 @@ from_leaf!(#[cfg(feature = "doc")] litchi_doc::Error => Doc, Some(FileFormat::Do
 #[cfg(feature = "doc")]
 impl From<litchi_doc::package::edit::Error> for Error {
     fn from(error: litchi_doc::package::edit::Error) -> Self {
+        use litchi_doc::body_text::{Error as BodyError, Refusal};
         let class = error.classify();
-        let message = class.code.summary();
+        let message = match &error {
+            litchi_doc::package::edit::Error::Body(BodyError::Refused(
+                Refusal::ParagraphLayoutConflict { .. },
+            )) => Cow::Owned(error.to_string()),
+            _ => Cow::Borrowed(class.code.summary()),
+        };
         Self::from_class(
             class,
             message,
