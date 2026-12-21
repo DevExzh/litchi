@@ -138,6 +138,8 @@ pub struct AutomaticStyle {
     /// other properties child, or after the start tag.
     pub(crate) text_insertion: usize,
     pub(crate) text: TextProperties,
+    /// Local draw:stroke. A missing mode can inherit a named dash.
+    stroke: Option<bool>,
 }
 
 impl AutomaticStyle {
@@ -237,30 +239,34 @@ impl AutomaticStyles {
         name: Option<&str>,
     ) -> TextProperties {
         let mut resolved = TextProperties::default();
-        let mut next = name;
+        for style in self.chain(common, family, name) {
+            resolved.inherit(&style.text);
+        }
+        resolved
+    }
+
+    // Only the first part of the chain may refer to automatic styles.
+    fn chain<'a>(
+        &'a self,
+        common: &'a CommonStyles,
+        family: &'a str,
+        mut next: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a AutomaticStyle> {
         let mut automatic = true;
-        for _ in 0..32 {
-            let Some(current) = next.take() else {
-                break;
-            };
-            // Automatic styles name common styles as parents; a common
-            // style's parents are common.
-            let own = if automatic {
-                self.get(family, current)
+        std::iter::from_fn(move || {
+            let name = next.take()?;
+            let local = if automatic {
+                self.get(family, name)
             } else {
                 None
             };
-            automatic = own.is_some();
-            let Some(style) = own.or_else(|| common.styles.get(family, current)) else {
-                break;
-            };
-            resolved.inherit(&style.text);
-            next = style.parent.as_deref();
-        }
-        if let Some(default) = common.styles.get(family, "") {
-            resolved.inherit(&default.text);
-        }
-        resolved
+            automatic = local.is_some();
+            let style = local.or_else(|| common.styles.get(family, name))?;
+            next = style.parent();
+            Some(style)
+        })
+        .take(32)
+        .chain(common.styles.get(family, ""))
     }
 
     /// The character properties a paragraph's style resolves to
@@ -458,6 +464,7 @@ pub(crate) fn parse(
                         text_tag: None,
                         text_insertion: end,
                         text: TextProperties::default(),
+                        stroke: None,
                     };
                     for (slot, value) in attributes(&element)? {
                         match slot {
@@ -497,6 +504,13 @@ pub(crate) fn parse(
                         && name.ends_with(b"-properties")
                         && current.text_tag.is_none()
                     {
+                        if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
+                            && let Some(prefix) = prefixes.draw.as_deref()
+                        {
+                            current.stroke =
+                                super::parts::property_value(&xml[start..end], prefix, "stroke")
+                                    .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                        }
                         // A start tag's end is set at its end tag.
                         if empty {
                             current.text_insertion = end;
@@ -692,5 +706,25 @@ impl TextPropertyUpdate {
             set(style, "font-name", None);
         }
         out
+    }
+}
+
+impl super::Scene {
+    /// Whether an object's style chain already paints a solid or dashed outline.
+    #[must_use]
+    pub fn has_stroke(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> bool {
+        let Some(family) = self.graphic_family(xml, object) else {
+            return false;
+        };
+        styles
+            .chain(common, family, object.style_name())
+            .find_map(|style| style.stroke)
+            .unwrap_or(false)
     }
 }

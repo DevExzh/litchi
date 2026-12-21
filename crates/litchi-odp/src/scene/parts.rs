@@ -804,10 +804,46 @@ impl GraphicProperties<'_> {
 }
 
 fn property(tag: &str, prefix: &str, local: &str) -> Option<String> {
+    property_value(tag, prefix, local).map(Cow::into_owned)
+}
+
+pub(super) fn property_value<'a>(tag: &'a str, prefix: &str, local: &str) -> Option<Cow<'a, str>> {
     raw_attributes(tag.as_bytes()).find_map(|(name, raw)| {
         let name = name.strip_prefix(prefix.as_bytes())?.strip_prefix(b":")?;
-        (name == local.as_bytes()).then(|| unescape(raw))
+        if name != local.as_bytes() {
+            return None;
+        }
+        Some(if raw.contains(&b'&') {
+            Cow::Owned(unescape(raw))
+        } else {
+            Cow::Borrowed(std::str::from_utf8(raw).ok()?)
+        })
     })
+}
+
+/// Include style uses inside notes, groups and opaque drawing content.
+pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi_core::Result<()> {
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|e| litchi_core::Error::InvalidFormat(e.to_string()))?
+        {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for (key, value) in raw_attributes(tag.as_ref()) {
+                    if key.ends_with(b"style-name") {
+                        if value.contains(&b'&') {
+                            visit(&unescape(value));
+                        } else if let Ok(name) = std::str::from_utf8(value) {
+                            visit(name);
+                        }
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
 }
 
 impl super::Prefixes {
@@ -825,7 +861,7 @@ impl super::Prefixes {
 
 impl super::Scene {
     /// Read a connector's drawing attributes from its own start tag.
-    /// ODF 1.3 Part 3 §§19.144, 19.215–19.216 use XML IDs for shapes
+    /// ODF 1.3 Part 3 §§19.144, 19.215, 19.217 use XML IDs for shapes
     /// and integer glue point identifiers.
     #[must_use]
     pub fn connector_attribute(&self, xml: &str, object: &Object, local: &str) -> Option<String> {
@@ -853,7 +889,7 @@ impl super::Scene {
         object: &Object,
     ) -> Option<GraphicProperties<'a>> {
         let name = object.style_name()?;
-        let style = styles.get(self.graphic_family(xml, object), name)?;
+        let style = styles.get(self.graphic_family(xml, object)?, name)?;
         let range = self.graphic_tag(xml, style)?;
         Some(GraphicProperties {
             prefixes: &self.prefixes,
@@ -861,15 +897,21 @@ impl super::Scene {
         })
     }
 
-    pub(super) fn graphic_family(&self, xml: &str, object: &Object) -> &'static str {
-        if let Some(prefix) = &self.prefixes.presentation
-            && let Some(tag) = xml.get(object.start_tag.clone())
-            && raw_attributes(tag.as_bytes())
-                .any(|(key, _)| key.strip_prefix(prefix.as_bytes()) == Some(b":style-name"))
-        {
-            return "presentation";
+    // A presentation style and a drawing style are alternatives. Combining
+    // the family of one with the name of the other loses inherited properties.
+    pub(super) fn graphic_family(&self, xml: &str, object: &Object) -> Option<&'static str> {
+        let tag = xml.get(object.start_tag.clone())?;
+        let has = |prefix: &Option<String>| {
+            prefix.as_ref().is_some_and(|prefix| {
+                raw_attributes(tag.as_bytes())
+                    .any(|(key, _)| key.strip_prefix(prefix.as_bytes()) == Some(b":style-name"))
+            })
+        };
+        if has(&self.prefixes.presentation) {
+            (!has(&self.prefixes.draw)).then_some("presentation")
+        } else {
+            Some("graphic")
         }
-        "graphic"
     }
 
     pub(super) fn graphic_tag(

@@ -523,6 +523,15 @@ struct Planner<'a> {
     drawings: Vec<&'a Change>,
 }
 
+/// Only owners requesting identical overrides can share an in-place edit.
+struct GraphicEdit<'a> {
+    family: &'static str,
+    properties: &'a [(GraphicAttribute, String)],
+    targets: usize,
+    references: usize,
+    applied: bool,
+}
+
 /// How a formatted node points at its new automatic style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pointer {
@@ -691,25 +700,7 @@ impl<'a> Planner<'a> {
                     self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
                 let mut added = Vec::new();
                 for (key, value) in properties {
-                    use super::ShowAttribute::*;
-                    let valid = match key {
-                        Animations | TransitionOnClick => {
-                            matches!(value.as_str(), "enabled" | "disabled")
-                        },
-                        Endless | ForceManual => matches!(value.as_str(), "true" | "false"),
-                        StartPage => self
-                            .scene
-                            .pages()
-                            .iter()
-                            .any(|page| page.name() == Some(value)),
-                        Pause => crate::Settings {
-                            pause: Some(value.clone()),
-                            ..Default::default()
-                        }
-                        .validate()
-                        .is_ok(),
-                    };
-                    if !valid {
+                    if !self.scene.valid_show_value(*key, value) {
                         return Err(invalid("invalid slide-show setting or unknown start page"));
                     }
                     if self.scene.show_attribute(self.xml, *key).as_ref() == Some(value) {
@@ -1463,6 +1454,38 @@ impl<'a> Planner<'a> {
             }
             taken.push(name);
         }
+        // Edit a style in place only if every reference receives the same
+        // overrides. A reference through a parent or hidden drawing also counts.
+        let mut targets = BTreeMap::new();
+        for change in &self.drawings {
+            if let Change::SetGraphicProperties { object, properties } = change {
+                let shape = self.object(object)?;
+                let family = self.scene.graphic_family(self.xml, shape).ok_or_else(|| {
+                    unsupported("the ODP shape specifies both drawing and presentation styles")
+                })?;
+                if let Some(name) = shape.style_name()
+                    && styles.get(family, name).is_some()
+                {
+                    let edit = targets.entry(name).or_insert(GraphicEdit {
+                        family,
+                        properties,
+                        targets: 0,
+                        references: 0,
+                        applied: false,
+                    });
+                    if edit.family == family && edit.properties == properties.as_slice() {
+                        edit.targets += 1;
+                    }
+                }
+            }
+        }
+        if !targets.is_empty() {
+            super::parts::style_references(self.xml, |name| {
+                if let Some(edit) = targets.get_mut(name) {
+                    edit.references += 1;
+                }
+            })?;
+        }
         // A multi-target set often applies the same overrides to siblings
         // sharing a style. Keep their style shared after the edit.
         let mut previous = None;
@@ -1475,7 +1498,11 @@ impl<'a> Planner<'a> {
                 Change::InsertStyledTextBox { properties, .. } => (None, properties),
                 _ => unreachable!("only styled drawings are deferred"),
             };
-            let family = object.map_or("graphic", |o| self.scene.graphic_family(self.xml, o));
+            let family = object
+                .map_or(Some("graphic"), |o| self.scene.graphic_family(self.xml, o))
+                .ok_or_else(|| {
+                    unsupported("the ODP shape specifies both drawing and presentation styles")
+                })?;
             let parent = object.and_then(Object::style_name);
             let mut graphic = None;
             let signature = (family, parent, properties.as_slice());
@@ -1503,8 +1530,18 @@ impl<'a> Planner<'a> {
                     }
                     changes.push((name, Some(value.clone())));
                 }
-                let name = fresh_style_name(&styles, family, &taken);
                 let base = parent.and_then(|name| styles.get(family, name));
+                if let Some(base) = base
+                    && let Some(edit) = targets.get_mut(base.name())
+                    && edit.targets == edit.references
+                {
+                    if !edit.applied {
+                        self.edit_graphic_style(base, style, changes)?;
+                        edit.applied = true;
+                    }
+                    continue;
+                }
+                let name = fresh_style_name(&styles, family, &taken);
                 definitions
                     .push_str(&self.derive_style(base, family, parent, &name, &changes, style)?);
                 taken.push(name.clone());
@@ -1586,6 +1623,28 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
+    fn edit_graphic_style(
+        &mut self,
+        base: &super::AutomaticStyle,
+        style: &str,
+        changes: Vec<(String, Option<String>)>,
+    ) -> Result<()> {
+        if let Some(tag) = self.scene.graphic_tag(self.xml, base) {
+            for (key, value) in changes {
+                self.tag(&tag, key, value);
+            }
+        } else {
+            let markup = properties_tag(style, "graphic-properties", &changes);
+            if base.empty {
+                self.expand(base.range(), &markup)?;
+            } else {
+                let at = base.start_tag.end;
+                self.push(at..at, Fragment::Markup(markup));
+            }
+        }
+        Ok(())
+    }
+
     /// Copy an automatic style or point a new one at a common parent.
     /// Graphic properties precede paragraph and text properties.
     fn derive_style(
@@ -1654,7 +1713,7 @@ impl<'a> Planner<'a> {
                 out.push_str(&self.xml[at..base.range.end]);
             },
         }
-        Ok(out)
+        super::markup::compact_style(out)
     }
 
     /// Replace a self-closing element with its open form holding `content`.
@@ -1706,8 +1765,42 @@ impl<'a> Planner<'a> {
                         "ODP lines and connectors are placed by their end points",
                     ));
                 }
-                if value.is_none() {
+                let Some(position) = value else {
                     return Err(unsupported("ODP object geometry cannot be removed"));
+                };
+                if matches!(geometry, Attribute::X | Attribute::Y)
+                    && let Some(transform) = object.transform()
+                    && (transform.contains("translate") || transform.contains("rotate"))
+                {
+                    let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+                    let key = format!("{draw}:transform");
+                    // A second axis in this splice must see the first staged axis.
+                    let current = self
+                        .tags
+                        .get(&object.start_tag.start)
+                        .and_then(|(_, changes)| changes.iter().find(|(name, _)| name == &key))
+                        .and_then(|(_, value)| value.as_deref())
+                        .unwrap_or(transform);
+                    let axis = usize::from(geometry == Attribute::Y);
+                    let value = position;
+                    let updated = if let Some((before, mut xy, after)) = super::translation(current)
+                    {
+                        if xy[axis] == value {
+                            return Ok(());
+                        }
+                        xy[axis] = value;
+                        format!("{before}{} {}{after}", xy[0], xy[1])
+                    } else if current.contains("rotate") && !current.contains("translate") {
+                        let mut xy = [object.x().unwrap_or("0cm"), object.y().unwrap_or("0cm")];
+                        xy[axis] = value;
+                        format!("{current} translate ({} {})", xy[0], xy[1])
+                    } else {
+                        return Err(unsupported(
+                            "the ODP transform has no unambiguous translation to edit",
+                        ));
+                    };
+                    self.tag(&object.start_tag, key, Some(updated));
+                    return Ok(());
                 }
                 let (local, current) = match geometry {
                     Attribute::X => ("x", object.x.as_deref()),
@@ -2093,4 +2186,25 @@ fn referenced(xml: &str, token: &str, own: &Range<usize>) -> bool {
         }
     }
     false
+}
+
+impl Scene {
+    /// Whether an explicit slide-show value is valid in this presentation.
+    #[must_use]
+    pub fn valid_show_value(&self, key: super::ShowAttribute, value: &str) -> bool {
+        use super::ShowAttribute::*;
+        match key {
+            Animations | TransitionOnClick => {
+                matches!(value, "enabled" | "disabled")
+            },
+            Endless | ForceManual => matches!(value, "true" | "false"),
+            StartPage => self.pages().iter().any(|page| page.name() == Some(value)),
+            Pause => crate::Settings {
+                pause: Some(value.to_owned()),
+                ..Default::default()
+            }
+            .validate()
+            .is_ok(),
+        }
+    }
 }
