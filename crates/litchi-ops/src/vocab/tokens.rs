@@ -347,6 +347,19 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `grandTotals`.
+    GrandTotals {
+        /// `both`
+        Both => "both",
+        /// `none`
+        None => "none",
+        /// `rows`
+        Rows => "rows",
+        /// `cols`
+        Cols => "cols",
+    }
+}
+token_enum! {
     /// The values of `hRelative`.
     HRelative {
         /// `margin`
@@ -467,6 +480,12 @@ token_enum! {
         Fixed => "fixed",
         /// `autofit`
         Autofit => "autofit",
+        /// `compact`
+        Compact => "compact",
+        /// `outline`
+        Outline => "outline",
+        /// `tabular`
+        Tabular => "tabular",
     }
 }
 token_enum! {
@@ -854,6 +873,15 @@ token_enum! {
         Double => "double",
         /// `none`
         None => "none",
+    }
+}
+token_enum! {
+    /// The values of `subtotals`.
+    Subtotals {
+        /// `on`
+        On => "on",
+        /// `off`
+        Off => "off",
     }
 }
 token_enum! {
@@ -1432,6 +1460,12 @@ pub mod perm_start {
 pub mod picture {
     pub use super::CompressionState;
     pub use super::Type;
+}
+
+pub mod pivottable {
+    pub use super::GrandTotals;
+    pub use super::Layout;
+    pub use super::Subtotals;
 }
 
 pub mod placeholder {

@@ -1671,7 +1671,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
     XLSX_CHART,
     XLSX_SERIES,
     XLSX_AXIS,
-    feature(12, crate::format::workbook::objects::PIVOT),
+    feature(12, super::feature_write::pivot::PROPS),
     feature(13, crate::format::workbook::objects::SLICER),
     feature(14, crate::format::workbook::objects::SPARK),
     feature(15, super::features::VALIDATION_PROPS),
