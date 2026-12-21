@@ -26,6 +26,7 @@ doc  = false
 # Default features (colour, suggestions) are left out; the derive macros,
 # help, usage and error context are all the CLI needs.
 clap        = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+flate2      = { workspace = true }
 litchi-core = { workspace = true }
 litchi-imgconv = { workspace = true }
 soapberry-zip = { workspace = true }

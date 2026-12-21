@@ -117,10 +117,9 @@ pub(crate) fn save(
                     )
                 })?;
                 let mut zip = soapberry_zip::ZipArchiveWriter::new(&mut *writer);
-                zip.write_stored_file(name, output.text.as_bytes())
-                    .map_err(zip_error)?;
+                write_member(&mut zip, name, output.text.as_bytes())?;
                 for (name, bytes) in &output.assets {
-                    zip.write_stored_file(name, bytes).map_err(zip_error)?;
+                    write_member(&mut zip, name, bytes)?;
                 }
                 zip.finish().map_err(zip_error)?;
             } else {
@@ -185,4 +184,39 @@ pub(crate) fn save(
 
 fn zip_error(error: soapberry_zip::Error) -> io::Error {
     io::Error::other(error.to_string())
+}
+
+fn write_member(
+    zip: &mut soapberry_zip::ZipArchiveWriter<&mut io::BufWriter<fs::File>>,
+    name: &str,
+    bytes: &[u8],
+) -> io::Result<()> {
+    use soapberry_zip::{CompressionMethod, time::UtcDateTime};
+    let compress = name.ends_with(".md") || name.ends_with(".svg");
+    let method = if compress {
+        CompressionMethod::Deflate
+    } else {
+        CompressionMethod::Store
+    };
+    // Midnight UTC on the first date representable in a ZIP DOS timestamp.
+    let (mut entry, config) = zip
+        .new_file(name)
+        .last_modified(UtcDateTime::from_unix(315_532_800))
+        .compression_method(method)
+        .start()
+        .map_err(zip_error)?;
+    let descriptor = if compress {
+        let encoder = flate2::write::DeflateEncoder::new(&mut entry, flate2::Compression::fast());
+        let mut data = config.wrap(encoder);
+        data.write_all(bytes)?;
+        let (encoder, descriptor) = data.finish().map_err(zip_error)?;
+        encoder.finish()?;
+        descriptor
+    } else {
+        let mut data = config.wrap(&mut entry);
+        data.write_all(bytes)?;
+        data.finish().map_err(zip_error)?.1
+    };
+    entry.finish(descriptor).map_err(zip_error)?;
+    Ok(())
 }

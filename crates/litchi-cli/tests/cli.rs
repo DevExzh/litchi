@@ -155,15 +155,33 @@ fn markdown_selects_the_extension_and_refuses_existing_destinations() {
     for name in ["out.md", "assets/image1.png"] {
         let header = entries.next_entry().unwrap().unwrap();
         assert_eq!(header.file_path().as_ref(), name.as_bytes());
-        let entry = archive.get_entry(header.wayfinder()).unwrap();
+        let date = header.last_modified();
+        assert_eq!((date.year(), date.month(), date.day()), (1980, 1, 1));
         if name.ends_with(".md") {
-            assert!(
-                std::str::from_utf8(entry.data())
-                    .unwrap()
-                    .contains("(<assets/image1.png>")
+            assert_eq!(
+                header.compression_method(),
+                soapberry_zip::CompressionMethod::Deflate
             );
+            let mut text = String::new();
+            let entry = archive.get_entry(header.wayfinder()).unwrap();
+            std::io::Read::read_to_string(
+                &mut flate2::read::DeflateDecoder::new(entry.data()),
+                &mut text,
+            )
+            .unwrap();
+            assert!(text.contains("(<assets/image1.png>"));
         } else {
-            assert!(entry.data().starts_with(b"\x89PNG"));
+            assert_eq!(
+                header.compression_method(),
+                soapberry_zip::CompressionMethod::Store
+            );
+            assert!(
+                archive
+                    .get_entry(header.wayfinder())
+                    .unwrap()
+                    .data()
+                    .starts_with(b"\x89PNG")
+            );
         }
     }
     assert!(entries.next_entry().unwrap().is_none());
