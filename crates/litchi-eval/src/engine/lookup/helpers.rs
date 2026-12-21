@@ -4,7 +4,7 @@ use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
-use super::super::criteria::{fold_char, wildcard_match};
+use super::super::criteria::{text_equal, wildcard_match};
 use super::super::{
     EvalCtx, FlatRange, ResolvedName, evaluate_expression, flatten_range_expr, to_number,
 };
@@ -83,13 +83,7 @@ pub(super) fn exact_matcher(key: &CellValue, wildcards: bool) -> impl Fn(&CellVa
 
 fn values_equal(a: &CellValue, b: &CellValue) -> bool {
     match (a, b) {
-        (CellValue::String(x), CellValue::String(y)) => {
-            if x.is_ascii() && y.is_ascii() {
-                x.eq_ignore_ascii_case(y)
-            } else {
-                x.chars().map(fold_char).eq(y.chars().map(fold_char))
-            }
-        },
+        (CellValue::String(x), CellValue::String(y)) => text_equal(x, y),
         (CellValue::Bool(x), CellValue::Bool(y)) => x == y,
         (CellValue::Empty, CellValue::Empty) => true,
         _ => matches!((to_number(a), to_number(b)), (Some(x), Some(y)) if x == y),
@@ -107,7 +101,7 @@ pub(super) fn value_error() -> CellValue {
     CellValue::Error("#VALUE!".to_string())
 }
 
-/// A `match_mode` or `search_mode` argument of XLOOKUP or XMATCH.
+/// A match or search mode argument of MATCH, XLOOKUP or XMATCH.
 pub(super) enum Mode {
     /// One of the values the function defines.
     Valid(i64),

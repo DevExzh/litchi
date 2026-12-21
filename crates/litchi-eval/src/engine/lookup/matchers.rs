@@ -1,11 +1,12 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, evaluate_expression, to_number};
+use super::super::{EvalCtx, evaluate_expression};
 use super::helpers::{
     Mode, exact_matcher, flatten_lookup_array, is_1d, mode_argument, name_error, not_available,
     value_error,
 };
+use super::vector::approximate_match;
 
 pub(crate) fn eval_match(
     ctx: EvalCtx<'_>,
@@ -27,28 +28,21 @@ pub(crate) fn eval_match(
         return Ok(not_available());
     }
 
-    let match_type = args.get(2);
-    let exact = if let Some(mode) = match_type {
-        let mode = evaluate_expression(ctx, current_sheet, mode)?;
-        if let CellValue::Error(_) = mode {
-            return Ok(mode);
-        }
-        to_number(&mode) == Some(0.0)
-    } else {
-        true
+    let match_type = match mode_argument(ctx, current_sheet, args.get(2), 1, &[-1, 0, 1])? {
+        Mode::Valid(mode) => mode,
+        Mode::Invalid(error) => return Ok(error),
     };
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    if !exact {
-        return Ok(CellValue::Error(
-            "MATCH currently only supports match_type = 0 (exact match)".to_string(),
-        ));
-    }
 
-    // Only an explicit zero opts into wildcards.
-    let matches = exact_matcher(&lookup_val, match_type.is_some());
-    if let Some(idx) = lookup_array.values.iter().position(matches) {
+    let values = &lookup_array.values;
+    let position = if match_type == 0 {
+        values.iter().position(exact_matcher(&lookup_val, true))
+    } else {
+        approximate_match(&lookup_val, values, 1, match_type == -1)
+    };
+    if let Some(idx) = position {
         Ok(CellValue::Int((idx + 1) as i64))
     } else {
         Ok(not_available())
@@ -216,7 +210,11 @@ mod tests {
         let values = vec![CellValue::Int(1), CellValue::Int(2), CellValue::Int(3)];
         engine.add_range("Sheet1", 1, 1, 1, 3, values);
 
-        let args = vec![num_expr(99.0), range_expr("Sheet1", 1, 1, 1, 3)];
+        let args = vec![
+            num_expr(99.0),
+            range_expr("Sheet1", 1, 1, 1, 3),
+            num_expr(0.0),
+        ];
         let result = eval_match(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Error("#N/A".to_string()));
     }
