@@ -1430,6 +1430,22 @@ fn recalculating_sequences_matches_refresh_after_resets() {
 }
 
 #[test]
+fn document_compatibility_modes_are_checked_on_write() {
+    let file = open("<w:p/>", false);
+    for mode in ["11", "12", "14", "15"] {
+        let result = put(&file, "/", "compatibility.mode", mode);
+        assert_eq!(values(&reopened(&result), "/")["compatibility.mode"], mode);
+    }
+    for mode in ["-1", "0", "13", "99", "modern"] {
+        let err = file
+            .set("/", props! { Key::wire("compatibility.mode") => mode })
+            .unwrap_err();
+        assert_eq!(err.code(), crate::Code::InvalidValue);
+        assert!(err.to_string().contains("11, 12, 14 or 15"));
+    }
+}
+
+#[test]
 fn document_settings_are_ordered_and_round_trip() {
     fn part(file: &File, name: &str) -> String {
         use std::io::Read as _;
@@ -1502,7 +1518,6 @@ fn document_settings_are_ordered_and_round_trip() {
         assert!(!values(&reopened(&off), "/").contains_key("trackRevisions"));
         for (key, value) in [
             ("defaultTabStop", "32768"),
-            ("compatibility.mode", "modern"),
             ("recalcFields", "toc"),
             ("protection", "none"),
             ("bookFoldReversePrinting", "true"),

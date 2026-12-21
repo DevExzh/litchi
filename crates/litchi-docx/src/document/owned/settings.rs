@@ -39,6 +39,28 @@ pub enum Setting {
     DefaultTabStop(u16),
 }
 
+impl Setting {
+    /// Parse a Word compatibility mode for writing.
+    ///
+    /// # Errors
+    /// Returns an invalid-value refusal for an unsupported mode.
+    pub fn compatibility_mode(text: &str) -> crate::Result<Self> {
+        checked_mode(text.trim().parse().ok()).map(Self::CompatibilityMode)
+    }
+}
+
+// [MS-DOCX] 2.3.5 restricts authored values. Keep unknown stored values readable.
+fn checked_mode(mode: Option<i32>) -> crate::Result<i32> {
+    match mode {
+        Some(value @ (11 | 12 | 14 | 15)) => Ok(value),
+        _ => Err(crate::Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            "compatibility.mode",
+            "compatibility mode must be 11, 12, 14 or 15",
+        )),
+    }
+}
+
 /// Direct settings in the related settings part, without applying defaults.
 #[derive(Debug, Default)]
 pub struct Preferences {
@@ -193,7 +215,9 @@ impl Edit<crate::Package> {
                 Setting::Toggle(key, on) if FLAGS.contains(&key) => {
                     flags.push((key, on.then(String::new)))
                 },
-                Setting::CompatibilityMode(value) => mode = Some(value.to_string()),
+                Setting::CompatibilityMode(value) => {
+                    mode = Some(checked_mode(Some(value))?.to_string())
+                },
                 Setting::CharacterSpacing(
                     value @ ("compressPunctuation"
                     | "compressPunctuationAndJapaneseKana"
@@ -490,6 +514,26 @@ mod tests {
         assert!(text.contains(r#"w14:val="99" x:val="15""#));
         assert!(text.contains("<x:updateFields/><x:compat>"));
         assert!(text.contains("<x:printFormsData/><x:bookFoldRevPrinting/>"));
+    }
+
+    #[test]
+    fn unknown_stored_compatibility_modes_are_read_only() {
+        let xml = format!(
+            r#"<w:settings xmlns:w="{W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="{COMPATIBILITY_SETTING_URI}" w:val="99"/></w:compat></w:settings>"#
+        );
+        assert_eq!(
+            Preferences::read(xml.as_bytes())
+                .unwrap()
+                .compatibility_mode
+                .as_deref(),
+            Some("99")
+        );
+        let mut edit = crate::Package::new().unwrap().edit().unwrap();
+        let err = edit
+            .set_preferences(&[Setting::CompatibilityMode(99)])
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("11, 12, 14 or 15"));
     }
 
     #[test]

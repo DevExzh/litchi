@@ -131,11 +131,7 @@ pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Re
                     recalc = true;
                     return Ok(());
                 },
-                ("compatibility.mode", Some(Scalar::Text(s))) => {
-                    Setting::CompatibilityMode(s.trim().parse().map_err(|_| {
-                        Error::new(Code::InvalidValue, "compatibility mode must be an integer")
-                    })?)
-                },
+                ("compatibility.mode", Some(Scalar::Text(s))) => Setting::compatibility_mode(s)?,
                 ("defaultTabStop", Some(Scalar::Text(s))) => Setting::DefaultTabStop(
                     super::nested::twips_length(s.trim())
                         .filter(|&v| v <= 32767)
