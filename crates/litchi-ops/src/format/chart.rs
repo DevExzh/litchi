@@ -1553,7 +1553,7 @@ impl Summary {
         {
             first.role = Role::Category;
         }
-        if axes.iter().filter(|axis| axis.role == Role::Value).count() > 1 {
+        if chart.plot_area.type_groups.len() > 1 {
             series.sort_by_key(|s| s.index);
         }
         Self {

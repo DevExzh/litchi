@@ -1475,27 +1475,34 @@ impl Spec {
         common
     }
 
-    /// The chart groups: one, or for a combo chart one per run of series
-    /// of the same family.
+    /// Group series of each family together, including non-adjacent series.
     fn type_groups(&self) -> Vec<TypeGroup> {
         if self.variant.kind != Kind::Combo {
             return vec![self.type_group()];
         }
-        let series = self.build_series();
+        let source = self.common(false);
+        // Areas draw behind columns, columns behind lines.
+        let mut families: [Vec<ChartSeries>; 3] = Default::default();
+        for series in source.series {
+            let slot = match self.series_kind(series.index as usize) {
+                Kind::Area => 0,
+                Kind::Line => 2,
+                _ => 1,
+            };
+            families[slot].push(series);
+        }
         let mut groups = Vec::new();
-        let mut start = 0;
-        while start < series.len() {
-            let family = self.series_kind(start);
-            let mut end = start + 1;
-            while end < series.len() && self.series_kind(end) == family {
-                end += 1;
+        for (family, series) in [Kind::Area, Kind::Column, Kind::Line]
+            .into_iter()
+            .zip(families)
+        {
+            if series.is_empty() {
+                continue;
             }
             let mut common = TypeGroupCommon::new();
-            common.series = series[start..end].to_vec();
+            common.series = series;
             common.axis_ids = vec![CATEGORY_AXIS_ID, VALUE_AXIS_ID];
-            if let Some(labels) = self.common(false).data_labels {
-                common.data_labels = Some(labels);
-            }
+            common.data_labels = source.data_labels.clone();
             groups.push(match family {
                 Kind::Line => {
                     let mut group = LineTypeGroup::new(BarGrouping::Standard);
@@ -1516,14 +1523,7 @@ impl Spec {
                     TypeGroup::Bar(group)
                 },
             });
-            start = end;
         }
-        // Areas draw behind columns, columns behind lines.
-        groups.sort_by_key(|group| match group {
-            TypeGroup::Area(_) => 0,
-            TypeGroup::Bar(_) => 1,
-            _ => 2,
-        });
         groups
     }
 
@@ -1766,30 +1766,24 @@ impl Spec {
             plot_area
                 .axes
                 .extend([Axis::Category(category), Axis::Value(value)]);
-            // type_groups orders the families by drawing order. Coalesce
-            // non-contiguous runs within each axis pair, retaining idx and order.
-            let mut plots: [Vec<TypeGroup>; 2] = Default::default();
+            let mut secondary = Vec::new();
             for mut group in groups {
-                for series in std::mem::take(&mut group.common_mut().series) {
-                    let secondary = self.secondary.contains(&(series.index as usize));
-                    let target = &mut plots[usize::from(secondary)];
-                    if target.last().is_none_or(|last| {
-                        std::mem::discriminant(last) != std::mem::discriminant(&group)
-                    }) {
-                        let mut next = group.clone();
-                        if secondary {
-                            next.common_mut().axis_ids = vec![x, y];
-                        }
-                        target.push(next);
-                    }
-                    if let Some(last) = target.last_mut() {
-                        last.common_mut().series.push(series);
-                    }
+                let (right, left): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut group.common_mut().series)
+                        .into_iter()
+                        .partition(|s| self.secondary.contains(&(s.index as usize)));
+                if !right.is_empty() {
+                    let mut other = group.clone();
+                    other.common_mut().series = right;
+                    other.common_mut().axis_ids = vec![x, y];
+                    secondary.push(other);
+                }
+                if !left.is_empty() {
+                    group.common_mut().series = left;
+                    plot_area.type_groups.push(group);
                 }
             }
-            let [mut primary, secondary] = plots;
-            primary.extend(secondary);
-            plot_area.type_groups = primary;
+            plot_area.type_groups.extend(secondary);
         }
         let mut chart = Chart::new().with_plot_area(plot_area);
         chart.title = self.title.as_ref().map(TitleText::from_string);
