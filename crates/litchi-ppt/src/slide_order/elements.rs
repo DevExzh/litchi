@@ -185,10 +185,14 @@ impl Transaction {
         preset: Option<crate::SlideSizeType>,
         notes: Option<crate::DocumentDimensions>,
     ) -> Result<()> {
-        for page in [Some(size), notes].into_iter().flatten() {
+        for (element, page) in [
+            ("slide dimensions", Some(size)),
+            ("notes dimensions", notes),
+        ] {
+            let Some(page) = page else { continue };
             crate::DocumentDimensions::new(page.width, page.height).map_err(|_| {
                 Error::Refused(Refusal::InvalidElementValue {
-                    element: "slide dimensions",
+                    element,
                     reason: "each side must be between 576 and 32256 master units",
                 })
             })?;
