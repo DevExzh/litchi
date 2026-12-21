@@ -39,6 +39,10 @@ pub enum DrawingChange {
     Hidden(bool),
     /// Lock or release the shape's aspect ratio.
     LockAspect(bool),
+    /// Resize the shape to fit its text.
+    FitShapeToText(bool),
+    /// Enable a simple offset shadow with this RGB color, or disable it.
+    Shadow(Option<[u8; 3]>),
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -113,6 +117,18 @@ impl Transaction {
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
                 Hidden(_) => cell.is_none(),
+                Shadow(_)
+                | Scalar(Id::ShadowOffsetX | Id::ShadowOffsetY | Id::ShadowOpacity, _) => {
+                    cell.is_none()
+                        && (matches!(shape, ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_))
+                            || shape.as_picture().is_some_and(|p| {
+                                p.frame_kind() == crate::shapes::PictureFrameKind::Picture
+                            }))
+                },
+                FitShapeToText(_) => {
+                    cell.is_none()
+                        && matches!(shape, ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_))
+                },
                 Scalar(
                     Id::BlipCropFromLeft
                     | Id::BlipCropFromTop
@@ -379,6 +395,24 @@ impl Fields<'_> {
         match change {
             Name(text) => self.label(Id::GroupName, text),
             Description(text) => self.label(Id::GroupDescription, text),
+            // [MS-ODRAW] 2.3.21.15 and 2.3.13.23 place both flags in
+            // bit 1 of their respective groups, with use bits at 17.
+            FitShapeToText(on) => self.bit(0x00bf, 2, *on),
+            Shadow(rgb) => {
+                if let Some([r, g, b]) = rgb {
+                    if self
+                        .get(Id::ShadowType)?
+                        .or(inherited.scalar(Id::ShadowType))
+                        .unwrap_or(0)
+                        != 0
+                    {
+                        return Err(unsupported("only offset shadows can be recolored"));
+                    }
+                    // [MS-ODRAW] 2.3.13.2 uses an OfficeArtCOLORREF.
+                    self.set(Id::ShadowColor, i32::from_le_bytes([*r, *g, *b, 0]))?;
+                }
+                self.bit(0x023f, 2, rgb.is_some())
+            },
             Hidden(on) | LockAspect(on) => {
                 let (terminal, mask) = if matches!(change, Hidden(_)) {
                     (0x03bf, 2)
@@ -432,7 +466,8 @@ impl Fields<'_> {
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,
-                    Id::LineOpacity | Id::FillOpacity => 0..=65536,
+                    Id::LineOpacity | Id::FillOpacity | Id::ShadowOpacity => 0..=65536,
+                    Id::ShadowOffsetX | Id::ShadowOffsetY => i32::MIN..=i32::MAX,
                     Id::LineStyle => 0..=4,
                     Id::LineJoinStyle | Id::LineEndCapStyle | Id::AnchorText => 0..=2,
                     Id::LineStartArrowhead | Id::LineEndArrowhead | Id::TextFlow => 0..=5,
@@ -589,7 +624,7 @@ fn rewrite(
         }
         // Composite properties use the high word as a per-bit ownership
         // mask. Changing one flag leaves unrelated secondary flags intact.
-        if !complex && matches!(id, 0x007f | 0x01bf | 0x01ff | 0x03bf) {
+        if !complex && matches!(id, 0x007f | 0x00bf | 0x01bf | 0x01ff | 0x023f | 0x03bf) {
             let delta = (old.map_or(0, |f| f.value) ^ field.value) as u32;
             return (delta | (delta >> 16)) & ((other as u32) >> 16) != 0;
         }

@@ -178,14 +178,21 @@ impl Transaction {
         Ok(reader.presentation_with_options(self.working.open_options())?)
     }
 
-    /// Replace the slide dimensions in the live DocumentAtom ([MS-PPT] 2.4.2).
-    pub(crate) fn set_slide_dimensions(&mut self, size: crate::DocumentDimensions) -> Result<()> {
-        crate::DocumentDimensions::new(size.width, size.height).map_err(|_| {
-            Error::Refused(Refusal::InvalidElementValue {
-                element: "slide dimensions",
-                reason: "each side must be between 576 and 32256 master units",
-            })
-        })?;
+    /// Replace page dimensions in the live DocumentAtom ([MS-PPT] 2.4.2).
+    pub(crate) fn set_page_dimensions(
+        &mut self,
+        size: crate::DocumentDimensions,
+        preset: Option<crate::SlideSizeType>,
+        notes: Option<crate::DocumentDimensions>,
+    ) -> Result<()> {
+        for page in [Some(size), notes].into_iter().flatten() {
+            crate::DocumentDimensions::new(page.width, page.height).map_err(|_| {
+                Error::Refused(Refusal::InvalidElementValue {
+                    element: "slide dimensions",
+                    reason: "each side must be between 576 and 32256 master units",
+                })
+            })?;
+        }
         let source = &self.working.document;
         let current = crate::DocumentDimensions::from_document(source.record()).ok_or(
             Error::Refused(Refusal::UnsupportedElement {
@@ -193,7 +200,8 @@ impl Transaction {
                 reason: "the document has no unique valid slide-size owner",
             }),
         )?;
-        if current == size {
+        let preset = preset.or((current != size).then_some(crate::SlideSizeType::Custom));
+        if preset.is_none() && notes.is_none() {
             return Ok(());
         }
         let index = source.structure().document_atom_child_index();
@@ -209,9 +217,15 @@ impl Transaction {
                 .ok_or_else(missing_record)?;
             data[..4].copy_from_slice(&size.width.to_le_bytes());
             data[4..8].copy_from_slice(&size.height.to_le_bytes());
-            data[34..36].copy_from_slice(&crate::SlideSizeType::Custom.as_u16().to_le_bytes());
+            if let Some(notes) = notes {
+                data[8..12].copy_from_slice(&notes.width.to_le_bytes());
+                data[12..16].copy_from_slice(&notes.height.to_le_bytes());
+            }
+            if let Some(preset) = preset {
+                data[34..36].copy_from_slice(&preset.as_u16().to_le_bytes());
+            }
             Ok(Replacement {
-                document: Some(output),
+                document: (output != document).then_some(output),
                 slide: None,
             })
         })
