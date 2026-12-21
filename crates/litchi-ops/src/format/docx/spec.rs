@@ -622,6 +622,13 @@ const fn write_only(
     }
 }
 
+const fn setting(name: &'static str, ty: ValueType, get: bool) -> crate::registry::Entry<()> {
+    let mut entry = crate::registry::Entry::read(PropSpec::new(name, ty));
+    entry.spec.access.get = get;
+    entry.access = crate::registry::Access::Set(());
+    entry
+}
+
 // `GetRootNode`: the core document properties.
 crate::registry::registry! {
     pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: () {
@@ -647,6 +654,33 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.lines", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
+    crate::registry::Entry::read(PropSpec::new("protection", ValueType::Token(&super::settings::PROTECTION))),
+    crate::registry::Entry::read(PropSpec::new("protectionEnforced", ValueType::Bool)),
+    setting("charSpacingControl", ValueType::Token(&super::settings::SPACING), true),
+    setting("compatibility.mode", ValueType::Text, true),
+    setting("autoSpaceDE", ValueType::Bool, false),
+    setting("autoSpaceDN", ValueType::Bool, false),
+    setting("kinsoku", ValueType::Bool, false),
+    setting("overflowPunct", ValueType::Bool, false),
+    setting("embedFonts", ValueType::Bool, false),
+    setting("embedSystemFonts", ValueType::Bool, false),
+    setting("saveSubsetFonts", ValueType::Bool, false),
+    setting("mirrorMargins", ValueType::Bool, false),
+    setting("gutterAtTop", ValueType::Bool, false),
+    setting("bookFoldPrinting", ValueType::Bool, false),
+    setting("evenAndOddHeaders", ValueType::Bool, true),
+    setting("updateFields", ValueType::Bool, true),
+    setting("recalcFields", ValueType::Token(&super::settings::RECALC), false),
+    setting("autoHyphenation", ValueType::Bool, true),
+    setting("trackRevisions", ValueType::Bool, true),
+    setting("defaultTabStop", ValueType::Text, false),
+    setting("displayBackgroundShape", ValueType::Bool, false),
+    setting("removePersonalInformation", ValueType::Bool, false),
+    setting("removeDateAndTime", ValueType::Bool, false),
+    setting("printFormsData", ValueType::Bool, false),
+    crate::registry::Entry::read(PropSpec::new("bookFoldPrintingSheets", ValueType::Int)),
+    crate::registry::Entry::read(PropSpec::new("bookFoldReversePrinting", ValueType::Bool)),
+    crate::registry::Entry::read(PropSpec::new("doNotDisplayPageBoundaries", ValueType::Bool)),
     }
 }
 

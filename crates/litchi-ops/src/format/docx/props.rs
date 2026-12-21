@@ -180,6 +180,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Document => Props::Document(
             Box::new(node.docx.metadata()?.unwrap_or_default()),
             node.docx.app_props()?.map(Box::new),
+            super::settings::read(node.docx)?,
         ),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
@@ -380,11 +381,11 @@ pub(crate) enum Props<'a> {
     None,
     /// An equation: its mode, its LaTeX and its OMML.
     Equation(Box<super::equation::EquationProps>),
-    /// The core properties and, when the part is present and valid, the
-    /// application properties.
+    /// Core properties, optional application properties and document preferences.
     Document(
         Box<Metadata>,
         Option<Box<litchi_ooxml_common::properties::app::Props>>,
+        Option<Box<litchi_docx::document::Preferences>>,
     ),
     Paragraph {
         /// The handle the paragraph's style and list properties read the
@@ -430,9 +431,9 @@ impl<'a> Props<'a> {
         match self {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
-            Self::Document(metadata, app) => {
-                document(metadata, index).or_else(|| extended(app.as_deref()?, index))
-            },
+            Self::Document(metadata, app, settings) => document(metadata, index)
+                .or_else(|| extended(app.as_deref()?, index))
+                .or_else(|| super::settings::value(settings.as_deref()?, index)),
             Self::Paragraph { docx, props, id } => match index {
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)

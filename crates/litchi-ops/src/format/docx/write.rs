@@ -240,7 +240,7 @@ impl Docx {
         // makes a source revision win over every failure path too: target
         // resolution, property admission, leaf staging, and commit errors
         // cannot leak a stale leaf error after the input changed.
-        let result = self.set_inner(target, props, false, limits.max_snapshot_bytes());
+        let result = self.set_inner(target, props, false, limits);
         self.owner().finish(result)
     }
 
@@ -262,7 +262,7 @@ impl Docx {
             Some(position) => {
                 self.set_paragraph_text(position, &props, limits.max_snapshot_bytes())
             },
-            None => self.set_inner(target, props, false, limits.max_snapshot_bytes()),
+            None => self.set_inner(target, props, false, limits),
         };
         self.owner().finish(result)
     }
@@ -337,7 +337,7 @@ impl Docx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         self.owner()
-            .finish(self.set_inner(target, props, true, limits.max_snapshot_bytes()))
+            .finish(self.set_inner(target, props, true, limits))
     }
 
     fn set_inner<'p, 'v, O: Publish>(
@@ -345,8 +345,9 @@ impl Docx {
         target: &TargetArg<'p>,
         props: impl IntoProps<'v>,
         command_text: bool,
-        snapshot_budget: usize,
+        limits: &SemanticLimits,
     ) -> Result<O> {
+        let snapshot_budget = limits.max_snapshot_bytes();
         // Build the editor first. Besides preserving the signed exact-no-op
         // exception and refusing read-only handles, this makes an empty
         // property list honor the same security policy as a non-empty write.
@@ -358,6 +359,9 @@ impl Docx {
         {
             let props = Props::from_props(props)?;
             if Self::is_metadata_set(target, &props) {
+                if crate::format::metadata::is_root(target) && super::settings::requested(&props) {
+                    return super::settings::set(self, &props, limits).map(O::from_commit);
+                }
                 return O::metadata(self, &props, snapshot_budget);
             }
             Ok(props)

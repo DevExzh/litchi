@@ -55,7 +55,7 @@ fn refresh_inner(
     };
     let index = edit.fields()?;
     let metadata = file.metadata()?.unwrap_or_default();
-    let (updates, summary) = plan(&index, &levels, &metadata, options, limits)?;
+    let (updates, summary) = plan(&index, &levels, &metadata, options, limits, false)?;
     if updates.is_empty() {
         return Ok((None, summary));
     }
@@ -183,6 +183,7 @@ pub(crate) fn plan(
     metadata: &Metadata,
     options: &Options,
     limits: &SemanticLimits,
+    sequences_only: bool,
 ) -> Result<(Vec<Update>, Summary)> {
     let fields = index.fields();
     let paragraphs = index.paragraphs();
@@ -260,6 +261,14 @@ pub(crate) fn plan(
             continue;
         }
         let instruction = &Instruction::parse(field.instruction());
+        if sequences_only
+            && (instruction.kind != "SEQ"
+                || instruction
+                    .switch('r')
+                    .is_some_and(|s| s.trim().parse::<u32>().is_err()))
+        {
+            continue;
+        }
         let kind = if instruction.kind.is_empty() {
             "EMPTY".to_owned()
         } else {
