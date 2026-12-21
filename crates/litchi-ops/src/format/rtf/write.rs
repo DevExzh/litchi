@@ -1032,40 +1032,40 @@ fn run_property(
     value: &PropValue<'_>,
 ) -> Result<RunFormatPatch> {
     use litchi_rtf::edit::Script;
-    let Some((index, spec)) = super::spec::RUN_PROPS
-        .iter()
-        .enumerate()
-        .find(|(_, p)| p.access.add && p.name.eq_ignore_ascii_case(name))
-    else {
-        return Err(Error::new(
+    let unsupported = || {
+        Error::new(
             Code::UnsupportedCapability,
             "the requested RTF run property is not writable",
         )
         .with_property_wire(name.to_owned())
-        .with_format(FileFormat::Rtf));
+        .with_format(FileFormat::Rtf)
     };
+    let spec = super::spec::RUN_PROPS
+        .iter()
+        .find(|p| p.access.add && p.name.eq_ignore_ascii_case(name))
+        .ok_or_else(unsupported)?;
     let flag = || run_bool(value, spec.name);
-    Ok(match index {
-        2 => patch.with_size(run_size(value)?),
-        3 => patch.with_bold(flag()?),
-        4 => patch.with_italic(flag()?),
-        6 => patch.with_underline(run_underline(value)?),
-        7 => patch.with_strike(flag()?),
-        8 => patch.with_double_strike(flag()?),
-        9 => patch.with_hidden(flag()?),
-        10 => patch.with_all_caps(flag()?),
-        11 => patch.with_small_caps(flag()?),
-        12 => patch.with_outline(flag()?),
-        14..=16 => {
-            let script = match index {
-                14 => {
+    Ok(match spec.name {
+        "size" => patch.with_size(run_size(value)?),
+        "bold" => patch.with_bold(flag()?),
+        "italic" => patch.with_italic(flag()?),
+        "underline" => patch.with_underline(run_underline(value)?),
+        "strike" => patch.with_strike(flag()?),
+        "dstrike" => patch.with_double_strike(flag()?),
+        "vanish" => patch.with_hidden(flag()?),
+        "caps" => patch.with_all_caps(flag()?),
+        "smallcaps" => patch.with_small_caps(flag()?),
+        "outline" => patch.with_outline(flag()?),
+        "superscript" | "subscript" | "vertAlign" => {
+            let script = match spec.name {
+                "superscript" => {
                     if flag()? {
                         Script::Super
                     } else {
                         Script::ClearSuper
                     }
                 },
-                15 => {
+                "subscript" => {
                     if flag()? {
                         Script::Sub
                     } else {
@@ -1098,22 +1098,22 @@ fn run_property(
                 patch.with_script(script)
             }
         },
-        17 => {
-            let twips = paragraph_twips(value, spec.name, false)?;
+        "charSpacing" => {
+            let twips = length_twips(value, spec.name, spec.ty, "run character spacing")?;
             let spacing = i16::try_from(twips)
                 .ok()
                 .filter(|n| n.unsigned_abs() <= 31_680)
                 .ok_or_else(|| {
                     Error::new(
                         Code::InvalidValue,
-                        "RTF character spacing exceeds the supported range",
+                        "RTF run character spacing exceeds the supported range",
                     )
                     .with_format(FileFormat::Rtf)
                     .with_property_wire(spec.name)
                 })?;
             patch.with_expansion(litchi_rtf::text::Expansion::Twips(spacing))
         },
-        _ => unreachable!("all writable run formatting properties are handled"),
+        _ => return Err(unsupported()),
     })
 }
 
@@ -1623,21 +1623,24 @@ fn paragraph_fields<'a>(
             .with_property_wire("text")
             .with_format(FileFormat::Rtf));
         }
-        let supported = super::spec::PARAGRAPH_PROPS
+        let spec = super::spec::PARAGRAPH_PROPS
             .iter()
-            .any(|p| p.access.set && key.eq_ignore_ascii_case(p.name));
-        if !supported {
-            if let Some(run) = initial.as_deref_mut() {
-                *run = run_property(*run, key.as_str(), value)?;
-                continue;
-            }
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "the requested RTF property is not writable",
-            )
-            .with_property_wire(key.as_str().to_owned())
-            .with_format(FileFormat::Rtf));
+            .find(|p| key.eq_ignore_ascii_case(p.name));
+        if spec.is_some_and(|p| p.access.set) {
+            continue;
         }
+        if let Some(run) = initial.as_deref_mut()
+            && spec.is_some_and(|p| p.access.add)
+        {
+            *run = run_property(*run, key.as_str(), value)?;
+            continue;
+        }
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "the requested RTF paragraph property is not writable",
+        )
+        .with_property_wire(key.as_str().to_owned())
+        .with_format(FileFormat::Rtf));
     }
 
     let text = props.get(crate::Key::wire("text")).map(|value| {
@@ -1718,12 +1721,21 @@ fn paragraph_twips(value: &PropValue<'_>, key: &'static str, nonnegative: bool) 
     } else {
         ValueType::Length(super::spec::SIGNED_POINTS)
     };
+    length_twips(value, key, ty, "paragraph layout")
+}
+
+fn length_twips(
+    value: &PropValue<'_>,
+    key: &'static str,
+    ty: ValueType,
+    context: &'static str,
+) -> Result<i32> {
     value
         .with_coerced(ty, |value| {
             let Some(Scalar::Length(value)) = value else {
                 return Err(Error::new(
                     Code::InvalidValue,
-                    "RTF paragraph layout requires a length value",
+                    format!("RTF {context} requires a length value"),
                 )
                 .with_property_wire(key)
                 .with_format(FileFormat::Rtf));
@@ -1731,7 +1743,7 @@ fn paragraph_twips(value: &PropValue<'_>, key: &'static str, nonnegative: bool) 
             let Some(twips) = value.checked_twips() else {
                 return Err(Error::new(
                     Code::InvalidValue,
-                    "RTF paragraph layout length is outside the native twip range",
+                    format!("RTF {context} length is outside the native twip range"),
                 )
                 .with_property_wire(key)
                 .with_format(FileFormat::Rtf));

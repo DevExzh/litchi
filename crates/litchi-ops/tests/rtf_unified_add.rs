@@ -406,3 +406,31 @@ fn encoded_source_empty_insert_never_reports_a_phantom_created_node() {
     );
     assert_eq!(source.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn unsupported_add_keys_and_invalid_run_spacing_identify_the_target() {
+    use litchi_ops::Key;
+    let source = file();
+    for key in ["style", "outlineLvl", "numId", "unknown"] {
+        let error = source
+            .add(
+                "/body",
+                NewNode::wire("p")
+                    .prop(Key::wire("text"), "x")
+                    .prop(Key::wire(key), "Heading"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("paragraph"), "{error}");
+    }
+    let error = source
+        .set(
+            "/body/p[1]/r[1]",
+            props! {Key::wire("charSpacing")=>"200000000pt"},
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("charSpacing"));
+    assert!(error.message().contains("run character spacing"), "{error}");
+}
