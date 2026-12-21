@@ -2020,14 +2020,19 @@ impl ChartEdit {
                 .map_err(|error| native(error, "title"))?;
         }
         axis::apply(&mut edit, &self.axis_ranges, &self.axis_changes).map_err(|err| {
-            native(
-                err,
-                if self.axis_ranges.is_empty() {
-                    "logBase"
-                } else {
-                    "min"
-                },
-            )
+            let key = if !self.axis_ranges.is_empty() {
+                "min"
+            } else if self.axis_changes.iter().any(|(_, change)| {
+                matches!(
+                    change,
+                    litchi_drawingml::chart::edit::AxisChange::LogBase(_)
+                )
+            }) {
+                "logBase"
+            } else {
+                "axis"
+            };
+            native(err, key)
         })?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
