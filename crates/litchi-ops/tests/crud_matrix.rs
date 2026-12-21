@@ -488,7 +488,15 @@ const RECIPES: &[Recipe] = &[
         props: &[("latex", "x^2"), ("anchor", "B2")],
         start: false,
     },
-    // An added XLSX cell names its address and a value.
+    // An added cell names its address and a value.
+    Recipe {
+        format: "xls",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
     Recipe {
         format: "xlsx",
         element: "cell",
