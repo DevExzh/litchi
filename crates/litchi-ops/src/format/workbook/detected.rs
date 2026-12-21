@@ -8,22 +8,36 @@ use crate::error::{Code, Error, Result};
 use crate::node::{PathStep, Project, Value};
 use crate::path::report::{DETECTED_TABLE, DETECTED_TABLE_HELP};
 use crate::query::inspect::Inspect;
+use crate::target::TargetArg;
 use crate::value::parse_numeric_text;
 use crate::vocab::ElementKind;
 
 /// Inclusive zero-based bounds in row-major order.
 pub(crate) type Area = (u32, u32, u32, u32);
 
+/// Find/replace and legacy XLS edits accept an empty selection. Ordinary
+/// XLSX and XLSB mutations report it as a selector error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmptySelection {
+    Allowed,
+    Error,
+}
+
 /// Keep native nodes in the adapter while sharing one filter across Excel formats.
 struct WriteFilter {
     format: FileFormat,
+    empty: EmptySelection,
     table_filter: bool,
     matched: bool,
     unsupported: Code,
 }
 
 impl WriteFilter {
-    fn new(plan: &crate::query::Plan<'_>, unsupported: Code) -> Option<Self> {
+    fn new(
+        plan: &crate::query::Plan<'_>,
+        unsupported: Code,
+        empty: EmptySelection,
+    ) -> Option<Self> {
         let detected = 1 << Kind::DetectedTable as u8;
         if plan.wanted & detected == 0 {
             return None;
@@ -36,13 +50,14 @@ impl WriteFilter {
             });
         Some(Self {
             format: plan.format(),
+            empty,
             table_filter,
             matched: false,
             unsupported,
         })
     }
 
-    /// Advance past inferred blocks. XLS accepts an empty mutation selection.
+    /// Advance past inferred blocks for ordinary table selectors.
     #[inline(never)]
     fn advance(&mut self, next_is_detected: &mut dyn FnMut() -> Option<bool>) -> Result<()> {
         let mut skipped = false;
@@ -54,7 +69,7 @@ impl WriteFilter {
                     self.matched = true;
                     return Ok(());
                 },
-                None if skipped && !self.matched && self.format != FileFormat::Xls => {
+                None if skipped && !self.matched && self.empty == EmptySelection::Error => {
                     break Code::ZeroMatches;
                 },
                 None => return Ok(()),
@@ -71,11 +86,20 @@ where
     N: Inspect<'f, Kind = Kind>,
     N::Node: Clone + Project<'f>,
 {
-    pub(crate) fn write_targets(
+    pub(crate) fn write_targets(self, unsupported: Code) -> impl Iterator<Item = Result<N::Node>> {
+        let empty = match N::FORMAT {
+            FileFormat::Xls => EmptySelection::Allowed,
+            _ => EmptySelection::Error,
+        };
+        self.filtered_targets(unsupported, empty)
+    }
+
+    fn filtered_targets(
         mut self,
         unsupported: Code,
+        empty: EmptySelection,
     ) -> impl Iterator<Item = Result<N::Node>> {
-        let mut filter = WriteFilter::new(self.plan(), unsupported);
+        let mut filter = WriteFilter::new(self.plan(), unsupported, empty);
         std::iter::from_fn(move || {
             let Some(filter) = &mut filter else {
                 return self.next();
@@ -92,6 +116,33 @@ where
             }
         })
     }
+}
+
+/// Resolve Excel find scopes. A table search that finds only inferred
+/// blocks has no cells to search. Explicit synthetic targets still fail.
+pub(crate) fn each_find_target<'f, N>(
+    nav: N,
+    target: &TargetArg<'_>,
+    mut push: impl FnMut(N::Node) -> Result<()>,
+) -> Result<()>
+where
+    N: Inspect<'f, Kind = Kind>,
+    N::Node: Clone + Project<'f>,
+{
+    let Some(query) = target.query() else {
+        return crate::find::surface::each_target(nav, target, push);
+    };
+    let walk = crate::query::run(nav, query)?;
+    if !walk.plan().diagnostics().is_empty() {
+        return Err(Error::new(
+            Code::InvalidSelector,
+            "the mutation selector contains an unsupported predicate",
+        ));
+    }
+    for node in walk.filtered_targets(Code::UnsupportedCapability, EmptySelection::Allowed) {
+        push(node?)?;
+    }
+    Ok(())
 }
 
 /// A sheet walk yields its usual children first. A limit reached while

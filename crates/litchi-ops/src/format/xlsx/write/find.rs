@@ -20,6 +20,7 @@ use super::super::{Nav, Xlsx};
 use super::{Commit, native_error, validate_xml_text};
 use crate::error::{Code, Error, Result};
 use crate::find::{Piece, Scratch, Spec, plan_with};
+use crate::format::workbook::detected::each_find_target;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
@@ -228,9 +229,8 @@ pub(super) fn rich_refusal() -> Error {
 
 /// The worksheet areas the target nodes search.
 fn scopes(file: &Xlsx, target: &TargetArg<'_>) -> Result<Vec<(usize, Rect)>> {
-    let nav = Nav::new(file);
     let mut scopes = Vec::new();
-    let mut push = |node: super::super::Node<'_>| -> Result<()> {
+    each_find_target(Nav::new(file), target, |node| {
         let sheet = node.sheet_position();
         let area = match node.item() {
             Item::Workbook => {
@@ -255,26 +255,7 @@ fn scopes(file: &Xlsx, target: &TargetArg<'_>) -> Result<Vec<(usize, Rect)>> {
         };
         scopes.push((sheet, area));
         Ok(())
-    };
-    if let Some(path) = target.path() {
-        push(crate::path::resolve::get(&nav, path)?)?;
-    } else if let Some(query) = target.query() {
-        let walk = crate::query::run(nav, query)?;
-        if !walk.plan().diagnostics().is_empty() {
-            return Err(Error::new(
-                Code::InvalidSelector,
-                "the mutation selector contains an unsupported predicate",
-            ));
-        }
-        for node in walk.write_targets(Code::UnsupportedCapability) {
-            push(node?)?;
-        }
-    } else {
-        return Err(Error::new(
-            Code::InvalidArgument,
-            "the mutation target is empty",
-        ));
-    }
+    })?;
     Ok(scopes)
 }
 
