@@ -497,7 +497,7 @@ pub(crate) fn properties(format: litchi_core::FileFormat) -> Option<&'static [Pr
         #[cfg(feature = "xlsx")]
         FileFormat::Xlsx => (1, super::xlsx::CHART_CAPABILITY_PROPS),
         #[cfg(feature = "pptx")]
-        FileFormat::Pptx => (2, super::pptx::capability_props("chart")?),
+        FileFormat::Pptx => (2, super::pptx::CHART_FRAME_PROPS),
         #[cfg(feature = "xlsb")]
         FileFormat::Xlsb => (3, super::xlsb::CHART_PROPS),
         _ => return None,

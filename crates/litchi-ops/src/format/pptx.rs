@@ -225,6 +225,12 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "equation",
 ];
 
+pub(super) const CHART_FRAME_PROPS: &[crate::node::spec::PropSpec] =
+    &frame::properties::<{ CHART_CAPABILITY_PROPS.len() }>(
+        spec::Kind::Chart,
+        CHART_CAPABILITY_PROPS,
+    );
+
 /// The capability property table of an element whose writable keys extend
 /// its read table; `None` keeps the spec's.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::spec::PropSpec]> {
@@ -264,14 +270,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
                 )
             }
         },
-        "chart" => {
-            const {
-                &frame::properties::<{ CHART_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Chart,
-                    CHART_CAPABILITY_PROPS,
-                )
-            }
-        },
+        "chart" => crate::format::chart::properties(FileFormat::Pptx)?,
         "series" => SERIES_CAPABILITY_PROPS,
         "axis" => AXIS_CAPABILITY_PROPS,
         "smartart" => {
