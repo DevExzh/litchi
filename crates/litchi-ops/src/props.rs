@@ -647,13 +647,19 @@ impl<'a> PropValue<'a> {
         }
     }
 
-    /// Runs a registry callback with this value coerced to `ty`.
+    /// Runs a format adapter's callback with this value coerced to `ty`.
     ///
     /// This keeps the fixed scratch buffer and the borrowed scalar inside the
-    /// call, preventing a registry setter from accidentally retaining a
-    /// reference to temporary canonical text.  `Null` is passed as `None` so
-    /// the registry can apply its clearability policy before invoking a
-    /// setter.
+    /// call, preventing the adapter from retaining a reference to temporary
+    /// canonical text. `Null` is passed as `None`.
+    #[cfg(any(
+        test,
+        document_view,
+        feature = "ppt",
+        feature = "pptx",
+        iwork_adapter,
+        odf_objects
+    ))]
     pub(crate) fn with_coerced<T>(
         &self,
         ty: ValueType,
