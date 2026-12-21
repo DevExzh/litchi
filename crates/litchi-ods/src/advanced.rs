@@ -22,7 +22,9 @@ use quick_xml::{
 
 use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
+mod cell_formats;
 pub mod sheet_features;
+pub use cell_formats::CellFormats;
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
@@ -4978,7 +4980,11 @@ fn parse_style_switch(value: Option<&str>, enabled: &str, disabled: &str) -> Opt
     })
 }
 
-fn insert_automatic_styles(source: &[u8], markup: &str, max_output: usize) -> Result<Vec<u8>> {
+pub(crate) fn insert_automatic_styles(
+    source: &[u8],
+    markup: &str,
+    max_output: usize,
+) -> Result<Vec<u8>> {
     insert_automatic_styles_with_name_check(source, markup, max_output, true)
 }
 

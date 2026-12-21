@@ -229,6 +229,21 @@ impl EditOptions {
 }
 
 impl Package {
+    /// Read the first Calc view from settings.xml when present.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable settings or a limit violation.
+    pub fn view_settings(&self) -> FamilyResult<Option<crate::settings::View>> {
+        let package = self.owned_package();
+        if !package.has_file("settings.xml")? {
+            return Ok(None);
+        }
+        let bytes = package.get_file("settings.xml")?;
+        let xml = std::str::from_utf8(&bytes)
+            .map_err(|_| invalid_error("invalid ODS settings.xml encoding"))?;
+        crate::settings::View::parse(xml, self.xml_limits).map(Some)
+    }
+
     /// The retained physical package (metadata transactions).
     pub(crate) fn owned_package(&self) -> &litchi_odf_common::OwnedPackage {
         self.package.package()
@@ -2012,6 +2027,35 @@ impl Edit {
             ),
             bytes,
         )
+    }
+
+    /// Return the name of an automatic cell style with the requested
+    /// properties, inserting it only if no matching definition exists.
+    /// Other cells keep their original style.
+    ///
+    /// # Errors
+    /// Refuses an unmodeled base style, invalid formatting or a failed splice.
+    pub fn ensure_cell_format(
+        &mut self,
+        base: Option<&str>,
+        cell: &CellProperties,
+        text: &TextProperties,
+    ) -> FamilyResult<String> {
+        let formats = crate::advanced::CellFormats::collect(
+            self.package.content_xml(),
+            self.before.xml_limits,
+            true,
+        )?;
+        let (name, markup) = formats.derive(self.package.styles_xml(), base, cell, text)?;
+        if let Some(markup) = markup {
+            let bytes = crate::advanced::insert_automatic_styles(
+                &self.candidate,
+                &markup,
+                self.before.limits.package_bytes,
+            )?;
+            self.stage_spliced_family("style.put", &name, bytes)?;
+        }
+        Ok(name)
     }
 
     /// Add one compact automatic table-cell style to `content.xml`.

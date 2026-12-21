@@ -366,3 +366,24 @@ fn settings_locate_handler_envelope_matrix() {
         |xml| matrix_location(locate_with_handler(xml)),
     );
 }
+
+#[test]
+fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
+    let xml = r#"<o:document-settings xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+      xmlns:c="urn:oasis:names:tc:opendocument:xmlns:config:1.0">
+      <o:settings><c:config-item-set c:name="ooo:view-settings">
+      <c:config-item-map-indexed c:name="Views"><c:config-item-map-entry>
+      <c:config-item c:name="ActiveTable">A &amp; B</c:config-item>
+      <c:config-item-map-named c:name="Tables">
+      <c:config-item-map-entry c:name="A &amp; B">
+      <c:config-item c:name="HorizontalSplitMode">1</c:config-item>
+      <c:config-item c:name="HorizontalSplitPosition">56</c:config-item>
+      <c:config-item c:name="VerticalSplitMode">2</c:config-item>
+      <c:config-item c:name="VerticalSplitPosition">3</c:config-item>
+      </c:config-item-map-entry></c:config-item-map-named></c:config-item-map-entry>
+      <c:config-item-map-entry><c:config-item c:name="ActiveTable">C</c:config-item></c:config-item-map-entry>
+      </c:config-item-map-indexed></c:config-item-set></o:settings></o:document-settings>"#;
+    let view = super::View::parse(xml, litchi_odf_common::XmlStreamLimits::default()).unwrap();
+    assert_eq!(view.active.as_deref(), Some("A & B"));
+    assert_eq!(view.sheets["A & B"].frozen(), (0, 3));
+}
