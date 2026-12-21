@@ -3480,7 +3480,8 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "picture"
+                    "section"
+                        | "picture"
                         | "chart"
                         | "equation"
                         | "smartart"
