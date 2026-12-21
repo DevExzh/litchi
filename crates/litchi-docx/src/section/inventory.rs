@@ -459,7 +459,7 @@ impl Inventory {
                     size_of::<super::Column>(),
                 )?;
             }
-            bytes = bytes.checked_add(std::mem::size_of_val(&*descriptor.settings))?;
+            bytes = bytes.checked_add(size_of_val(&*descriptor.settings))?;
             for (_, value) in &descriptor.settings {
                 bytes = bytes.checked_add(value.len())?;
             }
