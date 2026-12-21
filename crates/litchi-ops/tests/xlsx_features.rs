@@ -1395,6 +1395,57 @@ fn native_excel_controls_survive_a_view_edit_byte_for_byte() {
 }
 
 #[test]
+fn merge_and_hyperlink_conflicts_identify_both_operations() {
+    use litchi_ops::Key;
+    let file = workbook();
+    let before = file.to_bytes().unwrap();
+    let add = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B2")
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("merge"), "B2:C3"),
+        )
+        .unwrap_err();
+    let set = file
+        .set(
+            "/Sheet1/B2",
+            props! {Key::wire("merge") => false, Key::wire("link") => "none"},
+        )
+        .unwrap_err();
+    for error in [add, set] {
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.property_wire(), Some("merge"));
+        assert!(error.message().contains("merge") && error.message().contains("hyperlink"));
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn read_only_workbook_and_sheet_keys_are_distinct_from_unknown_keys() {
+    let file = workbook();
+    for (path, key) in [
+        ("/", "workbook.codeName"),
+        ("/", "calc.fullCalcOnLoad"),
+        ("/Sheet1", "paperSize"),
+        ("/Sheet1", "rowBreaks"),
+        ("/Sheet1", "protection.salt"),
+    ] {
+        let error = file
+            .set(path, props! {litchi_ops::Key::wire(key) => "x"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("read-only"), "{error}");
+    }
+    let unknown = file
+        .set("/Sheet1", props! {litchi_ops::Key::wire("unknownKey") => 1})
+        .unwrap_err();
+    assert!(!unknown.message().contains("read-only"));
+}
+
+#[test]
 fn cell_add_accepts_lock_link_and_merge_assignments() {
     use litchi_ops::Key;
     let linked = workbook()

@@ -75,7 +75,13 @@ impl Xlsx {
         {
             return self.set_settings(props, limits).map(Some);
         }
-        let assignments = metadata::admit(props, FileFormat::Xlsx)?;
+        let assignments = metadata::admit(props, FileFormat::Xlsx).map_err(|error| {
+            if root {
+                super::write::classify_property_error(error, &super::WORKBOOK_CAPABILITY_PROPS)
+            } else {
+                error
+            }
+        })?;
         self.set_metadata(&assignments, props.len(), limits)
             .map(Some)
     }
