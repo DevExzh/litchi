@@ -747,7 +747,7 @@ pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 /// `label` (string): series in odc.
 pub const LABEL: PropKey<Text> = PropKey::new("label");
 
-/// `labelOffset` (int | number): axis, chart in docx, pptx, xlsb, xlsx.
+/// `labelOffset` (number): axis, chart in docx, pptx, xlsb, xlsx.
 pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
 /// `labelPos` (string): chart in docx, pptx, xlsx.
@@ -1527,7 +1527,7 @@ pub const TGT_FRAME: PropKey<Text> = PropKey::new("tgtFrame");
 /// `tickLabelPos` (string): chart in docx, pptx, xlsb, xlsx.
 pub const TICK_LABEL_POS: PropKey<Text> = PropKey::new("tickLabelPos");
 
-/// `tickLabelSkip` (int | number): axis, chart in docx, pptx, xlsb, xlsx.
+/// `tickLabelSkip` (number): axis, chart in docx, pptx, xlsb, xlsx.
 pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
 /// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
@@ -2632,9 +2632,9 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
 
-    /// `labelOffset` (int), scoped to the `chart` element.
+    /// `labelOffset` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
-    pub const LABEL_OFFSET: PropKey<i64> = PropKey::new("labelOffset");
+    pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
     /// `labelPos` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2832,9 +2832,9 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const TICK_LABEL_POS: PropKey<Text> = PropKey::new("tickLabelPos");
 
-    /// `tickLabelSkip` (int), scoped to the `chart` element.
+    /// `tickLabelSkip` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
-    pub const TICK_LABEL_SKIP: PropKey<i64> = PropKey::new("tickLabelSkip");
+    pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
     /// `title` (string), scoped to the `chart` element.
     /// Declared by docx, odc, ppt, pptx, xls, xlsb, xlsx.

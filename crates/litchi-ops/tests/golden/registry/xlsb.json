@@ -2084,13 +2084,13 @@
           "get": true
         },
         "labelOffset": {
-          "type": "int",
+          "type": "number",
           "add": false,
           "set": true,
           "get": true
         },
         "tickLabelSkip": {
-          "type": "int",
+          "type": "number",
           "add": false,
           "set": true,
           "get": true
