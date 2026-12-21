@@ -173,6 +173,7 @@ pub(crate) enum CellSetter {
     FormulaHidden,
     Value,
     Clear,
+    Reference,
     Formula,
     Horizontal,
     Vertical,
@@ -192,7 +193,7 @@ pub(crate) enum CellSetter {
 const fn format_entry(name: &'static str, setter: CellSetter, clear: bool) -> Entry<CellSetter> {
     Entry {
         spec: shared_cell_prop(name),
-        access: Access::Set(setter),
+        access: Access::SetAndAdd(setter),
         constraint: Constraint::None,
         clear,
     }
@@ -208,23 +209,35 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 25, 1> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 27, 2> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
-            access: Access::Set(CellSetter::Value),
+            access: Access::SetAndAdd(CellSetter::Value),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: write_only("clear", ValueType::Bool),
-            access: Access::Set(CellSetter::Clear),
+            access: Access::SetAndAdd(CellSetter::Clear),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: write_only("locked", ValueType::Bool),
+            access: Access::SetAndAdd(CellSetter::Locked),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: write_only("ref", ValueType::Text),
+            access: Access::Add(CellSetter::Reference),
             constraint: Constraint::None,
             clear: false,
         },
         Entry {
             spec: SHARED_CELL_PROPS[1],
-            access: Access::Set(CellSetter::Formula),
+            access: Access::SetAndAdd(CellSetter::Formula),
             constraint: Constraint::None,
             clear: false,
         },
@@ -247,7 +260,7 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 25, 1> = Table::new(
         format_entry("alignment.wrapText", CellSetter::WrapText, false),
         Entry {
             spec: shared_cell_prop("alignment.indent"),
-            access: Access::Set(CellSetter::Indent),
+            access: Access::SetAndAdd(CellSetter::Indent),
             constraint: Constraint::Int { min: 0, max: 15 },
             clear: false,
         },
@@ -262,11 +275,16 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 25, 1> = Table::new(
         format_entry("protection.locked", CellSetter::Locked, false),
         format_entry("protection.hidden", CellSetter::FormulaHidden, false),
     ],
-    // `text` names `value`, as in the XLSX cell registry.
-    [Alias {
-        name: "text",
-        entry: 0,
-    }],
+    [
+        Alias {
+            name: "text",
+            entry: 0,
+        },
+        Alias {
+            name: "address",
+            entry: 3,
+        },
+    ],
 );
 
 /// Read-schema projection of the cell write registry.  The native node keeps
@@ -325,12 +343,12 @@ const fn same_name(left: &str, right: &str) -> bool {
 }
 
 /// Capability projection for cells: readable native properties followed by
-/// the write-only scalar payload keys.  Keeping this separate from
+/// the write-only assignment and placement keys. Keeping this separate from
 /// [`CELL_PROPS`] prevents a write-only key from becoming queryable or being
 /// emitted by the read node view.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 2] {
-    // `value` and `clear` are write-only; `formula` is both read and set.
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 2];
+const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 4] {
+    // The first four entries are write-only.
+    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 4];
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
@@ -347,8 +365,10 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 2] {
         props[index] = prop;
         index += 1;
     }
-    props[CELL_PROPS.len()] = CELL_WRITE_PROPS[0];
-    props[CELL_PROPS.len() + 1] = CELL_WRITE_PROPS[1];
+    props
+        .split_at_mut(CELL_PROPS.len())
+        .1
+        .copy_from_slice(CELL_WRITE_PROPS.split_at(4).0);
     props
 }
 
@@ -756,9 +776,9 @@ pub(crate) const SETTABLE: &[&str] = &[
     #[cfg(feature = "equation")]
     "equation",
 ];
-/// Elements the unified XLS writer adds: worksheet tabs, and empty rows and
-/// columns inserted under a sheet.
+/// Elements the unified XLS writer adds.
 pub(crate) const ADDABLE: &[&str] = &[
+    "cell",
     "namedrange",
     "sheet",
     "row",
