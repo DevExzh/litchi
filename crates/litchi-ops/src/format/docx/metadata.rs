@@ -23,7 +23,6 @@ use crate::target::TargetArg;
 pub(super) fn is_default(key: &str) -> bool {
     key.get(.."docDefaults.".len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
-        || key.eq_ignore_ascii_case("defaultFont")
 }
 
 impl Docx {
@@ -47,11 +46,7 @@ impl Docx {
                 metadata.push(key.reborrow(), value.reborrow());
                 continue;
             }
-            let name = if key.eq_ignore_ascii_case("defaultFont") {
-                "docDefaults.font"
-            } else {
-                key.as_str()
-            };
+            let name = key.as_str();
             let (_, entry) = DOCUMENT_REGISTRY.resolve(name).map_err(|error| {
                 error
                     .with_property_wire(name.to_owned())
