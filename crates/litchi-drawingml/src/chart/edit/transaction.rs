@@ -361,7 +361,9 @@ impl Edit {
             &self.working_xml,
             index,
             change,
-            self.worksheet,
+            // Chart-wide styles keep their compact XML. Excel's explicit
+            // leaf spelling applies to a selected worksheet series.
+            self.worksheet && index.is_some(),
         )?)
     }
 

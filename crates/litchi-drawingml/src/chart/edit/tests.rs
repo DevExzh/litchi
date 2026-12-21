@@ -367,6 +367,8 @@ fn series_and_axes_share_prefixes_and_worksheet_spelling() {
     let color = "123456".parse().unwrap();
     edit.format_series(Some(0), SeriesFormat::Outline(Some(color)))
         .unwrap();
+    edit.format_series(None, SeriesFormat::Dash(crate::line::PresetDash::SystemDot))
+        .unwrap();
     edit.set_axis_property(
         2,
         &AxisChange::Font(Some(1100), Some(color), Some("Test".into())),
@@ -380,6 +382,7 @@ fn series_and_axes_share_prefixes_and_worksheet_spelling() {
     let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
     assert!(xml.contains(r#"xmlns:a="urn:other""#));
     assert_eq!(xml.matches("xmlns:dml=").count(), 1);
+    assert!(xml.contains(r#"<dml:prstDash val="sysDot"/>"#));
     assert_eq!(
         xml.matches(r#"<dml:srgbClr val="123456"></dml:srgbClr>"#)
             .count(),
