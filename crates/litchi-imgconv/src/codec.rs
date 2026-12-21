@@ -1299,10 +1299,10 @@ pub fn wmf_with_header<'data>(
         output.extend_from_slice(&data[STANDARD_HEADER_LEN..]);
         // The standard header counts the metafile in 16-bit words and states
         // its largest record; both include the records inserted above.
-        let inserted_words = u32::try_from(frame_records.len() / 2).unwrap_or(0);
-        let metafile_words = read_u32_at(&data, 6)
-            .unwrap_or(0)
-            .saturating_add(inserted_words);
+        // Some producers counted a removed placeable header in mtSize.
+        // Use the actual payload, excluding our own placeable header.
+        let metafile_words = u32::try_from((total - PLACEABLE_LEN) / 2)
+            .map_err(|_| parse("WMF size exceeds the 32-bit word count"))?;
         let largest = read_u32_at(&data, 12)
             .unwrap_or(0)
             .max(FRAME_RECORD_MAX_WORDS);
