@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
