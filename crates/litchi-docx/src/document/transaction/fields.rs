@@ -37,6 +37,9 @@ use super::{
 };
 use crate::namespace::is_wordprocessing_namespace;
 
+mod forms;
+pub use forms::{FormChange, FormField, FormRefusal};
+
 #[cfg(test)]
 mod tests;
 
@@ -378,6 +381,9 @@ pub struct Fields {
     xml: Arc<Vec<u8>>,
     paragraphs: Vec<Paragraph>,
     fields: Vec<Field>,
+    forms: Vec<FormField>,
+    /// Hyperlinks containing a form field, with the start of each closing tag.
+    form_links: Vec<(Range<usize>, usize)>,
     bookmarks: Vec<Bookmark>,
     children: Vec<BodyChild>,
     text_width: Option<u32>,
@@ -813,11 +819,16 @@ struct Scanner<'x> {
     open_bookmarks: Vec<(String, usize)>,
     section: Option<usize>,
     page: (Option<u32>, Option<u32>, Option<u32>),
+    read_forms: bool,
     out: Fields,
 }
 
 /// Index the main-document XML.
 pub(crate) fn scan(xml: Arc<Vec<u8>>) -> Result<Fields> {
+    scan_fields(xml, false)
+}
+
+fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
     std::str::from_utf8(&xml).map_err(|_| xml_error("document XML is not UTF-8"))?;
     let bytes: &[u8] = &xml;
     let mut scanner = Scanner {
@@ -837,10 +848,13 @@ pub(crate) fn scan(xml: Arc<Vec<u8>>) -> Result<Fields> {
         open_bookmarks: Vec::new(),
         section: None,
         page: (None, None, None),
+        read_forms,
         out: Fields {
             xml: Arc::clone(&xml),
             paragraphs: Vec::new(),
             fields: Vec::new(),
+            forms: Vec::new(),
+            form_links: Vec::new(),
             bookmarks: Vec::new(),
             children: Vec::new(),
             text_width: None,
@@ -910,6 +924,11 @@ pub(crate) fn scan(xml: Arc<Vec<u8>>) -> Result<Fields> {
         scanner.out.text_width = width.checked_sub(left).and_then(|w| w.checked_sub(right));
     }
     let mut out = scanner.out;
+    if read_forms {
+        // Preserve literal leading and trailing line breaks in form results.
+        out.forms.retain(|form| form.matches(&out.fields));
+        return Ok(out);
+    }
     for field in &mut out.fields {
         let trimmed = field.result.trim_matches('\n');
         if trimmed.len() != field.result.len() {
@@ -1139,6 +1158,14 @@ impl Scanner<'_> {
                     self.out.paragraphs[index].anchor = attribute(reader, element, b"anchor")?;
                 }
             },
+            b"proofErr" if self.read_forms && empty => {
+                if let Some((index, ScanState::Result)) = self.complex.last()
+                    && let Some(form) = self.out.forms.last_mut()
+                    && form.field == *index
+                {
+                    form.proof.push(start..end);
+                }
+            },
             b"bookmarkStart" => {
                 if let Some(name) = attribute(reader, element, b"name")? {
                     let raw = attribute(reader, element, b"id")?;
@@ -1218,7 +1245,7 @@ impl Scanner<'_> {
                 b"t" if !empty => self.text = Some(start),
                 b"instrText" if !empty => self.instruction = Some(start),
                 b"tab" | b"ptab" => self.push_text("\t"),
-                b"br" | b"cr" => self.push_text(" "),
+                b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
                 b"noBreakHyphen" => self.push_text("\u{2011}"),
                 b"fldChar" => {
                     let kind = attribute(reader, element, b"fldCharType")?;
@@ -1260,6 +1287,12 @@ impl Scanner<'_> {
                     },
                 };
                 let index = self.new_field(field)?;
+                if self.read_forms
+                    && character.is_none()
+                    && let Some(form) = FormField::read(reader.clone(), index, self.xml)
+                {
+                    self.out.forms.push(form);
+                }
                 self.complex.push((index, ScanState::Instruction));
                 if let Some(run) = self.runs.last_mut() {
                     run.markers.push((index, MarkerKind::Begin, character));
@@ -1305,6 +1338,17 @@ impl Scanner<'_> {
     fn close_word(&mut self, local: &[u8], start: usize, end: usize) -> Result<()> {
         let depth = self.depth;
         match local {
+            b"hyperlink" if self.read_forms => {
+                if let Some(&open) = self.stack.last()
+                    && self
+                        .out
+                        .forms
+                        .last()
+                        .is_some_and(|f| f.control.start > open)
+                {
+                    self.out.form_links.push((open..end, start));
+                }
+            },
             b"t" if self.text.is_some() => {
                 let Some(open) = self.text.take() else {
                     return Ok(());
@@ -1744,13 +1788,21 @@ impl Edit {
     /// document cannot hold or overlapping updates, and a limit error. The
     /// edit is unchanged on failure.
     pub fn refresh_fields(&mut self, fields: &Fields, updates: &[Update]) -> Result<Outcome> {
+        self.apply_field_updates(fields, updates, Vec::new())
+    }
+
+    fn apply_field_updates(
+        &mut self,
+        fields: &Fields,
+        updates: &[Update],
+        mut splices: Vec<(usize, usize, Vec<u8>)>,
+    ) -> Result<Outcome> {
         self.ensure_unmanaged("refresh_fields")?;
         if self.projected.xml_bytes() != fields.xml.as_slice() {
             return Err(Error::PatchConflict);
         }
         let xml = fields.xml.as_slice();
         let mut outcome = Outcome::default();
-        let mut splices: Vec<(usize, usize, Vec<u8>)> = Vec::new();
         let mut regions: Vec<Region> = Vec::new();
         let mut next_id = fields
             .bookmarks

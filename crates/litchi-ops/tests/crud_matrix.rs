@@ -90,6 +90,7 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-html.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/listWithLgl.docx",
             "ooxml/docx/Hyperlink.docx",
+            "microsoft-office/word/word-legacy-form-unprotected.docx",
             "officecli/examples/word/revisions.docx",
             "ooxml/docx/table-indent.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf157011_ins_del_empty_cols.docx",
@@ -689,6 +690,38 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("name", "Mark"), ("text", "here")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "bookmarkEnd",
+        fixture: "open bookmark",
+        parent: "/body/p[2]",
+        props: &[("name", "Start")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "permStart",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("id", "1"), ("edGrp", "everyone")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "permEnd",
+        fixture: "seed + add permStart",
+        parent: "/body/p[2]",
+        props: &[("id", "1")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "formfield",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Message"), ("text", "Hello")],
         start: false,
     },
     Recipe {
@@ -1515,6 +1548,21 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
         fixtures.push(Fixture {
             label: (*relative).to_owned(),
             file,
+        });
+    }
+    if spec.format == FileFormat::Docx {
+        let file = &fixtures
+            .iter()
+            .find(|f| f.label == "seed")
+            .expect("DOCX seed")
+            .file;
+        let bookmark = NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "Start");
+        let marked = file.add("/body/p[1]", bookmark).expect("add a bookmark");
+        fixtures.push(Fixture {
+            label: "open bookmark".to_owned(),
+            file: marked
+                .remove("/bookmarkEnd[1]")
+                .expect("leave the start open"),
         });
     }
     fixtures

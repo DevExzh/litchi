@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use litchi_docx::bookmark::Bookmark;
+use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
 use litchi_docx::textbox::TextBox;
 use litchi_docx::{Field, RunBreakType, RunContent, Watermark, WatermarkLayout};
@@ -32,6 +33,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+pub(super) mod inline;
 pub(super) mod write;
 
 /// The paragraph a tab stop or break belongs to: its value and address.
@@ -57,7 +59,9 @@ pub(crate) enum MarkValue {
         run: usize,
     },
     Bookmark(Bookmark),
+    Inline(Kind, Box<litchi_docx::document::marks::Properties>),
     Field(Field),
+    FormField(Box<FormField>),
     Toc(Field),
     Watermark(Watermark),
     TextBox(TextBox),
@@ -74,7 +78,12 @@ pub(super) const fn is_mark_kind(kind: Kind) -> bool {
         Kind::Tab
             | Kind::Break
             | Kind::Bookmark
+            | Kind::BookmarkEnd
+            | Kind::PermStart
+            | Kind::PermEnd
+            | Kind::Ptab
             | Kind::Field
+            | Kind::FormField
             | Kind::Toc
             | Kind::Watermark
             | Kind::TextBox
@@ -133,6 +142,15 @@ pub(super) fn fields(docx: &Docx) -> Result<&[Field]> {
         |package| package.document()?.fields(),
     )?;
     Ok(cache.get_or_init(|| loaded))
+}
+
+fn forms(docx: &Docx) -> Result<Vec<FormField>> {
+    let snapshot = match docx.owner() {
+        DocxOwner::Eager(p) => p.document_snapshot(),
+        DocxOwner::Source(p) => p.document_snapshot(),
+    }?;
+    docx.owner()
+        .finish(snapshot.form_fields().map_err(Error::from))
 }
 
 pub(super) fn is_toc(field: &Field) -> bool {
@@ -261,6 +279,34 @@ pub(super) fn child<'f>(
                 })
             }))
         },
+        (Value::Document, Kind::BookmarkEnd) => {
+            let all = super::chart::document_inlines(docx, kind)?;
+            let index = match select {
+                Select::Identity(ids) => Some(all.iter().position(|n| {
+                    matches!(&n.value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
+                })),
+                _ => pick(all.len(), select),
+            };
+            found(index.map(|i| i.and_then(|i| all.into_iter().nth(i))))
+        },
+        (Value::Paragraph { .. }, k) if inline::KINDS.contains(&k) => {
+            let items = inline::items(&parent.value, kind)?;
+            let index = match select {
+                Select::Identity(ids) => Some(
+                    items
+                        .iter()
+                        .position(|m| ids.iter().all(|(_, v)| inline::has_id(m, v))),
+                ),
+                _ => pick(items.len(), select),
+            };
+            found(index.map(|i| {
+                i.and_then(|i| {
+                    items.into_iter().nth(i).map(|item| {
+                        node(docx, kind, item, address.with(Step::new(kind, ordinal(i))))
+                    })
+                })
+            }))
+        },
         (Value::Paragraph { .. }, Kind::Tab) => {
             let stops = tab_stops(&parent.value)?;
             found(pick(stops.len(), select).map(|index| {
@@ -320,6 +366,30 @@ pub(super) fn child<'f>(
                         kind,
                         MarkValue::Bookmark(all[index].clone()),
                         address.with(Step::new(kind, ordinal(index))),
+                    )
+                })
+            }))
+        },
+        (Value::Document, Kind::FormField) => {
+            let mut all = forms(docx)?;
+            let picked = match select {
+                Select::Name { name, .. } => Some(
+                    all.iter()
+                        .position(|form| form.name.as_deref() == Some(*name)),
+                ),
+                Select::Identity(ids) => Some(
+                    all.iter()
+                        .position(|form| ids.iter().all(|(_, v)| form.name.as_deref() == Some(v))),
+                ),
+                _ => pick(all.len(), select),
+            };
+            found(picked.map(|i| {
+                i.map(|i| {
+                    node(
+                        docx,
+                        kind,
+                        MarkValue::FormField(Box::new(all.swap_remove(i))),
+                        address.with(Step::new(kind, ordinal(i))),
                     )
                 })
             }))
@@ -409,9 +479,18 @@ impl Children {
         let address = parent.child_address();
         let pending = match &parent.value {
             Value::Paragraph { .. }
-                if [Kind::Tab, Kind::Break, Kind::Ole, Kind::Shape]
-                    .into_iter()
-                    .any(|kind| kinds.contains(kind)) =>
+                if [
+                    Kind::Tab,
+                    Kind::Break,
+                    Kind::Ole,
+                    Kind::Shape,
+                    Kind::BookmarkEnd,
+                    Kind::PermStart,
+                    Kind::PermEnd,
+                    Kind::Ptab,
+                ]
+                .into_iter()
+                .any(|kind| kinds.contains(kind)) =>
             {
                 Pending::Paragraph {
                     paragraph: parent.value.clone(),
@@ -422,6 +501,7 @@ impl Children {
             Value::Document
                 if [
                     Kind::Bookmark,
+                    Kind::FormField,
                     Kind::Field,
                     Kind::Toc,
                     Kind::Watermark,
@@ -458,6 +538,11 @@ impl Children {
                         .into_iter()
                         .enumerate()
                     {
+                        nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
+                    }
+                }
+                for kind in inline::KINDS.into_iter().filter(|k| kinds.contains(*k)) {
+                    for (index, item) in inline::items(&paragraph, kind)?.into_iter().enumerate() {
                         nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
                     }
                 }
@@ -504,6 +589,15 @@ impl Children {
                         .enumerate()
                     {
                         nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
+                    }
+                }
+                if kinds.contains(Kind::FormField) {
+                    for (i, form) in forms(docx)?.into_iter().enumerate() {
+                        nodes.push((
+                            Kind::FormField,
+                            MarkValue::FormField(Box::new(form)),
+                            address.with(Step::new(Kind::FormField, ordinal(i))),
+                        ));
                     }
                 }
                 if kinds.contains(Kind::Bookmark) {
@@ -763,10 +857,18 @@ crate::registry::registry! {
 /// The kind's property table.
 pub(super) fn table(kind: Kind) -> &'static [PropSpec] {
     match kind {
-        Kind::Revision | Kind::Shape | Kind::Ole | Kind::Section => kind.spec().props,
+        Kind::Revision
+        | Kind::Shape
+        | Kind::Ole
+        | Kind::Section
+        | Kind::BookmarkEnd
+        | Kind::PermStart
+        | Kind::PermEnd
+        | Kind::Ptab => kind.spec().props,
         Kind::Tab => TAB_PROPS,
         Kind::Break => BREAK_PROPS,
         Kind::Bookmark => BOOKMARK_PROPS,
+        Kind::FormField => write::forms::PROPS,
         Kind::Field => FIELD_PROPS,
         Kind::Toc => TOC_PROPS,
         Kind::Watermark => WATERMARK_PROPS,
@@ -818,6 +920,7 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
         | MarkValue::Shape(_)
         | MarkValue::Ole(_)
         | MarkValue::Section(..) => super::objects::value(mark, index),
+        MarkValue::Inline(kind, props) => inline::value(*kind, props, index),
         MarkValue::Tab { stop, .. } => match TAB_PROPS.get(index)?.name {
             "pos" => Some(NodeValue::Int(stop.position.0)),
             "val" => Some(NodeValue::Token(stop.kind.as_str())),
@@ -833,6 +936,7 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
             "id" => Some(NodeValue::Text(Cow::Owned(mark.id().to_string()))),
             _ => None,
         },
+        MarkValue::FormField(form) => write::forms::value(form, index),
         MarkValue::Field(field) => match FIELD_PROPS.get(index)?.name {
             "fieldType" => Some(NodeValue::Text(Cow::Owned(
                 field.field_type().to_ascii_lowercase(),
@@ -888,10 +992,14 @@ pub(super) fn text(mark: &MarkValue) -> Option<String> {
         MarkValue::Revision(revision) => Some(revision.text().to_owned()),
         MarkValue::Shape(shape) => Some(shape.text().to_owned()),
         MarkValue::Ole(_) | MarkValue::Section(..) => None,
+        MarkValue::FormField(form) => Some(form.text.clone()),
         MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
         MarkValue::Watermark(mark) => Some(mark.get_text().to_owned()),
         MarkValue::TextBox(text_box) => Some(text_box.text()),
-        MarkValue::Tab { .. } | MarkValue::Break { .. } | MarkValue::Bookmark(_) => None,
+        MarkValue::Tab { .. }
+        | MarkValue::Break { .. }
+        | MarkValue::Bookmark(_)
+        | MarkValue::Inline(..) => None,
     }
 }
 

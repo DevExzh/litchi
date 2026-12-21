@@ -170,6 +170,10 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "formfield" {
+        return crate::format::docx::FORM_ALIASES;
+    }
     #[cfg(feature = "xlsx")]
     if adapter == Adapter::Xlsx {
         return match canonical {
@@ -184,6 +188,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     #[cfg(feature = "pptx")]
     if adapter == Adapter::Pptx {
         return match canonical {
+            "presentation" => crate::format::pptx::SETTINGS_ALIASES,
             "shape" | "placeholder" => crate::format::pptx::SHAPE_PROP_ALIASES,
             "paragraph" => crate::format::pptx::PARAGRAPH_PROP_ALIASES,
             "run" => crate::format::pptx::RUN_PROP_ALIASES,
@@ -405,6 +410,9 @@ impl Serialize for ElementJson {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("format", format_name(self.schema.format))?;
         map.serialize_entry("element", element.name())?;
+        if let Some(note) = element.note() {
+            map.serialize_entry("note", note)?;
+        }
         let mut parents = element.parents();
         match (parents.next(), parents.next()) {
             (None, _) => {},

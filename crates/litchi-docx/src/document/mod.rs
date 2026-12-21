@@ -65,7 +65,8 @@ pub mod substitute {
 /// applies [`fields::Update`]s planned over it. Nothing is evaluated here.
 pub mod fields {
     pub use super::transaction::fields::{
-        Bookmark, Field, Fields, Outcome, Paragraph, TocEntry, Update,
+        Bookmark, Field, Fields, FormChange, FormField, FormRefusal, Outcome, Paragraph, TocEntry,
+        Update,
     };
 }
 
@@ -144,5 +145,5 @@ pub use transaction::{
     NewRun, NewTable, Operation, ParagraphEquation, ParagraphHyperlinkAddress,
     ParagraphTextReplacement, ParagraphTransfer, Patch, Refusal, Result, RevisionAction,
     RevisionKind, RevisionSelector, RunAnchor, Snapshot, TableCellAddress, TransferGraph,
-    TransferRefusal,
+    TransferRefusal, marks,
 };

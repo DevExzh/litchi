@@ -2,8 +2,10 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
-use super::super::{EvalCtx, evaluate_expression, to_bool};
+use super::super::logical::logical;
+use super::super::{EvalCtx, evaluate_expression};
 use super::helpers::{exact_matcher, flatten_lookup_array, name_error, not_available, value_error};
+use super::vector::approximate_match;
 
 enum Direction {
     Vertical,
@@ -60,20 +62,22 @@ fn table_lookup(
         _ => return Ok(value_error()),
     };
 
-    let range_lookup = args.get(3);
-    let approximate = if let Some(mode) = range_lookup {
+    let approximate = if let Some(mode) = args.get(3) {
         let mode = evaluate_expression(ctx, current_sheet, mode)?;
-        if let CellValue::Error(_) = mode {
-            return Ok(mode);
+        match arithmetic(&mode, ctx.is_1904_date_system()) {
+            Some(n) => n != 0.0,
+            None => match logical(mode) {
+                Ok(flag) => flag,
+                Err(error) => return Ok(error),
+            },
         }
-        to_bool(&mode)
     } else {
-        false
+        true
     };
 
-    let (function, limit) = match direction {
-        Direction::Vertical => ("VLOOKUP", table.cols),
-        Direction::Horizontal => ("HLOOKUP", table.rows),
+    let (keys, stride, limit, result_stride) = match direction {
+        Direction::Vertical => (&table.values[..], table.cols, table.cols, 1),
+        Direction::Horizontal => (&table.values[..table.cols], 1, table.rows, table.cols),
     };
     if index > limit {
         return Ok(CellValue::Error("#REF!".into()));
@@ -81,26 +85,17 @@ fn table_lookup(
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    if approximate {
-        return Ok(CellValue::Error(format!(
-            "{function} currently only supports exact match (range_lookup = FALSE)"
-        )));
-    }
 
-    // Only an explicit FALSE opts into wildcards.
-    let matches = exact_matcher(&lookup_val, range_lookup.is_some());
-    let result = match direction {
-        Direction::Vertical => table
-            .values
-            .chunks_exact(table.cols)
-            .find(|row| matches(&row[0]))
-            .map(|row| &row[index - 1]),
-        Direction::Horizontal => table.values[..table.cols]
-            .iter()
-            .position(matches)
-            .map(|col| &table.values[(index - 1) * table.cols + col]),
+    let position = if approximate {
+        approximate_match(&lookup_val, keys, stride, false)
+    } else {
+        keys.iter()
+            .step_by(stride)
+            .position(exact_matcher(&lookup_val, true))
     };
-    Ok(result.cloned().unwrap_or_else(not_available))
+    Ok(position
+        .map(|pos| table.values[pos * stride + (index - 1) * result_stride].clone())
+        .unwrap_or_else(not_available))
 }
 
 #[cfg(test)]
@@ -206,6 +201,7 @@ mod tests {
             num_expr(999.0),
             range_expr("Sheet1", 1, 1, 2, 2),
             num_expr(2.0),
+            num_expr(0.0),
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Error("#N/A".to_string()));
@@ -298,6 +294,7 @@ mod tests {
             str_expr("Z"),
             range_expr("Sheet1", 1, 1, 2, 2),
             num_expr(2.0),
+            num_expr(0.0),
         ];
         let result = eval_hlookup(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Error("#N/A".to_string()));

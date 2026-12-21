@@ -170,13 +170,13 @@
         "slideWidth": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "slideHeight": {
           "type": "length",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "slideSize": {
@@ -195,6 +195,116 @@
             "banner",
             "ledger",
             "custom"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstSlideNum": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "compatMode": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "removePersonalInfo": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.colorMode": {
+          "type": "enum",
+          "values": [
+            "clr",
+            "gray",
+            "bw"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.what": {
+          "type": "enum",
+          "values": [
+            "slides",
+            "handouts1",
+            "handouts2",
+            "handouts3",
+            "handouts4",
+            "handouts6",
+            "handouts9",
+            "notes",
+            "outline"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.frameSlides": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.hiddenSlides": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.scaleToFitPaper": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.loop": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.narration": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.animation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.useTimings": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultFont": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
           ],
           "add": false,
           "set": false,
@@ -5801,14 +5911,6 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
-    },
-    {
-      "subject": "property",
-      "element": "presentation",
-      "key": "defaultFont",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the root does not read the theme part; read bodyFont of /theme"
     },
     {
       "subject": "property",

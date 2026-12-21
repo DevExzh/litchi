@@ -62,6 +62,10 @@
           "pathSegment": "field"
         },
         {
+          "element": "formfield",
+          "pathSegment": "formfield"
+        },
+        {
           "element": "toc",
           "pathSegment": "toc"
         },
@@ -321,6 +325,22 @@
         {
           "element": "break",
           "pathSegment": "break"
+        },
+        {
+          "element": "bookmarkEnd",
+          "pathSegment": "bookmarkEnd"
+        },
+        {
+          "element": "permStart",
+          "pathSegment": "permStart"
+        },
+        {
+          "element": "permEnd",
+          "pathSegment": "permEnd"
+        },
+        {
+          "element": "ptab",
+          "pathSegment": "ptab"
         }
       ],
       "properties": {
@@ -6897,24 +6917,102 @@
     {
       "format": "docx",
       "element": "formfield",
-      "parent": "paragraph",
+      "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "stable": [
-          "/formfield[NAME]"
+          "/formfield[@name=X]"
+        ],
+        "positional": [
+          "/formfield[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy form fields have no located reader yet"
+      "properties": {
+        "type": {
+          "type": "enum",
+          "aliases": [
+            "formfieldtype"
+          ],
+          "values": [
+            "text",
+            "checkbox",
+            "dropdown"
+          ],
+          "valueAliases": {
+            "check": "checkbox"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "aliases": [
+            "value"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "items": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "result": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "default": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "enabled": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hasFormFieldData": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -8979,30 +9077,243 @@
           "get": false
         }
       }
+    },
+    {
+      "format": "docx",
+      "element": "bookmarkEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
+      "parent": [
+        "paragraph",
+        "document"
+      ],
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/bookmarkEnd[N]",
+          "/body/p[N]/bookmarkEnd[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "permStart",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/permStart[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "edGrp": {
+          "type": "enum",
+          "values": [
+            "none",
+            "everyone",
+            "administrators",
+            "contributors",
+            "editors",
+            "owners",
+            "current"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "ed": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "colFirst": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "colLast": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "permEnd",
+      "note": "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/permEnd[M]"
+        ]
+      },
+      "properties": {
+        "id": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "docx",
+      "element": "ptab",
+      "note": "Only tabs in direct paragraph runs are listed.",
+      "parent": "paragraph",
+      "elementAliases": [
+        "positionaltab"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/ptab[M]",
+          "/header[N]/p[M]/ptab[K]",
+          "/footer[N]/p[M]/ptab[K]"
+        ]
+      },
+      "properties": {
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "relativeTo": {
+          "type": "enum",
+          "values": [
+            "margin",
+            "indent"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "leader": {
+          "type": "enum",
+          "values": [
+            "none",
+            "dot",
+            "hyphen",
+            "middleDot",
+            "underscore"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "bookmarkEnd",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "a bookmark is one node over its start and end markers; a standalone end marker is not addressed or added on its own"
-    },
-    {
-      "subject": "element",
-      "element": "permStart",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "editing-permission ranges (w:permStart, w:permEnd) are kept but not projected as nodes"
-    },
-    {
-      "subject": "element",
-      "element": "ptab",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "positional tabs (w:ptab) are kept in their runs but not projected as nodes"
-    },
     {
       "subject": "element",
       "element": "fieldChar",
