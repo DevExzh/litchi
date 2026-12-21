@@ -2,7 +2,7 @@ use super::support;
 
 use crate::tracked_changes::{Acceptance, CellValue, Change, Dimension, Integer, Limits, Snapshot};
 use crate::{Package, builder::Workbook as Draft};
-use litchi_odf_common::core::{OwnedPackage, PackageWriter, Profile};
+use litchi_odf_common::core::OwnedPackage;
 use std::sync::Arc;
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -905,8 +905,10 @@ fn signed_exact_noop_is_byte_exact_but_changed_publication_drops_signatures() {
     );
 }
 
+#[cfg(feature = "encryption")]
 #[test]
 fn encrypted_content_is_refused_before_a_tracked_change_transaction_can_begin() {
+    use litchi_odf_common::core::{PackageWriter, Profile};
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer
         .set_mimetype(MIMETYPE)

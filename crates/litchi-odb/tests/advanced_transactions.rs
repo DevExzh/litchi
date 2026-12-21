@@ -427,6 +427,7 @@ fn signed_real_odb_is_inventoried_and_changed_publication_is_refused() {
 
 #[test]
 #[expect(clippy::unwrap_used, reason = "unexpected fixture failure")]
+#[cfg(feature = "encryption")]
 fn encrypted_package_open_and_edit_lifecycle_is_explicit_and_fail_closed() {
     use litchi_odf_common::core::{PackageWriter, Profile};
 
@@ -1147,7 +1148,7 @@ fn active_content_inventory_is_inert_bounded_and_source_located() {
     }));
 
     let capabilities = database.database().protection_capabilities();
-    assert!(capabilities.can_verify_signatures());
+    assert_eq!(capabilities.can_verify_signatures(), cfg!(feature = "sign"));
     assert!(capabilities.can_remove_invalidated_signatures());
     assert!(!capabilities.can_re_sign());
     assert!(!capabilities.can_re_encrypt());
@@ -1155,7 +1156,11 @@ fn active_content_inventory_is_inert_bounded_and_source_located() {
         database
             .database()
             .protection_support(ProtectionOperation::VerifySignatures),
-        ProtectionSupport::Supported
+        if cfg!(feature = "sign") {
+            ProtectionSupport::Supported
+        } else {
+            ProtectionSupport::Unsupported
+        }
     );
     assert_eq!(
         database

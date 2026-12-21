@@ -44,8 +44,32 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["odf-encryption", "odf-sign"]
-odf-encryption = ["litchi-odf-common?/encryption"]
-odf-sign = ["litchi-odf-common?/sign"]
+odf-encryption = [
+    "litchi-odf-common?/encryption",
+    "litchi-odb?/encryption",
+    "litchi-odc?/encryption",
+    "litchi-odf-formula?/encryption",
+    "litchi-odg?/encryption",
+    "litchi-odi?/encryption",
+    "litchi-odm?/encryption",
+    "litchi-odp?/encryption",
+    "litchi-ods?/encryption",
+    "litchi-odt?/encryption",
+    "litchi-oth?/encryption",
+]
+odf-sign = [
+    "litchi-odf-common?/sign",
+    "litchi-odb?/sign",
+    "litchi-odc?/sign",
+    "litchi-odf-formula?/sign",
+    "litchi-odg?/sign",
+    "litchi-odi?/sign",
+    "litchi-odm?/sign",
+    "litchi-odp?/sign",
+    "litchi-ods?/sign",
+    "litchi-odt?/sign",
+    "litchi-oth?/sign",
+]
 conversion = [
     "doc",
     "docx",
