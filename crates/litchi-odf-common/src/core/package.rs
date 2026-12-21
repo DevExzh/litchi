@@ -5,7 +5,6 @@
 //!
 //! Uses soapberry-zip for high-performance zero-copy ZIP parsing.
 
-use crate::XmlStreamLimits;
 use crate::leniency::ToleranceReport;
 use crate::limits::SourceLimits;
 pub use crate::package::ArchiveLimits;
@@ -670,7 +669,7 @@ impl SourceBackedPackage {
         let mut manifest = prefer_current(
             source.as_ref(),
             source_version,
-            super::manifest::Manifest::parse(&manifest_xml, XmlStreamLimits::owner_default_value()),
+            super::manifest::Manifest::for_package(&manifest_xml),
         )?;
         adopt_manifest_root_fallback(&mut manifest, &mimetype, &mut tolerance);
         let mime_result = if manifest.mimetype == mimetype {
@@ -1931,10 +1930,13 @@ impl OwnedPackage {
         // it in `Package::from_archive`, and the open records it once here.
         // A package whose manifest cannot be read is left for the borrowed
         // view to reject exactly as before.
-        let root_fallback = package
-            .package()
-            .ok()
-            .and_then(|borrowed| borrowed.manifest_root_fallback);
+        let root_fallback = match package.package() {
+            Ok(borrowed) => borrowed.manifest_root_fallback,
+            // Propagate a disabled feature even when callers defer reading XML.
+            #[cfg(not(feature = "encryption"))]
+            Err(error @ Error::Refused(_)) => return Err(error),
+            Err(_) => None,
+        };
         if let Some(context) = root_fallback {
             package.tolerance.record(
                 crate::leniency::PackageDefect::ManifestRootMediaTypeMissing,
@@ -2266,10 +2268,9 @@ impl<'data> Package<'data> {
             .to_string();
 
         // Parse the manifest
-        let mut manifest = super::manifest::Manifest::parse(
+        let mut manifest = super::manifest::Manifest::for_package(
             &archive
                 .read_manifest_xml_bounded(limits.max_manifest_bytes(), "ODF manifest bytes")?,
-            XmlStreamLimits::owner_default_value(),
         )?;
         // An absent or empty manifest root media type falls back to the
         // `mimetype` member. The owning
@@ -2708,6 +2709,7 @@ mod tests {
         assert_eq!(source.read_count(), after_open);
     }
 
+    #[cfg(feature = "encryption")]
     #[test]
     fn source_backed_materialized_member_size_uses_encrypted_plaintext_metadata() {
         let plaintext = b"<office:document-content/>";
@@ -2731,6 +2733,7 @@ mod tests {
         assert_eq!(source.read_count(), after_open);
     }
 
+    #[cfg(feature = "encryption")]
     #[test]
     fn source_backed_encrypted_preflight_rejects_without_payload_read() {
         let mut writer = PackageWriter::new(crate::core::StreamingArchiveLimits::default());
@@ -2758,8 +2761,7 @@ mod tests {
         assert_eq!(source.read_count(), after_open);
     }
 
-    #[test]
-    fn source_backed_encrypted_plaintext_ceiling_is_checked_before_payload_read() {
+    fn oversized_encrypted_package() -> Vec<u8> {
         use std::io::Write;
 
         let oversized = 512_u64 * 1024 * 1024 + 1;
@@ -2781,6 +2783,36 @@ mod tests {
             zip.finish().unwrap();
         }
 
+        data
+    }
+
+    #[cfg(not(feature = "encryption"))]
+    #[test]
+    fn encrypted_packages_report_the_missing_feature_before_payload_access() {
+        let data = oversized_encrypted_package();
+        for error in [
+            Package::new(&data).err(),
+            OwnedPackage::from_bytes(data.clone()).err(),
+            OwnedPackage::from_bytes_with_password(data.clone(), "pw").err(),
+            SourceBackedPackage::from_read_at(CountingSource::new(data.clone())).err(),
+            SourceBackedPackage::from_read_at_with_password(CountingSource::new(data), "pw").err(),
+            PackageWriter::new(crate::core::StreamingArchiveLimits::default())
+                .set_encryption("pw", Profile::compatible())
+                .err(),
+        ] {
+            assert!(
+                matches!(error, Some(Error::Refused(ref refusal))
+                if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation
+                    && refusal.reason().contains("`encryption`")),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "encryption")]
+    #[test]
+    fn source_backed_encrypted_plaintext_ceiling_is_checked_before_payload_read() {
+        let data = oversized_encrypted_package();
         let source = CountingSource::new(data);
         let package =
             SourceBackedPackage::from_read_at_with_password(source.clone(), "source-password")
@@ -2875,7 +2907,11 @@ mod tests {
             package.member_materialized_size("../content.xml"),
             Err(Error::SourceChanged { .. })
         ));
+    }
 
+    #[cfg(feature = "encryption")]
+    #[test]
+    fn encrypted_member_errors_preserve_stale_precedence() {
         let mut writer = PackageWriter::new(crate::core::StreamingArchiveLimits::default());
         writer
             .set_mimetype("application/vnd.oasis.opendocument.text")
