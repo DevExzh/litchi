@@ -224,3 +224,34 @@ fn missing_east_asian_face_names_the_affected_font() {
             .contains("minor theme font is missing its East Asian")
     );
 }
+
+#[test]
+fn rgb_edits_reuse_the_slot_namespace_and_preserve_producer_formatting() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Aptos"), Face::new("Calibri"));
+    let original = palette();
+    let source = codec::encode_part("Brand", &original, &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace("a:", "d:")
+        .replace("xmlns:a=", "xmlns:d=")
+        .replace(codec::NAMESPACE, codec::STRICT_NAMESPACE)
+        .replace(
+            r#"<d:accent1><d:srgbClr val="4F81BD"/>"#,
+            "<d:accent1>\n <d:srgbClr val='4F81BD' />",
+        );
+    let colors = original
+        .clone()
+        .with(Slot::Accent1, Color::rgb("123456").unwrap());
+    let changed = codec::replace_rgb_slots(xml.as_bytes(), &colors, Limits::DEFAULT).unwrap();
+    assert_eq!(changed, xml.replace("'4F81BD'", "'123456'").as_bytes());
+    let restored = codec::replace_rgb_slots(&changed, &original, Limits::DEFAULT).unwrap();
+    assert_eq!(restored, xml.as_bytes());
+    let colors = colors.with(Slot::Dark1, Color::rgb("000000").unwrap());
+    let changed = codec::replace_rgb_slots(&changed, &colors, Limits::DEFAULT).unwrap();
+    assert!(
+        String::from_utf8(changed)
+            .unwrap()
+            .contains(r#"<d:dk1><d:srgbClr val="000000"/></d:dk1>"#)
+    );
+}

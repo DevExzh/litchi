@@ -257,6 +257,76 @@ fn producer_theme(xml: &[u8], limits: Limits, mode: ReadMode) -> Result<(Theme, 
     ))
 }
 
+/// Change the RGB values of an existing palette, retaining its namespace
+/// bindings, formatting and other slots. A system colour becomes explicit RGB.
+///
+/// # Errors
+/// Rejects lossy edits, invalid schemes and exceeded XML limits.
+pub fn replace_rgb_slots(xml: &[u8], colors: &Palette, limits: Limits) -> Result<Vec<u8>> {
+    let source = read_for_edit(xml, limits)?.colors;
+    let range = scheme_replacement_range(xml, b"clrScheme", limits)?;
+    // The range check establishes the namespace and direct parent of every
+    // slot. Start at the opening '<' so the slice has no byte order mark.
+    let mut reader = Reader::from_reader(&xml[range.clone()]);
+    let mut output = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let tag = match reader.read_event().map_err(|e| Error::Xml(e.to_string()))? {
+            Event::Start(tag) => tag,
+            Event::Eof => break,
+            _ => continue,
+        };
+        let Some(slot) = std::str::from_utf8(tag.local_name().as_ref())
+            .ok()
+            .and_then(Slot::from_token)
+        else {
+            continue;
+        };
+        if source.color(slot) == colors.color(slot) {
+            continue;
+        }
+        let Some(Color::Rgb(rgb)) = colors.color(slot) else {
+            return Err(invalid("a replacement theme slot must be RGB"));
+        };
+        let body = reader
+            .read_to_end(tag.name())
+            .map_err(|e| Error::Xml(e.to_string()))?;
+        let offset = |position| {
+            ReaderOrigin::NONE
+                .offset(position)
+                .map(|n| range.start + n)
+                .ok_or_else(|| invalid("invalid colour slot offset"))
+        };
+        let mut start = offset(body.start)?;
+        let mut end = offset(body.end)?;
+        start += xml[start..end].len() - xml[start..end].trim_ascii_start().len();
+        end = start + xml[start..end].trim_ascii_end().len();
+        if matches!(source.color(slot), Some(Color::Rgb(_))) {
+            let val = optional_attribute_value_range(&xml[start..end], b"val")?
+                .ok_or_else(|| invalid("srgbClr lacks val"))?;
+            output.extend_from_slice(&xml[cursor..start + val.start]);
+            output.extend_from_slice(rgb.to_hex().as_bytes());
+            cursor = start + val.end;
+        } else {
+            output.extend_from_slice(&xml[cursor..start]);
+            output.push(b'<');
+            if let Some(prefix) = tag.name().prefix() {
+                output.extend_from_slice(prefix.as_ref());
+                output.push(b':');
+            }
+            output.extend_from_slice(b"srgbClr val=\"");
+            output.extend_from_slice(rgb.to_hex().as_bytes());
+            output.extend_from_slice(b"\"/>");
+            cursor = end;
+        }
+    }
+    output.extend_from_slice(&xml[cursor..]);
+    if read_for_edit(&output, limits)?.colors != *colors {
+        return Err(invalid("the requested palette could not be applied"));
+    }
+    Ok(output)
+}
+
 /// Replace the four Latin and East Asian typefaces in a producer theme.
 /// A changed face loses its old font classification and character set.
 /// Unchanged faces, supplemental scripts and extensions retain their source bytes.

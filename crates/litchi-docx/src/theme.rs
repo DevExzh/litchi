@@ -257,13 +257,7 @@ impl crate::Package {
             let limits = Limits::DEFAULT;
             let current = codec::read_for_edit(part.blob(), limits)?;
             if current.colors != *colors {
-                let fragment = codec::encode_palette_fragment(colors, limits)?;
-                part.set_blob(codec::replace_scheme(
-                    part.blob(),
-                    b"clrScheme",
-                    &fragment,
-                    limits,
-                )?);
+                part.set_blob(codec::replace_rgb_slots(part.blob(), colors, limits)?);
             }
             if current.fonts != *fonts {
                 part.set_blob(codec::replace_typefaces(part.blob(), fonts, limits)?);

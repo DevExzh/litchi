@@ -475,3 +475,22 @@ fn docx_theme_read_and_write_choose_the_same_typed_target() {
         );
     }
 }
+
+#[test]
+fn docx_restoring_a_theme_rgb_is_a_byte_noop() {
+    let file = create(FileFormat::Docx).unwrap();
+    let key = "theme.color.accent2";
+    let original = root_value(&file, key).unwrap();
+    let restored = file
+        .edit(|edit| {
+            edit.set("/", Props::from_wire([(key, "010203")]))?;
+            edit.set("/", Props::from_wire([(key, original.as_str())]))?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(!restored.diagnostics().changed());
+    assert_eq!(
+        file.to_bytes().unwrap(),
+        restored.file().to_bytes().unwrap()
+    );
+}
