@@ -392,3 +392,27 @@ fn series_and_axes_share_prefixes_and_worksheet_spelling() {
     assert!(xml.contains(r#"<plot:delete val="1"></plot:delete>"#));
     assert!(xml.contains(r#"<x:payload keep="1"/>"#));
 }
+
+#[test]
+fn range_edits_use_one_scaling_element_and_preserve_opaque_content() {
+    let xml = std::str::from_utf8(CHART).unwrap().replace(
+        r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        "<c:scaling/>",
+    );
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.set_axis_range(2, Some(1.), Some(30.)).unwrap();
+    let first = edit.commit().unwrap().into_package();
+    let xml = std::str::from_utf8(first.xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:scaling><c:max val="30"/><c:min val="1"/></c:scaling>"#));
+    let mut edit = first.edit();
+    edit.set_axis_range(2, Some(5.), None).unwrap();
+    edit.set_axis_range(2, None, Some(40.)).unwrap();
+    let final_chart = edit.commit().unwrap().into_package();
+    let xml = std::str::from_utf8(final_chart.xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:scaling><c:max val="40"/></c:scaling>"#));
+    assert!(xml.contains(r#"<x:payload keep="1"/>"#));
+    assert_eq!(
+        final_chart.value(),
+        Package::from_xml(xml.as_bytes()).unwrap().value()
+    );
+}

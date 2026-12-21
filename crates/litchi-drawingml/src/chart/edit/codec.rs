@@ -635,22 +635,76 @@ pub(crate) fn set_axis_range(
     validation::validate_axis_range(min, max)?;
     let document = Document::parse(xml)?;
     let axis = document.axis(xml, axis_id)?;
-    document
+    let scaling = document
         .child(axis, b"scaling", NamespaceKind::Chart)?
         .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
 
-    let mut source = xml.to_vec();
-    if let Some(max) = max {
-        source = set_scaling_value(&source, axis_id, b"max", max)?;
-    } else {
-        source = remove_scaling_value(&source, axis_id, b"max")?;
+    let update = Update {
+        xml,
+        doc: &document,
+        worksheet: false,
+    };
+    let prefix = document.prefix(scaling);
+    let mut patches = Vec::new();
+    let mut missing = String::new();
+    for (name, value) in [("max", max), ("min", min)] {
+        let child = document.child(scaling, name.as_bytes(), NamespaceKind::Chart)?;
+        match (child, value) {
+            (Some(i), Some(n)) => {
+                if document
+                    .attribute_from(xml, i, b"val")?
+                    .and_then(|v| parse_f64(&v).ok())
+                    != Some(n)
+                {
+                    patches.push(update.attribute(i, "val", &n.to_string(), false)?);
+                }
+            },
+            (Some(i), None) => {
+                let node = document.node(i);
+                patches.push((node.start..node.end, String::new()));
+            },
+            (None, Some(n)) => {
+                let leaf = element(&prefix, name, &format!(r#" val="{n}""#), "");
+                if document.node(scaling).is_empty() {
+                    missing.push_str(&leaf);
+                } else {
+                    patches.push(update.insert_ordered(
+                        scaling,
+                        name,
+                        NamespaceKind::Chart,
+                        leaf,
+                    )?);
+                }
+            },
+            (None, None) => {},
+        }
     }
-    if let Some(min) = min {
-        source = set_scaling_value(&source, axis_id, b"min", min)?;
-    } else {
-        source = remove_scaling_value(&source, axis_id, b"min")?;
+    if !missing.is_empty() {
+        return update.insert(scaling, "max", NamespaceKind::Chart, missing);
     }
-    Ok(source)
+    apply_ranges(xml, patches)
+}
+
+/// Apply disjoint edits at offsets in the original document. Stable ordering
+/// keeps adjacent insertions in schema order, including before a removed node.
+fn apply_ranges(xml: &[u8], mut patches: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
+    patches.sort_by_key(|(range, _)| (range.start, range.end));
+    let mut out = Vec::with_capacity(xml.len());
+    let mut cursor = 0;
+    for (range, text) in patches {
+        out.extend_from_slice(&xml[cursor..range.start]);
+        out.extend_from_slice(text.as_bytes());
+        cursor = range.end;
+    }
+    out.extend_from_slice(&xml[cursor..]);
+    if out.len() > validation::MAX_XML_BYTES {
+        return Err(validation::limit(
+            crate::LimitKind::XmlBytes,
+            out.len(),
+            validation::MAX_XML_BYTES,
+        ));
+    }
+    Ok(out)
 }
 
 pub(crate) fn set_legend(xml: &[u8], position: Option<LegendPosition>) -> Result<Vec<u8>> {
@@ -1133,46 +1187,6 @@ fn resize_range(formula: &str, points: usize) -> Option<String> {
     } else {
         format!("{sheet}!${first_column}${first_row}:${first_column}${last_row}")
     })
-}
-
-fn set_scaling_value(xml: &[u8], axis_id: u32, name: &[u8], value: f64) -> Result<Vec<u8>> {
-    let document = Document::parse(xml)?;
-    let axis = document.axis(xml, axis_id)?;
-    let scaling = document
-        .child(axis, b"scaling", NamespaceKind::Chart)?
-        .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
-    if let Some(node) = document.child(scaling, name, NamespaceKind::Chart)? {
-        if document
-            .attribute_from(xml, node, b"val")?
-            .and_then(|value| parse_f64(&value).ok())
-            == Some(value)
-        {
-            return Ok(xml.to_vec());
-        }
-        return replace_attribute_if_changed(xml, &document, node, b"val", &value.to_string());
-    }
-    let prefix = document.prefix(scaling);
-    let local =
-        std::str::from_utf8(name).map_err(|_error| Error::Invalid("invalid axis field".into()))?;
-    let fragment = element(&prefix, local, &format!(r#" val="{value}""#), "");
-    Update {
-        xml,
-        doc: &document,
-        worksheet: false,
-    }
-    .insert(scaling, local, NamespaceKind::Chart, fragment)
-}
-
-fn remove_scaling_value(xml: &[u8], axis_id: u32, name: &[u8]) -> Result<Vec<u8>> {
-    let document = Document::parse(xml)?;
-    let axis = document.axis(xml, axis_id)?;
-    let scaling = document
-        .child(axis, b"scaling", NamespaceKind::Chart)?
-        .ok_or_else(|| Error::Invalid("chart axis has no scaling element".into()))?;
-    match document.child(scaling, name, NamespaceKind::Chart)? {
-        Some(node) => remove_node(xml, &document, node),
-        None => Ok(xml.to_vec()),
-    }
 }
 
 fn set_title_in_node(

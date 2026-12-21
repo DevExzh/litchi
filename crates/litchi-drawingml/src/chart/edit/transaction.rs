@@ -450,7 +450,11 @@ impl Edit {
     pub fn commit(self) -> Result<Commit> {
         let changed = self.working_xml != self.base.xml.as_ref();
         let package = if changed {
-            Package::from_xml(self.working_xml)?
+            // apply validates each candidate and advances these fields together.
+            Package {
+                xml: Arc::from(self.working_xml.into_boxed_slice()),
+                value: self.working,
+            }
         } else {
             self.base.clone()
         };
