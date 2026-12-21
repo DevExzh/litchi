@@ -20,6 +20,10 @@ pub enum Paint {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Attribute {
+    /// Native target shape ID and zero-based connection site.
+    StartConnection(u32, u32),
+    /// Native target shape ID and zero-based connection site.
+    EndConnection(u32, u32),
     /// Vertical anchoring.
     Anchor(Anchor),
     /// Text body orientation.
@@ -101,6 +105,8 @@ fn read_attribute(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Root,
+    NonVisualConnector,
+    Connections,
     SlideData,
     Background,
     BackgroundProps,
@@ -195,6 +201,20 @@ impl Appearance {
             let dml = matches!(&ns, ResolveResult::Bound(Namespace(uri)) if *uri == DRAWINGML_NAMESPACE || *uri == STRICT_DRAWINGML_NAMESPACE);
             let child = match (stack.last().copied(), local.as_ref()) {
                 (None, _) => Part::Root,
+                (Some(Part::Root), b"nvCxnSpPr") if pml => Part::NonVisualConnector,
+                (Some(Part::NonVisualConnector), b"cNvCxnSpPr") if pml => Part::Connections,
+                (Some(Part::Connections), site @ (b"stCxn" | b"endCxn")) if dml => {
+                    if let Some(id) = attr(&tag, b"id")?.and_then(|v| v.parse().ok())
+                        && let Some(idx) = attr(&tag, b"idx")?.and_then(|v| v.parse().ok())
+                    {
+                        result.attributes.push(if site == b"stCxn" {
+                            Attribute::StartConnection(id, idx)
+                        } else {
+                            Attribute::EndConnection(id, idx)
+                        });
+                    }
+                    Part::Other
+                },
                 (Some(Part::Root), b"txBody") if pml => Part::TextBody,
                 (Some(Part::TextBody), b"bodyPr") if dml => {
                     let props = &mut result.attributes;

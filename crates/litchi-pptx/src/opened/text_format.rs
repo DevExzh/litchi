@@ -441,8 +441,10 @@ impl<'a> TextProperties<'a> {
             Shape::Auto(_) => !self.drawing.has_picture_properties(),
             Shape::Picture(_) => self.shape_fill.is_none(),
             Shape::Connector(_) | Shape::Group(_) => {
-                self.geometry.is_none()
-                    && self.shape_fill.is_none()
+                self.geometry.is_none_or(|preset| {
+                    matches!(shape, Shape::Connector(_))
+                        && super::transaction::connector_preset(preset)
+                }) && self.shape_fill.is_none()
                     && !self.drawing.has_picture_properties()
                     && (!matches!(shape, Shape::Group(_)) || !self.drawing.has_line())
             },
