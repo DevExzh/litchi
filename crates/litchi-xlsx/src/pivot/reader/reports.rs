@@ -1,12 +1,9 @@
 //! Worksheet PivotTable reports. Resolve the view and cache definition only
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
-use super::super::{
-    PivotTable,
-    cache::{Definition, Field as CacheField},
-    styles::Style,
-};
-use super::codec::{optional_xstring, parse_pivot_table_definition_with_cache};
+use super::super::{PivotTable, styles::Style};
+use super::codec::optional_xstring;
+use super::model::PivotTableParser;
 use crate::error::{Result, invalid, malformed};
 use crate::raw::namespace::is_spreadsheetml_name;
 use crate::source_limits::validate_xml_limits;
@@ -36,6 +33,7 @@ pub struct Settings {
     pub col_grand_totals: Option<bool>,
     pub grand_total_caption: Option<String>,
     pub layout: Option<Layout>,
+    /// Insert a blank row after each group of the outermost row field.
     pub blank_rows: Option<bool>,
     /// Default subtotal for the outer row field, or the outer column field
     /// when there are no row fields. Edits apply to both axes.
@@ -85,22 +83,22 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
 
 pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
     let limits = package.read_limits();
-    table_names(package.get_part(sheet)?.rels())?
-        .iter()
-        .map(|uri| {
-            let part = package.get_part(uri)?;
-            let cache = cache_name(part.rels())
-                .and_then(|uri| package.get_part(&uri).ok())
-                .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
-            read(
-                name,
-                part.content_type(),
-                part.blob(),
-                cache.map(|c| c.blob()),
-                limits,
-            )
-        })
-        .collect()
+    let names = table_names(package.get_part(sheet)?.rels())?;
+    let mut reports = Vec::with_capacity(names.len());
+    for uri in &names {
+        let part = package.get_part(uri)?;
+        let cache = cache_name(part.rels())
+            .and_then(|uri| package.get_part(&uri).ok())
+            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
+        reports.push(read(
+            name,
+            part.content_type(),
+            part.blob(),
+            cache.map(|c| c.blob()),
+            limits,
+        )?);
+    }
+    Ok(reports)
 }
 
 pub(crate) fn source(
@@ -109,24 +107,24 @@ pub(crate) fn source(
     name: &str,
 ) -> Result<Vec<Report>> {
     let limits = package.read_limits();
-    table_names(package.part(sheet)?.rels())?
-        .iter()
-        .map(|uri| {
-            let part = package.part(uri)?;
-            let cache = cache_name(part.rels())
-                .and_then(|uri| package.part(&uri).ok())
-                .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
-                .map(|c| c.data())
-                .transpose()?;
-            read(
-                name,
-                part.content_type(),
-                part.data()?.as_bytes(),
-                cache.as_ref().map(|c| c.as_bytes()),
-                limits,
-            )
-        })
-        .collect()
+    let names = table_names(package.part(sheet)?.rels())?;
+    let mut reports = Vec::with_capacity(names.len());
+    for uri in &names {
+        let part = package.part(uri)?;
+        let cache = cache_name(part.rels())
+            .and_then(|uri| package.part(&uri).ok())
+            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
+            .map(|c| c.data())
+            .transpose()?;
+        reports.push(read(
+            name,
+            part.content_type(),
+            part.data()?.as_bytes(),
+            cache.as_ref().map(|c| c.as_bytes()),
+            limits,
+        )?);
+    }
+    Ok(reports)
 }
 
 fn read(
@@ -142,25 +140,23 @@ fn read(
     validate_xml_limits(xml, limits)?;
     // Some producers omit the definition or use an unsupported cache type.
     // Keep the independently readable table in those cases.
-    let cache = if let Some(bytes) = cache {
+    let mut parser = parse(xml, sheet)?;
+    let row = parser.row_indexes.first().copied();
+    let outer = row.or_else(|| parser.column_indexes.first().copied());
+    let mut cache = if let Some(bytes) = cache {
         validate_xml_limits(bytes, limits)?;
-        cache_metadata(bytes).ok().map(|(c, _)| c)
+        cache_metadata(bytes).ok()
     } else {
         None
     };
-    let xml_str = std::str::from_utf8(xml).map_err(malformed)?;
-    let fields = cache.as_ref().map(|c| c.cache_fields.as_slice());
-    let mut table = parse_pivot_table_definition_with_cache(xml_str, sheet, fields)
-        .or_else(|e| {
-            if fields.is_some() {
-                parse_pivot_table_definition_with_cache(xml_str, sheet, None)
-            } else {
-                Err(e)
-            }
-        })?
-        .ok_or_else(|| invalid("missing pivotTableDefinition"))?;
+    if let Some(c) = &mut cache
+        && parser.field_names.len() == c.fields.len()
+    {
+        parser.field_names = std::mem::take(&mut c.fields);
+    }
+    let mut table = parser.build()?;
     let refresh_on_load = cache.map(|c| {
-        if c.source_type == "worksheet" && c.source_relationship_id.is_none() {
+        if c.worksheet && !c.linked {
             table.source_ref = c.source_ref;
             table.source_sheet = c.source_worksheet;
             table.source_name = c.source_name;
@@ -179,8 +175,13 @@ fn read(
         sorted_fields: Vec::new(),
         number_formats: Vec::new(),
     };
-    report.inspect(xml)?;
+    report.inspect(xml, row, outer)?;
     Ok(report)
+}
+
+fn parse(xml: &[u8], sheet: &str) -> Result<PivotTableParser> {
+    PivotTableParser::parse(std::str::from_utf8(xml).map_err(malformed)?, sheet)?
+        .ok_or_else(|| invalid("missing pivotTableDefinition"))
 }
 
 // Keep extension lookalikes out of both the read and write paths.
@@ -207,9 +208,10 @@ enum Tag {
     Other,
 }
 
-type Visitor<'a> =
-    dyn FnMut(Tag, &quick_xml::events::BytesStart<'_>, std::ops::Range<usize>) -> Result<()> + 'a;
-/// Visit supported opening tags and return the start of the root closing tag.
+type Visitor<'a> = dyn FnMut(Tag, Option<&quick_xml::events::BytesStart<'_>>, std::ops::Range<usize>) -> Result<()>
+    + 'a;
+/// Visit opening tags, and the ends of field and item elements for splices.
+/// A self-closing element ends immediately after its tag with an empty span.
 fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
     use Tag::*;
     const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
@@ -250,7 +252,10 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         _ => Other,
                     }
                 } else if local.as_ref() == b"AlternateContent"
-                    && matches!(parent, Some(Root | Fields | Field | Cache | CacheSource))
+                    && matches!(
+                        parent,
+                        Some(Root | Fields | Field | Items | Cache | CacheSource)
+                    )
                 {
                     Alternate
                 } else if parent == Some(Extension)
@@ -261,15 +266,20 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 } else {
                     Other
                 };
-                visitor(tag, &e, start..reader.buffer_position() as usize)?;
+                let end = reader.buffer_position() as usize;
+                visitor(tag, Some(&e), start..end)?;
                 if push {
                     stack.push(tag);
+                } else if matches!(tag, Field | Item | Items) {
+                    visitor(tag, None, end..end)?;
                 }
             },
-            Event::End(_) => {
-                if matches!(stack.pop(), Some(Root | Cache)) {
-                    return Ok(start);
-                }
+            Event::End(_) => match stack.pop() {
+                Some(Root | Cache) => return Ok(start),
+                Some(tag @ (Field | Item | Items)) => {
+                    visitor(tag, None, start..reader.buffer_position() as usize)?
+                },
+                _ => {},
             },
             Event::Eof => return Err(invalid("missing pivot table end tag")),
             _ => {},
@@ -279,18 +289,31 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
 
 // Keep only the field names and source. The full cache reader also
 // materializes every shared item, which a report never needs.
-fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
+#[derive(Default)]
+struct Cache {
+    root: usize,
+    fields: Vec<String>,
+    refresh_on_load: bool,
+    enable_refresh: bool,
+    worksheet: bool,
+    linked: bool,
+    source_ref: Option<String>,
+    source_worksheet: Option<String>,
+    source_name: Option<String>,
+}
+
+fn cache_metadata(xml: &[u8]) -> Result<Cache> {
     use super::validation::{mark_once, optional_bool};
-    let decoder = NsReader::from_reader(xml).decoder();
-    let mut cache = Definition::default();
-    let mut root = None;
+    let mut cache = Cache::default();
     let mut source = false;
     let mut worksheet = false;
     visit(xml, &mut |tag, e, span| {
+        let Some(e) = e else { return Ok(()) };
+        let decoder = e.decoder();
         match tag {
             Tag::Alternate => return Err(invalid("ambiguous pivot cache source")),
             Tag::Cache => {
-                root = Some(span.start);
+                cache.root = span.start;
                 cache.refresh_on_load =
                     optional_bool(e, b"refreshOnLoad", decoder, "refreshOnLoad")?.unwrap_or(false);
                 cache.enable_refresh =
@@ -298,10 +321,10 @@ fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
             },
             Tag::CacheSource => {
                 mark_once(&mut source, "cacheSource")?;
-                cache.source_type =
-                    unqualified_attribute_value(e, b"type", decoder)?.unwrap_or_default();
-                cache.source_connection_id =
-                    super::validation::optional_u32(e, b"connectionId", decoder, "connectionId")?;
+                cache.worksheet = unqualified_attribute_value(e, b"type", decoder)?.as_deref()
+                    == Some("worksheet");
+                cache.enable_refresh &=
+                    unqualified_attribute_value(e, b"connectionId", decoder)?.is_none();
             },
             Tag::WorksheetSource => {
                 mark_once(&mut worksheet, "worksheetSource")?;
@@ -309,46 +332,39 @@ fn cache_metadata(xml: &[u8]) -> Result<(Definition, usize)> {
                 for attr in e.checked_attributes() {
                     let attr = attr.map_err(malformed)?;
                     if attr.key.local_name().as_ref() == b"id" {
-                        cache.source_relationship_id = Some(
-                            attr.decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                decoder,
-                            )
-                            .map_err(malformed)?
-                            .into_owned(),
-                        );
+                        cache.linked = true;
                     }
                 }
                 cache.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
                 cache.source_name = optional_xstring(e, b"name", decoder)?;
                 cache.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
             },
-            Tag::CacheField => cache.cache_fields.push(CacheField {
-                name: optional_xstring(e, b"name", decoder)?
+            Tag::CacheField => cache.fields.push(
+                optional_xstring(e, b"name", decoder)?
                     .ok_or_else(|| invalid("missing cache field name"))?,
-                ..CacheField::default()
-            }),
+            ),
             _ => {},
         }
         Ok(())
     })?;
-    Ok((
-        cache,
-        root.ok_or_else(|| invalid("missing pivot cache root"))?,
-    ))
+    if !source {
+        return Err(invalid("missing pivot cache source"));
+    }
+    Ok(cache)
 }
 
 impl Report {
-    fn inspect(&mut self, xml: &[u8]) -> Result<()> {
+    fn inspect(&mut self, xml: &[u8], row: Option<u32>, outer: Option<u32>) -> Result<()> {
         use super::super::SortType;
         let s = &mut self.settings;
         s.name = Some(self.table.name.clone());
-        let mut names = self.table.field_names.iter();
+        let mut names = self.table.field_names.iter().enumerate();
         let mut field_name = None;
         let mut collapsed = false;
         let mut axis = false;
-        let decoder = NsReader::from_reader(xml).decoder();
         visit(xml, &mut |tag, e, _| {
+            let Some(e) = e else { return Ok(()) };
+            let decoder = e.decoder();
             let attr = |key: &[u8]| unqualified_attribute_value(e, key, decoder).ok().flatten();
             let flag = |key: &[u8]| match attr(key).as_deref() {
                 Some("1" | "true") => Some(true),
@@ -385,23 +401,18 @@ impl Report {
                     };
                 },
                 Tag::Field => {
-                    let name = names.next().ok_or_else(|| invalid("missing pivot field"))?;
+                    let (index, name) =
+                        names.next().ok_or_else(|| invalid("missing pivot field"))?;
                     field_name = Some(name);
                     collapsed = false;
                     axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
                     if axis {
                         self.axis_as_data_field |= flag(b"dataField") == Some(true);
-                        if self
-                            .table
-                            .row_fields
-                            .first()
-                            .or(self.table.column_fields.first())
-                            .is_some_and(|f| f.field_name == *name)
-                        {
+                        if outer == Some(index as u32) {
                             s.subtotals = Some(flag(b"defaultSubtotal").unwrap_or(true));
                         }
-                        if flag(b"insertBlankRow") == Some(true) {
-                            s.blank_rows = Some(true);
+                        if row == Some(index as u32) {
+                            s.blank_rows = flag(b"insertBlankRow");
                         }
                         if let Some(direction) = attr(b"sortType")
                             .map(|v| SortType::parse_str(&v))
