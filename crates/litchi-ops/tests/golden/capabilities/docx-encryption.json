@@ -190,6 +190,10 @@
           "pathSegment": "field"
         },
         {
+          "element": "formfield",
+          "pathSegment": "formfield"
+        },
+        {
           "element": "toc",
           "pathSegment": "toc"
         },
@@ -5874,24 +5878,89 @@
     {
       "format": "docx",
       "element": "formfield",
-      "parent": "paragraph",
+      "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "stable": [
-          "/formfield[NAME]"
+          "/formfield[@name=X]"
+        ],
+        "positional": [
+          "/formfield[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy form fields have no located reader yet"
+      "properties": {
+        "type": {
+          "type": "enum",
+          "values": [
+            "text",
+            "checkbox",
+            "dropdown"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "items": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "result": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "default": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "enabled": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hasFormFieldData": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -7861,13 +7930,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the theme part has no node adapter yet"
-    },
-    {
-      "subject": "element",
-      "element": "formfield",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy form fields have no located reader yet"
     },
     {
       "subject": "element",

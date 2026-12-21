@@ -611,7 +611,7 @@ fn query_diagnostics_and_refusals() {
     let unknown = Query::parse("p[colour=red]").unwrap();
     let plan = Plan::compile(&unknown, FileFormat::Docx).unwrap();
     assert_eq!(plan.diagnostics().len(), 1);
-    let gap = Query::parse("formfield").unwrap();
+    let gap = Query::parse("theme").unwrap();
     assert_eq!(
         Plan::compile(&gap, FileFormat::Docx).unwrap_err().code(),
         Code::UnsupportedCapability
@@ -1110,6 +1110,14 @@ fn capabilities_match_live_paths_queries_and_views() {
         None,
     ))
     .expect("open the marked document");
+    let form = crate::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            crate::NewNode::wire("formfield").prop(crate::Key::wire("name"), "Intro"),
+        )
+        .expect("add a form field")
+        .into_file();
     let watermarked = {
         let mut builder = litchi_docx::Builder::new().expect("builder");
         builder
@@ -1231,6 +1239,8 @@ fn capabilities_match_live_paths_queries_and_views() {
                 | "textbox"
         ) {
             &marked
+        } else if name == "formfield" {
+            &form
         } else if name == "watermark" {
             &watermarked
         } else {

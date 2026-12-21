@@ -402,6 +402,10 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // The DOC form field type remains a free-text key.
+    if (element, name) == ("formfield", "type") && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     // Keep existing text keys for spreadsheet and binary PowerPoint
     // drawings. The narrower PPTX types are exported under keys::pptx.
     if matches!(

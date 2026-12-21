@@ -61,6 +61,7 @@
 | Tracked revision metadata and property changes | 🟡 | ✅ | 🟡 |
 | Revision application and accept/reject | 🟡 | ✅ | 🟡 |
 | Fields and cached field results | 🟡 | ✅ | ✅ |
+| Legacy text, checkbox and dropdown form fields | 🟡 | ✅ | 🟡 |
 | Office Math (OMML) fragments | 🟡 | ✅ | ✅ |
 | Office Math equation editing in opened documents (OMML and LaTeX) | 🟡 | ✅ | ✅ |
 | Bibliography source stores | 🟡 | ✅ | ✅ |

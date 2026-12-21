@@ -249,7 +249,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
             // Bookmarks and tables of contents are set, added
             // and removed; fields are set and added.
-            "bookmark" | "toc" => (true, true, true),
+            "bookmark" | "formfield" | "toc" => (true, true, true),
             "field" => (true, true, false),
             _ => (false, false, false),
         };
@@ -437,6 +437,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     | "tab"
                     | "break"
                     | "bookmark"
+                    | "formfield"
                     | "field"
                     | "toc"
                     | "watermark"

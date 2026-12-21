@@ -90,6 +90,7 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-html.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/listWithLgl.docx",
             "ooxml/docx/Hyperlink.docx",
+            "microsoft-office/word/word-legacy-form-unprotected.docx",
             "officecli/examples/word/revisions.docx",
             "ooxml/docx/table-indent.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf157011_ins_del_empty_cols.docx",
@@ -713,6 +714,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed + add permStart",
         parent: "/body/p[2]",
         props: &[("id", "1")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "formfield",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Message"), ("text", "Hello")],
         start: false,
     },
     Recipe {

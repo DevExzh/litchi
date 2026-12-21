@@ -3307,6 +3307,7 @@ impl Element {
                                     | "bookmark"
                                     | "permStart"
                                     | "ptab"
+                                    | "formfield"
                                     | "field"
                                     | "toc"
                                     | "sdt"
@@ -3475,6 +3476,7 @@ impl Element {
                         | "permStart"
                         | "permEnd"
                         | "ptab"
+                        | "formfield"
                         | "field"
                         | "toc"
                         // Cells and grid columns.
@@ -3570,6 +3572,7 @@ impl Element {
                         | "permStart"
                         | "permEnd"
                         | "ptab"
+                        | "formfield"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);
