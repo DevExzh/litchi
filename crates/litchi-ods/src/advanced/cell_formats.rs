@@ -34,13 +34,16 @@ impl CellFormats {
         limits: XmlStreamLimits,
         for_edit: bool,
     ) -> Result<Self, Error> {
+        let offset = |pos| {
+            usize::try_from(pos).map_err(|_| invalid_error("ODS style offset overflows usize"))
+        };
         let mut reader = ResolvedReader::from_xml_document(xml, limits)?;
         let mut formats = Self::default();
         let mut depth = 0;
         let mut automatic = false;
         let mut current = None;
         loop {
-            let at = reader.buffer_position() as usize;
+            let at = offset(reader.buffer_position())?;
             let (ns, event) = reader.read_resolved_event()?;
             let style = ns == ResolveResult::Bound(Namespace(STYLE.as_bytes()));
             let office = ns == ResolveResult::Bound(Namespace(OFFICE.as_bytes()));
@@ -132,7 +135,7 @@ impl CellFormats {
                     {
                         // A round trip through the writer must preserve every byte.
                         // In particular a style with maps or extensions is never flattened.
-                        let source = &xml[start..reader.buffer_position() as usize];
+                        let source = &xml[start..offset(reader.buffer_position())?];
                         let authored = cell_style_node_markup(node)?;
                         // Calc usually declares style and fo on the document root.
                         *reusable = source == authored
