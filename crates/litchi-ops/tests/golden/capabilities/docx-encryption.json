@@ -6211,6 +6211,66 @@
           "set": true,
           "get": false
         },
+        "markerColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "showMarker": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "errBars": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trendline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "seriesOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "seriesShadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "transparency": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "secondaryAxis": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "colors": {
           "type": "string",
           "add": true,
@@ -6430,121 +6490,121 @@
         "series1": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series2": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series3": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series4": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series5": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series6": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series7": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series8": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series9": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series10": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series11": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series12": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series13": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series14": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series15": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series16": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series17": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series18": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series19": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series20": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "series1.name": {
@@ -6565,6 +6625,24 @@
           "set": true,
           "get": false
         },
+        "series1.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series2.name": {
           "type": "string",
           "add": true,
@@ -6581,6 +6659,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series2.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series3.name": {
@@ -6601,6 +6697,24 @@
           "set": true,
           "get": false
         },
+        "series3.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series4.name": {
           "type": "string",
           "add": true,
@@ -6617,6 +6731,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series4.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series5.name": {
@@ -6637,6 +6769,24 @@
           "set": true,
           "get": false
         },
+        "series5.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series6.name": {
           "type": "string",
           "add": true,
@@ -6653,6 +6803,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series6.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series7.name": {
@@ -6673,6 +6841,24 @@
           "set": true,
           "get": false
         },
+        "series7.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series8.name": {
           "type": "string",
           "add": true,
@@ -6689,6 +6875,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series8.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series9.name": {
@@ -6709,6 +6913,24 @@
           "set": true,
           "get": false
         },
+        "series9.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series10.name": {
           "type": "string",
           "add": true,
@@ -6725,6 +6947,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series10.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series11.name": {
@@ -6745,6 +6985,24 @@
           "set": true,
           "get": false
         },
+        "series11.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series12.name": {
           "type": "string",
           "add": true,
@@ -6761,6 +7019,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series12.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series13.name": {
@@ -6781,6 +7057,24 @@
           "set": true,
           "get": false
         },
+        "series13.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series14.name": {
           "type": "string",
           "add": true,
@@ -6797,6 +7091,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series14.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series15.name": {
@@ -6817,6 +7129,24 @@
           "set": true,
           "get": false
         },
+        "series15.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series16.name": {
           "type": "string",
           "add": true,
@@ -6833,6 +7163,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series16.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series17.name": {
@@ -6853,6 +7201,24 @@
           "set": true,
           "get": false
         },
+        "series17.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series18.name": {
           "type": "string",
           "add": true,
@@ -6869,6 +7235,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series18.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "series19.name": {
@@ -6889,6 +7273,24 @@
           "set": true,
           "get": false
         },
+        "series19.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "series20.name": {
           "type": "string",
           "add": true,
@@ -6905,6 +7307,24 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "series20.categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20.bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20.bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -7527,7 +7947,7 @@
       "element": "series",
       "parent": "chart",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -7542,26 +7962,158 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "values": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "categories": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "marker": {
+          "type": "string",
           "add": false,
           "set": true,
+          "get": true
+        },
+        "markerSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "markerColor": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "smooth": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "errBars": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alpha": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "outlineColor": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.separator": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "scatterStyle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "secondaryAxis": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispEq": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispRSqr": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "nameRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "valuesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "categoriesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "x": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bubbleSize": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "bubbleSizeRef": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": true
         }
       },
