@@ -35,6 +35,37 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+## DOCX themes
+
+On the document root `/`, read or set `theme.color.accent1` through
+`theme.color.accent6`, `theme.color.dk1`, `theme.color.dk2`, `theme.color.lt1`,
+`theme.color.lt2`, `theme.color.hlink` and `theme.color.folHlink`.
+A system colour reads as its last recorded RGB value (`lastClr`) when
+available. Setting a colour stores an opaque `srgbClr` and changes the colour
+used by text and graphics that reference that slot. For readers that use
+cached RGB values, Litchi also refreshes matching direct text colours in the
+main document when they have no tint or shade.
+
+Use `theme.font.major.latin` and `theme.font.major.eastAsia` for heading
+fonts, and `theme.font.minor.latin` and `theme.font.minor.eastAsia` for body
+fonts. Empty typefaces are omitted. The four names `theme.name`,
+`theme.colorScheme`, `theme.fontScheme` and `theme.formatScheme` are
+read-only. If the document has no theme part, these properties are absent
+and a theme write returns `path_not_found`.
+
+```rust
+use litchi::{FileFormat, keys::theme, props, value::Color};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?;
+    let _updated = file.set("/", props! {
+        theme::color::ACCENT1 => Color::rgb(17, 119, 170),
+        theme::font::major::LATIN => "Georgia",
+    })?;
+    Ok(())
+}
+```
+
 ## Paragraphs and runs by path
 
 A paragraph is `/body/p[N]` and a run in it is `/body/p[N]/r[M]`, both

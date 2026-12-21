@@ -465,15 +465,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "equation {name}"
                 );
             } else if element.name() == "document" {
-                // Every root key is a document property, set
-                // through the metadata writer; of the application keys
-                // the derived counts and the producer are
-                // read only.
-                let settable = !property.name().starts_with("extended.")
-                    || matches!(
-                        property.name(),
-                        "extended.company" | "extended.manager" | "extended.template"
-                    );
+                let settable = match property.name() {
+                    "theme.name" | "theme.colorScheme" | "theme.fontScheme"
+                    | "theme.formatScheme" => false,
+                    "extended.company" | "extended.manager" | "extended.template" => true,
+                    name => !name.starts_with("extended."),
+                };
                 assert!(property.get(), "document {}", property.name());
                 assert_eq!(property.set(), settable, "document {}", property.name());
                 assert!(!property.add(), "document {}", property.name());
