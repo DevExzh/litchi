@@ -101,7 +101,7 @@ pub enum Kind {
     Bookmark,
     /// A field.
     Field,
-    /// A legacy form field (gap).
+    /// A legacy form field.
     FormField,
     /// An inline picture.
     Picture,
@@ -134,6 +134,14 @@ pub enum Kind {
     /// A grid column of a table, `col[N]`: a `w:gridCol` of
     /// `w:tblGrid` and the cells at its slot.
     Column,
+    /// End of a bookmark.
+    BookmarkEnd,
+    /// Start of a range permission.
+    PermStart,
+    /// End of a range permission.
+    PermEnd,
+    /// Absolute position tab in a run.
+    Ptab,
 }
 
 impl Kind {
@@ -242,7 +250,7 @@ macro_rules! names {
             }
 
             fn public_identity(self, key: &str) -> bool {
-                self == Self::Revision && key.eq_ignore_ascii_case("id")
+                matches!(self,Self::Revision | Self::BookmarkEnd | Self::PermStart | Self::PermEnd) && key.eq_ignore_ascii_case("id")
             }
 
             fn ordinal(self) -> u8 {
@@ -298,6 +306,10 @@ names! {
     Axis => "axis",
     Node => "node",
     Column => "col",
+    BookmarkEnd => "bookmarkEnd",
+    PermStart => "permStart",
+    PermEnd => "permEnd",
+    Ptab => "ptab",
 }
 
 // ---------------------------------------------------------------------------
@@ -1215,7 +1227,6 @@ macro_rules! gaps {
 gaps! {
     SETTINGS_GAP: "settings", "not supported yet", "the settings part has no node adapter yet";
     THEME_GAP: "theme", "not supported yet", "the theme part has no node adapter yet";
-    FORM_FIELD_GAP: "formfield", "not supported yet", "legacy form fields have no located reader yet";
 }
 
 /// A gap for an OfficeCLI element the table has no kind for:
@@ -1321,6 +1332,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::SmartArt,
                     K::Bookmark,
                     K::Field,
+                    K::FormField,
                     K::Toc,
                     K::Watermark,
                     K::Revision,
@@ -1361,6 +1373,10 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         K::Equation,
                         K::Tab,
                         K::Break,
+                        K::BookmarkEnd,
+                        K::PermStart,
+                        K::PermEnd,
+                        K::Ptab,
                     ],
                     &[
                         "/body/p[N]",
@@ -1651,13 +1667,17 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/field[N]"],
                 super::marks::FIELD_PROPS,
             ),
-            gap(
-                K::FormField,
-                "formfield",
-                &["formfield"],
-                &[K::Paragraph],
-                &["/formfield[NAME]"],
-                &FORM_FIELD_GAP,
+            identities(
+                element(
+                    K::FormField,
+                    "formfield",
+                    &["formfield"],
+                    &[K::Document],
+                    &[],
+                    &["/formfield[N]", "/formfield[@name=X]"],
+                    super::marks::write::forms::PROPS,
+                ),
+                &["name"],
             ),
             element(
                 K::Picture,
@@ -1808,25 +1828,61 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/tbl[N]/col[M]"],
                 COLUMN_PROPS,
             ),
+            identities(
+                element(
+                    K::BookmarkEnd,
+                    "bookmarkEnd",
+                    &["bookmarkend"],
+                    &[K::Paragraph, K::Document],
+                    &[],
+                    &[
+                        "/bookmarkEnd[N]",
+                        "/bookmarkEnd[@id=X]",
+                        "/body/p[N]/bookmarkEnd[M]",
+                    ],
+                    super::marks::inline::BOOKMARK_END_PROPS,
+                ),
+                &["id"],
+            ),
+            identities(
+                element(
+                    K::PermStart,
+                    "permStart",
+                    &["permstart"],
+                    &[K::Paragraph],
+                    &[],
+                    &["/body/p[N]/permStart[M]", "/body/p[N]/permStart[@id=X]"],
+                    super::marks::inline::PERM_START_PROPS,
+                ),
+                &["id"],
+            ),
+            identities(
+                element(
+                    K::PermEnd,
+                    "permEnd",
+                    &["permend"],
+                    &[K::Paragraph],
+                    &[],
+                    &["/body/p[N]/permEnd[M]", "/body/p[N]/permEnd[@id=X]"],
+                    super::marks::inline::PERM_END_PROPS,
+                ),
+                &["id"],
+            ),
+            element(
+                K::Ptab,
+                "ptab",
+                &["positionaltab", "ptab"],
+                &[K::Paragraph],
+                &[],
+                &[
+                    "/body/p[N]/ptab[M]",
+                    "/header[N]/p[M]/ptab[K]",
+                    "/footer[N]/p[M]/ptab[K]",
+                ],
+                super::marks::inline::PTAB_PROPS,
+            ),
         ],
         gaps: &[
-            // OfficeCLI elements this adapter does not list as kinds:
-            // each is a typed gap with its disposition.
-            unlisted_gap(
-                "bookmarkEnd",
-                "not supported yet",
-                "a bookmark is one node over its start and end markers; a standalone end marker is not addressed or added on its own",
-            ),
-            unlisted_gap(
-                "permStart",
-                "not supported yet",
-                "editing-permission ranges (w:permStart, w:permEnd) are kept but not projected as nodes",
-            ),
-            unlisted_gap(
-                "ptab",
-                "not supported yet",
-                "positional tabs (w:ptab) are kept in their runs but not projected as nodes",
-            ),
             unlisted_gap(
                 "fieldChar",
                 "none: out of scope",

@@ -41,16 +41,30 @@
       "properties": {
         "slideWidth": {
           "type": "length",
+          "aliases": [
+            "width"
+          ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "slideHeight": {
           "type": "length",
+          "aliases": [
+            "height"
+          ],
           "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "slideSize": {
@@ -69,6 +83,160 @@
             "banner",
             "ledger",
             "custom"
+          ],
+          "valueAliases": {
+            "16:9": "widescreen",
+            "4:3": "standard"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstSlideNum": {
+          "type": "int",
+          "aliases": [
+            "firstslidenumber"
+          ],
+          "constraint": {
+            "min": 0,
+            "max": 9999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "compatMode": {
+          "type": "bool",
+          "aliases": [
+            "compatibilitymode"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "removePersonalInfo": {
+          "type": "bool",
+          "aliases": [
+            "removepersonalinfoonsave"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.colorMode": {
+          "type": "enum",
+          "aliases": [
+            "printcolormode"
+          ],
+          "values": [
+            "clr",
+            "gray",
+            "bw"
+          ],
+          "valueAliases": {
+            "blackandwhite": "bw",
+            "color": "clr",
+            "grayscale": "gray"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.what": {
+          "type": "enum",
+          "aliases": [
+            "printwhat"
+          ],
+          "values": [
+            "slides",
+            "handouts1",
+            "handouts2",
+            "handouts3",
+            "handouts4",
+            "handouts6",
+            "handouts9",
+            "notes",
+            "outline"
+          ],
+          "valueAliases": {
+            "handout": "handouts1",
+            "handouts": "handouts1"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.frameSlides": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.hiddenSlides": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "print.scaleToFitPaper": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.loop": {
+          "type": "bool",
+          "aliases": [
+            "showloop"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.narration": {
+          "type": "bool",
+          "aliases": [
+            "shownarration"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.animation": {
+          "type": "bool",
+          "aliases": [
+            "showanimation"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "show.useTimings": {
+          "type": "bool",
+          "aliases": [
+            "usetimings"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultFont": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
           ],
           "add": false,
           "set": false,
@@ -289,13 +457,6 @@
           "add": false,
           "set": true,
           "get": true
-        }
-      },
-      "propertyGaps": {
-        "defaultFont": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the root does not read the theme part; read bodyFont of /theme"
         }
       }
     },

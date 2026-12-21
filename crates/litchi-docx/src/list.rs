@@ -29,7 +29,9 @@
 //! Pure list resolution and counter state for `WordprocessingML` paragraphs.
 
 use crate::error::{Error, Result};
-use crate::numbering::{Collection, Format, Level, Paragraph, Restart, Suffix};
+use crate::numbering::{
+    Collection, Definition, Format, Instance, Level, Paragraph, Restart, Suffix,
+};
 use std::collections::HashMap;
 
 const MAX_LEVEL_TEXT_BYTES: usize = 4096;
@@ -49,7 +51,7 @@ pub enum ListKind {
     Unordered,
     /// A numbering level whose marker is derived from a counter.
     Ordered,
-    /// A `none` numbering level with no visible marker.
+    /// A `none` level suppresses the number but can still carry literal text.
     Unmarked,
 }
 
@@ -103,33 +105,22 @@ pub struct ListCounterState {
 }
 
 /// Resolve an immutable level, applying a concrete instance's level override.
-fn resolve_level(numbering: &Collection, num_id: u32, level: u8) -> Result<Level> {
-    if level > 8 {
-        return Err(invalid(&format!("invalid numbering level '{level}'")));
-    }
-    let num = numbering
-        .get_num(num_id)
-        .ok_or_else(|| invalid(&format!("paragraph references missing numId {num_id}")))?;
-    let abstract_num = numbering
-        .get_abstract_num(num.abstract_num_id())
-        .ok_or_else(|| {
-            invalid(&format!(
-                "numId {num_id} references a missing abstract numbering definition"
-            ))
-        })?;
+fn resolve_level(num: &Instance, abstract_num: &Definition, level: u8) -> Level {
     let level_override = num.overrides().iter().find(|value| value.level == level);
     let mut resolved = match level_override.and_then(|value| value.definition.clone()) {
         Some(value) => value,
-        None => abstract_num.level(level).cloned().ok_or_else(|| {
-            invalid(&format!(
-                "numId {num_id} has no definition for level {level}"
-            ))
-        })?,
+        // ECMA-376 §17.9.12 makes singleLevel a UI hint. Like LibreOffice,
+        // give an absent level its own decimal counter, even under a bullet.
+        None => abstract_num.level(level).cloned().unwrap_or_else(|| Level {
+            start: 1,
+            level_text: Some(format!("%{}.", level + 1)),
+            ..Level::new(level)
+        }),
     };
     if let Some(start) = level_override.and_then(|value| value.start_override) {
         resolved.start = start;
     }
-    Ok(resolved)
+    resolved
 }
 
 impl ListCounterState {
@@ -165,13 +156,40 @@ impl ListCounterState {
         if properties.num_id == 0 {
             return Err(invalid("numId 0 cancels numbering and cannot be advanced"));
         }
-        let current_level = resolve_level(numbering, properties.num_id, properties.level)?;
+        if properties.level > 8 {
+            return Err(invalid(&format!(
+                "invalid numbering level '{}'",
+                properties.level
+            )));
+        }
+        let num_id = properties.num_id;
+        let num = numbering
+            .get_num(num_id)
+            .ok_or_else(|| invalid(&format!("paragraph references missing numId {num_id}")))?;
+        let abstract_num = numbering
+            .get_abstract_num(num.abstract_num_id())
+            .ok_or_else(|| {
+                invalid(&format!(
+                    "numId {num_id} references a missing abstract numbering definition"
+                ))
+            })?;
+        self.advance_defined(num, abstract_num, properties)
+    }
+
+    /// The package traversal already matched the instance and its definition.
+    pub(crate) fn advance_defined(
+        &mut self,
+        num: &Instance,
+        abstract_num: &Definition,
+        properties: Paragraph,
+    ) -> Result<ResolvedListMarker> {
+        let current_level = resolve_level(num, abstract_num, properties.level);
         let counters = self.counters.entry(properties.num_id).or_insert([None; 9]);
 
         for ancestor in 0..properties.level {
             if counters[usize::from(ancestor)].is_none() {
                 counters[usize::from(ancestor)] =
-                    Some(resolve_level(numbering, properties.num_id, ancestor)?.start);
+                    Some(resolve_level(num, abstract_num, ancestor).start);
             }
         }
 
@@ -188,20 +206,21 @@ impl ListCounterState {
         };
 
         for deeper in properties.level.saturating_add(1)..=8 {
-            let should_reset = match resolve_level(numbering, properties.num_id, deeper) {
-                Ok(value) => match value.restart {
-                    Restart::Default => true,
-                    Restart::Never => false,
-                    Restart::After(restart_level) => properties.level <= restart_level,
-                },
-                Err(_) => false,
+            // Don't synthesize fallback levels just to reset unused counters.
+            if counters[usize::from(deeper)].is_none() {
+                continue;
+            }
+            let should_reset = match resolve_level(num, abstract_num, deeper).restart {
+                Restart::Default => true,
+                Restart::Never => false,
+                Restart::After(restart_level) => properties.level <= restart_level,
             };
             if should_reset {
                 counters[usize::from(deeper)] = None;
             }
         }
 
-        let marker = render_marker(numbering, properties, counters, &current_level)?;
+        let marker = render_marker(num, abstract_num, properties, counters, &current_level)?;
         let kind = if current_level.picture_bullet_id.is_some()
             || current_level.format == Format::Bullet
         {
@@ -222,7 +241,8 @@ impl ListCounterState {
 }
 
 fn render_marker(
-    numbering: &Collection,
+    num: &Instance,
+    abstract_num: &Definition,
     properties: Paragraph,
     counters: &[Option<i64>; 9],
     current: &Level,
@@ -247,9 +267,10 @@ fn render_marker(
             chars.next();
             let referenced = next.to_digit(10).expect("digit checked") as u8 - 1;
             if referenced <= properties.level {
-                let level = resolve_level(numbering, properties.num_id, referenced)?;
+                let level = resolve_level(num, abstract_num, referenced);
                 let value = counters[usize::from(referenced)].unwrap_or(level.start);
-                let format = if current.legal {
+                // [MS-OI29500] 2.1.278 exempts suppressed numbers from isLgl.
+                let format = if current.legal && level.format != Format::None {
                     &Format::Decimal
                 } else {
                     &level.format

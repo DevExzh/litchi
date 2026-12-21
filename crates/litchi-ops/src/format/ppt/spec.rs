@@ -256,7 +256,7 @@ pub(super) static PRINT_TARGET: Tokens = Tokens::new(
 pub(super) static PRINT_COLOR: Tokens = Tokens::new(
     "print color mode",
     &["blackAndWhite", "grayscale", "color"],
-    &[],
+    &[("bw", 0), ("clr", 2), ("gray", 1)],
 );
 pub(super) const METADATA_KEYS: &[&str] = &[
     "title",

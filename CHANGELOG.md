@@ -10,7 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
+- DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.
+- PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
@@ -100,6 +104,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Markdown export supports CommonMark hard breaks with `LineBreakStyle::Hard`, `litchi markdown FILE --hard-breaks` and Python’s `File.to_markdown(hard_breaks=True)`. LF and CRLF in a cell each produce one `<br>` in both pipe and HTML tables. Break-aware APIs include `litchi_doc::parts::text::{plain_text_breaks, display_text_breaks}`, `litchi_markdown::escape::{paragraph, heading, trim_block_breaks}`, `litchi_pptx::parts::SlideText` and the slide readers’ `text_with_line_breaks`, `litchi_odp::codec::slide_texts_with_line_breaks`, and RTF `Tree::field_line_breaks` and `Tree::note_line_breaks`.
 - Excel 4.0 worksheets and Excel 5.0/95 workbooks can be upgraded to a new, editable BIFF8 XLS with a typed fidelity report in Rust, the CLI and Python.
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
+- Word 97–2003 DOC metadata edits support `set_print_driver` for printer, port, driver and product names. `remove("/metadata/print")` erases all three active printer records. Older copies from fast saves may remain.
 - DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, write every change to a paragraph in one update, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
 - XLS, XLSX, XLSB and ODS export worksheets as bounded Markdown tables with formatted values, hidden-tab headings and merged-cell spans.
 - Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
@@ -408,6 +413,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Keynote `Effect::unknown` refuses the transition identifiers that now decode to named effects, returning `NonCanonicalEffect`. Use `Effect::from_identifier` for arbitrary identifiers.
 - PPTX to PPT conversion computes each picture’s OfficeArt identifier once, including for equation previews.
 - XLSB plain-text export scans stored cells in row order and preserves tabs for empty columns.
+- DOCX Markdown export and list queries run faster on documents with many numbering definitions.
 - ODS workbooks open faster from bytes by reusing validated XML tokens within a fixed memory budget.
 - DOCX Markdown export uses less memory for tables and embedded images. Reading formatting properties is faster on documents with many namespace declarations.
 - Opening XLS workbooks with many numbers, blank cells or shared string references uses less CPU.
@@ -727,6 +733,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - DOCX Markdown export keeps nested hyperlink targets, links each paragraph of a hyperlink field result, and shows cached text for bare `HYPERLINK` fields. Proofing marks and target frames no longer block export.
+- MATCH, VLOOKUP and HLOOKUP now default to approximate matching on sorted data. MATCH accepts descending order, booleans and numeric text, and COUNTIF compares plain and wildcard text with the same case folding.
+- DOCX Markdown keeps unnumbered paragraph styles and literal labels, supplies decimal numbers for undefined list levels and renders Heading 7–9 as level-six headings.
+- Markdown export keeps visible DOCX code and list markers, and places spaces outside bold, italic and strikethrough delimiters.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.

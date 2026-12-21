@@ -174,6 +174,12 @@ token_enum! {
         Grayscale => "grayscale",
         /// `color`
         Color => "color",
+        /// `clr`
+        Clr => "clr",
+        /// `gray`
+        Gray => "gray",
+        /// `bw`
+        Bw => "bw",
     }
 }
 token_enum! {
@@ -198,6 +204,25 @@ token_enum! {
         Ltr => "ltr",
         /// `rtl`
         Rtl => "rtl",
+    }
+}
+token_enum! {
+    /// The values of `edGrp`.
+    EdGrp {
+        /// `none`
+        None => "none",
+        /// `everyone`
+        Everyone => "everyone",
+        /// `administrators`
+        Administrators => "administrators",
+        /// `contributors`
+        Contributors => "contributors",
+        /// `editors`
+        Editors => "editors",
+        /// `owners`
+        Owners => "owners",
+        /// `current`
+        Current => "current",
     }
 }
 token_enum! {
@@ -647,6 +672,15 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `relativeTo`.
+    RelativeTo {
+        /// `margin`
+        Margin => "margin",
+        /// `indent`
+        Indent => "indent",
+    }
+}
+token_enum! {
     /// The values of `rowAlign`.
     RowAlign {
         /// `center`
@@ -868,6 +902,12 @@ token_enum! {
         EvenPage => "evenPage",
         /// `oddPage`
         OddPage => "oddPage",
+        /// `text`
+        Text => "text",
+        /// `checkbox`
+        Checkbox => "checkbox",
+        /// `dropdown`
+        Dropdown => "dropdown",
         /// `page`
         Page => "page",
         /// `column`
@@ -1252,6 +1292,10 @@ pub mod footnote {
     pub use super::Underline;
 }
 
+pub mod formfield {
+    pub use super::Type;
+}
+
 pub mod frame {
     pub use super::Anchor;
 }
@@ -1301,6 +1345,10 @@ pub mod paragraph {
     pub use super::Underline;
 }
 
+pub mod perm_start {
+    pub use super::EdGrp;
+}
+
 pub mod picture {
     pub use super::CompressionState;
     pub use super::Type;
@@ -1330,6 +1378,12 @@ pub mod presentation {
     pub use super::PhotoAlbumLayout;
     pub use super::SlideSize;
     pub use super::What;
+}
+
+pub mod ptab {
+    pub use super::Align;
+    pub use super::Leader;
+    pub use super::RelativeTo;
 }
 
 pub mod range {

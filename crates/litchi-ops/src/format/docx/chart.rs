@@ -392,9 +392,9 @@ impl ChartValue {
     }
 }
 
-/// The charts of the main document in document order: every paragraph of
+/// The requested paragraph children of the main document in document order: every paragraph of
 /// the body, its tables' cells and its content controls, walked depth-first.
-pub(super) fn document_charts(docx: &Docx) -> Result<Vec<Node<'_>>> {
+pub(super) fn document_inlines(docx: &Docx, kind: Kind) -> Result<Vec<Node<'_>>> {
     let containers = KindSet::of(Kind::Paragraph)
         .with(Kind::Table)
         .with(Kind::Row)
@@ -406,9 +406,8 @@ pub(super) fn document_charts(docx: &Docx) -> Result<Vec<Node<'_>>> {
     // Depth-first, children in order: push them reversed.
     while let Some(node) = stack.pop() {
         if node.kind == Kind::Paragraph {
-            let charts = super::children::Children::of(&node, KindSet::of(Kind::Chart))?;
-            for chart in charts {
-                found.push(chart?);
+            for child in super::children::Children::of(&node, KindSet::of(kind))? {
+                found.push(child?);
             }
             continue;
         }
@@ -427,7 +426,7 @@ pub(super) fn pick_document_chart<'f>(
     select: &crate::path::navigate::Select<'_>,
 ) -> Result<crate::path::navigate::Lookup<Node<'f>, crate::node::spec::GapSpec>> {
     use crate::path::navigate::{Lookup, Select};
-    let charts = document_charts(docx)?;
+    let charts = document_inlines(docx, Kind::Chart)?;
     let picked = match *select {
         Select::None => Some(0),
         Select::Ordinal(position) => Some(position.get()),

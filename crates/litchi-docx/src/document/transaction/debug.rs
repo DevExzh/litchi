@@ -165,6 +165,11 @@ impl fmt::Debug for Error {
                 .field("observed", observed)
                 .field("maximum", maximum)
                 .finish(),
+            Self::FormField { index, reason } => f
+                .debug_struct("FormField")
+                .field("index", index)
+                .field("reason", reason)
+                .finish(),
             Self::Document(_) => f.debug_struct("Document").finish_non_exhaustive(),
             Self::Durable(_) => f.debug_struct("Durable").finish_non_exhaustive(),
             Self::Composition(_) => f.debug_struct("Composition").finish_non_exhaustive(),

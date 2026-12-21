@@ -39,6 +39,7 @@ pub struct Reader<R: Read + Seek> {
     pub(super) shared_strings: Option<Arc<Vec<String>>>,
     /// Sparse rich-text and phonetic properties parallel to `shared_strings`.
     pub(super) shared_string_properties: Option<Arc<Vec<Option<Box<SharedStringProperties>>>>>,
+    pub(crate) has_rich_strings: bool,
     pub(super) shared_string_reference_count: u32,
     pub(super) palette: crate::palette::Palette,
     pub(super) fonts: Vec<crate::font::Font>,

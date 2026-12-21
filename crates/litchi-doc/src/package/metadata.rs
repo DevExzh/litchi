@@ -7,6 +7,9 @@
 //! was made from. The source package is never mutated; dropping an [`Edit`]
 //! discards it.
 //!
+//! [`Edit::remove_print_metadata`] and [`Edit::set_print_driver`] edit the
+//! main FIB and the active table stream in the same transaction.
+//!
 //! The edit defers reading the three sections until the first property
 //! operation or commit, then stages back only the sections that changed,
 //! through the DOC property-set transaction
@@ -50,6 +53,9 @@ use litchi_ole_common::property_set::summary_properties::MetadataError;
 use super::property_set;
 use super::{Error as PackageError, OpenOptions, Package};
 use crate::parts::fib::FileInformationBlock;
+use crate::parts::print_environment::{
+    FIB_INDEX_PR_DRVR, FIB_INDEX_PR_ENV_LAND, MAX_PRINT_METADATA_BYTES, PrintDriver,
+};
 
 /// A metadata transaction limit dimension.
 ///
@@ -201,6 +207,8 @@ pub struct Edit {
     transaction: Option<property_set::Staging>,
     initial: Option<SummaryProperties>,
     properties: Option<SummaryProperties>,
+    clear_print: bool,
+    driver: Option<Box<PrintDriver>>,
 }
 
 impl fmt::Debug for Edit {
@@ -209,11 +217,7 @@ impl fmt::Debug for Edit {
             .debug_struct("Edit")
             .field(
                 "changed",
-                &self
-                    .initial
-                    .as_ref()
-                    .zip(self.properties.as_ref())
-                    .is_some_and(|(initial, properties)| initial != properties),
+                &(self.clear_print || self.driver.is_some() || self.initial != self.properties),
             )
             .finish_non_exhaustive()
     }
@@ -228,18 +232,24 @@ impl Edit {
             transaction: None,
             properties: None,
             initial: None,
+            clear_print: false,
+            driver: None,
         })
+    }
+
+    fn unencrypted_source(&self) -> Result<Vec<u8>> {
+        let bytes = self.base.to_bytes()?;
+        if is_encrypted(&bytes)? {
+            return Err(Error::Encrypted);
+        }
+        Ok(bytes)
     }
 
     fn ensure_loaded(&mut self) -> Result<()> {
         if self.transaction.is_some() {
             return Ok(());
         }
-        let bytes = self.base.to_bytes()?;
-        if is_encrypted(&bytes)? {
-            return Err(Error::Encrypted);
-        }
-        let source = property_set::Snapshot::from_bytes(bytes)?;
+        let source = property_set::Snapshot::from_bytes(self.unencrypted_source()?)?;
         let before = source.bytes_shared();
         let transaction =
             property_set::Staging::new(source, self.options.protection_policy_value())?;
@@ -285,6 +295,56 @@ impl Edit {
         Ok(self.properties_mut()?.merge_metadata(metadata)?)
     }
 
+    /// Erase the printer records referenced by the main FIB and clear their pointers.
+    ///
+    /// This also discards a staged driver. If all three lengths are zero,
+    /// removal alone preserves the exact source bytes, including unused offsets.
+    ///
+    /// Fast-saved documents can retain older copies in unreferenced data and
+    /// in the inactive table stream. The patch and its inverse retain the
+    /// original bytes, including the erased printer records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the source cannot be opened for metadata editing.
+    /// Commit refuses ranges that cannot be erased safely.
+    pub fn remove_print_metadata(&mut self) -> Result<()> {
+        // The property-set editor refuses signed sources even for a no-op.
+        // Only open it when a printer record actually needs erasing.
+        let doc = self.base.document();
+        if !(FIB_INDEX_PR_DRVR..=FIB_INDEX_PR_ENV_LAND)
+            .all(|index| matches!(doc.fib().get_table_pointer(index), Some((_, 0))))
+        {
+            self.ensure_loaded()?;
+        }
+        self.clear_print = true;
+        self.driver = None;
+        Ok(())
+    }
+
+    /// Set the four NUL-terminated ANSI strings of `PrDrvr` ([MS-DOC] 2.9.211).
+    ///
+    /// Build the record with [`PrintDriver::new`]. Setting it preserves the
+    /// portrait and landscape environments (`PrEnvPort` and `PrEnvLand`),
+    /// which can contain the previous printer name. To discard them, call
+    /// [`Self::remove_print_metadata`] before setting the new driver.
+    ///
+    /// Fast-saved documents can retain older copies outside the active ranges
+    /// and in the inactive table stream. The patch and its inverse retain the
+    /// original bytes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses trailing data after the four names or a source that cannot be edited.
+    pub fn set_print_driver(&mut self, driver: PrintDriver) -> Result<()> {
+        if !driver.trailing().is_empty() {
+            return Err(PackageError::InvalidFormat("PrDrvr has trailing data".into()).into());
+        }
+        self.ensure_loaded()?;
+        self.driver = Some(Box::new(driver));
+        Ok(())
+    }
+
     /// Publish the staged properties as a new package.
     ///
     /// # Errors
@@ -293,6 +353,10 @@ impl Edit {
     /// rewritten without loss, and [`Error::Package`] when the edited bytes
     /// cannot be republished (for example under the protection policy).
     pub fn commit(mut self) -> Result<Commit> {
+        if self.clear_print && self.transaction.is_none() {
+            let before = self.unencrypted_source()?;
+            return Ok(unchanged(self.base, Arc::from(before)));
+        }
         self.ensure_loaded()?;
         let Self {
             base,
@@ -301,17 +365,30 @@ impl Edit {
             transaction: Some(mut transaction),
             initial: Some(initial),
             properties: Some(properties),
+            clear_print,
+            driver,
         } = self
         else {
             return Err(Error::Package(PackageError::InvalidFormat(
                 "metadata edit was not initialized".into(),
             )));
         };
-        if properties == initial {
+        if properties != initial {
+            properties.stage_changes(&initial, transaction.editor_mut())?;
+        } else if !clear_print && driver.is_none() {
             return Ok(unchanged(base, before));
         }
-        properties.stage_changes(&initial, transaction.editor_mut())?;
-        let after: Arc<[u8]> = Arc::from(transaction.finish()?);
+        let mut bytes = transaction.finish()?;
+        if clear_print || driver.is_some() {
+            bytes = rewrite_print(
+                bytes,
+                base.document().fib(),
+                &options,
+                clear_print,
+                driver.as_deref(),
+            )?;
+        }
+        let after: Arc<[u8]> = Arc::from(bytes);
         if before == after {
             return Ok(unchanged(base, before));
         }
@@ -401,4 +478,103 @@ fn is_encrypted(bytes: &[u8]) -> Result<bool> {
     let word = ole.open_stream(&["WordDocument"])?;
     let fib = FileInformationBlock::parse(&word)?;
     Ok(fib.is_encrypted())
+}
+
+/// Append changed driver data and erase superseded bytes in the active ranges.
+fn rewrite_print(
+    bytes: Vec<u8>,
+    fib: &FileInformationBlock,
+    options: &super::EditOptions,
+    clear: bool,
+    mut driver: Option<&PrintDriver>,
+) -> Result<Vec<u8>> {
+    use crate::parts::fib::WORD_97_NFIB;
+    use litchi_ole_common::object::{self, Targets};
+
+    let settings = object::OpenOptions::new()
+        .targets(Targets::new([])?)
+        .limits(options.revision_limits_value());
+    let mut edit = object::Package::open_with_options(bytes, settings)?.edit()?;
+    let word_path = ["WordDocument".to_owned()];
+    let mut word = fib.raw_data().to_vec();
+    let count = fib.table_pointer_count().unwrap_or_default();
+    if fib.version() < WORD_97_NFIB || count <= FIB_INDEX_PR_ENV_LAND || fib.next_fib_page() != 0 {
+        return Err(PackageError::InvalidFormat(
+            "print edits require a single complete Word 97 or later FIB".into(),
+        )
+        .into());
+    }
+    let table_path = [if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    }
+    .to_owned()];
+    let mut table = edit
+        .stream(&table_path)
+        .ok_or_else(|| PackageError::StreamNotFound(table_path[0].clone()))?
+        .to_vec();
+    let protection = crate::parts::protection::classify(fib, &table)?;
+    // FibRgFcLcb97 starts at byte 154 and each fc/lcb pair occupies eight bytes.
+    const FIRST: usize = 154 + FIB_INDEX_PR_DRVR * 8;
+    let last = if clear {
+        FIB_INDEX_PR_ENV_LAND
+    } else {
+        FIB_INDEX_PR_DRVR
+    };
+    let mut changed = false;
+    for index in FIB_INDEX_PR_DRVR..=last {
+        let (fc, lcb) = fib
+            .get_table_pointer(index)
+            .ok_or_else(|| PackageError::Corrupted("missing print pointer".into()))?;
+        if lcb != 0 {
+            let end = fc
+                .checked_add(lcb)
+                .filter(|&end| {
+                    end as usize <= table.len() && lcb as usize <= MAX_PRINT_METADATA_BYTES
+                })
+                .ok_or_else(|| PackageError::Corrupted("invalid print metadata range".into()))?;
+            let data = &mut table[fc as usize..end as usize];
+            if index == FIB_INDEX_PR_DRVR && driver.is_some_and(|value| value.bytes() == data) {
+                driver = None;
+                continue;
+            }
+            for other in 0..count {
+                if other != index
+                    && let Some((offset, length)) = fib.get_table_pointer(other)
+                    && length != 0
+                    && offset < end
+                    && offset.saturating_add(length) > fc
+                {
+                    return Err(PackageError::Corrupted(
+                        "print metadata overlaps another FIB range".into(),
+                    )
+                    .into());
+                }
+            }
+            data.fill(0);
+            let pointer = 154 + index * 8;
+            word[pointer..pointer + 8].fill(0);
+            changed = true;
+        }
+    }
+    if let Some(driver) = driver {
+        let data = driver.bytes();
+        let fc = u32::try_from(table.len())
+            .map_err(|_| PackageError::Corrupted("table stream exceeds u32".into()))?;
+        let lcb = u32::try_from(data.len())
+            .map_err(|_| PackageError::Corrupted("PrDrvr exceeds u32".into()))?;
+        fc.checked_add(lcb)
+            .ok_or_else(|| PackageError::Corrupted("PrDrvr range overflows".into()))?;
+        table.extend_from_slice(data);
+        word[FIRST..FIRST + 4].copy_from_slice(&fc.to_le_bytes());
+        word[FIRST + 4..FIRST + 8].copy_from_slice(&lcb.to_le_bytes());
+        changed = true;
+    }
+    if changed {
+        options.protection_policy_value().authorize(protection)?;
+        edit.put_stream(&word_path, word)?;
+        edit.put_stream(&table_path, table)?;
+    }
+    Ok(super::object_package_bytes(edit.commit()?.package())?)
 }

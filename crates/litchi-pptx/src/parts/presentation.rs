@@ -414,6 +414,16 @@ impl<'a> PresentationPart<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn slide_master_references(&self) -> Result<Vec<String>> {
+        self.read_master_list(false)
+    }
+
+    /// The default font only needs the master list in the presentation
+    /// header. Catalog and edit callers still validate the complete part.
+    pub(crate) fn font_master_references(&self) -> Result<Vec<String>> {
+        self.read_master_list(true)
+    }
+
+    fn read_master_list(&self, header_only: bool) -> Result<Vec<String>> {
         let xml = processed_xml(self.part)?;
         let mut reader = NsReader::from_reader(xml.as_ref());
         let mut depth = 0usize;
@@ -716,6 +726,13 @@ impl<'a> PresentationPart<'a> {
                             b"sldMasterIdLst",
                         )
                     {
+                        // An additional master ID or list would make the order
+                        // ambiguous. Fall through to full validation in that case.
+                        if header_only
+                            && memchr::memmem::find(reader.get_ref(), b"sldMasterId").is_none()
+                        {
+                            return Ok(references);
+                        }
                         list_depth = None;
                     }
                     depth -= 1;
@@ -1310,6 +1327,17 @@ mod tests {
             ct::PML_PRESENTATION_MAIN.to_owned(),
             xml.into_bytes(),
         )
+    }
+
+    #[test]
+    fn font_lookup_does_not_hide_competing_master_lists() {
+        let part = presentation_part(
+            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rIdMaster"/></p:sldMasterIdLst><p:sldSz/><p:sldMasterIdLst/>"#,
+            TRANSITIONAL_PML,
+            TRANSITIONAL_REL,
+        );
+        let root = PresentationPart::from_part(&part).unwrap();
+        assert!(root.font_master_references().is_err());
     }
 
     #[test]

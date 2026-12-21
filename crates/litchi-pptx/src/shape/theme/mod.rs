@@ -8,7 +8,9 @@ pub mod package;
 pub mod part;
 
 pub use litchi_drawingml::theme::{Color, Face, FontSet, Override, Palette, Script, Slot, System};
-pub use package::{Authored, load, load_override, next_part_uri, presentation_theme, validate};
+pub use package::{
+    Authored, ThemeRead, load, load_override, next_part_uri, presentation_theme, validate,
+};
 pub use part::{
     Color as ParsedColor, Font as ParsedFont, Part as ThemePart, Summary as ThemeSummary,
 };

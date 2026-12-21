@@ -88,6 +88,17 @@ fn docx_markdown_omits_review_comments() {
 
 #[cfg(feature = "rtf")]
 #[test]
+fn rtf_emphasis_excludes_boundary_spaces() {
+    let file = crate::open_bytes(br"{\rtf1\ansi Start{\b  bold }and{\i  italic }end\par}".to_vec())
+        .unwrap();
+    assert_eq!(
+        file.to_markdown().unwrap(),
+        "Start **bold** and *italic* end\n\n"
+    );
+}
+
+#[cfg(feature = "rtf")]
+#[test]
 fn rtf_markdown_omits_review_comments() {
     let file = crate::open(test_data(
         "libreoffice-core/sw/qa/extras/rtfexport/data/text-with-comment.rtf",
@@ -212,7 +223,7 @@ fn doc_atx_headings_keep_manual_breaks_on_one_line() {
             "govdocs1/doc/532241.doc",
             r"## **ADDENDUM to AO 96\-OSS\-03**",
         ),
-        ("ole/doc/watermark.doc", "# ** 1.\tTERM**"),
+        ("ole/doc/watermark.doc", "#  **1\\.\tTERM**"),
     ] {
         let md = crate::open(test_data(path)).unwrap().to_markdown().unwrap();
         assert!(md.lines().any(|line| line == heading), "{path}: {heading}");
@@ -715,6 +726,104 @@ mod docx {
             archive.write_all(contents.as_bytes()).unwrap();
         }
         archive.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn code_keeps_link_labels_and_projected_text_verbatim() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">  *x* = </w:t></w:r>"#,
+            r#"<w:hyperlink w:anchor="target"><w:r><w:rPr><w:i/></w:rPr><w:t>[y]</w:t></w:r></w:hyperlink>"#,
+            r#"<w:del w:id="1" w:author="Editor"><w:r><w:delText>gone</w:delText></w:r></w:del>"#,
+            r#"<w:r><w:br/><w:sym w:font="Symbol" w:char="03B1"/><w:tab/><w:t>~~~</w:t></w:r>"#,
+            r#"<w:fldSimple w:instr="PAGE"><w:r><w:t>2</w:t></w:r></w:fldSimple>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        for styles in [true, false] {
+            let options = MarkdownOptions::new().with_styles(styles);
+            assert_eq!(
+                file.to_markdown_with_options(&options).unwrap(),
+                "~~~~\n  *x* = [y]\nα\t~~~2\n~~~~\n\n"
+            );
+        }
+    }
+
+    #[test]
+    fn code_cannot_silently_discard_an_equation() {
+        let xml = concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr>"#,
+            "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>"
+        );
+        let file = crate::open_bytes(styled_docx(xml)).unwrap();
+        let error = file.to_markdown().unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement);
+        assert!(error.message().contains("equation"), "{error:?}");
+    }
+
+    #[test]
+    fn leading_whitespace_does_not_turn_emphasis_into_indented_code() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:tab/><w:t>Label</w:t></w:r></w:p>",
+            r#"<w:p><w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">    Note</w:t></w:r></w:p>"#,
+            "</w:body></w:document>"
+        )))
+        .unwrap();
+        let markdown = file.to_markdown().unwrap();
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert_eq!(
+            html,
+            "<p>\t<strong>Label</strong></p>\n<p>    <em>Note</em></p>\n"
+        );
+    }
+
+    #[test]
+    fn emphasis_surrounds_only_the_visible_content_across_runs() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+            r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">ObjectPathId: </w:t></w:r>"#,
+            "<w:r><w:t>The</w:t></w:r>",
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve"> first </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t>part&#xA0;</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t xml:space="preserve"> and </w:t></w:r>"#,
+            "<w:r><w:rPr><w:strike/></w:rPr><w:tab/></w:r>",
+            r#"<w:r><w:rPr><w:strike/></w:rPr><w:t xml:space="preserve"> more </w:t></w:r>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        let markdown = file.to_markdown().unwrap();
+        assert_eq!(
+            markdown,
+            "**ObjectPathId:** The *first part*\u{a0} ***and*** \t ~~more~~ \n\n"
+        );
+        let html = litchi_markdown::reader::Snapshot::read(&markdown)
+            .unwrap()
+            .to_html()
+            .unwrap();
+        assert!(html.contains("<strong>ObjectPathId:</strong> The <em>first part</em>"));
+    }
+
+    #[test]
+    fn emphasis_inside_inline_html_keeps_spaces_outside_the_delimiters() {
+        let file = crate::open_bytes(styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+            r#"<w:r><w:rPr><w:b/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> name </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:i/><w:strike/></w:rPr><w:t xml:space="preserve"> value </w:t></w:r>"#,
+            "</w:p></w:body></w:document>"
+        )))
+        .unwrap();
+        let options = MarkdownOptions::new()
+            .with_strikethrough_style(litchi_markdown::StrikethroughStyle::Html);
+        assert_eq!(
+            file.to_markdown_with_options(&options).unwrap(),
+            " <u>**name**</u>  <del>*value*</del> \n\n"
+        );
     }
 
     #[test]

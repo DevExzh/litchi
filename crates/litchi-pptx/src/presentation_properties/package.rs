@@ -223,8 +223,21 @@ pub(crate) fn remove_math_from_package(
     Ok(Some(previous_value))
 }
 
-fn find_properties_part(package: &OpcPackage) -> Result<Option<PackURI>> {
-    let presentation = package.main_document_part()?;
+pub(crate) fn find_properties_part(package: &OpcPackage) -> Result<Option<PackURI>> {
+    let Some(uri) = properties_target(package.main_document_part()?)? else {
+        return Ok(None);
+    };
+    let part = package.get_part(&uri)?;
+    if part.content_type() != CONTENT_TYPE {
+        return Err(invalid(format!(
+            "presentation-properties part '{uri}' has invalid content type '{}'",
+            part.content_type()
+        )));
+    }
+    Ok(Some(uri))
+}
+
+pub(crate) fn properties_target(presentation: &dyn Part) -> Result<Option<PackURI>> {
     let mut found = presentation
         .rels()
         .iter()
@@ -242,15 +255,7 @@ fn find_properties_part(package: &OpcPackage) -> Result<Option<PackURI>> {
             "presentation-properties relationship cannot be external",
         ));
     }
-    let uri = relationship.target_partname()?;
-    let part = package.get_part(&uri)?;
-    if part.content_type() != CONTENT_TYPE {
-        return Err(invalid(format!(
-            "presentation-properties part '{uri}' has invalid content type '{}'",
-            part.content_type()
-        )));
-    }
-    Ok(Some(uri))
+    Ok(Some(relationship.target_partname()?))
 }
 
 fn hydrate_html_target(part: &dyn Part, value: &mut Properties) -> Result<()> {

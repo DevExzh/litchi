@@ -13,6 +13,7 @@ mod notes;
 mod ole_equation;
 mod picture;
 mod placeholders;
+mod settings;
 mod smartart;
 mod table;
 mod text;
@@ -21,6 +22,7 @@ mod theme;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
+pub use settings::PresentationSettings;
 pub use smartart::SmartArtParts;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};

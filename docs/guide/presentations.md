@@ -117,7 +117,31 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+For both PPT and PPTX, `print.colorMode` accepts `clr`, `gray` and `bw`, or
+`color`, `grayscale` and `blackAndWhite`. PPT returns the long names and
+PPTX returns the short ones.
+
 ## PPTX specifics
+
+Set `slideSize` on `/` to `widescreen`, `standard`, `16:10`, `a4`, `a3`,
+`letter`, `b4`, `b5`, `35mm`, `overhead`, `banner` or `ledger`. Resizing
+changes the canvas and leaves shapes at their original positions and sizes.
+For a custom canvas, set `slideWidth` or `slideHeight` or both, using lengths
+from 1 to 56 inches or the equivalent in EMUs. An omitted dimension stays
+unchanged. A named preset and explicit dimensions conflict. Setting
+`slideSize=custom` alone keeps both dimensions.
+
+The root reports `defaultFont` from the first slide master's body font.
+Set `rtl=true` to get `direction=rtl`. The direction is absent for
+left-to-right decks. Set `firstSlideNum` from 0 through 9999. The root
+omits the default value of 1.
+`removePersonalInfo=true` asks the host application to remove personal
+information on save. The edit itself leaves existing metadata intact.
+
+Use `print.what=handouts4` for four slides per page or `print.what=notes`
+for notes pages.
+Slideshow settings include `show.loop`, `show.narration`, `show.animation`
+and `show.useTimings`.
 
 Set `rotation` in clockwise degrees and `flipH` or `flipV` with a boolean.
 A picture's `crop` takes percentages in left, top, right, bottom order.

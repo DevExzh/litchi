@@ -817,3 +817,76 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
     assert!(!noop.diagnostics().changed());
     assert_eq!(noop.file().to_bytes().unwrap(), bold.to_bytes().unwrap());
 }
+
+#[test]
+fn doc_print_removal_is_reversible_and_obeys_write_policy() {
+    let bytes = doc_fixture("HeaderFooterProblematic.doc");
+    let file = open_bytes(bytes.clone()).unwrap();
+    let commit = file.edit(|edit| edit.remove("/metadata/print")).unwrap();
+    assert!(commit.diagnostics().changed());
+    let output = commit.file().to_bytes().unwrap();
+    let package = litchi_doc::Package::from_bytes(&output).unwrap();
+    assert!(package.document().print_environment().unwrap().is_none());
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        file.remove("/metadata/print").unwrap().to_bytes().unwrap(),
+        output
+    );
+    assert!(file.remove("/metadata/print[1]").is_err());
+
+    let released =
+        open_bytes_with(bytes.clone(), &OpenOptions::new().retain_source(false)).unwrap();
+    assert_eq!(
+        released.remove("/metadata/print").unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    let signed = open_bytes(signed_compound(bytes)).unwrap();
+    assert_eq!(
+        signed.remove("/metadata/print").unwrap_err().code(),
+        Code::DocumentProtected
+    );
+}
+
+#[test]
+fn doc_print_removal_without_records_keeps_the_source_and_signature() {
+    let bytes = doc_fixture("HeaderFooterUnicode.doc");
+    let protected =
+        include_bytes!("../../../test-data/microsoft-office/word/word-document-protection.doc");
+    let form = include_bytes!("../../../test-data/microsoft-office/word/word-legacy-form.doc");
+    for source in [
+        bytes.clone(),
+        signed_compound(bytes),
+        protected.to_vec(),
+        form.to_vec(),
+    ] {
+        let file = open_bytes(source.clone()).unwrap();
+        let commit = file.edit(|edit| edit.remove("/metadata/print")).unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert_eq!(commit.file().is_signed(), file.is_signed());
+        assert_eq!(commit.file().to_bytes().unwrap(), source);
+        let direct = file.remove("/metadata/print").unwrap();
+        assert_eq!(direct.is_signed(), file.is_signed());
+        assert_eq!(direct.to_bytes().unwrap(), source);
+
+        let package = litchi_doc::Package::from_bytes(&source).unwrap();
+        let mut edit = package.edit_metadata().unwrap();
+        edit.remove_print_metadata().unwrap();
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+}
+
+#[test]
+fn invalid_print_driver_input_is_a_caller_error() {
+    let error =
+        litchi_doc::PrintDriver::new(b"printer", b"bad\0port", b"drv", b"model").unwrap_err();
+    assert_eq!(litchi_ops::Error::from(error).code(), Code::InvalidArgument);
+}

@@ -15,6 +15,8 @@
 //!
 //! Both owners take these edits: they change only the main document.
 
+pub(in crate::format::docx) mod forms;
+
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
 use litchi_docx::RunBreakType;
@@ -47,6 +49,8 @@ fn error(code: Code, message: &'static str) -> Error {
 pub(in super::super) enum NewMark {
     Tab,
     Break,
+    Inline(Kind),
+    FormField,
     /// A bookmark.
     Bookmark,
     /// A field: `field`, or OfficeCLI's field-type shortcut (`page`,
@@ -419,7 +423,14 @@ fn check_bookmark_name(name: &str) -> Result<()> {
 impl NewMark {
     /// The new mark element `name` names, if it is one.
     pub(in super::super) fn of(name: &str) -> Option<Self> {
-        if name.eq_ignore_ascii_case("tab") {
+        if let Some(kind) = super::inline::KINDS.into_iter().find(|kind| {
+            kind.spec()
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(name))
+        }) {
+            Some(Self::Inline(kind))
+        } else if name.eq_ignore_ascii_case("tab") {
             Some(Self::Tab)
         } else if ["break", "br", "pagebreak", "columnbreak"]
             .iter()
@@ -428,6 +439,8 @@ impl NewMark {
             Some(Self::Break)
         } else if name.eq_ignore_ascii_case("bookmark") {
             Some(Self::Bookmark)
+        } else if name.eq_ignore_ascii_case("formfield") {
+            Some(Self::FormField)
         } else if name.eq_ignore_ascii_case("field") {
             Some(Self::Field(None))
         } else if name.eq_ignore_ascii_case("toc") || name.eq_ignore_ascii_case("tableofcontents") {
@@ -534,6 +547,15 @@ impl Docx {
         {
             return Ok(Err(editor));
         }
+        if super::inline::KINDS.contains(&nodes[0].kind) {
+            return self.change_inline_marks(editor, nodes, Some(props)).map(Ok);
+        }
+        if nodes
+            .iter()
+            .all(|node| node.element_kind() == Kind::FormField)
+        {
+            return self.edit_forms(editor, nodes, Some(props)).map(Ok);
+        }
         if nodes.iter().all(|node| {
             matches!(
                 node.element_kind(),
@@ -585,6 +607,8 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         match kind {
+            NewMark::Inline(kind) => return self.add_inline_mark(editor, parent, kind, node),
+            NewMark::FormField => return self.add_form(editor, parent, node),
             NewMark::Bookmark => return self.add_bookmark(editor, parent, node),
             NewMark::Field(shortcut) => return self.add_field(editor, parent, shortcut, node),
             NewMark::Toc => return self.add_toc(editor, parent, node),
@@ -614,7 +638,11 @@ impl Docx {
                     path_with(parent, Some((Kind::Tab, Position::new(count)))),
                 ))
             },
-            NewMark::Bookmark | NewMark::Field(_) | NewMark::Toc => Err(error(
+            NewMark::Inline(_)
+            | NewMark::FormField
+            | NewMark::Bookmark
+            | NewMark::Field(_)
+            | NewMark::Toc => Err(error(
                 Code::InternalError,
                 "a field mark reached the paragraph route",
             )),
@@ -694,6 +722,13 @@ impl Docx {
         editor: DocxEditor,
         nodes: &[Node<'_>],
     ) -> Result<Commit> {
+        if !nodes.is_empty()
+            && nodes
+                .iter()
+                .all(|node| node.element_kind() == Kind::FormField)
+        {
+            return self.edit_forms(editor, nodes, None);
+        }
         enum Removal {
             Tab(ElementPath, usize),
             Run(ElementPath),
@@ -782,7 +817,11 @@ impl Docx {
 impl Docx {
     /// The direct run of `parent` (a paragraph) a new inline mark goes
     /// before, from the add's placement: `None` appends.
-    fn mark_run_position(&self, parent: &Node<'_>, node: &NewNode<'_>) -> Result<Option<Position>> {
+    pub(super) fn mark_run_position(
+        &self,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+    ) -> Result<Option<Position>> {
         Ok(self.mark_run_slot(parent, node)?.0)
     }
 
@@ -829,7 +868,7 @@ impl Docx {
         Ok(ElementPath::new([ElementStep::Paragraph(position)]))
     }
 
-    fn eager_work(&self, editor: DocxEditor) -> Result<WorkEdit> {
+    pub(super) fn eager_work(&self, editor: DocxEditor) -> Result<WorkEdit> {
         self.owner().check_source()?;
         WorkEdit::from(self.eager_editor(editor)?)
     }

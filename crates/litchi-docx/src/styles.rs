@@ -31,7 +31,7 @@ use litchi_opc::part::Part;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use smallvec::SmallVec;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Source-preserving ownership and lifecycle APIs for the optional
 /// `stylesWithEffects` parts.
@@ -168,6 +168,7 @@ pub struct Styles<'a> {
     part: &'a dyn Part,
     /// Cached list of styles
     style_list: Option<SmallVec<[Style; 32]>>,
+    numbering: Option<HashMap<String, StyleNumbering>>,
     /// Repairs applied while the style list was loaded; see
     /// [`crate::leniency::StyleDefect`].
     tolerance: crate::leniency::ToleranceReport,
@@ -193,6 +194,7 @@ impl<'a> Styles<'a> {
         Self {
             part,
             style_list: None,
+            numbering: None,
             tolerance: crate::leniency::ToleranceReport::default(),
         }
     }
@@ -303,7 +305,17 @@ impl<'a> Styles<'a> {
     pub fn resolved_numbering(&mut self, style_id: &str) -> Result<Option<Paragraph>> {
         self.ensure_styles_loaded()?;
         let styles = self.style_list.as_ref().expect("styles loaded");
-        resolve_numbering(styles, style_id)
+        let index = self.numbering.get_or_insert_with(|| {
+            let mut index = HashMap::with_capacity(styles.len());
+            for (position, style) in styles.iter().enumerate() {
+                // Match get_by_id's first definition for duplicate identifiers.
+                index
+                    .entry(style.style_id.clone())
+                    .or_insert(StyleNumbering::Pending(position));
+            }
+            index
+        });
+        resolve_numbering_with(styles, style_id, Some(index))
     }
 
     /// Ensure styles are loaded from XML.
@@ -591,6 +603,11 @@ impl<'a> Styles<'a> {
     }
 }
 
+enum StyleNumbering {
+    Pending(usize),
+    Known(Option<Paragraph>),
+}
+
 /// Resolve a style's numbering through a bounded, cycle-checked `basedOn`
 /// walk.
 ///
@@ -600,35 +617,60 @@ impl<'a> Styles<'a> {
 /// nearest override wins, as Word resolves style properties one by one along
 /// `basedOn`.
 pub(crate) fn resolve_numbering(styles: &[Style], style_id: &str) -> Result<Option<Paragraph>> {
+    resolve_numbering_with(styles, style_id, None)
+}
+
+fn resolve_numbering_with(
+    styles: &[Style],
+    style_id: &str,
+    mut index: Option<&mut HashMap<String, StyleNumbering>>,
+) -> Result<Option<Paragraph>> {
     let mut current = style_id;
     let mut visited = HashSet::new();
-    let mut level_override = None;
-    loop {
-        if !visited.insert(current.to_owned()) {
+    let mut path = Vec::new();
+    let mut numbering = loop {
+        let style = match index.as_deref() {
+            Some(entries) => match entries.get(current) {
+                Some(StyleNumbering::Known(value)) => break *value,
+                Some(StyleNumbering::Pending(position)) => &styles[*position],
+                None => break None,
+            },
+            // A standalone stylesWithEffects query has no document index.
+            None => match styles.iter().find(|style| style.style_id == current) {
+                Some(style) => style,
+                None => break None,
+            },
+        };
+        if !visited.insert(style.style_id()) {
             return Err(Error::InvalidFormat(format!(
                 "style basedOn cycle at '{current}'"
             )));
         }
-        if visited.len() > styles.len().saturating_add(1) {
-            return Err(Error::InvalidFormat(
-                "style inheritance exceeds the style table".to_owned(),
-            ));
+        path.push(style);
+        if style.numbering.is_some() {
+            break style.numbering;
         }
-        let Some(style) = styles.iter().find(|style| style.style_id == current) else {
-            return Ok(None);
-        };
-        if let Some(mut numbering) = style.numbering {
-            if let Some(level) = level_override {
-                numbering.level = level;
-            }
-            return Ok(Some(numbering));
-        }
-        level_override = level_override.or(style.level_override);
-        let Some(parent) = style.based_on.as_deref() else {
-            return Ok(None);
+        let Some(parent) = style.based_on() else {
+            break None;
         };
         current = parent;
+    };
+
+    // Apply overrides from parent to child. Cache absence too, so ordinary
+    // paragraphs never repeat the walk just to try a level association.
+    for style in path.into_iter().rev() {
+        if style.numbering.is_none()
+            && let (Some(value), Some(level)) = (&mut numbering, style.level_override)
+        {
+            value.level = level;
+        }
+        if let Some(entries) = index.as_deref_mut()
+            && let Some(entry) = entries.get_mut(style.style_id())
+        {
+            *entry = StyleNumbering::Known(numbering);
+        }
     }
+    Ok(numbering)
 }
 
 /// Whether `name` is a style property the loader reads from an empty
@@ -872,6 +914,31 @@ mod tests {
         );
         let mut styles = Styles::from_part(&part);
         inspect(&mut styles)
+    }
+
+    #[test]
+    fn cached_numbering_keeps_the_nearest_level_and_first_definition() {
+        with_styles(
+            br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:styleId="Child"><w:basedOn w:val="Parent"/>
+                <w:pPr><w:numPr><w:ilvl w:val="4"/></w:numPr></w:pPr></w:style>
+              <w:style w:styleId="Parent"><w:basedOn w:val="Base"/>
+                <w:pPr><w:numPr><w:ilvl w:val="3"/></w:numPr></w:pPr></w:style>
+              <w:style w:styleId="Base"><w:pPr><w:numPr><w:numId w:val="5"/></w:numPr></w:pPr></w:style>
+              <w:style w:styleId="Base"><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:style>
+              <w:style w:styleId="Cycle"><w:basedOn w:val="Cycle"/></w:style>
+            </w:styles>"#,
+            |styles| {
+                for (id, level) in [("Child", 4), ("Parent", 3), ("Base", 0), ("Child", 4)] {
+                    assert_eq!(
+                        styles.resolved_numbering(id).unwrap(),
+                        Some(Paragraph { num_id: 5, level })
+                    );
+                }
+                assert!(styles.resolved_numbering("Cycle").is_err());
+                assert_eq!(styles.resolved_numbering("Unknown").unwrap(), None);
+            },
+        );
     }
 
     #[test]

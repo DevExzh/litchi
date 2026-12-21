@@ -3,41 +3,60 @@ use std::cmp::Ordering;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
+use super::super::criteria::fold_char;
 use super::super::{EvalCtx, evaluate_expression, to_number};
-use super::helpers::{flatten_lookup_array, is_1d, name_error};
+use super::helpers::{flatten_lookup_array, is_1d, name_error, not_available};
 
-/// Sort-rank buckets used by Excel's approximate-match ordering:
-/// empty < number < text < boolean. Error values are never compared.
-fn order_rank(value: &CellValue) -> u8 {
-    match value {
-        CellValue::Empty => 0,
-        CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => 1,
-        CellValue::String(_) => 2,
-        CellValue::Bool(_) => 3,
-        CellValue::Error(_) | CellValue::Formula { .. } => 4,
+/// Only keys of the same kind bound the search. Numeric cells and date
+/// serials compare together. Blanks, errors and unrelated types are gaps.
+fn lookup_cmp(a: &CellValue, b: &CellValue) -> Option<Ordering> {
+    match (a, b) {
+        (CellValue::String(x), CellValue::String(y)) => {
+            Some(x.chars().map(fold_char).cmp(y.chars().map(fold_char)))
+        },
+        (CellValue::Bool(x), CellValue::Bool(y)) => Some(x.cmp(y)),
+        _ => to_number(a)?.partial_cmp(&to_number(b)?),
     }
 }
 
-/// Compares two cell values the way Excel orders values for an ascending
-/// approximate match (LOOKUP): numbers numerically, text case-insensitively,
-/// FALSE before TRUE, and each kind ordered before the next.
-fn lookup_cmp(a: &CellValue, b: &CellValue) -> Ordering {
-    let (ra, rb) = (order_rank(a), order_rank(b));
-    if ra != rb {
-        return ra.cmp(&rb);
+/// Binary search for the last key at or below the target (at or above
+/// for descending MATCH). A vertical table has one key per row, so the
+/// stride is its column count. Positions include blanks and error cells.
+pub(super) fn approximate_match(
+    key: &CellValue,
+    values: &[CellValue],
+    stride: usize,
+    descending: bool,
+) -> Option<usize> {
+    let mut low = 0;
+    let mut high = values.len() / stride;
+    let too_far = if descending {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    };
+    let mut best = None;
+    let mut exact = false;
+    while low < high {
+        let mid = low + (high - low - 1) / 2;
+        // Probe past gaps. If the probe is too far, the whole gap can
+        // be discarded along with the right half.
+        let Some((i, order)) =
+            (mid..high).find_map(|i| lookup_cmp(&values[i * stride], key).map(|order| (i, order)))
+        else {
+            high = mid;
+            continue;
+        };
+        // Once we hit the key, only another equal key can improve it.
+        if order == too_far || (exact && order != Ordering::Equal) {
+            high = mid;
+        } else {
+            best = Some(i);
+            exact = order == Ordering::Equal;
+            low = i + 1;
+        }
     }
-    match (a, b) {
-        (
-            CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_),
-            CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_),
-        ) => match (to_number(a), to_number(b)) {
-            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-            _ => Ordering::Equal,
-        },
-        (CellValue::String(s1), CellValue::String(s2)) => s1.to_uppercase().cmp(&s2.to_uppercase()),
-        (CellValue::Bool(b1), CellValue::Bool(b2)) => b1.cmp(b2),
-        _ => Ordering::Equal,
-    }
+    best
 }
 
 /// LOOKUP(lookup_value, lookup_vector, [result_vector]) — vector form only.
@@ -58,50 +77,32 @@ pub(crate) fn eval_lookup(
     }
 
     let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
 
     let Some(lookup_vector) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
     };
-    if !is_1d(&lookup_vector) {
-        return Ok(CellValue::Error("#N/A".to_string()));
-    }
-
-    let result_values = if args.len() == 3 {
-        let Some(result_vector) = flatten_lookup_array(ctx, current_sheet, &args[2])? else {
+    let result_vector = if let Some(expr) = args.get(2) {
+        let Some(vector) = flatten_lookup_array(ctx, current_sheet, expr)? else {
             return Ok(name_error());
         };
-        if !is_1d(&result_vector) || result_vector.values.len() != lookup_vector.values.len() {
-            return Ok(CellValue::Error("#N/A".to_string()));
-        }
-        result_vector.values
+        Some(vector)
     } else {
-        lookup_vector.values.clone()
+        None
     };
 
-    // For an ascending vector the last smaller item is the closest.
-    // A later smaller item must never displace an exact match.
-    let mut exact = None;
-    let mut approximate = None;
-    for (idx, v) in lookup_vector.values.iter().enumerate() {
-        if matches!(v, CellValue::Error(_)) {
-            continue;
-        }
-        match lookup_cmp(v, &lookup_val) {
-            Ordering::Equal => exact = Some(idx),
-            Ordering::Less => approximate = Some(idx),
-            Ordering::Greater => {},
-        }
+    // Resolve both names before propagating the lookup error. Shape
+    // errors only matter when the key itself can be searched for.
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
     }
-    let candidate = exact.or(approximate);
-
-    match candidate {
-        Some(idx) => Ok(result_values[idx].clone()),
-        // lookup_value is smaller than the first (smallest) vector value.
-        None => Ok(CellValue::Error("#N/A".to_string())),
+    let result = result_vector.as_ref().unwrap_or(&lookup_vector);
+    let keys = &lookup_vector.values;
+    if !is_1d(&lookup_vector) || !is_1d(result) || result.values.len() != keys.len() {
+        return Ok(not_available());
     }
+    Ok(approximate_match(&lookup_val, keys, 1, false)
+        .map(|idx| result.values[idx].clone())
+        .unwrap_or_else(not_available))
 }
 
 #[cfg(test)]

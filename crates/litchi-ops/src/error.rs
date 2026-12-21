@@ -1795,7 +1795,17 @@ fn classify_docx_tail_append(error: &litchi_docx::source_backed::tail_append::Er
 #[cfg(feature = "docx")]
 impl Classify for litchi_docx::document::Error {
     fn classify(&self) -> Class {
+        use litchi_docx::document::fields::FormRefusal;
         match self {
+            Self::FormField {
+                reason: FormRefusal::DuplicateName,
+                ..
+            } => Class::of(Code::DuplicateName),
+            Self::FormField {
+                reason: FormRefusal::Complex,
+                ..
+            } => Class::of(Code::UnsupportedType),
+            Self::FormField { .. } => Class::of(Code::InvalidValue),
             Self::Document(error) => error.classify(),
             Self::OutOfBounds { .. } => Class::of(Code::OutOfRange),
             Self::Refused { reason, .. } => reason.kind().classify(),
@@ -2150,7 +2160,9 @@ impl Classify for litchi_doc::Error {
                 Class::raise(DOC_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
-            Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
+            Self::InvalidArgument(_) | Self::InvalidLimit { .. } => {
+                Class::of(Code::InvalidArgument)
+            },
             Self::PasswordRequired => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
             Self::ProtectionDenied(_) => Class::suggest(
                 Code::DocumentProtected,

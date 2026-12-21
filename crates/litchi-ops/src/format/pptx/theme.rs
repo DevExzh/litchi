@@ -39,14 +39,26 @@ impl Pptx {
     pub(super) fn presentation_theme(&self) -> Result<Option<&Arc<Theme>>> {
         self.finish(|| {
             self.check_owner()?;
-            if self.0.theme.get().is_none() {
-                let theme = match &self.0.owner {
-                    PptxOwner::Source(presentation) => presentation.theme()?,
-                    PptxOwner::Eager(package) => package.theme()?,
-                };
-                let _ = self.0.theme.set(theme.map(Arc::new));
-            }
-            Ok(self.0.theme.get().and_then(Option::as_ref))
+            let cached = match self.0.theme.get() {
+                Some(value) => value,
+                None => {
+                    let result = match &self.0.owner {
+                        PptxOwner::Source(presentation) => presentation.theme(),
+                        PptxOwner::Eager(package) => package.theme(),
+                    };
+                    // The theme payload is immutable. Keep parse errors for
+                    // direct theme queries, but let transient failures retry.
+                    let value = match result.map_err(crate::Error::from) {
+                        Ok(theme) => Ok(theme.map(Arc::new)),
+                        Err(e) if matches!(e.code(), Code::InvalidValue | Code::CorruptFile) => {
+                            Err(e)
+                        },
+                        Err(e) => return Err(e),
+                    };
+                    self.0.theme.get_or_init(|| value)
+                },
+            };
+            cached.as_ref().map(Option::as_ref).map_err(Clone::clone)
         })
     }
 }

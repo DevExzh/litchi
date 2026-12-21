@@ -17,7 +17,7 @@ overloaded on the kind, so a key another kind owns is a type error.
 from __future__ import annotations
 
 import enum
-from typing import Literal, Union
+from typing import Literal, Union, Sequence
 
 from typing_extensions import TypeAlias, TypedDict
 
@@ -35,6 +35,7 @@ class ElementKind(enum.Enum):
     Axis = "axis"
     Body = "body"
     Bookmark = "bookmark"
+    BookmarkEnd = "bookmarkEnd"
     Break = "break"
     Cell = "cell"
     Chart = "chart"
@@ -86,10 +87,13 @@ class ElementKind(enum.Enum):
     Ole = "ole"
     Page = "page"
     Paragraph = "paragraph"
+    PermEnd = "permEnd"
+    PermStart = "permStart"
     Picture = "picture"
     Pivottable = "pivottable"
     Placeholder = "placeholder"
     Presentation = "presentation"
+    Ptab = "ptab"
     Query = "query"
     Range = "range"
     Reply = "reply"
@@ -133,6 +137,7 @@ ElementKindName: TypeAlias = Literal[
     "axis",
     "body",
     "bookmark",
+    "bookmarkEnd",
     "break",
     "cell",
     "chart",
@@ -184,10 +189,13 @@ ElementKindName: TypeAlias = Literal[
     "ole",
     "page",
     "paragraph",
+    "permEnd",
+    "permStart",
     "picture",
     "pivottable",
     "placeholder",
     "presentation",
+    "ptab",
     "query",
     "range",
     "reply",
@@ -235,6 +243,7 @@ NodeKindName: TypeAlias = Literal[
     "axis",
     "body",
     "bookmark",
+    "bookmarkEnd",
     "br",
     "break",
     "cell",
@@ -309,13 +318,17 @@ NodeKindName: TypeAlias = Literal[
     "page",
     "pagebreak",
     "paragraph",
+    "permEnd",
+    "permStart",
     "ph",
     "pic",
     "picture",
     "pivot",
     "pivottable",
     "placeholder",
+    "positionaltab",
     "presentation",
+    "ptab",
     "query",
     "r",
     "range",
@@ -523,6 +536,8 @@ PropertyKey: TypeAlias = Literal[
     "cmpd",
     "col",
     "colBandSize",
+    "colFirst",
+    "colLast",
     "colSpan",
     "colWidths",
     "collapsed",
@@ -539,6 +554,8 @@ PropertyKey: TypeAlias = Literal[
     "comboTypes",
     "command",
     "comment",
+    "compatMode",
+    "compatibilitymode",
     "compressionState",
     "contentType",
     "contextualSpacing",
@@ -564,6 +581,7 @@ PropertyKey: TypeAlias = Literal[
     "decorative",
     "decreaseColor",
     "default",
+    "defaultFont",
     "delay",
     "description",
     "dimension",
@@ -580,12 +598,15 @@ PropertyKey: TypeAlias = Literal[
     "duplicateFrom",
     "duration",
     "dxfId",
+    "ed",
+    "edGrp",
     "effect",
     "element",
     "elementCount",
     "embedded",
     "emboss",
     "empty",
+    "enabled",
     "end",
     "equalAverage",
     "error",
@@ -622,6 +643,7 @@ PropertyKey: TypeAlias = Literal[
     "firstSheet",
     "firstSliceAngle",
     "firstSlideNum",
+    "firstslidenumber",
     "fldLock",
     "flip",
     "flipBoth",
@@ -664,6 +686,7 @@ PropertyKey: TypeAlias = Literal[
     "fontsize",
     "footer",
     "format",
+    "formfieldtype",
     "formula",
     "formula1",
     "formula2",
@@ -722,6 +745,7 @@ PropertyKey: TypeAlias = Literal[
     "isTitle",
     "italic",
     "italic.cs",
+    "items",
     "iterate",
     "justification",
     "keepAspect",
@@ -1017,6 +1041,8 @@ PropertyKey: TypeAlias = Literal[
     "printArea",
     "printTitleCols",
     "printTitleRows",
+    "printcolormode",
+    "printwhat",
     "priority",
     "progId",
     "progress",
@@ -1045,9 +1071,13 @@ PropertyKey: TypeAlias = Literal[
     "regex",
     "relId",
     "relativeHeight",
+    "relativeTo",
+    "removePersonalInfo",
+    "removepersonalinfoonsave",
     "replace",
     "resolved",
     "resourceCount",
+    "result",
     "reverse",
     "revisionNumber",
     "richtext",
@@ -1180,6 +1210,9 @@ PropertyKey: TypeAlias = Literal[
     "showMarkers",
     "showSlideNumber",
     "showValue",
+    "showanimation",
+    "showloop",
+    "shownarration",
     "shrink",
     "shrinktofit",
     "size",
@@ -1282,6 +1315,7 @@ PropertyKey: TypeAlias = Literal[
     "underline.color",
     "unhideWhenUsed",
     "url",
+    "usetimings",
     "vAlign",
     "vPosition",
     "vRelative",
@@ -1328,6 +1362,7 @@ __all__ = [
     "AxisProps",
     "BodyProps",
     "BookmarkProps",
+    "BookmarkEndProps",
     "BreakProps",
     "CellProps",
     "ChartProps",
@@ -1379,10 +1414,13 @@ __all__ = [
     "OleProps",
     "PageProps",
     "ParagraphProps",
+    "PermEndProps",
+    "PermStartProps",
     "PictureProps",
     "PivottableProps",
     "PlaceholderProps",
     "PresentationProps",
+    "PtabProps",
     "QueryProps",
     "RangeProps",
     "ReplyProps",
@@ -1595,6 +1633,16 @@ BookmarkProps = TypedDict(
     total=False,
 )
 """The properties ``add`` takes for ``ElementKind.Bookmark``."""
+
+BookmarkEndProps = TypedDict(
+    "BookmarkEndProps",
+    {
+        "id": int,
+        "name": str,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.BookmarkEnd``."""
 
 BreakProps = TypedDict(
     "BreakProps",
@@ -2081,7 +2129,20 @@ FootnoteProps = TypedDict(
 FootnotesProps = TypedDict("FootnotesProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Footnotes``."""
 
-FormfieldProps = TypedDict("FormfieldProps", {}, total=False)
+FormfieldProps = TypedDict(
+    "FormfieldProps",
+    {
+        "checked": bool,
+        "formfieldtype": Literal["check", "checkbox", "dropdown", "text"],
+        "items": Union[str, Sequence[str]],
+        "name": str,
+        "result": int,
+        "text": str,
+        "type": Literal["check", "checkbox", "dropdown", "text"],
+        "value": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Formfield``."""
 
 FrameProps = TypedDict("FrameProps", {}, total=False)
@@ -2530,6 +2591,28 @@ ParagraphProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Paragraph``."""
 
+PermEndProps = TypedDict(
+    "PermEndProps",
+    {
+        "id": int,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.PermEnd``."""
+
+PermStartProps = TypedDict(
+    "PermStartProps",
+    {
+        "colFirst": int,
+        "colLast": int,
+        "ed": str,
+        "edGrp": Literal["administrators", "contributors", "current", "editors", "everyone", "none", "owners"],
+        "id": int,
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.PermStart``."""
+
 PictureProps = TypedDict(
     "PictureProps",
     {
@@ -2579,6 +2662,17 @@ PlaceholderProps = TypedDict(
 
 PresentationProps = TypedDict("PresentationProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Presentation``."""
+
+PtabProps = TypedDict(
+    "PtabProps",
+    {
+        "align": Literal["center", "left", "right"],
+        "leader": Literal["dot", "hyphen", "middleDot", "none", "underscore"],
+        "relativeTo": Literal["indent", "margin"],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Ptab``."""
 
 QueryProps = TypedDict(
     "QueryProps",
