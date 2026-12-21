@@ -682,14 +682,7 @@ fn doc_note_definitions(
             }
         }
         let body = writer.finish();
-        // The note mark's layout tab or space can be escaped by the
-        // paragraph writer before the note prefix is attached.
-        let body = body.trim();
-        let body = body
-            .strip_prefix("&#9;")
-            .or_else(|| body.strip_prefix("&#32;"))
-            .unwrap_or(body)
-            .trim_start();
+        let body = super::inline::word_note_body(&body);
         if body.is_empty() {
             continue;
         }

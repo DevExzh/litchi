@@ -212,7 +212,12 @@ impl<'p> Bundle<'p> {
                     None,
                 )?;
             }
-            super::inline::append_note_definition(&mut output, *key, writer.finish().trim_end());
+            let body = writer.finish();
+            super::inline::append_note_definition(
+                &mut output,
+                *key,
+                super::inline::word_note_body(&body),
+            );
         }
         Ok(output)
     }
