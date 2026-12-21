@@ -180,7 +180,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Document => Props::Document(
             Box::new(node.docx.metadata()?.unwrap_or_default()),
             node.docx.app_props()?.map(Box::new),
-            super::settings::read(node.docx)?,
+            super::settings::preferences(node.docx)?,
         ),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,

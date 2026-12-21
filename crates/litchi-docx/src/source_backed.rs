@@ -1133,7 +1133,11 @@ impl Package {
     /// # Errors
     /// Returns an error for unreadable relationships or invalid settings.
     pub fn preferences(&self) -> Result<crate::document::Preferences> {
-        self.related_xml("/settings")?.map_or_else(
+        let Some(target) = self.with_main_relationships(crate::document::Preferences::target)?
+        else {
+            return Ok(Default::default());
+        };
+        self.effective_part_xml(&target)?.map_or_else(
             || Ok(Default::default()),
             |xml| crate::document::Preferences::read(&xml),
         )

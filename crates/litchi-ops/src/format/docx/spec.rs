@@ -622,13 +622,6 @@ const fn write_only(
     }
 }
 
-const fn setting(name: &'static str, ty: ValueType, get: bool) -> crate::registry::Entry<()> {
-    let mut entry = crate::registry::Entry::read(PropSpec::new(name, ty));
-    entry.spec.access.get = get;
-    entry.access = crate::registry::Access::Set(());
-    entry
-}
-
 // `GetRootNode`: the core document properties.
 crate::registry::registry! {
     pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: () {
@@ -654,42 +647,20 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.lines", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("protection", ValueType::Token(&super::settings::PROTECTION))),
-    crate::registry::Entry::read(PropSpec::new("protectionEnforced", ValueType::Bool)),
-    setting("charSpacingControl", ValueType::Token(&super::settings::SPACING), true),
-    setting("compatibility.mode", ValueType::Text, true),
-    setting("autoSpaceDE", ValueType::Bool, false),
-    setting("autoSpaceDN", ValueType::Bool, false),
-    setting("kinsoku", ValueType::Bool, false),
-    setting("overflowPunct", ValueType::Bool, false),
-    setting("embedFonts", ValueType::Bool, false),
-    setting("embedSystemFonts", ValueType::Bool, false),
-    setting("saveSubsetFonts", ValueType::Bool, false),
-    setting("mirrorMargins", ValueType::Bool, false),
-    setting("gutterAtTop", ValueType::Bool, false),
-    setting("bookFoldPrinting", ValueType::Bool, false),
-    setting("evenAndOddHeaders", ValueType::Bool, true),
-    setting("updateFields", ValueType::Bool, true),
-    setting("recalcFields", ValueType::Token(&super::settings::RECALC), false),
-    setting("autoHyphenation", ValueType::Bool, true),
-    setting("trackRevisions", ValueType::Bool, true),
-    setting("defaultTabStop", ValueType::Text, false),
-    setting("displayBackgroundShape", ValueType::Bool, false),
-    setting("removePersonalInformation", ValueType::Bool, false),
-    setting("removeDateAndTime", ValueType::Bool, false),
-    setting("printFormsData", ValueType::Bool, false),
-    crate::registry::Entry::read(PropSpec::new("bookFoldPrintingSheets", ValueType::Int)),
-    crate::registry::Entry::read(PropSpec::new("bookFoldReversePrinting", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("doNotDisplayPageBoundaries", ValueType::Bool)),
     }
 }
 
-/// The root's capability table: the core-property keys and the settable
-/// application keys are settable, through the metadata writer on `/` and
-/// `/metadata`. Same order as [`DOCUMENT_PROPS`],
-/// so reads index either.
-pub(crate) static DOCUMENT_ROOT_PROPS: [PropSpec; DOCUMENT_PROPS.len()] =
-    crate::format::metadata::root_capability(DOCUMENT_PROPS);
+/// Keep the metadata indexes and append the document settings in registry order.
+pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
+    let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
+        crate::format::metadata::root_capability(DOCUMENT_PROPS);
+    let settings = super::settings::TABLE.readable();
+    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::TABLE.readable().len()];
+    let (head, tail) = all.split_at_mut(metadata.len());
+    head.copy_from_slice(&metadata);
+    tail.copy_from_slice(&settings);
+    all
+};
 
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
@@ -1373,7 +1344,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Section,
                 ],
                 &["/"],
-                &DOCUMENT_ROOT_PROPS,
+                DOCUMENT_ROOT_PROPS,
             ),
             element(
                 K::Body,

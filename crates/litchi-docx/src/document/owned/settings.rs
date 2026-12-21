@@ -64,37 +64,90 @@ impl Preferences {
             .map(|(_, on)| *on)
     }
 
+    pub(crate) fn target(
+        rels: &litchi_opc::Relationships,
+    ) -> crate::Result<Option<litchi_opc::PackURI>> {
+        rels.iter()
+            .find(|r| !r.is_external() && matches!(r.reltype(), rt::SETTINGS | STRICT_SETTINGS))
+            .map(litchi_opc::rel::Relationship::target_partname)
+            .transpose()
+            .map_err(crate::Error::from)
+    }
+
     pub(crate) fn read(xml: &[u8]) -> crate::Result<Self> {
         let tree = scan(xml, false)?;
-        let child = |name: &[u8]| tree.child(0, name).map(|i| &tree.elements[i]);
-        let val = |name: &[u8]| child(name)?.attribute(b"val");
+        let attr = |i, key: &[u8]| attribute(xml, &tree, i, key).map(|(_, v)| v);
+        let child = |name: &[u8]| tree.child(0, name);
+        let val = |name: &[u8]| attr(child(name)?, b"val");
         let protection = child(b"documentProtection");
-        let edit = protection.and_then(|p| p.attribute(b"edit"));
+        let edit = protection.and_then(|i| attr(i, b"edit"));
         let mode = tree
             .child(0, b"compat")
             .and_then(|i| tree.child(i, b"compatSetting"));
         let flags = FLAGS
             .iter()
             .chain(["bookFoldRevPrinting", "doNotDisplayPageBoundaries"].iter())
-            .filter_map(|&key| Some((key, on_off(child(key.as_bytes())?.attribute(b"val"))?)))
+            .filter_map(|&key| Some((key, on_off(attr(child(key.as_bytes())?, b"val"))?)))
             .collect();
         Ok(Self {
             flags,
             character_spacing: val(b"characterSpacingControl").map(str::to_owned),
-            compatibility_mode: mode
-                .and_then(|i| tree.elements[i].attribute(b"val"))
-                .map(str::to_owned),
+            compatibility_mode: mode.and_then(|i| attr(i, b"val")).map(str::to_owned),
             book_fold_printing_sheets: val(b"bookFoldPrintingSheets").and_then(|s| s.parse().ok()),
             protection: edit.and_then(ProtectionType::from_xml),
             protection_enforced: protection
-                .and_then(|p| p.attribute(b"enforcement"))
+                .and_then(|i| attr(i, b"enforcement"))
                 .map_or(edit.is_some(), |v| on_off(Some(v)) == Some(true)),
         })
     }
 }
 
-// Keep the byte ranges of other compatibility entries and extension elements, but
-// never treat their local names as Word properties.
+// Resolve from the element outwards to honor locally rebound prefixes.
+fn word(tree: &Tree, i: usize, prefix: &[u8]) -> bool {
+    let mut current = Some(i);
+    while let Some(at) = current {
+        let e = &tree.elements[at];
+        if let Some((_, ns)) = e
+            .declarations
+            .iter()
+            .find(|(p, _)| p.as_deref().unwrap_or_default() == prefix)
+        {
+            return matches!(
+                ns.as_slice(),
+                crate::settings::TRANSITIONAL_WORD_NAMESPACE
+                    | crate::settings::STRICT_WORD_NAMESPACE
+            );
+        }
+        current = e.parent;
+    }
+    false
+}
+
+// The shallow scan indexes attributes by local name. Consult the original
+// qualified names too so a w14:val can never shadow or replace a w:val.
+fn attribute<'a>(xml: &[u8], tree: &'a Tree, i: usize, key: &[u8]) -> Option<(String, &'a str)> {
+    use quick_xml::events::Event;
+    let e = &tree.elements[i];
+    e.attribute(key)?;
+    let mut reader = quick_xml::Reader::from_reader(&xml[e.start..e.tag_end]);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event().ok()? else {
+        return None;
+    };
+    litchi_ooxml_common::xml::attributes::first_wins(&tag)
+        .flatten()
+        .filter(|a| a.key.as_namespace_binding().is_none())
+        .zip(&e.attributes)
+        .find_map(|(a, (local, value))| {
+            (local.as_ref() == key && a.key.prefix().is_none_or(|p| word(tree, i, p.into_inner())))
+                .then(|| {
+                    (
+                        String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                        value.as_str(),
+                    )
+                })
+        })
+}
+
 fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
     let mut tree = if styles {
         part_scan::scan_kept(xml, 4, |name| name == b"docDefaults")?
@@ -103,27 +156,10 @@ fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
     };
     for i in 0..tree.elements.len() {
         let e = &tree.elements[i];
-        let mut current = Some(i);
-        let mut word = false;
-        while let Some(at) = current {
-            let parent = &tree.elements[at];
-            if let Some((_, ns)) = parent
-                .declarations
-                .iter()
-                .find(|(p, _)| p.as_deref().unwrap_or_default() == e.prefix.as_ref())
-            {
-                word = matches!(
-                    ns.as_slice(),
-                    crate::settings::TRANSITIONAL_WORD_NAMESPACE
-                        | crate::settings::STRICT_WORD_NAMESPACE
-                );
-                break;
-            }
-            current = parent.parent;
-        }
-        if (!word && !matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary"))
+        if (!matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary") && !word(&tree, i, &e.prefix))
             || (e.is(b"compatSetting")
-                && e.attribute(b"name") != Some(COMPATIBILITY_MODE_SETTING_NAME))
+                && attribute(xml, &tree, i, b"name").map(|(_, v)| v)
+                    != Some(COMPATIBILITY_MODE_SETTING_NAME))
         {
             tree.elements[i].local = Box::default();
         }
@@ -326,24 +362,25 @@ fn leaf(
     value: Option<&str>,
     ns: &str,
 ) -> crate::Result<Option<Vec<u8>>> {
-    let existing = tree.child(at, local.as_bytes()).map(|i| &tree.elements[i]);
-    if let Some(e) = existing {
+    if let Some(i) = tree.child(at, local.as_bytes()) {
+        let e = &tree.elements[i];
+        let val_attr = attribute(xml, tree, i, b"val");
         let old = &xml[e.start..e.tag_end];
         // A plain false flag is removed. Preserve any extension payload on
         // the element by expressing false explicitly in that case.
         if value.is_none()
-            && e.attributes.iter().all(|(k, _)| k.as_ref() == b"val")
+            && e.attributes.len() == usize::from(val_attr.is_some())
             && e.tag_end == e.close
         {
             return Ok(None);
         }
         let val = value.unwrap_or("0");
-        if e.attribute(b"val").unwrap_or("") == val
-            || (val.is_empty() && on_off(e.attribute(b"val")) == Some(true))
-        {
+        let old_val = val_attr.as_ref().map(|(_, v)| *v);
+        if old_val == Some(val) || (val.is_empty() && on_off(old_val) == Some(true)) {
             return Ok(Some(xml[e.start..e.end].to_vec()));
         }
-        let key = crate::picture_spans::attribute_named(old, "val")
+        let key = val_attr
+            .map(|(key, _)| key)
             .unwrap_or_else(|| part_scan::qualified(&e.prefix, "val"));
         let mut tag =
             crate::picture_spans::with_attribute(old, &key, if val.is_empty() { "1" } else { val })
@@ -392,14 +429,10 @@ impl super::super::Patch {
             return Ok(false);
         }
         let main = opc.main_document_part()?;
-        let Some(rel) = main
-            .rels()
-            .iter()
-            .find(|r| !r.is_external() && matches!(r.reltype(), rt::SETTINGS | STRICT_SETTINGS))
-        else {
+        let Some(target) = Preferences::target(main.rels())? else {
             return Ok(false);
         };
-        if rel.target_partname()?.as_str() != part.name {
+        if target.as_str() != part.name {
             return Ok(false);
         }
         let (before, after) = if *forward {
@@ -407,7 +440,7 @@ impl super::super::Patch {
         } else {
             (&part.after, &part.before)
         };
-        let source = opc.get_part(&rel.target_partname()?)?.blob();
+        let source = opc.get_part(&target)?.blob();
         if before.as_slice() != source {
             return Ok(false);
         }
@@ -434,7 +467,7 @@ mod tests {
         let other = r#"<x:compatSetting x:name="other" x:uri="urn:other" x:val="1"/>"#;
         let extension = r#"<w14:docId w14:val="00005678"/><w15:other><w15:item /></w15:other>"#;
         let settings = format!(
-            r#"<x:settings xmlns:x="{W}" xmlns:w14="urn:14" xmlns:w15="urn:15"><x:zoom x:percent="100"/><x:doNotDisplayPageBoundaries x:val="0"/><x:bookFoldRevPrinting/><x:bookFoldPrintingSheets x:val="6"/><x:compat>{other}<x:compatSetting x:name="compatibilityMode" x:uri="{COMPATIBILITY_SETTING_URI}" x:val="14"/></x:compat><x:rsids/>{extension}</x:settings>"#
+            r#"<x:settings xmlns:x="{W}" xmlns:w14="urn:14" xmlns:w15="urn:15"><x:zoom x:percent="100"/><x:doNotDisplayPageBoundaries x:val="0"/><x:bookFoldRevPrinting/><x:bookFoldPrintingSheets x:val="6"/><x:compat>{other}<x:compatSetting x:name="compatibilityMode" x:uri="{COMPATIBILITY_SETTING_URI}" w14:val="99" x:val="14"/></x:compat><x:rsids/>{extension}</x:settings>"#
         );
         let package = crate::Builder::new().unwrap().build().unwrap();
         let mut edit = package.edit().unwrap();
@@ -454,6 +487,7 @@ mod tests {
         assert_eq!(p.book_fold_printing_sheets, Some(6));
         let text = std::str::from_utf8(&xml).unwrap();
         assert!(text.contains(extension) && text.contains(other));
+        assert!(text.contains(r#"w14:val="99" x:val="15""#));
         assert!(text.contains("<x:updateFields/><x:compat>"));
         assert!(text.contains("<x:printFormsData/><x:bookFoldRevPrinting/>"));
     }

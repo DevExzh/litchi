@@ -1425,7 +1425,7 @@ fn document_settings_are_ordered_and_round_trip() {
         let edited = original
             .set(
                 "/",
-                crate::props::Props::from_wire([
+                props::Props::from_wire([
                     ("compatibility.mode", "15"),
                     ("updateFieldsOnOpen", "true"),
                     ("defaultTabStop", "0.5in"),

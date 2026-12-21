@@ -2,18 +2,19 @@
 
 use super::{
     Docx, DocxOwner,
-    spec::{DOCUMENT_PROPS, DOCUMENT_REGISTRY},
+    spec::DOCUMENT_ROOT_PROPS,
     write::{Commit, WorkEdit},
 };
 use crate::error::{Code, Error, Result};
 use crate::node::Value;
+use crate::node::spec::PropSpec;
 use crate::props::Props;
-use crate::registry::{Entry, Operation, PropAlias};
+use crate::registry::{Alias, Entry, Operation, PropAlias, Table};
 use crate::transaction::SemanticLimits;
-use crate::value::{Scalar, Tokens};
+use crate::value::{Scalar, Tokens, ValueType};
 use litchi_docx::document::{Preferences, Setting};
 
-pub(super) static SPACING: Tokens = Tokens::new(
+static SPACING: Tokens = Tokens::new(
     "character spacing",
     &[
         "compressPunctuation",
@@ -22,24 +23,67 @@ pub(super) static SPACING: Tokens = Tokens::new(
     ],
     &[("all", 1), ("none", 2), ("punctuation", 0)],
 );
-pub(super) static PROTECTION: Tokens = Tokens::new(
+static PROTECTION: Tokens = Tokens::new(
     "protection",
     &["none", "readOnly", "comments", "trackedChanges", "forms"],
     &[],
 );
-pub(super) static RECALC: Tokens = Tokens::new("fields to recalculate", &["seq"], &[]);
-pub(crate) const ALIASES: &[PropAlias] = &[
-    PropAlias {
-        alias: "trackChanges",
-        name: "trackRevisions",
-    },
-    PropAlias {
-        alias: "updateFieldsOnOpen",
-        name: "updateFields",
-    },
-];
+static RECALC: Tokens = Tokens::new("fields to recalculate", &["seq"], &[]);
+const fn read(name: &'static str, ty: ValueType) -> Entry<()> {
+    Entry::read(PropSpec::new(name, ty))
+}
 
-pub(super) fn read(file: &Docx) -> Result<Option<Box<Preferences>>> {
+const fn setting(name: &'static str, ty: ValueType, get: bool) -> Entry<()> {
+    let mut entry = Entry::read(PropSpec::new(name, ty));
+    entry.spec.access.get = get;
+    entry.access = crate::registry::Access::Set(());
+    entry
+}
+
+pub(super) const TABLE: Table<(), 27, 2> = Table::new(
+    [
+        read("protection", ValueType::Token(&PROTECTION)),
+        read("protectionEnforced", ValueType::Bool),
+        setting("charSpacingControl", ValueType::Token(&SPACING), true),
+        setting("compatibility.mode", ValueType::Text, true),
+        setting("autoSpaceDE", ValueType::Bool, false),
+        setting("autoSpaceDN", ValueType::Bool, false),
+        setting("kinsoku", ValueType::Bool, false),
+        setting("overflowPunct", ValueType::Bool, false),
+        setting("embedFonts", ValueType::Bool, false),
+        setting("embedSystemFonts", ValueType::Bool, false),
+        setting("saveSubsetFonts", ValueType::Bool, false),
+        setting("mirrorMargins", ValueType::Bool, false),
+        setting("gutterAtTop", ValueType::Bool, false),
+        setting("bookFoldPrinting", ValueType::Bool, false),
+        setting("evenAndOddHeaders", ValueType::Bool, true),
+        setting("updateFields", ValueType::Bool, true),
+        setting("recalcFields", ValueType::Token(&RECALC), false),
+        setting("autoHyphenation", ValueType::Bool, true),
+        setting("trackRevisions", ValueType::Bool, true),
+        setting("defaultTabStop", ValueType::Text, false),
+        setting("displayBackgroundShape", ValueType::Bool, false),
+        setting("removePersonalInformation", ValueType::Bool, false),
+        setting("removeDateAndTime", ValueType::Bool, false),
+        setting("printFormsData", ValueType::Bool, false),
+        read("bookFoldPrintingSheets", ValueType::Int),
+        read("bookFoldReversePrinting", ValueType::Bool),
+        read("doNotDisplayPageBoundaries", ValueType::Bool),
+    ],
+    [
+        Alias {
+            name: "trackChanges",
+            entry: 18,
+        },
+        Alias {
+            name: "updateFieldsOnOpen",
+            entry: 15,
+        },
+    ],
+);
+pub(crate) const ALIASES: &[PropAlias] = &TABLE.prop_aliases();
+
+pub(super) fn preferences(file: &Docx) -> Result<Option<Box<Preferences>>> {
     let result = match file.owner() {
         DocxOwner::Eager(p) => p.preferences(),
         DocxOwner::Source(p) => p.preferences(),
@@ -49,7 +93,7 @@ pub(super) fn read(file: &Docx) -> Result<Option<Box<Preferences>>> {
 }
 
 pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
-    let spec = DOCUMENT_PROPS.get(index)?;
+    let spec = DOCUMENT_ROOT_PROPS.get(index)?;
     if !spec.access.get {
         return None;
     }
@@ -64,19 +108,10 @@ pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
     })
 }
 
-fn setting(key: &str) -> Option<Entry<()>> {
-    let key = ALIASES
-        .iter()
-        .find(|a| a.alias.eq_ignore_ascii_case(key))
-        .map_or(key, |a| a.name);
-    let (index, entry) = DOCUMENT_REGISTRY.lookup(key)?;
-    const FIRST: usize = super::spec::index_of(DOCUMENT_PROPS, "protection");
-    const LAST: usize = super::spec::index_of(DOCUMENT_PROPS, "doNotDisplayPageBoundaries");
-    (FIRST..=LAST).contains(&index).then_some(*entry)
-}
-
 pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(key, _)| setting(key.as_str()).is_some())
+    props
+        .iter()
+        .any(|(key, _)| TABLE.lookup(key.as_str()).is_some())
 }
 
 pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Result<Commit> {
@@ -85,8 +120,8 @@ pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Re
     let mut changes = Vec::new();
     let mut recalc = false;
     for (key, value) in props.iter() {
-        let Some(entry) = setting(key.as_str()) else {
-            metadata.push(key.clone(), value.clone());
+        let Some((_, entry)) = TABLE.lookup(key.as_str()) else {
+            metadata.push(key.reborrow(), value.reborrow());
             continue;
         };
         entry.prepare(Operation::Set, value, |(), value| {
