@@ -125,7 +125,7 @@ fn scheme_replacement_of_a_byte_order_marked_theme_matches_the_unmarked_one() {
 }
 
 #[test]
-fn typeface_edits_preserve_word_attributes_and_script_bindings() {
+fn typeface_edits_remove_only_obsolete_font_attributes() {
     use theme::codec::{self, Limits};
     let major = Face::new("Aptos").script("Jpan", "Yu Gothic").unwrap();
     let fonts = FontSet::new("Headings", major.clone(), Face::new("Calibri"));
@@ -134,7 +134,16 @@ fn typeface_edits_preserve_word_attributes_and_script_bindings() {
         .unwrap()
         .replace(
             "typeface=\"Aptos\"",
-            "typeface='Aptos' panose='02110004020202020204'",
+            "pitchFamily='34' typeface='Aptos' panose='02110004020202020204' charset='0'",
+        )
+        .replace(
+            "typeface=\"Calibri\"",
+            "typeface='Calibri' panose='020F0302020204030204'",
+        )
+        .replacen(
+            "ea typeface=\"\"",
+            "ea charset='1' typeface=\"\" pitchFamily='2'",
+            1,
         )
         .replace("a:", "d:")
         .replace("xmlns:a=", "xmlns:d=")
@@ -144,8 +153,23 @@ fn typeface_edits_preserve_word_attributes_and_script_bindings() {
     assert_eq!(theme.fonts, fonts);
     let mut next = major;
     next.latin = "A & B".into();
+    next.east_asian = "Yu Mincho".into();
     let fonts = FontSet::new("Headings", next, Face::new("Calibri"));
     let updated = codec::replace_typefaces(xml.as_bytes(), &fonts, Limits::DEFAULT).unwrap();
-    assert_eq!(updated, xml.replace("'Aptos'", "'A &amp; B'").as_bytes());
-    assert!(codec::replace_typefaces(xml.as_bytes(), &fonts, Limits::new(xml.len())).is_err());
+    let expected = xml
+        .replace(
+            "pitchFamily='34' typeface='Aptos' panose='02110004020202020204' charset='0'",
+            "typeface='A &amp; B'",
+        )
+        .replace(
+            "ea charset='1' typeface=\"\" pitchFamily='2'",
+            "ea typeface=\"Yu Mincho\"",
+        );
+    assert_eq!(updated, expected.as_bytes());
+    let larger = FontSet::new(
+        "Headings",
+        Face::new("Georgia".repeat(24)),
+        Face::new("Calibri"),
+    );
+    assert!(codec::replace_typefaces(xml.as_bytes(), &larger, Limits::new(xml.len())).is_err());
 }

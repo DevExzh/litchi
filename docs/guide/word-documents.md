@@ -48,7 +48,10 @@ main document when they have no tint or shade.
 
 Use `theme.font.major.latin` and `theme.font.major.eastAsia` for heading
 fonts, and `theme.font.minor.latin` and `theme.font.minor.eastAsia` for body
-fonts. Empty typefaces are omitted. The four names `theme.name`,
+fonts. Changing a typeface removes the old font's `panose`, `pitchFamily` and
+`charset` attributes from that face. Empty typefaces are omitted.
+
+The four names `theme.name`,
 `theme.colorScheme`, `theme.fontScheme` and `theme.formatScheme` are
 read-only. If the document has no theme part, these properties are absent
 and a theme write returns `path_not_found`.

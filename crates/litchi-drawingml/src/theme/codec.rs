@@ -252,8 +252,8 @@ pub fn read_with_format_scheme(xml: &[u8], limits: Limits) -> Result<(Theme, Opt
 }
 
 /// Replace the four Latin and East Asian typefaces in a producer theme.
-/// Only the changed attribute values are spliced. Word often includes
-/// `panose` and other attributes that a whole-scheme rewrite would lose.
+/// A changed face loses its old font classification and character set.
+/// Unchanged faces, supplemental scripts and extensions retain their source bytes.
 ///
 /// # Errors
 /// Rejects invalid themes, ambiguous or missing targets, changes outside
@@ -301,11 +301,9 @@ pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<
                     let old = typeface(&source.fonts, minor, east);
                     let new = typeface(fonts, minor, east);
                     if new != old {
-                        let range = optional_attribute_value_range(&xml[start..end], b"typeface")?
-                            .ok_or_else(|| invalid("theme typeface is missing"))?;
-                        out.extend_from_slice(&xml[cursor..start + range.start]);
-                        out.extend_from_slice(crate::lexical::escape_attribute(new).as_bytes());
-                        cursor = start + range.end;
+                        out.extend_from_slice(&xml[cursor..start]);
+                        write_typeface_tag(&mut out, &xml[start..end], new)?;
+                        cursor = end;
                     }
                 }
                 if push {
@@ -334,6 +332,30 @@ pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<
         return Err(invalid("the requested typefaces could not be applied"));
     }
     Ok(out)
+}
+
+// ECMA-376 Part 1 §20.1.4.2.24 and §20.1.4.2.13. CT_TextFont's
+// classification attributes describe the old typeface. Retaining them can
+// cause a reader to choose a substitute for the wrong font.
+fn write_typeface_tag(out: &mut Vec<u8>, raw: &[u8], new: &str) -> Result<()> {
+    let value = optional_attribute_value_range(raw, b"typeface")?
+        .ok_or_else(|| invalid("theme typeface is missing"))?;
+    let escaped = crate::lexical::escape_attribute(new);
+    let mut edits = vec![(value, escaped.as_bytes())];
+    for key in [b"panose".as_slice(), b"pitchFamily", b"charset"] {
+        if let Some(span) = attribute_span(raw, key)? {
+            edits.push((span.full, &[]));
+        }
+    }
+    edits.sort_unstable_by_key(|(range, _)| range.start);
+    let mut cursor = 0;
+    for (range, replacement) in edits {
+        out.extend_from_slice(&raw[cursor..range.start]);
+        out.extend_from_slice(replacement);
+        cursor = range.end;
+    }
+    out.extend_from_slice(&raw[cursor..]);
+    Ok(())
 }
 
 fn typeface(fonts: &FontSet, minor: bool, east: bool) -> &str {
@@ -2680,6 +2702,15 @@ struct ExpandedAttributeName<'a> {
 }
 
 fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Range<usize>>> {
+    Ok(attribute_span(raw, wanted)?.map(|span| span.value))
+}
+
+struct AttributeSpan {
+    full: Range<usize>,
+    value: Range<usize>,
+}
+
+fn attribute_span(raw: &[u8], wanted: &[u8]) -> Result<Option<AttributeSpan>> {
     let mut cursor = 1usize;
     while cursor < raw.len()
         && !raw[cursor].is_ascii_whitespace()
@@ -2689,6 +2720,7 @@ fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Ra
     }
     let mut found = None;
     while cursor < raw.len() {
+        let start = cursor;
         while cursor < raw.len() && raw[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
@@ -2734,7 +2766,10 @@ fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Ra
                     "theme replacement has duplicate namespace attributes",
                 ));
             }
-            found = Some(value_start..value_end);
+            found = Some(AttributeSpan {
+                full: start..cursor + 1,
+                value: value_start..value_end,
+            });
         }
         cursor += 1;
     }
