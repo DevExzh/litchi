@@ -206,6 +206,16 @@ impl Edit {
         self.apply(candidate)
     }
 
+    /// Change one property of the axis identified by its chart ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an absent or ambiguous axis, an inapplicable
+    /// property, or an invalid value or resulting chart.
+    pub fn set_axis_property(&mut self, id: u32, change: &super::AxisChange) -> Result<&mut Self> {
+        self.apply(super::set_axis_change(&self.working_xml, id, change)?)
+    }
+
     /// Set the position of an axis selected by its ID.
     /// # Errors
     ///

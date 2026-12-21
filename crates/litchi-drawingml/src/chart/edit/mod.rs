@@ -5,7 +5,10 @@
 //! parts, or host placement. Every candidate is passed back through the
 //! ordinary chart reader before it becomes visible to the caller.
 
+mod axis;
 mod codec;
+pub use axis::AxisChange;
+pub(crate) use codec::axis::set as set_axis_change;
 mod model;
 mod transaction;
 mod validation;

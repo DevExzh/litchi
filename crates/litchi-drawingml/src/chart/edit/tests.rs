@@ -189,3 +189,67 @@ fn edits_find_axes_with_negative_producer_ids() {
     let after = std::str::from_utf8(commit.patch().after_xml()).unwrap();
     assert!(after.contains(r#"<c:axId val="-1884094432"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="t"/>"#), "{after}");
 }
+
+#[test]
+fn axis_edits_keep_extensions_and_schema_order() {
+    use super::AxisChange as C;
+    use crate::chart::axis::BuiltInUnit;
+    let ext = r#"<c:extLst><c:ext uri="opaque"><x:future keep='yes' /></c:ext></c:extLst>"#;
+    let xml=std::str::from_utf8(CHART).unwrap()
+        .replace("</c:scaling>",&format!("{ext}</c:scaling>"))
+        .replace("</c:valAx>",&format!("{ext}</c:valAx>"))
+        .replace(r#"<c:crossAx val="1"/>"#,r#"<c:txPr><a:bodyPr wrap="none"/><a:p><a:pPr><a:defRPr b="1"><a:latin typeface="Old"/><x:keep /></a:defRPr></a:pPr></a:p></c:txPr><c:crossAx val="1"/>"#);
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    for change in [
+        C::DisplayUnits(Some(BuiltInUnit::Millions)),
+        C::MinorUnit(5.),
+        C::MajorUnit(20.),
+        C::CrossesAt(10.),
+        C::Rotation(-2700000),
+        C::Font(
+            Some(1100),
+            Some("FF0000".parse().unwrap()),
+            Some("A & B".into()),
+        ),
+        C::Format("#,##0".into()),
+        C::MinorGridlines(true),
+        C::MajorGridlines(true),
+        C::LogBase(Some(10.)),
+    ] {
+        edit.set_axis_property(2, &change).unwrap();
+    }
+    edit.set_axis_range(2, Some(1.), Some(100.)).unwrap();
+    assert!(edit.set_axis_property(1, &C::MajorUnit(5.)).is_err());
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert_eq!(xml.matches(ext).count(), 3);
+    assert!(xml.contains(r#"<a:defRPr b="1" sz="1100">"#));
+    assert!(xml.contains(r#"<a:latin typeface="A &amp; B"/><x:keep />"#));
+    let mut rest = xml.split_once("<c:valAx>").unwrap().1;
+    assert!(!rest.contains("<c:crosses "));
+    for tag in [
+        "logBase",
+        "orientation",
+        "max",
+        "min",
+        "extLst",
+        "delete",
+        "axPos",
+        "majorGridlines",
+        "minorGridlines",
+        "numFmt",
+        "txPr",
+        "crossAx",
+        "crossesAt",
+        "crossBetween",
+        "majorUnit",
+        "minorUnit",
+        "dispUnits",
+        "extLst",
+    ] {
+        rest = rest
+            .split_once(&format!("<c:{tag}"))
+            .unwrap_or_else(|| panic!("missing or misplaced {tag}"))
+            .1;
+    }
+}

@@ -5,6 +5,7 @@
 //! leaf/container; every other byte, including unknown extensions, prefixes,
 //! attribute order, whitespace, and cached values, remains untouched.
 
+pub(crate) mod axis;
 use super::model::DataLabelFlag;
 use super::validation;
 use crate::chart::data::TitleText;
@@ -1206,12 +1207,7 @@ fn set_scaling_value(xml: &[u8], axis_id: u32, name: &[u8], value: f64) -> Resul
     let local =
         std::str::from_utf8(name).map_err(|_error| Error::Invalid("invalid axis field".into()))?;
     let fragment = element(&prefix, local, &format!(r#" val="{value}""#), "");
-    if name == b"max"
-        && let Some(min) = document.child(scaling, b"min", NamespaceKind::Chart)?
-    {
-        return insert_at(xml, document.node(min).start, fragment.as_bytes());
-    }
-    append_to_parent(xml, &document, scaling, &fragment)
+    axis::insert(xml, &document, scaling, local, &fragment)
 }
 
 fn remove_scaling_value(xml: &[u8], axis_id: u32, name: &[u8]) -> Result<Vec<u8>> {
