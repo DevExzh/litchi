@@ -2,7 +2,6 @@
 
 use super::{Commit, OP, guard, splice, unsupported};
 use crate::{EditOptions, Package, Result, part_edit::Staged, workbook::SourceBackedWorkbook};
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::BytesStart;
 use std::ops::Range;
 
@@ -68,6 +67,17 @@ static KEYS: [&str; 5] = [
 ];
 
 impl Flags {
+    // ECMA-376 §18.2.29 gives both advisory locks a default of false.
+    // Compare those defaults without materializing them in the source.
+    fn effective(self) -> [Option<&'static str>; 5] {
+        Self {
+            lock_structure: Some(self.lock_structure.unwrap_or(false)),
+            lock_windows: Some(self.lock_windows.unwrap_or(false)),
+            ..self
+        }
+        .lexical()
+    }
+
     fn lexical(self) -> [Option<&'static str>; 5] {
         let bit = |b| if b { "1" } else { "0" };
         [
@@ -82,7 +92,7 @@ impl Flags {
 
 #[derive(Default)]
 pub(super) struct Attributes {
-    editing: bool,
+    pub(super) editing: bool,
     data: Properties,
     spans: [Range<usize>; 5],
 }
@@ -90,28 +100,40 @@ pub(super) struct Attributes {
 impl Attributes {
     pub(super) fn collect(&mut self, xml: &[u8], at: usize, tag: &BytesStart<'_>) -> Result<()> {
         let invalid = || unsupported("ambiguous workbook property");
-        let attr = |key: &str| guard::attribute(xml, at, tag, key.as_bytes());
-        let value = |span: Range<usize>| {
-            if span.is_empty() {
+        let editing = self.editing;
+        let read = |key: &str, span: Option<&mut Range<usize>>| {
+            let range = guard::attribute(xml, at, tag, key.as_bytes())?;
+            if let Some(span) = span {
+                *span = range.clone();
+            }
+            if range.is_empty() {
                 return Ok(None);
             }
-            let raw = std::str::from_utf8(&xml[span]).map_err(|_| invalid())?;
+            let raw = std::str::from_utf8(&xml[range]).map_err(|_| invalid())?;
             quick_xml::escape::unescape(raw)
                 .map(Some)
                 .map_err(|_| invalid())
         };
-        let flag = |v: Option<std::borrow::Cow<'_, str>>| {
-            v.as_deref()
-                .map(|s| {
-                    super::calculation::boolean(s.trim_matches([' ', '\t', '\r', '\n']))
-                        .ok_or_else(invalid)
-                })
-                .transpose()
-        };
+        // Invalid scalar values are local to their field on read. Editing
+        // still requires an unambiguous span and a valid original value.
         let mut field = |i: usize| {
-            let span = attr(KEYS[i])?;
-            self.spans[i] = span.clone();
-            value(span)
+            let result = read(KEYS[i], Some(&mut self.spans[i]));
+            if editing {
+                result
+            } else {
+                Ok(result.unwrap_or_default())
+            }
+        };
+        let optional = |key: &str| read(key, None).ok().flatten();
+        let flag = |v: Option<std::borrow::Cow<'_, str>>| {
+            let parsed = v
+                .as_deref()
+                .and_then(|s| super::calculation::boolean(s.trim_matches([' ', '\t', '\r', '\n'])));
+            if editing && v.is_some() && parsed.is_none() {
+                Err(invalid())
+            } else {
+                Ok(parsed)
+            }
         };
         let f = &mut self.data.flags;
         match tag.local_name().as_ref() {
@@ -122,38 +144,21 @@ impl Attributes {
                     Some("all") => Some(ShowObjects::All),
                     Some("placeholders") => Some(ShowObjects::Placeholders),
                     Some("none") => Some(ShowObjects::None),
-                    None => None,
-                    _ => return Err(invalid()),
+                    Some(_) if editing => return Err(invalid()),
+                    _ => None,
                 };
-                if !self.editing {
-                    self.data.backup_file = flag(value(attr("backupFile")?)?)?;
-                    // Empty optional text is legal. It has no replacement span.
-                    self.data.code_name = attr("codeName")
-                        .ok()
-                        .and_then(|span| value(span).ok().flatten())
-                        .map(|s| s.into_owned());
+                if !editing {
+                    self.data.backup_file = flag(optional("backupFile"))?;
+                    self.data.code_name = optional("codeName").map(|s| s.into_owned());
                 }
             },
             b"workbookProtection" => {
-                // Only edit the two advisory flags on an uncredentialed workbook.
-                if self.editing
-                    && !tag.checked_attributes().all(|a| {
-                        a.is_ok_and(|a| {
-                            a.key.as_namespace_binding().is_some()
-                                || matches!(a.key.as_ref(), b"lockStructure" | b"lockWindows")
-                        })
-                    })
-                {
-                    return Err(unsupported(
-                        "workbook protection contains other restrictions",
-                    ));
-                }
                 f.lock_structure = flag(field(3)?)?;
                 f.lock_windows = flag(field(4)?)?;
             },
-            b"calcPr" if !self.editing => {
-                self.data.full_calc_on_load = flag(value(attr("fullCalcOnLoad")?)?)?;
-                self.data.ref_mode = match value(attr("refMode")?)?.as_deref() {
+            b"calcPr" if !editing => {
+                self.data.full_calc_on_load = flag(optional("fullCalcOnLoad"))?;
+                self.data.ref_mode = match optional("refMode").as_deref() {
                     Some("A1") => Some("A1"),
                     Some("R1C1") => Some("R1C1"),
                     _ => None,
@@ -207,7 +212,7 @@ impl Package {
         };
         let layout = guard::properties(xml, self.workbook_ref().len(), &mut attrs)?;
         let mut edits = Vec::new();
-        let old = attrs.data.flags.lexical();
+        let old = attrs.data.flags.effective();
         let new = flags.lexical();
         // ECMA-376 §18.2.27–29. Both missing elements can share an insertion point.
         for (name, keys) in [("workbookPr", 0..3), ("workbookProtection", 3..5)] {
@@ -238,7 +243,7 @@ impl Package {
             staged.replace_blob(main.partname(), splice(xml, edits)?)?;
         }
         let commit = Commit::new(staged.commit()?);
-        let after = commit.package().workbook_properties()?.flags.lexical();
+        let after = commit.package().workbook_properties()?.flags.effective();
         if new.iter().zip(after).any(|(n, a)| n.is_some() && *n != a) {
             return Err(unsupported("workbook flags did not survive publication"));
         }

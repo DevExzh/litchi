@@ -371,9 +371,8 @@ fn resolve(
                 )?;
                 let local = tag.local_name();
                 let name = local.as_ref();
-                if properties.is_some()
-                    && depth > 1
-                    && (name == b"workbookProtection"
+                if depth > 1
+                    && ((properties.is_some() && name == b"workbookProtection")
                         || previous.is_some_and(|i| ORDER[i] == b"workbookProtection"))
                 {
                     return Err(ambiguous());
@@ -472,10 +471,20 @@ fn resolve(
                         },
                         b"bookViews" if start => views = true,
                         b"sheets" if start => catalog = true,
-                        b"workbookProtection" if properties.is_some() => {},
-                        b"workbookProtection"
-                            if !start && tag.checked_attributes().next().is_none() => {},
-                        b"bookViews" | b"sheets" | b"workbookProtection" => return Err(ambiguous()),
+                        // Other protection metadata can be inspected but blocks settings edits.
+                        b"workbookProtection" if properties.as_ref().is_none_or(|p| p.editing) => {
+                            for attr in tag.checked_attributes() {
+                                let key = attr.map_err(|_| ambiguous())?.key;
+                                if key.as_namespace_binding().is_none()
+                                    && !matches!(key.as_ref(), b"lockStructure" | b"lockWindows")
+                                {
+                                    return Err(unsupported(
+                                        "workbook protection contains other restrictions",
+                                    ));
+                                }
+                            }
+                        },
+                        b"bookViews" | b"sheets" => return Err(ambiguous()),
                         _ => {},
                     }
                 } else if depth == 2 && views {
