@@ -760,6 +760,25 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `shape`.
+    Shape {
+        /// `straightConnector1`
+        StraightConnector1 => "straightConnector1",
+        /// `bentConnector3`
+        BentConnector3 => "bentConnector3",
+        /// `curvedConnector3`
+        CurvedConnector3 => "curvedConnector3",
+        /// `bentConnector4`
+        BentConnector4 => "bentConnector4",
+        /// `bentConnector5`
+        BentConnector5 => "bentConnector5",
+        /// `curvedConnector4`
+        CurvedConnector4 => "curvedConnector4",
+        /// `curvedConnector5`
+        CurvedConnector5 => "curvedConnector5",
+    }
+}
+token_enum! {
     /// The values of `slideSize`.
     SlideSize {
         /// `widescreen`
@@ -1297,6 +1316,7 @@ pub mod connector {
     pub use super::HeadEnd;
     pub use super::LineDash;
     pub use super::LineJoin;
+    pub use super::Shape;
 }
 
 pub mod document {

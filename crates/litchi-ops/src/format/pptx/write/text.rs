@@ -125,7 +125,7 @@ fn adjustments(input: &str) -> Result<Box<Adjustments>> {
         return Err(invalid());
     }
     validate_text(input)?;
-    let mut names = std::collections::HashSet::new();
+    let mut names = HashSet::new();
     let mut guides = Vec::new();
     for pair in input.split(',') {
         let (name, formula) = pair.split_once(':').ok_or_else(invalid)?;

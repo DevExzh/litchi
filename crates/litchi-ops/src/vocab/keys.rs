@@ -33,6 +33,9 @@ pub const ACCENT6: PropKey<Color> = PropKey::new("accent6");
 /// `activeTab` (int, read only): workbook in xlsb, xlsx.
 pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
 
+/// `adj` (string): placeholder, shape in pptx.
+pub const ADJ: PropKey<Text> = PropKey::new("adj");
+
 /// `advanceClick` (bool): slide in ppt.
 pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 
@@ -473,6 +476,12 @@ pub const ENABLED: PropKey<bool> = PropKey::new("enabled");
 
 /// `end` (int, read only): formfield, revision in doc.
 pub const END: PropKey<i64> = PropKey::new("end");
+
+/// `endIdx` (int, read only): connector in pptx.
+pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
+
+/// `endShape` (int, read only): connector in pptx.
+pub const END_SHAPE: PropKey<i64> = PropKey::new("endShape");
 
 /// `equalAverage` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const EQUAL_AVERAGE: PropKey<bool> = PropKey::new("equalAverage");
@@ -1418,6 +1427,12 @@ pub const START: PropKey<i64> = PropKey::new("start");
 
 /// `startDate` (string, read only): modernComment in pptx.
 pub const START_DATE: PropKey<Text> = PropKey::new("startDate");
+
+/// `startIdx` (int, read only): connector in pptx.
+pub const START_IDX: PropKey<i64> = PropKey::new("startIdx");
+
+/// `startShape` (int, read only): connector in pptx.
+pub const START_SHAPE: PropKey<i64> = PropKey::new("startShape");
 
 /// `stdDev` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
@@ -3065,6 +3080,14 @@ pub mod connector {
     /// Declared by ppt, pptx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
+    /// `endIdx` (int, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
+
+    /// `endShape` (int, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const END_SHAPE: PropKey<i64> = PropKey::new("endShape");
+
     /// `flipH` (bool), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -3109,9 +3132,21 @@ pub mod connector {
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
+    /// `shape` (enum), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const SHAPE: PropKey<tokens::connector::Shape> = PropKey::new("shape");
+
     /// `shapeType` (string, read only), scoped to the `connector` element.
     /// Declared by ppt.
     pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
+
+    /// `startIdx` (int, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const START_IDX: PropKey<i64> = PropKey::new("startIdx");
+
+    /// `startShape` (int, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const START_SHAPE: PropKey<i64> = PropKey::new("startShape");
 
     /// `tailEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
@@ -6037,6 +6072,10 @@ pub mod pivottable {
 pub mod placeholder {
     use super::*;
 
+    /// `adj` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const ADJ: PropKey<Text> = PropKey::new("adj");
+
     /// `align` (enum), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
     pub const ALIGN: PropKey<tokens::placeholder::Align> = PropKey::new("align");
@@ -7703,6 +7742,10 @@ pub mod shading {
 /// The `shape.*` properties.
 pub mod shape {
     use super::*;
+
+    /// `adj` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const ADJ: PropKey<Text> = PropKey::new("adj");
 
     /// `align` (enum | string), scoped to the `shape` element.
     /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.

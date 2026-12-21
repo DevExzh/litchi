@@ -725,7 +725,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1019,6 +1019,12 @@
           "get": true
         },
         "geometry": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "adj": {
           "type": "string",
           "add": true,
           "set": true,
@@ -1542,6 +1548,12 @@
           "get": true
         },
         "geometry": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "adj": {
           "type": "string",
           "add": false,
           "set": true,
@@ -3543,7 +3555,7 @@
         "connection"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3557,55 +3569,55 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3617,13 +3629,13 @@
         },
         "color": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineWidth": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3642,19 +3654,19 @@
             "sysDashDot",
             "sysDashDotDot"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineJoin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "miterLimit": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3668,7 +3680,7 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3682,8 +3694,47 @@
             "oval",
             "arrow"
           ],
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "shape": {
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3",
+            "bentConnector4",
+            "bentConnector5",
+            "curvedConnector4",
+            "curvedConnector5"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "startShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "startIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endShape": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "endIdx": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

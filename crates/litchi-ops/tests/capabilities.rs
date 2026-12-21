@@ -1105,7 +1105,9 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         },
         "ole" if frame => true,
         "group" if frame || transform => true,
-        "connector" if frame || transform || outline || property == "color" => true,
+        "connector" if frame || transform || outline || matches!(property, "color" | "shape") => {
+            true
+        },
         // PowerPoint derives a table's size from its grid, so only its
         // position is writable through the frame.
         "table"
@@ -1151,6 +1153,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                 | "align"
                 | "fill"
                 | "geometry"
+                | "adj"
                 | "link"
                 | "tooltip"
                 | "underline"
@@ -1257,7 +1260,7 @@ fn pptx_row_add(property: &str) -> bool {
 /// Text-box formatting a shape takes on `add`.
 fn pptx_shape_add(property: &str) -> bool {
     matches!(property, "text" | "x" | "y" | "width" | "height")
-        || (pptx_text_format_set("shape", property) && !matches!(property, "name" | "alt"))
+        || (pptx_text_format_set("shape", property) && property != "alt")
 }
 
 #[cfg(feature = "pptx")]
@@ -1401,6 +1404,8 @@ fn pptx_reports_selection_and_structural_writes() {
             assert_eq!(
                 property.add(),
                 slide_add
+                    || (element.name() == "connector"
+                        && pptx_text_format_set("connector", property.name()))
                     || shape_add
                     || picture_add
                     || comment_add
