@@ -222,3 +222,26 @@ fn worksheet_references_carry_matching_caches() {
     check(&read, path, "values", "7,9,5");
     check(&read, path, "x", "7,9,5");
 }
+
+#[test]
+fn inapplicable_chart_defaults_remain_accepted() {
+    for (file, parent) in hosts() {
+        file.add(parent, chart("column").prop(Key::wire("marker"), "circle"))
+            .unwrap();
+        file.add(
+            parent,
+            chart("area")
+                .prop(Key::wire("smooth"), true)
+                .prop(Key::wire("series.shadow"), "000000-4-315-2-40")
+                .prop(Key::wire("series.outline"), "333333-1")
+                .prop(Key::wire("transparency"), 25),
+        )
+        .unwrap();
+        let added = file.add(parent, chart("line")).unwrap().file;
+        let path = format!("{parent}/chart[1]");
+        let changed = added
+            .set(path.as_str(), props! {Key::wire("scatterStyle")=>"marker"})
+            .unwrap();
+        assert_eq!(added.to_bytes().unwrap(), changed.to_bytes().unwrap());
+    }
+}

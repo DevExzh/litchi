@@ -1214,28 +1214,6 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
-        if (self.appearance.marker.is_some() || self.appearance.marker_size.is_some())
-            && !matches!(
-                variant.kind,
-                Kind::Line | Kind::Scatter | Kind::Radar | Kind::Combo
-            )
-        {
-            return Err(invalid(
-                "markers require line, scatter or radar series",
-                "marker",
-            ));
-        }
-        if self.appearance.smooth.is_some()
-            && !matches!(variant.kind, Kind::Line | Kind::Scatter | Kind::Combo)
-        {
-            return Err(invalid("smooth requires line or scatter series", "smooth"));
-        }
-        if self.appearance.scatter_style.is_some() && variant.kind != Kind::Scatter {
-            return Err(invalid(
-                "scatterStyle requires a scatter chart",
-                "scatterStyle",
-            ));
-        }
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
             spec = spec.with_title(title);
@@ -1948,6 +1926,21 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        // Historical chart-wide options are accepted even when this family
+        // has no matching series. An explicit series edit still checks its type.
+        if let Some(v) = summary.variant
+            && v.kind != Kind::Combo
+            && match key {
+                FormatKey::Marker | FormatKey::MarkerSize => {
+                    !matches!(v.kind, Kind::Line | Kind::Scatter | Kind::Radar)
+                },
+                FormatKey::Smooth => !matches!(v.kind, Kind::Line | Kind::Scatter) || v.three_d,
+                FormatKey::ScatterStyle => v.kind != Kind::Scatter,
+                _ => false,
+            }
+        {
+            return AddProps::default().format(key, value);
+        }
         if matches!(
             key,
             FormatKey::Series(_)
@@ -1962,10 +1955,6 @@ impl ChartEdit {
                     .map(|f| (None, property, f)),
             );
             return Ok(());
-        }
-        if key == FormatKey::ScatterStyle && summary.variant.is_none_or(|v| v.kind != Kind::Scatter)
-        {
-            return Err(invalid("scatterStyle requires a scatter chart", property));
         }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
