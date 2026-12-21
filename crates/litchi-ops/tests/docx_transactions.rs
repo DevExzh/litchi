@@ -1540,3 +1540,27 @@ fn absent_theme_is_omitted_and_cannot_be_set() {
         .unwrap_err();
     assert_eq!(error.code(), Code::PathNotFound);
 }
+
+#[test]
+fn unknown_theme_key_keeps_metadata_warning_policy_without_a_theme() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = litchi_ops::open_bytes(bytes()).unwrap();
+    let props = Props::from_wire([("title", "Hello"), ("theme.bogus", "1")]);
+    let error = file.set("/", props.clone()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("theme.bogus"));
+
+    let mut item = litchi_ops::BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(props);
+    let commit = file
+        .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    let warnings = &commit.value().warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].property_wire(), Some("theme.bogus"));
+    assert_eq!(
+        commit.file().metadata().unwrap().unwrap().title.as_deref(),
+        Some("Hello")
+    );
+}

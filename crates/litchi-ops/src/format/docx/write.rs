@@ -423,7 +423,11 @@ impl Docx {
             || crate::format::metadata::is_root(target)
         {
             let props = Props::from_props(props)?;
-            if crate::format::metadata::is_root(target) && super::theme::requested(&props) {
+            if crate::format::metadata::is_root(target)
+                && props
+                    .iter()
+                    .any(|(key, _)| super::theme::entry(key.as_str()).is_some())
+            {
                 return self.set_theme(&props, snapshot_budget).map(O::from_commit);
             }
             if Self::is_metadata_set(target, &props) {

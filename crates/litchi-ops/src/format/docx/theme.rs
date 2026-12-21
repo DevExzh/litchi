@@ -9,7 +9,7 @@ use litchi_drawingml::theme::{Color, FontSet, Slot, Theme, codec};
 use super::spec::{DOCUMENT_PROPS, DOCUMENT_REGISTRY};
 use super::{Docx, DocxOwner};
 use crate::node::Value;
-use crate::registry::Operation;
+use crate::registry::{Entry, Operation};
 use crate::value::{Base, Scalar};
 use crate::{Code, Error, Props, Result};
 
@@ -66,12 +66,13 @@ impl Docx {
     }
 }
 
-pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(key, _)| {
-        key.as_str()
-            .get(..6)
-            .is_some_and(|p| p.eq_ignore_ascii_case("theme."))
-    })
+pub(super) fn entry(key: &str) -> Option<(usize, Entry<()>)> {
+    let (index, entry) = DOCUMENT_REGISTRY.lookup(key)?;
+    entry
+        .spec
+        .name
+        .starts_with("theme.")
+        .then_some((index, *entry))
 }
 
 impl Docx {
@@ -92,10 +93,7 @@ impl Docx {
         let mut rest = Props::new();
         let mut seen = [false; DOCUMENT_PROPS.len()];
         for (key, value) in props.iter() {
-            let Some((index, entry)) = DOCUMENT_REGISTRY
-                .lookup(key.as_str())
-                .filter(|(_, entry)| entry.spec.name.starts_with("theme."))
-            else {
+            let Some((index, entry)) = entry(key.as_str()) else {
                 rest.push(key.reborrow(), value.reborrow());
                 continue;
             };
