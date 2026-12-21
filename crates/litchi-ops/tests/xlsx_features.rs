@@ -598,6 +598,8 @@ fn validations_autofilter_and_breaks() {
             prop(&file, "/Sheet1/autofilter", "range").as_deref(),
             Some("A1:C10")
         );
+        assert_eq!(prop(&file, "/Sheet1", "rowBreaks").as_deref(), Some("20"));
+        assert_eq!(prop(&file, "/Sheet1", "colBreaks").as_deref(), Some("3"));
         assert_eq!(
             prop(&file, "/Sheet1/rowbreak[1]", "row").as_deref(),
             Some("20")
@@ -1390,4 +1392,107 @@ fn native_excel_controls_survive_a_view_edit_byte_for_byte() {
         prop(&reopen(&changed, false), "/sheet[1]", "freeze").as_deref(),
         Some("C2")
     );
+}
+
+#[test]
+fn merge_and_hyperlink_conflicts_identify_both_operations() {
+    use litchi_ops::Key;
+    let file = workbook();
+    let before = file.to_bytes().unwrap();
+    let add = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "B2")
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("merge"), "B2:C3"),
+        )
+        .unwrap_err();
+    let set = file
+        .set(
+            "/Sheet1/B2",
+            props! {Key::wire("merge") => false, Key::wire("link") => "none"},
+        )
+        .unwrap_err();
+    for error in [add, set] {
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.property_wire(), Some("merge"));
+        assert!(error.message().contains("merge") && error.message().contains("hyperlink"));
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn read_only_workbook_and_sheet_keys_are_distinct_from_unknown_keys() {
+    let file = workbook();
+    for (path, key) in [
+        ("/", "workbook.codeName"),
+        ("/", "calc.fullCalcOnLoad"),
+        ("/Sheet1", "paperSize"),
+        ("/Sheet1", "rowBreaks"),
+        ("/Sheet1", "protection.salt"),
+    ] {
+        let error = file
+            .set(path, props! {litchi_ops::Key::wire(key) => "x"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("read-only"), "{error}");
+    }
+    let unknown = file
+        .set("/Sheet1", props! {litchi_ops::Key::wire("unknownKey") => 1})
+        .unwrap_err();
+    assert!(!unknown.message().contains("read-only"));
+}
+
+#[test]
+fn cell_add_accepts_lock_link_and_merge_assignments() {
+    use litchi_ops::Key;
+    let linked = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A1")
+                .prop(Key::wire("value"), "site")
+                .prop(Key::wire("locked"), false)
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("tooltip"), "visit")
+                .prop(Key::wire("display"), "site"),
+        )
+        .unwrap()
+        .file;
+    let merged = linked
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A2")
+                .prop(Key::wire("value"), "merged")
+                .prop(Key::wire("merge"), "A2:B2"),
+        )
+        .unwrap()
+        .file;
+    let styled = merged
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A3")
+                .prop(Key::wire("clear"), true)
+                .prop(Key::wire("font.bold"), true),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        let file = reopen(&styled, eager);
+        for (path, key, value) in [
+            ("/Sheet1/A1", "protection.locked", "false"),
+            ("/Sheet1/A1", "link", "https://example.org/"),
+            ("/Sheet1/A1", "tooltip", "visit"),
+            ("/Sheet1/hyperlink[1]", "display", "site"),
+            ("/Sheet1/A2", "merge", "A2:B2"),
+            ("/Sheet1/A3", "empty", "true"),
+            ("/Sheet1/A3", "font.bold", "true"),
+        ] {
+            assert_eq!(prop(&file, path, key).as_deref(), Some(value), "{key}");
+        }
+    }
 }

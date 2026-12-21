@@ -288,6 +288,80 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "calc.fullCalcOnLoad": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "calc.refMode": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.backupFile": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.codeName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.dateCompatibility": {
+          "type": "bool",
+          "aliases": [
+            "datecompatibility"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.filterPrivacy": {
+          "type": "bool",
+          "aliases": [
+            "filterprivacy"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "aliases": [
+            "showobjects"
+          ],
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "aliases": [
+            "lockstructure"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "aliases": [
+            "lockwindows"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -484,6 +558,60 @@
           ],
           "add": false,
           "set": true,
+          "get": true
+        },
+        "paperSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fitToPage": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rowBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "passwordHash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.algorithm": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.hash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.salt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.spinCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         },
         "merge": {
@@ -1206,7 +1334,7 @@
         "merge": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1295,21 +1423,21 @@
         "display": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "link": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1331,7 +1459,7 @@
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
