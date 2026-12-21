@@ -410,3 +410,146 @@ fn numeric_categories_and_sparse_values_retain_formats_and_indices() {
         .file;
     check_caches(&ranged);
 }
+
+#[test]
+fn secondary_axes_retain_their_own_scale_when_changing_chart_type() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let value = format!("{path}/axis[@role=value]");
+        let second = format!("{path}/axis[@role=value2]");
+        let f = file
+            .add(
+                parent,
+                chart("column")
+                    .prop(Key::wire("secondaryAxis"), "2")
+                    .prop(Key::wire("majorTickMark"), "cross")
+                    .prop(Key::wire("axisMin"), 1),
+            )
+            .unwrap()
+            .file;
+        check(&f, &path, "majorTickMark", "cross");
+        let f = f
+            .set(
+                &second,
+                props! {
+                    Key::wire("min")=>10,
+                    Key::wire("max")=>500,
+                    Key::wire("title")=>"Second",
+                    Key::wire("logBase")=>10
+                },
+            )
+            .unwrap();
+        let f = f
+            .set(&path, props! {Key::wire("chartType")=>"line"})
+            .unwrap();
+        let f = f
+            .set(&path, props! {Key::wire("chartType")=>"bar"})
+            .unwrap();
+        let reopened = open_bytes(f.to_bytes().unwrap()).unwrap();
+        check(&reopened, &path, "chartType", "bar");
+        check(&reopened, &value, "min", "1");
+        check(&reopened, &second, "min", "10");
+        check(&reopened, &second, "max", "500");
+        check(&reopened, &second, "title", "Second");
+        check(&reopened, &second, "logBase", "10");
+        check(
+            &reopened,
+            &format!("{path}/series[2]"),
+            "secondaryAxis",
+            "true",
+        );
+    }
+}
+
+#[test]
+fn mixed_axis_and_series_chart_settings_publish_together() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let f = file.add(parent, chart("line")).unwrap().file;
+        let f = f
+            .set(
+                &path,
+                props! {
+                    Key::wire("marker.color")=>"114477",
+                    Key::wire("dash")=>"dash",
+                    Key::wire("axisFont")=>"11:447711:Calibri",
+                    Key::wire("axisMin")=>1,
+                    Key::wire("minorUnit")=>2,
+                    Key::wire("vtitle")=>"Quantity"
+                },
+            )
+            .unwrap();
+        let reopened = open_bytes(f.to_bytes().unwrap()).unwrap();
+        let value = format!("{path}/axis[@role=value]");
+        check(&reopened, &value, "min", "1");
+        check(&reopened, &value, "title", "Quantity");
+        check(&reopened, &value, "axisFont", "Calibri");
+        check(
+            &reopened,
+            &format!("{path}/series[1]"),
+            "markerColor",
+            "#114477",
+        );
+    }
+}
+
+#[test]
+fn chart_properties_suggest_known_spellings_and_require_axes_for_gridlines() {
+    use litchi_ops::Code;
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let pie = file.add(parent, chart("pie")).unwrap().file;
+        for (key, target) in [("titel", "title"), ("colr", "colors")] {
+            let err = pie.set(&path, props! {Key::wire(key) => "X"}).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(
+                err.suggestion(),
+                Some(format!("did you mean '{target}'?").as_str())
+            );
+        }
+        for key in ["gridlines", "minorGridlines"] {
+            for value in ["false", "true", "008844:1"] {
+                let err = file
+                    .add(parent, chart("pie").prop(Key::wire(key), value))
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                let err = pie
+                    .set(&path, props! {Key::wire(key) => value})
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+            }
+        }
+    }
+}
+
+#[test]
+fn scale_and_gridline_edits_preserve_formatting_outside_the_chart_spec() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let axis = format!("{path}/axis[@role=value]");
+        let added = file.add(parent, chart("column")).unwrap().file;
+        let custom = added
+            .set(&axis, props! {Key::wire("format")=>"0.00"})
+            .unwrap();
+        for source in [&added, &custom] {
+            let changed = source
+                .set(
+                    &path,
+                    props! {
+                        Key::wire("axisMin")=>1, Key::wire("axisMax")=>9,
+                        Key::wire("majorUnit")=>2, Key::wire("gridlines")=>"false",
+                        Key::wire("minorGridlines")=>"true"
+                    },
+                )
+                .unwrap();
+            let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+            check(&reopened, &axis, "min", "1");
+            check(&reopened, &axis, "max", "9");
+            check(&reopened, &axis, "majorUnit", "2");
+            check(&reopened, &axis, "majorGridlines", "false");
+            check(&reopened, &axis, "minorGridlines", "true");
+        }
+        let changed = custom.set(&path, props! {Key::wire("axisMax")=>9}).unwrap();
+        check(&changed, &axis, "format", "0.00");
+    }
+}

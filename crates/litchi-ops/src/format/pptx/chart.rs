@@ -24,7 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind};
+use super::spec::{CHART_WRITE_TABLE, ChartSetter, Kind};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -114,6 +114,7 @@ impl Pptx {
                 )
                 .with_property_wire(entry.spec.name));
             }
+            let entry = shared::axis::input(&entry);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::X | ChartSetter::Y | ChartSetter::Width | ChartSetter::Height => {
@@ -170,7 +171,7 @@ impl Pptx {
         let source = self.editable_owner()?;
         let base = eager(&source, self.0.ooxml_limits)?;
         props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
-        let spec = props.into_spec()?;
+        let (spec, axes) = props.into_chart()?;
         let bounds = (
             geometry[0].unwrap_or(DEFAULT_BOUNDS.0),
             geometry[1].unwrap_or(DEFAULT_BOUNDS.1),
@@ -189,7 +190,7 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let id = edit.add_chart(slide, &spec, &name, bounds)?;
+        let id = edit.add_chart_with_axes(slide, &spec, &name, bounds, &axes)?;
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Chart)?;
         let (target, patch) = edit.commit()?.into_parts();
@@ -433,6 +434,7 @@ fn admit_set(
                     .resolve(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 let name = entry.spec.name;
+                let entry = shared::axis::input(&entry);
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
                     match setter {
@@ -518,40 +520,21 @@ fn admit_set(
                 edit.set_series(Some(*index), key.as_str(), value)?;
             },
             SetTarget::Axis(id) => {
-                let (_, entry) = AXIS_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                let entry = shared::axis::resolve(key.as_str())?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
-                    match setter {
-                        AxisSetter::Title => edit.axis_titles.push((*id, text(scalar))),
-                        AxisSetter::Min | AxisSetter::Max => {
-                            let summary = chart(&mut summary)?;
-                            let axis =
-                                summary.axes.iter().find(|axis| axis.id == *id).ok_or_else(
-                                    || error(Code::PathNotFound, "the axis is missing"),
-                                )?;
-                            edit.axis_bound(
-                                axis,
-                                matches!(setter, AxisSetter::Max),
-                                number(scalar),
-                            )?;
-                        },
-                    }
-                    Ok(())
+                    let summary = chart(&mut summary)?;
+                    let axis = summary
+                        .axes
+                        .iter()
+                        .find(|axis| axis.id == *id)
+                        .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
+                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                 })?;
             },
         }
     }
     Ok((edit, geometry))
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(value)) => Some(value),
-        Some(Scalar::Int(value)) => Some(value as f64),
-        _ => None,
-    }
 }
 
 fn chart_summary(file: &Pptx, tree: &TreeItem) -> Result<Arc<Summary>> {

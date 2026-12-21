@@ -191,6 +191,85 @@ fn edits_find_axes_with_negative_producer_ids() {
 }
 
 #[test]
+fn axis_edits_keep_extensions_and_schema_order() {
+    use super::AxisChange as C;
+    use crate::chart::axis::BuiltInUnit;
+    let ext = r#"<c:extLst><c:ext uri="opaque"><x:future keep='yes' /></c:ext></c:extLst>"#;
+    let xml=std::str::from_utf8(CHART).unwrap()
+        .replace("</c:scaling>",&format!("{ext}</c:scaling>"))
+        .replace("</c:valAx>",&format!("{ext}</c:valAx>"))
+        .replace(r#"<c:crossAx val="1"/>"#,r#"<c:txPr><a:bodyPr wrap="none"/><a:p><a:pPr><a:defRPr b="1"><a:latin typeface="Old"/><x:keep /></a:defRPr></a:pPr></a:p></c:txPr><c:crossAx val="1"/>"#);
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    for change in [
+        C::DisplayUnits(Some(BuiltInUnit::Millions)),
+        C::MinorUnit(5.),
+        C::MajorUnit(20.),
+        C::CrossesAt(10.),
+        C::Rotation(-2700000),
+        C::Font(
+            Some(1100),
+            Some("FF0000".parse().unwrap()),
+            Some("A & B".into()),
+        ),
+        C::Format("#,##0".into()),
+        C::MinorGridlines(true),
+        C::MajorGridlines(true),
+        C::LogBase(Some(10.)),
+    ] {
+        edit.set_axis_property(2, &change).unwrap();
+    }
+    edit.set_axis_range(2, Some(1.), Some(100.)).unwrap();
+    assert!(edit.set_axis_property(1, &C::MajorUnit(5.)).is_err());
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert_eq!(xml.matches(ext).count(), 3);
+    assert!(xml.contains(r#"<a:defRPr b="1" sz="1100">"#));
+    assert!(xml.contains(r#"<a:latin typeface="A &amp; B"/><x:keep />"#));
+    let mut rest = xml.split_once("<c:valAx>").unwrap().1;
+    assert!(!rest.contains("<c:crosses "));
+    for tag in [
+        "logBase",
+        "orientation",
+        "max",
+        "min",
+        "extLst",
+        "delete",
+        "axPos",
+        "majorGridlines",
+        "minorGridlines",
+        "numFmt",
+        "txPr",
+        "crossAx",
+        "crossesAt",
+        "crossBetween",
+        "majorUnit",
+        "minorUnit",
+        "dispUnits",
+        "extLst",
+    ] {
+        rest = rest
+            .split_once(&format!("<c:{tag}"))
+            .unwrap_or_else(|| panic!("missing or misplaced {tag}"))
+            .1;
+    }
+}
+
+#[test]
+fn axis_rotation_decodes_integer_spellings_and_skips_automatic_rotation() {
+    for (rot, expected) in [(" -00&#50;700000 ", Some(-2_700_000)), ("-60000000", None)] {
+        let xml = std::str::from_utf8(CHART).unwrap().replace(
+            r#"<c:crossAx val="1"/>"#,
+            &format!(r#"<c:txPr><a:bodyPr rot="{rot}"/><a:p/></c:txPr><c:crossAx val="1"/>"#),
+        );
+        let chart = Package::from_xml(xml.into_bytes()).unwrap();
+        assert_eq!(
+            chart.value().plot_area.axes[1].common().label_rotation(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn series_insertions_follow_schema_order_and_keep_extensions() {
     use super::SeriesFormat as F;
     use crate::chart::series::{ErrorBarValueType, TrendlineType};
@@ -269,5 +348,101 @@ fn trend_and_error_bar_edits_keep_unassigned_children() {
     assert_eq!(
         edit.commit().unwrap().package().xml_bytes(),
         expected.as_bytes()
+    );
+}
+
+#[test]
+fn series_and_axes_share_prefixes_and_worksheet_spelling() {
+    use super::{AxisChange, SeriesFormat};
+    let raw = std::str::from_utf8(CHART)
+        .unwrap()
+        .replace(
+            "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"",
+            "xmlns:a=\"urn:other\"",
+        )
+        .replace("c:", "plot:")
+        .replace("xmlns:c=", "xmlns:plot=");
+    let mut edit = Package::from_xml(raw.into_bytes()).unwrap().edit();
+    edit.use_worksheet_spelling();
+    let color = "123456".parse().unwrap();
+    edit.format_series(Some(0), SeriesFormat::Outline(Some(color)))
+        .unwrap();
+    edit.format_series(None, SeriesFormat::Dash(crate::line::PresetDash::SystemDot))
+        .unwrap();
+    edit.set_axis_property(
+        2,
+        &AxisChange::Font(Some(1100), Some(color), Some("Test".into())),
+    )
+    .unwrap();
+    edit.set_axis_property(2, &AxisChange::MinorUnit(2.0))
+        .unwrap();
+    edit.set_axis_property(1, &AxisChange::Visible(false))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"xmlns:a="urn:other""#));
+    assert_eq!(xml.matches("xmlns:dml=").count(), 1);
+    assert!(xml.contains(r#"<dml:prstDash val="sysDot"/>"#));
+    assert_eq!(
+        xml.matches(r#"<dml:srgbClr val="123456"></dml:srgbClr>"#)
+            .count(),
+        2
+    );
+    assert!(xml.contains(r#"<plot:minorUnit val="2"></plot:minorUnit>"#));
+    assert!(xml.contains(r#"<plot:delete val="1"></plot:delete>"#));
+    assert!(xml.contains(r#"<x:payload keep="1"/>"#));
+}
+
+#[test]
+fn range_edits_use_one_scaling_element_and_preserve_opaque_content() {
+    let xml = std::str::from_utf8(CHART).unwrap().replace(
+        r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        "<c:scaling/>",
+    );
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    edit.set_axis_range(2, Some(1.), Some(30.)).unwrap();
+    let first = edit.commit().unwrap().into_package();
+    let xml = std::str::from_utf8(first.xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:scaling><c:max val="30"/><c:min val="1"/></c:scaling>"#));
+    let mut edit = first.edit();
+    edit.set_axis_range(2, Some(5.), None).unwrap();
+    edit.set_axis_range(2, None, Some(40.)).unwrap();
+    let final_chart = edit.commit().unwrap().into_package();
+    let xml = std::str::from_utf8(final_chart.xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:scaling><c:max val="40"/></c:scaling>"#));
+    assert!(xml.contains(r#"<x:payload keep="1"/>"#));
+    let reopened = Package::from_xml(xml.as_bytes()).unwrap();
+    for source in [&final_chart, &reopened] {
+        let crate::chart::Axis::Value(value) = &source.value().plot_area.axes[1] else {
+            panic!("expected a value axis");
+        };
+        assert_eq!((value.min, value.max), (None, Some(40.)));
+    }
+}
+
+#[test]
+fn worksheet_axis_fields_preserve_source_offsets_and_schema_order() {
+    use super::{AxisChange as C, apply_worksheet_axis_changes};
+    let input = std::str::from_utf8(CHART).unwrap().replace(
+        r#"<c:crossAx val="1"/>"#,
+        r#"<c:numFmt sourceLinked="1" x:keep="a" formatCode="General"/><c:crossAx val="1"/>"#,
+    );
+    let changes = [
+        (2, C::MinorUnit(1.)),
+        (2, C::MajorUnit(5.)),
+        (2, C::Format("0 & 1".into())),
+        (2, C::MinorGridlines(true)),
+        (2, C::MajorGridlines(true)),
+        (2, C::Visible(false)),
+    ];
+    let output = apply_worksheet_axis_changes(input.into_bytes(), &changes).unwrap();
+    let text = std::str::from_utf8(&output).unwrap();
+    assert!(text.contains(r#"<c:majorGridlines></c:majorGridlines><c:minorGridlines></c:minorGridlines><c:numFmt sourceLinked="0" x:keep="a" formatCode="0 &amp; 1"></c:numFmt>"#));
+    assert!(
+        text.contains(r#"<c:majorUnit val="5"></c:majorUnit><c:minorUnit val="1"></c:minorUnit>"#)
+    );
+    assert_eq!(
+        output,
+        apply_worksheet_axis_changes(output.clone(), &changes).unwrap()
     );
 }
