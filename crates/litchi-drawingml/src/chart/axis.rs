@@ -592,7 +592,9 @@ impl AxisCommon {
                         && path.get(matched).copied() == Some(e.local_name().as_ref())
                     {
                         if matched + 1 == path.len() {
-                            let attr = e.try_get_attribute(key).ok()??;
+                            let attr = litchi_ooxml_common::xml::attributes::first_wins(e)
+                                .flatten()
+                                .find(|a| a.key.as_ref() == key)?;
                             return Some(
                                 crate::lexical::string(&attr, reader.decoder())
                                     .ok()?

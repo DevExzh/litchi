@@ -660,6 +660,7 @@ impl Xlsx {
                 )
                 .with_property_wire(entry.spec.name));
             }
+            let value = shared::axis::chart_input(entry.spec.name, value);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
@@ -1217,6 +1218,7 @@ impl Xlsx {
                         .resolve(key.as_str())
                         .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
+                    let value = shared::axis::chart_input(entry.spec.name, value);
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
                         match setter {

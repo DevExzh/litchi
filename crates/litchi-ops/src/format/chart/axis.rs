@@ -91,6 +91,27 @@ pub(super) const fn extend<const N: usize>(
 }
 pub(super) const N_FORMAT: usize = 36 + CHART.len();
 
+/// OfficeCLI also accepts switches for chart-level logarithmic scaling.
+pub(crate) fn chart_input<'a>(
+    key: &str,
+    value: &'a crate::PropValue<'a>,
+) -> &'a crate::PropValue<'a> {
+    use crate::PropValue;
+    if key == "logBase" {
+        match value {
+            PropValue::Bool(true) => return &PropValue::Int(10),
+            PropValue::Bool(false) => return &PropValue::Int(0),
+            PropValue::Text(t) => match t.trim().to_ascii_lowercase().as_str() {
+                "true" | "yes" | "log" => return &PropValue::Int(10),
+                "false" | "none" | "linear" => return &PropValue::Int(0),
+                _ => {},
+            },
+            _ => {},
+        }
+    }
+    value
+}
+
 fn roles(key: &str, v: &Change) -> &'static [Role] {
     match key {
         "catAxisVisible" | "catAxisLine" | "labelOffset" | "tickLabelSkip" => &[Role::Category],
@@ -235,6 +256,11 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
             Some(Some(line)) => Some(line),
             _ => return Err(bad()),
         }),
+        "axisFont"
+            if !text.contains(':') && !text.trim().is_empty() && text.parse::<f64>().is_err() =>
+        {
+            Change::Font(None, None, Some(text.to_owned()))
+        },
         "axisFont" => {
             let mut fields = text.split(':').map(str::trim);
             let mut next = || fields.next().filter(|s| !s.is_empty());
@@ -292,6 +318,14 @@ pub(crate) fn chart_changes(
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     let change = parse(key, value)?;
+    if changes.iter().any(|(_, existing)| {
+        matches!(
+            (existing, &change),
+            (Change::CrossesAt(_), Change::Crosses(_)) | (Change::Crosses(_), Change::CrossesAt(_))
+        )
+    }) {
+        return Err(invalid("choose crosses or crossesAt", key));
+    }
     for &role in roles(key, &change) {
         let id = if let Some(s) = summary {
             let axis = s.axis(role).ok_or_else(|| unsupported(key))?;

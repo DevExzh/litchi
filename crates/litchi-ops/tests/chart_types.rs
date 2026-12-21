@@ -485,8 +485,27 @@ fn shared_chart_axes_round_trip() {
         ] {
             assert_eq!(prop(&f, &cat, k).as_deref(), Some(v), "{cat} {k}");
         }
-        let f=ok(f.set(&chart,props!{Key::wire("crossesAt")=>10,Key::wire("valAxisVisible")=>true,Key::wire("axisMin")=>1,Key::wire("axisMax")=>1000,Key::wire("catAxisLine")=>"112233:1",Key::wire("valAxisLine")=>"none"}));
-        let f=ok(f.set(&val,props!{Key::wire("format")=>"0.0",Key::wire("majorGridlines")=>false,Key::wire("minorGridlines")=>true,Key::wire("labelRotation")=>45,Key::wire("logBase")=>10}));
+        let f = ok(f.set(
+            &chart,
+            props! {
+                Key::wire("crossesAt") => 10,
+                Key::wire("valAxisVisible") => true,
+                Key::wire("axisMin") => 1,
+                Key::wire("axisMax") => 1000,
+                Key::wire("catAxisLine") => "112233:1",
+                Key::wire("valAxisLine") => "none",
+            },
+        ));
+        let f = ok(f.set(
+            &val,
+            props! {
+                Key::wire("format") => "0.0",
+                Key::wire("majorGridlines") => false,
+                Key::wire("minorGridlines") => true,
+                Key::wire("labelRotation") => 45,
+                Key::wire("logBase") => 10,
+            },
+        ));
         let f = reopen(&f, true);
         assert_eq!(prop(&f, &chart, "crosses"), None);
         assert_eq!(prop(&f, &chart, "crossesAt").as_deref(), Some("10"));
@@ -511,4 +530,45 @@ fn shared_chart_axes_round_trip() {
                 .is_err()
         );
     }
+}
+
+#[cfg(feature = "xlsb")]
+#[test]
+fn binary_chart_uses_drawingml_axis_properties() {
+    use litchi_ops::Key;
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb");
+    let book = ok(litchi_ops::open_bytes(bytes.to_vec()));
+    let chart = "/Line_013/chart[1]";
+    let axis = "/Line_013/chart[1]/axis[@role=value]";
+    let f = ok(book.set(
+        chart,
+        props! {
+            Key::wire("axisorientation") => "maxMin",
+            Key::wire("valaxisvisible") => true,
+            Key::wire("majorunit") => 20,
+            Key::wire("minorunit") => 5,
+        },
+    ));
+    let f = ok(f.set(
+        axis,
+        props! {
+            Key::wire("dispUnits") => "thousands",
+            Key::wire("labelRotation") => -45,
+        },
+    ));
+    let read = reopen(&f, true);
+    for (key, expected) in [
+        ("majorUnit", "20"),
+        ("minorUnit", "5"),
+        ("axisOrientation", "maxMin"),
+        ("dispUnits", "thousands"),
+        ("labelRotation", "-45"),
+    ] {
+        assert_eq!(prop(&read, axis, key).as_deref(), Some(expected), "{key}");
+    }
+    assert!(
+        book.set("/Pie_013/chart[1]", props! {Key::wire("axisVisible")=>true})
+            .is_err()
+    );
 }

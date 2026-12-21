@@ -458,7 +458,11 @@ impl Xlsb {
         let mut changes = Vec::new();
         let mut seen = [false; 5];
         // majorUnit is admitted and charged by the axis edit below.
-        if !props.iter().any(|(key, _)| key.as_str() == "majorUnit") {
+        if props.len() != 1
+            || !props
+                .iter()
+                .any(|(key, _)| key.as_str().eq_ignore_ascii_case("majorUnit"))
+        {
             appearance::check_staged(props, size_of_val(&titles), limits, FileFormat::Xlsb)?;
         }
         for (key, value) in props.iter() {
@@ -467,6 +471,7 @@ impl Xlsb {
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(name))
             {
+                let value = crate::format::chart::axis::chart_input(spec.name, value);
                 value.with_coerced(spec.ty, |scalar| {
                     crate::format::chart::axis::chart_changes(
                         &mut changes,
@@ -479,7 +484,7 @@ impl Xlsb {
             }
             let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
                 .iter()
-                .position(|&v| v == name)
+                .position(|v| v.eq_ignore_ascii_case(name))
             else {
                 return Err(error(
                     Code::InvalidArgument,
@@ -529,7 +534,15 @@ impl Xlsb {
                 }
                 if slot == 4 {
                     if props.len() != 1 {
-                        return Err(error(Code::InvalidArgument, "set majorUnit on its own"));
+                        value.with_coerced(crate::value::ValueType::Number, |scalar| {
+                            crate::format::chart::axis::chart_changes(
+                                &mut changes,
+                                Some(summary),
+                                "majorUnit",
+                                scalar,
+                            )
+                        })?;
+                        continue;
                     }
                     let at = summary
                         .axes
@@ -632,12 +645,12 @@ impl Xlsb {
         };
         if kind == Kind::Chart
             && props.iter().any(|(key, _)| {
-                matches!(
-                    key.as_str(),
-                    "axisTitle" | "catTitle" | "axisMin" | "axisMax" | "majorUnit"
-                ) || crate::format::chart::axis::CHART
+                ["axisTitle", "catTitle", "axisMin", "axisMax", "majorUnit"]
                     .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+                    .any(|name| name.eq_ignore_ascii_case(key.as_str()))
+                    || crate::format::chart::axis::CHART
+                        .iter()
+                        .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
             })
         {
             return self

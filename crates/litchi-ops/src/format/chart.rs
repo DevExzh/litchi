@@ -1117,6 +1117,18 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
+        if matches!(variant.kind, Kind::Pie | Kind::Doughnut)
+            && (self.category_axis_title.is_some()
+                || self.value_axis_title.is_some()
+                || self.appearance.axis_min.is_some()
+                || self.appearance.axis_max.is_some()
+                || self.appearance.major_unit.is_some())
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "the chart has no axes",
+            ));
+        }
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
             spec = spec.with_title(title);
@@ -1837,6 +1849,23 @@ impl ChartEdit {
                 Some(summary),
                 axis::CHART[i as usize].name,
                 value,
+            );
+        }
+        if !summary.extended
+            && matches!(key, FormatKey::Gridlines | FormatKey::MinorGridlines)
+            && let Some(Scalar::Text(text)) = value
+            && let toggle @ (None | Some(None)) = gridline(text, property)?
+        {
+            let name = if key == FormatKey::Gridlines {
+                "majorGridlines"
+            } else {
+                "minorGridlines"
+            };
+            return axis::chart_changes(
+                &mut self.axis_changes,
+                Some(summary),
+                name,
+                Some(Scalar::Bool(toggle.is_some())),
             );
         }
         if !summary.extended

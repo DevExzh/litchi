@@ -144,9 +144,23 @@ impl Part {
         let table = if axis { &AXIS } else { &SERIES };
         // Mixed assignments and free-form formats use the shared axis editor.
         if axis
-            && props.iter().any(|(k, _)| {
+            && props.iter().any(|(k, v)| {
                 table.lookup(k.as_str()).is_none()
-                    || k.as_str().eq_ignore_ascii_case("format") && props.len() == 1
+                    || k.as_str().eq_ignore_ascii_case("format")
+                        && !matches!(
+                            v.as_text(),
+                            Some(
+                                "General"
+                                    | "0"
+                                    | "0.0"
+                                    | "0.00"
+                                    | "#,##0"
+                                    | "#,##0.00"
+                                    | "0%"
+                                    | "0.0%"
+                                    | "0.00%"
+                            )
+                        )
             })
         {
             return Ok(None);
