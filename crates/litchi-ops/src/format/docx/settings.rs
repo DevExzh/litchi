@@ -143,9 +143,11 @@ pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Re
                         recalc = true;
                         return Ok(());
                     },
-                    ("compatibility.mode", Some(Scalar::Text(s))) => {
-                        Setting::compatibility_mode(s)?
-                    },
+                    ("compatibility.mode", Some(Scalar::Text(s))) => Setting::compatibility_mode(s)
+                        .map_err(|error| match error.refusal() {
+                            Some(refusal) => Error::new(Code::InvalidValue, refusal.reason()),
+                            None => error.into(),
+                        })?,
                     ("defaultTabStop", Some(Scalar::Text(s))) => Setting::DefaultTabStop(
                         super::nested::twips_length(s.trim())
                             .filter(|&v| v <= 32767)
