@@ -16,7 +16,8 @@ use std::{borrow::Cow, sync::Arc};
 pub(crate) struct Part {
     summary: LazySummary,
     pub(crate) digest: [u8; 32],
-    properties: Option<Properties>,
+    properties: std::sync::OnceLock<Option<Properties>>,
+    read_plot: fn(&[u8]) -> Option<Properties>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +74,10 @@ fn positive(value: Scalar<'_>) -> Result<f64> {
     Ok(v)
 }
 impl Part {
-    pub(crate) fn new(xml: Vec<u8>, properties: Option<Properties>) -> Self {
+    pub(crate) fn new(xml: Vec<u8>, read_plot: fn(&[u8]) -> Option<Properties>) -> Self {
         Self {
-            properties,
+            read_plot,
+            properties: std::sync::OnceLock::new(),
             digest: Sha256::digest(&xml).into(),
             summary: LazySummary::new(xml),
         }
@@ -84,8 +86,16 @@ impl Part {
         self.summary.get()
     }
 
+    // The shared chart reader is sufficient for series edits. Only project
+    // the worksheet-specific plot information when a read or axis edit needs it.
+    fn properties(&self) -> Option<&Properties> {
+        self.properties
+            .get_or_init(|| (self.read_plot)(&self.summary.xml))
+            .as_ref()
+    }
+
     pub(crate) fn axis(&self, id: u32, index: usize) -> Option<Value<'_>> {
-        let a = self.properties.as_ref()?.axes.get(&id)?;
+        let a = self.properties()?.axes.get(&id)?;
         match index {
             4 => a.visible.map(Value::Bool),
             5 => a.major_gridlines.map(Value::Bool),
@@ -97,7 +107,10 @@ impl Part {
         }
     }
     pub(crate) fn series(&self, id: u32, index: usize) -> Option<Value<'_>> {
-        let s = self.properties.as_ref()?.series.get(&id)?;
+        if !(4..=9).contains(&index) {
+            return None;
+        }
+        let s = self.properties()?.series.get(&id)?;
         match index {
             4 => text(&s.marker),
             5 => s.marker_size.map(|v| Value::Int(v.into())),
@@ -132,7 +145,7 @@ impl Part {
                 "the chart has no unique editable plot child of this kind",
             )
         };
-        let extra = self.properties.as_ref().ok_or_else(unavailable)?;
+        let extra = self.properties().ok_or_else(unavailable)?;
         let summary = self.get()?;
         let mut a = Axis::default();
         let mut seen = [false; 6];

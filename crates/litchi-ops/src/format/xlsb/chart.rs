@@ -305,10 +305,9 @@ pub(super) fn list(sheet: &Sheet) -> Result<Vec<ChartItem>> {
         .map(|(index, part)| ChartItem {
             chart: u32::try_from(index).unwrap_or(u32::MAX),
             cells: cells(part.placement),
-            part: Arc::new({
-                let extra = xlsb::drawing::edit::plot_properties(&part.xml).ok();
-                plot::Part::new(part.xml, extra)
-            }),
+            part: Arc::new(plot::Part::new(part.xml, |xml| {
+                xlsb::drawing::edit::plot_properties(xml).ok()
+            })),
             child: 0,
         })
         .collect())

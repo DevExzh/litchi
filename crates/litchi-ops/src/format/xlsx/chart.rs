@@ -546,8 +546,9 @@ impl Xlsx {
             })
         })?;
         Ok(xml.map(|xml| {
-            let extra = xlsx::drawing::edit::plot_properties(&xml).ok();
-            Arc::new(plot::Part::new(xml, extra))
+            Arc::new(plot::Part::new(xml, |xml| {
+                xlsx::drawing::edit::plot_properties(xml).ok()
+            }))
         }))
     }
 
@@ -1464,7 +1465,12 @@ impl Xlsx {
             let mut drawing = source.edit_drawings_with_options(
                 super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
             )?;
-            drawing.format_series(sheet, item.part.digest, index, &formats)?;
+            drawing
+                .format_series(sheet, item.part.digest, index, &formats)
+                .map_err(|err| match err {
+                    xlsx::Error::Drawing(e) => shared::native(e, edit.formats[0].1),
+                    other => Error::from(other),
+                })?;
             let commit = drawing.commit()?;
             let changed = commit.diagnostics().changed();
             let charge = commit.patch().retained_bytes();

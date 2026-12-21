@@ -99,10 +99,10 @@ fn chart_and_series_formatting_round_trip() {
         check(&read, &first, "markerColor", "#DD0044");
         check(&read, &path, "showMarker", "true");
         check(&read, &path, "trendline", "poly");
-        assert!(
-            read.set(first.as_str(), props! {Key::wire("invertIfNeg")=>true})
-                .is_err()
-        );
+        let invalid = read
+            .set(first.as_str(), props! {Key::wire("invertIfNeg")=>true})
+            .unwrap_err();
+        assert_eq!(invalid.code(), litchi_ops::Code::InvalidValue);
         assert!(
             read.set(first.as_str(), props! {Key::wire("markerSize")=>73})
                 .is_err()

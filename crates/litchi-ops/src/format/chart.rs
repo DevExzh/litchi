@@ -1801,7 +1801,7 @@ fn marker_name(style: MarkerStyle) -> &'static str {
 /// edits the chart (a title `set`) never decodes it twice.
 #[derive(Debug)]
 pub(crate) struct LazySummary {
-    xml: Vec<u8>,
+    pub(super) xml: Vec<u8>,
     summary: std::sync::OnceLock<std::sync::Arc<Summary>>,
 }
 
@@ -1889,7 +1889,7 @@ pub(crate) struct Edited {
     pub(crate) spec: Option<Spec>,
 }
 
-fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
+pub(super) fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
     let code = drawing_code(&error, Code::InvalidValue, Code::CorruptFile);
     Error::new(code, error.to_string()).with_property_wire(property)
 }
