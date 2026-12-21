@@ -741,7 +741,7 @@ impl Element {
                 let style = body
                     .common_style(reader, &slide, range.clone())
                     .unwrap_or_default();
-                let format = CharacterStyle::common(body, range, &style, include_defaults);
+                let (format, _) = CharacterStyle::common(body, range, &style, include_defaults);
                 let (font, east_asian) = fonts(node.file(), &style)?;
                 let click = run_click(node)?
                     .filter(|((start, end), _)| *start == piece.start && *end == piece.end);
@@ -891,7 +891,7 @@ impl CharacterStyle {
         range: std::ops::Range<usize>,
         s: &litchi_ppt::text_edit::TextStyle,
         include_defaults: bool,
-    ) -> Self {
+    ) -> (Self, u32) {
         let masks = if include_defaults {
             u32::MAX
         } else {
@@ -901,14 +901,17 @@ impl CharacterStyle {
                 .fold(0, |m, r| m | r.format.masks())
         };
         let cf = s.character;
-        Self {
-            bold: cf.bold.filter(|v| *v || masks & 1 != 0),
-            italic: cf.italic.filter(|v| *v || masks & 2 != 0),
-            underline: cf.underline.filter(|v| *v || masks & 4 != 0),
-            size: cf.size.and_then(|n| i16::try_from(n).ok()),
-            baseline: s.baseline.filter(|v| *v != 0 || masks & 0x80000 != 0),
-            rgb: cf.color,
-        }
+        (
+            Self {
+                bold: cf.bold.filter(|v| *v || masks & 1 != 0),
+                italic: cf.italic.filter(|v| *v || masks & 2 != 0),
+                underline: cf.underline.filter(|v| *v || masks & 4 != 0),
+                size: cf.size.and_then(|n| i16::try_from(n).ok()),
+                baseline: s.baseline.filter(|v| *v != 0 || masks & 0x80000 != 0),
+                rgb: cf.color,
+            },
+            masks,
+        )
     }
 
     pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
