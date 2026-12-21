@@ -1,5 +1,4 @@
-//! Table-cell styles and column defaults (OpenDocument 1.3 Part 3
-//! §3.15.2–3.15.3, §9.1.6 and §17.18).
+//! Table-cell styles (OpenDocument 1.3 Part 3 §3.15.2–3.15.3 and §17.18).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -11,9 +10,9 @@ use quick_xml::{
 };
 
 use super::{
-    CellProperties, CellStyleNode, FO, OFFICE, STYLE, TABLE, TextProperties,
-    cell_style_node_markup, invalid_error, merge_cell_properties, merge_text_properties,
-    parse_style_switch, push_optional_attribute,
+    CellProperties, CellStyleNode, FO, OFFICE, STYLE, TextProperties, cell_style_node_markup,
+    invalid_error, merge_cell_properties, merge_text_properties, parse_style_switch,
+    push_optional_attribute,
 };
 use crate::model::protection::optional_attribute_resolved;
 
@@ -55,7 +54,6 @@ pub struct CellFormats {
     automatic: BTreeMap<String, usize>,
     common: BTreeMap<String, usize>,
     styles: Vec<Style>,
-    columns: Vec<Vec<(usize, Option<String>)>>,
 }
 
 impl CellFormats {
@@ -64,61 +62,147 @@ impl CellFormats {
     /// # Errors
     /// Returns an error for invalid XML, duplicate styles or exceeded limits.
     pub fn parse(xml: &str, limits: XmlStreamLimits) -> Result<Self, Error> {
-        Self::read(xml, None, limits, 0)
+        Self::read(xml, None, limits)
     }
 
-    /// Read the available style parts and column headers. A zero sheet count
-    /// stops the reader before the spreadsheet body.
+    /// Read common and automatic styles, stopping at the spreadsheet body.
     ///
     /// # Errors
-    /// Returns an error for malformed style or column declarations or exceeded limits.
-    pub fn read(
-        xml: &str,
-        common: Option<&str>,
-        limits: XmlStreamLimits,
-        sheets: usize,
-    ) -> Result<Self, Error> {
+    /// Returns an error for malformed style declarations or exceeded limits.
+    pub fn read(xml: &str, common: Option<&str>, limits: XmlStreamLimits) -> Result<Self, Error> {
         let mut formats = Self::default();
         if let Some(common) = common {
-            formats.collect_package_cell_styles(common, limits, 0)?;
+            formats.collect_package_cell_styles(common, limits, None)?;
         }
-        formats.collect_package_cell_styles(xml, limits, sheets)?;
-        if formats.columns.len() != sheets {
-            return Err(invalid_error("ODS column headers do not match the sheet catalog").into());
-        }
+        formats.collect_package_cell_styles(xml, limits, None)?;
         Ok(formats)
     }
 
+    /// Read a single automatic style and its named parent for a point lookup.
+    /// Returns `None` when the full catalog is needed, including for custom
+    /// limits, local namespace declarations and longer inheritance chains.
+    pub fn selected(
+        xml: &str,
+        common: Option<&str>,
+        limits: XmlStreamLimits,
+        name: &str,
+    ) -> Option<Self> {
+        if limits != XmlStreamLimits::owner_default_value() {
+            return None;
+        }
+        let mut styles = Self::default();
+        styles
+            .collect_package_cell_styles(xml, limits, Some(name))
+            .ok()?;
+        let child = styles.styles.first()?;
+        if let Some(parent) = child.node.parent.clone() {
+            styles
+                .collect_package_cell_styles(common?, limits, Some(&parent))
+                .ok()?;
+            if styles.styles.get(1)?.node.parent.is_some() {
+                return None;
+            }
+        }
+        Some(styles)
+    }
+
+    /// Name of the first declaration in a point lookup.
+    pub fn selected_name(&self) -> Option<&str> {
+        self.styles.first().map(|s| s.node.name.as_str())
+    }
+
     // This scanner is shared by Package::effective_cell_style and the
-    // property adapter. Neither read path expands a repeated column.
+    // property adapter. Column defaults come from the worksheet index.
     fn collect_package_cell_styles(
         &mut self,
         xml: &str,
         limits: XmlStreamLimits,
-        sheets: usize,
+        selected: Option<&str>,
     ) -> Result<(), Error> {
         let mut reader = ResolvedReader::from_xml_document(xml, limits)?;
+        let mut search = quick_xml::Reader::from_str(xml);
+        let mut bindings = quick_xml::name::NamespaceResolver::default();
         let mut depth = 0usize;
         let mut family = None;
         let mut styles_part = false;
         let mut current = false;
-        let mut spreadsheet = false;
-        let mut column_depth = 0;
         let offset = |pos| {
             usize::try_from(pos).map_err(|_| invalid_error("ODS style offset overflows usize"))
         };
         loop {
-            let at = reader.buffer_position();
-            let (ns, event) = reader.read_resolved_event()?;
-            let office = ns == ResolveResult::Bound(Namespace(OFFICE.as_bytes()));
-            let style = ns == ResolveResult::Bound(Namespace(STYLE.as_bytes()));
-            let table = ns == ResolveResult::Bound(Namespace(TABLE.as_bytes()));
+            let (at, after, office, style, event, resolver) = if let Some(name) = selected {
+                // Only the named declaration needs attribute decoding. On
+                // simple producer XML all bindings are on the root. Defer
+                // any other shape to the bounded namespace reader.
+                let at = search.buffer_position();
+                let event = search
+                    .read_event()
+                    .map_err(|_| invalid_error("invalid style XML"))?;
+                // Stop speculative work on a large or deeply nested prelude.
+                // The normal reader still applies the owner's full limits.
+                if search.buffer_position() > 128 * 1024 || depth > 64 {
+                    return Err(invalid_error("use the full style catalog").into());
+                }
+                let (office, style) = match &event {
+                    Event::Start(tag) | Event::Empty(tag) => {
+                        let relevant = depth <= 1
+                            || (depth == 2
+                                && family.is_some()
+                                && tag.local_name().as_ref() == b"style"
+                                && tag.attributes().with_checks(false).any(|a| {
+                                    a.is_ok_and(|a| {
+                                        a.key.local_name().as_ref() == b"name"
+                                            && a.value.as_ref() == name.as_bytes()
+                                    })
+                                }))
+                            || (depth == 3 && current);
+                        if !relevant {
+                            depth += usize::from(matches!(event, Event::Start(_)));
+                            continue;
+                        }
+                        if depth == 0 {
+                            if tag.contains(&b'&') || bindings.push(tag).is_err() {
+                                return Err(invalid_error("complex style namespaces").into());
+                            }
+                        } else if tag.windows(5).any(|w| w == b"xmlns") {
+                            return Err(invalid_error("local style namespaces").into());
+                        }
+                        let (ns, _) = bindings.resolve_element(tag.name());
+                        (
+                            ns == ResolveResult::Bound(Namespace(OFFICE.as_bytes())),
+                            ns == ResolveResult::Bound(Namespace(STYLE.as_bytes())),
+                        )
+                    },
+                    _ => (false, false),
+                };
+                (
+                    at,
+                    search.buffer_position(),
+                    office,
+                    style,
+                    event,
+                    &bindings,
+                )
+            } else {
+                let at = reader.buffer_position();
+                let (ns, event) = reader.read_resolved_event()?;
+                let office = ns == ResolveResult::Bound(Namespace(OFFICE.as_bytes()));
+                let style = ns == ResolveResult::Bound(Namespace(STYLE.as_bytes()));
+                (
+                    at,
+                    reader.buffer_position(),
+                    office,
+                    style,
+                    event,
+                    reader.resolver(),
+                )
+            };
             let open = matches!(event, Event::Start(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
                     let get = |uri: &str, name: &[u8]| {
                         optional_attribute_resolved(
-                            reader.resolver(),
+                            resolver,
                             reader.decoder(),
                             &tag,
                             uri.as_bytes(),
@@ -130,7 +214,7 @@ impl CellFormats {
                     if office && depth == 0 {
                         styles_part = local == b"document-styles";
                     } else if office && depth == 1 {
-                        if local == b"body" && sheets == 0 {
+                        if local == b"body" || local == b"master-styles" {
                             break;
                         }
                         family = match local {
@@ -147,6 +231,11 @@ impl CellFormats {
                         let name = get(STYLE, b"name")?.ok_or_else(|| {
                             invalid_error("ODS package table-cell style has no name")
                         })?;
+                        if let Some(wanted) = selected
+                            && (wanted != name || automatic != self.styles.is_empty())
+                        {
+                            return Err(invalid_error("ambiguous style reference").into());
+                        }
                         let index = if automatic {
                             &mut self.automatic
                         } else {
@@ -165,9 +254,12 @@ impl CellFormats {
                         self.styles.push(Style {
                             node,
                             padding: String::new(),
-                            range: offset(at)?..offset(reader.buffer_position())?,
+                            range: offset(at)?..offset(after)?,
                         });
                         current = open;
+                        if selected.is_some() && !open {
+                            break;
+                        }
                     } else if current
                         && style
                         && depth == 3
@@ -201,97 +293,81 @@ impl CellFormats {
                             },
                             b"text-properties" => {
                                 let text = &mut entry.node.text;
-                                let weight = get(FO, b"font-weight")?;
-                                text.bold = parse_style_switch(weight.as_deref(), "bold", "normal")
-                                    .or_else(|| weight?.parse::<u16>().ok().map(|w| w >= 600));
-                                text.italic = parse_style_switch(
-                                    get(FO, b"font-style")?.as_deref(),
-                                    "italic",
-                                    "normal",
-                                );
-                                text.underline = parse_style_switch(
-                                    get(STYLE, b"text-underline-style")?.as_deref(),
-                                    "solid",
-                                    "none",
-                                );
-                                text.color = get(FO, b"color")?;
-                                text.font_family =
-                                    get(FO, b"font-family")?.or(get(STYLE, b"font-name")?);
-                                text.font_size_pt = get(FO, b"font-size")?
-                                    .and_then(|s| {
-                                        if let Some(n) = s.strip_suffix("pt") {
-                                            n.parse::<f64>().ok()
-                                        } else {
-                                            Some(
-                                                super::sheet_features::length_cm(&s)? * 72.0 / 2.54,
-                                            )
-                                        }
-                                    })
-                                    .filter(|v| v.is_finite() && *v > 0.0);
+                                for attr in tag.attributes().with_checks(false) {
+                                    let attr =
+                                        attr.map_err(|_| invalid_error("invalid style attribute"))?;
+                                    let (ns, key) = resolver.resolve_attribute(attr.key);
+                                    let fo = ns == ResolveResult::Bound(Namespace(FO.as_bytes()));
+                                    let style =
+                                        ns == ResolveResult::Bound(Namespace(STYLE.as_bytes()));
+                                    let value = attr
+                                        .decoded_and_normalized_value(
+                                            quick_xml::XmlVersion::Implicit1_0,
+                                            reader.decoder(),
+                                        )
+                                        .map_err(|_| invalid_error("invalid style attribute"))?;
+                                    match key.as_ref() {
+                                        b"font-weight" if fo => {
+                                            text.bold =
+                                                parse_style_switch(Some(&value), "bold", "normal")
+                                                    .or_else(|| {
+                                                        value.parse::<u16>().ok().map(|w| w >= 600)
+                                                    })
+                                        },
+                                        b"font-style" if fo => {
+                                            text.italic =
+                                                parse_style_switch(Some(&value), "italic", "normal")
+                                        },
+                                        b"text-underline-style" if style => {
+                                            text.underline =
+                                                parse_style_switch(Some(&value), "solid", "none")
+                                        },
+                                        b"color" if fo => text.color = Some(value.into_owned()),
+                                        b"font-family" if fo => {
+                                            text.font_family = Some(value.into_owned())
+                                        },
+                                        b"font-name" if style && text.font_family.is_none() => {
+                                            text.font_family = Some(value.into_owned())
+                                        },
+                                        b"font-size" if fo => {
+                                            text.font_size_pt =
+                                                if let Some(n) = value.strip_suffix("pt") {
+                                                    n.parse::<f64>().ok()
+                                                } else {
+                                                    super::sheet_features::length_cm(&value)
+                                                        .map(|cm| cm * 72.0 / 2.54)
+                                                }
+                                                .filter(|v| v.is_finite() && *v > 0.);
+                                        },
+                                        _ => {},
+                                    }
+                                }
                             },
                             _ => {},
-                        }
-                    } else if office && depth == 2 && local == b"spreadsheet" {
-                        spreadsheet = open;
-                    } else if spreadsheet && table {
-                        if depth == 3 && local == b"table" {
-                            self.columns.push(Vec::new());
-                            column_depth = if open { 4 } else { 0 };
-                        } else if depth == column_depth {
-                            match local {
-                                b"table-column-group"
-                                | b"table-columns"
-                                | b"table-header-columns"
-                                    if open =>
-                                {
-                                    column_depth += 1
-                                },
-                                b"table-column" => {
-                                    let runs = self
-                                        .columns
-                                        .last_mut()
-                                        .ok_or_else(|| invalid_error("ODS column has no sheet"))?;
-                                    let repeat = get(TABLE, b"number-columns-repeated")?
-                                        .map_or(Some(1), |v| v.trim().parse().ok());
-                                    let start = runs.last().map_or(0, |r| r.0);
-                                    let end = repeat
-                                        .filter(|&n| n > 0)
-                                        .and_then(|n| start.checked_add(n))
-                                        .ok_or_else(|| {
-                                            invalid_error("invalid ODS column repetition")
-                                        })?;
-                                    runs.push((end, get(TABLE, b"default-cell-style-name")?));
-                                },
-                                b"table-row" | b"table-rows" | b"table-row-group"
-                                | b"table-header-rows"
-                                    if self.columns.len() == sheets =>
-                                {
-                                    break;
-                                },
-                                _ => {},
-                            }
                         }
                     }
                     depth += usize::from(open);
                 },
                 Event::End(_) => {
-                    depth -= 1;
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| invalid_error("unexpected style close"))?;
                     if depth == 2
                         && current
                         && let Some(entry) = self.styles.last_mut()
                     {
-                        entry.range.end = offset(reader.buffer_position())?;
+                        entry.range.end = offset(after)?;
                         current = false;
+                        if selected.is_some() {
+                            break;
+                        }
                     }
                     if depth == 1 {
                         family = None;
                     }
-                    if depth == 2 {
-                        spreadsheet = false;
-                    }
-                    if depth < column_depth {
-                        column_depth = if depth < 4 { 0 } else { depth };
-                    }
+                },
+                Event::Eof if current => {
+                    return Err(invalid_error("incomplete ODS cell style").into());
                 },
                 Event::Eof => break,
                 _ => {},
@@ -304,14 +380,6 @@ impl CellFormats {
     pub fn get(&self, name: &str) -> Option<&CellStyleNode> {
         let i = self.automatic.get(name).or_else(|| self.common.get(name))?;
         Some(&self.styles[*i].node)
-    }
-
-    /// Direct column default at a zero-based sheet and logical column.
-    pub fn column_default(&self, sheet: usize, column: usize) -> Option<&str> {
-        let runs = self.columns.get(sheet)?;
-        runs.get(runs.partition_point(|r| r.0 <= column))?
-            .1
-            .as_deref()
     }
 
     /// The selected style and its parents, nearest first. A malformed

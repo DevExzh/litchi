@@ -276,6 +276,7 @@ impl RowEnds {
 /// The read caches of one snapshot.
 #[derive(Default)]
 pub(crate) struct Cache {
+    pub(super) first_style: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) cell_formats: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) calc_view: OnceLock<Option<Box<litchi_ods::settings::View>>>,
     pub(super) flat_settings: OnceLock<Option<Box<litchi_ods::settings::Settings>>>,

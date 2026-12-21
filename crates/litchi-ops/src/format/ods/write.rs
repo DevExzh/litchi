@@ -841,26 +841,34 @@ fn cell_changes(
 }
 
 impl Ods {
-    pub(super) fn cell_formats(&self) -> Option<&litchi_ods::advanced::CellFormats> {
-        self.cache()
-            .cell_formats
-            .get_or_init(|| {
-                let common = match self.owner() {
-                    OdsOwner::Eager { workbook, .. } => workbook.styles_xml(),
-                    #[cfg(any(unix, windows))]
-                    OdsOwner::Source { spreadsheet, .. } => spreadsheet.styles_xml().ok()?,
-                    OdsOwner::Flat(_) => None,
-                };
-                litchi_ods::advanced::CellFormats::read(
-                    self.format_xml().ok()?,
-                    common,
-                    self.odf_options().xml_limits_value(),
-                    self.worksheets().ok()?.len(),
-                )
-                .ok()
-                .map(Box::new)
-            })
-            .as_deref()
+    pub(super) fn cell_formats(&self, name: &str) -> Option<&litchi_ods::advanced::CellFormats> {
+        use litchi_ods::advanced::CellFormats;
+        let cache = self.cache();
+        if let Some(all) = cache.cell_formats.get() {
+            return all.as_deref();
+        }
+        let read = |first: bool| {
+            let common = match self.owner() {
+                OdsOwner::Eager { workbook, .. } => workbook.styles_xml(),
+                #[cfg(any(unix, windows))]
+                OdsOwner::Source { spreadsheet, .. } => spreadsheet.styles_xml().ok()?,
+                OdsOwner::Flat(_) => None,
+            };
+            let xml = self.format_xml().ok()?;
+            let limits = self.odf_options().xml_limits_value();
+            if first {
+                CellFormats::selected(xml, common, limits, name)
+            } else {
+                CellFormats::read(xml, common, limits).ok()
+            }
+            .map(Box::new)
+        };
+        if let Some(first) = cache.first_style.get_or_init(|| read(true)).as_deref()
+            && first.selected_name() == Some(name)
+        {
+            return Some(first);
+        }
+        cache.cell_formats.get_or_init(|| read(false)).as_deref()
     }
 
     // OpenDocument 1.3 Part 3 §19.619. A row default
@@ -883,15 +891,19 @@ impl Ods {
         {
             return Ok(Some(name));
         }
-        let styles = self.cell_formats().ok_or_else(|| {
-            refusal(
-                Code::UnsupportedCapability,
-                "could not resolve ODS column defaults",
-            )
-        })?;
-        Ok(styles
-            .column_default(sheet as usize, col as usize)
-            .or_else(|| styles.get("Default").map(|_| "Default")))
+        let (s, c) = (sheet as usize, col as usize);
+        let default = match self.owner() {
+            OdsOwner::Eager { workbook, .. } => workbook.column_default(s, c),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.column_default(s, c),
+            OdsOwner::Flat(flat) => flat.column_default(s, c),
+        }
+        .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))?;
+        Ok(default.or_else(|| {
+            self.cell_formats("Default")?
+                .get("Default")
+                .map(|_| "Default")
+        }))
     }
 }
 

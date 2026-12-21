@@ -4874,7 +4874,6 @@ pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<Ef
         package.content_xml(),
         package.styles_xml(),
         package.xml_limits_value(),
-        0,
     )
     .map_err(Error::from)?;
     let mut lineage = Vec::new();

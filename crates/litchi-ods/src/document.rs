@@ -2046,7 +2046,6 @@ impl Edit {
             xml,
             self.package.styles_xml(),
             self.before.xml_limits,
-            0,
         )?;
         let (name, markup) = formats.derive(xml, base, cell, text)?;
         if let Some(markup) = markup {
