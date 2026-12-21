@@ -811,7 +811,7 @@ impl Xlsx {
         }
         numbers.sort_unstable();
         numbers.dedup();
-        let mut spec = props.into_spec()?;
+        let (mut spec, axes) = props.into_chart()?;
         for (number, reference, _) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             spec = spec.with_series_reference(index, reference, None);
@@ -822,9 +822,12 @@ impl Xlsx {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
             })?;
         }
-        let xml = spec.to_xml(None).map_err(|error| {
-            Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
-        })?;
+        let xml = spec
+            .to_xml(None)
+            .and_then(|xml| litchi_drawingml::chart::edit::apply_axis_changes(xml, &axes))
+            .map_err(|error| {
+                Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
+            })?;
         let to_col = origin[0].saturating_add(span[0]);
         let to_row = origin[1].saturating_add(span[1]);
         if to_col >= 16_384 || to_row >= 1_048_576 {

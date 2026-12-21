@@ -29,7 +29,6 @@ use litchi_drawingml::chart::authoring::{
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
-use litchi_drawingml::chart::edit::AxisChange;
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
@@ -728,7 +727,7 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
-    pub(crate) axis_changes: Vec<(u32, AxisChange)>,
+    pub(crate) axis_changes: axis::Changes,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<Option<LegendPosition>>,
@@ -1062,7 +1061,14 @@ impl AddProps {
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
-    pub(crate) fn into_spec(mut self) -> Result<Spec> {
+    pub(crate) fn into_chart(mut self) -> Result<(Spec, axis::Changes)> {
+        let changes = std::mem::take(&mut self.axis_changes);
+        let spec = self.into_spec()?;
+        axis::validate_spec(&spec, &changes)?;
+        Ok((spec, changes))
+    }
+
+    fn into_spec(mut self) -> Result<Spec> {
         self.numbered.sort_by_key(|entry| entry.number);
         let defined = self.numbered.iter().any(Numbered::defines);
         if defined {
@@ -1149,7 +1155,6 @@ impl AddProps {
             spec = spec.with_value_axis_title(title);
         }
         spec = spec.with_appearance(self.appearance);
-        spec = axis::apply_to_spec(spec, self.axis_changes)?;
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1732,7 +1737,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
-    pub(crate) axis_changes: Vec<(u32, AxisChange)>,
+    pub(crate) axis_changes: axis::Changes,
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
@@ -2103,6 +2108,14 @@ impl ChartEdit {
             let index = position(index, &spec).ok_or_else(|| missing_series("color"))?;
             spec.series_mut()[index].color = color;
         }
+        if matches!(spec.variant().kind, Kind::Pie | Kind::Doughnut)
+            && (!self.axis_ranges.is_empty() || !self.axis_titles.is_empty())
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "the requested chart type has no axes",
+            ));
+        }
         for (id, title) in self.axis_titles {
             let category = original.variant().kind.is_extended() && id == 0
                 || (!original.variant().kind.is_extended() && id == CATEGORY_AXIS_ID);
@@ -2135,12 +2148,15 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
-        spec = axis::apply_to_spec(spec, self.axis_changes)?;
+        axis::validate_spec(&spec, &self.axis_changes)?;
         if self.data_replaced && !embedded {
             spec = spec.with_binding(litchi_drawingml::chart::authoring::Binding::Literal);
         }
         let rebuilt = spec
             .to_xml(parsed.external_data.as_deref())
+            .and_then(|xml| {
+                litchi_drawingml::chart::edit::apply_axis_changes(xml, &self.axis_changes)
+            })
             .map_err(|error| {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("chart")
             })?;

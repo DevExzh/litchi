@@ -57,7 +57,6 @@ use crate::color::{Argb, Rgb};
 use crate::line::PresetDash;
 use crate::{Error, Result};
 
-mod axis;
 mod read;
 mod workbook;
 
@@ -489,7 +488,6 @@ pub struct Spec {
     value_axis_title: Option<String>,
     binding: Binding,
     appearance: Appearance,
-    axis_format: axis::AxisFormatting,
     series_kinds: Vec<Kind>,
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
@@ -548,7 +546,6 @@ impl Spec {
             value_axis_title: None,
             binding: Binding::Literal,
             appearance: Appearance::default(),
-            axis_format: axis::AxisFormatting::default(),
             series_kinds: Vec::new(),
             series_references: Vec::new(),
         }
@@ -1585,20 +1582,8 @@ impl Spec {
         }
         let groups = self.type_groups();
         let mut plot_area = PlotArea::new();
-        for mut axis in self.axes(&groups) {
-            self.axis_format.restore(&mut axis);
+        for axis in self.axes(&groups) {
             plot_area = plot_area.add_axis(axis);
-        }
-        // Apply the same edits as an existing part before adding the potentially
-        // large series caches. Only the axes pass through the byte-range editor.
-        if !self.axis_format.changes.is_empty() {
-            let limits = &crate::chart::Limits::DEFAULT;
-            let mut xml = Vec::new();
-            crate::chart::writer::write(&mut xml, &Chart::new().with_plot_area(plot_area), limits)?;
-            for (id, change) in &self.axis_format.changes {
-                xml = crate::chart::edit::set_axis_change(&xml, *id, change)?;
-            }
-            plot_area = crate::chart::reader::read(xml.as_slice(), limits)?.plot_area;
         }
         for group in groups {
             plot_area = plot_area.add_type_group(group);
@@ -1657,11 +1642,6 @@ impl Spec {
         let limits = limits.validate()?;
         limits.validate_spec_for_chart(self)?;
         if self.variant.kind.is_extended() {
-            if !self.axis_format.changes.is_empty() {
-                return Err(Error::Invalid(
-                    "extended charts have no classic axis properties".into(),
-                ));
-            }
             return crate::chart::chartex::write_with_limits(self, external_data, &limits);
         }
         let mut chart = self.to_chart()?;

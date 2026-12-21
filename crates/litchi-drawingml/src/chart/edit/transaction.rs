@@ -367,6 +367,22 @@ impl Edit {
     }
 }
 
+/// Apply the requested axis edits to a finished chart part in order.
+///
+/// # Errors
+///
+/// Returns an error if the part is invalid or a change cannot be applied.
+pub fn apply_axis_changes(xml: Vec<u8>, changes: &[(u32, super::AxisChange)]) -> Result<Vec<u8>> {
+    if changes.is_empty() {
+        return Ok(xml);
+    }
+    let mut edit = Package::from_xml(xml)?.edit();
+    for (id, change) in changes {
+        edit.set_axis_property(*id, change)?;
+    }
+    Ok(edit.working_xml)
+}
+
 /// A successful source-preserving chart publication.
 pub type Commit = litchi_core::edit::Commit<Package, Patch>;
 

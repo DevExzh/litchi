@@ -657,10 +657,12 @@ impl Docx {
                 return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
             }
         }
-        let spec = props.into_spec()?;
+        let (spec, axes) = props.into_chart()?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
-        let mut chart = NewChart::new(spec).with_size(size.0, size.1);
+        let mut chart = NewChart::new(spec)
+            .with_axis_changes(axes)
+            .with_size(size.0, size.1);
         if let Some(name) = name {
             chart = chart.with_name(name);
         }

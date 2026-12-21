@@ -328,7 +328,6 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
     }
     let mut value_axes = 0;
     for axis in &chart.plot_area.axes {
-        spec.axis_format.capture(axis);
         match axis {
             Axis::Category(axis) => {
                 if let Some(title) = title_text(axis.common.title.as_ref()) {

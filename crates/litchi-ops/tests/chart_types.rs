@@ -637,3 +637,54 @@ fn logarithmic_axes_require_a_valid_base_and_positive_minimum() {
         assert_eq!(prop(&cleared, axis, "logBase"), None);
     }
 }
+
+#[test]
+fn changing_chart_family_never_replays_old_axis_ids() {
+    use litchi_ops::Key;
+    let chart = "/Sheet1/chart[1]";
+    for (from, to) in [
+        ("column", "pie"),
+        ("column", "doughnut"),
+        ("column", "scatter"),
+        ("line", "bar"),
+    ] {
+        let f = ok(workbook().add(
+            "/Sheet1",
+            NewNode::wire("chart")
+                .prop(Key::wire("chartType"), from)
+                .prop(Key::wire("categories"), "1,2,3")
+                .prop(Key::wire("data"), "A:1,2,3"),
+        ))
+        .file;
+        let edit = ok(f.set(
+            chart,
+            props! {Key::wire("tickLabelSkip")=>2,Key::wire("logBase")=>10},
+        ));
+        // Like any source with formatting outside the authoring spec, a rebuild
+        // must refuse to lose that formatting.
+        let error = edit
+            .set(chart, props! {Key::wire("chartType")=>to})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(!error.to_string().contains("50000000"));
+
+        let ranged = ok(f.set(chart, props! {Key::wire("axisMin")=>1}));
+        let rebuilt = ok(ranged.set(chart, props! {Key::wire("chartType")=>to}));
+        assert_eq!(prop(&rebuilt, chart, "chartType").as_deref(), Some(to));
+    }
+    let f = ok(workbook().add("/Sheet1", column())).file;
+    let bar = ok(f.set(
+        chart,
+        props! {Key::wire("chartType")=>"bar",Key::wire("tickLabelSkip")=>2},
+    ));
+    assert_eq!(prop(&bar, chart, "tickLabelSkip").as_deref(), Some("2"));
+    assert_eq!(
+        f.set(
+            chart,
+            props! {Key::wire("chartType")=>"pie",Key::wire("minorUnit")=>5}
+        )
+        .unwrap_err()
+        .code(),
+        Code::UnsupportedCapability
+    );
+}

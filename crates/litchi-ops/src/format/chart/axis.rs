@@ -302,13 +302,11 @@ fn unsupported(key: &'static str) -> Error {
     .with_property_wire(key)
 }
 
-pub(super) fn apply_to_spec(
-    mut spec: super::Spec,
-    changes: Vec<(u32, Change)>,
-) -> Result<super::Spec> {
+pub(crate) type Changes = Vec<(u32, Change)>;
+pub(super) fn validate_spec(spec: &super::Spec, changes: &Changes) -> Result<()> {
     use super::Kind;
     let kind = spec.variant().kind;
-    for (id, change) in changes {
+    for (_, change) in changes {
         if matches!(change, Change::LogBase(Some(_)))
             && spec.appearance().axis_min.is_some_and(|min| min <= 0.0)
         {
@@ -324,9 +322,8 @@ pub(super) fn apply_to_spec(
         {
             return Err(unsupported("axis"));
         }
-        spec = spec.with_axis_change(id == super::CATEGORY_AXIS_ID, change);
     }
-    Ok(spec)
+    Ok(())
 }
 
 pub(crate) fn chart_changes(

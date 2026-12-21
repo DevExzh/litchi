@@ -8,7 +8,7 @@
 mod axis;
 mod codec;
 pub use axis::AxisChange;
-pub(crate) use codec::axis::set as set_axis_change;
+use codec::axis::set as set_axis_change;
 mod model;
 mod transaction;
 mod validation;
@@ -18,4 +18,4 @@ mod tests;
 
 pub use crate::Error;
 pub use model::DataLabelFlag;
-pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch};
+pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch, apply_axis_changes};
