@@ -1194,3 +1194,76 @@ fn explicit_blank_reserves_its_address_and_add_respects_limits() {
         .unwrap_err();
     assert_eq!(err.code(), Code::LimitExceeded);
 }
+
+#[test]
+fn edits_to_inserted_cells_inherit_normal_without_copying_its_extension() {
+    use litchi_ops::{Key, NewNode};
+    let excel =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    for bytes in [fixture().as_slice(), excel.as_slice()] {
+        let owner = open_owner(bytes, false);
+        let commit = owner
+            .edit(|tx| {
+                tx.set("/sheet[1]/Z500", props! { Key::wire("value") => "kept" })?;
+                tx.set(
+                    "/sheet[1]/Z500",
+                    props! {
+                        Key::wire("fill") => "#FF0000",
+                        Key::wire("border.top") => "thin",
+                        Key::wire("alignment.horizontal") => "center",
+                        Key::wire("locked") => false,
+                    },
+                )?;
+                tx.add(
+                    "/sheet[1]/Z501",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("value"), 42)
+                        .prop(Key::wire("font.bold"), true)
+                        .prop(Key::wire("numberformat"), "0.000")
+                        .prop(Key::wire("border.top"), "thin"),
+                )?;
+                tx.set(
+                    "/sheet[1]/Z501",
+                    props! { Key::wire("font.italic") => true },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = open_owner(&commit.file().to_bytes().unwrap(), true);
+        assert_eq!(text(&saved, "/sheet[1]/Z500"), "kept");
+        for (key, value) in [
+            ("fill", "#FF0000"),
+            ("border.top", "thin"),
+            ("alignment.horizontal", "center"),
+            ("protection.locked", "false"),
+        ] {
+            assert_eq!(
+                property(&saved, "/sheet[1]/Z500", key).as_deref(),
+                Some(value),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("border.top", "thin"),
+            ("font.bold", "true"),
+            ("font.italic", "true"),
+            ("numberformat", "0.000"),
+        ] {
+            assert_eq!(
+                property(&saved, "/sheet[1]/Z501", key).as_deref(),
+                Some(value),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

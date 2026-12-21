@@ -715,11 +715,13 @@ impl Styles {
             })
             .ok_or_else(|| unsupported("cell formatting requires an ordinary cell XF"))?;
         let parent = xf.parent_style_xf_index().unwrap_or(0);
+        // Normal stays the parent of a fresh cell XF. Leave its XFExt on
+        // the style ([MS-XLS] 2.2.6.1.2.1), including on subsequent edits.
         if self
             .formatting
             .xf_extensions()
             .iter()
-            .any(|ext| ext.xf_index() == index || ext.xf_index() == parent)
+            .any(|ext| ext.xf_index() != 0 && (ext.xf_index() == index || ext.xf_index() == parent))
         {
             return Err(unsupported("the cell or parent has an XF extension"));
         }
