@@ -1,13 +1,10 @@
 //! Worksheet charts, their series and axes in binary workbooks.
 //!
 //! An XLSB worksheet's charts are DrawingML chart parts its drawing's
-//! graphic frames name, the same markup as XLSX's. `/Sheet1/chart[N]`,
-//! `/Sheet1/chart[N]/series[K]` and `/Sheet1/chart[N]/axis[@role=ROLE]`
-//! read them through the shared [`Summary`] projection with the XLSX read
-//! vocabulary: `chartType`, `title`, `legend`, `categories`,
-//! `catTitle`, `seriesCount` and the anchor's cell geometry; a series'
-//! `name`, `values`, `categories` and `color`; an axis' `role`, `title`,
-//! `min` and `max`. Chart writes stay a gap.
+//! graphic frames name. The paths `/Sheet1/chart[N]`, `/Sheet1/chart[N]/series[K]`
+//! and `/Sheet1/chart[N]/axis[@role=ROLE]` use the shared chart projection.
+//! Changes to existing charts, series and axes go through the worksheet
+//! drawing transaction.
 
 use std::borrow::Cow;
 use std::sync::Arc;

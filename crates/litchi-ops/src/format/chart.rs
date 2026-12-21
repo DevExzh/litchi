@@ -1,9 +1,9 @@
-//! Typed chart CRUD shared by the PPTX and XLSX adapters.
+//! Shared chart operations for DOCX, PPTX, XLSX and XLSB.
 //!
 //! The chart model, writer, reader and source-preserving editor live in
 //! `litchi-drawingml` ([`litchi_drawingml::chart`]); each host leaf places
 //! the part (`litchi_pptx::opened::Edit::add_chart`,
-//! `litchi_xlsx::chart::edit`). This module holds what both adapters share:
+//! `litchi_xlsx::chart::edit`). The adapters share the following types and conventions.
 //!
 //! - OfficeCLI's chart vocabulary: `chartType` names (`column`,
 //!   `stackedBar`, `pie3d`, ...), `legend` positions, the `data` series
@@ -14,12 +14,12 @@
 //! - [`ChartEdit`], the admitted values of a chart, series or axis `set`,
 //!   applied through the source-preserving chart editor.
 //!
-//! XLSB reads worksheet charts through [`Summary`] only.
+//! XLSB uses [`Summary`] and [`ChartEdit`] for existing worksheet charts.
 #![cfg_attr(
     not(any(feature = "pptx", feature = "xlsx", feature = "docx")),
     allow(
         dead_code,
-        reason = "XLSB reads charts; chart authoring serves the XML hosts"
+        reason = "XLSB edits existing charts only. Chart creation serves the XML hosts."
     )
 )]
 

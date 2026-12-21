@@ -10,10 +10,8 @@
 //!   values. `x`/`y`/`width`/`height` count cells, as OfficeCLI's do.
 //! - `get` reads `/Sheet1/chart[N]`, `/Sheet1/chart[N]/series[K]` and
 //!   `/Sheet1/chart[N]/axis[@role=ROLE]` from the chart part.
-//! - `set` edits the chart's title, legend, categories and category-axis
-//!   title, a series' name and values, and an axis title through one
-//!   source-preserving chart edit; `remove` deletes the chart's anchor and
-//!   part.
+//! - `set` applies chart, series and axis properties through the shared
+//!   chart editor. `remove` deletes the chart's anchor and part.
 
 #[cfg(feature = "xlsb")]
 pub(super) use crate::format::xlsb::plot;
