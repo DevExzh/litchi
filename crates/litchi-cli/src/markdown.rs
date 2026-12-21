@@ -77,12 +77,26 @@ pub(crate) fn save(
     pack: bool,
     force: bool,
 ) -> Result<PathBuf> {
+    if path.file_name().is_none()
+        || path.is_dir()
+        || path
+            .as_os_str()
+            .as_encoded_bytes()
+            .last()
+            .is_some_and(|byte| std::path::is_separator(char::from(*byte)))
+    {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            format!("expected an output filename, got {}", path.display()),
+        ));
+    }
     let packed = pack && !output.assets.is_empty();
     let path = path.with_extension(if packed { "zip" } else { "md" });
     let parent = path
         .parent()
         .ok_or_else(|| Error::new(Code::InvalidArgument, "expected an output filename"))?;
     let directory = parent.join("assets");
+    let mut failed_path = None;
     let mut created = 0;
     let mut made_directory = false;
     let result = atomic::save::<_, atomic::Error, _, _>(
@@ -111,13 +125,34 @@ pub(crate) fn save(
                 zip.finish().map_err(zip_error)?;
             } else {
                 if !output.assets.is_empty() {
-                    fs::create_dir(&directory)?;
-                    made_directory = true;
-                    for (name, bytes) in &output.assets {
-                        let mut file = fs::File::create_new(parent.join(name))?;
-                        created += 1;
-                        file.write_all(bytes)?;
+                    failed_path = Some(directory.clone());
+                    match fs::create_dir(&directory) {
+                        Ok(()) => made_directory = true,
+                        Err(error)
+                            if force
+                                && error.kind() == io::ErrorKind::AlreadyExists
+                                && directory.symlink_metadata()?.is_dir() => {},
+                        Err(error) => return Err(error.into()),
                     }
+                    for (name, bytes) in &output.assets {
+                        let asset = failed_path.insert(parent.join(name));
+                        if made_directory {
+                            let mut file = fs::File::create_new(asset)?;
+                            created += 1;
+                            file.write_all(bytes)?;
+                        } else {
+                            // Publish only the named assets. Atomic replacement rejects
+                            // symlinks and leaves any other hard links unchanged.
+                            atomic::save::<_, atomic::Error, _, _>(
+                                asset,
+                                Default::default(),
+                                Overwrite::Replace,
+                                |file| Ok(file.write_all(bytes)?),
+                                || Ok(()),
+                            )?;
+                        }
+                    }
+                    failed_path = None;
                 }
                 writer.write_all(output.text.as_bytes())?;
             }
@@ -139,7 +174,10 @@ pub(crate) fn save(
         };
         return Err(Error::new(
             code,
-            format!("could not export {}: {error}", path.display()),
+            format!(
+                "could not export {}: {error}",
+                failed_path.as_deref().unwrap_or(&path).display()
+            ),
         ));
     }
     Ok(path)

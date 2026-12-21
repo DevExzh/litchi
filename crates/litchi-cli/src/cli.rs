@@ -137,7 +137,7 @@ pub(crate) struct Markdown {
     #[arg(short, long, value_name = "PATH")]
     pub(crate) output: Option<PathBuf>,
     /// Write images to a sibling assets directory instead of packing a ZIP.
-    #[arg(long)]
+    #[arg(long, requires = "output")]
     pub(crate) no_pack: bool,
     /// Keep original metafiles instead of converting them to SVG or PNG.
     #[arg(long)]
@@ -148,7 +148,7 @@ pub(crate) struct Markdown {
     /// Select inline and display math delimiters.
     #[arg(long, value_enum, default_value = "dollar")]
     pub(crate) math: Math,
-    /// Replace an existing output file. Never replace an assets directory.
+    /// Replace the output file and any image files written by this export.
     #[arg(long, requires = "output")]
     pub(crate) force: bool,
 }

@@ -95,8 +95,11 @@ print the resulting path. With `--json` the result looks like
 `{"path":"notes.zip","format":"zip","assets":1}`.
 
 Use `--no-pack` with `--output` to write the Markdown file and any `assets/`
-directory side by side. Use `--force` to replace an existing output file.
-An existing `assets/` directory is never reused or replaced.
+directory side by side. Supply a filename, including when the parent
+directory already exists. By default, an existing output file or loose
+`assets/` directory stops the export. With `--force`, the CLI replaces the
+output file and only the images it writes in `assets/`. It refuses symbolic
+links at the directory or file destinations.
 
 - DOC and DOCX supply image bytes. The CLI converts PICT, WMF and EMF
   (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.

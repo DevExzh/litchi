@@ -297,6 +297,44 @@ fn markdown_converts_metafiles_and_deduplicates_loose_images() {
 }
 
 #[test]
+fn markdown_force_replaces_only_its_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = fixture("ole/doc/PngPicture.doc");
+    let out = dir.path().join("out.md");
+    let assets = dir.path().join("assets");
+    let image = assets.join("image1.png");
+    let args = ["markdown", arg(&source), "-o", arg(&out), "--no-pack"];
+    expect(2, ["markdown", arg(&source), "--no-pack"]);
+    let directory = format!("{}/", dir.path().display());
+    assert!(
+        expect(4, ["markdown", arg(&source), "-o", &directory])
+            .stderr
+            .contains(&directory)
+    );
+    expect(0, args);
+    let png = std::fs::read(&image).unwrap();
+    let other = assets.join("other.png");
+    std::fs::write(&image, b"old").unwrap();
+    std::fs::write(&other, b"untouched").unwrap();
+    assert!(expect(6, args).stderr.contains(arg(&assets)));
+    let force = || args.into_iter().chain(["--force"]);
+    expect(0, force());
+    assert_eq!(std::fs::read(&image).unwrap(), png);
+    assert_eq!(std::fs::read(&other).unwrap(), b"untouched");
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&image).unwrap();
+        std::os::unix::fs::symlink(&other, &image).unwrap();
+        assert!(expect(6, force()).stderr.contains(arg(&image)));
+        assert_eq!(std::fs::read(&other).unwrap(), b"untouched");
+        let moved = dir.path().join("moved");
+        std::fs::rename(&assets, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &assets).unwrap();
+        assert!(expect(6, force()).stderr.contains(arg(&assets)));
+    }
+}
+
+#[test]
 fn markdown_keeps_failed_conversions_and_omits_empty_content() {
     let dir = tempfile::tempdir().unwrap();
     let path = markdown_docx(dir.path(), PICTURE, "wmf", b"broken");
@@ -305,17 +343,6 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
     assert_eq!(
         std::fs::read(dir.path().join("assets/image1.wmf")).unwrap(),
         b"broken"
-    );
-    expect(
-        6,
-        [
-            "markdown",
-            arg(&path),
-            "-o",
-            arg(&out),
-            "--no-pack",
-            "--force",
-        ],
     );
     let body = format!(
         r#"<w:p><w:hyperlink><w:r><w:t>label</w:t></w:r></w:hyperlink></w:p>{PICTURE}<w:p><w:hyperlink w:anchor="unused"><w:r/></w:hyperlink></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
