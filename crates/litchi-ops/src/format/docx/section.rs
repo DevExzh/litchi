@@ -3,7 +3,7 @@
 use super::{Docx, DocxOwner};
 use crate::Result;
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::value::{Length, LengthSpec, Scalar, Tokens, ValueType};
 use SectionKey as K;
 use litchi_docx::section::{Descriptor, Inventory, layout::raw::Field as F};
@@ -227,8 +227,6 @@ macro_rules! section_properties {
     ($(($name:literal, $ty:expr, $key:expr)),* $(,)?) => {
         static KEYS: &[SectionKey] = &[$($key),*];
         pub(super) static SECTION_PROPS: &[PropSpec] = &[$(property($name, $ty, $key).readable()),*];
-        static SECTION_REGISTRY: Table<SectionKey, { KEYS.len() }, { ALIASES.len() }> =
-            Table::new([$(property($name, $ty, $key)),*], ALIASES);
     };
 }
 
@@ -304,6 +302,41 @@ section_properties! {
     ("pgBorders.right.sz", ValueType::Int, K::Detail(F::RightSz)),
     ("pgBorders.right.color", ValueType::Text, K::Detail(F::RightColor)),
     ("pgBorders.right.space", ValueType::Int, K::Detail(F::RightSpace)),
+}
+
+// Share the read table with write admission. Only the selected property's
+// setter is needed, and its constraints are already in the schema.
+fn resolve(key: &str) -> Result<Entry<SectionKey>> {
+    let index = SECTION_PROPS
+        .iter()
+        .position(|p| p.name.eq_ignore_ascii_case(key))
+        .or_else(|| {
+            ALIASES
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(key))
+                .map(|a| a.entry)
+        })
+        .ok_or_else(|| {
+            let error = crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "the section has no such property",
+            );
+            match crate::value::suggest::nearest(key, SECTION_PROPS.iter().map(|p| p.name)) {
+                Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
+                None => error,
+            }
+        })?;
+    let spec = SECTION_PROPS[index];
+    Ok(Entry {
+        spec,
+        access: if spec.access.set {
+            Access::SetAndAdd(KEYS[index])
+        } else {
+            Access::ReadOnly
+        },
+        clear: spec.admission.clear,
+        constraint: spec.admission.constraint,
+    })
 }
 
 pub(super) fn value(docx: &Docx, section: &Descriptor, index: usize) -> Option<Value<'static>> {
@@ -458,16 +491,13 @@ impl Layout {
         operation: Operation,
     ) -> Result<()> {
         use crate::props::PropValue;
-        let (index, entry) = SECTION_REGISTRY.resolve(key)?;
+        let entry = resolve(key)?;
         if matches!(operation, Operation::Add)
-            && matches!(KEYS[index], K::Count)
+            && matches!(entry.access, Access::SetAndAdd(K::Count))
             && let Some((count, space)) = input.as_text().and_then(|s| s.split_once(','))
         {
-            SECTION_REGISTRY.resolve("columnSpace")?.1.prepare(
-                operation,
-                &PropValue::from(space),
-                |k, v| self.apply(k, v),
-            )?;
+            resolve("columnSpace")?
+                .prepare(operation, &PropValue::from(space), |k, v| self.apply(k, v))?;
             return entry.prepare(operation, &PropValue::from(count), |k, v| self.apply(k, v));
         }
         let clear = entry.clear
