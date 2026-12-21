@@ -522,7 +522,6 @@ impl Xlsb {
                         .position(|a| a.id == current.id)
                         .ok_or_else(|| invalid("majorUnit", "missing axis"))?;
                     interval = item.part.change(
-                        true,
                         u32::try_from(at)
                             .map_err(|_overflow| invalid("majorUnit", "too many axes"))?,
                         props,
@@ -624,10 +623,59 @@ impl Xlsb {
                 .set_chart_axes(node.sheet_position(), item, props, limits)
                 .map(Some);
         }
-        if kind != Kind::Chart
+        use crate::format::chart as shared;
+        if kind == Kind::Series
+            || kind == Kind::Chart
+                && props.iter().any(|(key, _)| {
+                    shared::SERIES_CHART_PROPS
+                        .iter()
+                        .any(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+                })
+        {
+            let index = if kind == Kind::Series {
+                Some(
+                    item.summary()?
+                        .series
+                        .get(item.child as usize)
+                        .ok_or_else(|| error(Code::PathNotFound, "series missing"))?
+                        .index,
+                )
+            } else {
+                None
+            };
+            let mut changes = shared::ChartEdit::default();
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::drawing::plot::Change>(),
+                limits,
+                FileFormat::Xlsb,
+            )?;
+            for (key, value) in props.iter() {
+                changes.set_series(index, key.as_str(), value)?;
+            }
+            let base = self.editor_for_write()?;
+            let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+                drawing,
+                limits.max_snapshot_bytes()
+            ))?;
+            changes.resolve_theme(|| Ok(shared::has_theme(base.opc_package())))?;
+            if let Some((id, formats)) = changes.worksheet_formats() {
+                edit.format_series(node.sheet_position(), item.part.digest, id, &formats)
+                    .map_err(authored)?;
+            } else {
+                edit.update_matching_chart(node.sheet_position(), item.part.digest, |editor| {
+                    changes.apply_series(editor).map_err(|(_, e)| e)
+                })
+                .map_err(authored)?;
+            }
+            return self
+                .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+                .map(Some);
+        }
+        if kind == Kind::Axis
             && let Some(change) = item
                 .part
-                .change(kind == Kind::Axis, item.child, props, limits)
+                .change(item.child, props, limits)
                 .map_err(|e| e.with_format(FileFormat::Xlsb))?
         {
             let base = self.editor_for_write()?;

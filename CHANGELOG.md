@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
 - DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.
@@ -17,6 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
 - In XLSX, XLSB and XLS, `table` finds declared tables and read-only blocks inferred from headers. `table[N]`, `table[last()]` and `listobject` select only declared tables. Use `detectedtable` for inferred blocks only.
+- DOCX, PPTX and XLSX charts support appending series, setting bubble sizes and assigning secondary axes. Series formatting also works in XLSB.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.

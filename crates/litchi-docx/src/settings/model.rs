@@ -11,6 +11,14 @@ use super::editing::{ProofingState, ProtectionType, ThemeFontLanguages, View};
 use super::extensions::Extensions;
 use super::notes::{NoteNumberFormat, NoteNumberingProperties};
 
+/// Select the first named mode from compatibility triples or their source
+/// locations. The typed settings model additionally restricts the URI.
+pub(crate) fn compatibility_mode_entry<'a, T>(
+    mut entries: impl Iterator<Item = (&'a str, T)>,
+) -> Option<T> {
+    entries.find_map(|(name, entry)| (name == COMPATIBILITY_MODE_SETTING_NAME).then_some(entry))
+}
+
 /// Format-owned scalar settings extracted from a Word settings part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings<F = NoteNumberFormat> {
@@ -203,8 +211,13 @@ impl<F: Copy> Settings<F> {
 
     /// Return the Word compatibility mode, when declared.
     pub fn compatibility_mode(&self) -> Option<u32> {
-        self.compatibility_setting(COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI)
-            .and_then(|setting| setting.value().parse().ok())
+        compatibility_mode_entry(
+            self.compatibility_settings
+                .iter()
+                .filter(|setting| setting.uri() == COMPATIBILITY_SETTING_URI)
+                .map(|setting| (setting.name(), setting.value())),
+        )
+        .and_then(|value| value.parse().ok())
     }
 
     /// Return the document-level footnote properties, if present.

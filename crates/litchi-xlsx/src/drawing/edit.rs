@@ -482,17 +482,17 @@ impl Edit {
         self.staged.replace_blob(&drawing, updated)
     }
 
-    /// Apply a partial edit to a unique chart in the selected worksheet.
-    /// The digest is the SHA-256 of the original chart-space XML. Matching
-    /// several frames, a shared chart or a stale source is refused.
-    pub fn set_plot(
-        &mut self,
-        sheet: usize,
-        digest: [u8; 32],
-        change: &litchi_sheet::drawing::plot::Change,
-    ) -> Result<bool> {
+    /// Select the unique worksheet chart for a series edit by its original SHA-256 digest.
+    ///
+    /// # Errors
+    /// Returns an error if the chart is shared, missing, or ambiguous.
+    pub fn chart_for_series(&self, sheet: usize, digest: [u8; 32]) -> Result<&[u8]> {
+        let part = self.matching_chart(sheet, digest)?;
+        self.staged.blob(&part)
+    }
+
+    fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
         use sha2::{Digest, Sha256};
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let mut matched = None;
         for target in self.checked_charts(sheet)? {
             let xml = self.staged.blob(&target)?;
@@ -503,6 +503,49 @@ impl Edit {
         }
         let chart = matched.ok_or_else(unsupported_drawing)?;
         ensure_unshared(self.staged.opc(), &chart)?;
+        Ok(chart)
+    }
+
+    /// Format a worksheet series by its stable chart index.
+    ///
+    /// # Errors
+    /// Rejects ambiguous or shared chart targets, invalid series changes,
+    /// and charts outside the worksheet drawing limits.
+    pub fn format_series(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        index: u32,
+        changes: &[litchi_drawingml::chart::edit::SeriesFormat],
+    ) -> Result<bool> {
+        let target = self.matching_chart(sheet, digest)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let xml = self.staged.blob(&target)?;
+        drawing_layout(xml, &limits, false)?
+            .check_edit()
+            .map_err(|_error| unsupported_drawing())?;
+        let Some(updated) =
+            litchi_drawingml::chart::edit::format_worksheet_series(xml, index, changes)?
+        else {
+            return Ok(false);
+        };
+        if updated.len() > limits.max_drawing_bytes {
+            return Err(unsupported_drawing());
+        }
+        self.staged.replace_blob(&target, updated)
+    }
+
+    /// Apply a partial edit to a unique chart in the selected worksheet.
+    /// The digest is the SHA-256 of the original chart-space XML. Matching
+    /// several frames, a shared chart or a stale source is refused.
+    pub fn set_plot(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        change: &litchi_sheet::drawing::plot::Change,
+    ) -> Result<bool> {
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let chart = self.matching_chart(sheet, digest)?;
         let xml = self.staged.blob(&chart)?;
         let Some(updated) = drawing_layout(xml, &limits, false)?
             .edit_plot(xml, change, limits.max_drawing_bytes)

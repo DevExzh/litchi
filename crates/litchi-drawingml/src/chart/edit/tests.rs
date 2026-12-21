@@ -189,3 +189,85 @@ fn edits_find_axes_with_negative_producer_ids() {
     let after = std::str::from_utf8(commit.patch().after_xml()).unwrap();
     assert!(after.contains(r#"<c:axId val="-1884094432"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="t"/>"#), "{after}");
 }
+
+#[test]
+fn series_insertions_follow_schema_order_and_keep_extensions() {
+    use super::SeriesFormat as F;
+    use crate::chart::series::{ErrorBarValueType, TrendlineType};
+    let opaque = r#"<c:extLst><c:ext uri="abc"><c15:payload xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart" x:data='kept'/></c:ext></c:extLst>"#;
+    let xml = String::from_utf8(CHART.to_vec())
+        .unwrap()
+        .replace("</c:ser>", &format!("{opaque}</c:ser>"));
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    for change in [
+        F::ErrorBars(Some((ErrorBarValueType::StdDev, 1.0))),
+        F::Trend(Some((TrendlineType::Linear, 2, 0., 0.))),
+        F::Invert(true),
+        F::Dash(crate::line::PresetDash::SystemDot),
+        F::Width(12700),
+    ] {
+        edit.format_series(Some(0), change).unwrap();
+    }
+    let result = edit.commit().unwrap();
+    let out = std::str::from_utf8(result.package().xml_bytes()).unwrap();
+    assert!(out.contains(opaque));
+    assert!(out.contains(r#"<c:dispRSqr val="0"/><c:dispEq val="0"/>"#));
+    let tags = [
+        "<c:spPr",
+        "<c:invertIfNegative",
+        "<c:trendline>",
+        "<c:errBars>",
+        "<c:cat>",
+    ];
+    for pair in tags.windows(2) {
+        assert!(out.find(pair[0]).unwrap() < out.find(pair[1]).unwrap());
+    }
+    assert!(out.contains(r#"<a:ln w="12700"><a:prstDash val="sysDot"/></a:ln>"#));
+}
+
+#[test]
+fn alpha_supplies_a_color_without_replacing_existing_theme_choices() {
+    use super::SeriesFormat;
+    let mut edit = Package::from_xml(CHART).unwrap().edit();
+    edit.format_series(None, SeriesFormat::AlphaWithoutTheme(80_000))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<a:srgbClr val="4472C4"><a:alpha val="80000"/>"#));
+    let xml = xml
+        .replace("srgbClr", "schemeClr")
+        .replace("4472C4", "accent4");
+    let mut edit = Package::from_xml(xml.as_bytes()).unwrap().edit();
+    edit.format_series(None, SeriesFormat::Alpha(60_000))
+        .unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().xml_bytes(),
+        xml.replace("80000", "60000").as_bytes()
+    );
+}
+
+#[test]
+fn trend_and_error_bar_edits_keep_unassigned_children() {
+    use super::SeriesFormat as F;
+    use crate::chart::series::{ErrorBarValueType, TrendlineType};
+    let style = r#"<c:spPr><a:ln><a:prstDash val='sysDot'/></a:ln></c:spPr>"#;
+    let ext = r#"<c:extLst><c:ext uri="kept"><x:future/></c:ext></c:extLst>"#;
+    let labels = r#"<c:forward val="3"/><c:intercept val="2"/><c:dispRSqr val="1"/><c:dispEq val="1"/><c:trendlineLbl><c:numFmt formatCode="0%" sourceLinked="0"/></c:trendlineLbl>"#;
+    let xml=String::from_utf8(CHART.to_vec()).unwrap().replace("<c:cat>",&format!(r#"<c:trendline><c:name>Forecast</c:name>{style}<c:trendlineType val="poly"/><c:order val="3"/>{labels}{ext}</c:trendline><c:errBars><c:errDir val="y"/><c:errBarType val="minus"/><c:errValType val="fixedVal"/><c:noEndCap val="1"/><c:val val="7"/>{style}{ext}</c:errBars><c:cat>"#));
+    let mut edit = Package::from_xml(xml.as_bytes()).unwrap().edit();
+    edit.format_series(None, F::Trend(Some((TrendlineType::Linear, 2, 0., 0.))))
+        .unwrap();
+    edit.format_series(
+        None,
+        F::ErrorBars(Some((ErrorBarValueType::Percentage, 5.))),
+    )
+    .unwrap();
+    let expected = xml
+        .replace(r#""poly"/><c:order val="3""#, r#""linear""#)
+        .replace("fixedVal", "percentage")
+        .replace(r#"<c:val val="7"/>"#, r#"<c:val val="5"/>"#);
+    assert_eq!(
+        edit.commit().unwrap().package().xml_bytes(),
+        expected.as_bytes()
+    );
+}
