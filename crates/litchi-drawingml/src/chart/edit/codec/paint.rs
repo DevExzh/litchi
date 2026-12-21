@@ -343,7 +343,8 @@ const LABEL_TAIL: &str = "dropLines hiLowLines upDownBars marker smooth gapWidth
 impl Formatting {
     /// Collect additional formatting from the model's retained fragments.
     /// Leave series caches alone, even for a large chart.
-    pub(crate) fn of(chart: &crate::chart::Chart) -> Self {
+    #[must_use]
+    pub fn of(chart: &crate::chart::Chart) -> Self {
         fn shape(sp: &crate::chart::ShapeProperties) -> Option<Element<'_>> {
             let xml = sp.as_xml();
             let doc = Document::parse_root(xml, b"spPr").ok()?;

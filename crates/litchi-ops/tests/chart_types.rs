@@ -545,6 +545,15 @@ fn setting_a_font_does_not_enable_missing_labels() {
     ))
     .unwrap();
     let path = "/sheet[1]/chart[1]";
+    assert_eq!(prop(&file, path, "roundedCorners"), None);
+    let square = ok(file.set(
+        path,
+        props! {litchi_ops::Key::wire("roundedCorners")=>false},
+    ));
+    assert_eq!(
+        prop(&square, path, "roundedCorners").as_deref(),
+        Some("false")
+    );
     for (key, value) in [("labelFont.size", "10"), ("labelfont", "10:333333:Arial")] {
         let changed = ok(file.set(path, props! { litchi_ops::Key::wire(key) => value }));
         let mut package = zip::ZipArchive::new(Cursor::new(changed.to_bytes().unwrap())).unwrap();
@@ -563,5 +572,41 @@ fn setting_a_font_does_not_enable_missing_labels() {
             prop(&reopen(&changed, false), path, "dataLabels"),
             prop(&file, path, "dataLabels")
         );
+    }
+}
+
+#[test]
+fn chart_formatting_is_independent_of_the_authoring_family() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-chart-families.xlsx"
+    ))
+    .unwrap();
+    for sheet in [5, 13, 15] {
+        let path = format!("/sheet[{sheet}]/chart[1]");
+        assert_eq!(prop(&file, &path, "chartFill").as_deref(), Some("bg1"));
+        assert!(prop(&file, &path, "legendFont").is_some());
+        let changed = ok(file.set(
+            path.as_str(),
+            props! {
+                litchi_ops::Key::wire("chartFill")=>"FF0000",
+                litchi_ops::Key::wire("plotFill")=>"00EEFF",
+                litchi_ops::Key::wire("legendFont")=>"11:00FF00:Arial",
+                litchi_ops::Key::wire("gradient")=>"ABCDEF-FF00AA:45",
+            },
+        ));
+        let after = reopen(&changed, false);
+        for (key, expected) in [
+            ("chartFill", "#FF0000"),
+            ("plotFill", "#00EEFF"),
+            ("legendFont", "11:#00FF00:Arial"),
+            ("gradient", "ABCDEF-FF00AA:45"),
+        ] {
+            assert_eq!(
+                prop(&after, &path, key).as_deref(),
+                Some(expected),
+                "{path} {key}"
+            );
+        }
     }
 }

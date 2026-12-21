@@ -114,9 +114,16 @@ impl Font {
         Some(font)
     }
 
-    /// The inline text properties of a classic chart's rich title, if any.
+    /// Read the default run and record whether the chart specifies corner rounding.
+    /// The chart model retains the value of the flag but defaults it when absent.
     #[must_use]
-    pub fn rich_title(xml: &[u8]) -> Option<Self> {
+    pub fn chart_header(xml: &[u8]) -> (Option<Self>, bool) {
+        let mut has_rounding = false;
+        let font = Self::rich_title(xml, &mut has_rounding);
+        (font, has_rounding)
+    }
+
+    fn rich_title(xml: &[u8], has_rounding: &mut bool) -> Option<Self> {
         use litchi_ooxml_common::xml::is_drawingml_chart_name;
         use quick_xml::{events::Event, reader::NsReader};
         let mut reader = NsReader::from_reader(xml);
@@ -134,7 +141,18 @@ impl Font {
                         }
                         break;
                     },
-                    (_, Event::Start(e)) => {
+                    (ns, Event::Empty(e))
+                        if tag == b"chart"
+                            && is_drawingml_chart_name(&ns, e.name(), b"roundedCorners") =>
+                    {
+                        *has_rounding = true;
+                    },
+                    (ns, Event::Start(e)) => {
+                        if tag == b"chart"
+                            && is_drawingml_chart_name(&ns, e.name(), b"roundedCorners")
+                        {
+                            *has_rounding = true;
+                        }
                         if e.local_name().as_ref() == b"plotArea" {
                             return None;
                         }

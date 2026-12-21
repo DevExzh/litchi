@@ -1265,6 +1265,8 @@ pub(crate) struct AxisSummary {
 #[derive(Debug, Clone)]
 pub(crate) struct Summary {
     rich_title: Option<Box<Font>>,
+    has_rounding: bool,
+    formatting: std::sync::OnceLock<std::sync::Arc<Formatting>>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<LegendPosition>,
@@ -1328,11 +1330,9 @@ impl Summary {
             litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
                 .map_err(|error| parsed(error, "chart part"))?;
         let mut summary = Self::of(chart);
-        if summary.title.is_some() {
-            summary.rich_title = Font::rich_title(xml)
-                .filter(|f| f != &Font::default())
-                .map(Box::new);
-        }
+        let (font, rounding) = Font::chart_header(xml);
+        summary.has_rounding = rounding;
+        summary.rich_title = font.filter(|f| f != &Font::default()).map(Box::new);
         Ok(summary)
     }
 
@@ -1389,6 +1389,8 @@ impl Summary {
             spec: std::sync::OnceLock::from(Some(spec)),
             chart: None,
             rich_title: None,
+            has_rounding: false,
+            formatting: std::sync::OnceLock::new(),
             extended: true,
         }
     }
@@ -1454,6 +1456,8 @@ impl Summary {
             spec: std::sync::OnceLock::new(),
             chart: Some(std::sync::Arc::new(chart)),
             rich_title: None,
+            has_rounding: false,
+            formatting: std::sync::OnceLock::new(),
             extended: false,
         }
     }
@@ -1498,12 +1502,20 @@ impl Summary {
             }
             return Some(match name {
                 "style" => text_value(chart.style?.to_string()),
-                "roundedCorners" => Value::Bool(chart.rounded_corners),
+                "roundedCorners" => {
+                    return self
+                        .has_rounding
+                        .then_some(Value::Bool(chart.rounded_corners));
+                },
                 "title.overlay" if chart.title.is_some() => Value::Bool(chart.title_overlay),
                 "view3d.rotateX" => Value::Int(chart.view_3d.as_ref()?.elevation()?),
                 "view3d.rotateY" => Value::Int(i64::from(chart.view_3d.as_ref()?.rot_y?)),
                 "view3d.perspective" => Value::Int(i64::from(chart.view_3d.as_ref()?.perspective?)),
-                _ => formatting::value(self.spec()?.formatting()?, name)?,
+                _ => formatting::value(
+                    self.formatting
+                        .get_or_init(|| std::sync::Arc::new(Formatting::of(chart))),
+                    name,
+                )?,
             });
         }
         format_value(self.spec()?, key)
