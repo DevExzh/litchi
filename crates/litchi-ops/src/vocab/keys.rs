@@ -852,7 +852,7 @@ pub const LN_SPC_REDUCTION: PropKey<Text> = PropKey::new("lnSpcReduction");
 /// `location` (string): hyperlink, sparkline in ods, xls, xlsb, xlsx.
 pub const LOCATION: PropKey<Text> = PropKey::new("location");
 
-/// `locked` (bool): style in doc, docx.
+/// `locked` (bool): cell, style in doc, docx, xls.
 pub const LOCKED: PropKey<bool> = PropKey::new("locked");
 
 /// `loop` (bool, read only): audio, video in odp.
@@ -2271,7 +2271,7 @@ pub mod cell {
     pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 
     /// `ref` (string), scoped to the `cell` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `richtext` (bool, read only), scoped to the `cell` element.
