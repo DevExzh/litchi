@@ -583,12 +583,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
             (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),
-            (Item::BodyParagraph { .. } | Item::Paragraph(_), _) => out.kind(
-                "r",
-                parent
-                    .native_paragraph()?
-                    .map_or(0, |paragraph| paragraph.iter_runs().len()),
-            ),
+            (Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..), _) => out
+                .kind(
+                    "r",
+                    parent
+                        .native_paragraph()?
+                        .map_or(0, |paragraph| paragraph.iter_runs().len()),
+                ),
             _ => {},
         }
         Ok(())

@@ -125,6 +125,8 @@ pub(crate) enum Item<'f> {
     },
     /// A paragraph of a table cell or a story.
     Paragraph(Arc<litchi_doc::Paragraph>),
+    /// A projected cell paragraph, indexed in the cell's complete content.
+    CellParagraph(Arc<litchi_doc::Cell>, usize),
     /// A run. `span` is its UTF-16 range in a main-story paragraph's text,
     /// the leaf edit target; runs of other paragraphs have none.
     Run {
@@ -335,6 +337,9 @@ impl<'f> Node<'f> {
                 )))
             },
             Item::Paragraph(paragraph) => Ok(Some(visible(paragraph.text()?))),
+            Item::CellParagraph(cell, index) => Ok(Some(visible(
+                cell.paragraphs_including_nested()[*index].text()?,
+            ))),
             _ => Ok(None),
         }
     }
@@ -364,6 +369,7 @@ impl<'f> Node<'f> {
                 Ok(built.get().map(AsRef::as_ref))
             },
             Item::Paragraph(paragraph) => Ok(Some(paragraph)),
+            Item::CellParagraph(cell, index) => Ok(cell.paragraphs_including_nested().get(*index)),
             _ => Ok(None),
         }
     }
@@ -375,7 +381,9 @@ impl<'f> Node<'f> {
     /// Returns a typed DOC error when the text's story cannot be read.
     pub fn text(&self) -> Result<Option<Cow<'_, str>>> {
         match &self.item {
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => self.paragraph_text(),
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
+                self.paragraph_text()
+            },
             Item::Run { run, .. } => Ok(Some(visible(run.text()?))),
             Item::Cell(cell, _) => Ok(Some(visible(cell.text()?))),
             Item::Story { story, .. } => {
@@ -487,16 +495,18 @@ impl<'f> Node<'f> {
     pub(super) fn format_props(&self) -> Result<Format<'_>> {
         let doc = self.doc;
         let (props, source) = match &self.item {
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => match self.native_paragraph()? {
-                Some(paragraph) => (
-                    &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
-                    NodeProps::Paragraph {
-                        paragraph,
-                        doc,
-                        flags: None,
-                    },
-                ),
-                None => return Ok(Format::empty()),
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
+                match self.native_paragraph()? {
+                    Some(paragraph) => (
+                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
+                        NodeProps::Paragraph {
+                            paragraph,
+                            doc,
+                            flags: None,
+                        },
+                    ),
+                    None => return Ok(Format::empty()),
+                }
             },
             Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
@@ -980,7 +990,7 @@ impl<'f> Project<'f> for Node<'f> {
                 Kind::Comments => self.doc.reader()?.comment_count(),
                 _ => Children::of(self).count(),
             },
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => self
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => self
                 .native_paragraph()?
                 .map_or(0, |paragraph| paragraph.iter_runs().len()),
             Item::Run { .. } => 0,

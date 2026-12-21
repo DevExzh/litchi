@@ -99,7 +99,7 @@ impl<'f> Children<'f> {
                 }
                 State::List(nodes.into_iter())
             },
-            (Item::BodyParagraph { .. } | Item::Paragraph(_), _) => {
+            (Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..), _) => {
                 let Some(paragraph) = parent.native_paragraph()? else {
                     return Ok(State::Done);
                 };
@@ -149,7 +149,20 @@ impl<'f> Children<'f> {
                     .into_iter(),
             ),
             (Item::Cell(cell, _), _) => {
-                State::List(paragraph_nodes(parent, cell.paragraphs()?.into_iter()).into_iter())
+                // Layout queries can inspect the shared PAP without cloning
+                // the text and every character run of each cell paragraph.
+                let nodes = cell
+                    .direct_paragraph_indices()
+                    .enumerate()
+                    .map(|(ordinal, index)| {
+                        parent.child(
+                            Kind::Paragraph,
+                            Item::CellParagraph(Arc::clone(cell), index),
+                            Position::new(ordinal),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                State::List(nodes.into_iter())
             },
             (Item::Story { story, .. }, _) => {
                 State::List(paragraph_nodes(parent, story.paragraphs().iter().cloned()).into_iter())

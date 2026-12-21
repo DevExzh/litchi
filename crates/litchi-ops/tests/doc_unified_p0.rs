@@ -171,6 +171,18 @@ fn reads_reach_runs_tables_headers_notes_and_comments() {
         .collect::<Vec<_>>();
     assert_eq!(bold_runs, ["/body/p[2]/r[2]"]);
     assert_eq!(file.query("tc").unwrap().count(), 4);
+    // A retained paragraph match still owns its cell after the walk finishes.
+    let cells = file
+        .query("tc > p[align=left]")
+        .unwrap()
+        .collect::<litchi_ops::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(cells.len(), 4);
+    for node in cells {
+        let path = node.positional_path().to_string();
+        assert_eq!(node.view().text().unwrap().unwrap(), text(&file, &path));
+        assert_eq!(node.view().children().count(), 1);
+    }
     assert_eq!(
         file.get("/body/tbl[2]").unwrap_err().code(),
         Code::PathNotFound
