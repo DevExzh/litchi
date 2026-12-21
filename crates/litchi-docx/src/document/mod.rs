@@ -79,6 +79,7 @@ pub use owned::{
 };
 #[cfg(feature = "equation")]
 pub use owned::{EquationContent, EquationSource};
+pub use owned::{Preferences, Setting};
 pub(crate) use transaction::Edit as TransactionEdit;
 pub(crate) use transaction::validate_paragraph_text;
 pub(crate) use transaction::{AppendLayout, MAX_DOCUMENT_XML_BYTES};

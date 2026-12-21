@@ -428,6 +428,183 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "protection": {
+          "type": "enum",
+          "values": [
+            "none",
+            "readOnly",
+            "comments",
+            "trackedChanges",
+            "forms"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protectionEnforced": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "charSpacingControl": {
+          "type": "enum",
+          "values": [
+            "compressPunctuation",
+            "compressPunctuationAndJapaneseKana",
+            "doNotCompress"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "compatibility.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "autoSpaceDN": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "embedFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "embedSystemFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "saveSubsetFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "mirrorMargins": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "gutterAtTop": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bookFoldPrinting": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "evenAndOddHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "updateFields": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "recalcFields": {
+          "type": "enum",
+          "values": [
+            "seq"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "autoHyphenation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "trackRevisions": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultTabStop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "displayBackgroundShape": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "removePersonalInformation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "removeDateAndTime": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "printFormsData": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bookFoldPrintingSheets": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bookFoldReversePrinting": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "doNotDisplayPageBoundaries": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
