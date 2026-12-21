@@ -605,7 +605,7 @@ impl Xls {
                 edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
                     .map_err(native)?;
             }),
-            Data::Summary(_) => {
+            Data::Detected(_) | Data::Summary(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "this XLS worksheet feature is read-only",

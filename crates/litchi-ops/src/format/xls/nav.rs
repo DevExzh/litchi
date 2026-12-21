@@ -508,6 +508,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Sheet];
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::DetectedTable];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.element()

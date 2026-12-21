@@ -14,6 +14,7 @@ use super::node::{CellSource, Grid, Item, Node, Sheet, defined_names};
 use super::owner::SheetHandle;
 use super::spec::Kind;
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::detected::{self, Area, Walk};
 use crate::node::ViewOptions;
 use crate::path::navigate::KindSet;
 
@@ -23,7 +24,7 @@ const BATCH: usize = 64;
 /// The adapter's lazy children iterator.
 pub(crate) struct Children<'f> {
     file: &'f Xlsb,
-    state: State,
+    state: State<'f>,
 }
 
 /// A zero-based `(row, column)` coordinate. The XLSB leaf's checked address
@@ -31,7 +32,8 @@ pub(crate) struct Children<'f> {
 /// unchecked leaf coordinate.
 type Address = (u32, u32);
 
-enum State {
+enum State<'f> {
+    WithDetection(Box<Walk<Children<'f>, Sheet>>),
     Done,
     Workbook {
         next: usize,
@@ -110,8 +112,45 @@ enum Phase {
     Done,
 }
 
+fn table_area(part: &litchi_xlsb::package::table::Table) -> Area {
+    let r = part.range;
+    (r.first_row, r.first_column, r.last_row, r.last_column)
+}
+
+impl detected::Source for Sheet {
+    fn detect(&self, tables: Option<Vec<Area>>) -> Result<Vec<Area>> {
+        // A declared table query can read its parts independently of a
+        // malformed BIFF12 cell stream. Only the optional guesses are lost.
+        let grid = match self.grid() {
+            Err(error) if tables.is_some() && error.code() == Code::CorruptFile => {
+                return Ok(Vec::new());
+            },
+            result => result?,
+        };
+        let Some(rect) = grid.extents()? else {
+            return Ok(Vec::new());
+        };
+        let mut cells = grid
+            .cells(rect)?
+            .map(|(at, cell)| (at, cell.value().into()));
+        let tables = match tables {
+            Some(tables) => tables,
+            None => self.handle.tables()?.iter().map(table_area).collect(),
+        };
+        Ok(detected::detect(&mut cells, tables))
+    }
+
+    fn header(&self, row: u32, column: u32) -> Result<&str> {
+        Ok(self
+            .grid()?
+            .record((row, column))?
+            .and_then(|c| c.value().as_str())
+            .unwrap_or(""))
+    }
+}
+
 impl<'f> Children<'f> {
-    const fn new(file: &'f Xlsb, state: State) -> Self {
+    const fn new(file: &'f Xlsb, state: State<'f>) -> Self {
         Self { file, state }
     }
 
@@ -193,6 +232,7 @@ impl<'f> Children<'f> {
             && let SheetHandle::Source { sheet: leaf, .. } = &sheet.handle
             && sheet.handle.is_grid()
             && kinds.contains(Kind::Cell)
+            && !kinds.contains(Kind::DetectedTable)
             && !kinds.contains(Kind::Row)
             && !kinds.contains(Kind::Column)
             && let Ok(cursor) = leaf.cell_cursor()
@@ -303,6 +343,18 @@ impl<'f> Children<'f> {
             },
             _ => State::Done,
         };
+        if kinds.contains(Kind::DetectedTable)
+            && kinds != KindSet::ALL
+            && let Item::Sheet(sheet) = node.item()
+            && sheet.handle.is_grid()
+        {
+            let walk = Walk::new(
+                Self::new(file, state),
+                sheet.as_ref().clone(),
+                kinds.contains(Kind::Table).then(Vec::new),
+            );
+            return Ok(Self::new(file, State::WithDetection(walk)));
+        }
         Ok(Self::new(file, state))
     }
 
@@ -319,6 +371,24 @@ impl<'f> Children<'f> {
         let file = self.file;
         loop {
             match &mut self.state {
+                State::WithDetection(walk) => {
+                    if walk.pending()
+                        && let Some(node) = walk.children.step()?
+                    {
+                        if let (Item::Table(t), Some(tables)) = (node.item(), &mut walk.tables) {
+                            tables.push(table_area(&t.part));
+                        }
+                        return Ok(Some(node));
+                    }
+                    return Ok(walk.next_block()?.map(|block| {
+                        let feature = super::features::Feature {
+                            kind: Kind::DetectedTable,
+                            index: 0,
+                            data: super::features::Data::Detected(block),
+                        };
+                        Node::new_feature(self.file, walk.sheet.position, feature)
+                    }));
+                },
                 State::Done => return Ok(None),
                 State::Features { sheet, items } => {
                     return Ok(items
@@ -510,7 +580,7 @@ impl Stream {
     }
 }
 
-fn sheet_items(sheet: &Sheet, want: Want, view: bool) -> Result<State> {
+fn sheet_items<'f>(sheet: &Sheet, want: Want, view: bool) -> Result<State<'f>> {
     if !(want.columns || want.rows || want.cells || want.tables) {
         return Ok(State::Done);
     }

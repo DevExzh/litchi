@@ -1487,21 +1487,12 @@ const fn removed_gap_count() -> usize {
 const XLSX_GAP_COUNT: usize =
     workbook::SPEC.gaps.len() - removed_gap_count() + 1 + XLSX_ELEMENT_GAPS.len();
 
-/// OfficeCLI's heuristic table node and SmartArt.
-const XLSX_ELEMENT_GAPS: [GapSpec; 2] = [
-    GapSpec {
-        subject: Subject::ElementWire("detectedtable"),
-        code: crate::error::Code::UnsupportedCapability,
-        follow_up: "header-row table detection in queries",
-        reason: "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
-    },
-    GapSpec {
-        subject: Subject::ElementWire("smartart"),
-        code: crate::error::Code::UnsupportedCapability,
-        follow_up: "a worksheet-drawing diagram model in litchi-xlsx",
-        reason: "litchi-xlsx reads and writes pictures, shapes and charts in worksheet drawings but has no diagram model; a SmartArt frame is kept as it is and is not a node",
-    },
-];
+const XLSX_ELEMENT_GAPS: [GapSpec; 1] = [GapSpec {
+    subject: Subject::ElementWire("smartart"),
+    code: crate::error::Code::UnsupportedCapability,
+    follow_up: "a worksheet-drawing diagram model in litchi-xlsx",
+    reason: "litchi-xlsx reads and writes pictures, shapes and charts in worksheet drawings but has no diagram model; a SmartArt frame is kept as it is and is not a node",
+}];
 
 const fn xlsx_gaps() -> [GapSpec; XLSX_GAP_COUNT] {
     let source = workbook::SPEC.gaps;
@@ -1571,7 +1562,7 @@ const fn feature(index: usize, props: &'static [PropSpec]) -> ElementSpec<Kind> 
 // Keep the shared workbook topology and all non-XLSX-specific gaps, replacing
 // only the range property table and its former capability gap.  XLSB retains
 // the shared range gap in its own local SPEC.
-static XLSX_ELEMENTS: [ElementSpec<Kind>; 27] = [
+static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(
         &workbook::SPEC.elements[0],
         workbook::SPEC.elements[0].props,
@@ -1620,6 +1611,9 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 27] = [
         ..workbook::SPEC.elements[25]
     },
     feature(26, super::features::EQUATION_PROPS),
+    ElementSpec {
+        ..workbook::SPEC.elements[27]
+    },
 ];
 
 /// XLSX's format specification, with native range merge readback.  The

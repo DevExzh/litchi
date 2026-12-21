@@ -26,6 +26,7 @@ use super::{
 use crate::error::{Code, Error, Result};
 use crate::find::Spec;
 use crate::find::surface::{self, Change, Run};
+use crate::format::workbook::detected::each_find_target;
 use crate::merge::{Options, Planner, Record, Summary};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
@@ -50,7 +51,7 @@ pub(crate) fn find_replace(
             "a spreadsheet find replaces cell text",
         )?;
         let mut scopes: Vec<(usize, Rect)> = Vec::new();
-        surface::each_target(Nav::new(file), target, |node: Node<'_>| {
+        each_find_target(Nav::new(file), target, |node: Node<'_>| {
             let sheet = node.sheet_position();
             let area = match node.item() {
                 Item::Workbook => {

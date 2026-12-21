@@ -1,5 +1,7 @@
 //! Shared spreadsheet vocabulary and allocation-free coordinate labels.
 
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+pub(crate) mod detected;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;

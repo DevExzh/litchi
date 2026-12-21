@@ -432,10 +432,18 @@ fn malformed_deferred_sheet_is_not_read_by_root_or_limited_walk() {
     assert_eq!(first.path().to_string(), "/sheet[1]");
 
     assert!(
+        query_paths(&file, "listobject")
+            .expect("declared tables do not require worksheet grids")
+            .is_empty()
+    );
+    assert!(
         query_paths(&file, "table")
-            .expect("table query does not read deferred worksheet grids")
-            .is_empty(),
-        "an unselected malformed worksheet must not be parsed by a table query"
+            .expect("declared tables remain readable")
+            .is_empty()
+    );
+    assert_code(
+        &query_paths(&file, "detectedtable").expect_err("explicit detection requires cell data"),
+        Code::CorruptFile,
     );
 
     let error = file

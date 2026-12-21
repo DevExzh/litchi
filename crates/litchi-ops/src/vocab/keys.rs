@@ -309,13 +309,13 @@ pub const COLS: PropKey<i64> = PropKey::new("cols");
 /// `colspan` (int): cell, tc in docx, odm, odt, oth, ppt, pptx.
 pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
 
-/// `columnCount` (int): query, slicer, table in numbers, odb, xlsb, xlsx.
+/// `columnCount` (int): detectedtable, query, slicer, table in numbers, odb, xls, xlsb, xlsx.
 pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
 
 /// `columnSpace` (length): section in doc, docx, rtf.
 pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
 
-/// `columns` (int | string): drawing, placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `columns` (int | string): detectedtable, drawing, placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
 /// `comboSplit` (int): chart in docx, pptx, xlsx.
@@ -387,7 +387,7 @@ pub const DATA: PropKey<Text> = PropKey::new("data");
 /// `dataLabels` (string): chart in docx, pptx, xlsx.
 pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
 
-/// `dataRange` (string): chart, sparkline in odc, xlsb, xlsx.
+/// `dataRange` (string): chart, detectedtable, sparkline in odc, xls, xlsb, xlsx.
 pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 
 /// `date` (string): comment, revision in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf.
@@ -1137,7 +1137,7 @@ pub const RANK: PropKey<i64> = PropKey::new("rank");
 /// `recordKind` (string, read only): animation in ppt.
 pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 
-/// `ref` (string): cell, comment, conditionalFormatting, dataValidation, hyperlink, mergeCell, namedrange, pivottable, range, table in numbers, ods, xls, xlsb, xlsx.
+/// `ref` (string): cell, comment, conditionalFormatting, dataValidation, detectedtable, hyperlink, mergeCell, namedrange, pivottable, range, table in numbers, ods, xls, xlsb, xlsx.
 pub const REF: PropKey<Text> = PropKey::new("ref");
 
 /// `reflection` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
@@ -1188,7 +1188,7 @@ pub const ROW: PropKey<i64> = PropKey::new("row");
 /// `rowBandSize` (int): table in docx.
 pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
 
-/// `rowCount` (int): table in numbers.
+/// `rowCount` (int): detectedtable, table in numbers, xls, xlsb, xlsx.
 pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 
 /// `rowHeight` (length): table in pptx.
@@ -1368,7 +1368,7 @@ pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 /// `softEdge` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
-/// `source` (string, read only): audio, chart, frame, media, ole, picture, video in odi, odp.
+/// `source` (string, read only): audio, chart, detectedtable, frame, media, ole, picture, video in odi, odp, xls, xlsb, xlsx.
 pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
 /// `sourceName` (string, read only): pivottable in xls.
@@ -1403,6 +1403,9 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 
 /// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
+
+/// `stable` (bool, read only): detectedtable in xls, xlsb, xlsx.
+pub const STABLE: PropKey<bool> = PropKey::new("stable");
 
 /// `starmath` (string): math in odf.
 pub const STARMATH: PropKey<Text> = PropKey::new("starmath");
@@ -3215,6 +3218,39 @@ pub mod database {
     /// `title` (string, read only), scoped to the `database` element.
     /// Declared by odb.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `detectedtable.*` properties.
+pub mod detectedtable {
+    use super::*;
+
+    /// `columnCount` (int, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
+
+    /// `columns` (string, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const COLUMNS: PropKey<Text> = PropKey::new("columns");
+
+    /// `dataRange` (string, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
+
+    /// `ref` (string, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `rowCount` (int, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
+
+    /// `source` (string, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `stable` (bool, read only), scoped to the `detectedtable` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const STABLE: PropKey<bool> = PropKey::new("stable");
 }
 
 /// The `docDefaults.*` properties.

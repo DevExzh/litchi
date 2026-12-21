@@ -535,13 +535,24 @@ class QueryTests(ErrorAssertions):
         )
 
     def test_matches_equal_their_get_views(self) -> None:
-        for relative, selector in ((DRAWING, "paragraph"), (DRAWING, "table"), (SIMPLE, "cell"), (TABLES, "table")):
+        for relative, selector in ((DRAWING, "paragraph"), (DRAWING, "table"), (SIMPLE, "cell"), (TABLES, "listobject")):
             file = open_fixture(relative)
             matches = file.query(selector, max_nodes=10_000)
             self.assertTrue(matches, selector)
             for view in matches:
                 with self.subTest(selector=selector, path=view["path"]):
                     self.assertEqual(file.get(view["path"], 0), view)
+
+    def test_excel_table_query_includes_a_query_only_range(self) -> None:
+        file = open_fixture(TABLES)
+        declared, block = file.query("table")
+        self.assertEqual([declared], file.query("listobject"))
+        self.assertEqual([block], file.query("detectedtable"))
+        self.assertEqual(block["type"], "detectedtable")
+        self.assertEqual(block["path"], "/sheet[1]/A1:C4")
+        self.assertEqual(block["format"]["columns"], "Name,Age,AgeGroup")
+        self.assertIs(block["format"]["stable"], False)
+        self.assertEqual(file.get(block["path"], 0)["type"], "range")
 
     def test_predicates(self) -> None:
         file = open_fixture(SIMPLE)

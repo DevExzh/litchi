@@ -32,7 +32,7 @@ use crate::error::{Error, Result};
 use crate::numbering::{
     Collection, Definition, Format, Instance, Level, Paragraph, Restart, Suffix,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_LEVEL_TEXT_BYTES: usize = 4096;
 const MAX_LABEL_BYTES: usize = 8192;
@@ -101,13 +101,15 @@ impl From<ResolvedListItem> for ListItem {
 
 #[derive(Debug, Clone, Default)]
 pub struct ListCounterState {
+    // Instances sharing an abstract definition continue the same sequence.
     counters: HashMap<u32, [Option<i64>; 9]>,
+    started: HashSet<(u32, u8)>,
 }
 
 /// Resolve an immutable level, applying a concrete instance's level override.
 fn resolve_level(num: &Instance, abstract_num: &Definition, level: u8) -> Level {
     let level_override = num.overrides().iter().find(|value| value.level == level);
-    let mut resolved = match level_override.and_then(|value| value.definition.clone()) {
+    match level_override.and_then(|value| value.definition.clone()) {
         Some(value) => value,
         // ECMA-376 §17.9.12 makes singleLevel a UI hint. Like LibreOffice,
         // give an absent level its own decimal counter, even under a bullet.
@@ -116,11 +118,7 @@ fn resolve_level(num: &Instance, abstract_num: &Definition, level: u8) -> Level 
             level_text: Some(format!("%{}.", level + 1)),
             ..Level::new(level)
         }),
-    };
-    if let Some(start) = level_override.and_then(|value| value.start_override) {
-        resolved.start = start;
     }
-    resolved
 }
 
 impl ListCounterState {
@@ -184,7 +182,7 @@ impl ListCounterState {
         properties: Paragraph,
     ) -> Result<ResolvedListMarker> {
         let current_level = resolve_level(num, abstract_num, properties.level);
-        let counters = self.counters.entry(properties.num_id).or_insert([None; 9]);
+        let counters = self.counters.entry(abstract_num.id()).or_insert([None; 9]);
 
         for ancestor in 0..properties.level {
             if counters[usize::from(ancestor)].is_none() {
@@ -195,9 +193,18 @@ impl ListCounterState {
 
         let current_value = {
             let slot = &mut counters[usize::from(properties.level)];
-            let value = match *slot {
-                None => current_level.start,
-                Some(value) => value
+            // A startOverride restarts this level on its first explicit use
+            // in this instance. A later parent reset uses the level's start.
+            let restart = num
+                .overrides()
+                .iter()
+                .find(|entry| entry.level == properties.level)
+                .and_then(|entry| entry.start_override)
+                .filter(|_| self.started.insert((num.id(), properties.level)));
+            let value = match (restart, *slot) {
+                (Some(start), _) => start,
+                (None, None) => current_level.start,
+                (None, Some(value)) => value
                     .checked_add(1)
                     .ok_or_else(|| invalid("numbering counter overflow"))?,
             };
@@ -440,7 +447,7 @@ fn invalid(message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numbering::{Definition, Instance, Override};
+    use crate::numbering::Override;
 
     fn level(index: u8, start: i64, format: Format, text: &str) -> Level {
         Level {
@@ -532,6 +539,36 @@ mod tests {
                 .0,
             ListMarker::Text("2.a)".to_owned())
         );
+    }
+
+    #[test]
+    fn instances_share_counters_and_restart_each_overridden_level_once() {
+        let mut value = numbering(vec![
+            level(0, 1, Format::Decimal, "%1."),
+            level(1, 1, Format::Decimal, "%1.%2."),
+        ]);
+        value.nums.push(Instance {
+            id: 5,
+            abstract_num_id: 1,
+            overrides: vec![Override {
+                level: 1,
+                start_override: Some(5),
+                definition: None,
+            }],
+        });
+        let mut state = ListCounterState::new();
+        for (num_id, level, expected) in [
+            (4, 0, "1."),
+            (4, 1, "1.1."),
+            (5, 1, "1.5."),
+            (4, 1, "1.6."),
+            (5, 0, "2."),
+            (5, 1, "2.1."),
+            (4, 0, "3."),
+        ] {
+            let (marker, _) = state.advance(&value, Paragraph { num_id, level }).unwrap();
+            assert_eq!(marker, ListMarker::Text(expected.to_owned()));
+        }
     }
 
     #[test]
