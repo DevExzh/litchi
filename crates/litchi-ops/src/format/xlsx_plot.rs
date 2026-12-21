@@ -76,6 +76,20 @@ pub(crate) const fn extend(base: &[PropSpec], axis: bool) -> [PropSpec; 10] {
     ]
 }
 
+// Keep the worksheet editor's admission, staging and relationship checks
+// for existing Excel line properties. Compound markers and mixed edits
+// go through the shared chart editor in one transaction.
+pub(crate) fn line_style(props: &Props<'_>) -> bool {
+    props.iter().all(|(k, v)| match k.as_str() {
+        "marker" => v.as_text().is_some_and(|s| !s.contains(':') && s != "auto"),
+        "markerSize" | "markerColor" | "lineWidth" => true,
+        "lineDash" => v
+            .as_text()
+            .is_some_and(|s| litchi_drawingml::line::PresetDash::from_token(s).is_some()),
+        _ => false,
+    })
+}
+
 fn text(value: &Option<String>) -> Option<Value<'_>> {
     value.as_deref().map(|s| Value::Text(Cow::Borrowed(s)))
 }

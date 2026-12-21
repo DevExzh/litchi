@@ -1231,6 +1231,22 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
+        if (self.appearance.marker.is_some() || self.appearance.marker_size.is_some())
+            && !matches!(
+                variant.kind,
+                Kind::Line | Kind::Scatter | Kind::Radar | Kind::Combo
+            )
+        {
+            return Err(invalid(
+                "markers require line, scatter or radar series",
+                "marker",
+            ));
+        }
+        if self.appearance.smooth.is_some()
+            && !matches!(variant.kind, Kind::Line | Kind::Scatter | Kind::Combo)
+        {
+            return Err(invalid("smooth requires line or scatter series", "smooth"));
+        }
         if self.appearance.scatter_style.is_some() && variant.kind != Kind::Scatter {
             return Err(invalid(
                 "scatterStyle requires a scatter chart",

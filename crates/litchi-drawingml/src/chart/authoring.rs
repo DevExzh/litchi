@@ -40,7 +40,7 @@
 //! ```
 
 use crate::chart::axis::{Axis, CategoryAxis, SeriesAxis, ValueAxis};
-use crate::chart::data::{NumericData, StringData, TitleText};
+use crate::chart::data::{DataSourceRef, NumericData, StringData, TitleText};
 use crate::chart::legend::Legend;
 use crate::chart::model::{Chart, View3D};
 use crate::chart::plot_area::{
@@ -1184,7 +1184,7 @@ impl Spec {
     /// series `n` in column `n + 1` with its name in row 1. Scatter charts
     /// give series `n` the X column `2n` and the Y column `2n + 1`; bubble
     /// charts add the size column `3n + 2` (with X `3n` and Y `3n + 1`),
-    /// the sizes being the Y values.
+    /// sizes defaulting to the Y values.
     #[must_use]
     pub fn sheet_layout(&self) -> Vec<(usize, usize, Cell<'_>)> {
         let mut cells = Vec::new();
@@ -1280,18 +1280,14 @@ impl Spec {
         let last = values.len();
         let mut data = NumericData::from_values(values);
         data.format_code = Some("General".into());
-        data.source_ref = self
-            .reference(column, 1, last)
-            .map(crate::chart::data::DataSourceRef::new);
+        data.source_ref = self.reference(column, 1, last).map(DataSourceRef::new);
         data
     }
 
     fn labels(&self, values: Vec<String>) -> StringData {
         let last = values.len();
         let mut data = StringData::from_values(values);
-        data.source_ref = self
-            .reference(0, 1, last)
-            .map(crate::chart::data::DataSourceRef::new);
+        data.source_ref = self.reference(0, 1, last).map(DataSourceRef::new);
         data
     }
 
@@ -1399,11 +1395,13 @@ impl Spec {
                     built.x_values = Some(self.numbers(first, x));
                     built.y_values = Some(self.numbers(first + 1, series.values.clone()));
                     if self.variant.kind == Kind::Bubble {
-                        let mut sizes=self.numbers(first+2,self.sizes(index).map_or(&series.values,|(_,v,_)|v).clone());
-                        if let Some((_,_,Some(reference)))=self.sizes(index) {
-                            sizes.source_ref=Some(crate::chart::data::DataSourceRef::new(reference.clone()));
+                        let data = self.sizes(index);
+                        let points = data.map_or(&series.values, |(_, sizes, _)| sizes);
+                        let mut sizes = self.numbers(first + 2, points.clone());
+                        if let Some((_, _, Some(reference))) = data {
+                            sizes.source_ref = Some(DataSourceRef::new(reference.clone()));
                         }
-                        built.bubble_sizes=Some(sizes);
+                        built.bubble_sizes = Some(sizes);
                     }
                 } else {
                     let reference = self
@@ -1414,27 +1412,30 @@ impl Spec {
                         let mut labels = self.labels(self.categories.clone());
                         if let Some((_, _, Some(categories))) = reference {
                             labels.source_ref =
-                                Some(crate::chart::data::DataSourceRef::new(categories.clone()));
+                                Some(DataSourceRef::new(categories.clone()));
                         }
                         built.categories = Some(labels);
                     }
                     let mut values = self.numbers(index + 1, series.values.clone());
                     if let Some((_, reference, _)) = reference {
                         values.source_ref =
-                            Some(crate::chart::data::DataSourceRef::new(reference.clone()));
+                            Some(DataSourceRef::new(reference.clone()));
                     }
                     built.values = Some(values);
                 }
-                if let Some((_,labels,reference))=self.labels.iter().find(|(i,_,_)|*i==index){
-                    let source=reference.clone().map(crate::chart::data::DataSourceRef::new);
-                    if self.is_xy(){
-                        let mut x=NumericData::from_values(labels.iter().filter_map(|n|n.parse().ok()).collect());
-                        x.source_ref=source;
-                        built.x_values=Some(x);
-                    }else{
-                        let mut cat=StringData::from_values(labels.clone());
-                        cat.source_ref=source;
-                        built.categories=Some(cat);
+                if let Some((_, labels, reference)) =
+                    self.labels.iter().find(|(i, _, _)| *i == index)
+                {
+                    let source = reference.clone().map(DataSourceRef::new);
+                    if self.is_xy() {
+                        let points = labels.iter().filter_map(|n| n.parse().ok()).collect();
+                        let mut x = NumericData::from_values(points);
+                        x.source_ref = source;
+                        built.x_values = Some(x);
+                    } else {
+                        let mut cat = StringData::from_values(labels.clone());
+                        cat.source_ref = source;
+                        built.categories = Some(cat);
                     }
                 }
                 built
@@ -1752,19 +1753,21 @@ impl Spec {
                 .axes
                 .extend([Axis::Category(category), Axis::Value(value)]);
             for mut group in groups {
-                let (second, first): (Vec<_>, Vec<_>) =
-                    std::mem::take(&mut group.common_mut().series)
-                        .into_iter()
-                        .partition(|s| self.secondary.contains(&(s.index as usize)));
-                if !first.is_empty() {
-                    let mut primary = group.clone();
-                    primary.common_mut().series = first;
-                    plot_area.type_groups.push(primary);
-                }
-                if !second.is_empty() {
-                    group.common_mut().series = second;
-                    group.common_mut().axis_ids = vec![x, y];
-                    plot_area.type_groups.push(group);
+                // Keep positional series selectors stable across the split.
+                let mut previous = None;
+                for series in std::mem::take(&mut group.common_mut().series) {
+                    let secondary = self.secondary.contains(&(series.index as usize));
+                    if previous != Some(secondary) {
+                        let mut run = group.clone();
+                        if secondary {
+                            run.common_mut().axis_ids = vec![x, y];
+                        }
+                        plot_area.type_groups.push(run);
+                        previous = Some(secondary);
+                    }
+                    if let Some(run) = plot_area.type_groups.last_mut() {
+                        run.common_mut().series.push(series);
+                    }
                 }
             }
         }

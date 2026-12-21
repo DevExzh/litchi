@@ -1769,6 +1769,7 @@ fn chart_relationship_case_aliases_are_shared_for_series_and_axis_edits() {
                     );
                     for (child, key, value) in [
                         ("series[1]", "marker", "diamond"),
+                        ("series[1]", "smooth", "true"),
                         ("axis[@role=value]", "format", "0%"),
                     ] {
                         let path = format!("{chart}/{child}");

@@ -630,25 +630,13 @@ impl Xlsb {
                 .iter()
                 .find(|(_, p)| p.name.eq_ignore_ascii_case(key))
         };
-        if kind == Kind::Series
+        if kind == Kind::Series && !super::plot::line_style(props)
             || kind == Kind::Chart && props.iter().any(|(k, _)| group_key(k.as_str()).is_some())
         {
             let summary = item.summary()?;
             let mut changes = shared::ChartEdit::default();
-            let mut bytes = 0usize;
+            appearance::check_staged(props, size_of_val(&changes), limits, FileFormat::Xlsb)?;
             for (key, value) in props.iter() {
-                bytes = bytes.saturating_add(
-                    value
-                        .as_text()
-                        .map_or_else(|| value.to_string().len(), str::len),
-                );
-                if bytes > limits.max_staged_bytes() {
-                    return Err(Error::from(crate::transaction::Error::Limit {
-                        kind: crate::transaction::LimitKind::StagedBytes,
-                        observed: bytes,
-                        maximum: limits.max_staged_bytes(),
-                    }));
-                }
                 if kind == Kind::Series {
                     let index = summary
                         .series
@@ -690,7 +678,7 @@ impl Xlsb {
                 .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
                 .map(Some);
         }
-        if kind == Kind::Axis
+        if kind != Kind::Chart
             && let Some(change) = item
                 .part
                 .change(kind == Kind::Axis, item.child, props, limits)

@@ -1188,19 +1188,8 @@ impl Xlsx {
         let (Item::Chart(item) | Item::Series(item) | Item::Axis(item)) = node.item() else {
             return Ok(None);
         };
-        // Keep the worksheet editor's existing admission and relationship checks
-        // for standalone Excel line properties. Compound markers and mixed
-        // assignments are handled atomically by the shared chart editor.
-        let excel_style = matches!(node.item(), Item::Series(_))
-            && props.iter().all(|(k, v)| match k.as_str() {
-                "marker" => v.as_text().is_some_and(|s| !s.contains(':') && s != "auto"),
-                "markerSize" | "markerColor" | "lineWidth" => true,
-                "lineDash" => v
-                    .as_text()
-                    .is_some_and(|s| litchi_drawingml::line::PresetDash::from_token(s).is_some()),
-                _ => false,
-            });
-        if (matches!(node.item(), Item::Axis(_)) || excel_style)
+        if (matches!(node.item(), Item::Axis(_))
+            || matches!(node.item(), Item::Series(_)) && plot::line_style(props))
             && let Some(change) = item
                 .part
                 .change(
@@ -1438,6 +1427,17 @@ impl Xlsx {
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;
+        if !edit.formats.is_empty() || !edit.sources.is_empty() {
+            let drawings = source.edit_drawings_with_options(
+                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
+            )?;
+            if drawings.chart_for_series(sheet, item.part.digest)? != xml {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "the chart series target is ambiguous",
+                ));
+            }
+        }
         if let Some(edited) = edit.apply(xml, false)? {
             native.set(sheet, item.chart as usize, edited.xml)?;
         }
