@@ -2758,9 +2758,8 @@ PageProps = TypedDict(
 ParagraphProps = TypedDict(
     "ParagraphProps",
     {
-        "align": Literal["both", "center", "ctr", "dist", "distribute", "distributed", "end", "highKashida", "indented", "just", "justLow", "justify", "l", "left", "lowKashida", "mediumKashida", "numTab", "r", "right", "start", "thaiDist", "thaiDistribute"],
         "adjustRightInd": bool,
-        "align": Literal["both", "center", "ctr", "dist", "distribute", "distributed", "end", "highKashida", "just", "justLow", "justify", "l", "left", "lowKashida", "mediumKashida", "numTab", "r", "right", "start", "thaiDist", "thaiDistribute"],
+        "align": Literal["both", "center", "ctr", "dist", "distribute", "distributed", "end", "highKashida", "indented", "just", "justLow", "justify", "l", "left", "lowKashida", "mediumKashida", "numTab", "r", "right", "start", "thaiDist", "thaiDistribute"],
         "alignment": Literal["center", "ctr", "dist", "distributed", "just", "justLow", "justify", "l", "left", "r", "right", "thaiDist"],
         "autoSpaceDE": bool,
         "autoSpaceDN": bool,
@@ -2884,7 +2883,6 @@ ParagraphProps = TypedDict(
         "suppressAutoHyphens": bool,
         "suppressLineNumbers": bool,
         "suppressOverlap": bool,
-        "text": str,
         "tabs": Union[str, Sequence[str]],
         "tabstops": Union[str, Sequence[str]],
         "text": str,
