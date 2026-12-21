@@ -12,18 +12,23 @@ use crate::node::spec::{
     Access as ReadAccess, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::ValueType;
+use crate::value::{Tokens, ValueType};
 pub(crate) use workbook::{
     CELL_PROPS as SHARED_CELL_PROPS, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey,
     SheetKey, WORKBOOK_PROPS as SHARED_WORKBOOK_PROPS, WorkbookKey,
 };
 
-pub(crate) const SHEET_PROPS: &[PropSpec] = &[
+static DIRECTION: Tokens = Tokens::new("sheet direction", &["ltr", "rtl"], &[]);
+pub(crate) static SHEET_PROPS: &[PropSpec] = &[
     workbook::SHEET_PROPS[0],
     workbook::SHEET_PROPS[1],
     workbook::SHEET_PROPS[2],
     PropSpec::new("freeze", ValueType::Text),
     PropSpec::new("protect", ValueType::Bool),
+    PropSpec::new("zoom", ValueType::Int),
+    PropSpec::new("direction", ValueType::Token(&DIRECTION)),
+    PropSpec::new("gridlines", ValueType::Bool),
+    PropSpec::new("headings", ValueType::Bool),
 ];
 
 /// The cell properties projected by the native BIFF reader: the type, the
@@ -300,15 +305,17 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
 /// introspection only.
 pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
-/// Worksheet names and tab visibility.
+/// Worksheet names, tab visibility and view settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SheetSetter {
     Name,
     Hidden,
     Visibility,
+    Zoom,
+    Direction,
 }
 
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 5, 1> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -328,8 +335,23 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        Entry {
+            spec: SHEET_PROPS[5],
+            access: Access::Set(SheetSetter::Zoom),
+            constraint: Constraint::Int { min: 10, max: 400 },
+            clear: false,
+        },
+        Entry {
+            spec: SHEET_PROPS[6],
+            access: Access::Set(SheetSetter::Direction),
+            constraint: Constraint::None,
+            clear: false,
+        },
     ],
-    [],
+    [Alias {
+        name: "zoomscale",
+        entry: 3,
+    }],
 );
 
 pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();

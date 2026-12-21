@@ -475,8 +475,7 @@ impl<'f> Node<'f> {
                     Props::Sheet {
                         name: sheet.handle.name().to_owned(),
                         visibility: sheet.handle.visibility(),
-                        frozen: view.as_ref().and_then(|view| view.frozen_panes),
-                        protected: view.is_some_and(|view| view.protected),
+                        settings: view.unwrap_or_default(),
                     },
                 )
             },
@@ -577,8 +576,7 @@ pub(crate) enum Props<'a> {
     Sheet {
         name: String,
         visibility: litchi_xls::SheetVisibility,
-        frozen: Option<(u16, u16)>,
-        protected: bool,
+        settings: litchi_xls::sheet_features::SheetSettings,
     },
     Cell(CellProps<'a>),
     Row(Option<RowLayout>),
@@ -632,13 +630,19 @@ impl<'a> Props<'a> {
                 metadata,
                 date_1904,
             } => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
-            Self::Sheet { frozen, .. } if SHEET_PROPS.get(index)?.name == "freeze" => {
-                frozen.map(|(x, y)| {
+            Self::Sheet { settings, .. } if index >= 3 => match index {
+                3 => settings.frozen_panes.map(|(x, y)| {
                     Value::Text(Cow::Owned(Label::cell(x.into(), y.into()).as_str().into()))
-                })
-            },
-            Self::Sheet { protected, .. } if SHEET_PROPS.get(index)?.name == "protect" => {
-                protected.then_some(Value::Bool(true))
+                }),
+                4 => settings.protected.then_some(Value::Bool(true)),
+                5 => settings
+                    .zoom
+                    .filter(|&z| z != 100)
+                    .map(|z| Value::Int(i64::from(z))),
+                6 => settings.right_to_left.then_some(Value::Token("rtl")),
+                7 => settings.gridlines_hidden.then_some(Value::Bool(false)),
+                8 => settings.headings_hidden.then_some(Value::Bool(false)),
+                _ => None,
             },
             Self::Sheet {
                 name, visibility, ..

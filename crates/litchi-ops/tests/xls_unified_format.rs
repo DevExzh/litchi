@@ -1331,3 +1331,52 @@ fn add_and_set_apply_the_same_cell_limits_and_conflicts() {
     }
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn sheet_view_changes_preserve_hidden_gridlines_and_headings() {
+    use litchi_ops::Key;
+    let mut book = appearance_book();
+    book.sheets[0].view.gridlines = false;
+    book.sheets[0].view.headers = false;
+    let bytes = litchi_xls::writer::book::write(&book)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let path = "/sheet[1]";
+    for eager in [false, true] {
+        let source = open_owner(&bytes, eager);
+        assert!(
+            source
+                .set(path, props! { Key::wire("zoom") => 401 })
+                .is_err()
+        );
+        let modified = source
+            .set(
+                path,
+                props! {
+                    Key::wire("zoom") => 150,
+                    Key::wire("direction") => "rtl",
+                },
+            )
+            .unwrap();
+        let saved = open_owner(&modified.to_bytes().unwrap(), !eager);
+        for (key, value) in [
+            ("gridlines", "false"),
+            ("headings", "false"),
+            ("zoom", "150"),
+            ("direction", "rtl"),
+        ] {
+            assert_eq!(property(&saved, path, key).as_deref(), Some(value), "{key}");
+        }
+        let reset = saved
+            .set(
+                path,
+                props! { Key::wire("zoom") => 100, Key::wire("direction") => "ltr" },
+            )
+            .unwrap();
+        assert_eq!(property(&reset, path, "zoom"), None);
+        assert_eq!(property(&reset, path, "direction"), None);
+        assert_eq!(text(&reset, "/Data/A1"), "12.5");
+    }
+}

@@ -119,6 +119,10 @@ impl CellTarget {
 enum SheetAssignment {
     Name(String),
     Visibility(litchi_xls::SheetVisibility),
+    View {
+        zoom: Option<u16>,
+        rtl: Option<bool>,
+    },
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -157,11 +161,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         Ok(commit)
     } else if let Some(commit) = super::layout::set_layout(file, &target, &props, limits)? {
         Ok(commit)
-    } else if is_sheet_property(&props)
-        || props.iter().any(|(key, _)| {
-            key.eq_ignore_ascii_case("visibility") || key.eq_ignore_ascii_case("hidden")
-        })
-    {
+    } else if is_sheet_property(&props) {
         set_sheet_with_limits(file, target, &props, limits)
     } else {
         set_cells_with_limits(file, target, &props, limits)
@@ -234,7 +234,7 @@ pub(crate) fn remove_with_limits(
 fn is_sheet_property(props: &Props<'_>) -> bool {
     props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("name"))
+        .any(|(key, _)| SHEET_WRITE_TABLE.lookup(key.as_str()).is_some())
 }
 
 fn set_sheet_with_limits(
@@ -268,6 +268,15 @@ fn set_sheet_with_limits(
     }
     let name = match assignment {
         SheetAssignment::Name(name) => name,
+        SheetAssignment::View { zoom, rtl } => {
+            use super::feature_write::native;
+            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+            let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
+            for sheet in positions {
+                edit.set_sheet_view(sheet, zoom, rtl).map_err(native)?;
+            }
+            return file.publish_features(edit.commit().map_err(native)?, limits);
+        },
         SheetAssignment::Visibility(state) => {
             file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
             // The native selector and publisher also check workbook structure protection,
@@ -449,6 +458,32 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SheetSetter::Zoom | SheetSetter::Direction => {
+                    let SheetAssignment::View { zoom, rtl } =
+                        assignment.get_or_insert(SheetAssignment::View {
+                            zoom: None,
+                            rtl: None,
+                        })
+                    else {
+                        return Err(duplicate_sheet_property());
+                    };
+                    match (setter, value) {
+                        (SheetSetter::Zoom, Some(Scalar::Int(n))) if zoom.is_none() => {
+                            *zoom = Some(n as u16)
+                        },
+                        (SheetSetter::Direction, Some(Scalar::Token(t))) if rtl.is_none() => {
+                            *rtl = Some(t == "rtl")
+                        },
+                        _ => {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "invalid or duplicate worksheet view property",
+                            )
+                            .with_property_wire(entry.spec.name));
+                        },
+                    }
+                    Ok(())
+                },
                 SheetSetter::Hidden | SheetSetter::Visibility => {
                     if assignment.is_some() {
                         return Err(duplicate_sheet_property());
@@ -507,7 +542,7 @@ fn admit_sheet_property(
     let Some(assignment) = assignment else {
         return Err(Error::new(
             Code::InvalidArgument,
-            "an XLS worksheet write requires a name or tab visibility",
+            "an XLS worksheet write requires a name, tab visibility or view settings",
         )
         .with_format(FileFormat::Xls));
     };
@@ -1616,9 +1651,8 @@ pub(crate) mod coalesce {
                 if step.cell_ref().is_none() {
                     return Ok(None);
                 }
-                // `name` is the worksheet setter's discriminator.  Leave
-                // it to the ordinary dispatcher so a malformed sheet-cell
-                // combination keeps the existing sheet-property error.
+                // Leave mixed sheet and cell properties to the ordinary
+                // dispatcher so they retain the same diagnostics.
                 if super::is_sheet_property(props) || super::super::spec::has_link(props) {
                     return Ok(None);
                 }
