@@ -83,6 +83,7 @@ pub(crate) struct Feature {
 /// The leaf value of a feature.
 #[derive(Clone)]
 pub(crate) enum Data {
+    Detected(crate::format::workbook::detected::Block),
     Object(Object),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
@@ -118,6 +119,9 @@ pub(crate) struct CfData {
 impl Feature {
     /// The node's last path step.
     pub(super) fn step(&self) -> PathStep<'static> {
+        if let Data::Detected(block) = &self.data {
+            return block.step();
+        }
         match self.kind {
             Kind::Autofilter => PathStep::new("autofilter"),
             kind => PathStep::at(step_name(kind), Position::new(self.index as usize)),
@@ -127,6 +131,7 @@ impl Feature {
     /// The text a query matches and the node view shows.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
+            Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -152,6 +157,7 @@ impl Feature {
     /// The node view's one-line preview.
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
+            Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
@@ -179,6 +185,7 @@ impl Feature {
     /// name of the feature's worksheet.
     pub(super) fn value<'a>(&'a self, index: usize, sheet: &'a str) -> Option<Value<'a>> {
         match &self.data {
+            Data::Detected(block) => block.value(index),
             Data::Object(object) => object.value(index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => Some(owned(format!("/{sheet}/{}", note.reference))),
@@ -228,6 +235,7 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::MergeCell => objects::MERGE,
         Kind::Sparkline => objects::SPARK,
         Kind::Slicer => objects::SLICER,
