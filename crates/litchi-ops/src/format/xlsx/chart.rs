@@ -170,7 +170,7 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
 
 const _: () = assert!(ChartKey::ALL.len() == CHART_PROPS.len());
 
-pub(crate) use shared::SERIES_PROPS;
+pub(crate) const SERIES_PROPS: &[PropSpec] = shared::SERIES_PROPS;
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
 pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(&[
@@ -1024,7 +1024,13 @@ impl Xlsx {
                         });
                         match serial {
                             Some(litchi_core::sheet::CellValue::DateTime(n)) => n.to_string(),
-                            _ => return Err(shared::invalid("invalid date in chart range", key)),
+                            _ => {
+                                return Err(error(
+                                    Code::InvalidValue,
+                                    "invalid date in chart range",
+                                )
+                                .with_property_wire(key));
+                            },
                         }
                     },
                     Some(v) if key == "categories" => {
@@ -1037,7 +1043,8 @@ impl Xlsx {
                     Some(v) => match cell_number(v) {
                         Some(n) if n.is_finite() => n.to_string(),
                         _ if matches!(key, "values" | "bubbleSizeRef") => {
-                            return Err(shared::invalid("expected numeric series data", key));
+                            return Err(error(Code::InvalidValue, "expected numeric series data")
+                                .with_property_wire(key));
                         },
                         _ => "0".into(),
                     },
@@ -1169,7 +1176,12 @@ impl Xlsx {
             None
         };
         let classic = props.variant.is_none_or(|v| {
-            !v.kind.is_extended() && !matches!(v.kind, shared::Kind::Scatter | shared::Kind::Bubble)
+            !v.kind.is_extended()
+                && !matches!(
+                    v.kind,
+                    litchi_drawingml::chart::authoring::Kind::Scatter
+                        | litchi_drawingml::chart::authoring::Kind::Bubble
+                )
         });
         let mut series = Vec::new();
         for column in first_column + 1..=last_column {

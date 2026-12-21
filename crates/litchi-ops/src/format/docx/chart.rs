@@ -221,7 +221,7 @@ pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 11> =
 /// is set.
 pub(crate) const CHART_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-pub(crate) use shared::SERIES_PROPS;
+pub(crate) const SERIES_PROPS: &[PropSpec] = shared::SERIES_PROPS;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AxisSetter {

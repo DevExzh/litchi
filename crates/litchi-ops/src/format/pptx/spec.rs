@@ -761,7 +761,7 @@ props! {
     }
 }
 
-pub(super) use crate::format::chart::SERIES_PROPS;
+pub(super) const SERIES_PROPS: &[PropSpec] = crate::format::chart::SERIES_PROPS;
 
 props! {
     /// A chart axis (`chart-axis`): its role, title and the range of a
