@@ -98,7 +98,7 @@ impl Preferences {
 
     pub(crate) fn read(xml: &[u8]) -> crate::Result<Self> {
         let tree = scan(xml, false)?;
-        let attr = |i, key: &[u8]| attribute(xml, &tree, i, key).map(|(_, v)| v);
+        let attr = |i, key: &[u8]| attribute(&tree, i, key).map(|(_, v)| v);
         let child = |name: &[u8]| tree.child(0, name);
         let val = |name: &[u8]| attr(child(name)?, b"val");
         let protection = child(b"documentProtection");
@@ -124,63 +124,54 @@ impl Preferences {
     }
 }
 
-// Resolve from the element outwards to honor locally rebound prefixes.
-fn word(tree: &Tree, i: usize, prefix: &[u8]) -> bool {
-    let mut current = Some(i);
-    while let Some(at) = current {
-        let e = &tree.elements[at];
+fn namespace<'a>(tree: &'a Tree, mut i: usize, prefix: &[u8]) -> Option<&'a [u8]> {
+    loop {
+        let e = &tree.elements[i];
         if let Some((_, ns)) = e
             .declarations
             .iter()
             .find(|(p, _)| p.as_deref().unwrap_or_default() == prefix)
         {
-            return matches!(
-                ns.as_slice(),
-                crate::settings::TRANSITIONAL_WORD_NAMESPACE
-                    | crate::settings::STRICT_WORD_NAMESPACE
-            );
+            return Some(ns);
         }
-        current = e.parent;
+        i = e.parent?;
     }
-    false
 }
 
-// The shallow scan indexes attributes by local name. Consult the original
-// qualified names too so a w14:val can never shadow or replace a w:val.
-fn attribute<'a>(xml: &[u8], tree: &'a Tree, i: usize, key: &[u8]) -> Option<(String, &'a str)> {
-    use quick_xml::events::Event;
-    let e = &tree.elements[i];
-    e.attribute(key)?;
-    let mut reader = quick_xml::Reader::from_reader(&xml[e.start..e.tag_end]);
-    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event().ok()? else {
-        return None;
-    };
-    litchi_ooxml_common::xml::attributes::first_wins(&tag)
-        .flatten()
-        .filter(|a| a.key.as_namespace_binding().is_none())
-        .zip(&e.attributes)
-        .find_map(|(a, (local, value))| {
-            (local.as_ref() == key && a.key.prefix().is_none_or(|p| word(tree, i, p.into_inner())))
-                .then(|| {
-                    (
-                        String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                        value.as_str(),
-                    )
-                })
+fn word(tree: &Tree, i: usize, prefix: &[u8]) -> bool {
+    matches!(
+        namespace(tree, i, prefix),
+        Some(crate::settings::TRANSITIONAL_WORD_NAMESPACE | crate::settings::STRICT_WORD_NAMESPACE)
+    )
+}
+
+// Default namespaces apply to elements only. In particular neither a bare
+// val nor an extension's val is the WordprocessingML attribute.
+fn attribute<'a>(tree: &'a Tree, i: usize, key: &[u8]) -> Option<(&'a str, &'a str)> {
+    tree.elements[i]
+        .attributes
+        .iter()
+        .find_map(|(name, value)| {
+            let qname = quick_xml::name::QName(name);
+            if qname.local_name().as_ref() == key && word(tree, i, qname.prefix()?.into_inner()) {
+                Some((std::str::from_utf8(name).ok()?, value.as_str()))
+            } else {
+                None
+            }
         })
 }
 
 fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
     let mut tree = if styles {
-        part_scan::scan_kept(xml, 4, |name| name == b"docDefaults")?
+        part_scan::scan_qualified(xml, 4, |name| name == b"docDefaults")?
     } else {
-        part_scan::scan(xml, 2)?
+        part_scan::scan_qualified(xml, 2, |_| true)?
     };
     for i in 0..tree.elements.len() {
         let e = &tree.elements[i];
         if (!matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary") && !word(&tree, i, &e.prefix))
             || (e.is(b"compatSetting")
-                && attribute(xml, &tree, i, b"name").map(|(_, v)| v)
+                && attribute(&tree, i, b"name").map(|(_, v)| v)
                     != Some(COMPATIBILITY_MODE_SETTING_NAME))
         {
             tree.elements[i].local = Box::default();
@@ -294,7 +285,7 @@ impl Edit<crate::Package> {
             if children.iter().any(|e: &Child| e.local == local) {
                 continue;
             }
-            let bytes = leaf(&xml, &tree, at, local, value.as_deref(), ns)?;
+            let bytes = leaf(&xml, &tree, at, local, value.as_deref())?;
             children.push(Child { local, bytes });
         }
         if let Some(mode) = mode {
@@ -302,7 +293,7 @@ impl Edit<crate::Package> {
             // preserving the other entries and all compatibility flags.
             let (at, missing) = container(&tree, &["compat"]);
             let local = "compatSetting";
-            let bytes = leaf(&xml, &tree, at, local, Some(&mode), ns)?;
+            let bytes = leaf(&xml, &tree, at, local, Some(&mode))?;
             let entry = Child { local, bytes };
             let compat = if missing.is_empty() {
                 let e = &tree.elements[at];
@@ -378,17 +369,37 @@ fn nested(
     rewrite_children(xml, tree, at, &name, &[child], &[first])
 }
 
+// A default namespace never qualifies an attribute. Reuse a Word
+// prefix or declare a fresh one without shadowing an extension binding.
+fn property_prefix(tree: &Tree, i: usize) -> (std::borrow::Cow<'_, str>, Option<&'static str>) {
+    let p = &tree.elements[i].prefix;
+    if !p.is_empty() {
+        return (String::from_utf8_lossy(p), None);
+    }
+    let ns = match namespace(tree, i, b"") {
+        Some(crate::settings::STRICT_WORD_NAMESPACE) => super::stories::STRICT_WORD_NAMESPACE,
+        _ => super::stories::WORD_NAMESPACE,
+    };
+    let mut name = String::from("w");
+    while let Some(bound) = namespace(tree, i, name.as_bytes()) {
+        if bound == ns.as_bytes() {
+            return (name.into(), None);
+        }
+        name.push('w');
+    }
+    (name.into(), Some(ns))
+}
+
 fn leaf(
     xml: &[u8],
     tree: &Tree,
     at: usize,
     local: &str,
     value: Option<&str>,
-    ns: &str,
 ) -> crate::Result<Option<Vec<u8>>> {
     if let Some(i) = tree.child(at, local.as_bytes()) {
         let e = &tree.elements[i];
-        let val_attr = attribute(xml, tree, i, b"val");
+        let val_attr = attribute(tree, i, b"val");
         let old = &xml[e.start..e.tag_end];
         // A plain false flag is removed. Preserve any extension payload on
         // the element by expressing false explicitly in that case.
@@ -403,11 +414,27 @@ fn leaf(
         if old_val == Some(val) || (val.is_empty() && on_off(old_val) == Some(true)) {
             return Ok(Some(xml[e.start..e.end].to_vec()));
         }
-        let key = val_attr
-            .map(|(key, _)| key)
-            .unwrap_or_else(|| part_scan::qualified(&e.prefix, "val"));
+        let key;
+        let declared;
+        let (old, key) = if let Some((key, _)) = val_attr {
+            (old, key)
+        } else {
+            let (prefix, declare) = property_prefix(tree, i);
+            key = format!("{prefix}:val");
+            let head = if let Some(ns) = declare {
+                declared =
+                    crate::picture_spans::with_attribute(old, &format!("xmlns:{prefix}"), ns)
+                        .ok_or_else(|| {
+                            crate::Error::InvalidFormat("invalid settings tag".into())
+                        })?;
+                declared.as_slice()
+            } else {
+                old
+            };
+            (head, key.as_str())
+        };
         let mut tag =
-            crate::picture_spans::with_attribute(old, &key, if val.is_empty() { "1" } else { val })
+            crate::picture_spans::with_attribute(old, key, if val.is_empty() { "1" } else { val })
                 .ok_or_else(|| crate::Error::InvalidFormat("invalid settings tag".into()))?;
         tag.extend_from_slice(&xml[e.tag_end..e.end]);
         return Ok(Some(tag));
@@ -415,13 +442,11 @@ fn leaf(
     let Some(value) = value else {
         return Ok(None);
     };
-    let prefix = String::from_utf8_lossy(&tree.elements[at].prefix);
-    let (p, decl) = if prefix.is_empty() {
-        ("w", format!(r#" xmlns:w="{ns}""#))
-    } else {
-        (prefix.as_ref(), String::new())
-    };
-    let mut tag = format!("<{p}:{local}{decl}");
+    let (p, declare) = property_prefix(tree, at);
+    let mut tag = format!("<{p}:{local}");
+    if let Some(ns) = declare {
+        tag.push_str(&format!(r#" xmlns:{p}="{ns}""#));
+    }
     if local == "compatSetting" {
         tag.push_str(&format!(
             r#" {p}:name="{COMPATIBILITY_MODE_SETTING_NAME}" {p}:uri="{COMPATIBILITY_SETTING_URI}""#
@@ -472,7 +497,7 @@ impl super::super::Patch {
         let Some(i) = tree.child(0, b"trackRevisions") else {
             return Ok(false);
         };
-        let bytes = leaf(source, &tree, 0, "trackRevisions", None, "")?;
+        let bytes = leaf(source, &tree, 0, "trackRevisions", None)?;
         let e = &tree.elements[i];
         Ok(after
             .strip_prefix(&before[..e.start])
@@ -514,6 +539,42 @@ mod tests {
         assert!(text.contains(r#"w14:val="99" x:val="15""#));
         assert!(text.contains("<x:updateFields/><x:compat>"));
         assert!(text.contains("<x:printFormsData/><x:bookFoldRevPrinting/>"));
+    }
+
+    #[test]
+    fn default_namespace_requires_a_prefixed_word_attribute() {
+        for (binding, prefix) in [("", "w"), (W, "w"), ("urn:foreign", "ww")] {
+            let decl = if binding.is_empty() {
+                String::new()
+            } else {
+                format!(r#" xmlns:w="{binding}""#)
+            };
+            let xml = format!(
+                r#"<settings xmlns="{W}"{decl}><updateFields xmlns:x="urn:x" x:a="1" val="0"/><compat/></settings>"#
+            );
+            let mut edit = crate::Package::new().unwrap().edit().unwrap();
+            let (part, _) = edit.related_part(rt::SETTINGS).unwrap().unwrap();
+            assert_eq!(
+                Preferences::read(xml.as_bytes())
+                    .unwrap()
+                    .flag("updateFields"),
+                Some(true)
+            );
+            edit.replace_part(&part, xml.into_bytes()).unwrap();
+            edit.set_preferences(&[
+                Setting::Toggle("updateFields", false),
+                Setting::CompatibilityMode(15),
+            ])
+            .unwrap();
+            let xml = edit.part_payload(&part).unwrap().unwrap();
+            let text = std::str::from_utf8(&xml).unwrap();
+            assert!(text.contains(r#"x:a="1" val="0""#));
+            assert!(text.contains(&format!(r#"{prefix}:val="0""#)), "{text}");
+            let prefs = Preferences::read(&xml).unwrap();
+            assert_eq!(prefs.flag("updateFields"), Some(false));
+            assert_eq!(prefs.compatibility_mode.as_deref(), Some("15"));
+            edit.commit().unwrap();
+        }
     }
 
     #[test]

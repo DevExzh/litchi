@@ -46,7 +46,7 @@ pub(crate) struct Element {
     pub(crate) local: Box<[u8]>,
     /// The prefix, empty when unprefixed.
     pub(crate) prefix: Box<[u8]>,
-    /// The attributes by local name, decoded; `xmlns` declarations are kept
+    /// Decoded attributes by local name (qualified for `scan_qualified`); `xmlns` declarations are kept
     /// separately in `declarations`.
     pub(crate) attributes: Vec<(Box<[u8]>, String)>,
     /// The namespace declarations of the start tag: `(prefix, namespace)`,
@@ -162,7 +162,28 @@ pub(crate) fn scan(xml: &[u8], depth: usize) -> Result<Tree> {
 /// its local name; the subtree of a skipped child is checked and not
 /// recorded (the styles catalog skips `w:latentStyles` and
 /// `w:docDefaults`).
-pub(crate) fn scan_kept(xml: &[u8], depth: usize, keep: impl Fn(&[u8]) -> bool) -> Result<Tree> {
+pub(crate) fn scan_kept(xml: &[u8], depth: usize, keep: fn(&[u8]) -> bool) -> Result<Tree> {
+    scan_part(xml, depth, keep, AttributeNames::Local)
+}
+
+/// Like [`scan_kept`], retaining attribute prefixes so an edit can resolve
+/// each attribute against its own in-scope namespace bindings.
+pub(crate) fn scan_qualified(xml: &[u8], depth: usize, keep: fn(&[u8]) -> bool) -> Result<Tree> {
+    scan_part(xml, depth, keep, AttributeNames::Qualified)
+}
+
+#[derive(Clone, Copy)]
+enum AttributeNames {
+    Local,
+    Qualified,
+}
+
+fn scan_part(
+    xml: &[u8],
+    depth: usize,
+    keep: fn(&[u8]) -> bool,
+    names: AttributeNames,
+) -> Result<Tree> {
     let mut reader = Reader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut elements: Vec<Element> = Vec::new();
@@ -210,7 +231,15 @@ pub(crate) fn scan_kept(xml: &[u8], depth: usize, keep: impl Fn(&[u8]) -> bool) 
                     _ => parent.is_some(),
                 };
                 let recorded = if level <= depth && kept {
-                    elements.push(record(&reader, &element, start, end, empty, level, parent)?);
+                    elements.push(record(
+                        &reader,
+                        &element,
+                        start..end,
+                        empty,
+                        level,
+                        parent,
+                        names,
+                    )?);
                     Some(elements.len() - 1)
                 } else {
                     None
@@ -247,11 +276,11 @@ pub(crate) fn scan_kept(xml: &[u8], depth: usize, keep: impl Fn(&[u8]) -> bool) 
 fn record(
     reader: &Reader<&[u8]>,
     element: &BytesStart<'_>,
-    start: usize,
-    end: usize,
+    tag: std::ops::Range<usize>,
     empty: bool,
     depth: usize,
     parent: Option<usize>,
+    names: AttributeNames,
 ) -> Result<Element> {
     let name = element.name();
     let local = element.local_name().as_ref().to_vec().into_boxed_slice();
@@ -273,22 +302,18 @@ fn record(
         } else if let Some(declared) = key.strip_prefix(b"xmlns:") {
             declarations.push((Some(declared.to_vec()), value.into_bytes()));
         } else {
-            attributes.push((
-                attribute
-                    .key
-                    .local_name()
-                    .as_ref()
-                    .to_vec()
-                    .into_boxed_slice(),
-                value,
-            ));
+            let name = match names {
+                AttributeNames::Local => Box::from(attribute.key.local_name().as_ref()),
+                AttributeNames::Qualified => Box::from(key),
+            };
+            attributes.push((name, value));
         }
     }
     Ok(Element {
-        start,
-        tag_end: end,
-        close: end,
-        end,
+        start: tag.start,
+        tag_end: tag.end,
+        close: tag.end,
+        end: tag.end,
         empty,
         depth,
         local,
