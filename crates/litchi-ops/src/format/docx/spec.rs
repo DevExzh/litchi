@@ -654,11 +654,10 @@ crate::registry::registry! {
 pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
     let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
         crate::format::metadata::root_capability(DOCUMENT_PROPS);
-    let settings = super::settings::TABLE.readable();
-    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::TABLE.readable().len()];
+    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::PROPS.len()];
     let (head, tail) = all.split_at_mut(metadata.len());
     head.copy_from_slice(&metadata);
-    tail.copy_from_slice(&settings);
+    tail.copy_from_slice(super::settings::PROPS);
     all
 };
 
