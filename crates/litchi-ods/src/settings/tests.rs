@@ -393,3 +393,45 @@ fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
         (0, 3)
     );
 }
+
+#[test]
+fn both_settings_readers_locate_exact_authored_fragments() {
+    // The standalone and fused readers share the locator. Derive the
+    // expected byte offsets directly from the source fragments.
+    let prefix = format!("<{MATRIX_ROOT}><office:body><!--α-->");
+    let start = "<office:spreadsheet>";
+    let end = "</office:spreadsheet>";
+    for (settings, opaque) in [
+        ("<table:calculation-settings/>", false),
+        (
+            "<table:calculation-settings><table:iteration/></table:calculation-settings>",
+            false,
+        ),
+        (
+            "<table:calculation-settings><!--保留--></table:calculation-settings>",
+            true,
+        ),
+        (
+            "<table:calculation-settings><?keep here?></table:calculation-settings>",
+            true,
+        ),
+    ] {
+        let xml = format!("{prefix}{start}{settings}{end}</office:body>{MATRIX_CLOSE}");
+        let from = prefix.len() + start.len();
+        let to = from + settings.len();
+        for result in [super::codec::locate(&xml), locate_with_handler(&xml)] {
+            let location = result.unwrap();
+            let host = location.spreadsheet;
+            assert_eq!(
+                (host.start, host.tag_end, host.end),
+                (prefix.len(), from, to + end.len())
+            );
+            let span = location.calculation.expect("direct calculation settings");
+            assert_eq!((span.start, span.end), (from, to));
+            assert_eq!(span.tag_end, from + settings.find('>').unwrap() + 1);
+            assert_eq!(span.qname, "table:calculation-settings");
+            assert_eq!(span.empty, settings.ends_with("/>"));
+            assert_eq!(location.opaque, opaque);
+        }
+    }
+}
