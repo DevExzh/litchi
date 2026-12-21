@@ -227,6 +227,18 @@ fn markdown_doc_wmf_keeps_the_picture_frame() {
         assert!(svg.contains(label), "{file}");
         if label == "kZ" {
             assert!(svg.contains("∈") && svg.contains(r#"x="46.4 507.2""#));
+        } else {
+            let legend = svg
+                .split_once(">WORKLOAD</text>")
+                .unwrap()
+                .0
+                .rsplit_once("<text ")
+                .unwrap()
+                .1;
+            assert!(
+                legend.contains(r#"x="592.3""#) && legend.contains(r#"font-size="24.94""#),
+                "{legend}"
+            );
         }
         let raw = dir.path().join("raw");
         std::fs::create_dir(&raw).unwrap();
