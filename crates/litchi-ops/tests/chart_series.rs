@@ -521,3 +521,35 @@ fn chart_properties_suggest_known_spellings_and_require_axes_for_gridlines() {
         }
     }
 }
+
+#[test]
+fn scale_and_gridline_edits_preserve_formatting_outside_the_chart_spec() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let axis = format!("{path}/axis[@role=value]");
+        let added = file.add(parent, chart("column")).unwrap().file;
+        let custom = added
+            .set(&axis, props! {Key::wire("format")=>"0.00"})
+            .unwrap();
+        for source in [&added, &custom] {
+            let changed = source
+                .set(
+                    &path,
+                    props! {
+                        Key::wire("axisMin")=>1, Key::wire("axisMax")=>9,
+                        Key::wire("majorUnit")=>2, Key::wire("gridlines")=>"false",
+                        Key::wire("minorGridlines")=>"true"
+                    },
+                )
+                .unwrap();
+            let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+            check(&reopened, &axis, "min", "1");
+            check(&reopened, &axis, "max", "9");
+            check(&reopened, &axis, "majorUnit", "2");
+            check(&reopened, &axis, "majorGridlines", "false");
+            check(&reopened, &axis, "minorGridlines", "true");
+        }
+        let changed = custom.set(&path, props! {Key::wire("axisMax")=>9}).unwrap();
+        check(&changed, &axis, "format", "0.00");
+    }
+}
