@@ -236,6 +236,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `pgBorders.display`.
+    Display {
+        /// `allPages`
+        AllPages => "allPages",
+        /// `firstPage`
+        FirstPage => "firstPage",
+        /// `notFirstPage`
+        NotFirstPage => "notFirstPage",
+    }
+}
+token_enum! {
     /// The values of `edGrp`.
     EdGrp {
         /// `none`
@@ -252,6 +263,15 @@ token_enum! {
         Owners => "owners",
         /// `current`
         Current => "current",
+    }
+}
+token_enum! {
+    /// The values of `endnotePr.pos`.
+    EndnotePosition {
+        /// `sectEnd`
+        SectEnd => "sectEnd",
+        /// `docEnd`
+        DocEnd => "docEnd",
     }
 }
 token_enum! {
@@ -317,6 +337,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `footnotePr.pos`.
+    FootnotePosition {
+        /// `pageBottom`
+        PageBottom => "pageBottom",
+        /// `beneath`
+        Beneath => "beneath",
+        /// `sectEnd`
+        SectEnd => "sectEnd",
+    }
+}
+token_enum! {
     /// The values of `photoAlbum.frameShape`.
     FrameShape {
         /// `rectangle`
@@ -333,6 +364,19 @@ token_enum! {
         Cross => "cross",
         /// `plaque`
         Plaque => "plaque",
+    }
+}
+token_enum! {
+    /// The values of `docGrid.type`.
+    GridType {
+        /// `default`
+        Default => "default",
+        /// `lines`
+        Lines => "lines",
+        /// `linesAndChars`
+        LinesAndChars => "linesAndChars",
+        /// `snapToChars`
+        SnapToChars => "snapToChars",
     }
 }
 token_enum! {
@@ -598,6 +642,34 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `endnotePr.numFmt`, `footnotePr.numFmt`.
+    NoteNumFmt {
+        /// `decimal`
+        Decimal => "decimal",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
+        /// `upperRoman`
+        UpperRoman => "upperRoman",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `upperLetter`
+        UpperLetter => "upperLetter",
+        /// `chicago`
+        Chicago => "chicago",
+    }
+}
+token_enum! {
+    /// The values of `endnotePr.numRestart`, `footnotePr.numRestart`.
+    NoteNumRestart {
+        /// `continuous`
+        Continuous => "continuous",
+        /// `eachSect`
+        EachSect => "eachSect",
+        /// `eachPage`
+        EachPage => "eachPage",
+    }
+}
+token_enum! {
     /// The values of `numFmt`.
     NumFmt {
         /// `decimal`
@@ -625,12 +697,104 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `pgBorders.offsetFrom`.
+    OffsetFrom {
+        /// `page`
+        Page => "page",
+        /// `text`
+        Text => "text",
+    }
+}
+token_enum! {
     /// The values of `orientation`.
     Orientation {
         /// `portrait`
         Portrait => "portrait",
         /// `landscape`
         Landscape => "landscape",
+    }
+}
+token_enum! {
+    /// The values of `pageNumChapterSeparator`.
+    PageNumChapterSeparator {
+        /// `hyphen`
+        Hyphen => "hyphen",
+        /// `period`
+        Period => "period",
+        /// `colon`
+        Colon => "colon",
+        /// `emDash`
+        EmDash => "emDash",
+        /// `enDash`
+        EnDash => "enDash",
+    }
+}
+token_enum! {
+    /// The values of `pageNumFmt`.
+    PageNumFmt {
+        /// `decimal`
+        Decimal => "decimal",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
+        /// `upperRoman`
+        UpperRoman => "upperRoman",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `upperLetter`
+        UpperLetter => "upperLetter",
+        /// `hindiNumbers`
+        HindiNumbers => "hindiNumbers",
+        /// `hindiVowels`
+        HindiVowels => "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants => "hindiConsonants",
+        /// `hindiCounting`
+        HindiCounting => "hindiCounting",
+        /// `arabicAlpha`
+        ArabicAlpha => "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad => "arabicAbjad",
+        /// `thaiNumbers`
+        ThaiNumbers => "thaiNumbers",
+        /// `thaiLetters`
+        ThaiLetters => "thaiLetters",
+        /// `thaiCounting`
+        ThaiCounting => "thaiCounting",
+        /// `chineseCounting`
+        ChineseCounting => "chineseCounting",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand => "chineseCountingThousand",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified => "chineseLegalSimplified",
+        /// `japaneseCounting`
+        JapaneseCounting => "japaneseCounting",
+        /// `japaneseLegal`
+        JapaneseLegal => "japaneseLegal",
+        /// `japaneseDigitalTen`
+        JapaneseDigitalTen => "japaneseDigitalTen",
+        /// `koreanCounting`
+        KoreanCounting => "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal => "koreanLegal",
+        /// `koreanDigital`
+        KoreanDigital => "koreanDigital",
+        /// `ideographDigital`
+        IdeographDigital => "ideographDigital",
+        /// `ideographTraditional`
+        IdeographTraditional => "ideographTraditional",
+        /// `ideographZodiac`
+        IdeographZodiac => "ideographZodiac",
+        /// `none`
+        None => "none",
+    }
+}
+token_enum! {
+    /// The values of `pgBorders`.
+    PgBorders {
+        /// `box`
+        Box => "box",
+        /// `none`
+        None => "none",
     }
 }
 token_enum! {
@@ -1263,6 +1427,15 @@ token_enum! {
         Front => "front",
     }
 }
+token_enum! {
+    /// The values of `pgBorders.zOrder`.
+    ZOrder {
+        /// `front`
+        Front => "front",
+        /// `back`
+        Back => "back",
+    }
+}
 
 pub mod abstract_num {
     pub use super::Justification;
@@ -1464,10 +1637,22 @@ pub mod sdt {
 
 pub mod section {
     pub use super::Direction;
+    pub use super::Display;
+    pub use super::EndnotePosition;
+    pub use super::FootnotePosition;
+    pub use super::GridType;
     pub use super::LineNumbers;
+    pub use super::NoteNumFmt;
+    pub use super::NoteNumRestart;
+    pub use super::OffsetFrom;
     pub use super::Orientation;
+    pub use super::PageNumChapterSeparator;
+    pub use super::PageNumFmt;
+    pub use super::PgBorders;
+    pub use super::TextDirection;
     pub use super::Type;
     pub use super::VAlign;
+    pub use super::ZOrder;
 }
 
 pub mod shape {
