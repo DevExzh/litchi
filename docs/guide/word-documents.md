@@ -178,6 +178,40 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## DOCX document settings
+
+Use the root path `/` for document settings. For example, turn on separate
+headers for odd and even pages and ask Word to update fields on open.
+
+```rust
+use litchi::{FileFormat, keys::document, props};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?;
+    let file = file.set("/", props! {
+        document::EVEN_AND_ODD_HEADERS => true,
+        document::UPDATE_FIELDS => true,
+        document::DEFAULT_TAB_STOP => "0.5in"
+    })?;
+    assert!(file.get("/")?.view().format()?.any(|e| e.key() == "updateFields"));
+    Ok(())
+}
+```
+
+`defaultTabStop` accepts twips or a length such as `1cm`. The document keys
+`autoSpaceDE`, `autoSpaceDN`, `kinsoku` and `overflowPunct` change the default
+paragraph properties. Set `charSpacingControl` to `doNotCompress`,
+`compressPunctuation` or `compressPunctuationAndJapaneseKana`.
+
+`recalcFields=seq` updates supported SEQ results in the main story.
+Heading-relative sequences and fields that need page layout stay unchanged.
+`removePersonalInformation` and `removeDateAndTime` set instructions for Word.
+Litchi leaves the existing personal information and dates in the file.
+
+Read `protection` and `protectionEnforced` on `/`. To turn tracking off,
+set `trackRevisions` to false in a separate operation. Enforced protection
+still applies.
+
 ## Legacy DOCX form fields
 
 Use `formfield` to query legacy text inputs, checkboxes and dropdowns in the main
