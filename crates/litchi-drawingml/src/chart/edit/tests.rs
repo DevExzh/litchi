@@ -224,3 +224,24 @@ fn series_insertions_follow_schema_order_and_keep_extensions() {
     }
     assert!(out.contains(r#"<a:ln w="12700"><a:prstDash val="sysDot"/></a:ln>"#));
 }
+
+#[test]
+fn alpha_supplies_a_color_without_replacing_existing_theme_choices() {
+    use super::SeriesFormat;
+    let mut edit = Package::from_xml(CHART).unwrap().edit();
+    edit.format_series(None, SeriesFormat::Alpha(80_000))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<a:srgbClr val="4472C4"><a:alpha val="80000"/>"#));
+    let xml = xml
+        .replace("srgbClr", "schemeClr")
+        .replace("4472C4", "accent4");
+    let mut edit = Package::from_xml(xml.as_bytes()).unwrap().edit();
+    edit.format_series(None, SeriesFormat::Alpha(60_000))
+        .unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().xml_bytes(),
+        xml.replace("80000", "60000").as_bytes()
+    );
+}

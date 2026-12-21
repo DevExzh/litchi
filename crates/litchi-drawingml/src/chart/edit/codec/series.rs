@@ -115,9 +115,9 @@ impl Update<'_> {
             F::Alpha(v @ 0..=100_000) => {
                 value = v.to_string();
                 if line || matches!(family, b"line3DChart" | b"stockChart") {
-                    "spPr ln solidFill schemeClr alpha"
+                    "spPr ln solidFill srgbClr alpha"
                 } else {
-                    "spPr solidFill schemeClr alpha"
+                    "spPr solidFill srgbClr alpha"
                 }
             },
             F::Shadow(shadow) => {
@@ -221,7 +221,7 @@ impl Update<'_> {
                 let node = self.doc.node(i);
                 self.doc.matches_namespace(node, ns)
                     && match name {
-                        "schemeClr" => matches!(
+                        "srgbClr" => matches!(
                             node.local.as_slice(),
                             b"schemeClr"
                                 | b"srgbClr"
@@ -283,13 +283,20 @@ impl Update<'_> {
                 missing.pop();
             }
             for tag in missing.into_iter().rev() {
-                let attributes = if tag == "schemeClr" {
+                let attributes = if tag == "srgbClr" {
+                    // A workbook can have no theme. Use the Office accent palette
+                    // only for an implicit color, keeping any existing color node.
+                    const ACCENTS: [&str; 6] =
+                        ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"];
                     let order = self.find(ser, "order", Chart).ok_or_else(invalid)?;
                     let order = self
                         .doc
                         .attribute_from(self.xml, order, b"val")?
                         .ok_or_else(invalid)?;
-                    format!(r#" val="accent{}""#, parse_u32(&order)? % 6 + 1)
+                    format!(
+                        r#" val="{}""#,
+                        ACCENTS[parse_u32(&order)? as usize % ACCENTS.len()]
+                    )
                 } else if body.is_empty() {
                     format!(r#" {attr}="{value}""#)
                 } else {
