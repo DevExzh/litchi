@@ -243,9 +243,22 @@ fn native_alignment_edit_preserves_merge_cells_values_and_other_cfb_streams() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert!(!extensions(&before_records).is_empty());
-    assert_eq!(extensions(&before_records), extensions(&after_records));
     let before = Reader::new(Cursor::new(&bytes)).unwrap();
+    let source = before
+        .worksheet_by_name("Sheet2")
+        .unwrap()
+        .get_cell(1, 0)
+        .unwrap()
+        .xf_index();
+    let mut expected = extensions(&before_records);
+    let mut copy = expected
+        .iter()
+        .find(|(_, data)| data[14..16] == source.to_le_bytes())
+        .unwrap()
+        .clone();
+    copy.1[14..16].copy_from_slice(&69_u16.to_le_bytes());
+    expected.push(copy);
+    assert_eq!(expected, extensions(&after_records));
     let read = Reader::new(Cursor::new(&after)).unwrap();
     let sheet = read.worksheet_by_name("Sheet2").unwrap();
     let style = read
@@ -256,10 +269,7 @@ fn native_alignment_edit_preserves_merge_cells_values_and_other_cfb_streams() {
         litchi_xls::HorizontalAlignment::Right
     );
     assert!(style.alignment().wraps_text());
-    // The existing FormatChange contract authors a palette-based XF. It
-    // retains the source extension records but does not clone their theme
-    // overrides onto the new style; this test makes no rendering claim.
-    assert!(!style.has_xf_extension());
+    assert!(style.has_xf_extension());
     assert_eq!(
         sheet.merged_cells(),
         before.worksheet_by_name("Sheet2").unwrap().merged_cells()
