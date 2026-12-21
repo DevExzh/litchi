@@ -423,3 +423,92 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
         }
     }
 }
+
+#[test]
+fn shared_chart_axes_round_trip() {
+    use litchi_ops::Key;
+    for (source, parent) in [
+        (document(), "/body/p[2]"),
+        (deck(), "/slide[1]"),
+        (workbook(), "/Sheet1"),
+    ] {
+        let added = ok(source.add(
+            parent,
+            column()
+                .prop(Key::wire("axisfont"), "11:114477:Calibri")
+                .prop(Key::wire("labelrotation"), "-30")
+                .prop(Key::wire("axisline"), "123456:1.5:dash")
+                .prop(Key::wire("ticklabelskip"), 2)
+                .prop(Key::wire("labeloffset"), 125)
+                .prop(Key::wire("axisorientation"), "maxMin")
+                .prop(Key::wire("axisnumfmt"), "#,##0.00")
+                .prop(Key::wire("majorTickMark"), "outside")
+                .prop(Key::wire("minorTickMark"), "inside")
+                .prop(Key::wire("tickLabelPos"), "low")
+                .prop(Key::wire("crossBetween"), "midCat")
+                .prop(Key::wire("crosses"), "min")
+                .prop(Key::wire("majorunit"), 20)
+                .prop(Key::wire("minorunit"), 5)
+                .prop(Key::wire("dispunits"), "thousands")
+                .prop(Key::wire("catAxisVisible"), false),
+        ));
+        let chart = added.path.to_string();
+        let cat = format!("{chart}/axis[@role=category]");
+        let val = format!("{chart}/axis[@role=value]");
+        let f = reopen(&added.file, false);
+        for (k, v) in [
+            ("minorTickMark", "in"),
+            ("majorTickMark", "out"),
+            ("tickLabelPos", "low"),
+            ("crossBetween", "midCat"),
+            ("crosses", "min"),
+            ("catAxisVisible", "false"),
+        ] {
+            assert_eq!(prop(&f, &chart, k).as_deref(), Some(v), "{chart} {k}");
+        }
+        for (k, v) in [
+            ("axisOrientation", "maxMin"),
+            ("axisTitle", "Units"),
+            ("axisNumFmt", "#,##0.00"),
+            ("majorUnit", "20"),
+            ("minorUnit", "5"),
+            ("dispUnits", "thousands"),
+        ] {
+            assert_eq!(prop(&f, &val, k).as_deref(), Some(v), "{val} {k}");
+        }
+        for (k, v) in [
+            ("axisFont", "Calibri"),
+            ("labelRotation", "-30"),
+            ("labelOffset", "125"),
+            ("tickLabelSkip", "2"),
+            ("visible", "false"),
+        ] {
+            assert_eq!(prop(&f, &cat, k).as_deref(), Some(v), "{cat} {k}");
+        }
+        let f=ok(f.set(&chart,props!{Key::wire("crossesAt")=>10,Key::wire("valAxisVisible")=>true,Key::wire("axisMin")=>1,Key::wire("axisMax")=>1000,Key::wire("catAxisLine")=>"112233:1",Key::wire("valAxisLine")=>"none"}));
+        let f=ok(f.set(&val,props!{Key::wire("format")=>"0.0",Key::wire("majorGridlines")=>false,Key::wire("minorGridlines")=>true,Key::wire("labelRotation")=>45,Key::wire("logBase")=>10}));
+        let f = reopen(&f, true);
+        assert_eq!(prop(&f, &chart, "crosses"), None);
+        assert_eq!(prop(&f, &chart, "crossesAt").as_deref(), Some("10"));
+        for (k, v) in [
+            ("axisMin", "1"),
+            ("axisMax", "1000"),
+            ("logBase", "10"),
+            ("majorGridlines", "false"),
+            ("minorGridlines", "true"),
+            ("labelRotation", "45"),
+            ("format", "0.0"),
+        ] {
+            assert_eq!(prop(&f, &val, k).as_deref(), Some(v), "{val} {k}");
+        }
+        assert!(f.set(&cat, props! {Key::wire("logBase")=>10}).is_err());
+        assert!(
+            f.set(&val, props! {Key::wire("labelRotation")=>91})
+                .is_err()
+        );
+        assert!(
+            f.set(&chart, props! {Key::wire("labelOffset")=>1001})
+                .is_err()
+        );
+    }
+}

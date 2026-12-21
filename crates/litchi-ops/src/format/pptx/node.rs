@@ -47,7 +47,7 @@ use super::Pptx;
 use super::children::{Children, Listing};
 use super::owner::SlideFacts;
 use super::spec::{
-    AXIS_PROPS, AxisKey, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
+    AXIS_PROPS, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
@@ -2572,7 +2572,9 @@ impl<'a> Props<'a> {
             },
             PropKind::Chart(props) => props.value_at(index),
             PropKind::Series(item) => series_value(item, SeriesKey::at(index)?),
-            PropKind::Axis(item) => axis_value(item, AxisKey::at(index)?),
+            PropKind::Axis(item) => item
+                .summary
+                .axis_value(item.summary.axes.get(item.index as usize)?, index),
             PropKind::Table(props) => props.value(TableKey::at(index)?),
             PropKind::Paragraph(paragraph) => {
                 text::paragraph_value(paragraph, ParagraphKey::at(index)?)
@@ -2800,19 +2802,6 @@ fn series_value(item: &ChartItem, key: SeriesKey) -> Option<Value<'_>> {
             .color
             .as_deref()
             .map(|color| Value::Text(Cow::Borrowed(color))),
-    }
-}
-
-fn axis_value(item: &ChartItem, key: AxisKey) -> Option<Value<'_>> {
-    let axis = item.summary.axes.get(item.index as usize)?;
-    match key {
-        AxisKey::Role => Some(Value::Text(Cow::Borrowed(axis.role.name()))),
-        AxisKey::Title => axis
-            .title
-            .as_deref()
-            .map(|title| Value::Text(Cow::Borrowed(title))),
-        AxisKey::Min => axis.min.and_then(Value::number),
-        AxisKey::Max => axis.max.and_then(Value::number),
     }
 }
 

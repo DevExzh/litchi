@@ -277,41 +277,7 @@ pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
 /// The series element's properties.
 pub(crate) const SERIES_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
 
-#[derive(Clone, Copy)]
-pub(crate) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-
-/// A chart axis (`/body/p[N]/chart[M]/axis[@role=ROLE]`).
-pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
-    [
-        Entry::read(PropSpec::new("role", ValueType::Text)),
-        entry(
-            PropSpec::new("title", ValueType::Text),
-            Access::Set(AxisSetter::Title),
-            Constraint::None,
-            true,
-        ),
-        entry(
-            PropSpec::new("min", ValueType::Number),
-            Access::Set(AxisSetter::Min),
-            Constraint::None,
-            true,
-        ),
-        entry(
-            PropSpec::new("max", ValueType::Number),
-            Access::Set(AxisSetter::Max),
-            Constraint::None,
-            true,
-        ),
-    ],
-    [],
-);
-
-/// The axis element's properties.
-pub(crate) const AXIS_PROPS: &[PropSpec] = &AXIS_WRITE_TABLE.readable();
+pub(crate) use shared::axis::PROPS as AXIS_PROPS;
 
 /// One chart of a paragraph, as a node carries it.
 pub(crate) struct ChartValue {
@@ -550,16 +516,7 @@ pub(super) fn axis_value(
 ) -> Option<NodeValue<'static>> {
     let summary = chart.summary(docx).ok()??;
     let axis = summary.axes.get(child as usize)?;
-    match index {
-        0 => Some(NodeValue::Text(Cow::Borrowed(axis.role.name()))),
-        1 => axis
-            .title
-            .as_deref()
-            .map(|title| NodeValue::Text(Cow::Owned(title.to_owned()))),
-        2 => axis.min.and_then(NodeValue::number),
-        3 => axis.max.and_then(NodeValue::number),
-        _ => None,
-    }
+    summary.axis_value(axis, index)
 }
 
 /// The number of a chart's series and axes.
@@ -616,14 +573,6 @@ pub(super) fn chart_value(
 fn text(value: Option<Scalar<'_>>) -> Option<String> {
     match value {
         Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
-        _ => None,
-    }
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(number)) => Some(number),
-        Some(Scalar::Int(number)) => Some(number as f64),
         _ => None,
     }
 }
@@ -866,19 +815,11 @@ impl Docx {
                     .axes
                     .get(child as usize)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                let (_, entry) = AXIS_WRITE_TABLE
+                let (_, entry) = shared::axis::TABLE
                     .resolve(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
-                    match setter {
-                        AxisSetter::Title => edit.axis_titles.push((axis.id, text(scalar))),
-                        AxisSetter::Min | AxisSetter::Max => edit.axis_bound(
-                            axis,
-                            matches!(setter, AxisSetter::Max),
-                            number(scalar),
-                        )?,
-                    }
-                    Ok(())
+                    edit.set_axis(axis, setter, scalar)
                 })?;
             }
         }

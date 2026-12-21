@@ -455,6 +455,7 @@ impl Xlsb {
         let mut min = None;
         let mut max = None;
         let mut interval = None;
+        let mut changes = Vec::new();
         let mut seen = [false; 5];
         // majorUnit is admitted and charged by the axis edit below.
         if !props.iter().any(|(key, _)| key.as_str() == "majorUnit") {
@@ -462,6 +463,20 @@ impl Xlsb {
         }
         for (key, value) in props.iter() {
             let name = key.as_str();
+            if let Some(spec) = crate::format::chart::axis::CHART
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+            {
+                value.with_coerced(spec.ty, |scalar| {
+                    crate::format::chart::axis::chart_changes(
+                        &mut changes,
+                        Some(summary),
+                        spec.name,
+                        scalar,
+                    )
+                })?;
+                continue;
+            }
             let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
                 .iter()
                 .position(|&v| v == name)
@@ -572,8 +587,11 @@ impl Xlsb {
         if let Some(change) = interval {
             edit.set_plot(sheet, item.part.digest, &change)
                 .map_err(native)?;
-        } else if !titles.is_empty() || bounds.is_some() {
+        } else if !titles.is_empty() || bounds.is_some() || !changes.is_empty() {
             edit.update_matching_chart(sheet, item.part.digest, |editor| {
+                for (id, change) in &changes {
+                    editor.set_axis_property(*id, change)?;
+                }
                 for (id, title) in titles {
                     editor.set_axis_title(id, title)?;
                 }
@@ -617,7 +635,9 @@ impl Xlsb {
                 matches!(
                     key.as_str(),
                     "axisTitle" | "catTitle" | "axisMin" | "axisMax" | "majorUnit"
-                )
+                ) || crate::format::chart::axis::CHART
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
             })
         {
             return self
@@ -645,7 +665,16 @@ impl Xlsb {
         let mut legend = None;
         let mut min = None;
         let mut max = None;
+        let mut extra = crate::format::chart::ChartEdit::default();
         let summary = item.summary()?;
+        if kind == Kind::Axis {
+            appearance::check_staged(
+                props,
+                size_of_val(&extra.axis_changes),
+                limits,
+                FileFormat::Xlsb,
+            )?;
+        }
         for (k, v) in props.iter() {
             let text = || -> Result<Option<String>> {
                 if v.is_null() {
@@ -657,6 +686,16 @@ impl Xlsb {
                 }
             };
             match (kind, k.as_str()) {
+                (Kind::Axis, name) if !matches!(name, "title" | "min" | "max") => {
+                    let (_, entry) = crate::format::chart::axis::TABLE.resolve(name)?;
+                    let a = summary
+                        .axes
+                        .get(item.child as usize)
+                        .ok_or_else(|| invalid("axis", "missing axis"))?;
+                    entry.prepare(crate::registry::Operation::Set, v, |key, scalar| {
+                        extra.set_axis(a, key, scalar)
+                    })?;
+                },
                 (Kind::Chart | Kind::Axis, "title") => {
                     if title.replace(text()?).is_some() {
                         return Err(invalid("title", "duplicate label"));
@@ -710,6 +749,9 @@ impl Xlsb {
         ))?;
         let axis = summary.axes.get(item.child as usize);
         edit.update_chart(node.sheet_position(), item.chart as usize, |edit| {
+            for (id, change) in &extra.axis_changes {
+                edit.set_axis_property(*id, change)?;
+            }
             if let Some(title) = title {
                 let title = title.map(TitleText::from_string);
                 match kind {

@@ -24,10 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{
-    AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind, SERIES_WRITE_TABLE,
-    SeriesSetter,
-};
+use super::spec::{CHART_WRITE_TABLE, ChartSetter, Kind, SERIES_WRITE_TABLE, SeriesSetter};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -489,40 +486,23 @@ fn admit_set(
                 })?;
             },
             SetTarget::Axis(id) => {
-                let (_, entry) = AXIS_WRITE_TABLE
+                let (_, entry) = shared::axis::TABLE
                     .resolve(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
-                    match setter {
-                        AxisSetter::Title => edit.axis_titles.push((*id, text(scalar))),
-                        AxisSetter::Min | AxisSetter::Max => {
-                            let summary = chart(&mut summary)?;
-                            let axis =
-                                summary.axes.iter().find(|axis| axis.id == *id).ok_or_else(
-                                    || error(Code::PathNotFound, "the axis is missing"),
-                                )?;
-                            edit.axis_bound(
-                                axis,
-                                matches!(setter, AxisSetter::Max),
-                                number(scalar),
-                            )?;
-                        },
-                    }
-                    Ok(())
+                    let summary = chart(&mut summary)?;
+                    let axis = summary
+                        .axes
+                        .iter()
+                        .find(|axis| axis.id == *id)
+                        .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
+                    edit.set_axis(axis, setter, scalar)
                 })?;
             },
         }
     }
     Ok((edit, geometry))
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(value)) => Some(value),
-        Some(Scalar::Int(value)) => Some(value as f64),
-        _ => None,
-    }
 }
 
 fn chart_summary(file: &Pptx, tree: &TreeItem) -> Result<Arc<Summary>> {

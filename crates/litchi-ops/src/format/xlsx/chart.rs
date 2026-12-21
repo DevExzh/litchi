@@ -191,15 +191,7 @@ pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
 );
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("role", ValueType::Text),
-        PropSpec::new("title", ValueType::Text),
-        PropSpec::new("min", ValueType::Number),
-        PropSpec::new("max", ValueType::Number),
-    ],
-    true,
-);
+pub(crate) use shared::axis::PROPS as AXIS_PROPS;
 
 /// Chart assignments.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -440,50 +432,11 @@ pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
 pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] =
     &plot::extend(&SERIES_WRITE_TABLE.readable(), false);
 
-#[derive(Clone, Copy)]
-pub(crate) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
-    [
-        Entry::read(AXIS_PROPS[0]),
-        Entry {
-            spec: AXIS_PROPS[1],
-            access: Access::Set(AxisSetter::Title),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: AXIS_PROPS[2],
-            access: Access::Set(AxisSetter::Min),
-            constraint: Constraint::None,
-            clear: true,
-        },
-        Entry {
-            spec: AXIS_PROPS[3],
-            access: Access::Set(AxisSetter::Max),
-            constraint: Constraint::None,
-            clear: true,
-        },
-    ],
-    [],
-);
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] =
-    &plot::extend(&AXIS_WRITE_TABLE.readable(), true);
+pub(crate) use shared::axis::PROPS as AXIS_CAPABILITY_PROPS;
 
 fn text(value: Option<Scalar<'_>>) -> Option<String> {
     match value {
         Some(Scalar::Text(value) | Scalar::Token(value)) => Some(value.to_owned()),
-        _ => None,
-    }
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(value)) => Some(value),
-        Some(Scalar::Int(value)) => Some(value as f64),
         _ => None,
     }
 }
@@ -575,16 +528,9 @@ pub(crate) fn series_value(item: &ChartItem, index: usize) -> Option<Value<'_>> 
 /// The value of an axis node's key (`role`, `title`).
 pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
     let axis = item.summary().ok()?.axes.get(item.child as usize)?;
-    match index {
-        0 => Some(Value::Text(Cow::Borrowed(axis.role.name()))),
-        1 => axis
-            .title
-            .as_deref()
-            .map(|title| Value::Text(Cow::Borrowed(title))),
-        2 => axis.min.and_then(Value::number),
-        3 => axis.max.and_then(Value::number),
-        _ => item.part.axis(axis.id, index),
-    }
+    item.part
+        .axis(axis.id, index)
+        .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
 impl Xlsx {
@@ -1361,21 +1307,13 @@ impl Xlsx {
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                    let (_, entry) = AXIS_WRITE_TABLE
+                    let (_, entry) = shared::axis::TABLE
                         .resolve(key.as_str())
                         .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
-                        match setter {
-                            AxisSetter::Title => edit.axis_titles.push((axis.id, text(scalar))),
-                            AxisSetter::Min | AxisSetter::Max => edit.axis_bound(
-                                axis,
-                                matches!(setter, AxisSetter::Max),
-                                number(scalar),
-                            )?,
-                        }
-                        Ok(())
+                        edit.set_axis(axis, setter, scalar)
                     })?;
                 },
             }

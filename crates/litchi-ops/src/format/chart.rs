@@ -23,11 +23,13 @@
     )
 )]
 
+pub(crate) mod axis;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
+use litchi_drawingml::chart::edit::AxisChange;
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
@@ -279,6 +281,7 @@ pub(crate) fn parse_data(text: &str) -> Result<Vec<Series>> {
 /// the spec carries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatKey {
+    Axis(u8),
     Colors,
     DataLabels,
     LabelPos,
@@ -328,7 +331,7 @@ const fn read_write(name: &'static str, ty: ValueType) -> PropSpec {
 }
 
 /// The formatting keys with their value types, OfficeCLI's spellings.
-pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
+pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); axis::N_FORMAT] = axis::extend([
     (FormatKey::Colors, read_write("colors", ValueType::Text)),
     (
         FormatKey::DataLabels,
@@ -437,7 +440,7 @@ pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
         FormatKey::ParentLabelLayout,
         read_write("parentLabelLayout", ValueType::Text),
     ),
-];
+]);
 
 /// A set of property-table indices, for duplicate-assignment checks on
 /// tables of up to 256 entries without allocating.
@@ -725,6 +728,7 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
+    pub(crate) axis_changes: Vec<(u32, AxisChange)>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<Option<LegendPosition>>,
@@ -827,6 +831,12 @@ impl AddProps {
         };
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Axis(i) => axis::chart_changes(
+                &mut self.axis_changes,
+                None,
+                axis::CHART[i as usize].name,
+                value,
+            )?,
             FormatKey::Colors => {
                 appearance.colors = text()
                     .split(',')
@@ -1126,6 +1136,7 @@ impl AddProps {
         if let Some(title) = self.value_axis_title {
             spec = spec.with_value_axis_title(title);
         }
+        spec = axis::apply_to_spec(spec, self.axis_changes)?;
         spec = spec.with_appearance(self.appearance);
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
@@ -1180,6 +1191,7 @@ impl AddProps {
 pub(crate) enum Role {
     Category,
     Value,
+    Value2,
     Series,
 }
 
@@ -1192,6 +1204,7 @@ impl Role {
         match self {
             Self::Category => "category",
             Self::Value => "value",
+            Self::Value2 => "value2",
             Self::Series => "series",
         }
     }
@@ -1200,6 +1213,7 @@ impl Role {
         match text.trim().to_ascii_lowercase().as_str() {
             "category" | "cat" | "x" => Some(Self::Category),
             "value" | "val" | "y" => Some(Self::Value),
+            "value2" => Some(Self::Value2),
             "series" | "ser" | "z" => Some(Self::Series),
             _ => None,
         }
@@ -1409,6 +1423,13 @@ impl Summary {
         {
             first.role = Role::Category;
         }
+        if let Some(secondary) = axes
+            .iter_mut()
+            .filter(|axis| axis.role == Role::Value)
+            .nth(1)
+        {
+            secondary.role = Role::Value2;
+        }
         Self {
             variant: Variant::of(&chart),
             title: title_text(chart.title.as_ref()),
@@ -1449,6 +1470,9 @@ impl Summary {
     /// The value of a formatting key, read from the chart's spec; `None`
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
+        if let FormatKey::Axis(i) = key {
+            return self.chart_axis_value(axis::CHART[i as usize].name);
+        }
         format_value(self.spec()?, key)
     }
 }
@@ -1500,6 +1524,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
     let int = |value: u32| Value::Int(i64::from(value));
     let number = |value: f64| Value::number(value);
     Some(match key {
+        FormatKey::Axis(_) => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
@@ -1695,6 +1720,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
+    pub(crate) axis_changes: Vec<(u32, AxisChange)>,
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
@@ -1805,6 +1831,33 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        if let FormatKey::Axis(i) = key {
+            return axis::chart_changes(
+                &mut self.axis_changes,
+                Some(summary),
+                axis::CHART[i as usize].name,
+                value,
+            );
+        }
+        if !summary.extended
+            && matches!(
+                key,
+                FormatKey::AxisMin | FormatKey::AxisMax | FormatKey::MajorUnit
+            )
+        {
+            let current = summary.axis(Role::Value).ok_or_else(|| {
+                Error::new(Code::UnsupportedCapability, "the chart has no value axis")
+            })?;
+            return self.set_axis(
+                current,
+                match key {
+                    FormatKey::AxisMin => "min",
+                    FormatKey::AxisMax => "max",
+                    _ => "majorUnit",
+                },
+                value,
+            );
+        }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
             appearance: spec.appearance().clone(),
@@ -1942,6 +1995,10 @@ impl ChartEdit {
             edit.set_axis_range(id, min, max)
                 .map_err(|error| native(error, "min"))?;
         }
+        for (id, change) in self.axis_changes {
+            edit.set_axis_property(id, &change)
+                .map_err(|error| native(error, "axis"))?;
+        }
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
             return Ok(None);
@@ -1962,6 +2019,7 @@ impl ChartEdit {
             && self.series_names.is_empty()
             && self.series_values.is_empty()
             && self.series_colors.is_empty()
+            && self.axis_changes.is_empty()
             && self.axis_titles.is_empty()
             && self.axis_ranges.is_empty()
             && self.rebuild.is_none()
@@ -2046,6 +2104,7 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
+        spec = axis::apply_to_spec(spec, self.axis_changes)?;
         if self.data_replaced && !embedded {
             spec = spec.with_binding(litchi_drawingml::chart::authoring::Binding::Literal);
         }

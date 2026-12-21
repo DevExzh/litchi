@@ -71,7 +71,7 @@ const fn writable(name: &'static str, ty: ValueType) -> PropSpec {
     p
 }
 
-pub(crate) const CHART_PROPS: &[PropSpec] = &[
+const BASE_PROPS: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
     writable("title", ValueType::Text),
     writable("legend", ValueType::Text),
@@ -92,7 +92,20 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
     },
 ];
 
-const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
+pub(crate) const CHART_PROPS: &[PropSpec] = &{
+    let mut props = [BASE_PROPS[0]; CHART_KEYS.len() + shared::axis::CHART.len()];
+    let mut i = 0;
+    while i < BASE_PROPS.len() {
+        props[i] = BASE_PROPS[i];
+        i += 1;
+    }
+    while i < props.len() {
+        props[i] = shared::axis::CHART[i - BASE_PROPS.len()];
+        props[i].access.set = true;
+        i += 1;
+    }
+    props
+};
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
@@ -106,15 +119,7 @@ pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
 );
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("role", ValueType::Text),
-        writable("title", ValueType::Text),
-        writable("min", ValueType::Number),
-        writable("max", ValueType::Number),
-    ],
-    true,
-);
+pub(crate) use shared::axis::PROPS as AXIS_PROPS;
 
 /// A worksheet chart read from its part: the chart's position on the sheet,
 /// its anchor's cell geometry and, for a series or axis, the child's
@@ -160,6 +165,9 @@ impl ChartItem {
     pub(super) fn value(&self, kind: Kind, index: usize) -> Option<Value<'_>> {
         let summary = self.summary().ok()?;
         match kind {
+            Kind::Chart if index >= CHART_KEYS.len() => {
+                summary.chart_axis_value(CHART_PROPS.get(index)?.name)
+            },
             Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => {
                 let series = summary.series.get(self.child as usize)?;
@@ -180,16 +188,9 @@ impl ChartItem {
             },
             _ => {
                 let axis = summary.axes.get(self.child as usize)?;
-                match index {
-                    0 => Some(Value::Text(Cow::Borrowed(axis.role.name()))),
-                    1 => axis
-                        .title
-                        .as_deref()
-                        .map(|title| Value::Text(Cow::Borrowed(title))),
-                    2 => axis.min.and_then(Value::number),
-                    3 => axis.max.and_then(Value::number),
-                    _ => self.part.axis(axis.id, index),
-                }
+                self.part
+                    .axis(axis.id, index)
+                    .or_else(|| summary.axis_value(axis, index))
             },
         }
     }

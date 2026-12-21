@@ -142,6 +142,15 @@ impl Part {
         limits: &SemanticLimits,
     ) -> Result<Option<Change>> {
         let table = if axis { &AXIS } else { &SERIES };
+        // Mixed assignments and free-form formats use the shared axis editor.
+        if axis
+            && props.iter().any(|(k, _)| {
+                table.lookup(k.as_str()).is_none()
+                    || k.as_str().eq_ignore_ascii_case("format") && props.len() == 1
+            })
+        {
+            return Ok(None);
+        }
         if !props
             .iter()
             .any(|(key, _)| table.lookup(key.as_str()).is_some())
