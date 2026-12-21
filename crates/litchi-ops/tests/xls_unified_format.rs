@@ -187,7 +187,7 @@ fn formatting_ranges_formula_cells_and_inverse() {
     // The formula cell keeps its formula.
     assert_eq!(
         property(commit.file(), "/Data/A3", "formula").as_deref(),
-        Some("(A1*2)")
+        Some("A1*2")
     );
     assert_eq!(
         commit
@@ -1095,7 +1095,7 @@ fn add_styled_cells_round_trips_as_one_edit() {
         }
         assert_eq!(
             property(&reopened, "/Data/C2", "formula").as_deref(),
-            Some("(B1*2)")
+            Some("B1*2")
         );
         assert_eq!(
             property(&reopened, "/Data/C2", "font.italic").as_deref(),

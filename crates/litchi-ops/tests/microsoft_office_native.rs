@@ -117,7 +117,7 @@ fn native_xls_formula_queries_and_cell_edits_keep_array_caches_on_both_owners() 
                 .find(|p| p.key() == "formula")
                 .unwrap()
                 .to_string(),
-            "(ROW()*2)"
+            "ROW()*2"
         );
         let committed = source
             .edit(|edit| {
