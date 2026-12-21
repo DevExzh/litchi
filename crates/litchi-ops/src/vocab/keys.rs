@@ -9147,7 +9147,7 @@ pub mod theme {
     pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
 
     /// `theme.name` (string, read only): document in docx.
-    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
+    pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `accent1` (color), scoped to the `theme` element.
     /// Declared by ppt, pptx.
@@ -9204,6 +9204,10 @@ pub mod theme {
     /// `lt2` (color), scoped to the `theme` element.
     /// Declared by ppt, pptx.
     pub const LT2: PropKey<Color> = PropKey::new("lt2");
+
+    /// `name` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `bodyFont.cs` (string), scoped to the `theme` element.
     /// Declared by ppt, pptx.
