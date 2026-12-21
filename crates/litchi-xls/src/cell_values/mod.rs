@@ -1553,6 +1553,7 @@ enum ResourceChange {
     ExtendedFormat {
         index: StyleIndex,
         payload: Vec<u8>,
+        extension: Option<crate::XfExt>,
         insert: bool,
     },
 }
@@ -3505,19 +3506,26 @@ impl Edit {
         } else {
             crate::Palette::default()
         };
-        let target = format::apply(&payload, change, &palette, |parent| {
+        let mut target = format::apply(&payload, change, &palette, |parent| {
             self.effective_xf_payload(StyleIndex(parent))?
                 .get(4)
                 .copied()
                 .filter(|flags| flags & 4 != 0)
         })?;
-        if target == payload {
+        let extension =
+            format::extension(&self.source.inner.workbook_stream, base.get(), &payload)?;
+        let properties = format::retained_properties(extension.as_ref(), change, &mut target);
+        if target == payload
+            && extension
+                .as_ref()
+                .is_none_or(|ext| ext.properties() == properties)
+        {
             return Ok(());
         }
         let mut staged = self.clone();
-        let style = match staged.effective_style_with_payload(&target) {
+        let style = match staged.effective_style_with_payload(&target, &properties)? {
             Some(style) => style,
-            None => staged.author_style(&target)?,
+            None => staged.author_style_with_properties(&target, properties)?,
         };
         match current {
             Some(_) => staged.set_style(
@@ -3540,12 +3548,39 @@ impl Edit {
         Ok(())
     }
 
-    /// An effective cell XF whose payload equals `payload`.
-    fn effective_style_with_payload(&self, payload: &[u8]) -> Option<StyleIndex> {
-        (0..self.effective_xf_count())
-            .filter_map(|index| u16::try_from(index).ok())
-            .map(StyleIndex)
-            .find(|style| self.effective_xf_payload(*style) == Some(payload))
+    /// Equal palette fallbacks can represent different theme colors.
+    fn effective_style_with_payload(
+        &self,
+        payload: &[u8],
+        properties: &[crate::ExtProp],
+    ) -> Result<Option<StyleIndex>> {
+        for (index, xf) in self.source.inner.xf_records.iter().enumerate() {
+            if xf == payload {
+                let index =
+                    u16::try_from(index).map_err(|_| Error::Internal("invalid XF index"))?;
+                let ext = format::extension(&self.source.inner.workbook_stream, index, xf)?;
+                if ext.as_ref().map_or(&[][..], crate::XfExt::properties) == properties {
+                    return Ok(Some(StyleIndex(index)));
+                }
+            }
+        }
+        Ok(self
+            .resource_changes
+            .iter()
+            .find_map(|change| match change {
+                ResourceChange::ExtendedFormat {
+                    index,
+                    payload: xf,
+                    extension,
+                    insert: true,
+                } if xf == payload
+                    && extension.as_ref().map_or(&[][..], crate::XfExt::properties)
+                        == properties =>
+                {
+                    Some(*index)
+                },
+                _ => None,
+            }))
     }
 
     /// Duplicates an existing XF into a newly authored workbook resource.
@@ -3583,6 +3618,14 @@ impl Edit {
     /// Returns a payload-length, index-overflow, allocation, or transaction
     /// bound error without staging a partial resource.
     pub(crate) fn author_style(&mut self, payload: &[u8]) -> Result<StyleIndex> {
+        self.author_style_with_properties(payload, Vec::new())
+    }
+
+    fn author_style_with_properties(
+        &mut self,
+        payload: &[u8],
+        properties: Vec<crate::ExtProp>,
+    ) -> Result<StyleIndex> {
         validate_xf_payload(payload)?;
         let mut retained = Vec::new();
         retained
@@ -3612,6 +3655,11 @@ impl Edit {
         self.stage_resource(ResourceChange::ExtendedFormat {
             index,
             payload: retained,
+            extension: if properties.is_empty() {
+                None
+            } else {
+                Some(crate::XfExt::try_new(index.get(), properties)?)
+            },
             insert: true,
         })?;
         Ok(index)
@@ -3780,6 +3828,7 @@ impl Edit {
                             index: candidate,
                             payload,
                             insert: true,
+                            ..
                         } if *candidate == style => Some(payload.as_slice()),
                         ResourceChange::SharedString { .. }
                         | ResourceChange::RichSharedString { .. }
@@ -3900,6 +3949,7 @@ impl Edit {
                 index,
                 payload,
                 insert,
+                ..
             } => {
                 let count = self.effective_xf_count();
                 if *insert {
@@ -6815,11 +6865,16 @@ fn append_resource_semantic(
             index,
             payload,
             insert,
+            extension,
         } => (
             format!("resource/xf/{:05}", index.get()),
             if *insert { "xf.author" } else { "xf.remove" },
             if *insert { "xf.remove" } else { "xf.author" },
-            serde_json::Value::String(bytes_hex(payload)),
+            if let Some(ext) = extension {
+                serde_json::json!({"xf": bytes_hex(payload), "xfext": bytes_hex(&ext.to_payload()?)})
+            } else {
+                serde_json::Value::String(bytes_hex(payload))
+            },
             !*insert,
             *insert,
         ),
@@ -7090,6 +7145,7 @@ fn effective_xf_fingerprint(
                 index,
                 payload,
                 insert: true,
+                ..
             } if *index == style => Some(bytes_hex(payload)),
             ResourceChange::SharedString { .. }
             | ResourceChange::RichSharedString { .. }
@@ -7726,11 +7782,24 @@ fn apply_xf_semantic(transaction: &mut Edit, operation: &PatchOperation) -> Resu
             "XF resource target is non-canonical".into(),
         ));
     }
-    let payload = operation
-        .value
-        .as_str()
-        .ok_or_else(|| Error::InvalidData("XF resource payload is not hexadecimal".into()))
-        .and_then(parse_hex)?;
+    let decode = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .ok_or_else(|| Error::InvalidData("XF resource payload is not hexadecimal".into()))
+            .and_then(parse_hex)
+    };
+    let (payload, extension) = if let Some(xf) = operation.value.get("xf") {
+        let extension = crate::XfExt::parse(&decode(&operation.value["xfext"])?)?;
+        let payload = decode(xf)?;
+        if extension.xf_index() != index.get()
+            || !payload.get(17).is_some_and(|flags| flags & 2 != 0)
+        {
+            return Err(Error::InvalidData("XFExt does not match its XF".into()));
+        }
+        (payload, Some(extension))
+    } else {
+        (decode(&operation.value)?, None)
+    };
     let expected = operation
         .preconditions
         .get("present")
@@ -7748,6 +7817,7 @@ fn apply_xf_semantic(transaction: &mut Edit, operation: &PatchOperation) -> Resu
     transaction.stage_resource(ResourceChange::ExtendedFormat {
         index,
         payload,
+        extension,
         insert: matches!(operation.op.as_str(), "xf.author" | "xf.duplicate"),
     })
 }
@@ -10284,14 +10354,19 @@ fn resource_changes_equal(left: &ResourceChange, right: &ResourceChange) -> bool
             ResourceChange::ExtendedFormat {
                 index: left_index,
                 payload: left_payload,
+                extension: left_ext,
                 insert: left_insert,
             },
             ResourceChange::ExtendedFormat {
                 index: right_index,
                 payload: right_payload,
+                extension: right_ext,
                 insert: right_insert,
             },
-        ) => (left_index, left_payload, left_insert) == (right_index, right_payload, right_insert),
+        ) => {
+            (left_index, left_payload, left_insert, left_ext)
+                == (right_index, right_payload, right_insert, right_ext)
+        },
         (
             ResourceChange::FormulaCell {
                 sheet: left_sheet,
@@ -11018,13 +11093,22 @@ fn verify_resource_readback(snapshot: &Snapshot, changes: &[ResourceChange]) -> 
                 index,
                 payload,
                 insert,
+                extension,
             } => {
                 let present = snapshot
                     .inner
                     .xf_records
                     .get(usize::from(index.get()))
                     .is_some_and(|candidate| candidate == payload);
-                if present != *insert {
+                if present != *insert
+                    || (*insert
+                        && extension.is_some()
+                        && format::extension(
+                            &snapshot.inner.workbook_stream,
+                            index.get(),
+                            payload,
+                        )? != *extension)
+                {
                     return Err(Error::Internal("XF resource failed semantic readback"));
                 }
             },
