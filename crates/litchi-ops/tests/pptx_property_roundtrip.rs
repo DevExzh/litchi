@@ -2178,13 +2178,22 @@ fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
         value(&reshaped, &path, "adj").as_deref(),
         Some("adj:val 16667")
     );
-    for bad in ["adj", "adj:val", "adj:val 2,adj:val 3", "adj:bogus 1"] {
-        assert!(
-            changed
-                .set(path.as_str(), props! {Key::wire("adj") => bad})
-                .is_err(),
-            "{bad}"
-        );
+    for bad in [
+        "adj",
+        "adj:val",
+        "adj:val 2,adj:val 3",
+        "adj:bogus 1",
+        "bad name:val 5",
+        "adj1:val 99999999999999",
+        "adj:val 1e9",
+        "adj:val w",
+        "adj:*/ w 1 2",
+    ] {
+        let failure = changed
+            .set(path.as_str(), props! {Key::wire("adj") => bad})
+            .unwrap_err();
+        assert_eq!(failure.code(), Code::InvalidValue, "{bad}");
+        assert_eq!(failure.property_wire(), Some("adj"), "{bad}");
     }
 }
 

@@ -131,7 +131,14 @@ pub fn validate_parsed_custom_geometry(geometry: &CustomGeometry) -> Result<(), 
     validate_geometry(geometry, Mode::Parsed)
 }
 
-pub(super) fn validate_adjustments(guides: &[super::Guide]) -> Result<(), GeometryError> {
+/// Validate authored adjustment guides before serializing a preset.
+///
+/// # Errors
+/// Rejects an oversized list, invalid guide names and out-of-range operands.
+pub fn validate_adjustments(guides: &[super::Guide]) -> Result<(), GeometryError> {
+    if guides.len() > MAX_GEOMETRY_GUIDES {
+        return Err(GeometryError::Limit(GeometryLimit::Guides));
+    }
     for guide in guides {
         validate_guide(guide, Mode::Author)?;
     }

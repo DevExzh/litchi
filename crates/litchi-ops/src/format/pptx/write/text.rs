@@ -13,7 +13,7 @@ use crate::value::{Base, Scalar};
 use crate::{Code, Props, Result};
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
-use litchi_drawingml::geometry::{Guide, Limits as GeometryLimits};
+use litchi_drawingml::geometry::{Formula, Guide, Limits as GeometryLimits, validate_adjustments};
 use litchi_drawingml::text::{
     Alignment, Anchor, AutoNumber, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
     body::Spacing,
@@ -117,7 +117,7 @@ fn adjustments(input: &str) -> Result<Box<Adjustments>> {
     let invalid = || {
         error(
             Code::InvalidValue,
-            "expected comma-separated name:formula adjustment guides",
+            "expected comma-separated adjustment guides such as adj1:val 6000",
         )
     };
     let limits = GeometryLimits::DEFAULT;
@@ -130,11 +130,21 @@ fn adjustments(input: &str) -> Result<Box<Adjustments>> {
     for pair in input.split(',') {
         let (name, formula) = pair.split_once(':').ok_or_else(invalid)?;
         let name = name.trim();
-        if name.is_empty() || !names.insert(name) || formula.split_whitespace().count() > 4 {
+        let mut words = formula.split_whitespace();
+        if words.next() != Some("val") || !names.insert(name) {
             return Err(invalid());
         }
-        guides.push(Guide::new(name, formula.parse().map_err(|_| invalid())?));
+        let value = words
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(invalid)?;
+        if words.next().is_some() {
+            return Err(invalid());
+        }
+        guides.push(Guide::new(name, Formula::literal(value)));
     }
+    validate_adjustments(&guides)
+        .map_err(|e| crate::Error::new(Code::InvalidValue, e.to_string()))?;
     Ok(Box::new(Adjustments {
         bytes: adjustment_charge(input),
         guides,
