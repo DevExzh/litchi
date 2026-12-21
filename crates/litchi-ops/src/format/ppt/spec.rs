@@ -190,6 +190,9 @@ pub(super) enum DimensionSetter {
     Metadata,
     Preference,
     PhotoAlbum,
+    SlideSize,
+    NotesWidth,
+    NotesHeight,
     Width,
     Height,
 }
@@ -290,12 +293,34 @@ const fn root_property(
         clear: matches!(setter, DimensionSetter::Metadata),
     }
 }
-pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 34, 0> =
+pub(super) static SLIDE_SIZE: Tokens = Tokens::new(
+    "slide size",
+    &[
+        "standard",
+        "letter",
+        "a4",
+        "35mm",
+        "overhead",
+        "banner",
+        "custom",
+        "widescreen",
+        "16:10",
+    ],
+    &[("16:9", 7), ("4:3", 0)],
+);
+pub(super) static PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 37, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
             dimension("slideWidth", DimensionSetter::Width),
             dimension("slideHeight", DimensionSetter::Height),
+            root_property(
+                "slideSize",
+                ValueType::Token(&SLIDE_SIZE),
+                DimensionSetter::SlideSize,
+            ),
+            dimension("notesWidth", DimensionSetter::NotesWidth),
+            dimension("notesHeight", DimensionSetter::NotesHeight),
             root_property(METADATA_KEYS[0], ValueType::Text, DimensionSetter::Metadata),
             root_property(METADATA_KEYS[1], ValueType::Text, DimensionSetter::Metadata),
             root_property(METADATA_KEYS[2], ValueType::Text, DimensionSetter::Metadata),
@@ -428,6 +453,14 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
     PropSpec::new("shapeType", ValueType::Text),
+    PropSpec::new("effective.font.latin", RUN_PROPS[0].ty),
+    PropSpec::new("effective.size", RUN_PROPS[1].ty),
+    PropSpec::new("effective.bold", RUN_PROPS[2].ty),
+    PropSpec::new("effective.italic", RUN_PROPS[3].ty),
+    PropSpec::new("effective.underline", ValueType::Text),
+    PropSpec::new("effective.color", RUN_PROPS[5].ty),
+    PropSpec::new("effective.font", RUN_PROPS[6].ty),
+    PropSpec::new("effective.font.ea", RUN_PROPS[7].ty),
     length("x", LengthSpec::POSITION),
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
@@ -440,6 +473,12 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("line", ValueType::Text),
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
+    PropSpec::new("autoFit", ValueType::Token(&super::styles::AUTO_FIT)),
+    PropSpec::new("shadow", ValueType::Text),
+    length("padding.left", LengthSpec::EXTENT),
+    length("padding.top", LengthSpec::EXTENT),
+    length("padding.right", LengthSpec::EXTENT),
+    length("padding.bottom", LengthSpec::EXTENT),
     PropSpec::new("list", ValueType::Text),
     RUN_PROPS[0],
     RUN_PROPS[1],
@@ -539,6 +578,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("cropBottom", ValueType::Number),
     PropSpec::new("brightness", ValueType::Int),
     PropSpec::new("contrast", ValueType::Int),
+    PropSpec::new("shadow", ValueType::Text),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
     PropSpec::new("zorder", ValueType::Int),
@@ -1534,6 +1574,12 @@ const fn drawing_key(name: &str) -> bool {
         "brightness",
         "contrast",
         "keepAspect",
+        "autoFit",
+        "shadow",
+        "padding.left",
+        "padding.top",
+        "padding.right",
+        "padding.bottom",
         "margin",
         "lineCap",
         "cmpd",
@@ -1767,7 +1813,7 @@ const fn same_name(left: &str, right: &str) -> bool {
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const PLACEHOLDER_WRITE_COUNT: usize = PLACEHOLDER_PROPS.len() + 1;
 
-pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
+pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
     crate::registry::Table::new(
         shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
         [],
@@ -1786,7 +1832,7 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(PLACEHOLDER_WRITE_TABLE.readable());
 
-pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
+pub(super) static PICTURE_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
     { PICTURE_PROPS.len() },
     0,

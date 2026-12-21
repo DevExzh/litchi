@@ -69,6 +69,10 @@ impl Xlsx {
             let parent = resolve_path(self, &parent)?;
             return self.add_name(&parent, node, limits);
         }
+        if crate::format::chart::series_kind(node.kind_name()) {
+            let selected = resolve_path(self, &parent)?;
+            return self.add_series(&selected, node, limits);
+        }
         let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
         if matches!(kind, NewKind::Chart) {

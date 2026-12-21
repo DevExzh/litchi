@@ -880,11 +880,11 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 names.append(emitted[key])
             names = [normalize(name) for name in names]
             hit = next((litchi_keys[name] for name in names if name in litchi_keys), None)
-            # A `<N>` key (`level<N>.format`, `startOverride.<N>`) matches the
+            # A numbered key (`level<N>.format`, `series{N}`) matches the
             # registry's numbered spellings (`level0.format`, ...).
             numbered = [
                 litchi_keys[key]
-                for name in names
+                for name in (n.replace("{n}", "<n>") for n in names)
                 if "<n>" in name
                 for key in sorted(litchi_keys)
                 if re.fullmatch(re.escape(name).replace("<n>", r"\d+"), key)
@@ -898,6 +898,13 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 None,
             )
             litchi_spec = target.properties[hit] if hit is not None else None
+            # A setter alias can satisfy a write-only key. Readback still
+            # belongs to the canonical key, which may have its own row.
+            if not spec.get("get") and hit is None:
+                for prop in target.properties.values():
+                    if key in prop.get("aliases", ()):
+                        litchi_spec = dict(prop, get=False)
+                        break
             if (reference_format(fmt), schema.name, key) in {("docx", "paragraph", "paraId"), ("docx", "sdt", "id"), ("xlsx", "cell", "numFmtId")}:
                 row_status, row_follow = "raw-only", "native selection requires explicit raw admission"
             elif target.gap:

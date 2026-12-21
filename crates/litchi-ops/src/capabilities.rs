@@ -3335,6 +3335,7 @@ impl Element {
                     self.data().canonical,
                     "workbook"
                         | "table"
+                        | "pivottable"
                         | "cell"
                         | "range"
                         | "sheet"
@@ -3449,6 +3450,21 @@ impl Element {
                 && readable);
         #[cfg(not(feature = "pptx"))]
         let add = structural;
+        #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
+        let add = add
+            || (self.retains_source != Some(false)
+                && self.data().canonical == "series"
+                && readable
+                && match self.adapter {
+                    #[cfg(feature = "docx")]
+                    Adapter::Docx => true,
+                    #[cfg(feature = "xlsx")]
+                    Adapter::Xlsx => true,
+                    #[cfg(feature = "pptx")]
+                    Adapter::Pptx => self.pptx_shape_add == Some(true),
+                    #[allow(unreachable_patterns)]
+                    _ => false,
+                });
         // XLSX cells are added, not removed: a cell is cleared.
         #[cfg(feature = "xlsx")]
         let add = add
@@ -3464,7 +3480,8 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "picture"
+                    "section"
+                        | "picture"
                         | "chart"
                         | "equation"
                         | "smartart"
@@ -3761,8 +3778,6 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
         };
 
         let canonical = crate::path::navigate::ElementKind::name(element.kind);
-        #[cfg(any(feature="docx",feature="xlsx",feature="pptx",feature="xlsb"))]
-        let props=if canonical=="chart"{crate::format::chart::properties(adapter.format()).unwrap_or(props)}else{props};
         Data {
             kind: element.element,
             name: element.name(),

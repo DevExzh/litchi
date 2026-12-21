@@ -111,7 +111,6 @@ fn map_text_output_error<E: Into<Error>>(
 pub mod __unified;
 pub(crate) mod append;
 mod chart;
-pub(crate) use chart::CHART_PROPS;
 mod children;
 mod column;
 mod control;
@@ -122,6 +121,8 @@ mod few;
 mod lists;
 mod main_part;
 mod marks;
+pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =
+    &spec::PARAGRAPH_REGISTRY.prop_aliases();
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
     &marks::write::forms::TABLE.prop_aliases();
 pub(crate) mod merge;
@@ -140,6 +141,7 @@ pub(crate) mod reorder;
 mod review;
 mod section;
 pub(crate) mod setters;
+pub(crate) mod settings;
 mod smartart;
 mod spec;
 mod story;

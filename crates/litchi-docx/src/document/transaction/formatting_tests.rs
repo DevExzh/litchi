@@ -939,6 +939,34 @@ fn style_and_numbering_application_round_trip() {
 }
 
 #[test]
+fn clearing_new_mark_formatting_restores_empty_paragraphs_and_replays() {
+    use crate::document::{ElementPath, ElementStep};
+    let base = snapshot("<w:p/><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>");
+    let first = Position::new(0);
+    let mut edit = base.edit();
+    for path in [
+        ElementPath::new([ElementStep::Paragraph(first)]),
+        ElementPath::new([
+            ElementStep::Table(first),
+            ElementStep::Row(first),
+            ElementStep::Cell(first),
+            ElementStep::Paragraph(first),
+        ]),
+    ] {
+        for value in [Some(true), None] {
+            edit.format_paragraph_at(&path, |paragraph| {
+                paragraph.mark.get_or_insert_default().bold = value;
+            })
+            .unwrap();
+        }
+    }
+    assert_eq!(
+        commit_and_check(&base, edit).snapshot().xml_bytes(),
+        base.xml_bytes()
+    );
+}
+
+#[test]
 fn property_containers_are_removed_only_when_nothing_untyped_goes_with_them() {
     let base = snapshot(concat!(
         r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><x:tab/></w:tabs>"#,

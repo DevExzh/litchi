@@ -171,6 +171,14 @@ impl Schema {
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
     #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "p" {
+        return crate::format::docx::PARAGRAPH_ALIASES;
+    }
+    #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "document" {
+        return crate::format::docx::settings::ALIASES;
+    }
+    #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "formfield" {
         return crate::format::docx::FORM_ALIASES;
     }

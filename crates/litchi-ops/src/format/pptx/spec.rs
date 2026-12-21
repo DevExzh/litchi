@@ -761,27 +761,9 @@ props! {
     }
 }
 
-props! {
-    /// A chart series (`chart-series`): its name, values, categories and
-    /// fill color.
-    SERIES_PROPS, SeriesKey {
-        Name = "name": ValueType::Text,
-        Values = "values": ValueType::Text,
-        Categories = "categories": ValueType::Text,
-        Color = "color": ValueType::Text,
-    }
-}
+pub(super) const SERIES_PROPS: &[PropSpec] = crate::format::chart::SERIES_PROPS;
 
-props! {
-    /// A chart axis (`chart-axis`): its role, title and the range of a
-    /// value axis.
-    AXIS_PROPS, AxisKey {
-        Role = "role": ValueType::Text,
-        Title = "title": ValueType::Text,
-        Min = "min": ValueType::Number,
-        Max = "max": ValueType::Number,
-    }
-}
+pub(crate) use crate::format::chart::axis::PROPS as AXIS_PROPS;
 
 const _: () = assert!(ChartKey::Zorder as usize + 1 == FRAME_PROPS.len());
 
@@ -3141,7 +3123,7 @@ pub(super) enum ChartSetter {
     Dotted(u8, crate::format::chart::SeriesField),
 }
 const CHART_FORMAT_START: usize = CHART_PROPS.len() + 2;
-const CHART_NUMBERED_START: usize = CHART_FORMAT_START;
+const CHART_NUMBERED_START: usize = CHART_FORMAT_START + crate::format::chart::FORMAT_PROPS.len();
 const CHART_DOTTED_START: usize =
     CHART_NUMBERED_START + crate::format::chart::NUMBERED_SERIES_PROPS.len();
 const CHART_WRITE_COUNT: usize =
@@ -3198,11 +3180,22 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
         constraint: Constraint::None,
         clear: true,
     };
+    let mut format = 0;
+    while format < crate::format::chart::FORMAT_PROPS.len() {
+        let (key, spec) = crate::format::chart::FORMAT_PROPS[format];
+        entries[CHART_FORMAT_START + format] = Entry {
+            spec,
+            access: Access::SetAndAdd(ChartSetter::Format(key)),
+            constraint: Constraint::None,
+            clear: false,
+        };
+        format += 1;
+    }
     let mut number = 0;
     while number < crate::format::chart::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = Entry {
             spec: crate::format::chart::NUMBERED_SERIES_PROPS[number],
-            access: Access::Add(ChartSetter::Numbered(number as u8)),
+            access: Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             constraint: Constraint::NotEmpty,
             clear: false,
         };
@@ -3225,103 +3218,21 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     entries
 }
 const _: () = assert!(
-    CHART_WRITE_COUNT + crate::format::chart::FORMAT_PROPS.len() <= crate::format::chart::MAX_TABLE,
+    CHART_WRITE_COUNT <= crate::format::chart::MAX_TABLE,
     "chart adds track assignments in an Assigned set"
 );
 /// The first formatting key of [`CHART_WRITE_TABLE`].
 pub(super) const CHART_FORMAT_INDEX: usize = CHART_FORMAT_START;
-pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 3> =
-    crate::registry::Table::new(
-        chart_write_entries(),
-        [
-            crate::registry::Alias {
-                name: "type",
-                entry: ChartKey::ChartType as usize,
-            },
-            crate::registry::Alias {
-                name: "htitle",
-                entry: ChartKey::CatTitle as usize,
-            },
-            crate::registry::Alias {
-                name: "vtitle",
-                entry: CHART_PROPS.len() + 1,
-            },
-        ],
-    );
-pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
+pub(super) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
+    ChartSetter,
+    CHART_WRITE_COUNT,
+    10,
+> = crate::format::chart::chart_table(chart_write_entries(), &[], CHART_FORMAT_START);
+pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
-/// Chart-series assignments.
-#[derive(Clone, Copy)]
-pub(super) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
-const fn series_write_entries() -> [crate::registry::Entry<SeriesSetter>; SERIES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(SERIES_PROPS[0]); SERIES_PROPS.len()];
-    entries[SeriesKey::Name as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Name as usize],
-        access: Access::Set(SeriesSetter::Name),
-        constraint: Constraint::None,
-        clear: false,
-    };
-    entries[SeriesKey::Values as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Values as usize],
-        access: Access::Set(SeriesSetter::Values),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    };
-    entries[SeriesKey::Categories as usize] =
-        Entry::read(SERIES_PROPS[SeriesKey::Categories as usize]);
-    entries[SeriesKey::Color as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Color as usize],
-        access: Access::Set(SeriesSetter::Color),
-        constraint: Constraint::NotEmpty,
-        clear: true,
-    };
-    entries
-}
-pub(super) const SERIES_WRITE_TABLE: crate::registry::Table<
-    SeriesSetter,
-    { SERIES_PROPS.len() },
-    0,
-> = crate::registry::Table::new(series_write_entries(), []);
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
-/// Chart-axis assignments.
-#[derive(Clone, Copy)]
-pub(super) enum AxisSetter {
-    Title,
-    Min,
-    Max,
-}
-const fn axis_write_entries() -> [crate::registry::Entry<AxisSetter>; AXIS_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(AXIS_PROPS[0]); AXIS_PROPS.len()];
-    entries[AxisKey::Title as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Title as usize],
-        access: Access::Set(AxisSetter::Title),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries[AxisKey::Min as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Min as usize],
-        access: Access::Set(AxisSetter::Min),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries[AxisKey::Max as usize] = Entry {
-        spec: AXIS_PROPS[AxisKey::Max as usize],
-        access: Access::Set(AxisSetter::Max),
-        constraint: Constraint::None,
-        clear: true,
-    };
-    entries
-}
-pub(super) const AXIS_WRITE_TABLE: crate::registry::Table<AxisSetter, { AXIS_PROPS.len() }, 0> =
-    crate::registry::Table::new(axis_write_entries(), []);
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] = &AXIS_WRITE_TABLE.readable();
+pub(crate) use crate::format::chart::axis::PROPS as AXIS_CAPABILITY_PROPS;
 
 /// SmartArt assignments: `add` authors a graphic from a text
 /// outline with a layout; `set` rebuilds it with another layout or outline.

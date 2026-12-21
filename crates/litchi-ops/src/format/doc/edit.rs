@@ -16,7 +16,7 @@
 //! refuses encrypted sources.
 
 use litchi_core::selector::{Path, Predicate, Step};
-use litchi_core::{FileFormat, Position};
+use litchi_core::{FileFormat, Position, VerticalPosition};
 use litchi_doc::body_text::{
     CharacterEffect, CharacterProperty, CharacterValue, ParagraphValue, TextTarget,
 };
@@ -41,6 +41,8 @@ enum Format {
     Bold(bool),
     Italic(bool),
     Underline(UnderlineStyle),
+    Script(VerticalPosition, bool),
+    Spacing(i16),
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
@@ -84,6 +86,10 @@ impl Format {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
             Self::Underline(value) => run.underline_style() == *value,
+            Self::Script(position, enabled) => {
+                (run.properties().vertical_position == *position) == *enabled
+            },
+            Self::Spacing(value) => run.properties().char_spacing == Some(*value),
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
@@ -139,11 +145,33 @@ impl Format {
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
             },
-            Self::Underline(value) => edit.set_character_property(
-                target,
-                CharacterProperty::Underline,
-                *value == UnderlineStyle::Single,
-            ),
+            Self::Spacing(value) => set_value(CharacterValue::Spacing(*value)),
+            Self::Underline(value) => {
+                // Retain the Boolean path for existing assignments. A non-Boolean
+                // KUL operand needs a reversible fragment instead.
+                if matches!(value, UnderlineStyle::None | UnderlineStyle::Single) {
+                    use litchi_doc::body_text::{Error as BodyError, Refusal};
+                    let result = edit.set_character_property(
+                        target,
+                        CharacterProperty::Underline,
+                        *value == UnderlineStyle::Single,
+                    );
+                    if !matches!(
+                        result,
+                        Err(litchi_doc::package::edit::Error::Body(BodyError::Refused(
+                            Refusal::FormattingDependency
+                        )))
+                    ) {
+                        return result.map_err(Error::from);
+                    }
+                }
+                edit.stage_character_value(target, CharacterValue::Underline(*value))
+            },
+            Self::Script(position, enabled) => set_value(match (position, enabled) {
+                (VerticalPosition::Superscript, true) => CharacterValue::Superscript,
+                (VerticalPosition::Subscript, true) => CharacterValue::Subscript,
+                _ => CharacterValue::Baseline,
+            }),
             Self::Effect(effect, enabled) => set_value(CharacterValue::Effect(*effect, *enabled)),
             Self::Highlight(color) => set_value(CharacterValue::Highlight(*color)),
             Self::Size(value) => set_value(CharacterValue::Size(*value)),
@@ -199,6 +227,42 @@ impl Assignment {
                 assignment
                     .formats
                     .push(Format::Underline(underline(value)?));
+            } else if name.eq_ignore_ascii_case("charSpacing") {
+                assignment
+                    .formats
+                    .push(Format::Spacing(layout_twips(value, "charSpacing", true)?));
+            } else if ["superscript", "subscript", "vertAlign"]
+                .iter()
+                .any(|k| name.eq_ignore_ascii_case(k))
+            {
+                use VerticalPosition as V;
+                if assignment
+                    .formats
+                    .iter()
+                    .any(|f| matches!(f, Format::Script(..)))
+                {
+                    return Err(invalid("specify only one vertical alignment", "vertAlign"));
+                }
+                let (position, enabled) = if name.eq_ignore_ascii_case("superscript") {
+                    (V::Superscript, boolean(value, "superscript")?)
+                } else if name.eq_ignore_ascii_case("subscript") {
+                    (V::Subscript, boolean(value, "subscript")?)
+                } else {
+                    let token = super::marks_write::token(
+                        value,
+                        ValueType::Token(&super::spec::VERT_ALIGN),
+                        "vertAlign",
+                    )?;
+                    (
+                        match token {
+                            "superscript" => V::Superscript,
+                            "subscript" => V::Subscript,
+                            _ => V::Normal,
+                        },
+                        true,
+                    )
+                };
+                assignment.formats.push(Format::Script(position, enabled));
             } else if name.eq_ignore_ascii_case("size") {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
@@ -245,9 +309,6 @@ impl Assignment {
             }
         }
         if assignment.formats.iter().any(Format::is_effect) {
-            if assignment.text.is_some() {
-                return Err(effect_target_error());
-            }
             // Turn off an incompatible effect before enabling another.
             assignment
                 .formats
@@ -306,7 +367,7 @@ impl Assignment {
 
     /// A mixed style assignment is accepted only if the serialized candidate
     /// resolves to the requested style, layout, text and character formatting.
-    fn verify_styled(&self, doc: &Doc, position: Position, style: u16) -> Result<()> {
+    fn verify_paragraph(&self, doc: &Doc, position: Position, style: Option<u16>) -> Result<()> {
         let refused = || {
             Error::new(
                 Code::UnsupportedCapability,
@@ -317,18 +378,18 @@ impl Assignment {
         let node = Node::paragraph(doc, position);
         let paragraph = node.native_paragraph()?.ok_or_else(refused)?;
         let properties = paragraph.properties();
-        if properties.style_index.unwrap_or(0) != style
-            || self.layout.iter().any(|value| !value.matches(properties))
+        if style.is_some_and(|s| properties.style_index.unwrap_or(0) != s)
+            || !ParagraphValue::matches_all(&self.layout, properties)
         {
             return Err(refused());
         }
         if !self.formats.is_empty() {
-            let runs = paragraph.runs()?;
-            if runs.is_empty() {
+            let runs = paragraph.iter_runs();
+            if runs.len() == 0 {
                 return Err(refused());
             }
             let reader = doc.reader()?;
-            for run in &runs {
+            for run in runs {
                 for format in &self.formats {
                     if !format.matches_saved(reader, run)? {
                         return Err(refused());
@@ -369,12 +430,31 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
         ParagraphValue::RightIndent(layout_twips(value, "rightIndent", true)?)
     } else if name.eq_ignore_ascii_case("firstLineIndent") {
         ParagraphValue::FirstLineIndent(layout_twips(value, "firstLineIndent", true)?)
+    } else if name.eq_ignore_ascii_case("hangingIndent") {
+        ParagraphValue::FirstLineIndent(-layout_twips(value, "hangingIndent", false)?)
+    } else if name.eq_ignore_ascii_case("outlineLvl") {
+        let level = super::marks_write::int(value, "outlineLvl")?;
+        if !(0..=9).contains(&level) {
+            return Err(invalid(
+                "DOC outline level must be between 0 and 9",
+                "outlineLvl",
+            ));
+        }
+        ParagraphValue::OutlineLevel(level as u8)
     } else if name.eq_ignore_ascii_case("spaceBefore") {
         ParagraphValue::SpaceBefore(layout_twips(value, "spaceBefore", false)?.unsigned_abs())
     } else if name.eq_ignore_ascii_case("spaceAfter") {
         ParagraphValue::SpaceAfter(layout_twips(value, "spaceAfter", false)?.unsigned_abs())
     } else {
-        return Ok(None);
+        use super::spec::{FLAG_START, FLAGS, PARAGRAPH_PROPS};
+        let Some((spec, &flag)) = PARAGRAPH_PROPS[FLAG_START..]
+            .iter()
+            .zip(FLAGS)
+            .find(|(spec, _)| spec.name.eq_ignore_ascii_case(name))
+        else {
+            return Ok(None);
+        };
+        ParagraphValue::Flag(flag, boolean(value, spec.name)?)
     };
     Ok(Some(setting))
 }
@@ -626,6 +706,25 @@ impl AppendedRun {
         self.formats.iter().flat_map(Format::font_names)
     }
 
+    pub(super) fn verify_underline(&self, doc: &Doc) -> Result<()> {
+        if let Some(Format::Underline(style)) = self
+            .formats
+            .iter()
+            .find(|f| matches!(f, Format::Underline(_)))
+        {
+            let node = Node::paragraph(doc, Position::new(self.position));
+            let paragraph = node.native_paragraph()?.ok_or_else(effect_target_error)?;
+            if paragraph
+                .iter_runs()
+                .next()
+                .is_none_or(|run| run.underline_style() != *style)
+            {
+                return Err(effect_target_error());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn stage(
         &self,
         doc: &Doc,
@@ -753,9 +852,12 @@ fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
             |value| match value {
                 Some(Scalar::Token("none")) => Ok(UnderlineStyle::None),
                 Some(Scalar::Token("single")) => Ok(UnderlineStyle::Single),
+                Some(Scalar::Token("double")) => Ok(UnderlineStyle::Double),
+                Some(Scalar::Token("dotted")) => Ok(UnderlineStyle::Dotted),
+                Some(Scalar::Token("words")) => Ok(UnderlineStyle::WordsOnly),
                 Some(Scalar::Token(_)) => Err(Error::new(
                     Code::UnsupportedCapability,
-                    "DOC run writes accept the `none` and `single` underline styles",
+                    "DOC supports writing none, single, words, double and dotted underlines",
                 )
                 .with_property_wire("underline")
                 .with_format(FileFormat::Doc)),
@@ -920,19 +1022,30 @@ impl Target {
         })
     }
 
-    /// Rebuilding CHPX may merge adjacent equal runs. Verify the original
-    /// absolute CP interval instead of looking up a possibly new run ordinal.
-    fn verify_effects(&self, doc: &Doc, formats: &[Format], replay: bool) -> Result<()> {
+    /// CHPX edits can join adjacent runs. Verify coverage of the saved CP
+    /// interval, accounting for earlier replacements in the same selection.
+    fn verify_run(
+        &self,
+        doc: &Doc,
+        formats: &[Format],
+        replay: bool,
+        replacement: Option<u32>,
+        shift: &mut i64,
+    ) -> Result<()> {
         let Self::Run { paragraph, run, .. } = self else {
             return Err(effect_target_error());
         };
         let expected = run.cp_range().ok_or_else(effect_target_error)?;
         let node = Node::paragraph(doc, *paragraph);
         let native = node.native_paragraph()?.ok_or_else(effect_target_error)?;
-        let mut cursor = expected.start();
-        for actual in native.runs()? {
+        let mut cursor = u32::try_from(i64::from(expected.start()) + *shift)
+            .map_err(|_| effect_target_error())?;
+        let len = replacement.unwrap_or(expected.len());
+        let end = cursor.checked_add(len).ok_or_else(effect_target_error)?;
+        *shift += i64::from(len) - i64::from(expected.len());
+        for actual in native.iter_runs() {
             let range = actual.cp_range().ok_or_else(effect_target_error)?;
-            if range.end() <= cursor || range.start() >= expected.end() {
+            if range.end() <= cursor || range.start() >= end {
                 continue;
             }
             if range.start() > cursor {
@@ -940,17 +1053,17 @@ impl Target {
             }
             for format in formats {
                 let matches = if format.is_effect() {
-                    format.holds(&actual, None, replay)
+                    format.holds(actual, None, replay)
                 } else {
-                    format.matches_saved(doc.reader()?, &actual)?
+                    format.matches_saved(doc.reader()?, actual)?
                 };
                 if !matches {
                     return Err(effect_target_error());
                 }
             }
-            cursor = range.end().min(expected.end());
+            cursor = range.end().min(end);
         }
-        if cursor != expected.end() {
+        if cursor != end {
             return Err(effect_target_error());
         }
         Ok(())
@@ -1207,8 +1320,21 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
-            let effects = assignment.formats.iter().any(Format::is_effect);
+            let effects = assignment
+                .formats
+                .iter()
+                .any(|f| f.is_effect() || matches!(f, Format::Script(..) | Format::Spacing(_)));
+            if effects && assignment.text.is_some() {
+                return Err(effect_target_error());
+            }
             let paragraph_style = assignment.resolve_styles(self)?;
+            // Identical direct sprmCKul bytes can be masked by a later
+            // sprmCIstd or reset. Check effective formatting even on a no-op.
+            let underline = assignment
+                .formats
+                .iter()
+                .find(|f| matches!(f, Format::Underline(_)))
+                .map(std::slice::from_ref);
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             let mut targets = resolve_targets(
                 self,
@@ -1230,7 +1356,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() {
+                    if mixed_style.is_some() || underline.is_some() {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1344,14 +1470,37 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects {
-                for target in &targets {
-                    target.verify_effects(&candidate.after, &assignment.formats, replay)?;
-                }
-            }
-            if let Some(style) = mixed_style {
-                for position in view_positions {
-                    assignment.verify_styled(&candidate.after, position, style)?;
+            if effects || mixed_style.is_some() || underline.is_some() {
+                let mut shift = 0;
+                let replacement = assignment
+                    .text
+                    .as_ref()
+                    .map(|text| u32::try_from(text.encode_utf16().count()))
+                    .transpose()
+                    .map_err(|_| effect_target_error())?;
+                // Targets were staged last-to-first. Check in document order.
+                for (i, target) in targets.iter().enumerate().rev() {
+                    match target {
+                        Target::Paragraph { position, .. } => assignment.verify_paragraph(
+                            &candidate.after,
+                            view_positions.get(i).copied().unwrap_or(*position),
+                            mixed_style,
+                        )?,
+                        Target::Run { .. } => {
+                            let formats = if effects {
+                                &assignment.formats
+                            } else {
+                                underline.unwrap_or_default()
+                            };
+                            target.verify_run(
+                                &candidate.after,
+                                formats,
+                                replay,
+                                replacement,
+                                &mut shift,
+                            )?;
+                        },
+                    }
                 }
             }
             Ok(candidate)
@@ -1424,6 +1573,15 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
+            if node
+                .props()
+                .iter()
+                .any(|(k, _)| !k.eq_ignore_ascii_case("text"))
+            {
+                let count = self.body_paragraph_count()?;
+                let position = add_position(&nav, count, node.placement())?;
+                return self.add_formatted(position, count, node.props(), limits);
+            }
             let text = add_text(node.props())?;
             let count = self.body_paragraph_count()?;
             let position = add_position(&nav, count, node.placement())?;
@@ -1439,6 +1597,70 @@ impl Doc {
         })();
         self.check_source()?;
         result
+    }
+
+    /// Insertion and both formatting groups belong to one reversible edit.
+    /// A new paragraph inherits its neighbour's layout and mark formatting.
+    fn add_formatted(
+        &self,
+        position: usize,
+        count: usize,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(WriteCommit, Path<'static>)> {
+        for (key, _) in props.iter() {
+            if !super::spec::PARAGRAPH_PROPS
+                .iter()
+                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "unsupported DOC paragraph addition property",
+                )
+                .with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Doc));
+            }
+        }
+        let mut assignment = Assignment::parse(props, false)?;
+        let style = assignment.resolve_styles(self)?;
+        let text = assignment.text.as_deref().unwrap_or_default();
+        if text.is_empty() && !assignment.formats.is_empty() {
+            return Err(invalid(
+                "character formatting on an added DOC paragraph requires non-empty text",
+                "text",
+            ));
+        }
+        let operations = assignment.len() + usize::from(assignment.text.is_none());
+        limit(LimitKind::Operations, operations, limits.max_operations())?;
+        limit(
+            LimitKind::StagedBytes,
+            text.len(),
+            limits.max_staged_bytes(),
+        )?;
+        let mut edit = self.native_edit(limits)?;
+        let view = Position::new(position);
+        // A standalone section mark occupies a view position but no edit slot.
+        let slot = if position == count && position > 0 {
+            Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
+        } else {
+            self.edit_position(view)?
+        };
+        edit.insert_paragraph(slot, text)?;
+        assignment.stage_paragraph(&mut edit, slot, style)?;
+        if !assignment.formats.is_empty() {
+            let span = TextTarget::BodySpan {
+                paragraph: slot,
+                start: 0,
+                end: u32::try_from(text.encode_utf16().count())
+                    .map_err(|_| invalid("DOC text is too long", "text"))?,
+            };
+            for format in &assignment.formats {
+                format.stage(&mut edit, span, false)?;
+            }
+        }
+        let candidate = self.publish(edit, operations, limits)?;
+        assignment.verify_paragraph(&candidate.after, view, style)?;
+        Ok((candidate, paragraph_path(position)))
     }
 
     pub(crate) fn is_print_target(target: &TargetArg<'_>) -> bool {

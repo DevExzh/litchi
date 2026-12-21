@@ -22,6 +22,9 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
+mod cell_add;
+pub(super) use cell_add::add_cell;
+
 /// The patch an XLS write step retains: a primary edit, a metadata edit or
 /// a worksheet-feature edit. Each exposes the exact package
 /// images the generic history compares.
@@ -116,6 +119,10 @@ impl CellTarget {
 enum SheetAssignment {
     Name(String),
     Visibility(litchi_xls::SheetVisibility),
+    View {
+        zoom: Option<u16>,
+        rtl: Option<bool>,
+    },
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -154,11 +161,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         Ok(commit)
     } else if let Some(commit) = super::layout::set_layout(file, &target, &props, limits)? {
         Ok(commit)
-    } else if is_sheet_property(&props)
-        || props.iter().any(|(key, _)| {
-            key.eq_ignore_ascii_case("visibility") || key.eq_ignore_ascii_case("hidden")
-        })
-    {
+    } else if is_sheet_property(&props) {
         set_sheet_with_limits(file, target, &props, limits)
     } else {
         set_cells_with_limits(file, target, &props, limits)
@@ -231,7 +234,7 @@ pub(crate) fn remove_with_limits(
 fn is_sheet_property(props: &Props<'_>) -> bool {
     props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("name"))
+        .any(|(key, _)| SHEET_WRITE_TABLE.lookup(key.as_str()).is_some())
 }
 
 fn set_sheet_with_limits(
@@ -265,6 +268,15 @@ fn set_sheet_with_limits(
     }
     let name = match assignment {
         SheetAssignment::Name(name) => name,
+        SheetAssignment::View { zoom, rtl } => {
+            use super::feature_write::native;
+            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+            let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
+            for sheet in positions {
+                edit.set_sheet_view(sheet, zoom, rtl).map_err(native)?;
+            }
+            return file.publish_features(edit.commit().map_err(native)?, limits);
+        },
         SheetAssignment::Visibility(state) => {
             file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
             // The native selector and publisher also check workbook structure protection,
@@ -446,6 +458,32 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SheetSetter::Zoom | SheetSetter::Direction => {
+                    let SheetAssignment::View { zoom, rtl } =
+                        assignment.get_or_insert(SheetAssignment::View {
+                            zoom: None,
+                            rtl: None,
+                        })
+                    else {
+                        return Err(duplicate_sheet_property());
+                    };
+                    match (setter, value) {
+                        (SheetSetter::Zoom, Some(Scalar::Int(n))) if zoom.is_none() => {
+                            *zoom = Some(n as u16)
+                        },
+                        (SheetSetter::Direction, Some(Scalar::Token(t))) if rtl.is_none() => {
+                            *rtl = Some(t == "rtl")
+                        },
+                        _ => {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "invalid or duplicate worksheet view property",
+                            )
+                            .with_property_wire(entry.spec.name));
+                        },
+                    }
+                    Ok(())
+                },
                 SheetSetter::Hidden | SheetSetter::Visibility => {
                     if assignment.is_some() {
                         return Err(duplicate_sheet_property());
@@ -504,7 +542,7 @@ fn admit_sheet_property(
     let Some(assignment) = assignment else {
         return Err(Error::new(
             Code::InvalidArgument,
-            "an XLS worksheet write requires a name or tab visibility",
+            "an XLS worksheet write requires a name, tab visibility or view settings",
         )
         .with_format(FileFormat::Xls));
     };
@@ -565,7 +603,9 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
-        if matches!(entry.access, Access::Set(CellSetter::FontSize)) && !exact_font_size(value) {
+        if matches!(entry.access, Access::SetAndAdd(CellSetter::FontSize))
+            && !exact_font_size(value)
+        {
             return Err(Error::new(
                 Code::InvalidValue,
                 "XLS font size must be 1 through 409.55 points in steps of 0.05",
@@ -578,7 +618,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         // unsigned values that round-trip through f64 (including 2^63) while
         // refusing values that would be rounded. This exception is scoped to
         // the XLS value setter; other formats keep their scalar policy.
-        if matches!(entry.access, Access::Set(CellSetter::Value))
+        if matches!(entry.access, Access::SetAndAdd(CellSetter::Value))
             && let PropValue::Unsigned(value) = value
         {
             let number = *value as f64;
@@ -595,6 +635,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         }
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                CellSetter::Reference => unreachable!("ref is add-only"),
                 CellSetter::Value => {
                     let native = match value {
                         Some(value) => native_scalar(value)?,
@@ -625,6 +666,8 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 CellSetter::Bold
                 | CellSetter::Italic
                 | CellSetter::Strike
+                | CellSetter::Subscript
+                | CellSetter::Superscript
                 | CellSetter::Underline
                 | CellSetter::FontName
                 | CellSetter::FontSize
@@ -717,7 +760,7 @@ pub(super) fn stage_format(
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     use super::style;
-    use litchi_xls::FontUnderline;
+    use litchi_xls::{FontEscapement, FontUnderline};
     let change = &mut appearance.format;
     let font = &mut appearance.font;
     let invalid = |property: &'static str| {
@@ -755,6 +798,18 @@ pub(super) fn stage_format(
     match setter {
         CellSetter::Bold => assign!(font.bold, "font.bold", flag(&value)),
         CellSetter::Italic => assign!(font.italic, "font.italic", flag(&value)),
+        CellSetter::Subscript | CellSetter::Superscript => {
+            let (key, script) = if setter == CellSetter::Subscript {
+                ("subscript", FontEscapement::Subscript)
+            } else {
+                ("superscript", FontEscapement::Superscript)
+            };
+            let on = flag(&value).ok_or_else(|| invalid(key))?;
+            if font.escapement.is_some() {
+                return Err(duplicate(key));
+            }
+            font.escapement = Some(if on { script } else { FontEscapement::Normal });
+        },
         CellSetter::Strike => assign!(font.strike, "strike", flag(&value)),
         CellSetter::Underline => assign!(
             font.underline,
@@ -864,7 +919,7 @@ pub(super) fn stage_format(
             }
         },
         CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
-        CellSetter::Value | CellSetter::Clear | CellSetter::Formula => {},
+        CellSetter::Value | CellSetter::Clear | CellSetter::Formula | CellSetter::Reference => {},
     }
     Ok(())
 }
@@ -913,10 +968,17 @@ fn valid_number(value: f64) -> bool {
 }
 
 pub(super) fn validate_cell_text(value: &str) -> Result<()> {
-    if value.encode_utf16().count() > 65_535
-        || value
-            .chars()
-            .any(|character| !is_xml_10_character(character))
+    if value.encode_utf16().count() > 32_767 {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "XLS cell text exceeds 32,767 UTF-16 code units",
+        )
+        .with_format(FileFormat::Xls)
+        .with_property_wire("value"));
+    }
+    if value
+        .chars()
+        .any(|character| !is_xml_10_character(character))
     {
         return Err(invalid_scalar());
     }
@@ -1589,9 +1651,8 @@ pub(crate) mod coalesce {
                 if step.cell_ref().is_none() {
                     return Ok(None);
                 }
-                // `name` is the worksheet setter's discriminator.  Leave
-                // it to the ordinary dispatcher so a malformed sheet-cell
-                // combination keeps the existing sheet-property error.
+                // Leave mixed sheet and cell properties to the ordinary
+                // dispatcher so they retain the same diagnostics.
                 if super::is_sheet_property(props) || super::super::spec::has_link(props) {
                     return Ok(None);
                 }

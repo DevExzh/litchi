@@ -22,7 +22,7 @@
 
 mod effects;
 mod equations;
-use crate::parts::chp::HighlightColor;
+use crate::parts::chp::{HighlightColor, UnderlineStyle};
 pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
@@ -354,6 +354,16 @@ pub enum CharacterProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// Extra space between characters in signed twips.
+    Spacing(i16),
+    /// Underlining pattern (sprmCKul, codes 0 through 4).
+    Underline(UnderlineStyle),
+    /// Return to the baseline (sprmCIss).
+    Baseline,
+    /// Raise and reduce the text (sprmCIss).
+    Superscript,
+    /// Lower and reduce the text (sprmCIss).
+    Subscript,
     /// A script-independent effect on an ordinary body run.
     Effect(CharacterEffect, bool),
     /// A Word palette highlight on an ordinary body run.
@@ -385,6 +395,11 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::Spacing(_) => CharacterValueProperty::Spacing,
+            Self::Underline(_) => CharacterValueProperty::Underline,
+            Self::Baseline | Self::Superscript | Self::Subscript => {
+                CharacterValueProperty::VerticalPosition
+            },
             Self::Effect(effect, _) => CharacterValueProperty::Effect(*effect),
             Self::Highlight(_) => CharacterValueProperty::Highlight,
             Self::Size(_) => CharacterValueProperty::Size,
@@ -401,6 +416,12 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// Extra character spacing.
+    Spacing,
+    /// Underlining pattern.
+    Underline,
+    /// Baseline, superscript or subscript.
+    VerticalPosition,
     /// A script-independent effect.
     Effect(CharacterEffect),
     /// Highlight color.
@@ -422,6 +443,9 @@ pub enum CharacterValueProperty {
 impl CharacterValueProperty {
     const fn wire_name(self) -> &'static str {
         match self {
+            Self::Underline => "underline",
+            Self::VerticalPosition => "vertAlign",
+            Self::Spacing => "charSpacing",
             Self::Effect(effect) => effect.wire_name(),
             Self::Highlight => "highlight",
             Self::Size => "size",
@@ -436,6 +460,11 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     const fn opcodes(self) -> &'static [u16] {
         match self {
+            // [MS-DOC] 2.6.1, sprmCDxaSpace (0x8840) uses a signed XAS.
+            Self::Spacing => &[crate::sprm_operations::SPRM_C_DXA_SPACE],
+            // [MS-DOC] 2.6.1, sprmCKul (0x2A3E) and sprmCIss (0x2A48).
+            Self::Underline => &[crate::sprm_operations::SPRM_C_KUL],
+            Self::VerticalPosition => &[crate::sprm_operations::SPRM_C_ISS],
             Self::Effect(effect) => effect.opcodes(),
             Self::Highlight => &[crate::sprm_operations::SPRM_C_ICO_HIGHLIGHT],
             Self::Size => &[SPRM_C_HPS],
@@ -622,6 +651,8 @@ pub enum Refusal {
     /// Physical text ownership or competing paragraph settings prevent
     /// an isolated change to the selected paragraph's layout.
     ParagraphLayoutDependency,
+    /// A named layout control would override a requested paragraph property.
+    ParagraphLayoutConflict { control: &'static str },
     /// A known CP-indexed table has coupled records outside the resize model.
     PositionDependency { fib_index: usize },
     /// Non-main stories currently permit exact-length replacement only.
@@ -760,6 +791,7 @@ impl Refusal {
             | Self::CharacterFormattingCapacity
             | Self::FormattingDependency
             | Self::ParagraphLayoutDependency
+            | Self::ParagraphLayoutConflict { .. }
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
             | Self::ComplexField
@@ -807,6 +839,9 @@ impl std::fmt::Display for Refusal {
             },
             Self::EmptyParagraph => {
                 formatter.write_str("empty body paragraph has no editable text formatting run")
+            },
+            Self::ParagraphLayoutConflict { control } => {
+                write!(formatter, "DOC paragraph layout conflicts with {control}")
             },
             Self::ParagraphLayoutDependency => formatter.write_str(
                 "the DOC paragraph has shared text or layout controls that prevent an isolated layout change",
@@ -2725,6 +2760,28 @@ impl Edit {
     fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         match value {
+            CharacterValue::Spacing(twips) => {
+                if twips.unsigned_abs() > 31_680 {
+                    return Err(Error::Refused(Refusal::InvalidProperty));
+                }
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.extend_from_slice(&twips.to_le_bytes());
+            },
+            CharacterValue::Underline(style) => {
+                if style.wire_code() > 4 {
+                    return Err(Error::Refused(Refusal::InvalidProperty));
+                }
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(style.wire_code());
+            },
+            CharacterValue::Baseline | CharacterValue::Superscript | CharacterValue::Subscript => {
+                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+                fragment.push(match value {
+                    CharacterValue::Superscript => 1,
+                    CharacterValue::Subscript => 2,
+                    _ => 0,
+                });
+            },
             CharacterValue::Effect(_, enabled) => {
                 fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
                 fragment.push(u8::from(enabled));

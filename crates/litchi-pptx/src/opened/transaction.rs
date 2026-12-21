@@ -2084,7 +2084,23 @@ impl Edit {
         name: &str,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        self.add_formatted_chart(slide.into(), chart, name, bounds, None)
+        self.add_chart_with_axes(slide, chart, name, bounds, &[])
+    }
+
+    /// Add a chart and format individual axes of its finished part by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::add_chart`] or an invalid axis edit.
+    pub fn add_chart_with_axes<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        chart: &litchi_drawingml::chart::authoring::Spec,
+        name: &str,
+        bounds: (i64, i64, i64, i64),
+        axes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
+    ) -> Result<u32> {
+        self.add_formatted_chart(slide.into(), chart, name, bounds, axes, None)
     }
 
     /// Add a chart and optionally format its part before publishing the frame.
@@ -2097,6 +2113,7 @@ impl Edit {
         chart: &litchi_drawingml::chart::authoring::Spec,
         name: &str,
         bounds: (i64, i64, i64, i64),
+        axes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
         formatting: Option<&litchi_drawingml::chart::edit::formatting::Formatting>,
     ) -> Result<u32> {
         use litchi_drawingml::chart::authoring::Binding;
@@ -2169,6 +2186,7 @@ impl Edit {
         }
         let mut xml = spec
             .to_xml(Some(&workbook_rel))
+            .and_then(|xml| litchi_drawingml::chart::edit::apply_axis_changes(xml, axes))
             .map_err(|error| invalid(format!("authored chart: {error}")))?;
         if let Some(change) = formatting {
             xml = change

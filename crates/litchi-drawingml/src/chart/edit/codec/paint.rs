@@ -4,7 +4,7 @@ use super::NamespaceKind::{Chart as C, Drawing as A};
 use super::{
     CHART_STRICT, DRAWING_STRICT, DRAWING_TRANSITIONAL, Document, NamespaceKind, append_to_parent,
     element, ensure_namespace, fill_child, insert_at, parse_namespace_attributes, remove_node,
-    replace_attribute_if_changed, set_fill_in, set_style,
+    replace_attribute_if_changed, set_style,
 };
 use crate::chart::edit::formatting::{Area, Color, Fill, Font, Formatting};
 use crate::color::{Rgb, Scheme};
@@ -56,7 +56,7 @@ impl Document {
 
     fn shape_fill(shape: &crate::chart::ShapeProperties) -> Option<Fill> {
         let xml = shape.as_xml();
-        let doc = Self::parse_root(xml, b"spPr").ok()?;
+        let doc = Self::index_root(xml, false, b"spPr").ok()?;
         let i = fill_child(&doc, doc.root).ok()??;
         match doc.node(i).local.as_slice() {
             b"noFill" => Some(Fill::None),
@@ -275,7 +275,15 @@ impl Update {
 
     fn fill(&mut self, i: usize, fill: &Fill, before: &[&[u8]]) -> Result<()> {
         let xml = fill_xml(&self.drawing, fill)?;
-        self.replace(set_fill_in(&self.xml, &self.doc, i, Some(&xml), before)?)
+        let _ = before;
+        self.replace(
+            super::Update {
+                xml: &self.xml,
+                doc: &self.doc,
+                worksheet: false,
+            }
+            .fill(i, Some(xml))?,
+        )
     }
 
     fn area(&mut self, parent: usize, area: &Area) -> Result<()> {

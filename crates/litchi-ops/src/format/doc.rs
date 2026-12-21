@@ -760,6 +760,9 @@ pub(crate) fn run_effect_key(key: &str) -> bool {
             | "shadow"
             | "emboss"
             | "imprint"
+            | "charSpacing"
+            | "superscript"
+            | "subscript"
     )
 }
 

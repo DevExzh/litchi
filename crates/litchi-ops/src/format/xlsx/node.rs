@@ -37,7 +37,7 @@ use litchi_xlsx::style::Format as CellFormat;
 use litchi_xlsx::style::cell_format::{
     Border, Color as StyleColor, Fill, Horizontal, Reading, Script, Side, Underline, Vertical,
 };
-use litchi_xlsx::workbook::settings::{Calculation, theme};
+use litchi_xlsx::workbook::settings::{Calculation, Properties, theme};
 use litchi_xlsx::workbook::worksheet::TablePart;
 use litchi_xlsx::{self as xlsx, Address, Rect};
 
@@ -1246,6 +1246,18 @@ impl<'f> Node<'f> {
                 } else {
                     Calculation::default()
                 };
+                let properties = if requested.is_none_or(|key| {
+                    WORKBOOK_PROPS[super::spec::DIRECT_PROPERTIES..]
+                        .iter()
+                        .any(|p| p.name == key)
+                }) {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.workbook_properties()?,
+                        XlsxOwner::Eager(p) => p.workbook_properties()?,
+                    }
+                } else {
+                    Properties::default()
+                };
                 let colors =
                     if include_theme && requested.is_none_or(|k| k.starts_with("theme.color.")) {
                         // A damaged optional theme must not hide independent
@@ -1261,7 +1273,7 @@ impl<'f> Node<'f> {
                     };
                 (
                     WORKBOOK_PROPS,
-                    Props::Workbook(file, first, mode, calculation, colors),
+                    Props::Workbook(file, first, mode, calculation, colors, properties),
                 )
             },
             Item::Sheet(sheet) => (
@@ -1299,8 +1311,7 @@ impl<'f> Node<'f> {
             ),
             Item::Table(table) => (TABLE_PROPS, Props::Table(table.part.table())),
             Item::Chart(chart) => (
-                crate::format::chart::properties(FileFormat::Xlsx)
-                    .unwrap_or(super::chart::CHART_CAPABILITY_PROPS),
+                super::chart::CHART_CAPABILITY_PROPS,
                 Props::Chart(
                     Arc::clone(chart.summary()?),
                     file.sheet_chart_cells(self.sheet_position(), chart.chart as usize)?,
@@ -1725,9 +1736,10 @@ pub(crate) enum Props<'a> {
         Option<&'static str>,
         Calculation,
         theme::Colors,
+        Properties,
     ),
     Sheet {
-        settings: Box<super::spec::print::Settings>,
+        settings: Box<super::features::SheetSettings>,
         name: &'a str,
         visibility: &'a xlsx::Visibility,
     },
@@ -1788,7 +1800,25 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file, first, mode, calc, ref colors) => {
+            Self::Workbook(file, first, mode, calc, ref colors, ref properties) => {
+                if let Some(slot) = index.checked_sub(super::spec::DIRECT_PROPERTIES) {
+                    let flags = properties.flags;
+                    return match slot {
+                        0 => properties.full_calc_on_load.map(Value::Bool),
+                        1 => properties.ref_mode.map(text),
+                        2 => properties.backup_file.map(Value::Bool),
+                        3 => properties
+                            .code_name
+                            .clone()
+                            .map(|s| Value::Text(Cow::Owned(s))),
+                        4 => flags.date_compatibility.map(Value::Bool),
+                        5 => flags.filter_privacy.map(Value::Bool),
+                        6 => flags.show_objects.map(|v| Value::Token(v.as_str())),
+                        7 => flags.lock_structure.map(Value::Bool),
+                        8 => flags.lock_windows.map(Value::Bool),
+                        _ => None,
+                    };
+                }
                 match WORKBOOK_PROPS.get(index)?.name {
                     "firstSheet" => first.map(|n| Value::Int(n.into())),
                     "calc.mode" => mode.map(Value::Token),

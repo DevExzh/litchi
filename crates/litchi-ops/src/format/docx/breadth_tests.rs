@@ -398,6 +398,16 @@ fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
         )
         .unwrap();
     let f = crate::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let refs = values(&f, "/section[1]");
+    for key in ["headerRef", "footerRef"] {
+        assert!(refs[key].starts_with("/word/"));
+        assert_eq!(refs[key], refs[&format!("{key}.default")]);
+    }
+    let added = reopened(&f.add("/body", crate::NewNode::wire("section")).unwrap());
+    for key in ["headerRef", "footerRef"] {
+        assert_eq!(values(&added, "/section[1]")[key], refs[key]);
+        assert_eq!(values(&added, "/section[2]")[key], refs[key]);
+    }
     assert_eq!(f.query("ole").unwrap().count(), 0);
     assert_eq!(f.query("shape").unwrap().count(), 0);
     assert_eq!(values(&f, "/header[1]/p[1]/shape[1]")["name"], "Box");
@@ -1407,5 +1417,433 @@ fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
             .set(path, props! {Key::wire("items")=>bad})
             .unwrap_err();
         assert_eq!(error.code(), crate::Code::InvalidValue);
+    }
+}
+
+#[test]
+fn section_break_keeps_the_layout_of_the_content_it_closes() {
+    let body = r#"<w:p/><w:sectPr w:rsidR="005B5A11" w:rsidSect="005B5A11"><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="567" w:right="568" w:bottom="569" w:left="570" w:header="110" w:footer="111" w:gutter="72"/><w:cols w:num="2" w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/><w:sectPrChange w:id="1" w:author="Ada"><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:sectPrChange></w:sectPr>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        let layout = values(&original, "/section[1]");
+        let add = |node| reopened(&original.add("/body", node).unwrap());
+        let section = || crate::NewNode::wire("section");
+        let bare = add(section());
+        assert_eq!(values(&bare, "/section[1]"), layout);
+        assert_eq!(values(&bare, "/section[2]"), layout);
+        let xml = doc_xml(&bare);
+        assert_eq!(xml.matches("<w:sectPrChange").count(), 1);
+        assert_eq!(xml.matches("w:rsid").count(), 2);
+        assert_eq!(xml.matches("xmlns:w=").count(), 1);
+
+        let land = add(section().prop(Key::wire("orientation"), "landscape"));
+        let first = values(&land, "/section[1]");
+        assert_eq!(first["pageWidth"], layout["pageHeight"]);
+        assert_eq!(first["pageHeight"], layout["pageWidth"]);
+        assert_eq!(values(&land, "/section[2]"), layout);
+
+        let top = add(section().prop(Key::wire("marginTop"), "1in"));
+        let mut wanted = layout.clone();
+        wanted.insert("marginTop".into(), "2.54cm".into());
+        assert_eq!(values(&top, "/section[1]"), wanted);
+        assert_eq!(values(&top, "/section[2]"), layout);
+    }
+}
+
+#[test]
+fn section_break_completes_partial_margins_only_on_the_copy() {
+    let source = open(
+        r#"<w:p/><w:sectPr><w:pgMar w:top="1440" w:right="567" w:bottom="568" w:left="569"/></w:sectPr>"#,
+        false,
+    );
+    let original = values(&source, "/section[1]");
+    for node in [
+        crate::NewNode::wire("section"),
+        crate::NewNode::wire("section").prop(Key::wire("marginTop"), "1in"),
+    ] {
+        let file = reopened(&source.add("/body", node).unwrap());
+        let copy = values(&file, "/section[1]");
+        for (key, value) in &original {
+            assert_eq!(&copy[key], value);
+        }
+        assert_eq!(copy["marginHeader"], "1.27cm");
+        assert_eq!(copy["marginFooter"], "1.27cm");
+        assert_eq!(copy["marginGutter"], "0cm");
+        assert_eq!(values(&file, "/section[2]"), original);
+    }
+}
+
+#[test]
+fn section_break_keeps_the_last_header_and_page_size() {
+    let source = super::open("ooxml/docx/Headers.docx");
+    let mut expected = values(&source, "/section[3]");
+    assert_eq!(expected["headerRef"], "/word/header3.xml");
+    assert_eq!(expected["pageWidth"], "595.3pt");
+    let result = reopened(&source.add("/", crate::NewNode::wire("section")).unwrap());
+    assert_eq!(values(&result, "/section[4]"), expected);
+    expected.insert("type".into(), "nextPage".into());
+    assert_eq!(values(&result, "/section[3]"), expected);
+}
+
+#[test]
+fn section_break_reuses_the_body_namespace_and_binds_new_containers_once() {
+    for body in ["<w:p/>", "<w:p/><w:sectPr/>"] {
+        let source = open(body, false);
+        let result = source
+            .add(
+                "/body",
+                crate::NewNode::wire("section")
+                    .prop(Key::wire("pgBorders"), "box")
+                    .prop(Key::wire("footnotePr.pos"), "pageBottom"),
+            )
+            .unwrap();
+        assert_eq!(doc_xml(&result).matches("xmlns:w=").count(), 1);
+        assert_eq!(
+            values(&reopened(&result), "/section[1]")["pgBorders.top"],
+            "single"
+        );
+    }
+    let xml = format!(
+        r#"<document xmlns="{W}" xmlns:w="urn:other"><body><p/><sectPr><w:titlePg/></sectPr></body></document>"#
+    );
+    let source = crate::open_bytes(package(&xml, None)).unwrap();
+    let result = source
+        .add(
+            "/body",
+            crate::NewNode::wire("section").prop(Key::wire("pgBorders"), "box"),
+        )
+        .unwrap();
+    let xml = doc_xml(&result);
+    assert_eq!(xml.matches(&format!(r#"xmlns:w="{W}""#)).count(), 1);
+    let layout = values(&reopened(&result), "/section[1]");
+    assert_eq!(layout["pgBorders.top"], "single");
+    assert!(!layout.contains_key("titlePage"));
+}
+
+#[test]
+fn section_break_add_and_set_share_local_layout() {
+    let props = [
+        ("titlePage", "true"),
+        ("noEndnote", "true"),
+        ("direction", "rtl"),
+        ("rtlGutter", "true"),
+        ("formProt", "true"),
+        ("textDirection", "tbRl"),
+        ("docGrid.linePitch", "360"),
+        ("docGrid.type", "lines"),
+        ("docGrid.charSpace", "-100"),
+        ("lineNumbers", "restartSection"),
+        ("lineNumberDistance", "288"),
+        ("lineNumberCountBy", "5"),
+        ("paperSrc.other", "4"),
+        ("paperSrc.first", "1"),
+        ("pageNumFmt", "lowerRoman"),
+        ("pageStart", "8"),
+        ("pageNumChapterStyle", "2"),
+        ("pageNumChapterSeparator", "period"),
+        ("vAlign", "center"),
+        ("type", "continuous"),
+        ("orientation", "landscape"),
+        ("columns", "2"),
+        ("columns.separator", "true"),
+        ("columns.equalWidth", "true"),
+        ("endnotePr.numRestart", "eachSect"),
+        ("endnotePr.numFmt", "upperLetter"),
+        ("endnotePr.numStart", "2"),
+        ("endnotePr.pos", "docEnd"),
+        ("footnotePr.numRestart", "eachPage"),
+        ("footnotePr.numStart", "1"),
+        ("footnotePr.numFmt", "chicago"),
+        ("footnotePr.pos", "beneath"),
+        ("pgBorders.offsetFrom", "page"),
+        ("pgBorders.zOrder", "back"),
+        ("pgBorders.display", "firstPage"),
+    ];
+    for eager in [false, true] {
+        let f = open(
+            r#"<w:p/><w:sectPr><w:pgNumType w:start="3"/></w:sectPr>"#,
+            eager,
+        );
+        let mut node = crate::NewNode::wire("section")
+            .prop(Key::wire("pgBorders"), "box")
+            .prop(Key::wire("pgBorders.left"), "double;1pt;aa8800;10");
+        for (key, val) in props {
+            node = node.prop(Key::wire(key), val);
+        }
+        let f = reopened(&f.add("/", node).unwrap());
+        let section = "/section[1]";
+        let layout = values(&f, section);
+        for (key, val) in props {
+            assert_eq!(layout[key], val, "{key}");
+        }
+        assert_eq!(layout["pgBorders.top.sz"], "32");
+        assert_eq!(layout["pgBorders.left"], "double");
+        assert_eq!(layout["pgBorders.left.sz"], "8");
+        assert_eq!(layout["pgBorders.left.color"], "AA8800");
+        assert_eq!(layout["pgBorders.left.space"], "10");
+        assert_eq!(values(&f, "/section[2]")["pageStart"], "3");
+        let xml = doc_xml(&f);
+        assert!(xml.contains(r#"w:restart="newSection""#));
+        assert!(xml.contains(r#"w:val="beneathText""#));
+        let f = reopened(
+            &f.set(
+                section,
+                props! {
+                    Key::wire("pageStart")=>"off", Key::wire("pgBorders")=>"none",
+                    Key::wire("lineNumbers")=>"restartPage", Key::wire("direction")=>"ltr",
+                    Key::wire("vAlign")=>"none"
+                },
+            )
+            .unwrap(),
+        );
+        let layout = values(&f, section);
+        assert_eq!(layout["pageNumFmt"], "lowerRoman");
+        assert_eq!(layout["lineNumbers"], "restartPage");
+        assert_eq!(layout["direction"], "ltr");
+        assert!(!layout.contains_key("pageStart") && !layout.contains_key("vAlign"));
+        assert!(!doc_xml(&f).contains("pgBorders"));
+        let f = f
+            .add("/body", crate::NewNode::wire("sectionbreak"))
+            .unwrap();
+        assert_eq!(values(&f, "/section[2]")["type"], "nextPage");
+        assert_eq!(values(&f, "/section[3]")["pageStart"], "3");
+    }
+}
+
+#[test]
+fn section_attributes_preserve_other_namespaces_and_reject_invalid_values() {
+    let f = open(
+        r#"<w:p/><w:sectPr xmlns:q="urn:other"><q:titlePg/><w:footnotePr><q:numFmt/><w:numStart w:val="4"/></w:footnotePr><w:pgNumType q:start="old" w:fmt="decimal"/><w:cols w:equalWidth="0" w:num="2"><w:col w:w="3000" w:space="200"/><w:col w:w="3000" w:space="0"/></w:cols></w:sectPr>"#,
+        false,
+    );
+    let section = "/body/section[1]";
+    let layout = values(&f, section);
+    assert!(!layout.contains_key("titlePage"));
+    assert_eq!(layout["colSpaces"], "200,0");
+    let f = reopened(
+        &f.set(
+            section,
+            props! {
+                Key::wire("pageStart")=>7, Key::wire("footnotePr.numFmt")=>"lowerLetter",
+                Key::wire("marginTop")=>"1in", Key::wire("lineNumberDistance")=>300
+            },
+        )
+        .unwrap(),
+    );
+    let xml = doc_xml(&f);
+    assert!(xml.contains(r#"q:start="old""#) && xml.contains("<q:numFmt/>"));
+    assert!(xml.find("w:numFmt").unwrap() < xml.find("w:numStart").unwrap());
+    let layout = values(&f, section);
+    assert_eq!(layout["pageStart"], "7");
+    assert_eq!(layout["footnotePr.numStart"], "4");
+    assert!(!layout.contains_key("lineNumbers"));
+    for (k, v) in [
+        ("paperSrc.first", "65536"),
+        ("lineNumberCountBy", "0"),
+        ("pageStart", "-1"),
+        ("headerRef", "foo"),
+        ("pgBorders.bottom", "single;999"),
+        ("endnotePr.pos", "pageBottom"),
+    ] {
+        assert!(f.set(section, props! {Key::wire(k)=>v}).is_err(), "{k}");
+    }
+}
+
+#[test]
+fn section_number_formats_and_boolean_direction_round_trip() {
+    let source = open(
+        r#"<w:p/><w:sectPr><w:pgNumType w:fmt="decimalFullWidth"/></w:sectPr>"#,
+        false,
+    );
+    let path = "/section[1]";
+    assert_eq!(values(&source, path)["pageNumFmt"], "decimalFullWidth");
+    let changed = reopened(
+        &source
+            .set(
+                path,
+                props! {
+                    Key::wire("pageNumFmt") => "decimalZero",
+                    Key::wire("footnotePr.numFmt") => "ideographZodiacTraditional",
+                    Key::wire("endnotePr.numFmt") => "decimalFullWidth",
+                    Key::wire("bidi") => true,
+                },
+            )
+            .unwrap(),
+    );
+    let layout = values(&changed, path);
+    assert_eq!(layout["pageNumFmt"], "decimalZero");
+    assert_eq!(layout["footnotePr.numFmt"], "ideographZodiacTraditional");
+    assert_eq!(layout["endnotePr.numFmt"], "decimalFullWidth");
+    assert_eq!(layout["direction"], "rtl");
+    for (input, expected) in [
+        ("true", "rtl"),
+        ("false", "ltr"),
+        ("on", "rtl"),
+        ("off", "ltr"),
+        ("rtl", "rtl"),
+    ] {
+        assert_eq!(
+            values(&put(&source, path, "bidi", input), path)["direction"],
+            expected
+        );
+    }
+    assert!(
+        source
+            .set(path, props! {Key::wire("direction")=>"on"})
+            .is_err()
+    );
+}
+
+#[test]
+fn section_aliases_and_strict_text_flow() {
+    let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    let xml = format!(
+        r#"<s:document xmlns:s="{strict}"><s:body><s:p/><s:sectPr><s:titlePg/><s:bidi s:val="off"/></s:sectPr></s:body></s:document>"#
+    );
+    let f = crate::open_bytes(package(&xml, None)).unwrap();
+    let file = put(&f, "/section[1]", "textDirection", "tbRl");
+    assert!(doc_xml(&file).contains(r#"w:val="rl""#));
+    let f = reopened(
+        &file
+            .add(
+                "/body",
+                crate::NewNode::wire("section")
+                    .prop(Key::wire("break"), "even")
+                    .prop(Key::wire("columns"), "2,1in"),
+            )
+            .unwrap(),
+    );
+    let layout = values(&f, "/section[1]");
+    assert_eq!(layout["type"], "evenPage");
+    assert_eq!(layout["columns"], "2");
+    assert_eq!(layout["columnSpace"], "2.54cm");
+    let layout = values(&f, "/section[2]");
+    assert_eq!(layout["textDirection"], "tbRl");
+    assert_eq!(layout["titlePage"], "true");
+    assert_eq!(layout["direction"], "ltr");
+}
+
+#[test]
+fn recalculating_sequences_matches_refresh_after_resets() {
+    for (reset, first, second) in [
+        ("abc", "?", "?"),
+        ("5000000000", "5000000000", "5000000001"),
+    ] {
+        let body = format!(
+            r#"<w:p><w:fldSimple w:instr=" SEQ Fig \r {reset} "><w:r><w:t>?</w:t></w:r></w:fldSimple><w:fldSimple w:instr=" SEQ Fig "><w:r><w:t>?</w:t></w:r></w:fldSimple></w:p>"#
+        );
+        for eager in [false, true] {
+            let file = open(&body, eager);
+            let refreshed = file.refresh(&crate::refresh::Options::new()).unwrap();
+            let actual = put(&file, "/", "recalcFields", "seq");
+            assert_eq!(doc_xml(&actual), doc_xml(refreshed.file()), "reset {reset}");
+            assert_eq!(actual.text().unwrap().trim(), format!("{first}{second}"));
+        }
+    }
+}
+
+#[test]
+fn document_compatibility_modes_are_checked_on_write() {
+    let file = open("<w:p/>", false);
+    for mode in ["11", "12", "14", "15"] {
+        let result = put(&file, "/", "compatibility.mode", mode);
+        assert_eq!(values(&reopened(&result), "/")["compatibility.mode"], mode);
+    }
+    for mode in ["-1", "0", "13", "99", "modern"] {
+        let err = file
+            .set("/", props! { Key::wire("compatibility.mode") => mode })
+            .unwrap_err();
+        assert_eq!(err.code(), crate::Code::InvalidValue);
+        assert!(err.to_string().contains("11, 12, 14 or 15"));
+    }
+}
+
+#[test]
+fn document_settings_are_ordered_and_round_trip() {
+    fn part(file: &File, name: &str) -> String {
+        use std::io::Read as _;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+        let mut xml = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    }
+    let body = r#"<w:p><w:fldSimple w:instr=" SEQ Figure \r 4 \* ROMAN "><w:r><w:t>?</w:t></w:r></w:fldSimple><w:fldSimple w:instr=" TITLE "><w:r><w:t>untouched</w:t></w:r></w:fldSimple></w:p>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        let edited = original
+            .set(
+                "/",
+                props::Props::from_wire([
+                    ("compatibility.mode", "15"),
+                    ("updateFieldsOnOpen", "true"),
+                    ("defaultTabStop", "0.5in"),
+                    ("evenAndOddHeaders", "true"),
+                    ("autoHyphenation", "true"),
+                    ("embedFonts", "true"),
+                    ("charSpacingControl", "punctuation"),
+                    ("autoSpaceDN", "false"),
+                    ("kinsoku", "true"),
+                    ("overflowPunct", "false"),
+                    ("autoSpaceDE", "true"),
+                    ("recalcFields", "seq"),
+                    ("title", "Draft"),
+                ]),
+            )
+            .unwrap();
+        let file = reopened(&edited);
+        let view = values(&file, "/");
+        for (key, value) in [
+            ("compatibility.mode", "15"),
+            ("charSpacingControl", "compressPunctuation"),
+            ("autoHyphenation", "true"),
+            ("evenAndOddHeaders", "true"),
+            ("updateFields", "true"),
+            ("title", "Draft"),
+            ("protection", "none"),
+            ("protectionEnforced", "false"),
+        ] {
+            assert_eq!(view[key], value, "{key}");
+        }
+        assert!(!view.contains_key("autoSpaceDE") && !view.contains_key("embedFonts"));
+        assert!(part(&file,"word/settings.xml").contains(r#"<w:embedTrueTypeFonts/><w:defaultTabStop w:val="720"/><w:autoHyphenation/><w:evenAndOddHeaders/><w:characterSpacingControl w:val="compressPunctuation"/><w:updateFields/><w:compat><w:compatSetting w:name="compatibilityMode""#));
+        assert!(part(&file,"word/styles.xml").contains(r#"<w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku/><w:overflowPunct w:val="0"/><w:autoSpaceDE/><w:autoSpaceDN w:val="0"/>"#));
+        let xml = doc_xml(&file);
+        assert!(
+            xml.contains(">IV</w:t>") && xml.contains(">untouched</w:t>"),
+            "{xml}"
+        );
+        assert!(part(&file, "[Content_Types].xml").contains("wordprocessingml.settings+xml"));
+        assert!(part(&file, "word/_rels/document.xml.rels").contains("relationships/settings"));
+        let tracking = put(&file, "/", "trackChanges", "true");
+        assert_eq!(values(&tracking, "/")["trackRevisions"], "true");
+        assert!(
+            tracking
+                .set(
+                    "/",
+                    props! {
+                        Key::wire("trackRevisions") => false,
+                        Key::wire("updateFields") => false,
+                    }
+                )
+                .is_err()
+        );
+        let off = put(&tracking, "/", "trackRevisions", "false");
+        assert!(!values(&reopened(&off), "/").contains_key("trackRevisions"));
+        for (key, value) in [
+            ("defaultTabStop", "32768"),
+            ("recalcFields", "toc"),
+            ("protection", "none"),
+            ("bookFoldReversePrinting", "true"),
+        ] {
+            assert!(
+                original.set("/", props! {Key::wire(key) => value}).is_err(),
+                "{key}"
+            );
+        }
+        assert!(
+            original
+                .set("/metadata", props! {Key::wire("mirrorMargins") => true})
+                .is_err()
+        );
     }
 }

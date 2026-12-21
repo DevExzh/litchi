@@ -437,7 +437,24 @@ pub(crate) static VALIGN: Tokens = Tokens::new(
 /// Cell `vmerge` and `hmerge`: `ST_Merge`.
 pub(crate) static MERGE: Tokens = Tokens::new("merge", &["restart", "continue"], &[]);
 
-/// Cell `textDirection`: `ST_TextDirection`.
+static TEXT_ALIGNMENT: Tokens = Tokens::new(
+    "text alignment",
+    &["top", "center", "baseline", "bottom", "auto"],
+    &[],
+);
+static TEXTBOX_TIGHT_WRAP: Tokens = Tokens::new(
+    "textbox tight wrap",
+    &[
+        "none",
+        "allLines",
+        "firstAndLastLine",
+        "firstLineOnly",
+        "lastLineOnly",
+    ],
+    &[],
+);
+
+/// Paragraph and cell `textDirection` (`ST_TextDirection`).
 pub(crate) static TEXT_DIRECTION: Tokens = Tokens::new(
     "text direction",
     &[
@@ -676,17 +693,58 @@ crate::registry::registry! {
     }
 }
 
-/// The root's capability table: the core-property keys and the settable
-/// application keys are settable, through the metadata writer on `/` and
-/// `/metadata`. Same order as [`DOCUMENT_PROPS`],
-/// so reads index either.
-pub(crate) static DOCUMENT_ROOT_PROPS: [PropSpec; DOCUMENT_PROPS.len()] =
-    crate::format::metadata::root_capability(DOCUMENT_PROPS);
+/// Keep the metadata indexes and append the document settings in registry order.
+pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
+    let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
+        crate::format::metadata::root_capability(DOCUMENT_PROPS);
+    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::PROPS.len()];
+    let (head, tail) = all.split_at_mut(metadata.len());
+    head.copy_from_slice(&metadata);
+    tail.copy_from_slice(super::settings::PROPS);
+    all
+};
+
+// ECMA-376 §17.3.1.26 places the paragraph mark's rPr inside pPr.
+// The mark has its own values but shares the run vocabulary and codecs.
+macro_rules! mark {
+    ($key:literal) => {{
+        const INDEX: usize = index_of(RUN_PROPS, $key);
+        const _: () = assert!(INDEX <= u8::MAX as usize);
+        let source = RUN_PROPS[INDEX];
+        writable(
+            concat!("markRPr.", $key),
+            source.ty,
+            Setter::ParagraphMark(INDEX as u8),
+            source.admission.constraint,
+            true,
+        )
+    }};
+}
+
+const fn paragraph_registry<const N: usize>(
+    entries: [crate::registry::Entry<Setter>; N],
+) -> crate::registry::Table<Setter, N, 1> {
+    let mut entry = 0;
+    while !matches!(
+        entries[entry].access,
+        crate::registry::Access::SetAndAdd(Setter::ParagraphTabs)
+    ) {
+        entry += 1;
+    }
+    crate::registry::Table::new(
+        entries,
+        [crate::registry::Alias {
+            name: "tabstops",
+            entry,
+        }],
+    )
+}
 
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
-crate::registry::registry! {
-    pub(crate) PARAGRAPH_PROPS, PARAGRAPH_REGISTRY: Setter {
+#[rustfmt::skip]
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
+    paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
     // `styleId` writes the id; `styleName` reads the style's
@@ -745,6 +803,49 @@ crate::registry::registry! {
     writable("shading.val", ValueType::Text, Setter::ParagraphShadingPattern, Constraint::None, true),
     writable("shading.fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None, true),
     writable("shading.color", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingForeground, Constraint::None, true),
+    writable("tabs", ValueType::List, Setter::ParagraphTabs, Constraint::None, true),
+    writable("suppressLineNumbers", ValueType::Bool, Setter::ParagraphSuppressLineNumbers, Constraint::None, true),
+    writable("suppressAutoHyphens", ValueType::Bool, Setter::ParagraphSuppressAutoHyphens, Constraint::None, true),
+    writable("kinsoku", ValueType::Bool, Setter::ParagraphKinsoku, Constraint::None, true),
+    writable("wordWrap", ValueType::Bool, Setter::ParagraphWordWrap, Constraint::None, true),
+    writable("overflowPunct", ValueType::Bool, Setter::ParagraphOverflowPunct, Constraint::None, true),
+    writable("topLinePunct", ValueType::Bool, Setter::ParagraphTopLinePunct, Constraint::None, true),
+    writable("autoSpaceDE", ValueType::Bool, Setter::ParagraphAutoSpaceDE, Constraint::None, true),
+    writable("autoSpaceDN", ValueType::Bool, Setter::ParagraphAutoSpaceDN, Constraint::None, true),
+    writable("adjustRightInd", ValueType::Bool, Setter::ParagraphAdjustRightInd, Constraint::None, true),
+    writable("snapToGrid", ValueType::Bool, Setter::ParagraphSnapToGrid, Constraint::None, true),
+    writable("mirrorIndents", ValueType::Bool, Setter::ParagraphMirrorIndents, Constraint::None, true),
+    writable("suppressOverlap", ValueType::Bool, Setter::ParagraphSuppressOverlap, Constraint::None, true),
+    writable("textDirection", ValueType::Token(&TEXT_DIRECTION), Setter::ParagraphTextDirection, Constraint::None, true),
+    writable("textAlignment", ValueType::Token(&TEXT_ALIGNMENT), Setter::ParagraphTextAlignment, Constraint::None, true),
+    writable("textboxTightWrap", ValueType::Token(&TEXTBOX_TIGHT_WRAP), Setter::ParagraphTextboxTightWrap, Constraint::None, true),
+    writable("markRPr.rtl", ValueType::Bool, Setter::ParagraphMarkRtl, Constraint::None, true),
+    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: super::setters::MAX_MARK_KERN }, true),
+    mark!("bold"),
+    mark!("italic"),
+    mark!("strike"),
+    mark!("rStyle"),
+    mark!("underline"),
+    mark!("size"),
+    mark!("color"),
+    mark!("highlight"),
+    mark!("font.latin"),
+    mark!("font.ea"),
+    mark!("font.cs"),
+    mark!("font.hint"),
+    mark!("font.asciiTheme"),
+    mark!("font.hAnsiTheme"),
+    mark!("font.eaTheme"),
+    mark!("font.csTheme"),
+    mark!("charSpacing"),
+    mark!("size.cs"),
+    mark!("bold.cs"),
+    mark!("italic.cs"),
+    mark!("font.ascii"),
+    mark!("font.hAnsi"),
+    mark!("lang.latin"),
+    mark!("lang.ea"),
+    mark!("lang.cs"),
     write_only("text", ValueType::Text, Setter::ParagraphText),
     // A paragraph may carry one initial run.  Its direct run formatting is
     // add-only metadata: it is accepted by `add paragraph`, but is not a
@@ -788,8 +889,9 @@ crate::registry::registry! {
     add_only_run("position", ValueType::Length(SIGNED_POINTS), Setter::RunPosition, Constraint::None),
     add_only_run("charSpacing", ValueType::Length(SIGNED_POINTS), Setter::RunCharacterSpacing, Constraint::None),
     add_only_run("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty),
-    }
-}
+    ]);
+
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
 crate::registry::registry! {
@@ -1365,7 +1467,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Section,
                 ],
                 &["/"],
-                &DOCUMENT_ROOT_PROPS,
+                DOCUMENT_ROOT_PROPS,
             ),
             element(
                 K::Body,

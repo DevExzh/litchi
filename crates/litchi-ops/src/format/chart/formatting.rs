@@ -48,7 +48,7 @@ fields! {
 
 impl Field {
     pub(super) fn name(self) -> &'static str {
-        super::FORMAT_PROPS[super::BASE_FORMAT.len() + self as usize]
+        super::FORMAT_PROPS[super::TEXT_START + self as usize]
             .1
             .name
     }
@@ -170,7 +170,7 @@ pub(crate) struct Changes {
 
 impl Changes {
     pub(crate) fn property(&self) -> &'static str {
-        super::FORMAT_PROPS[super::BASE_FORMAT.len() + self.assigned.trailing_zeros() as usize]
+        super::FORMAT_PROPS[super::TEXT_START + self.assigned.trailing_zeros() as usize]
             .1
             .name
     }
@@ -218,7 +218,7 @@ impl Changes {
     }
 
     fn check(&self, title: bool, legend: bool, three_d: bool, surface: bool) -> Result<()> {
-        for &(key, prop) in &super::FORMAT_PROPS[super::BASE_FORMAT.len()..] {
+        for &(key, prop) in &super::FORMAT_PROPS[super::TEXT_START..] {
             let super::FormatKey::Formatting(field) = key else {
                 continue;
             };

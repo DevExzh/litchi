@@ -979,3 +979,32 @@ fn effect_ranges_follow_field_insertions_and_removals_in_the_same_paragraph() {
     assert_eq!(runs[1].text().unwrap(), "tail");
     assert_eq!(runs[1].all_caps(), Some(true));
 }
+
+#[test]
+fn layout_writes_word_97_operands_before_logical_settings() {
+    use litchi_doc::body_text::{ChangeRef, ParagraphValue as P};
+    use litchi_doc::parts::pap::Justification;
+
+    let source = build(&["first", "last"]);
+    let mut edit = source.edit().unwrap();
+    let settings = [
+        P::Alignment(Justification::Center),
+        P::LeftIndent(360),
+        P::RightIndent(60),
+        P::FirstLineIndent(-120),
+    ];
+    edit.set_paragraph_values(Position::new(0), &settings)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let ChangeRef::ParagraphLayout { after, .. } = commit.patch().changes().next().unwrap() else {
+        panic!("expected a PAPX change");
+    };
+    // [MS-DOC] 2.6.2. Every operand appears in physical and logical form.
+    assert!(after.ends_with(&[
+        0x03, 0x24, 1, 0x0f, 0x84, 104, 1, 0x0e, 0x84, 60, 0, 0x11, 0x84, 136, 255, 0x61, 0x24, 1,
+        0x5e, 0x84, 104, 1, 0x5d, 0x84, 60, 0, 0x60, 0x84, 136, 255,
+    ]));
+    let doc = reopen(&commit.into_package());
+    let p = doc.body_paragraph(Position::new(0)).unwrap().unwrap();
+    assert!(P::matches_all(&settings, p.properties()));
+}

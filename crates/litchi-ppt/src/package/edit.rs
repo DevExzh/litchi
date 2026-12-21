@@ -878,7 +878,23 @@ impl Edit {
     /// Refuses dimensions outside the native range, a signed source that
     /// would change, or a document without an editable size record.
     pub fn set_slide_dimensions(&mut self, dimensions: crate::DocumentDimensions) -> Result<()> {
-        self.stage(1, |inner| inner.set_slide_dimensions(dimensions))
+        self.set_page_dimensions(dimensions, None, None)
+    }
+
+    /// Set slide dimensions and optionally the slide preset and notes page size.
+    /// A resize without a preset uses the custom size type. Notes and handouts
+    /// share the same dimensions. Existing shape anchors stay in place.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid sizes, changed signed documents or an ambiguous size record.
+    pub fn set_page_dimensions(
+        &mut self,
+        slide: crate::DocumentDimensions,
+        preset: Option<crate::SlideSizeType>,
+        notes: Option<crate::DocumentDimensions>,
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.set_page_dimensions(slide, preset, notes))
     }
 
     /// Change a slide's layout hint or bind it to an existing master.

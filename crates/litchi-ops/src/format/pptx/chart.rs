@@ -24,10 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{
-    AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind, SERIES_WRITE_TABLE,
-    SeriesSetter,
-};
+use super::spec::{CHART_WRITE_TABLE, ChartSetter, Kind};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -107,9 +104,9 @@ impl Pptx {
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
         for (key, value) in node.props().iter() {
-            let (index, entry) =
-                shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+            let (index, entry) = CHART_WRITE_TABLE
+                .resolve(key.as_str())
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
                     Code::InvalidArgument,
@@ -117,6 +114,7 @@ impl Pptx {
                 )
                 .with_property_wire(entry.spec.name));
             }
+            let entry = shared::axis::input(&entry);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::X | ChartSetter::Y | ChartSetter::Width | ChartSetter::Height => {
@@ -170,7 +168,10 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let (spec, formatting) = props.build()?;
+        let source = self.editable_owner()?;
+        let base = eager(&source, self.0.ooxml_limits)?;
+        props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
+        let (spec, axes, formatting) = props.into_chart()?;
         let bounds = (
             geometry[0].unwrap_or(DEFAULT_BOUNDS.0),
             geometry[1].unwrap_or(DEFAULT_BOUNDS.1),
@@ -186,8 +187,6 @@ impl Pptx {
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Chart))
             .count();
         let name = name.unwrap_or_else(|| format!("Chart {}", ordinal + 1));
-        let source = self.editable_owner()?;
-        let base = eager(&source, self.0.ooxml_limits)?;
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
@@ -196,6 +195,7 @@ impl Pptx {
             &spec,
             &name,
             bounds,
+            &axes,
             formatting.as_ref().map(|f| &f.format),
         )?;
         let (_, ordinal) =
@@ -262,6 +262,45 @@ impl Pptx {
             },
             _ => return Ok(None),
         };
+        let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
+        self.publish_chart(&tree, edit, geometry, limits).map(Some)
+    }
+
+    pub(super) fn add_series(
+        &self,
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let selected = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Tree(tree) = selected.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        };
+        if tree.kind != Kind::Chart {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        }
+        super::write::request::Request::for_add(Kind::Series, node.props(), limits)?;
+        let summary = chart_summary(self, tree)?;
+        let edit = ChartEdit::append(&summary, &node, None)?;
+        let mut path = parent.path().clone().into_owned();
+        path.push(Step::new("series").with(Predicate::Index(Position::new(summary.series.len()))))
+            .map_err(|_| error(Code::OutOfRange, "series path is too deep"))?;
+        Ok((self.publish_chart(tree, edit, [None; 4], limits)?, path))
+    }
+
+    fn publish_chart(
+        &self,
+        tree: &TreeItem,
+        mut edit: ChartEdit,
+        geometry: [Option<i64>; 4],
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
         let Some(slide) = tree.container.slide() else {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -275,7 +314,7 @@ impl Pptx {
             ));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
+
         let position = tree.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let base = eager(&source, self.0.ooxml_limits)?;
@@ -305,6 +344,7 @@ impl Pptx {
             )?;
         }
         let (xml, workbook) = native.chart(slide as usize, position)?;
+        edit.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
         if let Some(edited) = edit.apply(xml, true)? {
             // The embedded workbook follows a data or series-name edit when
             // the chart refers to the authored layout; a data edit of any
@@ -344,13 +384,13 @@ impl Pptx {
         } else {
             self.adopt_eager(Arc::clone(&target))
         };
-        Ok(Some(Commit::new(
+        Ok(Commit::new(
             after,
             source,
             Editable::Eager(target),
             Proof::Eager(patch),
             1,
-        )))
+        ))
     }
 }
 
@@ -397,10 +437,11 @@ fn admit_set(
     for (key, value) in props.iter() {
         match which {
             SetTarget::Chart => {
-                let (index, entry) =
-                    shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
-                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                let (index, entry) = CHART_WRITE_TABLE
+                    .resolve(key.as_str())
+                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 let name = entry.spec.name;
+                let entry = shared::axis::input(&entry);
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
                     match setter {
@@ -428,6 +469,11 @@ fn admit_set(
                             })?;
                             edit.axis_titles.push((axis.id, text(scalar)));
                         },
+                        ChartSetter::Numbered(n) => edit.numbered_set(
+                            &*chart(&mut summary)?,
+                            n,
+                            text(scalar).unwrap_or_default(),
+                        )?,
                         ChartSetter::Dotted(number, field) => {
                             let summary = chart(&mut summary)?;
                             edit.dotted_series(
@@ -464,7 +510,7 @@ fn admit_set(
                             };
                             geometry[slot] = Some(length.emu());
                         },
-                        ChartSetter::Name | ChartSetter::Numbered(_) => {
+                        ChartSetter::Name => {
                             unreachable!("chart set admission")
                         },
                     }
@@ -473,62 +519,29 @@ fn admit_set(
                 let _ = index;
             },
             SetTarget::Series(index) => {
-                let (_, entry) = SERIES_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    charge(&scalar)?;
-                    match setter {
-                        SeriesSetter::Name => edit.series_names.push((*index, text(scalar))),
-                        SeriesSetter::Values => edit.series_values.push((
-                            *index,
-                            shared::parse_values(&text(scalar).unwrap_or_default(), "values")?,
-                        )),
-                        SeriesSetter::Color => edit.series_colors.push((
-                            *index,
-                            text(scalar)
-                                .map(|color| shared::parse_color(&color, "color"))
-                                .transpose()?,
-                        )),
-                    }
-                    Ok(())
-                })?;
+                if let Some(text) = value.as_text() {
+                    charge(&Some(Scalar::Text(text)))?;
+                } else {
+                    charge(&Some(Scalar::Text(&value.to_string())))?;
+                }
+                edit.set_series(Some(*index), key.as_str(), value)?;
             },
             SetTarget::Axis(id) => {
-                let (_, entry) = AXIS_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                let entry = shared::axis::resolve(key.as_str())?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
-                    match setter {
-                        AxisSetter::Title => edit.axis_titles.push((*id, text(scalar))),
-                        AxisSetter::Min | AxisSetter::Max => {
-                            let summary = chart(&mut summary)?;
-                            let axis =
-                                summary.axes.iter().find(|axis| axis.id == *id).ok_or_else(
-                                    || error(Code::PathNotFound, "the axis is missing"),
-                                )?;
-                            edit.axis_bound(
-                                axis,
-                                matches!(setter, AxisSetter::Max),
-                                number(scalar),
-                            )?;
-                        },
-                    }
-                    Ok(())
+                    let summary = chart(&mut summary)?;
+                    let axis = summary
+                        .axes
+                        .iter()
+                        .find(|axis| axis.id == *id)
+                        .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
+                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                 })?;
             },
         }
     }
     Ok((edit, geometry))
-}
-
-fn number(value: Option<Scalar<'_>>) -> Option<f64> {
-    match value {
-        Some(Scalar::Number(value)) => Some(value),
-        Some(Scalar::Int(value)) => Some(value as f64),
-        _ => None,
-    }
 }
 
 fn chart_summary(file: &Pptx, tree: &TreeItem) -> Result<Arc<Summary>> {

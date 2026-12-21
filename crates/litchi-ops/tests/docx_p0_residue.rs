@@ -439,6 +439,10 @@ fn chart_series_and_axes_are_nodes() {
             props! { litchi_ops::Key::wire("name") => "North", litchi_ops::Key::wire("values") => "7,8,9", litchi_ops::Key::wire("color") => "70AD47" },
         ));
         let edited = ok(edited.set(
+            "/chart[1]/series[1]",
+            props! { litchi_ops::Key::wire("categories") => "A,B,C" },
+        ));
+        let edited = ok(edited.set(
             "/body/p[2]/chart[1]/axis[@role=value]",
             props! { litchi_ops::Key::wire("title") => "Units", litchi_ops::Key::wire("min") => "0", litchi_ops::Key::wire("max") => "20" },
         ));
@@ -448,6 +452,14 @@ fn chart_series_and_axes_are_nodes() {
             assert_eq!(prop(&edited, series, "name").as_deref(), Some("North"));
             assert_eq!(prop(&edited, series, "values").as_deref(), Some("7,8,9"));
             assert_eq!(prop(&edited, series, "color").as_deref(), Some("70AD47"));
+            assert_eq!(
+                prop(&edited, series, "categories").as_deref(),
+                Some("A,B,C")
+            );
+            assert_eq!(
+                prop(&edited, "/chart[1]/series[2]", "categories").as_deref(),
+                Some("Q1,Q2,Q3")
+            );
             let axis = "/chart[1]/axis[@role=value]";
             assert_eq!(prop(&edited, axis, "title").as_deref(), Some("Units"));
             assert_eq!(prop(&edited, axis, "min").as_deref(), Some("0"));
@@ -461,7 +473,7 @@ fn chart_series_and_axes_are_nodes() {
         for (path, props, code) in [
             (
                 "/chart[1]/series[1]",
-                props! { litchi_ops::Key::wire("categories") => "A" },
+                props! { litchi_ops::Key::wire("categories") => "Other!A2:A4" },
                 Code::UnsupportedCapability,
             ),
             (
@@ -511,7 +523,8 @@ fn capabilities_claim_the_new_cells() {
     for name in ["series", "axis"] {
         let element = operations(name);
         assert!(element.set && element.get && element.query, "{name}");
-        assert!(!element.add && !element.remove, "{name}");
+        assert_eq!(element.add, name == "series", "{name}");
+        assert!(!element.remove, "{name}");
     }
 }
 

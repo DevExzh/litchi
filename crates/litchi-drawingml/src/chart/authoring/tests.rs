@@ -561,3 +561,27 @@ fn signed_elevation_survives_the_chart_authoring_view() {
             .contains("<c:rotX val=\"-30\"/>")
     );
 }
+
+#[test]
+fn clearing_secondary_axes_coalesces_non_adjacent_combo_series() {
+    let spec = sales(Variant::new(Kind::Combo))
+        .with_series(Series::new("C", vec![3., 4., 5., 6.]))
+        .with_series(Series::new("D", vec![1., 2., 3., 4.]))
+        .with_series_kinds(vec![Kind::Column, Kind::Line, Kind::Column, Kind::Line])
+        .with_secondary_axis(vec![0, 1]);
+    let chart = spec.to_chart().unwrap();
+    assert_eq!(chart.plot_area.type_groups.len(), 4);
+    let cleared = Spec::of(&chart)
+        .unwrap()
+        .with_secondary_axis(Vec::new())
+        .to_chart()
+        .unwrap();
+    assert_eq!(cleared.plot_area.axes.len(), 2);
+    assert_eq!(cleared.plot_area.type_groups.len(), 2);
+    for (i, group) in cleared.plot_area.type_groups.iter().enumerate() {
+        let series = &group.common().series;
+        assert_eq!(series.len(), 2);
+        assert_eq!(series[0].index as usize, i);
+        assert_eq!(series[1].index as usize, i + 2);
+    }
+}

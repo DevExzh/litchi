@@ -36,6 +36,72 @@ pub(super) fn globals(bytes: &[u8]) -> Result<Globals> {
 }
 
 impl Edit {
+    /// Set the current worksheet window's zoom percentage and column direction.
+    /// Omitted settings retain their values.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a zoom outside 10 through 400, a missing or ambiguous window,
+    /// or malformed or misplaced scale records.
+    pub fn set_sheet_view(
+        &mut self,
+        sheet: usize,
+        zoom: Option<u16>,
+        right_to_left: Option<bool>,
+    ) -> Result<()> {
+        let next = self.next_operation()?;
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let window = unique(&layout.records, stream::WINDOW2)?
+            .filter(|w| matches!(w.payload(&self.stream).len(), 10 | 18))
+            .ok_or_else(|| unsupported("expected a BIFF8 worksheet window"))?;
+        let at = window.start + 4;
+        if let Some(percent) = zoom {
+            if !(10..=400).contains(&percent) {
+                return Err(refused(
+                    RefusalKind::InvalidValue,
+                    "worksheet zoom must be 10 through 400",
+                ));
+            }
+            // [MS-XLS] 2.1.7.20.4 puts Scl after Window2 and optional PLV,
+            // ahead of Pane and Selection. Its ratio is the current scale
+            // ([MS-XLS] 2.4.247), independent of the inactive view's zoom.
+            let scale = crate::view::SCL_RECORD_TYPE;
+            let mut start = window.end;
+            if let Some(plv) = unique(&layout.records, 0x088b)?.filter(|r| r.start == start) {
+                start = plv.end;
+            }
+            let old = unique(&layout.records, scale)?;
+            if old.is_some_and(|r| r.start != start || r.payload(&self.stream).len() != 4) {
+                return Err(unsupported("invalid worksheet scale record"));
+            }
+            // Window2 holds the other modes' zooms ([MS-XLS] 2.4.346).
+            // Scl overrides the current mode without changing those fields.
+            let stored = window.payload(&self.stream);
+            let field = if u16_at(stored, 0) & 0x0800 != 0 {
+                10
+            } else {
+                12
+            };
+            let default = stored.len() == 10 || matches!(u16_at(stored, field), 0 | 100);
+            if old.is_some() || percent != 100 || !default {
+                let mut ratio = [0, 0, 100, 0];
+                ratio[..2].copy_from_slice(&percent.to_le_bytes());
+                stream::splice(
+                    &mut self.stream,
+                    start,
+                    old.map_or(start, |r| r.end),
+                    &stream::record(scale, &ratio)?,
+                )?;
+            }
+        }
+        if let Some(rtl) = right_to_left {
+            self.stream[at] = (self.stream[at] & !0x40) | (u8::from(rtl) << 6);
+        }
+        self.operations = next;
+        Ok(())
+    }
+
     /// Select the workbook's 1904 date system. Existing serial numbers are unchanged.
     ///
     /// # Errors

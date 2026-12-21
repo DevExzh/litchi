@@ -141,14 +141,15 @@ fn xls_capabilities_expose_write_surface() {
         .element(litchi_ops::ElementKind::Cell)
         .expect("XLS cell capability");
     assert!(cell.operations().set);
+    assert!(cell.operations().add);
     assert!(cell.operations().remove);
-    for key in ["value", "clear"] {
+    for key in ["value", "clear", "locked"] {
         let property = cell
             .property(litchi_ops::Key::wire(key))
             .unwrap_or_else(|| panic!("{key}"));
         assert!(!property.get(), "XLS {key} is write-only");
         assert!(property.set(), "XLS {key} is settable");
-        assert!(!property.add(), "XLS {key} is not an add payload");
+        assert!(property.add(), "XLS {key} is an add payload");
     }
     let sheet = caps
         .element(litchi_ops::ElementKind::Sheet)
@@ -232,14 +233,16 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Pictures and SmartArt are added, set and removed, as are
             // SmartArt nodes.
             "comment" | "picture" | "smartart" | "node" => (true, true, true),
-            // Chart series and axes are set.
-            "series" | "axis" => (true, false, false),
+            // Chart series can also be appended.
+            "series" => (true, true, false),
+            "axis" => (true, false, false),
             // Charts are added, set and removed.
             "chart" => (true, true, true),
             // Equations are added, set and removed.
             "equation" => (true, true, true),
             "sdt" => (true, false, true),
-            "revision" | "section" => (true, false, false),
+            "revision" => (true, false, false),
+            "section" => (true, true, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -465,18 +468,35 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "equation {name}"
                 );
             } else if element.name() == "document" {
-                // Every root key is a document property, set
-                // through the metadata writer; of the application keys
-                // the derived counts and the producer are
-                // read only.
-                let settable = !property.name().starts_with("extended.")
-                    || matches!(
-                        property.name(),
-                        "extended.company" | "extended.manager" | "extended.template"
-                    );
-                assert!(property.get(), "document {}", property.name());
-                assert_eq!(property.set(), settable, "document {}", property.name());
-                assert!(!property.add(), "document {}", property.name());
+                let name = property.name();
+                let (get, set) = match name {
+                    "protection"
+                    | "protectionEnforced"
+                    | "bookFoldPrintingSheets"
+                    | "bookFoldReversePrinting"
+                    | "doNotDisplayPageBoundaries" => (true, false),
+                    "autoSpaceDE"
+                    | "autoSpaceDN"
+                    | "kinsoku"
+                    | "overflowPunct"
+                    | "embedFonts"
+                    | "embedSystemFonts"
+                    | "saveSubsetFonts"
+                    | "mirrorMargins"
+                    | "gutterAtTop"
+                    | "bookFoldPrinting"
+                    | "recalcFields"
+                    | "defaultTabStop"
+                    | "displayBackgroundShape"
+                    | "removePersonalInformation"
+                    | "removeDateAndTime"
+                    | "printFormsData" => (false, true),
+                    "extended.company" | "extended.manager" | "extended.template" => (true, true),
+                    _ => (true, !name.starts_with("extended.")),
+                };
+                assert_eq!(property.get(), get, "document {name}");
+                assert_eq!(property.set(), set, "document {name}");
+                assert!(!property.add(), "document {name}");
             } else if matches!(element.name(), "series" | "axis" | "node") {
                 // Chart series and axes read and set the PPTX
                 // keys; a SmartArt node reads its level, and its text is
@@ -496,11 +516,14 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
             } else if element.name() == "section" {
-                assert!(
-                    property.set() && property.get() && !property.add(),
-                    "section {}",
-                    property.name()
-                );
+                let name = property.name();
+                let read_only = name.starts_with("headerRef")
+                    || name.starts_with("footerRef")
+                    || name == "colSpaces"
+                    || name.starts_with("pgBorders.") && name.matches('.').count() == 2;
+                assert_eq!(property.get(), name != "pgBorders", "{name}");
+                assert_eq!(property.set(), !read_only, "{name}");
+                assert_eq!(property.add(), !read_only, "{name}");
             } else if element.name() == "revision" {
                 assert_eq!(property.set(), property.name() == "action");
                 assert_eq!(property.get(), property.name() != "action");
@@ -971,9 +994,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             );
             // An added cell takes the cell setters; an added sheet takes its
             // tab color and auto-filter.
-            let cell_add = element.name() == "cell"
-                && cell_write
-                && !matches!(property.name(), "clear" | "merge");
+            let cell_add = element.name() == "cell" && (cell_write || link_write);
             let sheet_add =
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
@@ -1015,10 +1036,36 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
         assert!(property.get() && property.set(), "table.{key}");
     }
-    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
+    let operations = pivot.operations();
+    assert!(operations.get && operations.query && operations.set);
+    assert!(!operations.add && !operations.remove);
+    for property in pivot.properties() {
+        assert!(property.get() && !property.add());
+        assert_eq!(
+            property.set(),
+            matches!(
+                property.name(),
+                "name"
+                    | "style"
+                    | "showRowHeaders"
+                    | "showColHeaders"
+                    | "showRowStripes"
+                    | "showColStripes"
+                    | "showLastColumn"
+                    | "rowGrandTotals"
+                    | "colGrandTotals"
+                    | "grandTotalCaption"
+                    | "layout"
+                    | "subtotals"
+                    | "blankRows"
+                    | "grandTotals"
+            )
+        );
+    }
+    // Merged ranges, sparklines and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::PivotTable,
         litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {
