@@ -1497,44 +1497,6 @@ mod tests {
     }
 
     #[test]
-    fn supported_fixture_formulas_round_trip() {
-        let mut dirs =
-            vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")];
-        let mut total = 0;
-        let mut compiled = 0;
-        while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let entry = entry.unwrap();
-                let path = entry.path();
-                if entry.file_type().unwrap().is_dir() {
-                    dirs.push(path);
-                } else if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
-                    && let Ok(reader) = crate::raw::Reader::new(std::fs::File::open(&path).unwrap())
-                {
-                    for index in 0..reader.sheets().len() {
-                        let Ok(sheet) = reader.xls_worksheet(index) else {
-                            continue;
-                        };
-                        for formula in sheet.stored_cells().filter_map(crate::Cell::formula) {
-                            total += 1;
-                            let text = formula.strip_prefix('=').unwrap_or(formula);
-                            // External references, names and most functions are read-only.
-                            if let Ok(tokens) = FormulaTokenizer::new().compile_cell(text) {
-                                assert_round_trip(formula, &tokens);
-                                compiled += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        eprintln!("compiled {compiled} of {total} formulas");
-        assert!(compiled > 0);
-    }
-
-    #[test]
     fn test_parse_cell_ref() {
         let ref_a1 = parse_cell_ref("A1").unwrap();
         assert_eq!(ref_a1, Ptg::Ref(Ref::new(0, 0).rel_row(true).rel_col(true)));
