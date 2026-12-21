@@ -45,6 +45,7 @@ pub use cached_unique_names::{
     CachedUniqueName, CachedUniqueNames, PivotCacheFieldHandle, PivotCacheFieldSelector,
     PivotCacheHandle, PivotCacheId, PivotCacheSelector,
 };
+pub use reader::reports::{Layout, Report, Settings};
 pub use reader::{
     read_pivot_cache_definition, read_pivot_cache_records, read_pivot_table_definition,
     read_pivot_tables,
