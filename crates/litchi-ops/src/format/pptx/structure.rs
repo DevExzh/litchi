@@ -166,6 +166,9 @@ impl Pptx {
         // The element kind first: a kind the deck
         // cannot add is `unsupported_element` whatever its parent; an
         // addable kind under the wrong parent is `unsupported_type`.
+        if crate::format::chart::series_kind(node.kind_name()) {
+            return self.add_series(parent, node, limits);
+        }
         if !ADDABLE
             .iter()
             .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))

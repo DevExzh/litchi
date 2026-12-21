@@ -1803,6 +1803,60 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "markerColor": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showMarker": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "errBars": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "trendline": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "seriesOutline": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "seriesShadow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "transparency": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1833,25 +1887,25 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "values": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "categories": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "marker": {
@@ -1875,7 +1929,7 @@
         "smooth": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineWidth": {
@@ -1888,6 +1942,102 @@
           "type": "string",
           "add": false,
           "set": true,
+          "get": true
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "errBars": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alpha": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "outlineColor": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataLabels.separator": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "scatterStyle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "secondaryAxis": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispEq": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trendline.dispRSqr": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "nameRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "valuesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "categoriesRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "x": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bubbleSize": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bubbleSizeRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         }
       },
