@@ -50,6 +50,7 @@ pub(super) enum RunPiece {
 pub(super) struct ParagraphProjection<'p> {
     pub(super) runs: Vec<RunProjection<'p>>,
     pub(super) links: Vec<Link>,
+    pub(super) omitted: bool,
     /// The paragraph's inline equations (`m:oMath` children beside its
     /// runs or inside a hyperlink).
     pub(super) equations: Vec<Equation>,
@@ -276,6 +277,7 @@ fn project_paragraph<'p>(
     let mut projection = ParagraphProjection {
         runs: Vec::new(),
         links: Vec::new(),
+        omitted: false,
         equations: Vec::new(),
     };
     let mut fields = continuing.is_some().then(FieldScan::default);
@@ -289,6 +291,7 @@ fn project_paragraph<'p>(
             if let RunProjection::Images(images) = projected {
                 for image in images {
                     image.prepare(package.images);
+                    projection.omitted |= image.is_placeholder();
                 }
             }
         }
@@ -421,6 +424,7 @@ fn project_hyperlink<'p>(
         }
         if runs.is_empty() && nested.is_empty() {
             if package.images.export.is_some() && hyperlink.equations().is_empty() {
+                projection.omitted = true;
                 return Ok(());
             }
             return Err(unrepresentable(
@@ -1061,7 +1065,7 @@ fn project_run<'p>(
             ));
         }
     }
-    if package.images.export.is_some_and(|e| e.omit_empty) {
+    if (has_visible_text || note.is_some()) && package.images.export.is_some_and(|e| e.omit_empty) {
         images.retain(|image| !image.is_placeholder());
     }
     if (!images.is_empty() || note.is_some()) && has_visible_text {

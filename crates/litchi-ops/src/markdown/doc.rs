@@ -199,7 +199,7 @@ impl<'d> DocContext<'d> {
             })
     }
 
-    pub(super) fn omit_empty(&self) -> bool {
+    fn omit_empty(&self) -> bool {
         self.images.export.is_some_and(|e| e.omit_empty)
     }
 
@@ -213,7 +213,7 @@ impl<'d> DocContext<'d> {
     pub(super) fn project<'p>(
         &self,
         paragraph: &'p litchi_doc::Paragraph,
-    ) -> Result<(&'p [litchi_doc::Run], Vec<(usize, Piece)>)> {
+    ) -> Result<(&'p [litchi_doc::Run], Vec<(usize, Piece)>, bool)> {
         let runs = paragraph.iter_runs().as_slice();
         let paragraph_end = paragraph.cp_range().map(litchi_doc::CpRange::end);
         let mut output: Vec<(usize, Held)> = Vec::new();
@@ -408,16 +408,16 @@ impl<'d> DocContext<'d> {
                 .into_iter()
                 .map(|key| (last, Held::Piece(Piece::Note(key)))),
         );
-        let omit_empty = self.omit_empty();
         let mut pieces = Vec::with_capacity(output.len());
         let mut link_start = 0;
+        let had_content = !output.is_empty();
         for (index, held) in output {
             let piece = match held {
                 Held::Picture(image) => Piece::Image(self.image(&image)),
                 Held::Piece(piece) => piece,
             };
             // Drop empty links before the cell writer adds Markdown or HTML delimiters.
-            if omit_empty {
+            if self.omit_empty() {
                 match &piece {
                     Piece::Image(image) if image.is_placeholder() => continue,
                     Piece::LinkStart => link_start = pieces.len(),
@@ -436,7 +436,8 @@ impl<'d> DocContext<'d> {
             }
             pieces.push((index, piece));
         }
-        Ok((runs, pieces))
+        let omitted = had_content && pieces.is_empty();
+        Ok((runs, pieces, omitted))
     }
 }
 

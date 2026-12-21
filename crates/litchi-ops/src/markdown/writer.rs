@@ -550,8 +550,8 @@ fn cell_parts(
             }
             match doc {
                 Some(doc) => {
-                    let (runs, pieces) = doc.project(paragraph)?;
-                    if doc.omit_empty() && pieces.is_empty() && text.is_empty() {
+                    let (runs, pieces, omitted) = doc.project(paragraph)?;
+                    if omitted && text.is_empty() {
                         parts.pop();
                         separator = !parts.is_empty();
                     } else {
@@ -936,14 +936,14 @@ impl MarkdownWriter {
         self.in_heading = false;
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    fn discard_paragraph(&mut self, start: usize) {
+        self.buffer.truncate(start);
+        self.text_start = start;
+        self.reset_block();
+    }
+
     fn end_block(&mut self) {
-        if self.omit_empty
-            && self.buffer.len() == self.text_start
-            && (self.buffer.is_empty() || self.buffer.ends_with("\n\n"))
-        {
-            self.reset_block();
-            return;
-        }
         self.protect_indentation();
         self.reset_block();
         self.buffer.push_str("\n\n");
@@ -1469,7 +1469,11 @@ impl MarkdownWriter {
                     }
                 }
             } else {
-                let (runs, pieces) = doc.project(paragraph)?;
+                let (runs, pieces, omitted) = doc.project(paragraph)?;
+                if omitted {
+                    self.discard_paragraph(paragraph_start);
+                    return Ok(());
+                }
                 if let Some(list_info) = resolved_list {
                     self.write_list_prefix(list_info)?;
                 }
@@ -1516,7 +1520,15 @@ impl MarkdownWriter {
             let content_start = self.buffer.len();
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
-            if let Some(list) = resolved_list {
+            if self.omit_empty
+                && (projection.omitted || !projection.links.is_empty())
+                && self.buffer[content_start..].trim().is_empty()
+            {
+                if resolved_list.is_some() {
+                    self.docx_levels.pop();
+                }
+                self.discard_paragraph(paragraph_start);
+            } else if let Some(list) = resolved_list {
                 self.end_docx_item(list, paragraph_start, content_start);
                 if block == ParagraphBlock::Quote {
                     self.docx_levels.clear();
@@ -3437,7 +3449,7 @@ fn docx_code_text(
 /// note reference or a picture is refused, as a code block holds text only.
 #[cfg(feature = "doc")]
 fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Result<String> {
-    let (runs, pieces) = doc.project(paragraph)?;
+    let (runs, pieces, _) = doc.project(paragraph)?;
     let mut text = String::new();
     for (index, piece) in pieces {
         match piece {
