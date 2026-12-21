@@ -3,12 +3,8 @@
 
 use crate::error::{Code, Error, Result};
 use crate::format::chart::{LazySummary, Summary};
-use crate::node::{Value, spec::PropSpec};
-use crate::props::Props;
-use crate::registry::{Access, Constraint, Entry, Operation, Table};
-use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{Scalar, ValueType};
-use litchi_sheet::drawing::plot::{Axis, Change, Properties};
+use crate::node::Value;
+use litchi_sheet::drawing::plot::Properties;
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, sync::Arc};
 
@@ -20,58 +16,8 @@ pub(crate) struct Part {
     read_plot: fn(&[u8]) -> Option<Properties>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Visible,
-    MajorGridlines,
-    MinorGridlines,
-    MajorUnit,
-    MinorUnit,
-    Format,
-}
-const fn field(name: &'static str, ty: ValueType, field: Field) -> Entry<Field> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::Set(field),
-        constraint: Constraint::None,
-        clear: false,
-    }
-}
-const AXIS: Table<Field, 6, 0> = Table::new(
-    [
-        field("visible", ValueType::Bool, Field::Visible),
-        field("majorGridlines", ValueType::Bool, Field::MajorGridlines),
-        field("minorGridlines", ValueType::Bool, Field::MinorGridlines),
-        field("majorUnit", ValueType::Number, Field::MajorUnit),
-        field("minorUnit", ValueType::Number, Field::MinorUnit),
-        field("format", ValueType::Text, Field::Format),
-    ],
-    [],
-);
-pub(crate) const fn extend(base: &[PropSpec]) -> [PropSpec; 10] {
-    let extra = AXIS.readable();
-    [
-        base[0], base[1], base[2], base[3], extra[0], extra[1], extra[2], extra[3], extra[4],
-        extra[5],
-    ]
-}
-
 fn text(value: &Option<String>) -> Option<Value<'_>> {
     value.as_deref().map(|s| Value::Text(Cow::Borrowed(s)))
-}
-fn invalid() -> Error {
-    Error::new(Code::InvalidValue, "invalid chart formatting property")
-}
-fn positive(value: Scalar<'_>) -> Result<f64> {
-    let v = match value {
-        Scalar::Int(i) => i as f64,
-        Scalar::Number(n) => n,
-        _ => return Err(invalid()),
-    };
-    if !(1e-12..=1e12).contains(&v) {
-        return Err(invalid());
-    }
-    Ok(v)
 }
 impl Part {
     pub(crate) fn new(xml: Vec<u8>, read_plot: fn(&[u8]) -> Option<Properties>) -> Self {
@@ -86,8 +32,8 @@ impl Part {
         self.summary.get()
     }
 
-    // The shared chart reader is sufficient for series edits. Only project
-    // the worksheet-specific plot information when a read or axis edit needs it.
+    // Edits use the shared chart reader. Project worksheet-specific
+    // plot data only when a property read needs it.
     fn properties(&self) -> Option<&Properties> {
         self.properties
             .get_or_init(|| (self.read_plot)(&self.summary.xml))
@@ -126,85 +72,50 @@ impl Part {
         }
     }
 
-    pub(crate) fn change(
+    /// Calc represents minor intervals as a whole number of subdivisions.
+    /// Check both intervals, including the one left unchanged by the caller.
+    pub(crate) fn check_intervals(
         &self,
-        child: u32,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Change>> {
-        let table = &AXIS;
-        if !props
+        changes: &crate::format::chart::axis::Changes,
+    ) -> Result<()> {
+        use litchi_drawingml::chart::edit::AxisChange;
+        let Some(&(id, _)) = changes
             .iter()
-            .any(|(key, _)| table.lookup(key.as_str()).is_some())
-        {
-            return Ok(None);
-        }
+            .find(|(_, c)| matches!(c, AxisChange::MajorUnit(_) | AxisChange::MinorUnit(_)))
+        else {
+            return Ok(());
+        };
         let unavailable = || {
             Error::new(
                 Code::UnsupportedCapability,
-                "the chart has no unique editable plot child of this kind",
+                "the worksheet chart cannot represent these axis intervals",
             )
         };
-        let extra = self.properties().ok_or_else(unavailable)?;
-        let summary = self.get()?;
-        let mut a = Axis::default();
-        let mut seen = [false; 6];
-        let mut observed = size_of::<Change>();
-        for (key, value) in props.iter() {
-            let Some((i, e)) = table.lookup(key.as_str()) else {
-                return Err(Error::new(
-                    Code::InvalidArgument,
-                    "set plot formatting separately from other chart properties",
-                )
-                .with_property_wire(key.as_str().to_owned()));
-            };
-            if std::mem::replace(&mut seen[i], true) {
-                return Err(
-                    Error::new(Code::InvalidArgument, "duplicate chart property")
-                        .with_property_wire(e.spec.name),
-                );
+        let (mut major, mut minor) = self.get()?.axis_intervals(id).ok_or_else(unavailable)?;
+        for (_, change) in changes {
+            match change {
+                AxisChange::MajorUnit(n) => major = Some(*n),
+                AxisChange::MinorUnit(n) => minor = Some(*n),
+                _ => {},
             }
-            observed = observed.saturating_add(
-                value
-                    .as_text()
-                    .map_or_else(|| value.to_string().len(), str::len),
-            );
-            if observed > limits.max_staged_bytes() {
-                return Err(Error::from(crate::transaction::Error::Limit {
-                    kind: LimitKind::StagedBytes,
-                    observed,
-                    maximum: limits.max_staged_bytes(),
-                }));
+        }
+        if [major, minor]
+            .into_iter()
+            .flatten()
+            .any(|v| !(1e-12..=1e12).contains(&v))
+        {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "invalid chart axis interval",
+            ));
+        }
+        if let Some(minor) = minor {
+            let divisions = major.ok_or_else(unavailable)? / minor;
+            let whole = divisions.round();
+            if !(2.0..=10.0).contains(&whole) || (whole - divisions).abs() > f64::EPSILON * whole {
+                return Err(unavailable());
             }
-            e.prepare(Operation::Set, value, |field, scalar| {
-                let v = scalar.ok_or_else(invalid)?;
-                if let (Some(raw), Scalar::Bool(_)) = (value.as_text(), v)
-                    && !matches!(raw, "true" | "false" | "0" | "1")
-                {
-                    return Err(invalid());
-                }
-                if let (Some(raw), Scalar::Number(_) | Scalar::Int(_)) = (value.as_text(), v)
-                    && raw.trim() != raw
-                {
-                    return Err(invalid());
-                }
-                match (field, v) {
-                    (Field::Visible, Scalar::Bool(v)) => a.visible = Some(v),
-                    (Field::MajorGridlines, Scalar::Bool(v)) => a.major_gridlines = Some(v),
-                    (Field::MinorGridlines, Scalar::Bool(v)) => a.minor_gridlines = Some(v),
-                    (Field::MajorUnit, v) => a.major_unit = Some(positive(v)?),
-                    (Field::MinorUnit, v) => a.minor_unit = Some(positive(v)?),
-                    (Field::Format, Scalar::Text(v)) => a.format = Some(v.to_owned()),
-                    _ => return Err(invalid()),
-                }
-                Ok(())
-            })
-            .map_err(|err| err.with_property_wire(e.spec.name))?;
         }
-        let id = summary.axes.get(child as usize).ok_or_else(unavailable)?.id;
-        if !extra.axes.contains_key(&id) {
-            return Err(unavailable());
-        }
-        Ok(Some(Change::Axis(id, a)))
+        Ok(())
     }
 }

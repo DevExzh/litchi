@@ -691,3 +691,78 @@ fn swap_admission_failures_leave_the_edit_reusable() {
     ));
     assert!(!denied.commit().unwrap().diagnostics().changed());
 }
+
+#[test]
+fn formatted_insert_splits_continuing_groups_and_records_the_paragraph_change() {
+    let input = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}{\b one\par two\par}\pard three\par}";
+    let source = Package::from_bytes(input).unwrap();
+    let commit = source
+        .edit()
+        .commit_formatted_paragraph(
+            Position::new(1),
+            "New",
+            Some(litchi_rtf::Alignment::Center),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+    let inserted = commit.package();
+    let restored = inserted
+        .apply(&commit.patch().inverse())
+        .unwrap()
+        .into_package();
+    assert_eq!(restored.to_bytes().unwrap(), input);
+    assert_complete_reopen(inserted, &["one", "New", "two", "three"]);
+    let runs: Vec<_> = inserted
+        .body()
+        .runs()
+        .map(|run| run.format().bold())
+        .collect();
+    assert_eq!(runs, [true, false, true, false]);
+    assert_eq!(
+        inserted
+            .body()
+            .paragraphs()
+            .nth(1)
+            .unwrap()
+            .format()
+            .alignment(),
+        litchi_rtf::Alignment::Center
+    );
+    assert!(matches!(
+        commit.patch().to_durable(durable_limits()),
+        Err(litchi_core::patch::PatchError::InvalidText {
+            field: "RTF paragraph lifecycle durable replay is not byte-exact"
+        })
+    ));
+}
+
+#[test]
+fn both_insertions_terminate_a_producer_paragraph_before_appending() {
+    let source = Package::parse(r"{\rtf1\ansi\pard\qc{\b Last}}").unwrap();
+    let mut plain = source.edit();
+    plain.insert_paragraph(Position::new(1), "Next").unwrap();
+    let formatted = source
+        .edit()
+        .commit_formatted_paragraph(
+            Position::new(1),
+            "Next",
+            Some(litchi_rtf::Alignment::Right),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+    for commit in [plain.commit().unwrap(), formatted] {
+        assert_complete_reopen(commit.package(), &["Last", "Next"]);
+        assert!(
+            commit
+                .package()
+                .body()
+                .runs()
+                .next()
+                .unwrap()
+                .format()
+                .bold()
+        );
+    }
+}

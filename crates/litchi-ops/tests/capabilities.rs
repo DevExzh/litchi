@@ -241,7 +241,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Equations are added, set and removed.
             "equation" => (true, true, true),
             "sdt" => (true, false, true),
-            "revision" | "section" => (true, false, false),
+            "revision" => (true, false, false),
+            "section" => (true, true, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -515,11 +516,14 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
             } else if element.name() == "section" {
-                assert!(
-                    property.set() && property.get() && !property.add(),
-                    "section {}",
-                    property.name()
-                );
+                let name = property.name();
+                let read_only = name.starts_with("headerRef")
+                    || name.starts_with("footerRef")
+                    || name == "colSpaces"
+                    || name.starts_with("pgBorders.") && name.matches('.').count() == 2;
+                assert_eq!(property.get(), name != "pgBorders", "{name}");
+                assert_eq!(property.set(), !read_only, "{name}");
+                assert_eq!(property.add(), !read_only, "{name}");
             } else if element.name() == "revision" {
                 assert_eq!(property.set(), property.name() == "action");
                 assert_eq!(property.get(), property.name() != "action");

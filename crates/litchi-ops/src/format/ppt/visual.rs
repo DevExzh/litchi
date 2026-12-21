@@ -264,6 +264,7 @@ pub(in crate::format::ppt) struct ParagraphStyle {
     direction: Option<&'static str>,
     spacing: [Option<i16>; 3],
     pub(super) character: crate::format::ppt::elements::CharacterStyle,
+    inherited: u32,
     pub(super) list: Option<String>,
     align: Option<&'static str>,
     indent: Option<i32>,
@@ -303,7 +304,7 @@ impl ParagraphStyle {
         let Some(shared) = body.common_style(file.reader()?, slide, range.clone()) else {
             return Ok(Self::default());
         };
-        let character = crate::format::ppt::elements::CharacterStyle::common(
+        let (character, direct) = crate::format::ppt::elements::CharacterStyle::common(
             &body,
             range,
             &shared,
@@ -367,6 +368,13 @@ impl ParagraphStyle {
         };
         Ok(Self {
             character,
+            // The bare projection omits inherited false flags. Exclude
+            // mixed flags here so they stay absent in both projections.
+            inherited: !direct
+                & (!7
+                    | u32::from(shared.character.bold.is_some())
+                    | (u32::from(shared.character.italic.is_some()) << 1)
+                    | (u32::from(shared.character.underline.is_some()) << 2)),
             font,
             east_asian,
             direction: style.direction.map(|v| match v {
@@ -379,6 +387,35 @@ impl ParagraphStyle {
             indent,
             margin,
             level: style.level,
+        })
+    }
+
+    pub(super) fn effective(&self, key: &str) -> Option<Value<'static>> {
+        // [MS-PPT] 2.9.15 CFMasks. Only expose the shared value when
+        // no character run supplies a direct override.
+        let mask = match key {
+            "bold" => 1,
+            "italic" => 2,
+            "underline" => 4,
+            "font" | "font.latin" => 0x0001_0000,
+            "size" => 0x0002_0000,
+            "color" => 0x0004_0000,
+            "font.ea" => 0x0020_0000,
+            _ => return None,
+        };
+        if self.inherited & mask == 0 {
+            return None;
+        }
+        if key == "underline" {
+            let token = match self.value(key) {
+                Some(Value::Token(t)) => t,
+                _ => "none",
+            };
+            return Some(Value::Text(Cow::Borrowed(token)));
+        }
+        self.value(key).or(match key {
+            "bold" | "italic" => Some(Value::Bool(false)),
+            _ => None,
         })
     }
 

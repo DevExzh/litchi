@@ -2686,6 +2686,138 @@
           "set": true,
           "get": true
         },
+        "catAxisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "valAxisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisVisible": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "axisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "catAxisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "valAxisLine": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "axisPosition": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "majorTickMark": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "minorTickMark": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tickLabelPos": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crosses": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crossesAt": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "crossBetween": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisFont": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisNumFmt": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelRotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelOffset": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tickLabelSkip": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dispUnits": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "series1": {
           "type": "string",
           "add": true,
@@ -3433,6 +3565,72 @@
           "type": "string",
           "add": false,
           "set": true,
+          "get": true
+        },
+        "logBase": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "labelRotation": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dispUnits": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "axisMin": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisMax": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisNumFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisOrientation": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisTitle": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisFont": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "labelOffset": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tickLabelSkip": {
+          "type": "number",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

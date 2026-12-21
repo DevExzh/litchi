@@ -522,6 +522,40 @@ impl Package {
         self.inner.model.stylesheet().styles()
     }
 
+    /// Find the closest declaration of a property, starting at a zero-based
+    /// stylesheet position and following same-kind `\sbasedon` references.
+    /// An unset property or missing ancestor yields `None`.
+    #[must_use]
+    pub fn style_property_source(
+        &self,
+        position: litchi_core::Position,
+        property: crate::style::Property,
+    ) -> Option<&crate::style::Style<'_>> {
+        let styles = self.styles();
+        let mut index = position.get();
+        // Validation rejects cycles. Bound this walk independently, including
+        // when a retained stylesheet is incomplete.
+        for _ in 0..styles.len() {
+            let style = styles.get(index)?;
+            let declared = self.inner.model.style_declarations.get(index)?;
+            if declared.mask & property.bit() != 0 {
+                return Some(style);
+            }
+            let parent = style.based_on?;
+            let next = declared.parent.get_or_init(|| {
+                let base = self
+                    .inner
+                    .model
+                    .stylesheet()
+                    .get_typed(style.style_type, parent)?;
+                let ordinal = styles.iter().position(|s| std::ptr::eq(s, base))?;
+                u16::try_from(ordinal).ok()
+            });
+            index = usize::from((*next)?);
+        }
+        None
+    }
+
     /// Borrow inert document metadata.
     #[must_use]
     pub fn info(&self) -> &crate::metadata::Info<'_> {

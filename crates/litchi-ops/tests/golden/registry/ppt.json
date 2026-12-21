@@ -63,6 +63,49 @@
           "set": true,
           "get": true
         },
+        "slideSize": {
+          "type": "enum",
+          "values": [
+            "standard",
+            "letter",
+            "a4",
+            "35mm",
+            "overhead",
+            "banner",
+            "custom",
+            "widescreen",
+            "16:10"
+          ],
+          "valueAliases": {
+            "16:9": "widescreen",
+            "4:3": "standard"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "notesWidth": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "notesHeight": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "title": {
           "type": "string",
           "clearable": true,
@@ -571,6 +614,56 @@
           "set": false,
           "get": true
         },
+        "effective.font.latin": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.bold": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.italic": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.underline": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.ea": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "x": {
           "type": "length",
           "unit": "emu",
@@ -660,6 +753,70 @@
         },
         "geometry": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFit": {
+          "type": "enum",
+          "values": [
+            "none",
+            "shape"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "resize": "shape"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1502,6 +1659,12 @@
             "min": -100,
             "max": 100
           },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "shadow": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true

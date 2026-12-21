@@ -50,6 +50,8 @@ use crate::part_edit::{Staged, WorksheetLayout, family};
 
 family!("drawing");
 
+type PlotUpdate<'a> = dyn Fn(&[u8]) -> Result<Option<Vec<u8>>> + 'a;
+
 #[cfg(feature = "equation")]
 mod equation;
 
@@ -518,15 +520,56 @@ impl Edit {
         index: u32,
         changes: &[litchi_drawingml::chart::edit::SeriesFormat],
     ) -> Result<bool> {
+        self.format_plot(sheet, digest, &|xml| {
+            Ok(litchi_drawingml::chart::edit::format_worksheet_series(
+                xml, index, changes,
+            )?)
+        })
+    }
+
+    /// Format worksheet chart axes by their stable axis IDs.
+    ///
+    /// # Errors
+    /// Returns an error for a shared or ambiguous target, invalid axis
+    /// settings or a chart outside the worksheet drawing limits.
+    pub fn format_axes(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        changes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
+    ) -> Result<bool> {
+        self.format_plot(sheet, digest, &|xml| {
+            use litchi_drawingml::chart::edit;
+            let updated = if let Some(updated) = edit::worksheet_axis_fields(xml, changes)? {
+                // The same plot reader as set_plot validates these leaves.
+                // Other chart families can require the full DrawingML reader.
+                if plot_properties(&updated).is_err() {
+                    litchi_drawingml::chart::reader::read(
+                        updated.as_slice(),
+                        &litchi_drawingml::chart::Limits::DEFAULT,
+                    )?;
+                }
+                updated
+            } else {
+                edit::apply_worksheet_axis_changes(xml.to_vec(), changes)?
+            };
+            Ok((updated != xml).then_some(updated))
+        })
+    }
+
+    fn format_plot(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        update: &PlotUpdate<'_>,
+    ) -> Result<bool> {
         let target = self.matching_chart(sheet, digest)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let xml = self.staged.blob(&target)?;
         drawing_layout(xml, &limits, false)?
             .check_edit()
             .map_err(|_error| unsupported_drawing())?;
-        let Some(updated) =
-            litchi_drawingml::chart::edit::format_worksheet_series(xml, index, changes)?
-        else {
+        let Some(updated) = update(xml)? else {
             return Ok(false);
         };
         if updated.len() > limits.max_drawing_bytes {

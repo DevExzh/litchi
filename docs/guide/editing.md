@@ -50,6 +50,38 @@ Not every element supports every verb in every format. An unsupported
 request fails with `unsupported_capability` or `unsupported_property` before
 anything is written; a write never applies part of a change.
 
+## Chart axes
+
+DOCX, PPTX and XLSX accept axis settings when adding a classic chart or
+editing one with `set`. XLSB supports editing existing charts. To address
+one axis, append `/axis[@role=category]`, `/axis[@role=value]` or
+`/axis[@role=value2]` to the chart path. The last role selects the second
+value axis. On a scatter or bubble chart, `category` selects the horizontal
+numeric axis.
+
+| Chart property | Target |
+|---|---|
+| `axisMin`, `axisMax`, `majorUnit`, `minorUnit`, `logBase`, `dispUnits` | Primary value axis |
+| `axisTitle`, `axisNumFmt`, `axisOrientation`, `crosses`, `crossesAt`, `crossBetween` | Primary value axis |
+| `catTitle`, `labelOffset`, `tickLabelSkip` | Primary category axis. A date axis accepts the offset but not the skip interval. |
+| `axisVisible`, `axisLine`, `axisFont`, `labelRotation` | Both primary axes |
+| `catAxisVisible`, `catAxisLine`, `valAxisVisible`, `valAxisLine` | The named primary axis |
+| `axisPosition` | `top` or `bottom` for the category axis, `left` or `right` for the value axis |
+| `majorTickMark`, `minorTickMark`, `tickLabelPos` | All visible category and value axes, including secondary axes |
+
+The chart reports a shared tick or label setting only when the targeted
+axes agree. Write `axisFont` as `size:color:name`, for example
+`11:114477:Calibri`. The size is in points and readback gives the typeface.
+Use degrees from −90 to 90 for `labelRotation`, a percentage from 0 to 1000
+for `labelOffset` and a whole interval from 1 to 65535 for `tickLabelSkip`.
+An axis number format can contain up to 255 UTF-16 code units.
+
+A logarithmic scale requires a base from 2 to 1000 and a positive minimum
+if one is set. Use `true`, `yes` or `log` for base 10 and `false`, `no`,
+`none` or `linear` to switch back to a linear scale. Numeric 0 and 1 are
+invalid bases. On an axis path, setting `title` to `none` in any letter case
+removes the title.
+
 ## Find and replace
 
 Find and replace is a `set` whose properties include `find`. Without

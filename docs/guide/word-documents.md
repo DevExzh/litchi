@@ -59,6 +59,16 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
+keys format the paragraph mark independently of the text runs. Use `tabs` to
+replace the direct tab stops. It accepts comma-separated positions in twips
+(`720,1440`) or a list of strings. The readback list keeps the alignment and
+leader when present, for example `["720", "1440:decimal:dot"]`. Bare positions
+use `start` alignment. Stops are written in ascending position order. Duplicate
+positions are rejected. An empty list clears the direct stops. Set a property
+to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
+0 through 1638 half-points.
+
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
@@ -160,6 +170,18 @@ Check its warnings for omitted style definitions, read-only formatting or
 separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
+
+## DOCX section breaks
+
+Adding a `section` under `/body` or `/` appends a break after the existing
+content. The new break copies the final section’s layout, headers and footers.
+Properties supplied with the break apply to the content **before** it.
+The final section keeps its original settings for content added later.
+
+The default `nextPage` break can leave a blank last page until you add more
+content. Use `type=continuous` to continue on the same page when the layout
+allows it. To change the existing layout without adding a break, set properties
+on `/section[N]`, where `N` is the one-based section number.
 
 ## Section settings in binary Word documents
 
