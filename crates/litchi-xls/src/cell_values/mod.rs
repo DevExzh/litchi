@@ -3040,8 +3040,7 @@ impl Edit {
                 "authored Formula target is occupied",
             ));
         }
-        let parsed = crate::writer::FormulaTokenizer::new().tokenize(expression)?;
-        let tokens = crate::writer::formula::encode_ptg_tokens(&parsed)?;
+        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
         if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return Err(Error::refused(
                 RefusalKind::InvalidValue,
@@ -3116,8 +3115,7 @@ impl Edit {
                 "authored Formula expression must be nonempty".into(),
             ));
         }
-        let parsed = crate::writer::FormulaTokenizer::new().tokenize(expression)?;
-        let tokens = crate::writer::formula::encode_ptg_tokens(&parsed)?;
+        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
         if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return Err(Error::refused(
                 RefusalKind::InvalidValue,

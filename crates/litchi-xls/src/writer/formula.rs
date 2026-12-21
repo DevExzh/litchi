@@ -222,10 +222,6 @@ pub enum Ptg {
     Gt,
     /// Not equal
     Ne,
-    /// Space intersection of two references.
-    Intersect,
-    /// Comma union of two references.
-    Union,
     /// Range operator
     Range,
     /// Unary plus operator
@@ -361,6 +357,37 @@ pub struct FormulaTokenizer {
     extended: bool,
 }
 
+/// The public Ptg vocabulary excludes union and intersection. On either
+/// operator, flush the preceding tokens and emit its BIFF opcode directly.
+#[derive(Default)]
+struct Rpn {
+    pending: Vec<Ptg>,
+    bytes: Vec<u8>,
+}
+
+impl Rpn {
+    fn push(&mut self, token: Ptg) {
+        self.pending.push(token);
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        append_tokens(&mut self.bytes, &self.pending)?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    fn require_reference(&self) -> Result<(), Error> {
+        // An empty pending list after a flush ends in a reference operator.
+        if matches!(self.pending.last(), Some(Ptg::Ref(_) | Ptg::Range))
+            || (self.pending.is_empty() && !self.bytes.is_empty())
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidFormula("Expected a reference operand".into()))
+        }
+    }
+}
+
 impl FormulaTokenizer {
     /// Create a new formula tokenizer
     ///
@@ -401,20 +428,6 @@ impl FormulaTokenizer {
             })
     }
 
-    /// CFParsedFormula and DvParsedFormula exclude intersection and union.
-    pub(crate) fn tokenize_rule(&self, formula: &str) -> Result<Vec<Ptg>, Error> {
-        let tokens = self.tokenize(formula)?;
-        if tokens
-            .iter()
-            .any(|t| matches!(t, Ptg::Intersect | Ptg::Union))
-        {
-            return Err(Error::InvalidFormula(
-                "Intersection and union are not supported in rules".into(),
-            ));
-        }
-        Ok(tokens)
-    }
-
     /// Tokenize a formula string to RPN tokens
     ///
     /// # Arguments
@@ -426,15 +439,39 @@ impl FormulaTokenizer {
     /// Vector of Ptg tokens in RPN order
     /// # Errors
     ///
-    /// Returns an error if validation, decoding, encoding, or the requested operation fails.
+    /// Returns an error for invalid syntax or operators outside [`Ptg`].
+    /// Cell writers also support intersection and parenthesized union.
     pub fn tokenize(&self, formula: &str) -> Result<Vec<Ptg>, Error> {
+        let output = self.parse(formula)?;
+        if !output.bytes.is_empty() {
+            return Err(Error::InvalidFormula(
+                "Intersection and union require a cell formula".into(),
+            ));
+        }
+        Ok(output.pending)
+    }
+
+    pub(crate) fn compile_cell(&self, formula: &str) -> Result<Vec<u8>, Error> {
+        let mut output = self.parse(formula)?;
+        if output.pending.is_empty() && !output.bytes.is_empty() {
+            // PtgMemFunc supplies the value class for a reference at the
+            // root of a cell formula ([MS-XLS] 2.5.198.3 and 2.5.198.72).
+            let length = u16::try_from(output.bytes.len())
+                .map_err(|_| Error::InvalidFormula("Reference expression exceeds u16".into()))?;
+            let [lo, hi] = length.to_le_bytes();
+            output.bytes.splice(..0, [0x49, lo, hi]);
+        }
+        output.flush()?;
+        Ok(output.bytes)
+    }
+
+    fn parse(&self, formula: &str) -> Result<Rpn, Error> {
         let formula = formula.trim();
+        let mut output = Rpn::default();
         if formula.is_empty() {
-            return Ok(Vec::new());
+            return Ok(output);
         }
 
-        // Simple tokenization using Shunting Yard algorithm
-        let mut output = Vec::new();
         let mut operators = Vec::new();
         let mut i = 0;
         let mut expect_operand = true;
@@ -690,22 +727,9 @@ impl FormulaTokenizer {
         Ok(output)
     }
 
-    // At each end of a reference operator the last emitted token is
-    // the root of that operand. The supported calls return values.
-    fn require_reference(output: &[Ptg]) -> Result<(), Error> {
-        if matches!(
-            output.last(),
-            Some(Ptg::Ref(_) | Ptg::Range | Ptg::Intersect | Ptg::Union)
-        ) {
-            Ok(())
-        } else {
-            Err(Error::InvalidFormula("Expected a reference operand".into()))
-        }
-    }
-
-    fn push_operator(&self, output: &mut Vec<Ptg>, op: &str) -> Result<(), Error> {
-        if matches!(op, ":" | " " | ",") {
-            Self::require_reference(output)?;
+    fn push_operator(&self, output: &mut Rpn, op: &str) -> Result<(), Error> {
+        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+            output.require_reference()?;
         }
         let ptg = match op {
             "+" => Ptg::Add,
@@ -720,8 +744,12 @@ impl FormulaTokenizer {
             "<=" => Ptg::Le,
             ">" => Ptg::Gt,
             ">=" => Ptg::Ge,
-            " " => Ptg::Intersect,
-            "," => Ptg::Union,
+            " " | "," => {
+                output.flush()?;
+                // PtgIsect and PtgUnion ([MS-XLS] 2.5.198.25).
+                output.bytes.push(if op == " " { 0x0f } else { 0x10 });
+                return Ok(());
+            },
             ":" => Ptg::Range,
             "u+" => Ptg::UnaryPlus,
             "u-" => Ptg::UnaryMinus,
@@ -733,7 +761,7 @@ impl FormulaTokenizer {
 
     fn handle_operator(
         &self,
-        output: &mut Vec<Ptg>,
+        output: &mut Rpn,
         operators: &mut Vec<(&'static str, u16, u8)>,
         op: &str,
     ) -> Result<(), Error> {
@@ -766,8 +794,8 @@ impl FormulaTokenizer {
             operators.pop();
             self.push_operator(output, top)?;
         }
-        if matches!(op, ":" | " " | ",") {
-            Self::require_reference(output)?;
+        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+            output.require_reference()?;
         }
         if op == "%" {
             output.push(Ptg::Percent);
@@ -1039,7 +1067,7 @@ fn array_operand_classes(
                 }
                 stack.push(None);
             },
-            Ptg::Range | Ptg::Intersect | Ptg::Union | Ptg::Area3d(..) => {
+            Ptg::Range | Ptg::Area3d(..) => {
                 return Err(Error::UnsupportedFeature(
                     "unsupported reference token in authored array formula".to_string(),
                 ));
@@ -1133,8 +1161,6 @@ fn try_encode_array_tokens(
             | Ptg::Gt
             | Ptg::Ne
             | Ptg::Range
-            | Ptg::Intersect
-            | Ptg::Union
             | Ptg::UnaryPlus
             | Ptg::UnaryMinus
             | Ptg::Percent
@@ -1226,7 +1252,7 @@ fn try_encode_array_tokens(
                 bytes.extend_from_slice(&[0x42, *arguments]);
                 bytes.extend_from_slice(&function.to_le_bytes());
             },
-            Ptg::Range | Ptg::Intersect | Ptg::Union | Ptg::Area3d(..) => {
+            Ptg::Range | Ptg::Area3d(..) => {
                 return Err(Error::UnsupportedFeature(
                     "unsupported token in authored array formula".to_string(),
                 ));
@@ -1298,7 +1324,11 @@ pub(crate) fn encode_ptg_tokens_by_arity(
 /// UTF-16 code units a `PtgStr` can hold; a string is never truncated.
 pub fn encode_ptg_tokens(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
+    append_tokens(&mut bytes, tokens)?;
+    Ok(bytes)
+}
 
+fn append_tokens(bytes: &mut Vec<u8>, tokens: &[Ptg]) -> Result<(), Error> {
     for token in tokens {
         match token {
             Ptg::Int(val) => {
@@ -1373,8 +1403,6 @@ pub fn encode_ptg_tokens(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
             Ptg::Ge => bytes.push(0x0C),
             Ptg::Gt => bytes.push(0x0D),
             Ptg::Ne => bytes.push(0x0E),
-            Ptg::Intersect => bytes.push(0x0F),
-            Ptg::Union => bytes.push(0x10),
             Ptg::Range => bytes.push(0x11),
             Ptg::UnaryPlus => bytes.push(0x12),
             Ptg::UnaryMinus => bytes.push(0x13),
@@ -1389,31 +1417,20 @@ pub fn encode_ptg_tokens(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
         }
     }
 
-    // A cell formula must return a value. PtgMemFunc supplies the value
-    // class for a bare reference expression ([MS-XLS] 2.5.198.3, 2.5.198.72).
-    if tokens.len() > 1 && matches!(tokens.last(), Some(Ptg::Intersect | Ptg::Union)) {
-        let length = u16::try_from(bytes.len())
-            .map_err(|_| Error::InvalidFormula("Reference expression exceeds u16".into()))?;
-        let [lo, hi] = length.to_le_bytes();
-        bytes.splice(..0, [0x49, lo, hi]);
-    }
-    Ok(bytes)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn assert_round_trip(input: &str, tokens: &[Ptg]) {
-        let encoded = encode_ptg_tokens(tokens).unwrap();
-        let rendered = crate::formula::render_formula(&encoded, None)
+    fn assert_round_trip(input: &str, encoded: &[u8]) {
+        let rendered = crate::formula::render_formula(encoded, None)
             .unwrap_or_else(|| panic!("cannot decompile {input}"));
-        let reparsed = FormulaTokenizer::new().tokenize(&rendered[1..]).unwrap();
-        assert_eq!(
-            encode_ptg_tokens(&reparsed).unwrap(),
-            encoded,
-            "{input} -> {rendered}"
-        );
+        let reparsed = FormulaTokenizer::new()
+            .compile_cell(&rendered[1..])
+            .unwrap();
+        assert_eq!(reparsed, encoded, "{input} -> {rendered}");
     }
 
     #[test]
@@ -1433,9 +1450,21 @@ mod tests {
             ("SUM(A1:B2 B1:C3)", "SUM((A1:B2) (B1:C3))"),
             ("SUM((A1,B1 C1:D2),E1)", "SUM((A1,(B1 (C1:D2))),E1)"),
         ] {
-            let tokens = tokenizer.tokenize(formula).unwrap();
-            assert_eq!(tokens, tokenizer.tokenize(grouped).unwrap(), "{formula}");
+            let tokens = tokenizer.compile_cell(formula).unwrap();
+            assert_eq!(
+                tokens,
+                tokenizer.compile_cell(grouped).unwrap(),
+                "{formula}"
+            );
             assert_round_trip(formula, &tokens);
+        }
+        for (expr, opcode) in [("SUM(A1 B1)", 0x0f), ("SUM((A1,B1))", 0x10)] {
+            assert!(matches!(
+                tokenizer.tokenize(expr),
+                Err(Error::InvalidFormula(_))
+            ));
+            let bytes = tokenizer.compile_cell(expr).unwrap();
+            assert_eq!(&bytes[10..], &[opcode, 0x42, 1, 4, 0]);
         }
         for invalid in [
             "1 2",
@@ -1445,7 +1474,10 @@ mod tests {
             "SUM((1,A1))",
         ] {
             assert!(
-                matches!(tokenizer.tokenize(invalid), Err(Error::InvalidFormula(_))),
+                matches!(
+                    tokenizer.compile_cell(invalid),
+                    Err(Error::InvalidFormula(_))
+                ),
                 "{invalid}"
             );
         }
@@ -1460,7 +1492,7 @@ mod tests {
             "SUM( A1 : B2   B1:C3 , D1 )",
             r#""A1 B1"&"()""#,
         ] {
-            assert_round_trip(formula, &tokenizer.tokenize(formula).unwrap());
+            assert_round_trip(formula, &tokenizer.compile_cell(formula).unwrap());
         }
     }
 
@@ -1489,7 +1521,7 @@ mod tests {
                             total += 1;
                             let text = formula.strip_prefix('=').unwrap_or(formula);
                             // External references, names and most functions are read-only.
-                            if let Ok(tokens) = FormulaTokenizer::new().tokenize(text) {
+                            if let Ok(tokens) = FormulaTokenizer::new().compile_cell(text) {
                                 assert_round_trip(formula, &tokens);
                                 compiled += 1;
                             }
@@ -1998,8 +2030,6 @@ mod tests {
             (Ptg::Ge, 0x0C),
             (Ptg::Gt, 0x0D),
             (Ptg::Ne, 0x0E),
-            (Ptg::Intersect, 0x0f),
-            (Ptg::Union, 0x10),
             (Ptg::Range, 0x11),
             (Ptg::UnaryPlus, 0x12),
             (Ptg::UnaryMinus, 0x13),

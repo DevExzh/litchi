@@ -1321,7 +1321,7 @@ pub fn compile_rule_formula(formula: &str, first_range: Area) -> Result<Vec<u8>>
 
 fn compile_formula_with_origin(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
     let tokens = crate::writer::FormulaTokenizer::extended()
-        .tokenize_rule(formula)
+        .tokenize(formula)
         .map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
