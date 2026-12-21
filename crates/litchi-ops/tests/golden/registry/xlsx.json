@@ -3928,7 +3928,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3942,7 +3942,116 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showRowHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showColHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showRowStripes": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showColStripes": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "showLastColumn": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowGrandTotals": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colGrandTotals": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "grandTotalCaption": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "layout": {
+          "type": "enum",
+          "values": [
+            "compact",
+            "outline",
+            "tabular"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subtotals": {
+          "type": "enum",
+          "values": [
+            "on",
+            "off"
+          ],
+          "valueAliases": {
+            "0": "off",
+            "1": "on",
+            "false": "off",
+            "hide": "off",
+            "no": "off",
+            "show": "on",
+            "true": "on",
+            "yes": "on"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "blankRows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "grandTotals": {
+          "type": "enum",
+          "values": [
+            "both",
+            "none",
+            "rows",
+            "cols"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "off": "none",
+            "on": "both",
+            "true": "both"
+          },
+          "add": false,
+          "set": true,
           "get": true
         },
         "cacheId": {
@@ -3952,6 +4061,102 @@
           "get": true
         },
         "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "location": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "source": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rows": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cols": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "filters": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "values": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fieldCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataFieldCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "refreshOnLoad": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataOnRows": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataCaption": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "repeatLabels": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "axisAsDataField": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sortByField": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "collapsedFields": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataFieldNumberFormats": {
           "type": "string",
           "add": false,
           "set": false,
