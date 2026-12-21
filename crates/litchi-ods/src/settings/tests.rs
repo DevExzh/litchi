@@ -385,5 +385,8 @@ fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
       </c:config-item-map-indexed></c:config-item-set></o:settings></o:document-settings>"#;
     let view = super::View::parse(xml, litchi_odf_common::XmlStreamLimits::default()).unwrap();
     assert_eq!(view.active.as_deref(), Some("A & B"));
-    assert_eq!(view.sheets["A & B"].frozen(), (0, 3));
+    assert_eq!(
+        view.sheet("A & B").expect("sheet override").frozen(),
+        (0, 3)
+    );
 }

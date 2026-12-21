@@ -230,7 +230,7 @@ pub(super) fn sheet_value(
     name: &str,
     index: usize,
 ) -> Option<Value<'static>> {
-    let sheet = view.sheets.get(name);
+    let sheet = view.sheet(name);
     match index {
         1 => sheet
             .and_then(|s| s.zoom)

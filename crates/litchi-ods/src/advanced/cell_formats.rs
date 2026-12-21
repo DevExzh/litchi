@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 /// can be used as bases for a new style.
 #[derive(Debug, Default)]
 pub struct CellFormats {
-    styles: BTreeMap<String, (CellStyleNode, bool)>,
+    names: BTreeMap<String, usize>,
+    styles: Vec<(CellStyleNode, bool)>,
 }
 
 impl CellFormats {
@@ -79,16 +80,17 @@ impl CellFormats {
                             cell: CellProperties::default(),
                             text: TextProperties::default(),
                         };
-                        if formats.styles.insert(name.clone(), (node, false)).is_some() {
+                        if formats.names.insert(name, formats.styles.len()).is_some() {
                             return Err(invalid_error("duplicate ODS cell style").into());
                         }
+                        formats.styles.push((node, false));
                         if open {
-                            current = Some((name, at));
+                            current = Some(at);
                         }
                     } else if depth == 3
                         && style
-                        && let Some((name, _)) = &current
-                        && let Some((node, _)) = formats.styles.get_mut(name)
+                        && current.is_some()
+                        && let Some((node, _)) = formats.styles.last_mut()
                     {
                         match local.as_ref() {
                             b"table-cell-properties" => {
@@ -129,9 +131,9 @@ impl CellFormats {
                         break;
                     }
                     if depth == 2
-                        && let Some((name, start)) = current.take()
+                        && let Some(start) = current.take()
                         && for_edit
-                        && let Some((node, reusable)) = formats.styles.get_mut(&name)
+                        && let Some((node, reusable)) = formats.styles.last_mut()
                     {
                         // A round trip through the writer must preserve every byte.
                         // In particular a style with maps or extensions is never flattened.
@@ -157,7 +159,9 @@ impl CellFormats {
 
     /// The direct attributes of one automatic style.
     pub fn get(&self, name: &str) -> Option<&CellStyleNode> {
-        self.styles.get(name).map(|(node, _)| node)
+        self.styles
+            .get(*self.names.get(name)?)
+            .map(|(node, _)| node)
     }
 
     /// Derive a style without mutating any cells sharing its base. Return
@@ -175,7 +179,7 @@ impl CellFormats {
         super::validate_cell_properties(cell)?;
         super::validate_text_properties(text)?;
         let mut style = match base {
-            Some(name) => match self.styles.get(name) {
+            Some(name) => match self.names.get(name).and_then(|&i| self.styles.get(i)) {
                 Some((node, true)) => node.clone(),
                 _ => {
                     return Err(litchi_core::Error::Refused(
@@ -197,14 +201,14 @@ impl CellFormats {
         };
         merge_cell_properties(&mut style.cell, cell);
         merge_text_properties(&mut style.text, text);
-        for (name, (held, reusable)) in &self.styles {
+        for (held, reusable) in &self.styles {
             if *reusable
                 && held.cell == style.cell
                 && held.text == style.text
                 && held.parent == style.parent
                 && held.data_style == style.data_style
             {
-                return Ok((name.clone(), None));
+                return Ok((held.name.clone(), None));
             }
         }
         // Use a fresh name even if styles.xml has a common style with the same prefix.
@@ -214,7 +218,7 @@ impl CellFormats {
         }
         for i in 1..=self.styles.len() + named.len() + 1 {
             style.name = format!("LitchiCell{i}");
-            if !self.styles.contains_key(&style.name) && !named.contains_key(&style.name) {
+            if !self.names.contains_key(&style.name) && !named.contains_key(&style.name) {
                 break;
             }
         }

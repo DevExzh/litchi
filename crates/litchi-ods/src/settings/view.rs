@@ -40,11 +40,16 @@ pub struct View {
     pub headings: Option<bool>,
     /// Default grid and zoom.
     pub defaults: SheetView,
-    /// Overrides by sheet name.
-    pub sheets: BTreeMap<String, SheetView>,
+    names: BTreeMap<String, usize>,
+    sheets: Vec<SheetView>,
 }
 
 impl View {
+    /// Per-sheet overrides, indexed by the exact table name.
+    pub fn sheet(&self, name: &str) -> Option<&SheetView> {
+        self.sheets.get(*self.names.get(name)?)
+    }
+
     /// Decode a Calc settings.xml part within the caller's XML limits.
     ///
     /// # Errors
@@ -129,7 +134,8 @@ impl View {
                         if depth == 7
                             && let Some((name, entry)) = sheet.take()
                         {
-                            view.sheets.insert(name, entry);
+                            view.names.insert(name, view.sheets.len());
+                            view.sheets.push(entry);
                         }
                         if depth == 5 {
                             return Ok(view);
