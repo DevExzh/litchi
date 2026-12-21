@@ -4563,7 +4563,7 @@ fn style_graph_nodes(graph: &StyleGraph) -> Result<Vec<(String, StyleNodeKind, S
         nodes.push((
             style.name.clone(),
             StyleNodeKind::Cell,
-            cell_style_node_markup(style)?,
+            cell_style_node_markup(style, "")?,
         ));
     }
     Ok(nodes)
@@ -4702,7 +4702,7 @@ fn style_graph_markup(graph: &StyleGraph) -> Result<String> {
         output.push_str(&text_style_markup(style)?);
     }
     for style in &graph.cell_styles {
-        output.push_str(&cell_style_node_markup(style)?);
+        output.push_str(&cell_style_node_markup(style, "")?);
     }
     Ok(output)
 }
@@ -4790,7 +4790,7 @@ fn text_style_markup(style: &TextStyleNode) -> Result<String> {
     Ok(output)
 }
 
-fn cell_style_node_markup(style: &CellStyleNode) -> Result<String> {
+fn cell_style_node_markup(style: &CellStyleNode, padding: &str) -> Result<String> {
     let mut output = String::new();
     write_style_open(
         &mut output,
@@ -4799,7 +4799,7 @@ fn cell_style_node_markup(style: &CellStyleNode) -> Result<String> {
         style.parent.as_deref(),
         style.data_style.as_deref(),
     )?;
-    write_cell_properties(&mut output, &style.cell)?;
+    write_cell_properties(&mut output, &style.cell, padding)?;
     write_text_properties(&mut output, &style.text)?;
     output.push_str("</style:style>");
     Ok(output)
@@ -4870,11 +4870,13 @@ fn merge_text_properties(target: &mut TextProperties, source: &TextProperties) {
 pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<EffectiveCellStyle> {
     validate_token(name, "effective cell style name")?;
     let package = Archive::from_bytes(source.to_vec())?;
-    let mut styles = std::collections::BTreeMap::new();
-    if let Some(xml) = package.styles_xml() {
-        collect_package_cell_styles(xml, &mut styles)?;
-    }
-    collect_package_cell_styles(package.content_xml(), &mut styles)?;
+    let styles = CellFormats::read(
+        package.content_xml(),
+        package.styles_xml(),
+        package.xml_limits_value(),
+        0,
+    )
+    .map_err(Error::from)?;
     let mut lineage = Vec::new();
     let mut visited = std::collections::BTreeSet::new();
     let mut current = Some(name);
@@ -4899,77 +4901,6 @@ pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<Ef
         merge_text_properties(&mut effective.text, &style.text);
     }
     Ok(effective)
-}
-
-fn collect_package_cell_styles(
-    xml: &str,
-    styles: &mut std::collections::BTreeMap<String, CellStyleNode>,
-) -> Result<()> {
-    let spans = scan(xml)?;
-    let mut part_names = std::collections::BTreeSet::new();
-    for (index, span) in spans.iter().enumerate() {
-        if !is_element(span, STYLE, "style")
-            || attribute(xml, span, b"style:family")?.as_deref() != Some("table-cell")
-        {
-            continue;
-        }
-        let Some(name) = attribute(xml, span, b"style:name")? else {
-            return invalid("ODS package table-cell style has no name");
-        };
-        if !part_names.insert(name.clone()) {
-            return invalid(format!(
-                "ODS package table-cell style '{name}' is duplicated in one XML part"
-            ));
-        }
-        let mut cell = CellProperties::default();
-        let mut text = TextProperties::default();
-        for child in descendants(&spans, index, STYLE, "table-cell-properties") {
-            cell.background = attribute(xml, &spans[child], b"fo:background-color")?;
-            cell.horizontal_align = attribute(xml, &spans[child], b"fo:text-align")?;
-            cell.vertical_align = attribute(xml, &spans[child], b"style:vertical-align")?;
-            cell.border = attribute(xml, &spans[child], b"fo:border")?;
-            cell.wrap = attribute(xml, &spans[child], b"fo:wrap-option")?.and_then(|value| {
-                match value.as_str() {
-                    "wrap" => Some(true),
-                    "no-wrap" => Some(false),
-                    _ => None,
-                }
-            });
-        }
-        for child in descendants(&spans, index, STYLE, "text-properties") {
-            text.color = attribute(xml, &spans[child], b"fo:color")?;
-            text.font_family = attribute(xml, &spans[child], b"fo:font-family")?;
-            text.font_size_pt = attribute(xml, &spans[child], b"fo:font-size")?
-                .and_then(|value| value.strip_suffix("pt")?.parse::<f64>().ok())
-                .filter(|value| value.is_finite() && *value > 0.0);
-            text.bold = parse_style_switch(
-                attribute(xml, &spans[child], b"fo:font-weight")?.as_deref(),
-                "bold",
-                "normal",
-            );
-            text.italic = parse_style_switch(
-                attribute(xml, &spans[child], b"fo:font-style")?.as_deref(),
-                "italic",
-                "normal",
-            );
-            text.underline = parse_style_switch(
-                attribute(xml, &spans[child], b"style:text-underline-style")?.as_deref(),
-                "solid",
-                "none",
-            );
-        }
-        styles.insert(
-            name.clone(),
-            CellStyleNode {
-                name,
-                parent: attribute(xml, span, b"style:parent-style-name")?,
-                data_style: attribute(xml, span, b"style:data-style-name")?,
-                cell,
-                text,
-            },
-        );
-    }
-    Ok(())
 }
 
 fn parse_style_switch(value: Option<&str>, enabled: &str, disabled: &str) -> Option<bool> {
@@ -5909,7 +5840,9 @@ fn validate_text_properties(value: &TextProperties) -> Result<()> {
 }
 
 fn validate_cell_properties(value: &CellProperties) -> Result<()> {
-    validate_color(value.background.as_deref())?;
+    if value.background.as_deref() != Some("transparent") {
+        validate_color(value.background.as_deref())?;
+    }
     if value
         .horizontal_align
         .as_deref()
@@ -5962,8 +5895,8 @@ fn write_text_properties(output: &mut String, value: &TextProperties) -> Result<
     Ok(())
 }
 
-fn write_cell_properties(output: &mut String, value: &CellProperties) -> Result<()> {
-    if value == &CellProperties::default() {
+fn write_cell_properties(output: &mut String, value: &CellProperties, padding: &str) -> Result<()> {
+    if padding.is_empty() && value == &CellProperties::default() {
         return Ok(());
     }
     output.push_str("<style:table-cell-properties");
@@ -5980,6 +5913,7 @@ fn write_cell_properties(output: &mut String, value: &CellProperties) -> Result<
         "fo:wrap-option",
         value.wrap.map(|set| if set { "wrap" } else { "no-wrap" }),
     );
+    output.push_str(padding);
     output.push_str("/>");
     Ok(())
 }

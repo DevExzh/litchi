@@ -2041,12 +2041,14 @@ impl Edit {
         cell: &CellProperties,
         text: &TextProperties,
     ) -> FamilyResult<String> {
-        let formats = crate::advanced::CellFormats::collect(
-            self.package.content_xml(),
+        let xml = self.package.content_xml();
+        let formats = crate::advanced::CellFormats::read(
+            xml,
+            self.package.styles_xml(),
             self.before.xml_limits,
-            true,
+            0,
         )?;
-        let (name, markup) = formats.derive(self.package.styles_xml(), base, cell, text)?;
+        let (name, markup) = formats.derive(xml, base, cell, text)?;
         if let Some(markup) = markup {
             let bytes = crate::advanced::insert_automatic_styles(
                 &self.candidate,
