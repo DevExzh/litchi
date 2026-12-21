@@ -81,7 +81,7 @@ impl Docx {
         let before = self
             .theme_xml()?
             .ok_or_else(|| Error::new(Code::PathNotFound, "the document has no theme"))?;
-        let theme = codec::read_for_edit(&before, codec::Limits::DEFAULT)
+        let (theme, _) = codec::read_with_format_scheme(&before, codec::Limits::DEFAULT)
             .map_err(litchi_docx::Error::from)?;
         let mut colors = theme.colors.clone();
         let mut major = theme.fonts.major().clone();

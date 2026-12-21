@@ -257,71 +257,111 @@ fn producer_theme(xml: &[u8], limits: Limits, mode: ReadMode) -> Result<(Theme, 
     ))
 }
 
-/// Change the RGB values of an existing palette, retaining its namespace
-/// bindings, formatting and other slots. A system colour becomes explicit RGB.
+/// Change selected theme colours while keeping unrelated slots byte-identical.
+/// Setting a system or transformed colour replaces its definition with explicit RGB.
 ///
 /// # Errors
-/// Rejects lossy edits, invalid schemes and exceeded XML limits.
+/// Rejects ambiguous or missing targets, invalid themes and exceeded XML limits.
 pub fn replace_rgb_slots(xml: &[u8], colors: &Palette, limits: Limits) -> Result<Vec<u8>> {
-    let source = read_for_edit(xml, limits)?.colors;
-    let range = scheme_replacement_range(xml, b"clrScheme", limits)?;
-    // The range check establishes the namespace and direct parent of every
-    // slot. Start at the opening '<' so the slice has no byte order mark.
-    let mut reader = Reader::from_reader(&xml[range.clone()]);
+    let source = read_with_format_scheme(xml, limits)?.0.colors;
+    let mut reader = NsReader::strict(xml);
+    reader
+        .resolver_mut()
+        .set_max_declarations_per_element(limits.max_namespace_declarations);
+    let origin = ReaderOrigin::of(xml);
+    let offset = |pos| {
+        origin
+            .offset(pos)
+            .ok_or_else(|| invalid("invalid theme offset"))
+    };
+    let mut path: Vec<&[u8]> = Vec::new();
+    let mut pending = None;
+    let mut seen = BTreeSet::new();
     let mut output = Vec::new();
     let mut cursor = 0;
     loop {
-        let tag = match reader.read_event().map_err(|e| Error::Xml(e.to_string()))? {
-            Event::Start(tag) => tag,
+        let start = offset(reader.buffer_position())?;
+        let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        match event {
+            Event::Start(tag) => {
+                if path.len() >= limits.max_depth {
+                    return Err(limit(LimitKind::XmlDepth, path.len() + 1, limits.max_depth));
+                }
+                let local = tag.local_name();
+                let name = if is_drawingml_namespace(&namespace) {
+                    local.as_ref()
+                } else {
+                    b""
+                };
+                if let [b"theme", b"themeElements", b"clrScheme"] = path.as_slice()
+                    && let Some(slot) = std::str::from_utf8(name).ok().and_then(Slot::from_token)
+                    && source.color(slot) != colors.color(slot)
+                {
+                    if !seen.insert(slot.token()) {
+                        return Err(invalid("ambiguous theme colour slot"));
+                    }
+                    let Some(Color::Rgb(rgb)) = colors.color(slot) else {
+                        return Err(invalid("a replacement theme slot must be RGB"));
+                    };
+                    let prefix_len = tag
+                        .name()
+                        .prefix()
+                        .map_or(0, |prefix| prefix.as_ref().len() + 1);
+                    pending = Some((
+                        slot,
+                        rgb,
+                        offset(reader.buffer_position())?,
+                        &xml[start + 1..start + 1 + prefix_len],
+                    ));
+                }
+                path.push(match name {
+                    b"theme" => b"theme".as_slice(),
+                    b"themeElements" => b"themeElements",
+                    b"clrScheme" => b"clrScheme",
+                    _ => b"",
+                });
+            },
+            Event::End(_) => {
+                path.pop();
+                if path.len() == 3
+                    && let Some((slot, rgb, body, prefix)) = pending.take()
+                {
+                    let inner = &xml[body..start];
+                    let value = inner.trim_ascii();
+                    let begin = body + inner.len() - inner.trim_ascii_start().len();
+                    if matches!(source.color(slot), Some(Color::Rgb(_))) {
+                        let val = optional_attribute_value_range(value, b"val")?
+                            .ok_or_else(|| invalid("srgbClr lacks val"))?;
+                        output.extend_from_slice(&xml[cursor..begin + val.start]);
+                        output.extend_from_slice(rgb.to_hex().as_bytes());
+                        cursor = begin + val.end;
+                    } else {
+                        // ECMA-376 Part 1 §20.1.6. Only the addressed slot
+                        // changes. Its old transforms do not apply to the new RGB.
+                        output.extend_from_slice(&xml[cursor..begin]);
+                        output.push(b'<');
+                        output.extend_from_slice(prefix);
+                        output.extend_from_slice(b"srgbClr val=\"");
+                        output.extend_from_slice(rgb.to_hex().as_bytes());
+                        output.extend_from_slice(b"\"/>");
+                        cursor = begin + value.len();
+                    }
+                }
+            },
             Event::Eof => break,
-            _ => continue,
-        };
-        let Some(slot) = std::str::from_utf8(tag.local_name().as_ref())
-            .ok()
-            .and_then(Slot::from_token)
-        else {
-            continue;
-        };
-        if source.color(slot) == colors.color(slot) {
-            continue;
-        }
-        let Some(Color::Rgb(rgb)) = colors.color(slot) else {
-            return Err(invalid("a replacement theme slot must be RGB"));
-        };
-        let body = reader
-            .read_to_end(tag.name())
-            .map_err(|e| Error::Xml(e.to_string()))?;
-        let offset = |position| {
-            ReaderOrigin::NONE
-                .offset(position)
-                .map(|n| range.start + n)
-                .ok_or_else(|| invalid("invalid colour slot offset"))
-        };
-        let mut start = offset(body.start)?;
-        let mut end = offset(body.end)?;
-        start += xml[start..end].len() - xml[start..end].trim_ascii_start().len();
-        end = start + xml[start..end].trim_ascii_end().len();
-        if matches!(source.color(slot), Some(Color::Rgb(_))) {
-            let val = optional_attribute_value_range(&xml[start..end], b"val")?
-                .ok_or_else(|| invalid("srgbClr lacks val"))?;
-            output.extend_from_slice(&xml[cursor..start + val.start]);
-            output.extend_from_slice(rgb.to_hex().as_bytes());
-            cursor = start + val.end;
-        } else {
-            output.extend_from_slice(&xml[cursor..start]);
-            output.push(b'<');
-            if let Some(prefix) = tag.name().prefix() {
-                output.extend_from_slice(prefix.as_ref());
-                output.push(b':');
-            }
-            output.extend_from_slice(b"srgbClr val=\"");
-            output.extend_from_slice(rgb.to_hex().as_bytes());
-            output.extend_from_slice(b"\"/>");
-            cursor = end;
+            _ => {},
         }
     }
     output.extend_from_slice(&xml[cursor..]);
-    if read_for_edit(&output, limits)?.colors != *colors {
+    // Replacing an omitted slot appends it to the requested palette, but
+    // readback visits the original XML order. Compare by slot identity.
+    let actual = read_with_format_scheme(&output, limits)?.0.colors;
+    if actual.name() != colors.name()
+        || Slot::ALL
+            .into_iter()
+            .any(|slot| actual.color(slot) != colors.color(slot))
+    {
         return Err(invalid("the requested palette could not be applied"));
     }
     Ok(output)
@@ -336,7 +376,7 @@ pub fn replace_rgb_slots(xml: &[u8], colors: &Palette, limits: Limits) -> Result
 /// these four attributes and input or output exceeding the supplied limits.
 pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<Vec<u8>> {
     super::model::retained_fonts(fonts)?;
-    let source = read_for_edit(xml, limits)?;
+    let source = read_with_format_scheme(xml, limits)?.0;
     let mut reader = NsReader::strict(xml);
     reader
         .resolver_mut()
@@ -414,7 +454,7 @@ pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<
         ));
     }
     out.extend_from_slice(&xml[cursor..]);
-    if read_for_edit(&out, limits)?.fonts != *fonts {
+    if read_with_format_scheme(&out, limits)?.0.fonts != *fonts {
         return Err(invalid("the requested typefaces could not be applied"));
     }
     Ok(out)

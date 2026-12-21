@@ -231,7 +231,7 @@ pub(crate) fn updated_schemes(
 ) -> Result<Option<Vec<u8>>> {
     use litchi_drawingml::theme::codec::{self, Limits};
     let limits = Limits::DEFAULT;
-    let current = codec::read_for_edit(source, limits)?;
+    let current = codec::read_with_format_scheme(source, limits)?.0;
     let mut updated = None;
     if current.colors != *colors {
         updated = Some(codec::replace_rgb_slots(source, colors, limits)?);

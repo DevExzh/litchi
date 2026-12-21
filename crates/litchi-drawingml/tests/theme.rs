@@ -255,3 +255,42 @@ fn rgb_edits_reuse_the_slot_namespace_and_preserve_producer_formatting() {
             .contains(r#"<d:dk1><d:srgbClr val="000000"/></d:dk1>"#)
     );
 }
+
+#[test]
+fn colour_slot_writes_preserve_unrelated_transforms_and_replace_targeted_ones() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let rgb = r#"<a:srgbClr val="4F81BD"/>"#;
+    let transformed = r#"<a:srgbClr val="4F81BD"><a:lumMod val="75000"/></a:srgbClr>"#;
+    let system = r#"<a:sysClr val="windowText" lastClr="000000"><a:tint val="50000"/></a:sysClr>"#;
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            &format!("<a:accent2>{rgb}"),
+            &format!("<a:accent2>{transformed}"),
+        )
+        .replace(r#"<a:sysClr val="windowText" lastClr="000000"/>"#, system)
+        .replace(
+            &format!("<a:accent4>{rgb}"),
+            r#"<a:accent4><a:prstClr val="red"/>"#,
+        );
+    let (theme, _) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    let replacement = Color::rgb("112233").unwrap();
+    let explicit = r#"<a:srgbClr val="112233"/>"#;
+    for (slot, expected) in [
+        (
+            Slot::Accent1,
+            xml.replace(
+                &format!("<a:accent1>{rgb}"),
+                &format!("<a:accent1>{explicit}"),
+            ),
+        ),
+        (Slot::Accent2, xml.replace(transformed, explicit)),
+        (Slot::Dark1, xml.replace(system, explicit)),
+    ] {
+        let colors = theme.colors.clone().with(slot, replacement.clone());
+        let result = codec::replace_rgb_slots(xml.as_bytes(), &colors, Limits::DEFAULT).unwrap();
+        assert_eq!(std::str::from_utf8(&result).unwrap(), expected);
+    }
+}
