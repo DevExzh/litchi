@@ -312,6 +312,9 @@ pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 /// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
+/// `colBreaks` (string, read only): sheet in xlsx.
+pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
+
 /// `colFirst` (int): permStart in docx.
 pub const COL_FIRST: PropKey<i64> = PropKey::new("colFirst");
 
@@ -587,6 +590,9 @@ pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 
 /// `firstSlideNum` (int): presentation in ppt, pptx.
 pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
+
+/// `fitToPage` (string, read only): sheet in xlsx.
+pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
 /// `fldLock` (bool, read only): field in doc, docx, odm, odt, oth, rtf.
 pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
@@ -1107,6 +1113,9 @@ pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
 /// `pageWidth` (length): section in doc, docx, rtf.
 pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
 
+/// `paperSize` (int, read only): sheet in xlsx.
+pub const PAPER_SIZE: PropKey<i64> = PropKey::new("paperSize");
+
 /// `paragraphCount` (int, read only): body, document, section in pages.
 pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
 
@@ -1121,6 +1130,9 @@ pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout")
 
 /// `parentMasterId` (int, read only): slideMaster in ppt.
 pub const PARENT_MASTER_ID: PropKey<i64> = PropKey::new("parentMasterId");
+
+/// `passwordHash` (string, read only): sheet in xlsx.
+pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
 /// `percent` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PERCENT: PropKey<bool> = PropKey::new("percent");
@@ -1274,6 +1286,9 @@ pub const ROW: PropKey<i64> = PropKey::new("row");
 
 /// `rowBandSize` (int): table in docx.
 pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
+
+/// `rowBreaks` (string, read only): sheet in xlsx.
+pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 
 /// `rowCount` (int): detectedtable, table in numbers, xls, xlsb, xlsx.
 pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
@@ -2163,6 +2178,9 @@ pub mod break_ {
 pub mod calc {
     use super::*;
 
+    /// `calc.fullCalcOnLoad` (bool, read only): workbook in xlsx.
+    pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
+
     /// `calc.fullPrecision` (bool): workbook in xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
 
@@ -2174,6 +2192,9 @@ pub mod calc {
 
     /// `calc.iterateDelta` (number): workbook in xlsx.
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
+
+    /// `calc.refMode` (string, read only): workbook in xlsx.
+    pub const REF_MODE: PropKey<Text> = PropKey::new("calc.refMode");
 }
 
 /// The `cell.*` properties.
@@ -6871,11 +6892,17 @@ pub mod print {
 pub mod protection {
     use super::*;
 
+    /// `protection.algorithm` (string, read only): sheet in xlsx.
+    pub const ALGORITHM: PropKey<Text> = PropKey::new("protection.algorithm");
+
     /// `protection.autoFilter` (bool): sheet in xlsx.
     pub const AUTO_FILTER: PropKey<bool> = PropKey::new("protection.autoFilter");
 
     /// `protection.formatCells` (bool): sheet in xlsx.
     pub const FORMAT_CELLS: PropKey<bool> = PropKey::new("protection.formatCells");
+
+    /// `protection.hash` (string, read only): sheet in xlsx.
+    pub const HASH: PropKey<Text> = PropKey::new("protection.hash");
 
     /// `protection.hidden` (bool): cell, range in xls, xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("protection.hidden");
@@ -6886,8 +6913,14 @@ pub mod protection {
     /// `protection.locked` (bool): cell, range in xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
 
+    /// `protection.salt` (string, read only): sheet in xlsx.
+    pub const SALT: PropKey<Text> = PropKey::new("protection.salt");
+
     /// `protection.sort` (bool): sheet in xlsx.
     pub const SORT: PropKey<bool> = PropKey::new("protection.sort");
+
+    /// `protection.spinCount` (int, read only): sheet in xlsx.
+    pub const SPIN_COUNT: PropKey<i64> = PropKey::new("protection.spinCount");
 }
 
 /// The `ptab.*` properties.
@@ -8495,9 +8528,17 @@ pub mod sheet {
     /// Declared by xlsb, xlsx.
     pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
+    /// `colBreaks` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
+
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const DIRECTION: PropKey<tokens::sheet::Direction> = PropKey::new("direction");
+
+    /// `fitToPage` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
     /// `footer` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
@@ -8535,6 +8576,14 @@ pub mod sheet {
     /// Declared by xlsb, xlsx.
     pub const ORIENTATION: PropKey<tokens::sheet::Orientation> = PropKey::new("orientation");
 
+    /// `paperSize` (int, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const PAPER_SIZE: PropKey<i64> = PropKey::new("paperSize");
+
+    /// `passwordHash` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
+
     /// `printArea` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
@@ -8550,6 +8599,10 @@ pub mod sheet {
     /// `protect` (bool), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
     pub const PROTECT: PropKey<bool> = PropKey::new("protect");
+
+    /// `rowBreaks` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 
     /// `tabColor` (color), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
@@ -8583,17 +8636,33 @@ pub mod sheet {
     /// Declared by xlsx.
     pub const TOP: PropKey<f64> = PropKey::new("margin.top");
 
+    /// `protection.algorithm` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const ALGORITHM: PropKey<Text> = PropKey::new("protection.algorithm");
+
     /// `protection.formatCells` (bool), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const FORMAT_CELLS: PropKey<bool> = PropKey::new("protection.formatCells");
+
+    /// `protection.hash` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const HASH: PropKey<Text> = PropKey::new("protection.hash");
 
     /// `protection.insertRows` (bool), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const INSERT_ROWS: PropKey<bool> = PropKey::new("protection.insertRows");
 
+    /// `protection.salt` (string, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const SALT: PropKey<Text> = PropKey::new("protection.salt");
+
     /// `protection.sort` (bool), scoped to the `sheet` element.
     /// Declared by xlsx.
     pub const SORT: PropKey<bool> = PropKey::new("protection.sort");
+
+    /// `protection.spinCount` (int, read only), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const SPIN_COUNT: PropKey<i64> = PropKey::new("protection.spinCount");
 }
 
 /// The `show.*` properties.
@@ -9989,8 +10058,26 @@ pub mod watermark {
 pub mod workbook {
     use super::*;
 
+    /// `workbook.backupFile` (bool, read only): workbook in xlsx.
+    pub const BACKUP_FILE: PropKey<bool> = PropKey::new("workbook.backupFile");
+
+    /// `workbook.codeName` (string, read only): workbook in xlsx.
+    pub const CODE_NAME: PropKey<Text> = PropKey::new("workbook.codeName");
+
     /// `workbook.date1904` (bool): workbook in xls, xlsb, xlsx.
     pub const DATE1904: PropKey<bool> = PropKey::new("workbook.date1904");
+
+    /// `workbook.dateCompatibility` (bool): workbook in xlsx.
+    pub const DATE_COMPATIBILITY: PropKey<bool> = PropKey::new("workbook.dateCompatibility");
+
+    /// `workbook.filterPrivacy` (bool): workbook in xlsx.
+    pub const FILTER_PRIVACY: PropKey<bool> = PropKey::new("workbook.filterPrivacy");
+
+    /// `workbook.lockStructure` (bool): workbook in xlsx.
+    pub const LOCK_STRUCTURE: PropKey<bool> = PropKey::new("workbook.lockStructure");
+
+    /// `workbook.lockWindows` (bool): workbook in xlsx.
+    pub const LOCK_WINDOWS: PropKey<bool> = PropKey::new("workbook.lockWindows");
 
     /// `activeTab` (int, read only), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
@@ -10044,6 +10131,10 @@ pub mod workbook {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
+    /// `calc.fullCalcOnLoad` (bool, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
+
     /// `calc.fullPrecision` (bool), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
@@ -10063,6 +10154,10 @@ pub mod workbook {
     /// `calc.mode` (enum), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
+
+    /// `calc.refMode` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const REF_MODE: PropKey<Text> = PropKey::new("calc.refMode");
 
     /// `extended.application` (string), scoped to the `workbook` element.
     /// Declared by xlsb, xlsx.
@@ -10127,6 +10222,10 @@ pub mod workbook {
     /// `theme.color.hlink` (color), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+
+    /// `workbook.showObjects` (enum), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const SHOW_OBJECTS: PropKey<tokens::workbook::ShowObjects> = PropKey::new("workbook.showObjects");
 }
 
 pub mod doc {

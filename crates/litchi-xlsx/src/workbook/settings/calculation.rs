@@ -28,7 +28,7 @@ pub(super) struct Attributes {
     pub(super) values: Calculation,
 }
 
-fn boolean(text: &str) -> Option<bool> {
+pub(super) fn boolean(text: &str) -> Option<bool> {
     match text {
         "0" | "false" => Some(false),
         "1" | "true" => Some(true),

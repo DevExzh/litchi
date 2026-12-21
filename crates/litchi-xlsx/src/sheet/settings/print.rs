@@ -19,10 +19,17 @@ fn landscape(setup: &crate::page_setup::Setup) -> Option<bool> {
 }
 
 pub(crate) fn read(xml: &[u8]) -> Result<Settings> {
+    read_with_setup(xml).map(|v| v.0)
+}
+
+fn read_with_setup(xml: &[u8]) -> Result<(Settings, Option<crate::page_setup::Setup>)> {
     let mut result = Settings::default();
-    if memchr::memmem::find(xml, b"pageSetup").is_some() {
-        result.landscape = orientation(xml)?.as_ref().and_then(landscape);
-    }
+    let setup = if memchr::memmem::find(xml, b"pageSetup").is_some() {
+        orientation(xml)?
+    } else {
+        None
+    };
+    result.landscape = setup.as_ref().and_then(landscape);
     if memchr::memmem::find(xml, b"headerFooter").is_some()
         && let Some(sections) = crate::parse_worksheet_header_footer(xml)?
     {
@@ -30,7 +37,34 @@ pub(crate) fn read(xml: &[u8]) -> Result<Settings> {
         result.header = sections.odd_header().map(text).filter(|s| !s.is_empty());
         result.footer = sections.odd_footer().map(text).filter(|s| !s.is_empty());
     }
-    Ok(result)
+    Ok((result, setup))
+}
+
+/// Optional worksheet print metadata. Malformed page breaks do not hide
+/// independent print settings. Use [crate::Worksheet::page_breaks] for strict reads.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct PrintDetails {
+    /// Orientation and printed sections.
+    pub settings: Settings,
+    /// Authored page setup attributes.
+    pub setup: Option<crate::page_setup::Setup>,
+    /// Horizontal and vertical breaks, when readable.
+    pub breaks: crate::page_breaks::PageBreaks,
+}
+
+pub(crate) fn details(xml: &[u8]) -> Result<PrintDetails> {
+    let (settings, setup) = read_with_setup(xml)?;
+    let breaks = if memchr::memmem::find(xml, b"Breaks").is_some() {
+        crate::page_breaks::parse(xml).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    Ok(PrintDetails {
+        settings,
+        setup,
+        breaks,
+    })
 }
 
 /// Print features whose effective values depend on a consumer's choice of
@@ -120,6 +154,11 @@ impl crate::Worksheet {
     /// Inspect the unselected worksheet for alternate print content before export.
     pub fn print_alternatives(&self) -> Result<PrintAlternatives> {
         alternatives(crate::workbook::worksheet::xml(self)?)
+    }
+
+    /// Printed sections, page setup and break metadata on this worksheet.
+    pub fn print_details(&self) -> Result<PrintDetails> {
+        details(crate::workbook::worksheet::xml(self)?)
     }
 
     /// Printed page orientation and raw odd-page text on this worksheet.
