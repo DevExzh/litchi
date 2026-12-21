@@ -20,6 +20,8 @@ pub enum Paint {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Attribute {
+    /// Adjustment names and formulas in preset order.
+    Adjustments(Vec<(String, String)>),
     /// Native target shape ID and zero-based connection site.
     StartConnection(u32, u32),
     /// Native target shape ID and zero-based connection site.
@@ -111,6 +113,8 @@ enum Part {
     Background,
     BackgroundProps,
     ShapeProps,
+    Preset,
+    Adjustments,
     Line,
     Fill,
     LineFill,
@@ -174,6 +178,7 @@ impl Appearance {
             result => result,
         };
         let mut result = Self::default();
+        let mut adjustments = Vec::new();
         let mut reader = NsReader::from_reader(xml);
         let origin = litchi_core::xml::ReaderOrigin::of(xml);
         let mut stack = Vec::new();
@@ -333,6 +338,15 @@ impl Appearance {
                 },
                 (Some(Part::ShapeProps), b"prstGeom") if dml => {
                     result.geometry = attr(&tag, b"prst")?;
+                    Part::Preset
+                },
+                (Some(Part::Preset), b"avLst") if dml => Part::Adjustments,
+                (Some(Part::Adjustments), b"gd") if dml => {
+                    if let Some(name) = attr(&tag, b"name")?
+                        && let Some(formula) = attr(&tag, b"fmla")?
+                    {
+                        adjustments.push((name, formula));
+                    }
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"custGeom") if dml => {
@@ -407,6 +421,9 @@ impl Appearance {
                     stack.push(child);
                 }
             }
+        }
+        if !adjustments.is_empty() {
+            result.attributes.push(Attribute::Adjustments(adjustments));
         }
         Ok(result)
     }

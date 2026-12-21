@@ -2127,3 +2127,63 @@ fn add_and_style_a_connector_beside_a_named_shape() {
     assert_eq!(before, saved.to_bytes().unwrap());
     saved.remove(path).unwrap();
 }
+
+#[test]
+fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
+    let file = open_bytes(fixture(SHAPES)).unwrap();
+    let guides = "adj1:val 6000,adj2:val 12000";
+    let added = file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(Key::wire("geometry"), "leftArrow")
+                .prop(Key::wire("adj"), guides)
+                .prop(Key::wire("width"), "1in")
+                .prop(Key::wire("height"), "1in"),
+        )
+        .unwrap();
+    let path = added.path.to_string();
+    let bytes = added.file.to_bytes().unwrap();
+    assert_reapply(&bytes, &path, "adj");
+    let saved = open_bytes(bytes).unwrap();
+    assert_eq!(value(&saved, &path, "adj").as_deref(), Some(guides));
+    let changed = saved
+        .set(path.as_str(), props! {Key::wire("adj") => "adj1:val 80000"})
+        .unwrap();
+    assert_eq!(
+        value(&changed, &path, "adj").as_deref(),
+        Some("adj1:val 80000")
+    );
+    assert_eq!(
+        value(&changed, &path, "geometry").as_deref(),
+        Some("leftArrow")
+    );
+    let changed = changed
+        .set(
+            path.as_str(),
+            props! {Key::wire("geometry") => "roundRect", Key::wire("adj") => "adj:val 16667"},
+        )
+        .unwrap();
+    assert_eq!(
+        value(&changed, &path, "adj").as_deref(),
+        Some("adj:val 16667")
+    );
+    let reshaped = changed
+        .set(
+            path.as_str(),
+            props! { Key::wire("adj") => "adj:val 16667", Key::wire("geometry") => "triangle" },
+        )
+        .unwrap();
+    assert_eq!(
+        value(&reshaped, &path, "adj").as_deref(),
+        Some("adj:val 16667")
+    );
+    for bad in ["adj", "adj:val", "adj:val 2,adj:val 3", "adj:bogus 1"] {
+        assert!(
+            changed
+                .set(path.as_str(), props! {Key::wire("adj") => bad})
+                .is_err(),
+            "{bad}"
+        );
+    }
+}

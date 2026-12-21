@@ -1356,6 +1356,7 @@ impl<'f> Node<'f> {
                     | ShapeKey::Line
                     | ShapeKey::LineWidth
                     | ShapeKey::Geometry
+                    | ShapeKey::Adjustments
                     | ShapeKey::BodyAnchor
                     | ShapeKey::BodyDirection
                     | ShapeKey::Wrap
@@ -1925,6 +1926,7 @@ impl Needs {
             | ShapeKey::Line
             | ShapeKey::LineWidth
             | ShapeKey::Geometry
+            | ShapeKey::Adjustments
             | ShapeKey::BodyAnchor
             | ShapeKey::BodyDirection
             | ShapeKey::Wrap
@@ -2148,6 +2150,7 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Line
             | ShapeKey::LineWidth
             | ShapeKey::Geometry
+            | ShapeKey::Adjustments
             | ShapeKey::BodyAnchor
             | ShapeKey::BodyDirection
             | ShapeKey::Wrap

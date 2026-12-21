@@ -131,6 +131,21 @@ pub fn validate_parsed_custom_geometry(geometry: &CustomGeometry) -> Result<(), 
     validate_geometry(geometry, Mode::Parsed)
 }
 
+pub(super) fn validate_adjustments(guides: &[super::Guide]) -> Result<(), GeometryError> {
+    for guide in guides {
+        validate_guide(guide, Mode::Author)?;
+    }
+    Ok(())
+}
+
+fn validate_guide(guide: &super::Guide, mode: Mode) -> Result<(), GeometryError> {
+    validate_guide_name(&guide.name, "geometry guide name", mode)?;
+    for operand in guide.formula.operands() {
+        validate_coordinate_value(operand, "geometry formula operand", mode)?;
+    }
+    Ok(())
+}
+
 fn validate_geometry(geometry: &CustomGeometry, mode: Mode) -> Result<(), GeometryError> {
     if geometry.adjust_values.len() > MAX_GEOMETRY_GUIDES
         || geometry.guides.len() > MAX_GEOMETRY_GUIDES
@@ -138,10 +153,7 @@ fn validate_geometry(geometry: &CustomGeometry, mode: Mode) -> Result<(), Geomet
         return Err(GeometryError::Limit(GeometryLimit::Guides));
     }
     for guide in geometry.adjust_values.iter().chain(&geometry.guides) {
-        validate_guide_name(&guide.name, "geometry guide name", mode)?;
-        for operand in guide.formula.operands() {
-            validate_coordinate_value(operand, "geometry formula operand", mode)?;
-        }
+        validate_guide(guide, mode)?;
     }
     if geometry.adjust_handles.len() > MAX_ADJUST_HANDLES {
         return Err(GeometryError::Limit(GeometryLimit::AdjustHandles));

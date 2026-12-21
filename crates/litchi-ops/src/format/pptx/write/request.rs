@@ -219,6 +219,7 @@ const RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
         rules: &[
+            Rule::Retain("geometry", "adj"),
             Rule::Compound("line", &["lineWidth", "lineDash"]),
             Rule::Requires(&["fontScale", "lnSpcReduction"], "autoFit", "normal"),
         ],
@@ -303,7 +304,15 @@ impl Field<'_> {
     }
 
     fn bytes(&self) -> Result<usize> {
-        self.with_text(|text| Ok(text.map_or(0, str::len)))
+        self.with_text(|text| {
+            Ok(text.map_or(0, |input| {
+                if self.key == "adj" {
+                    text::adjustment_charge(input)
+                } else {
+                    input.len()
+                }
+            }))
+        })
     }
 }
 
@@ -562,7 +571,10 @@ impl Request {
                 "text" => self.add(Owner::Body, bytes),
                 key => {
                     format = true;
-                    if matches!(key, "font" | "font.latin" | "font.ea" | "font.cs" | "lang") {
+                    if matches!(
+                        key,
+                        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                    ) {
                         self.add(Owner::Body, bytes);
                     }
                 },
@@ -624,7 +636,10 @@ impl Request {
                     "text" => self.add(Owner::Body, bytes),
                     _ => {
                         format = true;
-                        if matches!(k, "font" | "font.latin" | "font.ea" | "font.cs" | "lang") {
+                        if matches!(
+                            k,
+                            "font" | "font.latin" | "font.ea" | "font.cs" | "lang" | "adj"
+                        ) {
                             self.add(Owner::Body, bytes);
                         }
                         if kind == Kind::Cell

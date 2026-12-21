@@ -695,6 +695,7 @@ props! {
         Line = "line": ValueType::Text,
         LineWidth = "lineWidth": EXTENT,
         Geometry = "geometry": ValueType::Text,
+        Adjustments = "adj": ValueType::Text,
         Lang = "lang": ValueType::Text,
         Kern = "kern": ValueType::Int,
         BodyAnchor = "valign": ValueType::Token(&VALIGN),
@@ -1923,6 +1924,7 @@ pub(super) enum TextSetter {
     Drawing(DrawingKey),
     /// A shape's own fill (`p:spPr`), `none` or a colour.
     ShapeFill,
+    Adjustments,
     /// A shape's preset geometry (`a:prstGeom`).
     Geometry,
     /// A run's click action, written through the hyperlink
@@ -2483,6 +2485,12 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
     entries[ShapeKey::Name as usize] = Entry {
         spec: SHAPE_PROPS[ShapeKey::Name as usize],
         access: Access::Add(ShapeSetter::Name),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    };
+    entries[ShapeKey::Adjustments as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Adjustments as usize],
+        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Adjustments)),
         constraint: Constraint::NotEmpty,
         clear: false,
     };

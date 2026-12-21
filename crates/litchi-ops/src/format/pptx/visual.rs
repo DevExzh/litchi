@@ -247,6 +247,18 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
         | ("endShape", Attribute::EndConnection(id, _)) => Value::Int(i64::from(*id)),
         ("startIdx", Attribute::StartConnection(_, idx))
         | ("endIdx", Attribute::EndConnection(_, idx)) => Value::Int(i64::from(*idx)),
+        ("adj", Attribute::Adjustments(guides)) => {
+            let mut list = String::new();
+            for (name, formula) in guides {
+                if !list.is_empty() {
+                    list.push(',');
+                }
+                list.push_str(name);
+                list.push(':');
+                list.push_str(formula);
+            }
+            Value::Text(Cow::Owned(list))
+        },
         ("lineJoin", Attribute::Join(s)) => Value::Token(s),
         ("miterLimit", Attribute::MiterLimit(v)) => Value::Int(*v),
         ("cmpd", Attribute::Compound(s))
