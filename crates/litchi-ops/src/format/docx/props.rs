@@ -627,7 +627,7 @@ fn default_value<'a>(props: &DocumentProps<'_>, index: usize) -> Option<NodeValu
         "color" => run(r, R_COLOR),
         "bold" => run(r, R_BOLD),
         "italic" => run(r, R_ITALIC),
-        "rtl" => r.right_to_left.map(NodeValue::Bool),
+        "rtl" => p.bidi.map(NodeValue::Bool),
         "alignment" => paragraph_value(p, None, P_ALIGN),
         "spaceBefore" => paragraph_value(p, None, P_SPACE_BEFORE),
         "spaceAfter" => paragraph_value(p, None, P_SPACE_AFTER),

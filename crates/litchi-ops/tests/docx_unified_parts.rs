@@ -638,6 +638,31 @@ fn story_paragraphs_and_runs_are_read_and_written() {
 }
 
 #[test]
+fn document_direction_reads_paragraph_bidi_and_removes_legacy_run_rtl() {
+    let mut edit = litchi_docx::Package::new().unwrap().edit().unwrap();
+    let xml = br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rtl/><w:i/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#;
+    edit.replace_part("/word/styles.xml", xml.to_vec()).unwrap();
+    let mut file = open(false, edit.commit().unwrap().package().to_bytes().unwrap());
+    let key = "docDefaults.rtl";
+    assert_eq!(property(&file, "/", key).as_deref(), Some("false"));
+    for rtl in [true, false] {
+        file = reopen(
+            &file
+                .set("/", litchi_ops::Props::from_wire([(key, rtl)]))
+                .unwrap(),
+            false,
+        );
+        assert_eq!(property(&file, "/", key), Some(rtl.to_string()));
+        let package = litchi_docx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let styles = package.style_catalog().unwrap().unwrap();
+        let defaults = styles.document_defaults().unwrap();
+        assert_eq!(defaults.paragraph.bidi, Some(rtl));
+        assert_eq!(defaults.run.right_to_left, None);
+        assert_eq!(defaults.run.italic, Some(true));
+    }
+}
+
+#[test]
 fn document_defaults_round_trip_separately_from_styles_and_metadata() {
     let values = [
         ("docDefaults.font", "Georgia"),

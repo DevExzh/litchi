@@ -668,7 +668,7 @@ crate::registry::registry! {
     default_property("docDefaults.color", RUN_PROPS[index_of(RUN_PROPS, "color")], Setter::RunColor),
     default_property("docDefaults.bold", RUN_PROPS[index_of(RUN_PROPS, "bold")], Setter::RunBold),
     default_property("docDefaults.italic", RUN_PROPS[index_of(RUN_PROPS, "italic")], Setter::RunItalic),
-    default_property("docDefaults.rtl", PropSpec::new("rtl", ValueType::Bool), Setter::RunDirection),
+    default_property("docDefaults.rtl", PropSpec::new("rtl", ValueType::Bool), Setter::ParagraphDirection),
     default_property("docDefaults.alignment", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "align")], Setter::ParagraphAlign),
     default_property("docDefaults.spaceBefore", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceBefore")], Setter::ParagraphSpaceBefore),
     default_property("docDefaults.spaceAfter", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceAfter")], Setter::ParagraphSpaceAfter),

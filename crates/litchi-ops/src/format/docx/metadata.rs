@@ -72,8 +72,11 @@ impl Docx {
                     | Setter::ParagraphLineSpacing => {
                         setter.apply_paragraph(&mut defaults.paragraph, value)
                     },
-                    Setter::RunDirection => {
-                        defaults.run.right_to_left = super::setters::bool_value(value)?;
+                    Setter::ParagraphDirection => {
+                        // OfficeCLI uses bidi in the default paragraph properties
+                        // (ECMA-376 §17.7.5.2) and removes the legacy run flag.
+                        defaults.paragraph.bidi = super::setters::bool_value(value)?;
+                        defaults.run.right_to_left = None;
                         Ok(())
                     },
                     _ => setter.apply_run(&mut defaults.run, value),

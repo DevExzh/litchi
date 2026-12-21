@@ -210,7 +210,8 @@ Like OfficeCLI, Litchi preserves theme references such as `w:asciiTheme`.
 Word gives each theme reference precedence over the explicit name for that
 slot, so a font change can appear in readback without changing the rendered
 text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
-size unchanged.
+size unchanged. `docDefaults.rtl` controls paragraph direction. Writing it
+also removes any legacy direction flag from the default run properties.
 
 ## Legacy DOCX form fields
 
