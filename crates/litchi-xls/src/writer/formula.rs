@@ -376,10 +376,13 @@ impl Rpn {
         Ok(())
     }
 
+    fn ends_in_reference_operator(&self) -> bool {
+        !self.bytes.is_empty() && matches!(self.pending.as_slice(), [] | [Ptg::Paren])
+    }
+
     fn require_reference(&self) -> Result<(), Error> {
-        // An empty pending list after a flush ends in a reference operator.
         if matches!(self.pending.last(), Some(Ptg::Ref(_) | Ptg::Range))
-            || (self.pending.is_empty() && !self.bytes.is_empty())
+            || self.ends_in_reference_operator()
         {
             Ok(())
         } else {
@@ -453,7 +456,7 @@ impl FormulaTokenizer {
 
     pub(crate) fn compile_cell(&self, formula: &str) -> Result<Vec<u8>, Error> {
         let mut output = self.parse(formula)?;
-        if output.pending.is_empty() && !output.bytes.is_empty() {
+        if output.ends_in_reference_operator() {
             // PtgMemFunc supplies the value class for a reference at the
             // root of a cell formula ([MS-XLS] 2.5.198.3 and 2.5.198.72).
             let length = u16::try_from(output.bytes.len())
@@ -747,7 +750,13 @@ impl FormulaTokenizer {
             " " | "," => {
                 output.flush()?;
                 // PtgIsect and PtgUnion ([MS-XLS] 2.5.198.25).
-                output.bytes.push(if op == " " { 0x0f } else { 0x10 });
+                if op == " " {
+                    output.bytes.push(0x0f);
+                } else {
+                    output.bytes.push(0x10);
+                    // Preserve the union as one argument in spreadsheet applications.
+                    output.push(Ptg::Paren);
+                }
                 return Ok(());
             },
             ":" => Ptg::Range,
@@ -1458,13 +1467,16 @@ mod tests {
             );
             assert_round_trip(formula, &tokens);
         }
-        for (expr, opcode) in [("SUM(A1 B1)", 0x0f), ("SUM((A1,B1))", 0x10)] {
+        for (expr, suffix) in [
+            ("SUM(A1 B1)", &[0x0f, 0x42, 1, 4, 0][..]),
+            ("SUM((A1,B1))", &[0x10, 0x15, 0x42, 1, 4, 0]),
+        ] {
             assert!(matches!(
                 tokenizer.tokenize(expr),
                 Err(Error::InvalidFormula(_))
             ));
             let bytes = tokenizer.compile_cell(expr).unwrap();
-            assert_eq!(&bytes[10..], &[opcode, 0x42, 1, 4, 0]);
+            assert_eq!(&bytes[10..], suffix);
         }
         for invalid in [
             "1 2",
