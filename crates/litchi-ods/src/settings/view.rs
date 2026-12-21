@@ -19,6 +19,7 @@ pub struct SheetView {
     pub zoom: Option<u16>,
     /// Whether the grid is visible.
     pub grid: Option<bool>,
+    zoom_type: Option<u16>,
     modes: [bool; 2],
     splits: [u32; 2],
 }
@@ -45,6 +46,15 @@ pub struct View {
 }
 
 impl View {
+    /// Return an explicit percentage only for Calc's percentage zoom mode.
+    pub fn zoom(&self, name: &str) -> Option<u16> {
+        let sheet = self.sheet(name);
+        match sheet.and_then(|v| v.zoom_type).or(self.defaults.zoom_type) {
+            None | Some(0) => sheet.and_then(|v| v.zoom).or(self.defaults.zoom),
+            _ => None,
+        }
+    }
+
     /// Per-sheet overrides, indexed by the exact table name.
     pub fn sheet(&self, name: &str) -> Option<&SheetView> {
         self.sheets.get(*self.names.get(name)?)
@@ -82,7 +92,8 @@ impl View {
                         )
                     };
                     match (depth, tag.local_name().as_ref()) {
-                        (1, b"document-settings") | (2, b"settings") if office => {},
+                        (1, b"document-settings" | b"document") | (2, b"settings") if office => {},
+                        (2, b"body") if office => break,
                         (3, b"config-item-set")
                             if config && name()?.as_deref() == Some("ooo:view-settings") => {},
                         (4, b"config-item-map-indexed")
@@ -118,6 +129,7 @@ impl View {
                                 "HasColumnRowHeaders" if depth == 6 => {
                                     view.headings = value.parse().ok()
                                 },
+                                "ZoomType" => target.zoom_type = value.parse().ok(),
                                 "ZoomValue" => target.zoom = value.parse().ok(),
                                 "ShowGrid" => target.grid = value.parse().ok(),
                                 "HorizontalSplitMode" => target.modes[0] = value == "2",

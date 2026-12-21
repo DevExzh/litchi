@@ -299,6 +299,14 @@ impl Ods {
         }
     }
 
+    pub(super) fn format_xml(&self) -> Result<&str> {
+        match self.flat_bytes() {
+            Some(bytes) => std::str::from_utf8(bytes)
+                .map_err(|_| Error::new(Code::CorruptFile, "invalid flat spreadsheet encoding")),
+            None => self.content_xml(),
+        }
+    }
+
     /// The `content.xml` annotations are parsed from. A flat spreadsheet's
     /// annotations are not projected.
     pub(crate) fn content_xml(&self) -> Result<&str> {

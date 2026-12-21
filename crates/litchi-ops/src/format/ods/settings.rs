@@ -123,16 +123,7 @@ pub(super) fn set(file: &Ods, props: &Props<'_>, limits: &SemanticLimits) -> Res
         )
         .with_format(FileFormat::Ods));
     }
-    let mut settings = if file.flat_bytes().is_some() {
-        file.materialized()?
-            .workbook()
-            .map_err(odf_error)?
-            .settings()
-            .cloned()
-    } else {
-        file.calculation()?.cloned()
-    }
-    .unwrap_or_default();
+    let mut settings = file.calculation()?.cloned().unwrap_or_default();
     let mut date_set = false;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -193,10 +184,20 @@ pub(super) fn set(file: &Ods, props: &Props<'_>, limits: &SemanticLimits) -> Res
             })
             .map_err(|e| e.with_format(FileFormat::Ods))?;
     }
-    let mut edit = file.leaf_edit()?;
+    let publication = |error: Error| {
+        if file.flat_bytes().is_some()
+            && matches!(error.code(), Code::CorruptFile | Code::InvalidValue)
+        {
+            error.caused_by_argument(Code::UnsupportedCapability)
+                .with_suggestion("save the spreadsheet as a packaged ODS file before editing calculation settings")
+        } else {
+            error
+        }
+    };
+    let mut edit = file.leaf_edit().map_err(publication)?;
     edit.set_settings(Some(&settings))
-        .map_err(|e| write::odf_leaf(e, Code::InvalidValue))?;
-    write::finish(file, edit, props.len(), limits)
+        .map_err(|e| publication(write::odf_leaf(e, Code::InvalidValue)))?;
+    write::finish(file, edit, props.len(), limits).map_err(publication)
 }
 
 // A missing or unrecognized optional view leaves ordinary sheet and
@@ -217,7 +218,11 @@ impl Ods {
                         )
                         .ok()?
                     },
-                    OdsOwner::Flat(_) => return None,
+                    OdsOwner::Flat(_) => litchi_ods::settings::View::parse(
+                        self.format_xml().ok()?,
+                        self.odf_options().xml_limits_value(),
+                    )
+                    .ok()?,
                 };
                 Some(Box::new(view))
             })
@@ -232,9 +237,8 @@ pub(super) fn sheet_value(
 ) -> Option<Value<'static>> {
     let sheet = view.sheet(name);
     match index {
-        1 => sheet
-            .and_then(|s| s.zoom)
-            .or(view.defaults.zoom)
+        1 => view
+            .zoom(name)
             .filter(|&zoom| zoom != 100)
             .map(|zoom| Value::Int(zoom.into())),
         2 => sheet

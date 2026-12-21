@@ -376,6 +376,8 @@ fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
       <c:config-item c:name="ActiveTable">A &amp; B</c:config-item>
       <c:config-item-map-named c:name="Tables">
       <c:config-item-map-entry c:name="A &amp; B">
+      <c:config-item c:name="ZoomType">2</c:config-item>
+      <c:config-item c:name="ZoomValue">125</c:config-item>
       <c:config-item c:name="HorizontalSplitMode">1</c:config-item>
       <c:config-item c:name="HorizontalSplitPosition">56</c:config-item>
       <c:config-item c:name="VerticalSplitMode">2</c:config-item>
@@ -385,6 +387,7 @@ fn sheet_view_freezes_only_fixed_splits_and_ignores_other_views() {
       </c:config-item-map-indexed></c:config-item-set></o:settings></o:document-settings>"#;
     let view = super::View::parse(xml, litchi_odf_common::XmlStreamLimits::default()).unwrap();
     assert_eq!(view.active.as_deref(), Some("A & B"));
+    assert_eq!(view.zoom("A & B"), None);
     assert_eq!(
         view.sheet("A & B").expect("sheet override").frozen(),
         (0, 3)
