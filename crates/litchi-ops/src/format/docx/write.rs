@@ -350,24 +350,15 @@ impl Docx {
         // Build the editor first. Besides preserving the signed exact-no-op
         // exception and refusing read-only handles, this makes an empty
         // property list honor the same security policy as a non-empty write.
-        // Core document properties on `/` or `/metadata`; the
-        // metadata route applies the same edit policy without building a
-        // main-document editor.
         let props = if crate::format::metadata::is_target(target)
             || crate::format::metadata::is_root(target)
         {
             let props = Props::from_props(props)?;
-            if crate::format::metadata::is_root(target)
-                && props
-                    .iter()
-                    .any(|(key, _)| super::metadata::is_default(key.as_str()))
-            {
-                return self
-                    .set_defaults(&props, snapshot_budget)
-                    .map(O::from_commit);
-            }
-            if Self::is_metadata_set(target, &props) {
+            if crate::format::metadata::is_target(target) {
                 return O::metadata(self, &props, snapshot_budget);
+            }
+            if !props.is_empty() {
+                return self.set_root(props, snapshot_budget);
             }
             Ok(props)
         } else {

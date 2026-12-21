@@ -428,9 +428,7 @@ impl<'a> Props<'a> {
         match self {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
-            Self::Document(props) => document(&props.metadata, index)
-                .or_else(|| extended(props.app.as_ref()?, index))
-                .or_else(|| default_value(props, index)),
+            Self::Document(props) => props.value(index),
             Self::Paragraph { docx, props, id } => match index {
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
@@ -595,6 +593,14 @@ pub(crate) struct DocumentProps<'a> {
     metadata: Metadata,
     app: Option<litchi_ooxml_common::properties::app::Props>,
     defaults: OnceLock<Option<Box<Defaults>>>,
+}
+
+impl<'a> DocumentProps<'a> {
+    fn value(&self, index: usize) -> Option<NodeValue<'a>> {
+        document(&self.metadata, index)
+            .or_else(|| extended(self.app.as_ref()?, index))
+            .or_else(|| default_value(self, index))
+    }
 }
 
 fn default_value<'a>(props: &DocumentProps<'_>, index: usize) -> Option<NodeValue<'a>> {
