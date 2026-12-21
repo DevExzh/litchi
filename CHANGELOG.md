@@ -415,6 +415,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi` and `litchi-ops` now offer `odf-encryption` and `odf-sign` separately. OpenDocument crates keep both capabilities by default, and DOC-only builds no longer pull in OOXML encryption.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
 - Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.
