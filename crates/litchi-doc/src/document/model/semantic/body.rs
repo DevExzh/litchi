@@ -242,6 +242,25 @@ impl Document {
             .get_or_init(|| spans.into_boxed_slice()))
     }
 
+    /// Identify supplied flags only when a paragraph formatting view needs
+    /// to distinguish implicit defaults from explicit false values.
+    #[must_use]
+    pub fn paragraph_flags(&self, paragraph: &Paragraph) -> crate::parts::pap::ParagraphFlags {
+        use crate::parts::pap::ParagraphFlags;
+
+        let mut flags = ParagraphFlags::default();
+        if let Some(range) = paragraph.cp_range()
+            && let Some(table) = &self.0.pap_bin_table
+            && let Some(run) =
+                table.paragraph_run_for_text(range.start(), range.end(), self.text_in_range(range))
+        {
+            flags = ParagraphFlags::from_sprm(&run.direct_grpprl);
+        }
+        self.stylesheet().map_or(flags, |sheet| {
+            flags.with_style(sheet, paragraph.properties().style_index)
+        })
+    }
+
     /// Stored text in the given document-wide UTF-16 character range.
     #[must_use]
     pub fn text_in_range(&self, range: crate::CpRange) -> &str {

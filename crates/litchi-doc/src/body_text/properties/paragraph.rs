@@ -2,7 +2,7 @@
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
-use crate::parts::pap::{Justification, ParagraphProperties};
+use crate::parts::pap::{Justification, ParagraphFlag, ParagraphProperties};
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
@@ -16,6 +16,10 @@ use litchi_core::Position;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParagraphValue {
+    /// A Boolean paragraph setting, such as sprmPFWidowControl (0x2431).
+    Flag(ParagraphFlag, bool),
+    /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
+    OutlineLevel(u8),
     /// Logical alignment.
     Alignment(Justification),
     /// Space above the paragraph.
@@ -41,6 +45,8 @@ impl ParagraphValue {
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
     fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Flag(flag, _) => flag.opcodes(),
+            Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
             Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
@@ -56,10 +62,12 @@ impl ParagraphValue {
     fn encode(self, output: &mut Vec<u8>) -> Result<()> {
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
-            Self::KeepNext(value) | Self::KeepLines(value) | Self::PageBreakBefore(value) => {
-                output.push(u8::from(value))
-            },
+            Self::Flag(_, value)
+            | Self::KeepNext(value)
+            | Self::KeepLines(value)
+            | Self::PageBreakBefore(value) => output.push(u8::from(value)),
             Self::SpaceBefore(value) | Self::SpaceAfter(value) if value <= 31_680 => {
                 output.extend_from_slice(&value.to_le_bytes())
             },
@@ -86,6 +94,14 @@ impl ParagraphValue {
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
         match self {
+            Self::Flag(flag, v) => Ok(flag.value(p) == v),
+            // Heading styles 1 through 9 determine their own level ([MS-DOC] 2.6.2).
+            Self::OutlineLevel(v)
+                if !matches!(p.style_index, Some(1..=9))
+                    || p.style_index == Some(u16::from(v) + 1) =>
+            {
+                Ok(p.outline_level == Some(v))
+            },
             Self::Alignment(v) if horizontal => Ok(p.justification == v),
             Self::LeftIndent(v) if indent && p.indent_left_chars.is_none() => {
                 Ok(p.indent_left == Some(i32::from(v)))
@@ -198,10 +214,23 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
+        let flags = if values
+            .iter()
+            .any(|v| matches!(v, ParagraphValue::Flag(_, false)))
+        {
+            crate::parts::pap::ParagraphFlags::from_sprm(&direct)
+                .with_style(&sheet, properties.style_index)
+        } else {
+            Default::default()
+        };
         encoded.clear();
         remove.clear();
         for &value in values {
-            if !value.holds(&properties)? {
+            // A stored off must override Word's default even if the legacy
+            // Boolean projection already reads false for an omitted setting.
+            if !value.holds(&properties)?
+                || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
+            {
                 value.encode(&mut encoded)?;
                 remove.extend_from_slice(value.opcodes());
             }
