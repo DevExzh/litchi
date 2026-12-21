@@ -41,6 +41,9 @@ pub mod effects;
 /// edited in place.
 pub mod catalog;
 
+mod defaults;
+pub use defaults::Defaults;
+
 /// Semantic kind of a Word style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]

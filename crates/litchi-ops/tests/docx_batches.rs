@@ -3369,3 +3369,76 @@ fn story_group_metadata_retains_snapshot_charge_and_validates_the_last_story() {
         original
     );
 }
+
+#[test]
+fn mixed_root_set_is_one_reversible_step_and_failed_groups_publish_nothing() {
+    for eager in [false, true] {
+        let file = open(eager);
+        let input = items(
+            r#"[
+            {"command":"set","path":"/","props":{"title":"Sample","docDefaults.bold":true}},
+            {"command":"set","path":"/","props":{"title":"Rejected","docDefaults.alignment":"sideways"}},
+            {"command":"set","path":"/","props":{"docDefaults.bold":false,"contentType":"unsupported"}}
+        ]"#,
+        );
+        let error = file.batch(&input, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.item(), Some(1));
+        assert_eq!(file.to_bytes().unwrap(), bytes());
+
+        let commit = file.batch(&input, BatchMode::BestEffort).unwrap();
+        assert_eq!(commit.diagnostics().operations(), 1);
+        assert!(applied(&commit.value()[0]).changed);
+        failed(&commit.value()[1], 1, Code::InvalidValue);
+        failed(&commit.value()[2], 2, Code::UnsupportedProperty);
+        let replay = commit.patch().apply(&file).unwrap();
+        assert_eq!(
+            layout_value(&replay, "/", "title").as_deref(),
+            Some("Sample")
+        );
+        assert_eq!(
+            layout_value(&replay, "/", "docDefaults.bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&replay)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes()
+        );
+    }
+}
+
+#[test]
+fn document_defaults_create_a_reversible_styles_part() {
+    let input = items(
+        r#"[
+        {"command":"set","path":"/","props":{"docDefaults.spaceAfter":"6pt"}},
+        {"command":"set","path":"/","props":{"docDefaults.bold":false,"title":"Sample"}}
+    ]"#,
+    );
+    for eager in [false, true] {
+        let file = open(eager);
+        let commit = file.batch(&input, BatchMode::Atomic).unwrap();
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let root = saved.get("/").unwrap();
+        for (key, value) in [
+            ("title", "Sample"),
+            ("docDefaults.spaceAfter", "6pt"),
+            ("docDefaults.bold", "false"),
+        ] {
+            let prop = root
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(prop.to_string(), value, "{key}");
+        }
+        let original = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(original.to_bytes().unwrap(), bytes());
+    }
+}
