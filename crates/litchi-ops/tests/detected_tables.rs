@@ -2,7 +2,7 @@
 #![cfg(all(feature = "xls", feature = "xlsb", feature = "xlsx"))]
 
 use litchi_core::FileFormat;
-use litchi_ops::{BatchItem, Code, File, Key, OpenOptions, SourceMode, props};
+use litchi_ops::{BatchItem, Code, File, Key, OpenOptions, Props, SourceMode, props};
 
 fn paths(file: &File, selector: &str) -> Vec<String> {
     file.query(selector)
@@ -33,7 +33,7 @@ fn assert_xls_table_noop(file: &File, selector: &str) {
 fn replace(selector: &str) -> BatchItem<'_> {
     let mut item = BatchItem::new("set");
     item.path = Some(selector.into());
-    item.props = Some(props! {Key::wire("find") => "a", Key::wire("replace") => "Z"});
+    item.props = Some(Props::from_wire([("find", "a"), ("replace", "Z")]));
     item
 }
 
