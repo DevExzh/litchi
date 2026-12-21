@@ -141,14 +141,15 @@ fn xls_capabilities_expose_write_surface() {
         .element(litchi_ops::ElementKind::Cell)
         .expect("XLS cell capability");
     assert!(cell.operations().set);
+    assert!(cell.operations().add);
     assert!(cell.operations().remove);
-    for key in ["value", "clear"] {
+    for key in ["value", "clear", "locked"] {
         let property = cell
             .property(litchi_ops::Key::wire(key))
             .unwrap_or_else(|| panic!("{key}"));
         assert!(!property.get(), "XLS {key} is write-only");
         assert!(property.set(), "XLS {key} is settable");
-        assert!(!property.add(), "XLS {key} is not an add payload");
+        assert!(property.add(), "XLS {key} is an add payload");
     }
     let sheet = caps
         .element(litchi_ops::ElementKind::Sheet)

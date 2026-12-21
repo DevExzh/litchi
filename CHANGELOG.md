@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.
 - PPTX can read the default body font and edit slide size, numbering, reading direction, compatibility mode, privacy on save, printing and slideshow playback. Resizing keeps shapes in place at their original size.
 - PPT edits can create, change and clear photo album settings for grayscale pictures, captions, layout and frame shape.
+- XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
 - In XLSX, XLSB and XLS, `table` finds declared tables and read-only blocks inferred from headers. `table[N]`, `table[last()]` and `listobject` select only declared tables. Use `detectedtable` for inferred blocks only.
 - DOCX, PPTX and XLSX charts support appending series, setting bubble sizes and assigning secondary axes. Series formatting also works in XLSB.

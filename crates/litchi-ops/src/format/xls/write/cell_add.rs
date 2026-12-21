@@ -1,0 +1,200 @@
+//! Insert an XLS cell without overwriting a stored record. The native
+//! inventory checks occupancy even for blanks and packed cells.
+
+use litchi_core::selector::{CellRef, Path, Predicate, Step};
+use litchi_core::{FileFormat, Position};
+
+use super::super::{feature_write, structure};
+use super::{
+    CELL_WRITE_TABLE, CellAssignment, CellSetter, Item, NativeValue, Nav, Node, Reference,
+    SemanticLimits, WriteCommit, Xls, admit_cell_property, duplicate_cell_property, finish_commit,
+    formula_error, native_edit_error, snapshot_limit,
+};
+use crate::error::{Code, Error, Result};
+use crate::format::workbook::Label;
+use crate::new_node::NewNode;
+use crate::path::PathArg;
+use crate::placement::Placement;
+use crate::props::Props;
+use crate::registry::{Access, Operation};
+use crate::value::Scalar;
+
+fn invalid(code: Code, message: &'static str) -> Error {
+    Error::new(code, message).with_format(FileFormat::Xls)
+}
+
+fn bad_ref() -> Error {
+    invalid(Code::InvalidValue, "ref must be one cell in A1:IV65536").with_property_wire("ref")
+}
+
+/// A sheet or row without an explicit address selects its first unoccupied
+/// column. Resolve against the edit's own snapshot, without building a grid.
+fn destination(
+    edit: &litchi_xls::Edit,
+    parent: &Node<'_>,
+    address: Option<CellRef>,
+) -> Result<Reference> {
+    let (row, column) = match parent.item() {
+        Item::Sheet(sheet) if sheet.handle.is_grid() => (None, None),
+        Item::Row(row) => (Some(row.index), None),
+        Item::Cell(cell) => {
+            let (row, column) = cell.at();
+            (Some(row), Some(column))
+        },
+        _ => {
+            return Err(invalid(
+                Code::UnsupportedType,
+                "add a cell under a worksheet, row or cell",
+            ));
+        },
+    };
+    if let Some(at) = address
+        && (row.is_some_and(|r| r != at.row()) || column.is_some_and(|c| c != at.column()))
+    {
+        return Err(invalid(
+            Code::InvalidArgument,
+            "ref disagrees with the cell or row parent",
+        )
+        .with_property_wire("ref"));
+    }
+    let row = row.or(address.map(CellRef::row)).unwrap_or(0);
+    let column = column.or(address.map(CellRef::column));
+    // [MS-XLS] 2.5.209 (Ref8U) restricts column indices to 0 through 255.
+    for col in column.unwrap_or(0)..=column.unwrap_or(u32::from(u8::MAX)) {
+        let at = Reference::new(row, col).map_err(|_| bad_ref())?;
+        if edit
+            .source_cell(parent.sheet_position(), at)
+            .map_err(native_edit_error)?
+            .is_none()
+        {
+            return Ok(at);
+        }
+    }
+    if column.is_some() {
+        return Err(invalid(
+            Code::InvalidArgument,
+            "use set to change an occupied cell",
+        ));
+    }
+    Err(invalid(Code::OutOfRange, "the row has no free cell"))
+}
+
+pub(crate) fn add_cell(
+    file: &Xls,
+    parent: &PathArg<'_>,
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, Path<'static>)> {
+    file.admit_edit()?;
+    if !matches!(node.placement(), None | Some(Placement::End)) {
+        return Err(invalid(
+            Code::InvalidArgument,
+            "use ref or a cell path to place an XLS cell",
+        ));
+    }
+    let parent = crate::path::resolve::get(&Nav::coordinates(file), parent)?;
+    let sheet = parent.sheet_position();
+    let mut address = None;
+    let mut payload = Props::new();
+    let mut format = Props::new();
+    let mut fill = None;
+    let mut clear = false;
+    for (key, value) in node.props().iter() {
+        let (_, entry) = CELL_WRITE_TABLE
+            .resolve(key.as_str())
+            .map_err(|e| e.with_format(FileFormat::Xls))?;
+        match entry.access {
+            Access::Add(CellSetter::Reference) => {
+                if address.is_some() {
+                    return Err(duplicate_cell_property("ref"));
+                }
+                address = Some(
+                    CellRef::parse(value.as_text().ok_or_else(bad_ref)?.trim())
+                        .ok_or_else(bad_ref)?,
+                );
+            },
+            Access::SetAndAdd(CellSetter::Value | CellSetter::Formula) => {
+                payload.push(key.reborrow(), value.reborrow());
+            },
+            // A new cell starts empty. Clear alone inserts a stored blank.
+            Access::SetAndAdd(CellSetter::Clear) => {
+                if clear {
+                    return Err(duplicate_cell_property("clear"));
+                }
+                clear = entry.prepare(Operation::Add, value, |_, value| {
+                    if matches!(value, Some(Scalar::Bool(true))) {
+                        Ok(true)
+                    } else {
+                        Err(invalid(Code::InvalidValue, "clear must be true")
+                            .with_property_wire("clear"))
+                    }
+                })?;
+            },
+            // An explicit pattern takes precedence over the default solid
+            // pattern of a bare fill, regardless of property order.
+            Access::SetAndAdd(CellSetter::Fill) => {
+                if fill.replace((key, value)).is_some() {
+                    return Err(duplicate_cell_property("fill"));
+                }
+            },
+            Access::SetAndAdd(_) => format.push(key.reborrow(), value.reborrow()),
+            _ => {
+                return Err(invalid(
+                    Code::UnsupportedProperty,
+                    "this property cannot be added to an XLS cell",
+                )
+                .with_property_wire(entry.spec.name));
+            },
+        }
+    }
+    if let Some((key, value)) = fill {
+        format.push(key.reborrow(), value.reborrow());
+    }
+    if payload.is_empty() && format.is_empty() && !clear {
+        return Err(invalid(
+            Code::MissingProperty,
+            "add a value, formula or formatting to the cell",
+        ));
+    }
+    let payload = admit_cell_property(&payload, limits)?;
+    let format = admit_cell_property(&format, limits)?;
+    let staged = payload.staged_bytes.saturating_add(format.staged_bytes);
+    structure::admit(1, staged, limits)?;
+    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+    let mut edit = file.editable_package()?.edit().map_err(native_edit_error)?;
+    let at = destination(&edit, &parent, address)?;
+    match payload.assignment {
+        CellAssignment::Formula(expression) => edit
+            .insert_formula(sheet, at, &expression)
+            .map_err(formula_error)?,
+        CellAssignment::Value(value) => edit
+            .insert_cell(sheet, at, value)
+            .map_err(native_edit_error)?,
+        CellAssignment::Clear | CellAssignment::Noop => edit
+            .insert_cell(sheet, at, NativeValue::Blank)
+            .map_err(native_edit_error)?,
+        CellAssignment::Format(_) => unreachable!("formatting was collected separately"),
+    }
+    let native = edit.commit().map_err(native_edit_error)?;
+    let commit = if let CellAssignment::Format(change) = format.assignment {
+        let charge = native.patch().retained_bytes();
+        if charge > limits.max_snapshot_bytes() {
+            return Err(snapshot_limit(charge, limits.max_snapshot_bytes()));
+        }
+        let styled = native
+            .with_cell_appearance(&[(sheet, at)], &change)
+            .map_err(feature_write::native)?;
+        file.publish_features(styled, limits)?
+    } else {
+        finish_commit(file, native, 1, limits)?
+    };
+    let path = Path::from_steps([
+        Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
+        Step::new(
+            Label::cell(at.column().into(), at.row().into())
+                .as_str()
+                .to_owned(),
+        ),
+    ]);
+    Ok((commit, path))
+}

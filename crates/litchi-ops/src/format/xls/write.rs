@@ -22,6 +22,9 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
+mod cell_add;
+pub(super) use cell_add::add_cell;
+
 /// The patch an XLS write step retains: a primary edit, a metadata edit or
 /// a worksheet-feature edit. Each exposes the exact package
 /// images the generic history compares.
@@ -565,7 +568,9 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
-        if matches!(entry.access, Access::Set(CellSetter::FontSize)) && !exact_font_size(value) {
+        if matches!(entry.access, Access::SetAndAdd(CellSetter::FontSize))
+            && !exact_font_size(value)
+        {
             return Err(Error::new(
                 Code::InvalidValue,
                 "XLS font size must be 1 through 409.55 points in steps of 0.05",
@@ -578,7 +583,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         // unsigned values that round-trip through f64 (including 2^63) while
         // refusing values that would be rounded. This exception is scoped to
         // the XLS value setter; other formats keep their scalar policy.
-        if matches!(entry.access, Access::Set(CellSetter::Value))
+        if matches!(entry.access, Access::SetAndAdd(CellSetter::Value))
             && let PropValue::Unsigned(value) = value
         {
             let number = *value as f64;
@@ -595,6 +600,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         }
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                CellSetter::Reference => unreachable!("ref is add-only"),
                 CellSetter::Value => {
                     let native = match value {
                         Some(value) => native_scalar(value)?,
@@ -864,7 +870,7 @@ pub(super) fn stage_format(
             }
         },
         CellSetter::FillBg => assign!(change.fill_background, "fillBg", style::rgb(value)),
-        CellSetter::Value | CellSetter::Clear | CellSetter::Formula => {},
+        CellSetter::Value | CellSetter::Clear | CellSetter::Formula | CellSetter::Reference => {},
     }
     Ok(())
 }
