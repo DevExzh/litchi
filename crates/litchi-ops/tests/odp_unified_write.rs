@@ -739,9 +739,11 @@ fn drawing_with_styles(styles: &str, objects: &str, common: &str) -> File {
 fn outline_colour_preserves_local_and_inherited_dashes() {
     use litchi_ops::Key;
     let file = drawing_with_styles(
-        r#"<style:style style:name="local" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="Fine"/></style:style>
-        <style:style style:name="inherited" style:family="graphic" style:parent-style-name="parent"/>
-        <style:style style:name="off" style:family="graphic" style:parent-style-name="parent"><style:graphic-properties draw:stroke="none"/></style:style>"#,
+        concat!(
+            r#"<style:style style:name="local" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="Fine"/></style:style>"#,
+            r#"<style:style style:name="inherited" style:family="graphic" style:parent-style-name="parent"/>"#,
+            r#"<style:style style:name="off" style:family="graphic" style:parent-style-name="parent"><style:graphic-properties draw:stroke="none"/></style:style>"#,
+        ),
         r#"<draw:rect draw:style-name="local"/><draw:rect draw:style-name="inherited"/><draw:rect draw:style-name="off"/><draw:rect draw:style-name="parent"/><draw:rect/>"#,
         r#"<style:style style:name="parent" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="Fine"/></style:style>"#,
     );
@@ -749,7 +751,7 @@ fn outline_colour_preserves_local_and_inherited_dashes() {
         let path = format!("/slide[1]/shape[{index}]");
         let edited = reopen(
             &file
-                .set(path.as_str(), props! {Key::wire("line") => "ff0000"})
+                .set(path.as_str(), props! { Key::wire("line") => "ff0000" })
                 .unwrap(),
         );
         let xml = content(&edited);
@@ -786,7 +788,10 @@ fn repeated_style_edits_preserve_identity_and_compact_percentages() {
     assert!(xml.contains("svg:stroke-opacity=\"30%\""));
     assert_eq!(prop(&edited, path, "style").as_deref(), Some("only"));
     let error = edited
-        .set("/slide[1]/shape[2]", props! {Key::wire("fill")=>"abcdef"})
+        .set(
+            "/slide[1]/shape[2]",
+            props! { Key::wire("fill") => "abcdef" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert!(prop(&open("odf/odp/tdf169979.odp"), path, "margin").is_none());
@@ -801,12 +806,12 @@ fn transformed_position_updates_both_coordinates_without_losing_rotation() {
         r#"<draw:custom-shape draw:transform="rotate (0.5) translate (3cm 5cm)"/>"#,
         "",
     );
-    let x = file.set(path, props! {Key::wire("x") => "2cm"}).unwrap();
+    let x = file.set(path, props! { Key::wire("x") => "2cm" }).unwrap();
     assert!(content(&x).contains("rotate (0.5) translate (2cm 5cm)"));
     let both = reopen(
         &x.set(
             path,
-            props! {Key::wire("x") => "1cm",Key::wire("y") => "-4cm"},
+            props! { Key::wire("x") => "1cm", Key::wire("y") => "-4cm" },
         )
         .unwrap(),
     );
@@ -827,7 +832,9 @@ fn presentation_writes_validate_each_key_and_undo_as_one_edit() {
         ("show.pause", "00:00:05", Code::InvalidValue),
         ("show.startPage", "missing", Code::InvalidValue),
     ] {
-        let error = file.set("/", props! {Key::wire(key)=>value}).unwrap_err();
+        let error = file
+            .set("/", props! { Key::wire(key) => value })
+            .unwrap_err();
         assert_eq!(error.code(), code, "{key}");
         assert_eq!(error.property_wire(), Some(key));
     }
@@ -835,7 +842,7 @@ fn presentation_writes_validate_each_key_and_undo_as_one_edit() {
         .edit(|tx| {
             tx.set(
                 "/",
-                props! {Key::wire("title")=>"Together",Key::wire("show.loop")=>true},
+                props! { Key::wire("title") => "Together", Key::wire("show.loop") => true },
             )?;
             Ok(())
         })
@@ -851,10 +858,14 @@ fn presentation_writes_validate_each_key_and_undo_as_one_edit() {
 fn matching_batch_edits_share_one_style_and_keep_nested_references() {
     use litchi_ops::Key;
     let file = drawing_with_styles(
-        r#"<style:style style:name="both" style:family="graphic"/>
-        <style:style style:name="nested" style:family="graphic"/>"#,
-        r#"<draw:rect draw:style-name="both"/><draw:rect draw:style-name="both"/>
-        <draw:rect draw:style-name="nested"/><draw:g><draw:rect draw:style-name="n&#101;sted"/></draw:g>"#,
+        concat!(
+            r#"<style:style style:name="both" style:family="graphic"/>"#,
+            r#"<style:style style:name="nested" style:family="graphic"/>"#,
+        ),
+        concat!(
+            r#"<draw:rect draw:style-name="both"/><draw:rect draw:style-name="both"/>"#,
+            r#"<draw:rect draw:style-name="nested"/><draw:g><draw:rect draw:style-name="n&#101;sted"/></draw:g>"#,
+        ),
         "",
     );
     let commit = file
@@ -862,7 +873,7 @@ fn matching_batch_edits_share_one_style_and_keep_nested_references() {
             for index in 1..=3 {
                 tx.set(
                     format!("/slide[1]/shape[{index}]").as_str(),
-                    props! {Key::wire("fill") => "ABCDEF"},
+                    props! { Key::wire("fill") => "ABCDEF" },
                 )?;
             }
             Ok(())
@@ -881,9 +892,11 @@ fn matching_batch_edits_share_one_style_and_keep_nested_references() {
 fn connectors_report_presets_and_preserve_custom_glue_points() {
     let file = drawing_with_styles(
         "",
-        r#"<draw:rect draw:id="a"/>
-        <draw:connector draw:start-shape="a" draw:end-shape="a" draw:end-glue-point="7"/>
-        <draw:connector draw:type="line"/><draw:connector draw:type="lines"/>"#,
+        concat!(
+            r#"<draw:rect draw:id="a"/>"#,
+            r#"<draw:connector draw:start-shape="a" draw:end-shape="a" draw:end-glue-point="7"/>"#,
+            r#"<draw:connector draw:type="line"/><draw:connector draw:type="lines"/>"#,
+        ),
         "",
     );
     for (i, expected) in [(1, "elbow"), (2, "straight"), (3, "elbow")] {
@@ -911,7 +924,7 @@ fn indented_flat_styles_support_graphic_and_text_edits() {
         &file
             .set(
                 path,
-                props! {Key::wire("fill") => "AABBCC",Key::wire("bold") => true},
+                props! { Key::wire("fill") => "AABBCC", Key::wire("bold") => true },
             )
             .unwrap_or_else(|e| panic!("{}", e.message())),
     );
