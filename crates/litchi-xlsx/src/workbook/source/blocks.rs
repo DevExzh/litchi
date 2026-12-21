@@ -367,11 +367,27 @@ impl SourceWorksheet {
         )
     }
 
+    /// Printed sections, page setup and break metadata outside the cell grid.
+    pub fn print_details(&self) -> Result<crate::sheet::settings::PrintDetails> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet::settings::print::details(blocks.xml())),
+        )
+    }
+
     /// Printed page orientation and odd-page text outside the cell grid.
     pub fn print_settings(&self) -> Result<litchi_sheet::print::Settings> {
         self.finish_result(
             self.blocks()
                 .and_then(|blocks| crate::sheet::settings::print::read(blocks.xml())),
+        )
+    }
+
+    /// Read active sheet protection and its original verifier text.
+    pub fn protection_details(&self) -> Result<crate::sheet_protection::ProtectionDetails> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet_protection::details(blocks.xml())),
         )
     }
 

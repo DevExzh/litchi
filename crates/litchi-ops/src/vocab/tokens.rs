@@ -793,6 +793,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `workbook.showObjects`.
+    ShowObjects {
+        /// `all`
+        All => "all",
+        /// `placeholders`
+        Placeholders => "placeholders",
+        /// `none`
+        None => "none",
+    }
+}
+token_enum! {
     /// The values of `slideSize`.
     SlideSize {
         /// `widescreen`
@@ -1574,4 +1585,5 @@ pub mod tc {
 
 pub mod workbook {
     pub use super::CalcMode;
+    pub use super::ShowObjects;
 }

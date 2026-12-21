@@ -16,8 +16,8 @@ use litchi_ooxml_common::mce::{Capabilities, Limits, Name, process_markup_compat
 
 use super::model::{
     Conformance, Metadata, ProtectedRange, ProtectedRangeCollection, ProtectedRangeSource,
-    Protection, ProtectionPasswordVerifier, ProtectionRangeReference, ProtectionRangeReferenceKind,
-    ProtectionRangeSqref, StrongProtectionPasswordVerifier,
+    Protection, ProtectionDetails, ProtectionPasswordVerifier, ProtectionRangeReference,
+    ProtectionRangeReferenceKind, ProtectionRangeSqref, StrongProtectionPasswordVerifier,
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
@@ -60,6 +60,16 @@ struct PendingRange {
 
 /// Parse protection metadata from a complete worksheet XML part.
 pub fn parse_protection(xml: &[u8]) -> Result<Metadata> {
+    parse(xml, None)
+}
+
+pub(crate) fn details(xml: &[u8]) -> Result<ProtectionDetails> {
+    let mut details = ProtectionDetails::default();
+    parse(xml, Some(&mut details))?;
+    Ok(details)
+}
+
+fn parse(xml: &[u8], details: Option<&mut ProtectionDetails>) -> Result<Metadata> {
     if xml.len() > MAX_XML_BYTES {
         return Err(invalid("worksheet XML is too large"));
     }
@@ -72,7 +82,7 @@ pub fn parse_protection(xml: &[u8]) -> Result<Metadata> {
         local_name: "protectedRanges".into(),
     });
     let validated = process_markup_compatibility(xml, &capabilities, &Limits::default())?;
-    parse_selected(validated.xml.as_ref())
+    parse_selected(validated.xml.as_ref(), details)
 }
 
 /// Where the sheet-protection reader is relative to the root element.
@@ -98,7 +108,7 @@ enum RootPhase {
     Closed,
 }
 
-fn parse_selected(xml: &[u8]) -> Result<Metadata> {
+fn parse_selected(xml: &[u8], mut details: Option<&mut ProtectionDetails>) -> Result<Metadata> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut metadata = Metadata::default();
@@ -165,8 +175,12 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                     if metadata.sheet_protection.is_some() {
                         return Err(invalid("duplicate sheetProtection element"));
                     }
-                    metadata.sheet_protection =
-                        Some(parse_sheet_protection(&element, decoder, resolver)?);
+                    metadata.sheet_protection = Some(parse_sheet_protection(
+                        &element,
+                        decoder,
+                        resolver,
+                        details.take(),
+                    )?);
                     sheet_protection_depth = Some(depth);
                 } else if depth == 2
                     && spreadsheet(&namespace)
@@ -242,8 +256,12 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                     if metadata.sheet_protection.is_some() {
                         return Err(invalid("duplicate sheetProtection element"));
                     }
-                    metadata.sheet_protection =
-                        Some(parse_sheet_protection(&element, decoder, resolver)?);
+                    metadata.sheet_protection = Some(parse_sheet_protection(
+                        &element,
+                        decoder,
+                        resolver,
+                        details.take(),
+                    )?);
                 } else if element.local_name().as_ref() == b"protectedRange" {
                     let source = collection_source(
                         depth + 1,
@@ -456,6 +474,7 @@ fn parse_sheet_protection(
     element: &BytesStart<'_>,
     decoder: Decoder,
     resolver: &NamespaceResolver,
+    details: Option<&mut ProtectionDetails>,
 ) -> Result<Protection> {
     let mut value = Protection::default();
     let mut credential = RawCredential::default();
@@ -508,7 +527,17 @@ fn parse_sheet_protection(
             },
         }
     }
-    value.verifier = finish_credential(credential)?;
+    value.verifier = finish_credential(&mut credential)?;
+    if let Some(out) = details.filter(|_| value.sheet_locked()) {
+        out.protected = true;
+        out.password_hash = credential.password;
+        out.hash = credential.hash_value;
+        out.salt = credential.salt_value;
+        if let Some(ProtectionPasswordVerifier::Strong(strong)) = value.verifier() {
+            out.algorithm = Some(strong.algorithm_name().to_owned());
+            out.spin_count = Some(strong.spin_count());
+        }
+    }
     Ok(value)
 }
 
@@ -572,7 +601,7 @@ fn parse_pending_range(
     })
 }
 
-fn finish_range(range: PendingRange) -> Result<ProtectedRange> {
+fn finish_range(mut range: PendingRange) -> Result<ProtectedRange> {
     let sqref = range
         .sqref
         .ok_or_else(|| invalid("protectedRange is missing sqref"))?;
@@ -580,12 +609,12 @@ fn finish_range(range: PendingRange) -> Result<ProtectedRange> {
         source: range.source,
         name: range.name,
         sqref: parse_sqref(&sqref)?,
-        verifier: finish_credential(range.credential)?,
+        verifier: finish_credential(&mut range.credential)?,
         security_descriptor: range.security_descriptor,
     })
 }
 
-fn finish_credential(raw: RawCredential) -> Result<Option<ProtectionPasswordVerifier>> {
+fn finish_credential(raw: &mut RawCredential) -> Result<Option<ProtectionPasswordVerifier>> {
     let strong_present = raw.algorithm_name.is_some()
         || raw.hash_value.is_some()
         || raw.salt_value.is_some()
@@ -595,14 +624,14 @@ fn finish_credential(raw: RawCredential) -> Result<Option<ProtectionPasswordVeri
             "legacy password and strong hash metadata are mutually exclusive",
         ));
     }
-    if let Some(password) = raw.password {
+    if let Some(password) = raw.password.as_deref() {
         if password.len() != 4 || !password.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid(
                 "legacy password verifier must be four hexadecimal digits",
             ));
         }
         return Ok(Some(ProtectionPasswordVerifier::Legacy(
-            u16::from_str_radix(&password, 16)
+            u16::from_str_radix(password, 16)
                 .map_err(|_source| invalid("invalid legacy password verifier"))?,
         )));
     }
@@ -611,20 +640,24 @@ fn finish_credential(raw: RawCredential) -> Result<Option<ProtectionPasswordVeri
     }
     let algorithm_name = raw
         .algorithm_name
+        .take()
         .ok_or_else(|| invalid("strong verifier is missing algorithmName"))?;
     bounded_nonempty(&algorithm_name, "algorithmName")?;
     let hash_value = decode_base64(
-        &raw.hash_value
+        raw.hash_value
+            .as_deref()
             .ok_or_else(|| invalid("strong verifier is missing hashValue"))?,
         "hashValue",
     )?;
     let salt_value = decode_base64(
-        &raw.salt_value
+        raw.salt_value
+            .as_deref()
             .ok_or_else(|| invalid("strong verifier is missing saltValue"))?,
         "saltValue",
     )?;
     let spin_count = raw
         .spin_count
+        .as_deref()
         .ok_or_else(|| invalid("strong verifier is missing spinCount"))?
         .parse::<u32>()
         .map_err(|_source| invalid("invalid spinCount"))?;
@@ -1575,7 +1608,7 @@ mod xml_envelope_tests {
             "Ok",
         ];
         for ((label, input), expected) in inputs.iter().zip(expected) {
-            let actual = match super::parse_selected(input.as_bytes()) {
+            let actual = match super::parse_selected(input.as_bytes(), None) {
                 Ok(_) => "Ok".to_owned(),
                 Err(error) => format!("{error:?}"),
             };
