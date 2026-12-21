@@ -367,6 +367,7 @@ impl<'f> Node<'f> {
                 CELL_PROPS,
                 Props::Cell {
                     file: self.file,
+                    address: (self.sheet, cell.at.0, cell.at.1),
                     cell: cell.cell,
                     merge: self.cell_merge(cell)?,
                 },
@@ -513,6 +514,7 @@ pub(crate) enum Props<'a> {
     Sheet(&'a str, &'a Ods),
     Cell {
         file: &'a Ods,
+        address: (u32, u32, u32),
         cell: Option<&'a Cell>,
         merge: Option<(Rect, bool)>,
     },
@@ -564,23 +566,32 @@ impl<'a> Props<'a> {
                 0 => Some(Value::Text(Cow::Borrowed(*name))),
                 _ => super::settings::sheet_value(file.calc_view()?, name, index),
             },
-            Self::Cell { file, cell, merge } => match CellKey::at(index) {
+            Self::Cell {
+                file,
+                cell,
+                merge,
+                address: (sheet, r, c),
+            } => match CellKey::at(index) {
                 Some(key) => cell_value(*cell, *merge, key),
                 None => {
-                    let name = cell.as_ref()?.style_name.as_deref()?;
-                    let style = file.cell_formats()?.get(name)?;
-                    let text = &style.text;
-                    Some(match index {
-                        9 => Value::Bool(text.bold?),
-                        10 => Value::Bool(text.italic?),
-                        11 => Value::Text(Cow::Borrowed(text.font_family.as_deref()?)),
-                        12 => Value::Length(crate::value::Length::from_emu(
-                            (text.font_size_pt? * 12700.0).round() as i64,
-                        )),
-                        13 => super::features::color(text.color.as_deref()?)?,
-                        14 => super::features::color(style.cell.background.as_deref()?)?,
-                        15 => Value::Bool(style.cell.wrap?),
-                        _ => return None,
+                    let name = match cell.and_then(|cell| cell.style_name.as_deref()) {
+                        Some(name) => name,
+                        None => file.default_cell_style(*sheet, *r, *c).ok()??,
+                    };
+                    file.cell_formats()?.lineage(name).find_map(|style| {
+                        let text = &style.text;
+                        Some(match index {
+                            9 => Value::Bool(text.bold?),
+                            10 => Value::Bool(text.italic?),
+                            11 => Value::Text(Cow::Borrowed(text.font_family.as_deref()?)),
+                            12 => Value::Length(crate::value::Length::from_emu(
+                                (text.font_size_pt? * 12700.0).round() as i64,
+                            )),
+                            13 => super::features::color(text.color.as_deref()?)?,
+                            14 => super::features::color(style.cell.background.as_deref()?)?,
+                            15 => Value::Bool(style.cell.wrap?),
+                            _ => return None,
+                        })
                     })
                 },
             },

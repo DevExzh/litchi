@@ -265,10 +265,11 @@ impl RowEnds {
     /// The physical run covering `(row, column)`: what
     /// [`Sheet::cell`] returns, found by binary search over the row runs.
     pub(crate) fn cell<'s>(&self, sheet: &'s Sheet, row: usize, column: usize) -> Option<&'s Cell> {
-        // `Sheet::row` takes the first run whose end lies past `row`; the
-        // ends never decrease.
-        let physical = self.0.partition_point(|&end| end <= row);
-        sheet.rows.get(physical)?.cell(column)
+        self.row(sheet, row)?.cell(column)
+    }
+
+    pub(super) fn row<'s>(&self, sheet: &'s Sheet, row: usize) -> Option<&'s litchi_ods::Row> {
+        sheet.rows.get(self.0.partition_point(|&end| end <= row))
     }
 }
 

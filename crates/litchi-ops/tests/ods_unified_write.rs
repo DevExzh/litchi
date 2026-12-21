@@ -891,3 +891,196 @@ fn automatic_styles_are_shared_and_edits_leave_other_cells_alone() {
     assert_eq!(cell["font.size"], "14pt");
     assert!(json(&edited, "/Sheet1/A1")["format"]["font.italic"].is_null());
 }
+
+#[test]
+fn direct_format_keeps_column_number_format_and_padding() {
+    use litchi_ops::Key;
+    let file = open_bytes("libreoffice-core/sc/qa/unit/data/ods/formats.ods");
+    let edited = reopen(
+        &file
+            .set("/Sheet1/A1", props! {Key::wire("font.bold") => true})
+            .must(),
+    );
+    assert_eq!(text(&edited, "/Sheet1/A1"), "2,00");
+    let package = litchi_ods::Package::from_bytes(&edited.to_bytes().must()).unwrap();
+    let book = package.workbook().unwrap();
+    let name = book.sheets()[0]
+        .cell(0, 0)
+        .unwrap()
+        .style_name
+        .as_deref()
+        .unwrap();
+    let style = package.effective_cell_style(name).unwrap();
+    assert_eq!(style.data_style.as_deref(), Some("N2"));
+    assert_eq!(style.lineage, ["Default", name]);
+    assert_eq!(style.text.bold, Some(true));
+    let xml = book.content_xml();
+    let definition = xml
+        .split_once(&format!("style:name=\"{name}\""))
+        .unwrap()
+        .1
+        .split_once("</style:style>")
+        .unwrap()
+        .0;
+    assert_eq!(definition.matches("fo:padding-").count(), 4);
+}
+
+#[test]
+fn row_and_column_defaults_are_read_and_preserved_by_formatting() {
+    use litchi_ops::Key;
+    let xml = concat!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+        r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:automatic-styles>"#,
+        r##"<style:style style:name="Col" style:family="table-cell"><style:table-cell-properties fo:background-color="#11aa33"/></style:style>"##,
+        r#"<style:style style:name="Row" style:family="table-cell"><style:text-properties fo:font-style="italic"/></style:style>"#,
+        r#"<style:style style:name="Other" style:family="table-cell"><style:text-properties fo:font-weight="700" fo:font-size="0.5in"/></style:style>"#,
+        r#"</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S">"#,
+        r#"<table:table-column table:number-columns-repeated="3" table:default-cell-style-name="Col"/>"#,
+        r#"<table:table-row><table:table-cell table:number-columns-repeated="3"/></table:table-row>"#,
+        r#"<table:table-row table:default-cell-style-name="Row"><table:table-cell/><table:table-cell table:style-name="Other"/></table:table-row>"#,
+        r#"</table:table></office:spreadsheet></office:body></office:document-content>"#,
+    );
+    let package = litchi_ods::Builder::new().content_xml(xml).build().unwrap();
+    let file = litchi_ops::open_bytes(package.as_bytes().to_vec()).must();
+    assert_eq!(json(&file, "/S/C1")["format"]["fill"], "#11AA33");
+    assert_eq!(json(&file, "/S/A2")["format"]["font.italic"], true);
+    assert!(json(&file, "/S/A2")["format"]["fill"].is_null());
+    assert_eq!(json(&file, "/S/B2")["format"]["font.bold"], true);
+    assert_eq!(json(&file, "/S/B2")["format"]["font.size"], "36pt");
+    assert_eq!(
+        file.set("/S/B2", props! {Key::wire("font.italic")=>true})
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    let file = file
+        .set("/S/C1", props! {Key::wire("font.bold")=>true})
+        .must()
+        .set("/S/A2", props! {Key::wire("font.bold")=>true})
+        .must();
+    let file = reopen(&file);
+    assert_eq!(json(&file, "/S/C1")["format"]["fill"], "#11AA33");
+    assert_eq!(json(&file, "/S/A2")["format"]["font.italic"], true);
+    assert!(json(&file, "/S/A1")["format"]["font.bold"].is_null());
+}
+
+#[test]
+fn transparent_fills_are_explicit_and_alpha_is_never_dropped() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    let file = file
+        .set("/Sheet1/A1", props! {Key::wire("fill")=>"transparent"})
+        .must();
+    let package = litchi_ods::Package::from_bytes(&file.to_bytes().must()).unwrap();
+    assert!(
+        package
+            .workbook()
+            .unwrap()
+            .content_xml()
+            .contains(r#"fo:background-color="transparent""#)
+    );
+    assert_eq!(
+        json(&reopen(&file), "/Sheet1/A1")["format"]["fill"],
+        "#00000000"
+    );
+    for (key, color) in [
+        ("fill", "#FF000080"),
+        ("font.color", "#FF000080"),
+        ("font.color", "transparent"),
+    ] {
+        let err = file
+            .set("/Sheet1/B2", props! {Key::wire(key)=>color})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn add_never_replaces_an_occupied_cell() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>0})
+        .must()
+        .set("/Sheet1/B1", props! {Key::wire("formula")=>"1+2"})
+        .must()
+        .set("/Sheet1/C1", props! {Key::wire("font.bold")=>true})
+        .must()
+        .add(
+            "/Sheet1/C1",
+            NewNode::wire("comment").prop(Key::wire("text"), "note"),
+        )
+        .must()
+        .file;
+    for name in ["A1", "B1", "C1"] {
+        let err = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), name)
+                    .prop(Key::wire("value"), "lost"),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(err.suggestion(), Some("set the cell's properties instead"));
+    }
+}
+
+#[test]
+fn flat_view_and_calculation_write_report_their_actual_support() {
+    use litchi_ops::Key;
+    let lo = open_bytes("odfdo/tests/samples/test_flat_lo.fods");
+    assert_eq!(json(&lo, "/")["format"]["activeTab"], 1);
+    for file in [
+        lo,
+        open_bytes("odf/ods/grid-padding.fods"),
+        open_bytes("libreoffice-core/sc/qa/unit/data/functions/text/fods/encodeurl.fods"),
+    ] {
+        let error = file
+            .set("/", props! {Key::wire("calc.caseSensitive")=>false})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+}
+
+#[test]
+fn named_styles_are_preserved_as_parents() {
+    use litchi_ops::Key;
+    let file = open_bytes("odf/corpus/calc-two-sheets.ods")
+        .set("/sheet1/A1", props! { Key::wire("style") => "Heading" })
+        .must();
+    let file = reopen(
+        &file
+            .set(
+                "/sheet1/A1:B1",
+                props! {
+                    Key::wire("style") => "Heading",
+                    Key::wire("fill") => "#336699",
+                },
+            )
+            .must(),
+    );
+    let cell = &json(&file, "/sheet1/B1")["format"];
+    assert_eq!(cell["fill"], "#336699");
+    assert_eq!(cell["font.bold"], true);
+    assert_eq!(cell["font.size"], "24pt");
+    let file = file
+        .set("/sheet1/Z10", props! {Key::wire("font.italic") => true})
+        .must();
+    let package = litchi_ods::Package::from_bytes(&file.to_bytes().must()).unwrap();
+    let book = package.workbook().unwrap();
+    for (r, c, expected) in [(0, 0, "Heading"), (0, 1, "Heading"), (9, 25, "Default")] {
+        let name = book.sheets()[0]
+            .cell(r, c)
+            .unwrap()
+            .style_name
+            .as_deref()
+            .unwrap();
+        assert_eq!(
+            package.effective_cell_style(name).unwrap().lineage[0],
+            expected
+        );
+    }
+}

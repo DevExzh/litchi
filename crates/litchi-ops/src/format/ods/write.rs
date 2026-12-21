@@ -30,7 +30,7 @@ use super::spec::{
     CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CellSetter, CommentSetter, Kind, MERGE_WRITE_TABLE,
     MergeSetter, NAME_WRITE_TABLE, NameSetter, SHEET_WRITE_TABLE, SheetSetter,
 };
-use super::{Nav, Ods, core_error, odf_error};
+use super::{Nav, Ods, OdsOwner, core_error, odf_error};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
 use crate::path::PathArg;
@@ -569,13 +569,19 @@ impl CellAssignments {
                                 (FormatKey::Size, Some(Scalar::Length(l))) => {
                                     text.font_size_pt = Some(l.points())
                                 },
-                                (FormatKey::Color, Some(Scalar::Color(c))) => {
-                                    text.color =
-                                        Some(super::feature_write::rgb(entry.spec.name, &c)?)
-                                },
-                                (FormatKey::Fill, Some(Scalar::Color(c))) => {
-                                    cell.background =
-                                        Some(super::feature_write::rgb(entry.spec.name, &c)?)
+                                (FormatKey::Color | FormatKey::Fill, Some(Scalar::Color(c))) => {
+                                    // OpenDocument 1.3 Part 3 §20.182 permits a transparent background.
+                                    let fill = key == FormatKey::Fill;
+                                    let color = match c.base() {
+                                        crate::value::Base::Rgb(rgb) if !rgb.is_opaque() => {
+                                            if !fill || rgb.alpha()!=0 || !c.transforms().is_empty() {
+                                                return Err(refusal(Code::InvalidValue, "ODS cell colors must be opaque except for transparent fills"));
+                                            }
+                                            "transparent".to_owned()
+                                        }
+                                        _ => super::feature_write::rgb(entry.spec.name, &c)?,
+                                    };
+                                    if fill {cell.background=Some(color);}else{text.color=Some(color);}
                                 },
                                 _ => {
                                     return Err(refusal(
@@ -839,15 +845,53 @@ impl Ods {
         self.cache()
             .cell_formats
             .get_or_init(|| {
-                let xml = match self.flat_bytes() {
-                    Some(bytes) => std::str::from_utf8(bytes).ok()?,
-                    None => self.content_xml().ok()?,
+                let common = match self.owner() {
+                    OdsOwner::Eager { workbook, .. } => workbook.styles_xml(),
+                    #[cfg(any(unix, windows))]
+                    OdsOwner::Source { spreadsheet, .. } => spreadsheet.styles_xml().ok()?,
+                    OdsOwner::Flat(_) => None,
                 };
-                litchi_ods::advanced::CellFormats::parse(xml, self.odf_options().xml_limits_value())
-                    .ok()
-                    .map(Box::new)
+                litchi_ods::advanced::CellFormats::read(
+                    self.format_xml().ok()?,
+                    common,
+                    self.odf_options().xml_limits_value(),
+                    self.worksheets().ok()?.len(),
+                )
+                .ok()
+                .map(Box::new)
             })
             .as_deref()
+    }
+
+    // OpenDocument 1.3 Part 3 §19.619. A row default
+    // takes precedence over the column default on an unstyled cell.
+    pub(super) fn default_cell_style(
+        &self,
+        sheet: u32,
+        row: u32,
+        col: u32,
+    ) -> Result<Option<&str>> {
+        let sheets = self.worksheets()?;
+        let data = sheets
+            .get(sheet as usize)
+            .ok_or_else(super::node::missing_sheet)?;
+        if let Some(name) = self
+            .cache()
+            .rows(sheets, sheet as usize)?
+            .row(data, row as usize)
+            .and_then(|r| r.default_cell_style_name.as_deref())
+        {
+            return Ok(Some(name));
+        }
+        let styles = self.cell_formats().ok_or_else(|| {
+            refusal(
+                Code::UnsupportedCapability,
+                "could not resolve ODS column defaults",
+            )
+        })?;
+        Ok(styles
+            .column_default(sheet as usize, col as usize)
+            .or_else(|| styles.get("Default").map(|_| "Default")))
     }
 }
 
@@ -866,21 +910,25 @@ fn set_cells(
     }
     let mut staged = None;
     if let Some(format) = assignments.format.take() {
-        let sheets = file.worksheets()?;
         let mut base = None;
+        let sheets = file.worksheets()?;
         for (sheet, coords) in cell_coordinates(targets, limits)? {
             let data = sheets
                 .get(sheet as usize)
                 .ok_or_else(super::node::missing_sheet)?;
+            let rows = file.cache().rows(sheets, sheet as usize)?;
             for (r, c) in coords {
-                let name = assignments
-                    .style
-                    .as_ref()
-                    .map(Option::as_deref)
-                    .unwrap_or_else(|| {
-                        data.cell(r as usize, c as usize)
-                            .and_then(|cell| cell.style_name.as_deref())
-                    });
+                let direct = match &assignments.style {
+                    Some(style) => style.as_deref(),
+                    None => rows
+                        .cell(data, r as usize, c as usize)
+                        .and_then(|cell| cell.style_name.as_deref()),
+                };
+                let name = if direct.is_some() {
+                    direct
+                } else {
+                    file.default_cell_style(sheet, r, c)?
+                };
                 if base.replace(name).is_some_and(|prior| prior != name) {
                     return Err(refusal(
                         Code::UnsupportedCapability,
@@ -1469,6 +1517,38 @@ fn sheet_path(position: usize) -> Path<'static> {
     Path::from_steps([Step::new("sheet").with(Predicate::Index(Position::new(position)))])
 }
 
+fn occupied(file: &Ods, sheet: u32, row: usize, column: usize) -> Result<bool> {
+    let data = file
+        .worksheets()?
+        .get(sheet as usize)
+        .ok_or_else(super::node::missing_sheet)?;
+    let Some(cell) = data.cell(row, column) else {
+        return Ok(false);
+    };
+    if super::index::is_content(cell) {
+        return Ok(true);
+    }
+    if !file.format_xml()?.contains("annotation") {
+        return Ok(false);
+    }
+    let flat;
+    let notes = if file.flat_bytes().is_some() {
+        flat = file
+            .materialized()?
+            .workbook()
+            .map_err(odf_error)?
+            .annotations()
+            .map_err(odf_error)?;
+        &flat
+    } else {
+        super::node::annotations(file)?
+    };
+    Ok(notes.entries().iter().any(|entry| {
+        let at = entry.cell();
+        at.sheet() == data.name && at.row() == row && at.column() == column
+    }))
+}
+
 fn add(
     file: &Ods,
     parent: Target,
@@ -1540,6 +1620,13 @@ fn add(
             refusal(Code::InvalidArgument, "adding a cell requires ref").with_property_wire("ref")
         })?;
         let (row, column) = (cell.row(), cell.column());
+        if occupied(file, sheet, row as usize, column as usize)? {
+            return Err(refusal(
+                Code::InvalidArgument,
+                "the cell already holds a value; add never overwrites it",
+            )
+            .with_suggestion("set the cell's properties instead"));
+        }
         let commit = set_cells(file, &[Target::Cell { sheet, row, column }], &props, limits)?;
         let path = Path::from_steps([
             Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
