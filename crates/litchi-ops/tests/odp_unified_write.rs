@@ -850,6 +850,12 @@ fn presentation_writes_validate_each_key_and_undo_as_one_edit() {
     let saved = reopen(commit.file());
     assert_eq!(prop(&saved, "/", "title").as_deref(), Some("Together"));
     assert_eq!(prop(&saved, "/", "show.loop").as_deref(), Some("true"));
+    // This Impress package declares 1.2 on the root file entry, but
+    // omits the manifest element's version. Promoting it to 1.3 prevents import.
+    let package = litchi_odf_common::OwnedPackage::from_bytes(saved.to_bytes().unwrap()).unwrap();
+    let manifest = String::from_utf8(package.get_file("META-INF/manifest.xml").unwrap()).unwrap();
+    assert!(manifest.contains(r#"manifest:version="1.2""#));
+    assert!(!manifest.contains(r#"manifest:version="1.3""#));
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
 }

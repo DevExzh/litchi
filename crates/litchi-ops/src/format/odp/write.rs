@@ -114,7 +114,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
 ) -> Result<WriteCommit> {
     let props = Props::from_props(props)?;
     if crate::format::odf_metadata::is_target(&target) {
-        return set_metadata(file, &props, limits);
+        return set_metadata(file, &props, limits, file.package()?.edit_metadata());
     }
     let nodes = resolve_nodes(file, &target, limits)?;
     if matches!(nodes.as_slice(), [node] if node.element() == Kind::Presentation) {
@@ -190,16 +190,20 @@ fn set_presentation(file: &Odp, props: &Props<'_>, limits: &SemanticLimits) -> R
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         properties.push((attr, raw));
     }
-    if properties.is_empty() {
-        return set_metadata(file, &metadata, limits);
+    if metadata.is_empty() && !properties.is_empty() {
+        return commit_changes(file, &[Change::SetShow { properties }], limits);
     }
-    let changes = [Change::SetShow { properties }];
-    if metadata.is_empty() {
-        return commit_changes(file, &changes, limits);
+    let first = set_metadata(
+        file,
+        &metadata,
+        limits,
+        file.package()?.edit_metadata().with_content_version(),
+    )?;
+    if properties.is_empty() {
+        return Ok(first);
     }
     // The caller sees only the final snapshot. Keep both proofs for undo.
-    let first = set_metadata(file, &metadata, limits)?;
-    let mut last = commit_changes(&first.after, &changes, limits)?;
+    let mut last = commit_changes(&first.after, &[Change::SetShow { properties }], limits)?;
     if first.patch.is_noop() {
         return Ok(last);
     }
@@ -705,9 +709,13 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
 }
 
 /// Set `/metadata` through the leaf metadata family.
-fn set_metadata(file: &Odp, props: &Props<'_>, limits: &SemanticLimits) -> Result<WriteCommit> {
+fn set_metadata(
+    file: &Odp,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    mut edit: litchi_odp::metadata::Edit,
+) -> Result<WriteCommit> {
     let package = file.package()?;
-    let mut edit = package.edit_metadata();
     crate::format::odf_metadata::stage(&mut edit, props, FileFormat::Odp, limits)?;
     let (next, patch, changed) = crate::format::odf_metadata::commit(edit, FileFormat::Odp)?;
     let snapshot_bytes = package

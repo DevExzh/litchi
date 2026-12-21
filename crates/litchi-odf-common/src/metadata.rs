@@ -59,7 +59,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
 
 use crate::core::{
-    AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication, rebuild_package_with_xml_splices,
+    AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication, xml_splice::rebuild_splices,
 };
 use crate::{Error, OwnedPackage};
 
@@ -254,6 +254,14 @@ impl Assignments {
     /// Returns [`Error::Core`] for a signed or encrypted package, or when the
     /// package cannot be read or rewritten.
     pub fn created_package(&self, package: &OwnedPackage) -> Result<Option<Vec<u8>>, Error> {
+        self.create_part(package, false)
+    }
+
+    fn create_part(
+        &self,
+        package: &OwnedPackage,
+        match_version: bool,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let mut children = String::new();
         for (field, value) in &self.fields {
             let Some(values) = value else { continue };
@@ -282,6 +290,9 @@ impl Assignments {
             MAX_PACKAGE_BYTES,
             crate::core::StreamingArchiveLimits::default(),
         );
+        if match_version {
+            writer.use_content_version(&version);
+        }
         writer.set_mimetype(&package.mimetype()?)?;
         writer.add_file("meta.xml", xml.as_bytes())?;
         writer.copy_source_files_from_except(package, &std::collections::HashSet::new())?;
@@ -346,6 +357,7 @@ pub struct Edit<P> {
     source: P,
     assignments: Assignments,
     count: usize,
+    match_version: bool,
 }
 
 impl<P: Owner> Edit<P> {
@@ -357,7 +369,16 @@ impl<P: Owner> Edit<P> {
             source: source.clone(),
             assignments: Assignments::default(),
             count: 0,
+            match_version: false,
         }
+    }
+
+    /// Use the content's ODF version when the source manifest omits its
+    /// own version. This keeps older documents readable after a rebuild.
+    #[must_use]
+    pub fn with_content_version(mut self) -> Self {
+        self.match_version = true;
+        self
     }
 
     /// Stage setting (`Some`) or removing (`None`) one property. A later
@@ -398,14 +419,21 @@ impl<P: Owner> Edit<P> {
         let bytes = match self.assignments.plan_publication(&package)? {
             Publication::Splices(publication) => {
                 refuse_envelope(&package)?;
-                Some(rebuild_package_with_xml_splices(
+                let version = self
+                    .match_version
+                    .then(|| content_version(&package))
+                    .transpose()?;
+                Some(rebuild_splices(
                     &package,
                     vec![publication],
                     MAX_PACKAGE_BYTES,
+                    version.as_deref(),
                 )?)
             },
             Publication::Unchanged => None,
-            Publication::MissingPart => self.assignments.created_package(&package)?,
+            Publication::MissingPart => {
+                self.assignments.create_part(&package, self.match_version)?
+            },
         };
         let Some(bytes) = bytes else {
             return Ok(Commit {
