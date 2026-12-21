@@ -65,37 +65,78 @@ static START: Tokens = Tokens::new(
     ],
 );
 
-static PAGE_FORMAT: Tokens = Tokens::new(
-    "page format",
-    &[
-        "decimal",
-        "lowerRoman",
-        "upperRoman",
-        "lowerLetter",
-        "upperLetter",
-        "hindiNumbers",
-        "hindiVowels",
-        "hindiConsonants",
-        "hindiCounting",
-        "arabicAlpha",
-        "arabicAbjad",
-        "thaiNumbers",
-        "thaiLetters",
-        "thaiCounting",
-        "chineseCounting",
-        "chineseCountingThousand",
-        "chineseLegalSimplified",
-        "japaneseCounting",
-        "japaneseLegal",
-        "japaneseDigitalTen",
-        "koreanCounting",
-        "koreanLegal",
-        "koreanDigital",
-        "ideographDigital",
-        "ideographTraditional",
-        "ideographZodiac",
-        "none",
-    ],
+// ECMA-376 Part 1 §17.18.59. The last spelling is the OfficeCLI
+// page-only alias for japaneseDigitalTenThousand.
+static NUMBER_FORMATS: &[&str] = &[
+    "decimal",
+    "upperRoman",
+    "lowerRoman",
+    "upperLetter",
+    "lowerLetter",
+    "ordinal",
+    "cardinalText",
+    "ordinalText",
+    "hex",
+    "chicago",
+    "ideographDigital",
+    "japaneseCounting",
+    "aiueo",
+    "iroha",
+    "decimalFullWidth",
+    "decimalHalfWidth",
+    "japaneseLegal",
+    "japaneseDigitalTenThousand",
+    "decimalEnclosedCircle",
+    "decimalFullWidth2",
+    "aiueoFullWidth",
+    "irohaFullWidth",
+    "decimalZero",
+    "bullet",
+    "ganada",
+    "chosung",
+    "decimalEnclosedFullstop",
+    "decimalEnclosedParen",
+    "decimalEnclosedCircleChinese",
+    "ideographEnclosedCircle",
+    "ideographTraditional",
+    "ideographZodiac",
+    "ideographZodiacTraditional",
+    "taiwaneseCounting",
+    "ideographLegalTraditional",
+    "taiwaneseCountingThousand",
+    "taiwaneseDigital",
+    "chineseCounting",
+    "chineseLegalSimplified",
+    "chineseCountingThousand",
+    "koreanDigital",
+    "koreanCounting",
+    "koreanLegal",
+    "koreanDigital2",
+    "vietnameseCounting",
+    "russianLower",
+    "russianUpper",
+    "none",
+    "numberInDash",
+    "hebrew1",
+    "hebrew2",
+    "arabicAlpha",
+    "arabicAbjad",
+    "hindiVowels",
+    "hindiConsonants",
+    "hindiNumbers",
+    "hindiCounting",
+    "thaiLetters",
+    "thaiNumbers",
+    "thaiCounting",
+    "bahtText",
+    "dollarText",
+    "custom",
+    "japaneseDigitalTen",
+];
+static PAGE_FORMAT: Tokens = Tokens::new("page format", NUMBER_FORMATS, &[]);
+static NOTE_FORMAT: Tokens = Tokens::new(
+    "note format",
+    NUMBER_FORMATS.split_at(NUMBER_FORMATS.len() - 1).0,
     &[],
 );
 static LINE_RESTART: Tokens = Tokens::new(
@@ -131,18 +172,6 @@ static TEXT_DIRECTION: Tokens = Tokens::new(
 // ST_TextDirection in Strict documents uses the line progression names
 // (ECMA-376 Part 1 §17.18.93, [MS-OI29500] §2.1.558).
 static STRICT_DIRECTION: &[&str] = &["tb", "rl", "lr", "tbV", "rlV", "lrV"];
-static NOTE_FORMAT: Tokens = Tokens::new(
-    "note format",
-    &[
-        "decimal",
-        "lowerRoman",
-        "upperRoman",
-        "lowerLetter",
-        "upperLetter",
-        "chicago",
-    ],
-    &[],
-);
 static NOTE_RESTART: Tokens =
     Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
 static FOOT_POSITION: Tokens =
@@ -491,7 +520,16 @@ impl Layout {
         operation: Operation,
     ) -> Result<()> {
         use crate::props::PropValue;
-        let entry = resolve(key)?;
+        let mut entry = resolve(key)?;
+        // Keep direction=rtl/ltr and allow boolean input under its bidi alias.
+        if key.eq_ignore_ascii_case("bidi")
+            && (matches!(input, PropValue::Bool(_))
+                || input
+                    .as_text()
+                    .is_some_and(|v| super::spec::DIRECTION.get(v).is_none()))
+        {
+            entry.spec.ty = ValueType::Bool;
+        }
         if matches!(operation, Operation::Add)
             && matches!(entry.access, Access::SetAndAdd(K::Count))
             && let Some((count, space)) = input.as_text().and_then(|s| s.split_once(','))
@@ -573,6 +611,7 @@ impl Layout {
                             (F::LineRestart, "restartPage") => "newPage",
                             (F::LineRestart, "restartSection") => "newSection",
                             (F::FootPosition, "beneath") => "beneathText",
+                            (F::PageFormat, "japaneseDigitalTen") => "japaneseDigitalTenThousand",
                             _ => v,
                         }
                         .to_owned(),

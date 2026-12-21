@@ -1627,6 +1627,51 @@ fn section_attributes_preserve_other_namespaces_and_reject_invalid_values() {
 }
 
 #[test]
+fn section_number_formats_and_boolean_direction_round_trip() {
+    let source = open(
+        r#"<w:p/><w:sectPr><w:pgNumType w:fmt="decimalFullWidth"/></w:sectPr>"#,
+        false,
+    );
+    let path = "/section[1]";
+    assert_eq!(values(&source, path)["pageNumFmt"], "decimalFullWidth");
+    let changed = reopened(
+        &source
+            .set(
+                path,
+                props! {
+                    Key::wire("pageNumFmt") => "decimalZero",
+                    Key::wire("footnotePr.numFmt") => "ideographZodiacTraditional",
+                    Key::wire("endnotePr.numFmt") => "decimalFullWidth",
+                    Key::wire("bidi") => true,
+                },
+            )
+            .unwrap(),
+    );
+    let layout = values(&changed, path);
+    assert_eq!(layout["pageNumFmt"], "decimalZero");
+    assert_eq!(layout["footnotePr.numFmt"], "ideographZodiacTraditional");
+    assert_eq!(layout["endnotePr.numFmt"], "decimalFullWidth");
+    assert_eq!(layout["direction"], "rtl");
+    for (input, expected) in [
+        ("true", "rtl"),
+        ("false", "ltr"),
+        ("on", "rtl"),
+        ("off", "ltr"),
+        ("rtl", "rtl"),
+    ] {
+        assert_eq!(
+            values(&put(&source, path, "bidi", input), path)["direction"],
+            expected
+        );
+    }
+    assert!(
+        source
+            .set(path, props! {Key::wire("direction")=>"on"})
+            .is_err()
+    );
+}
+
+#[test]
 fn section_aliases_and_strict_text_flow() {
     let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
     let xml = format!(
