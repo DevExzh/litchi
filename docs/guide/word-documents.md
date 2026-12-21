@@ -178,25 +178,48 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-## DOCX document settings
+## DOCX document defaults and settings
 
-Use the root path `/` for document settings. For example, turn on separate
-headers for odd and even pages and ask Word to update fields on open.
+Set metadata, formatting defaults and document settings together on `/`.
+If a value is invalid, the whole edit fails and the original file stays unchanged.
 
 ```rust
-use litchi::{FileFormat, keys::document, props};
+use litchi::{FileFormat, keys::{doc_defaults, document}, props, value::Length};
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::create(FileFormat::Docx)?;
-    let file = file.set("/", props! {
+    let file = litchi::create(FileFormat::Docx)?.set("/", props! {
+        document::TITLE => "Quarterly results",
+        doc_defaults::FONT => "Georgia",
+        doc_defaults::FONT_SIZE => Length::from_points(12),
+        doc_defaults::SPACE_AFTER => Length::from_points(8),
+        doc_defaults::LINE_SPACING => "1.15x",
         document::EVEN_AND_ODD_HEADERS => true,
         document::UPDATE_FIELDS => true,
-        document::DEFAULT_TAB_STOP => "0.5in"
+        document::DEFAULT_TAB_STOP => "0.5in",
     })?;
-    assert!(file.get("/")?.view().format()?.any(|e| e.key() == "updateFields"));
+    let root = file.get("/")?;
+    let mut format = root.view().format()?;
+    assert!(format.any(|p| p.key() == "docDefaults.spaceAfter" && p.to_string() == "8pt"));
+    assert!(root.view().format()?.any(|p| p.key() == "updateFields"));
     Ok(())
 }
 ```
+
+Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
+formatting can override these values. Reading `/` returns the explicit defaults,
+including false flags.
+
+Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
+Asian and complex-script text. Reading it returns the ASCII name. To override
+one slot, set `docDefaults.font.hAnsi`, `docDefaults.font.eastAsia` or
+`docDefaults.font.complexScript` after the general font.
+
+Like OfficeCLI, Litchi preserves theme references such as `w:asciiTheme`.
+Word gives each theme reference precedence over the explicit name for that
+slot, so a font change can appear in readback without changing the rendered
+text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
+size unchanged. `docDefaults.rtl` controls paragraph direction. Writing it
+also removes any legacy direction flag from the default run properties.
 
 `defaultTabStop` accepts twips or a length such as `1cm`. The document keys
 `autoSpaceDE`, `autoSpaceDN`, `kinsoku` and `overflowPunct` change the default

@@ -86,14 +86,21 @@ pub(super) fn body_node(docx: &Docx) -> Result<Node<'_>> {
 /// The direct hyperlinks of a main-story paragraph, with their targets
 /// resolved through the main part's relationships.
 pub(super) fn hyperlinks(docx: &Docx, paragraph: &Paragraph) -> Result<Vec<InlineHyperlink>> {
-    let inlines = inlines(docx, paragraph)?;
-    Ok(inlines
-        .into_iter()
-        .filter_map(|inline| match inline {
-            Inline::Hyperlink(link) => Some(*link),
-            _ => None,
-        })
-        .collect())
+    let mut links = Vec::new();
+    for inline in inlines(docx, paragraph)? {
+        let Inline::Hyperlink(link) = inline else {
+            continue;
+        };
+        // A hyperlink node exposes only direct text, but removing it
+        // would also remove every nested link and its text.
+        if link.has_nested_hyperlink_markup() {
+            return Err(super::element::refusal(
+                "DOCX hyperlink nodes cannot represent a paragraph with nested hyperlinks",
+            ));
+        }
+        links.push(*link);
+    }
+    Ok(links)
 }
 
 /// The inline children of a main-story paragraph, with hyperlinks resolved

@@ -3,7 +3,6 @@
 use super::{
     Docx, DocxOwner,
     spec::{DOCUMENT_PROPS, DOCUMENT_ROOT_PROPS},
-    write::{Commit, WorkEdit},
 };
 use crate::error::{Code, Error, Result};
 use crate::node::Value;
@@ -79,7 +78,7 @@ pub(crate) const ALIASES: &[PropAlias] = &[
 
 // The document registry already stores the types and access flags. These
 // settings need only scalar coercion, with no add or clear operations.
-fn lookup(key: &str) -> Option<&'static PropSpec> {
+pub(super) fn lookup(key: &str) -> Option<&'static PropSpec> {
     let name = ALIASES
         .iter()
         .find(|a| a.alias.eq_ignore_ascii_case(key))
@@ -114,20 +113,18 @@ pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
     })
 }
 
-pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(key, _)| lookup(key.as_str()).is_some())
-}
-
-pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Result<Commit> {
-    file.edit_policy()?;
-    let mut metadata = Props::new();
+pub(super) fn stage(
+    edit: &mut litchi_docx::document::Edit,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<()> {
     let mut changes = Vec::new();
     let mut recalc = false;
     for (key, value) in props.iter() {
-        let Some(spec) = lookup(key.as_str()) else {
-            metadata.push(key.reborrow(), value.reborrow());
-            continue;
-        };
+        let spec = lookup(key.as_str()).ok_or_else(|| {
+            Error::new(Code::UnsupportedProperty, "unknown document preference")
+                .with_property_wire(key.as_str())
+        })?;
         let name = spec.name;
         if !spec.access.set {
             return Err(Error::new(
@@ -175,25 +172,11 @@ pub(super) fn set(file: &Docx, props: &Props<'_>, limits: &SemanticLimits) -> Re
             })
             .map_err(|error| error.with_property_wire(name))?;
     }
-    let source = if metadata.is_empty() {
-        file.clone()
-    } else {
-        file.set_metadata_file(&metadata)?
-    };
-    let options = litchi_docx::document::EditOptions::default()
-        .max_snapshot_bytes(limits.max_snapshot_bytes());
-    let editor = super::merge::owning_editor(&source, options)?;
-    let WorkEdit::Eager(mut edit) = WorkEdit::from(editor)? else {
-        return Err(Error::new(
-            Code::InternalError,
-            "document preferences require an owning editor",
-        ));
-    };
     if recalc {
-        recalculate(&mut edit, limits)?;
+        recalculate(edit, limits)?;
     }
     edit.set_preferences(&changes)?;
-    WorkEdit::Eager(edit).commit(&source)
+    Ok(())
 }
 
 // ECMA-376 §17.16.5.56. Only SEQ caches change, leaving pagination to Word.

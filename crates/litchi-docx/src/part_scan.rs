@@ -458,7 +458,7 @@ pub(crate) fn wrap(prefix: &[u8], root: &str, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The content of a wrapper made by [`wrap`].
-fn unwrap<'a>(prefix: &[u8], root: &str, wrapper: &'a [u8]) -> Result<&'a [u8]> {
+pub(crate) fn unwrap<'a>(prefix: &[u8], root: &str, wrapper: &'a [u8]) -> Result<&'a [u8]> {
     let name = qualified(prefix, root);
     let open = name.len() + 2;
     let close = name.len() + 3;

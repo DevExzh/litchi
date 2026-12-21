@@ -636,3 +636,123 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn strict_default_alignment_matches_direct_paragraph_alignment() {
+    let strict = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/ooxmlexport/data/strict.docx"
+    );
+    let file = open(false, strict.to_vec());
+    for token in ["left", "right", "invalid", "start", "end", "center", "both"] {
+        let set = |path, key| file.set(path, litchi_ops::Props::from_wire([(key, token)]));
+        let direct = set("/body/p[1]", "align");
+        let default = set("/", "docDefaults.alignment");
+        match direct {
+            Ok(paragraph) => assert_eq!(
+                property(&default.unwrap(), "/", "docDefaults.alignment"),
+                property(&paragraph, "/body/p[1]", "align"),
+                "{token}"
+            ),
+            Err(error) => {
+                assert_eq!(error.code(), Code::InvalidValue, "{token}");
+                assert_eq!(default.unwrap_err().code(), error.code(), "{token}");
+            },
+        }
+    }
+}
+
+#[test]
+fn document_direction_reads_paragraph_bidi_and_removes_legacy_run_rtl() {
+    let mut edit = litchi_docx::Package::new().unwrap().edit().unwrap();
+    let xml = br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rtl/><w:i/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:bidi w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#;
+    edit.replace_part("/word/styles.xml", xml.to_vec()).unwrap();
+    let mut file = open(false, edit.commit().unwrap().package().to_bytes().unwrap());
+    let key = "docDefaults.rtl";
+    assert_eq!(property(&file, "/", key).as_deref(), Some("false"));
+    for rtl in [true, false] {
+        file = reopen(
+            &file
+                .set("/", litchi_ops::Props::from_wire([(key, rtl)]))
+                .unwrap(),
+            false,
+        );
+        assert_eq!(property(&file, "/", key), Some(rtl.to_string()));
+        let package = litchi_docx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let styles = package.style_catalog().unwrap().unwrap();
+        let defaults = styles.document_defaults().unwrap();
+        assert_eq!(defaults.paragraph.bidi, Some(rtl));
+        assert_eq!(defaults.run.right_to_left, None);
+        assert_eq!(defaults.run.italic, Some(true));
+    }
+}
+
+#[test]
+fn document_defaults_round_trip_separately_from_styles_and_metadata() {
+    let values = [
+        ("docDefaults.font", "Georgia"),
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.hAnsi", "Cambria"),
+        ("docDefaults.font.complexScript", "Arial"),
+        ("docDefaults.fontSize", "12.5pt"),
+        ("docDefaults.color", "#2F3640"),
+        ("docDefaults.bold", "false"),
+        ("docDefaults.italic", "true"),
+        ("docDefaults.rtl", "false"),
+        ("docDefaults.alignment", "justify"),
+        ("docDefaults.spaceBefore", "0pt"),
+        ("docDefaults.spaceAfter", "8pt"),
+        ("docDefaults.lineSpacing", "1.15x"),
+        ("title", "Defaults"),
+    ];
+    for eager in [false, true] {
+        let file = open(eager, fixture("FancyFoot.docx"));
+        let normal = property(&file, "/styles/Normal", "size");
+        let mut input = values;
+        input[4].1 = "12.5";
+        input[5].1 = "2f3640";
+        let changed = file.set("/", litchi_ops::Props::from_wire(input)).unwrap();
+        let saved = reopen(&changed, eager);
+        for (key, expected) in values {
+            assert_eq!(
+                property(&saved, "/", key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(property(&saved, "/styles/Normal", "size"), normal);
+        let updated = saved
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([
+                    ("docDefaults.lineSpacing", "16pt"),
+                    ("docDefaults.font", "Verdana"),
+                ]),
+            )
+            .unwrap();
+        for (key, expected) in [
+            ("docDefaults.lineSpacing", "16pt"),
+            ("docDefaults.spaceAfter", "8pt"),
+            ("docDefaults.font", "Verdana"),
+            ("docDefaults.font.hAnsi", "Verdana"),
+            ("docDefaults.font.eastAsia", "Verdana"),
+            ("docDefaults.font.complexScript", "Verdana"),
+        ] {
+            assert_eq!(
+                property(&updated, "/", key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        let bad = saved
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([
+                    ("title", "Unpublished"),
+                    ("docDefaults.lineSpacing", "0x"),
+                ]),
+            )
+            .expect_err("zero line spacing");
+        assert_eq!(bad.code(), Code::InvalidValue);
+        assert_eq!(property(&saved, "/", "title").as_deref(), Some("Defaults"));
+    }
+}

@@ -682,11 +682,11 @@ fn doc_note_definitions(
             }
         }
         let body = writer.finish();
-        if body.trim().is_empty() {
+        let body = super::inline::strip_note_separator(body.trim());
+        if body.is_empty() {
             continue;
         }
-        // The note's mark is followed by a tab or space in Word's layout.
-        super::inline::append_note_definition(&mut output, key, body.trim());
+        super::inline::append_note_definition(&mut output, key, body);
     }
     Ok(output)
 }

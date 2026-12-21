@@ -209,192 +209,131 @@
           "set": false,
           "get": true
         },
-        "protection": {
-          "type": "enum",
-          "values": [
-            "none",
-            "readOnly",
-            "comments",
-            "trackedChanges",
-            "forms"
-          ],
+        "docDefaults.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
-        "protectionEnforced": {
+        "docDefaults.font.eastAsia": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.hAnsi": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.complexScript": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.fontSize": {
+          "type": "font-size",
+          "unit": "pt",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.color": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.bold": {
           "type": "bool",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
-        "charSpacingControl": {
+        "docDefaults.italic": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.rtl": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.alignment": {
           "type": "enum",
           "values": [
-            "compressPunctuation",
-            "compressPunctuationAndJapaneseKana",
-            "doNotCompress"
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
           ],
           "valueAliases": {
-            "all": "compressPunctuationAndJapaneseKana",
-            "none": "doNotCompress",
-            "punctuation": "compressPunctuation"
+            "both": "justify"
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
         },
-        "compatibility.mode": {
+        "docDefaults.spaceBefore": {
+          "type": "length",
+          "unit": "emu",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceAfter": {
+          "type": "length",
+          "unit": "emu",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.lineSpacing": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
           "add": false,
           "set": true,
-          "get": true
-        },
-        "autoSpaceDE": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "autoSpaceDN": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "kinsoku": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "overflowPunct": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "embedFonts": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "embedSystemFonts": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "saveSubsetFonts": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "mirrorMargins": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "gutterAtTop": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "bookFoldPrinting": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "evenAndOddHeaders": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "updateFields": {
-          "type": "bool",
-          "aliases": [
-            "updateFieldsOnOpen"
-          ],
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "recalcFields": {
-          "type": "enum",
-          "values": [
-            "seq"
-          ],
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "autoHyphenation": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "trackRevisions": {
-          "type": "bool",
-          "aliases": [
-            "trackChanges"
-          ],
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "defaultTabStop": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "displayBackgroundShape": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "removePersonalInformation": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "removeDateAndTime": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "printFormsData": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "bookFoldPrintingSheets": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "bookFoldReversePrinting": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "doNotDisplayPageBoundaries": {
-          "type": "bool",
-          "add": false,
-          "set": false,
           "get": true
         }
       }
