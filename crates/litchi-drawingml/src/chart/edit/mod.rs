@@ -14,5 +14,5 @@ mod validation;
 mod tests;
 
 pub use crate::Error;
-pub use model::{DataLabelFlag, SeriesFormat};
+pub use model::{DataLabelFlag, SeriesData, SeriesFormat};
 pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch};

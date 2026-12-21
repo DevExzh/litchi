@@ -299,13 +299,26 @@ impl Edit {
         self.apply(candidate)
     }
 
-    /// Replace one series’ categories or numeric X coordinates with literal points.
-    /// The other series keep their shared worksheet references.
+    /// Replace a single series data source with literals, or with a worksheet
+    /// range and its cached points. The caller supplies the cell values.
     ///
     /// # Errors
-    /// Returns an error for invalid labels, a missing series, or extended category data.
-    pub fn set_series_categories(&mut self, index: u32, labels: &[String]) -> Result<&mut Self> {
-        self.apply(codec::series_categories(&self.working_xml, index, labels)?)
+    /// Returns an error for invalid points, a range of a different length,
+    /// a missing series or unsupported extensions in the replaced source.
+    pub fn set_series_data(
+        &mut self,
+        index: u32,
+        target: super::SeriesData,
+        points: &[String],
+        reference: Option<&str>,
+    ) -> Result<&mut Self> {
+        self.apply(codec::series_data(
+            &self.working_xml,
+            index,
+            target,
+            points,
+            reference,
+        )?)
     }
 
     /// Replace the category labels of every series (the X values of

@@ -65,3 +65,12 @@ pub enum SeriesFormat {
     /// Trend type, order or period, forward and backward forecasts.
     Trend(Option<(crate::chart::series::TrendlineType, u32, f64, f64)>),
 }
+
+/// A series data source, selected independently of the chart family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeriesData {
+    /// Categories, or X coordinates on a scatter or bubble chart.
+    Categories,
+    /// Numeric values, or Y coordinates on a scatter or bubble chart.
+    Values,
+}

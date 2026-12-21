@@ -492,6 +492,7 @@ pub struct Spec {
     formats: Vec<crate::chart::edit::SeriesFormat>,
     secondary: Vec<usize>,
     sizes: Vec<(usize, Vec<f64>, Option<String>)>,
+    labels: Vec<(usize, Vec<String>, Option<String>)>,
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
     series_references: Vec<(usize, String, Option<String>)>,
@@ -553,6 +554,7 @@ impl Spec {
             formats: Vec::new(),
             secondary: Vec::new(),
             sizes: Vec::new(),
+            labels: Vec::new(),
             series_references: Vec::new(),
         }
     }
@@ -568,6 +570,19 @@ impl Spec {
     #[must_use]
     pub fn with_secondary_axis(mut self, indices: Vec<usize>) -> Self {
         self.secondary = indices;
+        self
+    }
+
+    /// Give one series its own category cache and optional worksheet formula.
+    #[must_use]
+    pub fn with_series_categories(
+        mut self,
+        index: usize,
+        labels: Vec<String>,
+        reference: Option<String>,
+    ) -> Self {
+        self.labels.retain(|(i, _, _)| *i != index);
+        self.labels.push((index, labels, reference));
         self
     }
 
@@ -828,6 +843,25 @@ impl Spec {
             return Err(Error::Invalid(
                 "a secondary axis needs primary and secondary series in a 2D category chart".into(),
             ));
+        }
+        for (i, labels, reference) in &self.labels {
+            if self.variant.kind.is_extended()
+                || self
+                    .series
+                    .get(*i)
+                    .is_none_or(|s| s.values.len() != labels.len())
+                || reference
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > MAX_TEXT_BYTES)
+                || labels.iter().any(|v| {
+                    v.len() > MAX_TEXT_BYTES
+                        || self.is_xy() && !v.parse::<f64>().is_ok_and(|n| n.is_finite())
+                })
+            {
+                return Err(Error::Invalid(
+                    "category labels must match the series points".into(),
+                ));
+            }
         }
         for (i, sizes, reference) in &self.sizes {
             if self.variant.kind != Kind::Bubble
@@ -1390,6 +1424,18 @@ impl Spec {
                             Some(crate::chart::data::DataSourceRef::new(reference.clone()));
                     }
                     built.values = Some(values);
+                }
+                if let Some((_,labels,reference))=self.labels.iter().find(|(i,_,_)|*i==index){
+                    let source=reference.clone().map(crate::chart::data::DataSourceRef::new);
+                    if self.is_xy(){
+                        let mut x=NumericData::from_values(labels.iter().filter_map(|n|n.parse().ok()).collect());
+                        x.source_ref=source;
+                        built.x_values=Some(x);
+                    }else{
+                        let mut cat=StringData::from_values(labels.clone());
+                        cat.source_ref=source;
+                        built.categories=Some(cat);
+                    }
                 }
                 built
             })

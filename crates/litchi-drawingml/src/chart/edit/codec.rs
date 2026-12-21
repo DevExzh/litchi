@@ -1655,39 +1655,89 @@ fn replace_range(xml: &[u8], range: Range<usize>, replacement: &[u8]) -> Result<
     Ok(output)
 }
 
-pub(crate) fn series_categories(xml: &[u8], index: u32, labels: &[String]) -> Result<Vec<u8>> {
-    if labels.is_empty() {
-        return Err(Error::Invalid("chart categories cannot be empty".into()));
-    }
-    for label in labels {
-        validation::validate_text(label, "category label")?;
+pub(crate) fn series_data(
+    xml: &[u8],
+    index: u32,
+    target: super::SeriesData,
+    points: &[String],
+    reference: Option<&str>,
+) -> Result<Vec<u8>> {
+    if points.is_empty() {
+        return Err(Error::Invalid("chart data cannot be empty".into()));
     }
     let doc = Document::parse(xml)?;
     let ser = doc.series(xml, index)?;
     let prefix = doc.prefix(ser);
     let xy = doc.child(ser, b"yVal", NamespaceKind::Chart)?.is_some();
-    if xy
-        && labels
-            .iter()
-            .any(|v| v.parse::<f64>().map_or(true, |x| !x.is_finite()))
-    {
-        return Err(Error::Invalid("X values must be finite numbers".into()));
-    }
-    let name = if xy { "xVal" } else { "cat" };
-    let fragment = element(
-        &prefix,
-        name,
-        "",
-        &literal(&prefix, labels, if xy { Kind::Number } else { Kind::Text }),
-    );
-    if let Some(existing) = doc.child(ser, name.as_bytes(), NamespaceKind::Chart)? {
-        if !doc
-            .descendants(existing, b"extLst", NamespaceKind::Chart)
-            .is_empty()
-        {
-            return Err(Error::Invalid("category data has extensions".into()));
+    let values = target == super::SeriesData::Values;
+    let name = match (xy, values) {
+        (true, true) => "yVal",
+        (true, false) => "xVal",
+        (false, true) => "val",
+        (false, false) => "cat",
+    };
+    let numeric = xy || values;
+    for point in points {
+        validation::validate_text(point, "series point")?;
+        if numeric && !point.parse::<f64>().is_ok_and(|x| x.is_finite()) {
+            return Err(Error::Invalid("series data requires finite numbers".into()));
         }
+    }
+    let data = if let Some(formula) = reference {
+        validation::validate_text(formula, "series reference")?;
+        if range_points(formula) != Some(points.len()) {
+            return Err(Error::Invalid(
+                "series cache does not match the range".into(),
+            ));
+        }
+        let f = element(&prefix, "f", "", &escape_xml(formula));
+        let cache = element(
+            &prefix,
+            if numeric { "numCache" } else { "strCache" },
+            "",
+            &cache_body(&prefix, points, numeric, None),
+        );
+        element(
+            &prefix,
+            if numeric { "numRef" } else { "strRef" },
+            "",
+            &(f + &cache),
+        )
+    } else {
+        literal(
+            &prefix,
+            points,
+            if numeric { Kind::Number } else { Kind::Text },
+        )
+    };
+    let fragment = element(&prefix, name, "", &data);
+    if let Some(existing) = doc.child(ser, name.as_bytes(), NamespaceKind::Chart)? {
         let node = doc.node(existing);
+        if doc.nodes[existing + 1..]
+            .iter()
+            .take_while(|n| n.start < node.end)
+            .any(|n| {
+                !doc.matches_namespace(n, NamespaceKind::Chart)
+                    || !matches!(
+                        n.local.as_slice(),
+                        b"strRef"
+                            | b"strCache"
+                            | b"strLit"
+                            | b"numRef"
+                            | b"numCache"
+                            | b"numLit"
+                            | b"ptCount"
+                            | b"pt"
+                            | b"v"
+                            | b"f"
+                            | b"formatCode"
+                    )
+            })
+        {
+            return Err(Error::Invalid(
+                "series data contains unsupported extensions".into(),
+            ));
+        }
         replace_range(xml, node.start..node.end, fragment.as_bytes())
     } else {
         let anchor = series_values_node(&doc, ser)?;
