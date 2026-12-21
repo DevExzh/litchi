@@ -7,7 +7,8 @@ use crate::settings::{COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 
 const STRICT_SETTINGS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/settings";
-const PARAGRAPH_FLAGS: &[&str] = &["autoSpaceDE", "autoSpaceDN", "kinsoku", "overflowPunct"];
+// ECMA-376 CT_PPrBase sequence.
+const PARAGRAPH_FLAGS: [&str; 4] = ["kinsoku", "overflowPunct", "autoSpaceDE", "autoSpaceDN"];
 const FLAGS: &[&str] = &[
     "embedTrueTypeFonts",
     "embedSystemFonts",
@@ -196,13 +197,10 @@ impl Edit<crate::Package> {
     pub fn set_preferences(&mut self, changes: &[Setting]) -> Result<&mut Self> {
         let strict = self.is_strict()?;
         let mut flags = Vec::new();
-        let mut paragraph = Vec::new();
+        let mut paragraph = [None; PARAGRAPH_FLAGS.len()];
         let mut mode = None;
         for &change in changes {
             match change {
-                Setting::Toggle(key, on) if PARAGRAPH_FLAGS.contains(&key) => {
-                    paragraph.push((key, Some(u8::from(on).to_string())))
-                },
                 Setting::Toggle(key, on) if FLAGS.contains(&key) => {
                     flags.push((key, on.then(String::new)))
                 },
@@ -217,6 +215,15 @@ impl Edit<crate::Package> {
                 Setting::DefaultTabStop(value @ 0..=32767) => {
                     flags.push(("defaultTabStop", Some(value.to_string())))
                 },
+                Setting::Toggle(key, on) => {
+                    let i = PARAGRAPH_FLAGS.iter().position(|&name| name == key).ok_or(
+                        Error::Refused {
+                            position: 0,
+                            reason: Refusal::InvalidPropertyValue,
+                        },
+                    )?;
+                    paragraph[i] = Some(on);
+                },
                 _ => {
                     return Err(Error::Refused {
                         position: 0,
@@ -225,13 +232,15 @@ impl Edit<crate::Package> {
                 },
             }
         }
-        if !paragraph.is_empty() {
+        if paragraph.iter().any(Option::is_some) {
             let rel = if strict {
                 rt::STRICT_STYLES
             } else {
                 rt::STYLES
             };
-            self.change_preferences(rel, "styles", ct::WML_STYLES, &paragraph, None)?;
+            self.change_preferences(rel, "styles", ct::WML_STYLES, &|xml| {
+                paragraph_defaults(xml, paragraph)
+            })?;
         }
         if !flags.is_empty() || mode.is_some() {
             let rel = if strict {
@@ -239,7 +248,9 @@ impl Edit<crate::Package> {
             } else {
                 rt::SETTINGS
             };
-            self.change_preferences(rel, "settings", ct::WML_SETTINGS, &flags, mode)?;
+            self.change_preferences(rel, "settings", ct::WML_SETTINGS, &|xml| {
+                settings_xml(xml, &flags, mode.as_deref())
+            })?;
         }
         Ok(self)
     }
@@ -249,8 +260,7 @@ impl Edit<crate::Package> {
         rel: &str,
         root: &str,
         content_type: &str,
-        changes: &[(&'static str, Option<String>)],
-        mode: Option<String>,
+        update: &dyn Fn(&[u8]) -> crate::Result<Vec<u8>>,
     ) -> Result<()> {
         let ns = if self.is_strict()? {
             super::stories::STRICT_WORD_NAMESPACE
@@ -264,54 +274,10 @@ impl Edit<crate::Package> {
                 .ok_or_else(|| crate::Error::PartNotFound(name.clone()))?,
             None => std::sync::Arc::new(format!(r#"<w:{root} xmlns:w="{ns}"/>"#).into_bytes()),
         };
-        let styles = root == "styles";
-        let tree = scan(&xml, styles)?;
-        // ECMA-376 §17.7.5 puts the CJK flags in the default paragraph properties.
-        let (at, missing) = container(
-            &tree,
-            if styles {
-                &["docDefaults", "pPrDefault", "pPr"]
-            } else {
-                &[]
-            },
-        );
-        let order = if styles {
-            crate::properties::PARAGRAPH_ORDER
-        } else {
-            SETTINGS_ORDER
-        };
-        let mut children = Vec::new();
-        for &(local, ref value) in changes.iter().rev() {
-            if children.iter().any(|e: &Child| e.local == local) {
-                continue;
-            }
-            let bytes = leaf(&xml, &tree, at, local, value.as_deref())?;
-            children.push(Child { local, bytes });
+        let updated = update(&xml)?;
+        if *xml == updated {
+            return Ok(());
         }
-        if let Some(mode) = mode {
-            // CT_Compat ends with a repeatable compatSetting. Select by name,
-            // preserving the other entries and all compatibility flags.
-            let (at, missing) = container(&tree, &["compat"]);
-            let local = "compatSetting";
-            let bytes = leaf(&xml, &tree, at, local, Some(&mode))?;
-            let entry = Child { local, bytes };
-            let compat = if missing.is_empty() {
-                let e = &tree.elements[at];
-                let next = rewrite_children(&xml, &tree, at, "compat", &[entry], &[local])?;
-                next[e.start..next.len() - (xml.len() - e.end)].to_vec()
-            } else {
-                part_scan::wrap(
-                    &tree.elements[0].prefix,
-                    "compat",
-                    entry.bytes.as_deref().unwrap_or_default(),
-                )
-            };
-            children.push(Child {
-                local: "compat",
-                bytes: Some(compat),
-            });
-        }
-        let updated = nested(&xml, &tree, at, missing, children, order)?;
         if let Some((name, _)) = part {
             self.replace_part(&name, updated)?;
         } else {
@@ -321,37 +287,84 @@ impl Edit<crate::Package> {
     }
 }
 
-fn container<'a>(tree: &Tree, path: &'a [&'static str]) -> (usize, &'a [&'static str]) {
-    let mut at = 0;
-    for (i, name) in path.iter().enumerate() {
-        let Some(child) = tree.child(at, name.as_bytes()) else {
-            return (at, &path[i..]);
-        };
-        at = child;
+fn settings_xml(
+    xml: &[u8],
+    changes: &[(&'static str, Option<String>)],
+    mode: Option<&str>,
+) -> crate::Result<Vec<u8>> {
+    let tree = scan(xml, false)?;
+    let mut children = Vec::new();
+    for &(local, ref value) in changes.iter().rev() {
+        if children.iter().any(|e: &Child| e.local == local) {
+            continue;
+        }
+        let bytes = leaf(xml, &tree, 0, local, value.as_deref())?;
+        children.push(Child { local, bytes });
     }
-    (at, &[])
+    if let Some(mode) = mode {
+        // CT_Compat ends with a repeatable compatSetting. Select by name,
+        // preserving the other entries and all compatibility flags.
+        let compat = tree.child(0, b"compat");
+        let local = "compatSetting";
+        let bytes = leaf(xml, &tree, compat.unwrap_or(0), local, Some(mode))?;
+        let entry = Child { local, bytes };
+        let compat = if let Some(at) = compat {
+            let e = &tree.elements[at];
+            let next = rewrite_children(xml, &tree, at, "compat", &[entry], &[local])?;
+            next[e.start..next.len() - (xml.len() - e.end)].to_vec()
+        } else {
+            part_scan::wrap(
+                &tree.elements[0].prefix,
+                "compat",
+                entry.bytes.as_deref().unwrap_or_default(),
+            )
+        };
+        children.push(Child {
+            local: "compat",
+            bytes: Some(compat),
+        });
+    }
+    rewrite_children(xml, &tree, 0, "settings", &children, SETTINGS_ORDER)
 }
 
-fn nested(
-    xml: &[u8],
-    tree: &Tree,
-    at: usize,
-    missing: &[&'static str],
-    mut children: Vec<Child>,
-    order: &[&str],
-) -> crate::Result<Vec<u8>> {
+// ECMA-376 §17.7.5. Only the document's paragraph defaults are affected.
+fn paragraph_defaults(xml: &[u8], flags: [Option<bool>; 4]) -> crate::Result<Vec<u8>> {
+    let tree = scan(xml, true)?;
+    let mut at = 0;
+    let mut path = ["docDefaults", "pPrDefault", "pPr"].as_slice();
+    while let Some((name, tail)) = path.split_first() {
+        let Some(child) = tree.child(at, name.as_bytes()) else {
+            break;
+        };
+        at = child;
+        path = tail;
+    }
     let parent = &tree.elements[at];
     let name = String::from_utf8_lossy(&parent.local);
-    let Some((&first, _)) = missing.split_first() else {
-        return rewrite_children(xml, tree, at, &name, &children, order);
+    let mut children = Vec::new();
+    for (local, flag) in PARAGRAPH_FLAGS.into_iter().zip(flags) {
+        if let Some(on) = flag {
+            let bytes = leaf(xml, &tree, at, local, Some(if on { "1" } else { "0" }))?;
+            children.push(Child { local, bytes });
+        }
+    }
+    let Some(&first) = path.first() else {
+        return rewrite_children(
+            xml,
+            &tree,
+            at,
+            &name,
+            &children,
+            crate::properties::PARAGRAPH_ORDER,
+        );
     };
-    children.sort_by_key(|child| order.iter().position(|key| key == &child.local));
-    let mut bytes: Vec<u8> = children
-        .into_iter()
-        .filter_map(|c| c.bytes)
-        .flatten()
-        .collect();
-    for local in missing.iter().rev() {
+    let mut bytes = Vec::new();
+    for child in children {
+        if let Some(value) = child.bytes {
+            bytes.extend_from_slice(&value);
+        }
+    }
+    for local in path.iter().rev() {
         bytes = part_scan::wrap(&parent.prefix, local, &bytes);
     }
     if first == "docDefaults" && !parent.empty {
@@ -366,7 +379,7 @@ fn nested(
         local: first,
         bytes: Some(bytes),
     };
-    rewrite_children(xml, tree, at, &name, &[child], &[first])
+    rewrite_children(xml, &tree, at, &name, &[child], &[first])
 }
 
 // A default namespace never qualifies an attribute. Reuse a Word
@@ -401,6 +414,12 @@ fn leaf(
         let e = &tree.elements[i];
         let val_attr = attribute(tree, i, b"val");
         let old = &xml[e.start..e.tag_end];
+        let val = value.unwrap_or("0");
+        let old_val = val_attr.map(|(_, v)| v);
+        let toggle = FLAGS.contains(&local) || PARAGRAPH_FLAGS.contains(&local);
+        if old_val == Some(val) || (toggle && on_off(old_val) == Some(val != "0")) {
+            return Ok(Some(xml[e.start..e.end].to_vec()));
+        }
         // A plain false flag is removed. Preserve any extension payload on
         // the element by expressing false explicitly in that case.
         if value.is_none()
@@ -408,11 +427,6 @@ fn leaf(
             && e.tag_end == e.close
         {
             return Ok(None);
-        }
-        let val = value.unwrap_or("0");
-        let old_val = val_attr.as_ref().map(|(_, v)| *v);
-        if old_val == Some(val) || (val.is_empty() && on_off(old_val) == Some(true)) {
-            return Ok(Some(xml[e.start..e.end].to_vec()));
         }
         let key;
         let declared;
@@ -539,6 +553,29 @@ mod tests {
         assert!(text.contains(r#"w14:val="99" x:val="15""#));
         assert!(text.contains("<x:updateFields/><x:compat>"));
         assert!(text.contains("<x:printFormsData/><x:bookFoldRevPrinting/>"));
+    }
+
+    #[test]
+    fn equivalent_toggle_spellings_preserve_the_entire_part() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku/><w:overflowPunct w:val="off"/><w:autoSpaceDE w:val="true"/><w:autoSpaceDN w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#
+        );
+        let flags = [Some(true), Some(false), Some(true), Some(false)];
+        assert_eq!(
+            paragraph_defaults(xml.as_bytes(), flags).unwrap(),
+            xml.as_bytes()
+        );
+        let settings = format!(
+            r#"<w:settings xmlns:w="{W}"><w:autoHyphenation w:val="false"/><w:updateFields w:val="on"/></w:settings>"#
+        );
+        let changes = [
+            ("autoHyphenation", None),
+            ("updateFields", Some(String::new())),
+        ];
+        assert_eq!(
+            settings_xml(settings.as_bytes(), &changes, None).unwrap(),
+            settings.as_bytes()
+        );
     }
 
     #[test]
