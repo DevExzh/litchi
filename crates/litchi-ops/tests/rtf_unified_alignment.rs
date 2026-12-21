@@ -231,14 +231,13 @@ fn malformed_and_unsupported_properties_fail_without_partial_publication() {
             )
             .is_err()
     );
-    assert!(
-        source
-            .add(
-                "/body",
-                NewNode::wire("p").prop(litchi_ops::Key::wire("align"), "center")
-            )
-            .is_err()
-    );
+    let added = source
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("align"), "center"),
+        )
+        .unwrap();
+    assert_eq!(align(&added.file, "/body/p[4]"), "center");
     assert_eq!(source.to_bytes().unwrap(), INPUT);
 }
 

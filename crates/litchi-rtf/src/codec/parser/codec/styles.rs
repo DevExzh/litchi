@@ -17,6 +17,69 @@ use super::{
 };
 use std::mem::size_of;
 
+// RTF 1.9.1, Style Sheet. Keep the presence of each property even
+// when its control explicitly sets the parser's initial value.
+fn style_declaration(control: &ControlWord<'_>) -> u32 {
+    use crate::style::Property as P;
+    use ControlWord as C;
+    const PARAGRAPH: u32 = P::Alignment.bit()
+        | P::SpaceBefore.bit()
+        | P::SpaceAfter.bit()
+        | P::KeepTogether.bit()
+        | P::KeepNext.bit()
+        | P::PageBreakBefore.bit()
+        | P::WidowControl.bit()
+        | P::OutlineLevel.bit();
+    match control {
+        C::Pard => PARAGRAPH,
+        C::Plain => !PARAGRAPH,
+        C::LeftAlign | C::Center | C::RightAlign | C::Justify => P::Alignment.bit(),
+        C::SpaceBefore(_) => P::SpaceBefore.bit(),
+        C::SpaceAfter(_) => P::SpaceAfter.bit(),
+        C::KeepTogether => P::KeepTogether.bit(),
+        C::KeepNext => P::KeepNext.bit(),
+        C::PageBreakBefore(_) => P::PageBreakBefore.bit(),
+        C::WidowControl | C::NoWidowControl(_) => P::WidowControl.bit(),
+        C::OutlineLevel(_) => P::OutlineLevel.bit(),
+        C::FontNumber(_) => P::Font.bit(),
+        C::FontSize(_) => P::Size.bit(),
+        C::Bold(_) => P::Bold.bit(),
+        C::Italic(_) => P::Italic.bit(),
+        C::Underline(_)
+        | C::UnderlineNone
+        | C::UnderlineDouble
+        | C::UnderlineDotted
+        | C::UnderlineDashed
+        | C::UnderlineDashDot
+        | C::UnderlineDashDotDot
+        | C::UnderlineWords
+        | C::UnderlineThick
+        | C::UnderlineWave
+        | C::UnderlineHairline
+        | C::UnderlineThickDotted
+        | C::UnderlineThickDashed
+        | C::UnderlineThickDashDot
+        | C::UnderlineThickDashDotDot
+        | C::UnderlineThickLongDash
+        | C::UnderlineLongDash
+        | C::UnderlineHeavyWave
+        | C::UnderlineDoubleWave => P::Underline.bit(),
+        C::Strike(_) => P::Strike.bit(),
+        C::DoubleStrike(_) => P::DoubleStrike.bit(),
+        C::AllCaps(_) => P::Caps.bit(),
+        C::SmallCaps(_) => P::SmallCaps.bit(),
+        C::Hidden(_) => P::Hidden.bit(),
+        C::Superscript(_)
+        | C::Subscript(_)
+        | C::NoSuperSub(_)
+        | C::BaselineUp(_)
+        | C::BaselineDown(_) => P::Baseline.bit(),
+        C::CharSpacing(_) | C::CharSpacingTwips(_) => P::Expansion.bit(),
+        C::ColorForeground(value) if ColorRef::try_from(*value).is_ok() => P::Color.bit(),
+        _ => 0,
+    }
+}
+
 fn style_paragraph_frame(state: &mut State) -> &mut ParagraphFrame {
     state
         .paragraph
@@ -2326,6 +2389,7 @@ impl<'a> Parser<'a> {
         };
         let mut name = String::new();
         let mut name_complete = false;
+        let mut declared = crate::stylesheet::StyleDeclarations::default();
         let mut based_on = None;
         let mut next_style = None;
         let mut linked_style = None;
@@ -2605,6 +2669,7 @@ impl<'a> Parser<'a> {
                     _ => {
                         saw_content_before_selector = style_type.is_none();
                         Self::apply_style_property(&mut state, control)?;
+                        declared.mask |= style_declaration(control);
                     },
                 },
                 Some(_) => {},
@@ -2680,6 +2745,7 @@ impl<'a> Parser<'a> {
         style.reply = reply;
         style.table_conditional = table_conditional;
         self.stylesheet.add(style);
+        self.style_declarations.push(declared);
         Ok(())
     }
 
@@ -3677,6 +3743,7 @@ impl<'a> Parser<'a> {
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
             ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,
+            ControlWord::NoWidowControl(_) => state.paragraph.widow_control = false,
             ControlWord::ParagraphNoLineNumbering(param) => {
                 require_parameterless(*param, "noline")?;
                 state.paragraph.no_line_numbering = true;

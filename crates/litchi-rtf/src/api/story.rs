@@ -105,6 +105,18 @@ impl<'a> Story<'a> {
         self.colors
     }
 
+    /// Read a stylesheet entry's local character properties using this
+    /// story's font and color tables. Use [`crate::Package::style_property_source`]
+    /// to select the defining entry first when resolving inherited values.
+    #[must_use]
+    pub const fn style_format(self, style: &'a crate::style::Style<'_>) -> Format<'a> {
+        Format {
+            raw: &style.formatting,
+            fonts: self.fonts,
+            colors: self.colors,
+        }
+    }
+
     /// Write flattened plain text without allocating an intermediate string.
     ///
     /// # Errors
@@ -816,6 +828,12 @@ impl<'a> ParagraphFormat<'a> {
     #[must_use]
     pub const fn page_break_before(self) -> bool {
         self.raw.page_break_before
+    }
+
+    /// Whether local widow and orphan control is enabled (\widctlpar).
+    #[must_use]
+    pub const fn widow_control(self) -> bool {
+        self.raw.widow_control
     }
 
     /// Optional zero-based outline level.

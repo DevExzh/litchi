@@ -559,7 +559,11 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
         .expect("paragraph alignment");
     assert!(align.get());
     assert!(align.set());
-    assert!(!align.add());
+    assert!(align.add());
+    let bold = paragraph
+        .property(crate::Key::wire("bold"))
+        .expect("initial run formatting");
+    assert!(bold.add() && !bold.set() && !bold.get());
 
     let add_gap = capabilities.gaps().find(|gap| {
         gap.subject()

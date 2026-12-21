@@ -2892,7 +2892,7 @@ ParagraphProps = TypedDict(
         "textDirection": Literal["btLr", "lr", "lrTb", "lrTbV", "lrV", "rl", "rlV", "tb", "tbLrV", "tbRl", "tbRlV", "tbV"],
         "textboxTightWrap": Literal["allLines", "firstAndLastLine", "firstLineOnly", "lastLineOnly", "none"],
         "topLinePunct": bool,
-        "underline": Literal["dash", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "false", "heavy", "none", "single", "sng", "thick", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"],
+        "underline": Literal["dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleWave", "false", "hairline", "heavy", "heavyWave", "longDash", "none", "single", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words"],
         "underline.color": Union[str, RGBColor],
         "vanish": bool,
         "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
@@ -3088,6 +3088,7 @@ RunProps = TypedDict(
         "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashHeavy", "dashLong", "dashLongHeavy", "dashed", "dashedHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "doubleAccounting", "doubleWave", "doubleacct", "false", "hairline", "heavy", "heavyWave", "longDash", "no", "none", "off", "on", "single", "singleAccounting", "singleacct", "sng", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavy", "wavyDbl", "wavyDouble", "wavyHeavy", "words", "yes"],
         "underline.color": Union[str, RGBColor],
         "vanish": bool,
+        "vertAlign": Literal["baseline", "sub", "subscript", "super", "superscript"],
     },
     total=False,
 )
