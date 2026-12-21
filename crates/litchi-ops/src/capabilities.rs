@@ -3461,6 +3461,7 @@ impl Element {
                     Adapter::Xlsx => true,
                     #[cfg(feature = "pptx")]
                     Adapter::Pptx => self.pptx_shape_add == Some(true),
+                    #[allow(unreachable_patterns)]
                     _ => false,
                 });
         // XLSX cells are added, not removed: a cell is cleared.
