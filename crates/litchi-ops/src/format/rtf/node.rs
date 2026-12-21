@@ -799,7 +799,6 @@ impl<'a> Props<'a> {
                     23 => Some(script(f)),
                     24 => Some(spacing(f)),
                     25 => paint(f.foreground()?),
-                    26 => paint(f.highlight()?),
                     _ => None,
                 }
             },

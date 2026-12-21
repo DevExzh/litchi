@@ -764,11 +764,6 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
         Access::READ,
     ),
     prop("color", ValueType::Color(ColorContext::Word), Access::READ),
-    prop(
-        "highlight",
-        ValueType::Color(ColorContext::Word),
-        Access::READ,
-    ),
 ];
 
 /// List-definition (`\list`) properties.
