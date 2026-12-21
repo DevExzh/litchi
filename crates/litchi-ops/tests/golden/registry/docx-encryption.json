@@ -208,6 +208,133 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "docDefaults.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.eastAsia": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.hAnsi": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.complexScript": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.fontSize": {
+          "type": "font-size",
+          "unit": "pt",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.color": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.bold": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.italic": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.rtl": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.alignment": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
+          ],
+          "valueAliases": {
+            "both": "justify"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceBefore": {
+          "type": "length",
+          "unit": "emu",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceAfter": {
+          "type": "length",
+          "unit": "emu",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.lineSpacing": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
