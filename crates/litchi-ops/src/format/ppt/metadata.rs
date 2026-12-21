@@ -213,10 +213,11 @@ pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static
     if let Ok(Some(atom)) = reader.document_atom() {
         let kind = atom.slide_size_type;
         let size = atom.slide_size;
-        let preset = if kind == SlideSizeType::Screen && size.width * 9 == size.height * 16 {
-            7
-        } else if kind == SlideSizeType::Screen && size.width * 10 == size.height * 16 {
-            8
+        let preset = if kind == SlideSizeType::Screen {
+            PRESETS
+                .iter()
+                .position(|&(ty, w, h)| ty == kind && size.width * h == size.height * w)
+                .unwrap_or(usize::from(SlideSizeType::Custom.as_u16()))
         } else {
             usize::from(kind.as_u16())
         };

@@ -1522,6 +1522,14 @@ fn dimension_plan(
                 Ok(())
             })
             .map_err(|e| {
+                if e.code() == Code::InvalidValue
+                    && matches!(entry.spec.name, "notesWidth" | "notesHeight")
+                {
+                    return invalid_geometry(
+                        "PPT notes dimensions must be lengths from 1 to 56 inches",
+                    )
+                    .with_property_wire(entry.spec.name);
+                }
                 e.with_format(FileFormat::Ppt)
                     .with_property_wire(entry.spec.name)
             })?;

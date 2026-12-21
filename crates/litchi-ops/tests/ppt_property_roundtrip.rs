@@ -1949,9 +1949,81 @@ fn textbox_insets_and_resize_share_the_existing_drawing() {
 }
 
 #[test]
+fn offset_shadows_use_short_decimals_that_preserve_the_native_values() {
+    for (fixture, shapes) in [("ole/ppt/text-margins.ppt", 1..=4), (SHAPES, 2..=5)] {
+        let source = open(fixture);
+        for shape in shapes {
+            let path = format!("/slide[1]/shape[{shape}]");
+            for value in [
+                "FF0000-0-45-6-60",
+                "336699-0-30-5-40",
+                "123456-0-120-3-70",
+                "AABBCC-0-225-4.25-99.5",
+                "007788-0-315.5-3.125-12.75",
+            ] {
+                let input = format!("shadow={value}");
+                let edited = set(&source, &path, &[&input]);
+                assert_eq!(
+                    props(&edited, &path)["shadow"],
+                    format!("#{value}"),
+                    "{fixture} {path}"
+                );
+                same(&edited, &path, &[&input]);
+            }
+        }
+    }
+}
+
+#[test]
+fn absent_shadow_and_autofit_flags_stay_absent_when_disabled() {
+    use litchi_ppt::odraw::prop::Id;
+    let source = open(SHAPES);
+    for key in ["autoFit", "shadow"] {
+        assert!(!props(&source, RECT).contains_key(key));
+        same(&source, RECT, &[&format!("{key}=none")]);
+    }
+    let enabled = set(&source, RECT, &["shadow=true"]);
+    for id in [Id::ShadowOffsetX, Id::ShadowOffsetY] {
+        assert_eq!(shape_field(&enabled, 2, id), 25_400);
+    }
+    same(&enabled, RECT, &["shadow=true"]);
+}
+
+#[test]
+fn shadow_alpha_and_scheme_colors_keep_their_native_encodings() {
+    use litchi_ppt::odraw::prop::Id;
+    let source = open(SHAPES);
+    for color in ["#11223380", "11223380"] {
+        let input = format!("shadow={color}");
+        let edited = set(&source, RECT, &[&input]);
+        assert_eq!(shape_field(&edited, 2, Id::ShadowColor), 0x332211);
+        assert_eq!(shape_field(&edited, 2, Id::ShadowOpacity), 32_897);
+        assert_eq!(props(&edited, RECT)["shadow"], "#112233-0-45-2.8284-50.197");
+        same(&edited, RECT, &[&input]);
+    }
+    let edited = set(&source, RECT, &["shadow=11223380-0-45-6-60"]);
+    assert_eq!(props(&edited, RECT)["shadow"], "#112233-0-45-6-60");
+    let scheme = set(&edited, RECT, &["shadow=accent1"]);
+    assert_eq!(shape_field(&scheme, 2, Id::ShadowColor), 0x0800_0005);
+    assert_eq!(props(&scheme, RECT)["shadow"], "#333399-0-45-6-60");
+    same(&scheme, RECT, &["shadow=accent1"]);
+    assert_eq!(
+        source
+            .set(RECT, wire_entries(&["shadow=accent6"][..]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+}
+
+#[test]
 fn shadow_roundtrips_in_shape_and_picture_tables() {
     use litchi_ppt::odraw::prop::Id;
-    for (name, path, index) in [(SHAPES, RECT, 2), (PNG, "/slide[1]/picture[1]", 0)] {
+    for (name, path, index) in [
+        (SHAPES, RECT, 2),
+        (PNG, "/slide[1]/picture[1]", 0),
+        (CONNECTORS, "/slide[1]/shape[1]", 2),
+    ] {
         let source = open(name);
         let fields = ["shadow=#123456-0-90-4-50", "flipH=true"];
         let edited = set(&source, path, &fields);
@@ -1970,6 +2042,50 @@ fn shadow_roundtrips_in_shape_and_picture_tables() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn screen_sizes_follow_the_aspect_ratio_and_invalid_notes_name_the_page() {
+    use litchi_ppt::{DocumentDimensions, SlideSizeType};
+    let source = open(SHAPES);
+    let package = litchi_ppt::Package::from_bytes(&source.to_bytes().unwrap()).unwrap();
+    for (width, preset) in [
+        (4800, "standard"),
+        (5760, "16:10"),
+        (6400, "widescreen"),
+        (3600, "custom"),
+    ] {
+        let mut edit = package.edit().unwrap();
+        edit.set_page_dimensions(
+            DocumentDimensions::new(width, 3600).unwrap(),
+            Some(SlideSizeType::Screen),
+            None,
+        )
+        .unwrap();
+        let edited =
+            litchi_ops::open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+        assert_eq!(props(&edited, "/")["slideSize"], preset);
+    }
+    let mut edit = package.edit().unwrap();
+    let valid = DocumentDimensions::new(5760, 4320).unwrap();
+    let err = edit
+        .set_page_dimensions(valid, None, Some(DocumentDimensions::default()))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        litchi_ppt::package::edit::Error::Native(litchi_ppt::slide_order::Error::Refused(
+            litchi_ppt::slide_order::Refusal::InvalidElementValue {
+                element: "notes dimensions",
+                ..
+            }
+        ))
+    ));
+    let err = source
+        .set("/", wire_entries(&["notesWidth=100in"][..]))
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert!(err.message().contains("notes dimensions"));
+    assert_eq!(err.property_wire(), Some("notesWidth"));
 }
 
 #[test]
