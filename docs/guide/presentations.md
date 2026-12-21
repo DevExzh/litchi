@@ -93,6 +93,30 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## Chart series
+
+A PowerPoint chart at `/slide[1]/chart[1]` uses the same series properties as
+a Word chart at `/body/p[1]/chart[1]` or an Excel chart at `/Sheet1/chart[1]`.
+Set `series2=Sales:4,6,5` on the chart to replace a name and values, or set
+`marker=circle:8:4472C4` and `lineWidth=1.5` on its `series[2]` child.
+Marker size and line width use points. Set `transparency=30` on the chart
+for 30 percent transparency. The series reports `alpha` as 70000.
+
+Append a `series` with `values` to an authored chart. For bubbles, supply
+one `bubbleSize` per value. The chart creation keys include
+`series1.categories`, `series1.bubbleSize` and `series1.bubbleSizeRef`.
+Excel reads a single row or column of worksheet cells for a bubble size
+reference. Word and PowerPoint generate a workbook on `Sheet1` and accept
+an explicit size reference only with matching literal sizes in the generated
+column, such as `Sheet1!$C$2:$C$4` for three points of the first series.
+
+The properties `nameRef`, `valuesRef`, `categoriesRef` and `bubbleSizeRef`
+report worksheet formulas. Direct changes to those formulas are refused.
+To override a single series' categories independently of its siblings,
+set a comma-separated list on the series. This replaces its reference with
+literal labels. Appending a series or assigning `secondaryAxis` requires a
+chart that can be rebuilt without losing formatting.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This
