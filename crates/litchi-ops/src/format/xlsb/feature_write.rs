@@ -705,7 +705,7 @@ impl Xlsb {
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| invalid("axis", "missing axis"))?;
-                    entry.prepare(crate::registry::Operation::Set, v, |key, scalar| {
+                    entry.prepare(Operation::Set, v, |key, scalar| {
                         extra.set_axis(a, key, scalar)
                     })?;
                 },
