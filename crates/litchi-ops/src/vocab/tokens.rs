@@ -657,16 +657,130 @@ token_enum! {
     NoteNumFmt {
         /// `decimal`
         Decimal => "decimal",
-        /// `lowerRoman`
-        LowerRoman => "lowerRoman",
         /// `upperRoman`
         UpperRoman => "upperRoman",
-        /// `lowerLetter`
-        LowerLetter => "lowerLetter",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
         /// `upperLetter`
         UpperLetter => "upperLetter",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `ordinal`
+        Ordinal => "ordinal",
+        /// `cardinalText`
+        CardinalText => "cardinalText",
+        /// `ordinalText`
+        OrdinalText => "ordinalText",
+        /// `hex`
+        Hex => "hex",
         /// `chicago`
         Chicago => "chicago",
+        /// `ideographDigital`
+        IdeographDigital => "ideographDigital",
+        /// `japaneseCounting`
+        JapaneseCounting => "japaneseCounting",
+        /// `aiueo`
+        Aiueo => "aiueo",
+        /// `iroha`
+        Iroha => "iroha",
+        /// `decimalFullWidth`
+        DecimalFullWidth => "decimalFullWidth",
+        /// `decimalHalfWidth`
+        DecimalHalfWidth => "decimalHalfWidth",
+        /// `japaneseLegal`
+        JapaneseLegal => "japaneseLegal",
+        /// `japaneseDigitalTenThousand`
+        JapaneseDigitalTenThousand => "japaneseDigitalTenThousand",
+        /// `decimalEnclosedCircle`
+        DecimalEnclosedCircle => "decimalEnclosedCircle",
+        /// `decimalFullWidth2`
+        DecimalFullWidth2 => "decimalFullWidth2",
+        /// `aiueoFullWidth`
+        AiueoFullWidth => "aiueoFullWidth",
+        /// `irohaFullWidth`
+        IrohaFullWidth => "irohaFullWidth",
+        /// `decimalZero`
+        DecimalZero => "decimalZero",
+        /// `bullet`
+        Bullet => "bullet",
+        /// `ganada`
+        Ganada => "ganada",
+        /// `chosung`
+        Chosung => "chosung",
+        /// `decimalEnclosedFullstop`
+        DecimalEnclosedFullstop => "decimalEnclosedFullstop",
+        /// `decimalEnclosedParen`
+        DecimalEnclosedParen => "decimalEnclosedParen",
+        /// `decimalEnclosedCircleChinese`
+        DecimalEnclosedCircleChinese => "decimalEnclosedCircleChinese",
+        /// `ideographEnclosedCircle`
+        IdeographEnclosedCircle => "ideographEnclosedCircle",
+        /// `ideographTraditional`
+        IdeographTraditional => "ideographTraditional",
+        /// `ideographZodiac`
+        IdeographZodiac => "ideographZodiac",
+        /// `ideographZodiacTraditional`
+        IdeographZodiacTraditional => "ideographZodiacTraditional",
+        /// `taiwaneseCounting`
+        TaiwaneseCounting => "taiwaneseCounting",
+        /// `ideographLegalTraditional`
+        IdeographLegalTraditional => "ideographLegalTraditional",
+        /// `taiwaneseCountingThousand`
+        TaiwaneseCountingThousand => "taiwaneseCountingThousand",
+        /// `taiwaneseDigital`
+        TaiwaneseDigital => "taiwaneseDigital",
+        /// `chineseCounting`
+        ChineseCounting => "chineseCounting",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified => "chineseLegalSimplified",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand => "chineseCountingThousand",
+        /// `koreanDigital`
+        KoreanDigital => "koreanDigital",
+        /// `koreanCounting`
+        KoreanCounting => "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal => "koreanLegal",
+        /// `koreanDigital2`
+        KoreanDigital2 => "koreanDigital2",
+        /// `vietnameseCounting`
+        VietnameseCounting => "vietnameseCounting",
+        /// `russianLower`
+        RussianLower => "russianLower",
+        /// `russianUpper`
+        RussianUpper => "russianUpper",
+        /// `none`
+        None => "none",
+        /// `numberInDash`
+        NumberInDash => "numberInDash",
+        /// `hebrew1`
+        Hebrew1 => "hebrew1",
+        /// `hebrew2`
+        Hebrew2 => "hebrew2",
+        /// `arabicAlpha`
+        ArabicAlpha => "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad => "arabicAbjad",
+        /// `hindiVowels`
+        HindiVowels => "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants => "hindiConsonants",
+        /// `hindiNumbers`
+        HindiNumbers => "hindiNumbers",
+        /// `hindiCounting`
+        HindiCounting => "hindiCounting",
+        /// `thaiLetters`
+        ThaiLetters => "thaiLetters",
+        /// `thaiNumbers`
+        ThaiNumbers => "thaiNumbers",
+        /// `thaiCounting`
+        ThaiCounting => "thaiCounting",
+        /// `bahtText`
+        BahtText => "bahtText",
+        /// `dollarText`
+        DollarText => "dollarText",
+        /// `custom`
+        Custom => "custom",
     }
 }
 token_enum! {
@@ -745,58 +859,132 @@ token_enum! {
     PageNumFmt {
         /// `decimal`
         Decimal => "decimal",
-        /// `lowerRoman`
-        LowerRoman => "lowerRoman",
         /// `upperRoman`
         UpperRoman => "upperRoman",
-        /// `lowerLetter`
-        LowerLetter => "lowerLetter",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
         /// `upperLetter`
         UpperLetter => "upperLetter",
-        /// `hindiNumbers`
-        HindiNumbers => "hindiNumbers",
-        /// `hindiVowels`
-        HindiVowels => "hindiVowels",
-        /// `hindiConsonants`
-        HindiConsonants => "hindiConsonants",
-        /// `hindiCounting`
-        HindiCounting => "hindiCounting",
-        /// `arabicAlpha`
-        ArabicAlpha => "arabicAlpha",
-        /// `arabicAbjad`
-        ArabicAbjad => "arabicAbjad",
-        /// `thaiNumbers`
-        ThaiNumbers => "thaiNumbers",
-        /// `thaiLetters`
-        ThaiLetters => "thaiLetters",
-        /// `thaiCounting`
-        ThaiCounting => "thaiCounting",
-        /// `chineseCounting`
-        ChineseCounting => "chineseCounting",
-        /// `chineseCountingThousand`
-        ChineseCountingThousand => "chineseCountingThousand",
-        /// `chineseLegalSimplified`
-        ChineseLegalSimplified => "chineseLegalSimplified",
-        /// `japaneseCounting`
-        JapaneseCounting => "japaneseCounting",
-        /// `japaneseLegal`
-        JapaneseLegal => "japaneseLegal",
-        /// `japaneseDigitalTen`
-        JapaneseDigitalTen => "japaneseDigitalTen",
-        /// `koreanCounting`
-        KoreanCounting => "koreanCounting",
-        /// `koreanLegal`
-        KoreanLegal => "koreanLegal",
-        /// `koreanDigital`
-        KoreanDigital => "koreanDigital",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `ordinal`
+        Ordinal => "ordinal",
+        /// `cardinalText`
+        CardinalText => "cardinalText",
+        /// `ordinalText`
+        OrdinalText => "ordinalText",
+        /// `hex`
+        Hex => "hex",
+        /// `chicago`
+        Chicago => "chicago",
         /// `ideographDigital`
         IdeographDigital => "ideographDigital",
+        /// `japaneseCounting`
+        JapaneseCounting => "japaneseCounting",
+        /// `aiueo`
+        Aiueo => "aiueo",
+        /// `iroha`
+        Iroha => "iroha",
+        /// `decimalFullWidth`
+        DecimalFullWidth => "decimalFullWidth",
+        /// `decimalHalfWidth`
+        DecimalHalfWidth => "decimalHalfWidth",
+        /// `japaneseLegal`
+        JapaneseLegal => "japaneseLegal",
+        /// `japaneseDigitalTenThousand`
+        JapaneseDigitalTenThousand => "japaneseDigitalTenThousand",
+        /// `decimalEnclosedCircle`
+        DecimalEnclosedCircle => "decimalEnclosedCircle",
+        /// `decimalFullWidth2`
+        DecimalFullWidth2 => "decimalFullWidth2",
+        /// `aiueoFullWidth`
+        AiueoFullWidth => "aiueoFullWidth",
+        /// `irohaFullWidth`
+        IrohaFullWidth => "irohaFullWidth",
+        /// `decimalZero`
+        DecimalZero => "decimalZero",
+        /// `bullet`
+        Bullet => "bullet",
+        /// `ganada`
+        Ganada => "ganada",
+        /// `chosung`
+        Chosung => "chosung",
+        /// `decimalEnclosedFullstop`
+        DecimalEnclosedFullstop => "decimalEnclosedFullstop",
+        /// `decimalEnclosedParen`
+        DecimalEnclosedParen => "decimalEnclosedParen",
+        /// `decimalEnclosedCircleChinese`
+        DecimalEnclosedCircleChinese => "decimalEnclosedCircleChinese",
+        /// `ideographEnclosedCircle`
+        IdeographEnclosedCircle => "ideographEnclosedCircle",
         /// `ideographTraditional`
         IdeographTraditional => "ideographTraditional",
         /// `ideographZodiac`
         IdeographZodiac => "ideographZodiac",
+        /// `ideographZodiacTraditional`
+        IdeographZodiacTraditional => "ideographZodiacTraditional",
+        /// `taiwaneseCounting`
+        TaiwaneseCounting => "taiwaneseCounting",
+        /// `ideographLegalTraditional`
+        IdeographLegalTraditional => "ideographLegalTraditional",
+        /// `taiwaneseCountingThousand`
+        TaiwaneseCountingThousand => "taiwaneseCountingThousand",
+        /// `taiwaneseDigital`
+        TaiwaneseDigital => "taiwaneseDigital",
+        /// `chineseCounting`
+        ChineseCounting => "chineseCounting",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified => "chineseLegalSimplified",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand => "chineseCountingThousand",
+        /// `koreanDigital`
+        KoreanDigital => "koreanDigital",
+        /// `koreanCounting`
+        KoreanCounting => "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal => "koreanLegal",
+        /// `koreanDigital2`
+        KoreanDigital2 => "koreanDigital2",
+        /// `vietnameseCounting`
+        VietnameseCounting => "vietnameseCounting",
+        /// `russianLower`
+        RussianLower => "russianLower",
+        /// `russianUpper`
+        RussianUpper => "russianUpper",
         /// `none`
         None => "none",
+        /// `numberInDash`
+        NumberInDash => "numberInDash",
+        /// `hebrew1`
+        Hebrew1 => "hebrew1",
+        /// `hebrew2`
+        Hebrew2 => "hebrew2",
+        /// `arabicAlpha`
+        ArabicAlpha => "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad => "arabicAbjad",
+        /// `hindiVowels`
+        HindiVowels => "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants => "hindiConsonants",
+        /// `hindiNumbers`
+        HindiNumbers => "hindiNumbers",
+        /// `hindiCounting`
+        HindiCounting => "hindiCounting",
+        /// `thaiLetters`
+        ThaiLetters => "thaiLetters",
+        /// `thaiNumbers`
+        ThaiNumbers => "thaiNumbers",
+        /// `thaiCounting`
+        ThaiCounting => "thaiCounting",
+        /// `bahtText`
+        BahtText => "bahtText",
+        /// `dollarText`
+        DollarText => "dollarText",
+        /// `custom`
+        Custom => "custom",
+        /// `japaneseDigitalTen`
+        JapaneseDigitalTen => "japaneseDigitalTen",
     }
 }
 token_enum! {
