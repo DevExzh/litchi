@@ -104,12 +104,11 @@ pub(crate) fn save(
                 })?;
                 let mut zip = soapberry_zip::ZipArchiveWriter::new(&mut *writer);
                 zip.write_stored_file(name, output.text.as_bytes())
-                    .map_err(io::Error::other)?;
+                    .map_err(zip_error)?;
                 for (name, bytes) in &output.assets {
-                    zip.write_stored_file(name, bytes)
-                        .map_err(io::Error::other)?;
+                    zip.write_stored_file(name, bytes).map_err(zip_error)?;
                 }
-                zip.finish().map_err(io::Error::other)?;
+                zip.finish().map_err(zip_error)?;
             } else {
                 if !output.assets.is_empty() {
                     fs::create_dir(&directory)?;
@@ -144,4 +143,8 @@ pub(crate) fn save(
         ));
     }
     Ok(path)
+}
+
+fn zip_error(error: soapberry_zip::Error) -> io::Error {
+    io::Error::other(error.to_string())
 }
