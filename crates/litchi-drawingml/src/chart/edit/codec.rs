@@ -5,6 +5,7 @@
 //! leaf/container; every other byte, including unknown extensions, prefixes,
 //! attribute order, whitespace, and cached values, remains untouched.
 
+pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
 use crate::chart::data::TitleText;
@@ -980,20 +981,30 @@ fn literal(prefix: &[u8], points: &[String], kind: Kind) -> String {
     let local = if numeric { "numLit" } else { "strLit" };
     format!(
         "<{name}>{}</{name}>",
-        cache_body(prefix, points, numeric, None),
+        cache_body(prefix, points, numeric, None, None),
         name = qname(prefix, local)
     )
 }
 
-fn cache_body(prefix: &[u8], points: &[String], numeric: bool, format: Option<&str>) -> String {
+fn cache_body(
+    prefix: &[u8],
+    points: &[String],
+    numeric: bool,
+    format: Option<&str>,
+    formats: Option<&[String]>,
+) -> String {
+    let code = |index| {
+        formats
+            .and_then(|codes| codes.get(index))
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("General")
+    };
+    let default =
+        format.unwrap_or_else(|| code(points.iter().position(|p| !p.is_empty()).unwrap_or(0)));
     let mut body = String::new();
     if numeric {
-        body.push_str(&element(
-            prefix,
-            "formatCode",
-            "",
-            &escape_xml(format.unwrap_or("General")),
-        ));
+        body.push_str(&element(prefix, "formatCode", "", &escape_xml(default)));
     }
     body.push_str(&element(
         prefix,
@@ -1002,13 +1013,24 @@ fn cache_body(prefix: &[u8], points: &[String], numeric: bool, format: Option<&s
         "",
     ));
     for (index, point) in points.iter().enumerate() {
+        if formats.is_some() && point.is_empty() {
+            continue;
+        }
         let value = if numeric {
             point.trim().to_owned()
         } else {
             escape_xml(point)
         };
+        let extra = if numeric && formats.is_some() && code(index) != default {
+            format!(
+                r#" formatCode="{}""#,
+                crate::lexical::escape_attribute(code(index))
+            )
+        } else {
+            String::new()
+        };
         body.push_str(&format!(
-            "<{pt} idx=\"{index}\"><{v}>{value}</{v}></{pt}>",
+            "<{pt} idx=\"{index}\"{extra}><{v}>{value}</{v}></{pt}>",
             pt = qname(prefix, "pt"),
             v = qname(prefix, "v"),
         ));
@@ -1062,7 +1084,7 @@ fn rewrite_data(
             &prefix,
             cache_local,
             "",
-            &cache_body(&prefix, points, numeric, format.as_deref()),
+            &cache_body(&prefix, points, numeric, format.as_deref(), None),
         );
         let formula = document
             .child(reference, b"f", NamespaceKind::Chart)?
@@ -1652,4 +1674,111 @@ fn replace_range(xml: &[u8], range: Range<usize>, replacement: &[u8]) -> Result<
     output.extend_from_slice(replacement);
     output.extend_from_slice(&xml[range.end..]);
     Ok(output)
+}
+
+pub(crate) fn series_data(
+    xml: &[u8],
+    index: u32,
+    target: super::SeriesData,
+    points: &[String],
+    reference: Option<&str>,
+    formats: &[String],
+) -> Result<Vec<u8>> {
+    if points.is_empty() {
+        return Err(Error::Invalid("chart data cannot be empty".into()));
+    }
+    let doc = Document::parse(xml)?;
+    let ser = doc.series(xml, index)?;
+    let prefix = doc.prefix(ser);
+    let xy = doc.child(ser, b"yVal", NamespaceKind::Chart)?.is_some();
+    use super::SeriesData;
+    let name = match (xy, target) {
+        (true, SeriesData::Values) => "yVal",
+        (true, SeriesData::Categories) => "xVal",
+        (false, SeriesData::Values) => "val",
+        (false, SeriesData::Categories) => "cat",
+        (_, SeriesData::BubbleSize) => "bubbleSize",
+    };
+    if !formats.is_empty() && formats.len() != points.len() {
+        return Err(Error::Invalid(
+            "series cache needs one number format per cell".into(),
+        ));
+    }
+    for format in formats {
+        validation::validate_text(format, "number format")?;
+    }
+    let numeric = xy || target != SeriesData::Categories || !formats.is_empty();
+    for point in points {
+        validation::validate_text(point, "series point")?;
+        if numeric
+            && !(point.is_empty() && reference.is_some())
+            && !point.parse::<f64>().is_ok_and(|x| x.is_finite())
+        {
+            return Err(Error::Invalid("series data requires finite numbers".into()));
+        }
+    }
+    let data = if let Some(formula) = reference {
+        validation::validate_text(formula, "series reference")?;
+        if range_points(formula) != Some(points.len()) {
+            return Err(Error::Invalid(
+                "series cache does not match the range".into(),
+            ));
+        }
+        let f = element(&prefix, "f", "", &escape_xml(formula));
+        let cache = element(
+            &prefix,
+            if numeric { "numCache" } else { "strCache" },
+            "",
+            &cache_body(&prefix, points, numeric, None, Some(formats)),
+        );
+        element(
+            &prefix,
+            if numeric { "numRef" } else { "strRef" },
+            "",
+            &(f + &cache),
+        )
+    } else {
+        literal(
+            &prefix,
+            points,
+            if numeric { Kind::Number } else { Kind::Text },
+        )
+    };
+    let fragment = element(&prefix, name, "", &data);
+    if let Some(existing) = doc.child(ser, name.as_bytes(), NamespaceKind::Chart)? {
+        let node = doc.node(existing);
+        if doc.nodes[existing + 1..]
+            .iter()
+            .take_while(|n| n.start < node.end)
+            .any(|n| {
+                !doc.matches_namespace(n, NamespaceKind::Chart)
+                    || !matches!(
+                        n.local.as_slice(),
+                        b"strRef"
+                            | b"strCache"
+                            | b"strLit"
+                            | b"numRef"
+                            | b"numCache"
+                            | b"numLit"
+                            | b"ptCount"
+                            | b"pt"
+                            | b"v"
+                            | b"f"
+                            | b"formatCode"
+                    )
+            })
+        {
+            return Err(Error::Invalid(
+                "series data contains unsupported extensions".into(),
+            ));
+        }
+        replace_range(xml, node.start..node.end, fragment.as_bytes())
+    } else if target != SeriesData::Categories {
+        Err(Error::Invalid(
+            "the series has no matching data source".into(),
+        ))
+    } else {
+        let anchor = series_values_node(&doc, ser)?;
+        insert_at(xml, doc.node(anchor).start, fragment.as_bytes())
+    }
 }

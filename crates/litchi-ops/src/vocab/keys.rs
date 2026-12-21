@@ -48,6 +48,9 @@ pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 /// `allowBlank` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
 
+/// `alpha` (int, read only): series in docx, pptx, xlsb, xlsx.
+pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
+
 /// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, video in doc, docx, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ALT: PropKey<Text> = PropKey::new("alt");
 
@@ -168,6 +171,12 @@ pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
 /// `brightness` (int | number): picture in ppt, pptx.
 pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
+/// `bubbleSize` (string): series in docx, pptx, xlsb, xlsx.
+pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("bubbleSize");
+
+/// `bubbleSizeRef` (string): series in docx, pptx, xlsb, xlsx.
+pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("bubbleSizeRef");
+
 /// `buildId` (int, read only): animation in ppt.
 pub const BUILD_ID: PropKey<i64> = PropKey::new("buildId");
 
@@ -263,6 +272,9 @@ pub const CAT_TITLE: PropKey<Text> = PropKey::new("catTitle");
 
 /// `categories` (string): axis, chart, series in docx, odc, odp, pptx, xls, xlsb, xlsx.
 pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
+
+/// `categoriesRef` (string, read only): series in docx, pptx, xlsb, xlsx.
+pub const CATEGORIES_REF: PropKey<Text> = PropKey::new("categoriesRef");
 
 /// `category` (string): document, presentation, workbook in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CATEGORY: PropKey<Text> = PropKey::new("category");
@@ -513,6 +525,9 @@ pub const END: PropKey<i64> = PropKey::new("end");
 /// `equalAverage` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const EQUAL_AVERAGE: PropKey<bool> = PropKey::new("equalAverage");
 
+/// `errBars` (string): chart, series in docx, pptx, xlsb, xlsx.
+pub const ERR_BARS: PropKey<Text> = PropKey::new("errBars");
+
 /// `error` (string): dataValidation, equation in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ERROR: PropKey<Text> = PropKey::new("error");
 
@@ -723,6 +738,9 @@ pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
 /// `intervalClosed` (string): chart in docx, pptx, xlsx.
 pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
 
+/// `invertIfNeg` (bool): chart, series in docx, pptx, xlsb, xlsx.
+pub const INVERT_IF_NEG: PropKey<bool> = PropKey::new("invertIfNeg");
+
 /// `isLgl` (bool): level in doc, docx.
 pub const IS_LGL: PropKey<bool> = PropKey::new("isLgl");
 
@@ -894,7 +912,7 @@ pub const MARK: PropKey<Text> = PropKey::new("mark");
 /// `marker` (string): chart, series in docx, pptx, xlsb, xlsx.
 pub const MARKER: PropKey<Text> = PropKey::new("marker");
 
-/// `markerColor` (string): series in xlsb, xlsx.
+/// `markerColor` (string): chart, series in docx, pptx, xlsb, xlsx.
 pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
 
 /// `markerSize` (int): chart, series in docx, pptx, xlsb, xlsx.
@@ -978,7 +996,7 @@ pub const MUTE: PropKey<bool> = PropKey::new("mute");
 /// `name` (string): abstractNum, audio, axis, bookmark, bookmarkEnd, chart, column, connector, drawing, equation, field, formfield, frame, group, layer, media, namedrange, notesMaster, num, ole, page, picture, pivottable, placeholder, query, section, series, shape, sheet, slicer, slide, slideLayout, slideMaster, smartart, style, table, textbox, theme, toc, video in doc, docx, keynote, numbers, odb, odc, odg, odi, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const NAME: PropKey<Text> = PropKey::new("name");
 
-/// `nameRef` (string, read only): series in odp.
+/// `nameRef` (string, read only): series in docx, odp, pptx, xlsb, xlsx.
 pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
 
 /// `negativeColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1040,6 +1058,9 @@ pub const OPERATOR: PropKey<Text> = PropKey::new("operator");
 
 /// `order` (int, read only): animation in ppt, pptx.
 pub const ORDER: PropKey<i64> = PropKey::new("order");
+
+/// `outlineColor` (string, read only): series in docx, pptx, xlsb, xlsx.
+pub const OUTLINE_COLOR: PropKey<Text> = PropKey::new("outlineColor");
 
 /// `outlineLevel` (int): column, row in xls, xlsb, xlsx.
 pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
@@ -1284,11 +1305,14 @@ pub const RUNS: PropKey<Text> = PropKey::new("runs");
 /// `saveSubsetFonts` (bool): document in docx.
 pub const SAVE_SUBSET_FONTS: PropKey<bool> = PropKey::new("saveSubsetFonts");
 
-/// `scatterStyle` (string): chart in docx, pptx, xlsx.
+/// `scatterStyle` (string): chart, series in docx, pptx, xlsb, xlsx.
 pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
 
 /// `scope` (string): endnote, namedrange in ods, pages, xls, xlsb, xlsx.
 pub const SCOPE: PropKey<Text> = PropKey::new("scope");
+
+/// `secondaryAxis` (bool | string): chart, series in docx, pptx, xlsb, xlsx.
+pub const SECONDARY_AXIS: PropKey<bool> = PropKey::new("secondaryAxis");
 
 /// `section` (int, read only): paragraph in pages.
 pub const SECTION: PropKey<i64> = PropKey::new("section");
@@ -1362,6 +1386,12 @@ pub const SERIES9: PropKey<Text> = PropKey::new("series9");
 /// `seriesCount` (int, read only): chart in docx, odc, ppt, xls, xlsb, xlsx.
 pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
 
+/// `seriesOutline` (string): chart in docx, pptx, xlsb, xlsx.
+pub const SERIES_OUTLINE: PropKey<Text> = PropKey::new("seriesOutline");
+
+/// `seriesShadow` (string): chart in docx, pptx, xlsb, xlsx.
+pub const SERIES_SHADOW: PropKey<Text> = PropKey::new("seriesShadow");
+
 /// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
@@ -1397,6 +1427,9 @@ pub const SHOW_HEADER: PropKey<bool> = PropKey::new("showHeader");
 
 /// `showInput` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_INPUT: PropKey<bool> = PropKey::new("showInput");
+
+/// `showMarker` (bool): chart in docx, pptx, xlsb, xlsx.
+pub const SHOW_MARKER: PropKey<bool> = PropKey::new("showMarker");
 
 /// `showMarkers` (bool): chart in docx, pptx, xlsx.
 pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
@@ -1587,6 +1620,12 @@ pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 /// `transition` (string): slide in ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+/// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
+pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
+
+/// `trendline` (string): chart in docx, pptx, xlsb, xlsx.
+pub const TRENDLINE: PropKey<Text> = PropKey::new("trendline");
+
 /// `trigger` (string, read only): animation in ppt, pptx.
 pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 
@@ -1631,6 +1670,9 @@ pub const VALUE_TYPE: PropKey<Text> = PropKey::new("valueType");
 
 /// `values` (string): series in docx, odc, odp, pptx, xls, xlsb, xlsx.
 pub const VALUES: PropKey<Text> = PropKey::new("values");
+
+/// `valuesRef` (string, read only): series in docx, pptx, xlsb, xlsx.
+pub const VALUES_REF: PropKey<Text> = PropKey::new("valuesRef");
 
 /// `vanish` (bool): paragraph, run, style in doc, docx, rtf.
 pub const VANISH: PropKey<bool> = PropKey::new("vanish");
@@ -2536,6 +2578,10 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
+    /// `errBars` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const ERR_BARS: PropKey<Text> = PropKey::new("errBars");
+
     /// `explosion` (int), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
@@ -2576,6 +2622,10 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
 
+    /// `invertIfNeg` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const INVERT_IF_NEG: PropKey<bool> = PropKey::new("invertIfNeg");
+
     /// `labelPos` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const LABEL_POS: PropKey<Text> = PropKey::new("labelPos");
@@ -2583,6 +2633,10 @@ pub mod chart {
     /// `legend` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LEGEND: PropKey<Text> = PropKey::new("legend");
+
+    /// `lineDash` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
 
     /// `lineWidth` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2595,6 +2649,10 @@ pub mod chart {
     /// `marker` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const MARKER: PropKey<Text> = PropKey::new("marker");
+
+    /// `markerColor` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
 
     /// `markerSize` (int), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2647,6 +2705,10 @@ pub mod chart {
     /// `scatterStyle` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
+
+    /// `secondaryAxis` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SECONDARY_AXIS: PropKey<Text> = PropKey::new("secondaryAxis");
 
     /// `series1` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2732,6 +2794,18 @@ pub mod chart {
     /// Declared by docx, odc, ppt, xls, xlsb, xlsx.
     pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
 
+    /// `seriesOutline` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SERIES_OUTLINE: PropKey<Text> = PropKey::new("seriesOutline");
+
+    /// `seriesShadow` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SERIES_SHADOW: PropKey<Text> = PropKey::new("seriesShadow");
+
+    /// `showMarker` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SHOW_MARKER: PropKey<bool> = PropKey::new("showMarker");
+
     /// `showMarkers` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
@@ -2755,6 +2829,14 @@ pub mod chart {
     /// `totalColor` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
+
+    /// `transparency` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
+
+    /// `trendline` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TRENDLINE: PropKey<Text> = PropKey::new("trendline");
 
     /// `underflowBin` (number), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -3236,6 +3318,17 @@ pub mod connector {
     /// `zorder` (int), scoped to the `connector` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `dataLabels.*` properties.
+pub mod data_labels {
+    use super::*;
+
+    /// `dataLabels.numFmt` (string, read only): series in docx, pptx, xlsb, xlsx.
+    pub const NUM_FMT: PropKey<Text> = PropKey::new("dataLabels.numFmt");
+
+    /// `dataLabels.separator` (string, read only): series in docx, pptx, xlsb, xlsx.
+    pub const SEPARATOR: PropKey<Text> = PropKey::new("dataLabels.separator");
 }
 
 /// The `dataValidation.*` properties.
@@ -7705,13 +7798,29 @@ pub mod section {
 pub mod series {
     use super::*;
 
+    /// `alpha` (int, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
+
     /// `axis` (string), scoped to the `series` element.
     /// Declared by odc, odp.
     pub const AXIS: PropKey<Text> = PropKey::new("axis");
 
-    /// `categories` (string, read only), scoped to the `series` element.
+    /// `bubbleSize` (string), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("bubbleSize");
+
+    /// `bubbleSizeRef` (string), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("bubbleSizeRef");
+
+    /// `categories` (string), scoped to the `series` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
+
+    /// `categoriesRef` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CATEGORIES_REF: PropKey<Text> = PropKey::new("categoriesRef");
 
     /// `categoryCount` (int, read only), scoped to the `series` element.
     /// Declared by ppt.
@@ -7725,28 +7834,36 @@ pub mod series {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
+    /// `errBars` (string), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const ERR_BARS: PropKey<Text> = PropKey::new("errBars");
+
+    /// `invertIfNeg` (bool), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const INVERT_IF_NEG: PropKey<bool> = PropKey::new("invertIfNeg");
+
     /// `label` (string), scoped to the `series` element.
     /// Declared by odc.
     pub const LABEL: PropKey<Text> = PropKey::new("label");
 
     /// `lineDash` (string), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
 
     /// `lineWidth` (number), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
 
     /// `marker` (string), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MARKER: PropKey<Text> = PropKey::new("marker");
 
     /// `markerColor` (string), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
 
     /// `markerSize` (int), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
 
     /// `name` (string), scoped to the `series` element.
@@ -7754,15 +7871,27 @@ pub mod series {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `nameRef` (string, read only), scoped to the `series` element.
-    /// Declared by odp.
+    /// Declared by docx, odp, pptx, xlsb, xlsx.
     pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
+
+    /// `outlineColor` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const OUTLINE_COLOR: PropKey<Text> = PropKey::new("outlineColor");
 
     /// `pointCount` (int, read only), scoped to the `series` element.
     /// Declared by odc, odp.
     pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 
-    /// `smooth` (bool, read only), scoped to the `series` element.
-    /// Declared by xlsb, xlsx.
+    /// `scatterStyle` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
+
+    /// `secondaryAxis` (bool, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SECONDARY_AXIS: PropKey<bool> = PropKey::new("secondaryAxis");
+
+    /// `smooth` (bool), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
     /// `valueCount` (int, read only), scoped to the `series` element.
@@ -7772,6 +7901,30 @@ pub mod series {
     /// `values` (string), scoped to the `series` element.
     /// Declared by docx, odc, odp, pptx, xls, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("values");
+
+    /// `valuesRef` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const VALUES_REF: PropKey<Text> = PropKey::new("valuesRef");
+
+    /// `x` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const X: PropKey<Text> = PropKey::new("x");
+
+    /// `dataLabels.numFmt` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const NUM_FMT: PropKey<Text> = PropKey::new("dataLabels.numFmt");
+
+    /// `dataLabels.separator` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const SEPARATOR: PropKey<Text> = PropKey::new("dataLabels.separator");
+
+    /// `trendline.dispEq` (bool, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const DISP_EQ: PropKey<bool> = PropKey::new("trendline.dispEq");
+
+    /// `trendline.dispRSqr` (bool, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const DISP_RSQR: PropKey<bool> = PropKey::new("trendline.dispRSqr");
 }
 
 /// The `series1.*` properties.
@@ -9794,6 +9947,17 @@ pub mod tr {
     /// `height` (length), scoped to the `tr` element.
     /// Declared by ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+}
+
+/// The `trendline.*` properties.
+pub mod trendline {
+    use super::*;
+
+    /// `trendline.dispEq` (bool, read only): series in docx, pptx, xlsb, xlsx.
+    pub const DISP_EQ: PropKey<bool> = PropKey::new("trendline.dispEq");
+
+    /// `trendline.dispRSqr` (bool, read only): series in docx, pptx, xlsb, xlsx.
+    pub const DISP_RSQR: PropKey<bool> = PropKey::new("trendline.dispRSqr");
 }
 
 /// The `underline.*` properties.

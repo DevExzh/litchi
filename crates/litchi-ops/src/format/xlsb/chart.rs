@@ -71,7 +71,7 @@ const fn writable(name: &'static str, ty: ValueType) -> PropSpec {
     p
 }
 
-pub(crate) const CHART_PROPS: &[PropSpec] = &[
+const BASE: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
     writable("title", ValueType::Text),
     writable("legend", ValueType::Text),
@@ -92,29 +92,41 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
     },
 ];
 
-const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
+const _: () = assert!(CHART_KEYS.len() == BASE.len());
+pub(crate) const CHART_PROPS: &[PropSpec] = &{
+    let mut props = [BASE[0]; BASE.len() + shared::SERIES_CHART_PROPS.len()];
+    let mut i = 0;
+    while i < BASE.len() {
+        props[i] = BASE[i];
+        i += 1;
+    }
+    while i < props.len() {
+        let mut spec = shared::SERIES_CHART_PROPS[i - BASE.len()].1;
+        spec.access.set = true;
+        props[i] = spec;
+        i += 1;
+    }
+    props
+};
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
-pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("name", ValueType::Text),
-        PropSpec::new("values", ValueType::Text),
-        PropSpec::new("categories", ValueType::Text),
-        PropSpec::new("color", ValueType::Text),
-    ],
-    false,
-);
+pub(crate) const SERIES_PROPS: &[PropSpec] = &{
+    let mut props = *shared::SERIES_PROPS;
+    let mut i = 0;
+    while i < props.len() {
+        props[i].access.add = false;
+        i += 1;
+    }
+    props
+};
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("role", ValueType::Text),
-        writable("title", ValueType::Text),
-        writable("min", ValueType::Number),
-        writable("max", ValueType::Number),
-    ],
-    true,
-);
+pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(&[
+    PropSpec::new("role", ValueType::Text),
+    writable("title", ValueType::Text),
+    writable("min", ValueType::Number),
+    writable("max", ValueType::Number),
+]);
 
 /// A worksheet chart read from its part: the chart's position on the sheet,
 /// its anchor's cell geometry and, for a series or axis, the child's
@@ -160,24 +172,16 @@ impl ChartItem {
     pub(super) fn value(&self, kind: Kind, index: usize) -> Option<Value<'_>> {
         let summary = self.summary().ok()?;
         match kind {
-            Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
-            Kind::Series => {
-                let series = summary.series.get(self.child as usize)?;
-                match index {
-                    0 => series
-                        .name
-                        .as_deref()
-                        .map(|name| Value::Text(Cow::Borrowed(name))),
-                    1 => Some(Value::Text(Cow::Owned(shared::join_values(&series.values)))),
-                    2 => (!series.categories.is_empty())
-                        .then(|| Value::Text(Cow::Owned(series.categories.join(",")))),
-                    3 => series
-                        .color
-                        .as_deref()
-                        .map(|color| Value::Text(Cow::Borrowed(color))),
-                    _ => self.part.series(series.index, index),
-                }
+            Kind::Chart if index >= BASE.len() => {
+                summary.format(shared::SERIES_CHART_PROPS.get(index - BASE.len())?.0)
             },
+            Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
+            Kind::Series => summary
+                .series_value(self.child as usize, SERIES_PROPS.get(index)?.name)
+                .or_else(|| {
+                    self.part
+                        .series(summary.series.get(self.child as usize)?.index, index)
+                }),
             _ => {
                 let axis = summary.axes.get(self.child as usize)?;
                 match index {
@@ -301,10 +305,9 @@ pub(super) fn list(sheet: &Sheet) -> Result<Vec<ChartItem>> {
         .map(|(index, part)| ChartItem {
             chart: u32::try_from(index).unwrap_or(u32::MAX),
             cells: cells(part.placement),
-            part: Arc::new({
-                let extra = xlsb::drawing::edit::plot_properties(&part.xml).ok();
-                plot::Part::new(part.xml, extra)
-            }),
+            part: Arc::new(plot::Part::new(part.xml, |xml| {
+                xlsb::drawing::edit::plot_properties(xml).ok()
+            })),
             child: 0,
         })
         .collect())
