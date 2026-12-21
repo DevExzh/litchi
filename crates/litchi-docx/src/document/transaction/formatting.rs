@@ -971,12 +971,38 @@ impl Edit {
         let mut target = current.clone();
         change(&mut target);
         let strict = matches!(self.projected.conformance, Conformance::Strict);
-        let Some(spliced_paragraph) =
+        let Some(mut spliced_paragraph) =
             properties::splice_paragraph(paragraph_xml, &current, &target, strict, inherited)
                 .map_err(spliced(paragraph))?
         else {
             return Ok(self);
         };
+        if let Some(range) =
+            properties::prune_empty_mark(&current, &target, &mut spliced_paragraph, inherited)
+                .map_err(spliced(paragraph))?
+        {
+            // Only a formatting sequence proves that the paragraph still
+            // occupies this position. Keep a pPr that predates the sequence.
+            let mut original = None;
+            for operation in self.operations.iter().rev() {
+                match operation {
+                    Operation::ReplaceParagraphProperties {
+                        paragraph: at,
+                        before,
+                        ..
+                    } => {
+                        if *at == paragraph {
+                            original = Some(before.as_slice());
+                        }
+                    },
+                    Operation::ReplaceRunProperties { .. } => {},
+                    _ => break,
+                }
+            }
+            if let Some(original) = original {
+                restore_empty_head(&mut spliced_paragraph, range, original)?;
+            }
+        }
         let before = head(paragraph_xml, b"p", b"pPr", inherited)?.to_vec();
         let after = head(&spliced_paragraph, b"p", b"pPr", inherited)?.to_vec();
         if replace_head(paragraph_xml, b"p", b"pPr", &before, &after, inherited)?
@@ -2073,6 +2099,27 @@ impl Edit {
     }
 }
 
+/// Undo the insertion of a now-empty pPr when the earlier head was
+/// just the paragraph's start tag. A pre-existing pPr stays in place.
+fn restore_empty_head(
+    xml: &mut Vec<u8>,
+    range: std::ops::Range<usize>,
+    original: &[u8],
+) -> Result<()> {
+    let (end, empty) = root_tag(original)?;
+    if end == original.len() {
+        xml.drain(range);
+        if empty {
+            let rest = &xml[root_tag(xml)?.0..];
+            if rest.strip_prefix(b"</").and_then(|r| r.strip_suffix(b">")) == Some(tag_name(xml)?) {
+                xml.clear();
+                xml.extend_from_slice(original);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The byte range of direct run `run` within a paragraph fragment.
 fn direct_run(
     paragraph_xml: &[u8],
@@ -2710,6 +2757,20 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
         section,
         prefix,
     })
+}
+
+impl super::Snapshot {
+    /// A named WordprocessingML prefix in scope for new body children.
+    /// Returns `None` when the body uses only the default namespace.
+    ///
+    /// # Errors
+    /// Returns an XML error if the body or its prefix cannot be read.
+    pub fn body_word_prefix(&self) -> Result<Option<String>> {
+        body_start(self.xml_bytes(), self.conformance)?
+            .1
+            .map(|prefix| String::from_utf8(prefix).map_err(|_| invalid("invalid body prefix")))
+            .transpose()
+    }
 }
 
 /// The offset just past the body's start tag, and a prefix bound to the

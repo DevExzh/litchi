@@ -95,6 +95,22 @@ exits 9.
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
+For an existing XLSX pivot such as `/Sheet2/pivottable[1]`, `get` lists the
+source, row and column fields, page filters and `Field:aggregate` values.
+`dataFieldNumberFormats` lists stored number format IDs in value order,
+with an empty entry for an unspecified format. Use `set` to change the name,
+style, headers, stripes, totals, grand total caption, blank rows or layout.
+Renaming requires a workbook without charts, slicers or timelines.
+`blankRows` applies only to the outermost row field and requires a row axis.
+Choosing `compact`, `outline` or `tabular` turns off classic in-grid drop zones.
+
+Changes to totals, captions, blank rows or layout require a refreshable
+local worksheet range. They set `refreshOnLoad` on the shared cache.
+Field subtotal items change immediately. Saved cells, row and column items,
+and cache records stay unchanged until the spreadsheet application refreshes
+the report. Creating or removing pivots and changing their source
+or field assignments are unsupported.
+
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
 or Boolean, use a JSON batch with an unquoted value. This keeps the cell
 type intact when writing a numeric value back to a numeric cell.

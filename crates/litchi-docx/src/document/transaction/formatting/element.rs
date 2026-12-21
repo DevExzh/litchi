@@ -1146,12 +1146,34 @@ impl Edit {
         let mut target = current.clone();
         change(&mut target);
         let strict = matches!(self.projected.conformance, Conformance::Strict);
-        let Some(after) =
+        let Some(mut after) =
             properties::splice_paragraph(&before, &current, &target, strict, &inherited)
                 .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
+        if let Some(range) = properties::prune_empty_mark(&current, &target, &mut after, &inherited)
+            .map_err(spliced(Position::new(0)))?
+        {
+            let mut original = None;
+            for operation in self.operations.iter().rev() {
+                match operation {
+                    Operation::ReplaceElement {
+                        path: at, before, ..
+                    } if at == path => {
+                        original = Some(before.as_slice());
+                    },
+                    _ => break,
+                }
+            }
+            if let Some(original) = original {
+                super::restore_empty_head(
+                    &mut after,
+                    range,
+                    super::head(original, b"p", b"pPr", &inherited)?,
+                )?;
+            }
+        }
         self.replace_element(path, &before, &Arc::new(after))
     }
 

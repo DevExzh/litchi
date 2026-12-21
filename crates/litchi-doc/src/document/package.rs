@@ -598,6 +598,7 @@ impl Document {
             text_extractor,
             chp_bin_table,
             pap_bin_table,
+            paragraph_style_flags: std::sync::OnceLock::new(),
             fields_table,
             headers_table,
             footnotes_table,

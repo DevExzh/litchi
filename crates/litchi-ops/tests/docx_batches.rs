@@ -2198,6 +2198,252 @@ fn layout_value(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 #[test]
+fn paragraph_layout_and_mark_round_trip_independently_of_runs() {
+    use litchi_ops::{Key, PropValue};
+    let path = "/body/p[1]";
+    let source = XML.replacen(
+        "<w:p>",
+        r#"<w:p><w:pPr><w:framePr w:wrap="around"/><w:jc w:val="center"/><w:sectPr/></w:pPr>"#,
+        1,
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&source)).unwrap();
+    let edited = file
+        .set(
+            path,
+            props! {
+                Key::wire("markRPr.size") => "12pt",
+                Key::wire("markRPr.bold") => true,
+                Key::wire("wordWrap") => false,
+                Key::wire("tabstops") => "-180:clear,720,1440:decimal:dot",
+                Key::wire("mirrorIndents") => true,
+                Key::wire("suppressLineNumbers") => true,
+                Key::wire("textAlignment") => "baseline",
+            },
+        )
+        .unwrap();
+    let saved = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+    let xml = main_document_xml(&saved);
+    let mut rest = xml.as_str();
+    for tag in [
+        "framePr",
+        "suppressLineNumbers",
+        "tabs",
+        "wordWrap",
+        "mirrorIndents",
+        "jc",
+        "textAlignment",
+        "rPr",
+        "b",
+        "sz",
+        "sectPr",
+    ] {
+        rest = rest
+            .split_once(&format!("<w:{tag}"))
+            .unwrap_or_else(|| panic!("{tag} in {xml}"))
+            .1;
+    }
+    assert_eq!(
+        layout_value(&saved, path, "wordWrap").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        layout_value(&saved, path, "markRPr.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        layout_value(&saved, path, "tabs").as_deref(),
+        Some("-180:clear, 720, 1440:decimal:dot")
+    );
+    assert!(layout_value(&saved, "/body/p[1]/r[1]", "bold").is_none());
+    let cleared = saved
+        .set(
+            path,
+            props! {
+                Key::wire("markRPr.bold") => PropValue::Null,
+                Key::wire("wordWrap") => PropValue::Null,
+                Key::wire("tabs") => PropValue::Null,
+            },
+        )
+        .unwrap();
+    for key in ["tabs", "markRPr.bold", "wordWrap"] {
+        assert!(layout_value(&cleared, path, key).is_none());
+    }
+    assert_eq!(
+        layout_value(&cleared, path, "markRPr.size").as_deref(),
+        Some("12pt")
+    );
+    for (key, value) in [
+        ("tabs", "720,,1440"),
+        ("tabs", "3000,720,720:center"),
+        ("tabs", "31681"),
+        ("tabs", "90:invalid"),
+        ("tabs", "720:end:bad"),
+        ("markRPr.kern", "-1"),
+        ("markRPr.kern", "1639"),
+        ("textAlignment", "left"),
+    ] {
+        let error = saved
+            .set(
+                path,
+                props! {Key::wire("kinsoku")=>true,Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}");
+    }
+}
+
+#[test]
+fn clearing_the_last_mark_field_preserves_authored_paragraph_markup() {
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/p[1]","props":{"markRPr.bold":true,"markRPr.italic":false}},
+        {"command":"set","path":"/body/p[1]","props":{"markRPr.bold":null,"markRPr.italic":null}}
+    ]"#,
+    );
+    for original in [
+        "",
+        "<w:pPr></w:pPr>",
+        "<w:pPr><w:keepLines/></w:pPr>",
+        r#"<w:pPr><w:rPr><w:ins w:id="1" w:author="A"/><w:rPrChange w:id="2" w:author="B"><w:rPr/></w:rPrChange></w:rPr><w:sectPr/></w:pPr>"#,
+        r#"<w:pPr><w:rPr><!--note--><x:flag xmlns:x="urn:test"/></w:rPr></w:pPr>"#,
+    ] {
+        let xml = XML.replacen("<w:p>", &format!("<w:p>{original}"), 1);
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = litchi_ops::open_bytes_with(
+                bytes_with_xml(&xml),
+                &OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            let edited = file.batch(&commands, BatchMode::Atomic).unwrap();
+            assert_eq!(main_document_xml(edited.file()), xml);
+        }
+    }
+}
+
+#[test]
+fn clearing_an_authored_mark_keeps_its_paragraph_container() {
+    use litchi_ops::{Key, PropValue};
+    let xml = XML.replacen("<w:p>", "<w:p><w:pPr><w:rPr><w:b/></w:rPr></w:pPr>", 1);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let cleared = file
+        .set(
+            "/body/p[1]",
+            props! { Key::wire("markRPr.bold") => PropValue::Null },
+        )
+        .unwrap();
+    assert_eq!(
+        main_document_xml(&cleared),
+        xml.replace("<w:rPr><w:b/></w:rPr>", "")
+    );
+}
+
+#[test]
+fn paragraph_tabs_are_unique_sorted_and_clearable() {
+    use litchi_ops::Key;
+    let path = "/body/p[1]";
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/p[1]","props":{"tabs":[]}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"tabs":[],"text":"third"}}
+    ]"#,
+    );
+    for eager in [false, true] {
+        let file = open(eager)
+            .set(
+                path,
+                props! {
+                    Key::wire("tabs") => "3000:decimal:dot,720,-180:clear",
+                    Key::wire("markRPr.kern") => 1638,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            layout_value(&file, path, "tabs").as_deref(),
+            Some("-180:clear, 720, 3000:decimal:dot")
+        );
+        let error = file
+            .set(
+                path,
+                props! {
+                    Key::wire("TabStops") => "480", Key::wire("tabs") => "720",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("tabs"));
+        let cleared = file
+            .batch(&commands, BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert!(!main_document_xml(&cleared).contains("<w:tabs"));
+        assert_eq!(
+            layout_value(&cleared, path, "markRPr.kern").as_deref(),
+            Some("1638")
+        );
+    }
+}
+
+#[test]
+fn paragraph_dump_replays_an_empty_tab_list_as_removal() {
+    let xml = XML.replacen("<w:p>", "<w:p><w:pPr><w:tabs/><w:keepNext/></w:pPr>", 1);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let json = serde_json::to_string(&dump).unwrap();
+    assert!(json.contains(r#""tabs":[]"#));
+    let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(items(&json), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert!(!main_document_xml(&copy).contains("<w:tabs"));
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "keepNext").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn paragraph_dump_replays_tab_descriptors_and_mark_fonts() {
+    use litchi_ops::{Key, keys::mark_rpr, tokens};
+    let source = open(false)
+        .set(
+            "/body/p[1]",
+            props! {
+                Key::wire("tabs") => "720:left,1440:end:dot",
+                Key::wire("markRPr.font.latin") => "Georgia",
+                Key::wire("markRPr.lang.ea") => "ja-JP",
+                mark_rpr::HIGHLIGHT => tokens::Highlight::Yellow,
+                mark_rpr::UNDERLINE => tokens::Underline::Double,
+            },
+        )
+        .unwrap();
+    let dump = source.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let copy = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(
+            items(&serde_json::to_string(&dump).unwrap()),
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(copy.dump().unwrap().items(), dump.items());
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "markRPr.highlight").as_deref(),
+        Some("yellow")
+    );
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "markRPr.underline").as_deref(),
+        Some("double")
+    );
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "tabs").as_deref(),
+        Some("720:left, 1440:end:dot")
+    );
+}
+
+#[test]
 fn table_layout_reopens_repeats_and_rejects_invalid_values() {
     use litchi_ops::Key;
     for mode in [SourceMode::Auto, SourceMode::Eager] {

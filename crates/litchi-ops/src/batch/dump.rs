@@ -768,6 +768,19 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
+    if out.format == FileFormat::Doc {
+        // The signed first-line indent already represents hanging indents.
+        return &[
+            "text",
+            "style",
+            "styleName",
+            "numId",
+            "numLevel",
+            "listStyle",
+            "start",
+            "hangingIndent",
+        ];
+    }
     if has_id {
         &[
             "text",
@@ -802,6 +815,21 @@ fn doc_layout(key: &str) -> bool {
             | "keepNext"
             | "keepLines"
             | "pageBreakBefore"
+            | "outlineLvl"
+            | "widowControl"
+            | "contextualSpacing"
+            | "spaceBeforeAuto"
+            | "spaceAfterAuto"
+            | "suppressLineNumbers"
+            | "suppressAutoHyphens"
+            | "kinsoku"
+            | "wordWrap"
+            | "overflowPunct"
+            | "topLinePunct"
+            | "autoSpaceDE"
+            | "autoSpaceDN"
+            | "mirrorIndents"
+            | "suppressOverlap"
     )
 }
 
@@ -1068,7 +1096,16 @@ fn paragraph(
         }
         out.set(path, props);
     } else {
-        let (add, rest) = out.split(node, ElementKind::Paragraph, excluded)?;
+        // Keep DOC insertion separate so replay can batch the plain text
+        // before applying layout. Otherwise each add inherits the last PAPX.
+        let (add, rest) = if out.format == FileFormat::Doc {
+            (
+                Props::new(),
+                out.props(node, ElementKind::Paragraph, Command::Set, excluded)?,
+            )
+        } else {
+            out.split(node, ElementKind::Paragraph, excluded)?
+        };
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
         if let Some(text) = text {

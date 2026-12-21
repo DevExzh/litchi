@@ -15,7 +15,7 @@
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::{Access as Flags, GapSpec, PropSpec};
-use crate::props::PropValue;
+use crate::props::{CoerceScratch, PropValue};
 use crate::value::{Length, Scalar, ValueType};
 
 #[derive(Clone, Copy)]
@@ -210,36 +210,49 @@ impl<S: Copy> Entry<S> {
         stage: impl FnOnce(S, Option<Scalar<'_>>) -> Result<T>,
     ) -> Result<T> {
         let setter = self.setter(operation)?;
-        if matches!(value, PropValue::Null) {
-            return if self.clear {
-                stage(setter, None)
-            } else {
-                Err(
-                    Error::new(Code::InvalidValue, "the property cannot be cleared")
-                        .with_property_wire(self.spec.name),
-                )
-            };
+        if self.clear && matches!(value, PropValue::Null) {
+            return stage(setter, None);
         }
-        let underline_alias = (self.spec.name.eq_ignore_ascii_case("underline")
-            && matches!(self.spec.ty, ValueType::Bool))
-        .then(|| value.underline_bool_alias())
-        .flatten();
-        let value = underline_alias.as_ref().map_or(value, |value| value);
-        value
-            .with_coerced(self.spec.ty, |value| {
-                let value = value.ok_or_else(|| {
-                    Error::new(
-                        Code::InternalError,
-                        "non-null property coercion returned no value",
-                    )
-                })?;
-                self.constraint
-                    .check(value)
-                    .map_err(|error| error.with_property_wire(self.spec.name))?;
-                stage(setter, Some(value))
-            })
+        let mut scratch = CoerceScratch::new();
+        prepare_value(&self.spec, &self.constraint, value, &mut scratch)
+            .and_then(|value| stage(setter, Some(value)))
             .map_err(|error| error.with_property_wire(self.spec.name))
     }
+}
+
+// The caller owns the scratch space so the scalar can borrow rendered text
+// through staging without specializing coercion for every setter callback.
+#[inline(never)]
+fn prepare_value<'s>(
+    spec: &PropSpec,
+    constraint: &Constraint,
+    value: &'s PropValue<'_>,
+    scratch: &'s mut CoerceScratch,
+) -> Result<Scalar<'s>> {
+    if matches!(value, PropValue::Null) {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "the property cannot be cleared",
+        ));
+    }
+    let scalar = if matches!(spec.ty, ValueType::Bool)
+        && spec.name.eq_ignore_ascii_case("underline")
+        && let Some(flag) = value.underline_bool_alias()
+    {
+        Scalar::Bool(flag)
+    } else {
+        value
+            .coerce(spec.ty, scratch)
+            .map_err(crate::props::safe_coerce_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    Code::InternalError,
+                    "non-null property coercion returned no value",
+                )
+            })?
+    };
+    constraint.check(scalar)?;
+    Ok(scalar)
 }
 
 impl Constraint {
@@ -333,6 +346,12 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
         }
     }
 
+    /// Access at the same index as a projected property.
+    #[cfg(feature = "docx")]
+    pub(crate) fn access(&self, index: usize) -> Option<Access<S>> {
+        self.entries.get(index).map(|entry| entry.access)
+    }
+
     pub(crate) const fn readable(&self) -> [PropSpec; N] {
         let mut props = [PropSpec::new("", ValueType::Text); N];
         let mut i = 0;
@@ -382,25 +401,33 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, &Entry<S>)> {
-        self.lookup(key).ok_or_else(|| {
-            let error = Error::new(
-                Code::UnsupportedProperty,
-                "the element has no such property",
-            );
-            let candidates = self
-                .entries
-                .iter()
-                .map(|entry| (entry.spec.name, entry.spec.name))
-                .chain(
-                    self.aliases
-                        .iter()
-                        .map(|alias| (alias.name, self.entries[alias.entry].spec.name)),
-                );
-            match crate::value::suggest::nearest_keyed(key, candidates) {
-                Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
-                None => error,
-            }
-        })
+        self.lookup(key)
+            .ok_or_else(|| unknown_property(key, N, &self.aliases, &|i| self.entries[i].spec.name))
+    }
+}
+
+// Erase the setter and table dimensions only on a miss. Reading names by
+// index keeps one copy of the suggestion code without a second name table.
+#[cold]
+#[inline(never)]
+fn unknown_property(
+    key: &str,
+    count: usize,
+    aliases: &[Alias],
+    name: &dyn Fn(usize) -> &'static str,
+) -> Error {
+    let error = Error::new(
+        Code::UnsupportedProperty,
+        "the element has no such property",
+    );
+    let canonical = (0..count).map(|i| {
+        let name = name(i);
+        (name, name)
+    });
+    let aliases = aliases.iter().map(|alias| (alias.name, name(alias.entry)));
+    match crate::value::suggest::nearest_keyed(key, canonical.chain(aliases)) {
+        Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
+        None => error,
     }
 }
 

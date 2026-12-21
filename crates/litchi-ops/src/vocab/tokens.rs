@@ -247,6 +247,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `pgBorders.display`.
+    Display {
+        /// `allPages`
+        AllPages => "allPages",
+        /// `firstPage`
+        FirstPage => "firstPage",
+        /// `notFirstPage`
+        NotFirstPage => "notFirstPage",
+    }
+}
+token_enum! {
     /// The values of `edGrp`.
     EdGrp {
         /// `none`
@@ -263,6 +274,15 @@ token_enum! {
         Owners => "owners",
         /// `current`
         Current => "current",
+    }
+}
+token_enum! {
+    /// The values of `endnotePr.pos`.
+    EndnotePosition {
+        /// `sectEnd`
+        SectEnd => "sectEnd",
+        /// `docEnd`
+        DocEnd => "docEnd",
     }
 }
 token_enum! {
@@ -328,6 +348,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `footnotePr.pos`.
+    FootnotePosition {
+        /// `pageBottom`
+        PageBottom => "pageBottom",
+        /// `beneath`
+        Beneath => "beneath",
+        /// `sectEnd`
+        SectEnd => "sectEnd",
+    }
+}
+token_enum! {
     /// The values of `photoAlbum.frameShape`.
     FrameShape {
         /// `rectangle`
@@ -344,6 +375,32 @@ token_enum! {
         Cross => "cross",
         /// `plaque`
         Plaque => "plaque",
+    }
+}
+token_enum! {
+    /// The values of `grandTotals`.
+    GrandTotals {
+        /// `both`
+        Both => "both",
+        /// `none`
+        None => "none",
+        /// `rows`
+        Rows => "rows",
+        /// `cols`
+        Cols => "cols",
+    }
+}
+token_enum! {
+    /// The values of `docGrid.type`.
+    GridType {
+        /// `default`
+        Default => "default",
+        /// `lines`
+        Lines => "lines",
+        /// `linesAndChars`
+        LinesAndChars => "linesAndChars",
+        /// `snapToChars`
+        SnapToChars => "snapToChars",
     }
 }
 token_enum! {
@@ -375,7 +432,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `highlight`.
+    /// The values of `highlight`, `markRPr.highlight`.
     Highlight {
         /// `none`
         None => "none",
@@ -414,7 +471,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.hint`.
+    /// The values of `font.hint`, `markRPr.font.hint`.
     Hint {
         /// `default`
         Default => "default",
@@ -467,6 +524,12 @@ token_enum! {
         Fixed => "fixed",
         /// `autofit`
         Autofit => "autofit",
+        /// `compact`
+        Compact => "compact",
+        /// `outline`
+        Outline => "outline",
+        /// `tabular`
+        Tabular => "tabular",
     }
 }
 token_enum! {
@@ -609,6 +672,148 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `endnotePr.numFmt`, `footnotePr.numFmt`.
+    NoteNumFmt {
+        /// `decimal`
+        Decimal => "decimal",
+        /// `upperRoman`
+        UpperRoman => "upperRoman",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
+        /// `upperLetter`
+        UpperLetter => "upperLetter",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `ordinal`
+        Ordinal => "ordinal",
+        /// `cardinalText`
+        CardinalText => "cardinalText",
+        /// `ordinalText`
+        OrdinalText => "ordinalText",
+        /// `hex`
+        Hex => "hex",
+        /// `chicago`
+        Chicago => "chicago",
+        /// `ideographDigital`
+        IdeographDigital => "ideographDigital",
+        /// `japaneseCounting`
+        JapaneseCounting => "japaneseCounting",
+        /// `aiueo`
+        Aiueo => "aiueo",
+        /// `iroha`
+        Iroha => "iroha",
+        /// `decimalFullWidth`
+        DecimalFullWidth => "decimalFullWidth",
+        /// `decimalHalfWidth`
+        DecimalHalfWidth => "decimalHalfWidth",
+        /// `japaneseLegal`
+        JapaneseLegal => "japaneseLegal",
+        /// `japaneseDigitalTenThousand`
+        JapaneseDigitalTenThousand => "japaneseDigitalTenThousand",
+        /// `decimalEnclosedCircle`
+        DecimalEnclosedCircle => "decimalEnclosedCircle",
+        /// `decimalFullWidth2`
+        DecimalFullWidth2 => "decimalFullWidth2",
+        /// `aiueoFullWidth`
+        AiueoFullWidth => "aiueoFullWidth",
+        /// `irohaFullWidth`
+        IrohaFullWidth => "irohaFullWidth",
+        /// `decimalZero`
+        DecimalZero => "decimalZero",
+        /// `bullet`
+        Bullet => "bullet",
+        /// `ganada`
+        Ganada => "ganada",
+        /// `chosung`
+        Chosung => "chosung",
+        /// `decimalEnclosedFullstop`
+        DecimalEnclosedFullstop => "decimalEnclosedFullstop",
+        /// `decimalEnclosedParen`
+        DecimalEnclosedParen => "decimalEnclosedParen",
+        /// `decimalEnclosedCircleChinese`
+        DecimalEnclosedCircleChinese => "decimalEnclosedCircleChinese",
+        /// `ideographEnclosedCircle`
+        IdeographEnclosedCircle => "ideographEnclosedCircle",
+        /// `ideographTraditional`
+        IdeographTraditional => "ideographTraditional",
+        /// `ideographZodiac`
+        IdeographZodiac => "ideographZodiac",
+        /// `ideographZodiacTraditional`
+        IdeographZodiacTraditional => "ideographZodiacTraditional",
+        /// `taiwaneseCounting`
+        TaiwaneseCounting => "taiwaneseCounting",
+        /// `ideographLegalTraditional`
+        IdeographLegalTraditional => "ideographLegalTraditional",
+        /// `taiwaneseCountingThousand`
+        TaiwaneseCountingThousand => "taiwaneseCountingThousand",
+        /// `taiwaneseDigital`
+        TaiwaneseDigital => "taiwaneseDigital",
+        /// `chineseCounting`
+        ChineseCounting => "chineseCounting",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified => "chineseLegalSimplified",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand => "chineseCountingThousand",
+        /// `koreanDigital`
+        KoreanDigital => "koreanDigital",
+        /// `koreanCounting`
+        KoreanCounting => "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal => "koreanLegal",
+        /// `koreanDigital2`
+        KoreanDigital2 => "koreanDigital2",
+        /// `vietnameseCounting`
+        VietnameseCounting => "vietnameseCounting",
+        /// `russianLower`
+        RussianLower => "russianLower",
+        /// `russianUpper`
+        RussianUpper => "russianUpper",
+        /// `none`
+        None => "none",
+        /// `numberInDash`
+        NumberInDash => "numberInDash",
+        /// `hebrew1`
+        Hebrew1 => "hebrew1",
+        /// `hebrew2`
+        Hebrew2 => "hebrew2",
+        /// `arabicAlpha`
+        ArabicAlpha => "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad => "arabicAbjad",
+        /// `hindiVowels`
+        HindiVowels => "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants => "hindiConsonants",
+        /// `hindiNumbers`
+        HindiNumbers => "hindiNumbers",
+        /// `hindiCounting`
+        HindiCounting => "hindiCounting",
+        /// `thaiLetters`
+        ThaiLetters => "thaiLetters",
+        /// `thaiNumbers`
+        ThaiNumbers => "thaiNumbers",
+        /// `thaiCounting`
+        ThaiCounting => "thaiCounting",
+        /// `bahtText`
+        BahtText => "bahtText",
+        /// `dollarText`
+        DollarText => "dollarText",
+        /// `custom`
+        Custom => "custom",
+    }
+}
+token_enum! {
+    /// The values of `endnotePr.numRestart`, `footnotePr.numRestart`.
+    NoteNumRestart {
+        /// `continuous`
+        Continuous => "continuous",
+        /// `eachSect`
+        EachSect => "eachSect",
+        /// `eachPage`
+        EachPage => "eachPage",
+    }
+}
+token_enum! {
     /// The values of `numFmt`.
     NumFmt {
         /// `decimal`
@@ -636,12 +841,178 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `pgBorders.offsetFrom`.
+    OffsetFrom {
+        /// `page`
+        Page => "page",
+        /// `text`
+        Text => "text",
+    }
+}
+token_enum! {
     /// The values of `orientation`.
     Orientation {
         /// `portrait`
         Portrait => "portrait",
         /// `landscape`
         Landscape => "landscape",
+    }
+}
+token_enum! {
+    /// The values of `pageNumChapterSeparator`.
+    PageNumChapterSeparator {
+        /// `hyphen`
+        Hyphen => "hyphen",
+        /// `period`
+        Period => "period",
+        /// `colon`
+        Colon => "colon",
+        /// `emDash`
+        EmDash => "emDash",
+        /// `enDash`
+        EnDash => "enDash",
+    }
+}
+token_enum! {
+    /// The values of `pageNumFmt`.
+    PageNumFmt {
+        /// `decimal`
+        Decimal => "decimal",
+        /// `upperRoman`
+        UpperRoman => "upperRoman",
+        /// `lowerRoman`
+        LowerRoman => "lowerRoman",
+        /// `upperLetter`
+        UpperLetter => "upperLetter",
+        /// `lowerLetter`
+        LowerLetter => "lowerLetter",
+        /// `ordinal`
+        Ordinal => "ordinal",
+        /// `cardinalText`
+        CardinalText => "cardinalText",
+        /// `ordinalText`
+        OrdinalText => "ordinalText",
+        /// `hex`
+        Hex => "hex",
+        /// `chicago`
+        Chicago => "chicago",
+        /// `ideographDigital`
+        IdeographDigital => "ideographDigital",
+        /// `japaneseCounting`
+        JapaneseCounting => "japaneseCounting",
+        /// `aiueo`
+        Aiueo => "aiueo",
+        /// `iroha`
+        Iroha => "iroha",
+        /// `decimalFullWidth`
+        DecimalFullWidth => "decimalFullWidth",
+        /// `decimalHalfWidth`
+        DecimalHalfWidth => "decimalHalfWidth",
+        /// `japaneseLegal`
+        JapaneseLegal => "japaneseLegal",
+        /// `japaneseDigitalTenThousand`
+        JapaneseDigitalTenThousand => "japaneseDigitalTenThousand",
+        /// `decimalEnclosedCircle`
+        DecimalEnclosedCircle => "decimalEnclosedCircle",
+        /// `decimalFullWidth2`
+        DecimalFullWidth2 => "decimalFullWidth2",
+        /// `aiueoFullWidth`
+        AiueoFullWidth => "aiueoFullWidth",
+        /// `irohaFullWidth`
+        IrohaFullWidth => "irohaFullWidth",
+        /// `decimalZero`
+        DecimalZero => "decimalZero",
+        /// `bullet`
+        Bullet => "bullet",
+        /// `ganada`
+        Ganada => "ganada",
+        /// `chosung`
+        Chosung => "chosung",
+        /// `decimalEnclosedFullstop`
+        DecimalEnclosedFullstop => "decimalEnclosedFullstop",
+        /// `decimalEnclosedParen`
+        DecimalEnclosedParen => "decimalEnclosedParen",
+        /// `decimalEnclosedCircleChinese`
+        DecimalEnclosedCircleChinese => "decimalEnclosedCircleChinese",
+        /// `ideographEnclosedCircle`
+        IdeographEnclosedCircle => "ideographEnclosedCircle",
+        /// `ideographTraditional`
+        IdeographTraditional => "ideographTraditional",
+        /// `ideographZodiac`
+        IdeographZodiac => "ideographZodiac",
+        /// `ideographZodiacTraditional`
+        IdeographZodiacTraditional => "ideographZodiacTraditional",
+        /// `taiwaneseCounting`
+        TaiwaneseCounting => "taiwaneseCounting",
+        /// `ideographLegalTraditional`
+        IdeographLegalTraditional => "ideographLegalTraditional",
+        /// `taiwaneseCountingThousand`
+        TaiwaneseCountingThousand => "taiwaneseCountingThousand",
+        /// `taiwaneseDigital`
+        TaiwaneseDigital => "taiwaneseDigital",
+        /// `chineseCounting`
+        ChineseCounting => "chineseCounting",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified => "chineseLegalSimplified",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand => "chineseCountingThousand",
+        /// `koreanDigital`
+        KoreanDigital => "koreanDigital",
+        /// `koreanCounting`
+        KoreanCounting => "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal => "koreanLegal",
+        /// `koreanDigital2`
+        KoreanDigital2 => "koreanDigital2",
+        /// `vietnameseCounting`
+        VietnameseCounting => "vietnameseCounting",
+        /// `russianLower`
+        RussianLower => "russianLower",
+        /// `russianUpper`
+        RussianUpper => "russianUpper",
+        /// `none`
+        None => "none",
+        /// `numberInDash`
+        NumberInDash => "numberInDash",
+        /// `hebrew1`
+        Hebrew1 => "hebrew1",
+        /// `hebrew2`
+        Hebrew2 => "hebrew2",
+        /// `arabicAlpha`
+        ArabicAlpha => "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad => "arabicAbjad",
+        /// `hindiVowels`
+        HindiVowels => "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants => "hindiConsonants",
+        /// `hindiNumbers`
+        HindiNumbers => "hindiNumbers",
+        /// `hindiCounting`
+        HindiCounting => "hindiCounting",
+        /// `thaiLetters`
+        ThaiLetters => "thaiLetters",
+        /// `thaiNumbers`
+        ThaiNumbers => "thaiNumbers",
+        /// `thaiCounting`
+        ThaiCounting => "thaiCounting",
+        /// `bahtText`
+        BahtText => "bahtText",
+        /// `dollarText`
+        DollarText => "dollarText",
+        /// `custom`
+        Custom => "custom",
+        /// `japaneseDigitalTen`
+        JapaneseDigitalTen => "japaneseDigitalTen",
+    }
+}
+token_enum! {
+    /// The values of `pgBorders`.
+    PgBorders {
+        /// `box`
+        Box => "box",
+        /// `none`
+        None => "none",
     }
 }
 token_enum! {
@@ -857,6 +1228,15 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `subtotals`.
+    Subtotals {
+        /// `on`
+        On => "on",
+        /// `off`
+        Off => "off",
+    }
+}
+token_enum! {
     /// The values of `level0.suff`, `level1.suff`, `level2.suff`, `level3.suff`, `level4.suff`, `level5.suff`, `level6.suff`, `level7.suff`, `level8.suff`, `suff`.
     Suff {
         /// `tab`
@@ -865,6 +1245,21 @@ token_enum! {
         Space => "space",
         /// `nothing`
         Nothing => "nothing",
+    }
+}
+token_enum! {
+    /// The values of `textAlignment`.
+    TextAlignment {
+        /// `top`
+        Top => "top",
+        /// `center`
+        Center => "center",
+        /// `baseline`
+        Baseline => "baseline",
+        /// `bottom`
+        Bottom => "bottom",
+        /// `auto`
+        Auto => "auto",
     }
 }
 token_enum! {
@@ -911,7 +1306,22 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`.
+    /// The values of `textboxTightWrap`.
+    TextboxTightWrap {
+        /// `none`
+        None => "none",
+        /// `allLines`
+        AllLines => "allLines",
+        /// `firstAndLastLine`
+        FirstAndLastLine => "firstAndLastLine",
+        /// `firstLineOnly`
+        FirstLineOnly => "firstLineOnly",
+        /// `lastLineOnly`
+        LastLineOnly => "lastLineOnly",
+    }
+}
+token_enum! {
+    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`, `markRPr.font.asciiTheme`, `markRPr.font.csTheme`, `markRPr.font.eaTheme`, `markRPr.font.hAnsiTheme`.
     ThemeFont {
         /// `majorEastAsia`
         MajorEastAsia => "majorEastAsia",
@@ -1110,7 +1520,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `underline`.
+    /// The values of `markRPr.underline`, `underline`.
     Underline {
         /// `none`
         None => "none",
@@ -1238,6 +1648,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `vertAlign`.
+    VertAlign {
+        /// `baseline`
+        Baseline => "baseline",
+        /// `superscript`
+        Superscript => "superscript",
+        /// `subscript`
+        Subscript => "subscript",
+    }
+}
+token_enum! {
     /// The values of `alignment.vertical`.
     Vertical {
         /// `top`
@@ -1305,6 +1726,15 @@ token_enum! {
         Behind => "behind",
         /// `front`
         Front => "front",
+    }
+}
+token_enum! {
+    /// The values of `pgBorders.zOrder`.
+    ZOrder {
+        /// `front`
+        Front => "front",
+        /// `back`
+        Back => "back",
     }
 }
 
@@ -1421,8 +1851,12 @@ pub mod paragraph {
     pub use super::LineRule;
     pub use super::ListStyle;
     pub use super::Strike;
+    pub use super::TextAlignment;
+    pub use super::TextDirection;
+    pub use super::TextboxTightWrap;
     pub use super::ThemeFont;
     pub use super::Underline;
+    pub use super::VertAlign;
 }
 
 pub mod perm_start {
@@ -1432,6 +1866,12 @@ pub mod perm_start {
 pub mod picture {
     pub use super::CompressionState;
     pub use super::Type;
+}
+
+pub mod pivottable {
+    pub use super::GrandTotals;
+    pub use super::Layout;
+    pub use super::Subtotals;
 }
 
 pub mod placeholder {
@@ -1503,6 +1943,7 @@ pub mod run {
     pub use super::Strike;
     pub use super::ThemeFont;
     pub use super::Underline;
+    pub use super::VertAlign;
 }
 
 pub mod sdt {
@@ -1511,10 +1952,22 @@ pub mod sdt {
 
 pub mod section {
     pub use super::Direction;
+    pub use super::Display;
+    pub use super::EndnotePosition;
+    pub use super::FootnotePosition;
+    pub use super::GridType;
     pub use super::LineNumbers;
+    pub use super::NoteNumFmt;
+    pub use super::NoteNumRestart;
+    pub use super::OffsetFrom;
     pub use super::Orientation;
+    pub use super::PageNumChapterSeparator;
+    pub use super::PageNumFmt;
+    pub use super::PgBorders;
+    pub use super::TextDirection;
     pub use super::Type;
     pub use super::VAlign;
+    pub use super::ZOrder;
 }
 
 pub mod shape {

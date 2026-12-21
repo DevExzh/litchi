@@ -91,6 +91,9 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) chp_bin_table: Option<ChpBinTable>,
     /// Paragraph property bin table - parsed once and shared across all paragraph extractors
     pub(in crate::document) pap_bin_table: Option<PapBinTable>,
+    /// Resolved presence masks indexed by istd, populated on flag reads only.
+    pub(in crate::document) paragraph_style_flags:
+        OnceLock<Box<[OnceLock<crate::parts::pap::ParagraphFlags>]>>,
     /// Fields table - contains field information (embedded equations, hyperlinks, etc.)
     /// Used during initialization for hyperlink extraction; exposed via `fields_table()` accessor.
     pub(in crate::document) fields_table: Option<FieldsTable>,
