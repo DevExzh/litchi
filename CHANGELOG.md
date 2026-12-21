@@ -10,7 +10,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX, XLSX, PPTX and XLSB charts support editing title, legend and label fonts, fills, gradients, borders, built-in styles, rounded corners and 3D views.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
@@ -29,6 +28,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In XLSX, XLSB and XLS, `table` finds declared tables and read-only blocks inferred from headers. `table[N]`, `table[last()]` and `listobject` select only declared tables. Use `detectedtable` for inferred blocks only.
 - DOCX, PPTX and XLSX charts support appending series, setting bubble sizes and assigning secondary axes. Series formatting also works in XLSB.
 - DOCX, PPTX, XLSX and XLSB charts support editing axis scales, ticks, labels, gridlines, visibility and crossings. Select the second value axis with `axis[@role=value2]`.
+- DOCX, XLSX, PPTX and XLSB charts support editing title, legend and label fonts, fills, gradients, borders, built-in styles, rounded corners and 3D views.
 - XLSB worksheets can read, write and edit separate odd-page, even-page and first-page headers and footers, including page selection, scaling and margin alignment.
 - Pages, Keynote and Numbers can edit title, author, keywords and description in package metadata and generate a new document identifier for a copy while preserving the IWA contents.
 - XLSB `PageSetup` reads, authors and edits page order, black-and-white and draft printing, copies, print resolution and the first page number; authored print options precede margins as [MS-XLSB] orders them, and edits check only changed values so a stored setup outside the authoring domain writes back unchanged.
