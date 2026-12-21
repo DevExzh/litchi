@@ -143,17 +143,16 @@ impl Docx {
         };
         let package = file.property_package()?;
         let main = package.opc_package().main_document_part()?.blob_arc();
-        let (next, updated) = if theme.colors == colors && theme.fonts == fonts {
-            (file, Arc::clone(&main))
+        let next = if theme.colors == colors && theme.fonts == fonts {
+            file
         } else {
             let edited = package.with_theme_schemes(&colors, &fonts)?;
-            let updated = edited.opc_package().main_document_part()?.blob_arc();
-            (file.adopt_eager_package(edited), updated)
+            file.adopt_eager_package(edited)
         };
         let after = next
             .theme_xml()?
             .ok_or_else(|| Error::new(Code::InternalError, "the updated theme is missing"))?;
-        super::write::Commit::from_theme(next, main, updated, before, after, budget)
+        super::write::Commit::from_theme(next, main, before, after, budget)
     }
 }
 

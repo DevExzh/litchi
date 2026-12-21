@@ -41,10 +41,11 @@ On the document root `/`, read or set `theme.color.accent1` through
 `theme.color.accent6`, `theme.color.dk1`, `theme.color.dk2`, `theme.color.lt1`,
 `theme.color.lt2`, `theme.color.hlink` and `theme.color.folHlink`.
 A system colour reads as its last recorded RGB value (`lastClr`) when
-available. Setting a colour stores an opaque `srgbClr` and changes the colour
-used by text and graphics that reference that slot. For readers that use
-cached RGB values, Litchi also refreshes matching direct text colours in the
-main document when they have no tint or shade.
+available. Setting a colour stores an opaque `srgbClr` in the theme part.
+Word resolves references against the updated theme. Cached `w:val` colours
+remain as written in the document, styles and other parts. Readers that
+display these cached values, including LibreOffice Writer, may still show
+the original colours.
 
 Use `theme.font.major.latin` and `theme.font.major.eastAsia` for heading
 fonts, and `theme.font.minor.latin` and `theme.font.minor.eastAsia` for body

@@ -160,15 +160,14 @@ impl Commit {
     pub(super) fn from_theme(
         file: Docx,
         main: Arc<Vec<u8>>,
-        updated: Arc<Vec<u8>>,
         before: Arc<Vec<u8>>,
         after: Arc<Vec<u8>>,
         budget: usize,
     ) -> Result<Self> {
         let operations = usize::from(before != after);
         let patch = StepPatch::Main {
-            before: main,
-            after: updated,
+            before: Arc::clone(&main),
+            after: main,
             theme: Some(ThemeChange { before, after }),
         };
         let observed = patch.snapshot_bytes();
