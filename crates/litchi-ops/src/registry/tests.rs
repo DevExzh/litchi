@@ -103,6 +103,43 @@ fn suggestions_use_canonical_names_and_distinguish_ties() {
 }
 
 #[test]
+fn staging_errors_keep_clear_and_non_null_property_context() {
+    let (_, size) = TABLE.resolve("size").unwrap();
+    for (value, expected) in [(PropValue::Null, "inner"), (12.into(), "fontSize")] {
+        let error = size
+            .prepare(Operation::Set, &value, |_, _| -> Result<()> {
+                Err(Error::new(Code::InvalidValue, "rejected").with_property_wire("inner"))
+            })
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some(expected));
+    }
+}
+
+#[test]
+fn preparation_handles_underline_aliases_and_borrowed_rendered_text() {
+    let entry = Entry {
+        spec: PropSpec::new("underLine", ValueType::Bool),
+        access: Access::Set(()),
+        constraint: Constraint::None,
+        clear: false,
+    };
+    for (text, expected) in [("SINGLE", true), ("none", false)] {
+        entry
+            .prepare(Operation::Set, &text.into(), |(), value| {
+                assert_eq!(value, Some(Scalar::Bool(expected)));
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (_, name) = TABLE.resolve("name").unwrap();
+    name.prepare(Operation::Add, &123.into(), |_, value| {
+        assert_eq!(value, Some(Scalar::Text("123")));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn access_coercion_and_constraints_run_before_staging() {
     let (_, size) = TABLE.resolve("size").unwrap();
     let result = size

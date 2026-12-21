@@ -15,7 +15,7 @@
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::{Access as Flags, GapSpec, PropSpec};
-use crate::props::PropValue;
+use crate::props::{CoerceScratch, PropValue};
 use crate::value::{Length, Scalar, ValueType};
 
 #[derive(Clone, Copy)]
@@ -210,36 +210,49 @@ impl<S: Copy> Entry<S> {
         stage: impl FnOnce(S, Option<Scalar<'_>>) -> Result<T>,
     ) -> Result<T> {
         let setter = self.setter(operation)?;
-        if matches!(value, PropValue::Null) {
-            return if self.clear {
-                stage(setter, None)
-            } else {
-                Err(
-                    Error::new(Code::InvalidValue, "the property cannot be cleared")
-                        .with_property_wire(self.spec.name),
-                )
-            };
+        if self.clear && matches!(value, PropValue::Null) {
+            return stage(setter, None);
         }
-        let underline_alias = (self.spec.name.eq_ignore_ascii_case("underline")
-            && matches!(self.spec.ty, ValueType::Bool))
-        .then(|| value.underline_bool_alias())
-        .flatten();
-        let value = underline_alias.as_ref().map_or(value, |value| value);
-        value
-            .with_coerced(self.spec.ty, |value| {
-                let value = value.ok_or_else(|| {
-                    Error::new(
-                        Code::InternalError,
-                        "non-null property coercion returned no value",
-                    )
-                })?;
-                self.constraint
-                    .check(value)
-                    .map_err(|error| error.with_property_wire(self.spec.name))?;
-                stage(setter, Some(value))
-            })
+        let mut scratch = CoerceScratch::new();
+        prepare_value(&self.spec, &self.constraint, value, &mut scratch)
+            .and_then(|value| stage(setter, Some(value)))
             .map_err(|error| error.with_property_wire(self.spec.name))
     }
+}
+
+// The caller owns the scratch space so the scalar can borrow rendered text
+// through staging without specializing coercion for every setter callback.
+#[inline(never)]
+fn prepare_value<'s>(
+    spec: &PropSpec,
+    constraint: &Constraint,
+    value: &'s PropValue<'_>,
+    scratch: &'s mut CoerceScratch,
+) -> Result<Scalar<'s>> {
+    if matches!(value, PropValue::Null) {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "the property cannot be cleared",
+        ));
+    }
+    let scalar = if matches!(spec.ty, ValueType::Bool)
+        && spec.name.eq_ignore_ascii_case("underline")
+        && let Some(flag) = value.underline_bool_alias()
+    {
+        Scalar::Bool(flag)
+    } else {
+        value
+            .coerce(spec.ty, scratch)
+            .map_err(crate::props::safe_coerce_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    Code::InternalError,
+                    "non-null property coercion returned no value",
+                )
+            })?
+    };
+    constraint.check(scalar)?;
+    Ok(scalar)
 }
 
 impl Constraint {

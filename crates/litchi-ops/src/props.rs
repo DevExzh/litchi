@@ -524,16 +524,16 @@ impl<'a> PropValue<'a> {
     /// Maps the closed underline token to the boolean wire domain used by
     /// ODP's automatic-style bridge. Other tokens remain uncoerced so an
     /// unsupported underline style is rejected by the boolean parser.
-    pub(crate) fn underline_bool_alias(&self) -> Option<PropValue<'static>> {
+    pub(crate) fn underline_bool_alias(&self) -> Option<bool> {
         let spelling = match self {
             Self::Token(token) => token.as_str(),
             Self::Text(text) => text.as_ref(),
             _ => return None,
         };
         if spelling.eq_ignore_ascii_case("single") {
-            Some(PropValue::Bool(true))
+            Some(true)
         } else if spelling.eq_ignore_ascii_case("none") {
-            Some(PropValue::Bool(false))
+            Some(false)
         } else {
             None
         }
@@ -669,7 +669,7 @@ impl<'a> PropValue<'a> {
 /// authored input into its message.  Registry callers add the property name
 /// after this point.  Suggestions are generated from the static vocabulary,
 /// so they remain useful without echoing the rejected text.
-fn safe_coerce_error(error: PropCoercionError<'_>) -> Error {
+pub(crate) fn safe_coerce_error(error: PropCoercionError<'_>) -> Error {
     match error {
         PropCoercionError::Value(error) => {
             let mut result = Error::new(Code::InvalidValue, "the property value is invalid");
