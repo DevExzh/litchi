@@ -1071,6 +1071,12 @@ pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 /// `notes` (string): slide in ppt, pptx.
 pub const NOTES: PropKey<Text> = PropKey::new("notes");
 
+/// `notesHeight` (length): presentation in ppt.
+pub const NOTES_HEIGHT: PropKey<Length> = PropKey::new("notesHeight");
+
+/// `notesWidth` (length): presentation in ppt.
+pub const NOTES_WIDTH: PropKey<Length> = PropKey::new("notesWidth");
+
 /// `nowrap` (bool, read only): cell in docx.
 pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 
@@ -1473,7 +1479,7 @@ pub const SERIES_SHADOW: PropKey<Text> = PropKey::new("seriesShadow");
 /// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
-/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, xls, xlsb, xlsx.
+/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, xls, xlsb, xlsx.
 pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
 /// `shape` (string, read only): connector in odp.
@@ -3950,6 +3956,40 @@ pub mod drawing {
     /// `type` (string, read only), scoped to the `drawing` element.
     /// Declared by pages.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
+}
+
+/// The `effective.*` properties.
+pub mod effective {
+    use super::*;
+
+    /// `effective.bold` (bool, read only): shape in ppt.
+    pub const BOLD: PropKey<bool> = PropKey::new("effective.bold");
+
+    /// `effective.color` (color, read only): shape in ppt.
+    pub const COLOR: PropKey<Color> = PropKey::new("effective.color");
+
+    /// `effective.font` (string, read only): shape in ppt.
+    pub const FONT: PropKey<Text> = PropKey::new("effective.font");
+
+    /// `effective.italic` (bool, read only): shape in ppt.
+    pub const ITALIC: PropKey<bool> = PropKey::new("effective.italic");
+
+    /// `effective.size` (font-size, read only): shape in ppt.
+    pub const SIZE: PropKey<Length> = PropKey::new("effective.size");
+
+    /// `effective.underline` (string, read only): shape in ppt.
+    pub const UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
+    /// The `effective.font.*` properties.
+    pub mod font {
+        use super::*;
+
+        /// `effective.font.ea` (string, read only): shape in ppt.
+        pub const EA: PropKey<Text> = PropKey::new("effective.font.ea");
+
+        /// `effective.font.latin` (string, read only): shape in ppt.
+        pub const LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
+    }
 }
 
 /// The `element.*` properties.
@@ -6666,8 +6706,8 @@ pub mod picture {
     /// Declared by keynote, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
-    /// `shadow` (string, read only), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `shadow` (string), scoped to the `picture` element.
+    /// Declared by ods, ppt, xls, xlsb, xlsx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
     /// `softEdge` (string, read only), scoped to the `picture` element.
@@ -7213,6 +7253,14 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
+    /// `notesHeight` (length), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const NOTES_HEIGHT: PropKey<Length> = PropKey::new("notesHeight");
+
+    /// `notesWidth` (length), scoped to the `presentation` element.
+    /// Declared by ppt.
+    pub const NOTES_WIDTH: PropKey<Length> = PropKey::new("notesWidth");
+
     /// `removePersonalInfo` (bool), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo");
@@ -7234,7 +7282,7 @@ pub mod presentation {
     pub const SLIDE_HEIGHT: PropKey<Length> = PropKey::new("slideHeight");
 
     /// `slideSize` (enum), scoped to the `presentation` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const SLIDE_SIZE: PropKey<tokens::presentation::SlideSize> = PropKey::new("slideSize");
 
     /// `slideWidth` (length), scoped to the `presentation` element.
@@ -8860,7 +8908,7 @@ pub mod shape {
     pub const ANCHOR: PropKey<tokens::shape::Anchor> = PropKey::new("anchor");
 
     /// `autoFit` (enum), scoped to the `shape` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const AUTO_FIT: PropKey<tokens::shape::AutoFit> = PropKey::new("autoFit");
 
     /// `behindDoc` (bool, read only), scoped to the `shape` element.
@@ -9092,7 +9140,7 @@ pub mod shape {
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `shape` element.
-    /// Declared by odp, ods, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, xls, xlsb, xlsx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
     /// `shapeType` (string, read only), scoped to the `shape` element.
@@ -9183,6 +9231,38 @@ pub mod shape {
     /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
+    /// `effective.bold` (bool, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_BOLD: PropKey<bool> = PropKey::new("effective.bold");
+
+    /// `effective.color` (color, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_COLOR: PropKey<Color> = PropKey::new("effective.color");
+
+    /// `effective.font` (string, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_FONT: PropKey<Text> = PropKey::new("effective.font");
+
+    /// `effective.font.ea` (string, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_EA: PropKey<Text> = PropKey::new("effective.font.ea");
+
+    /// `effective.font.latin` (string, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
+
+    /// `effective.italic` (bool, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_ITALIC: PropKey<bool> = PropKey::new("effective.italic");
+
+    /// `effective.size` (font-size, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_SIZE: PropKey<Length> = PropKey::new("effective.size");
+
+    /// `effective.underline` (string, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const EFFECTIVE_UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
     /// `font.cs` (string), scoped to the `shape` element.
     /// Declared by pptx.
     pub const CS: PropKey<Text> = PropKey::new("font.cs");
@@ -9194,6 +9274,22 @@ pub mod shape {
     /// `font.latin` (string), scoped to the `shape` element.
     /// Declared by ppt, pptx.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `padding.bottom` (length), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const BOTTOM: PropKey<Length> = PropKey::new("padding.bottom");
+
+    /// `padding.left` (length), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const LEFT: PropKey<Length> = PropKey::new("padding.left");
+
+    /// `padding.right` (length), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const RIGHT: PropKey<Length> = PropKey::new("padding.right");
+
+    /// `padding.top` (length), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const TOP: PropKey<Length> = PropKey::new("padding.top");
 }
 
 /// The `sheet.*` properties.

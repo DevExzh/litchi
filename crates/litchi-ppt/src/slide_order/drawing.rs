@@ -39,6 +39,12 @@ pub enum DrawingChange {
     Hidden(bool),
     /// Lock or release the shape's aspect ratio.
     LockAspect(bool),
+    /// Resize the shape to fit its text.
+    FitShapeToText(bool),
+    /// Enable a simple offset shadow with this RGB color, or disable it.
+    Shadow(Option<[u8; 3]>),
+    /// Enable an offset shadow bound to one of the eight slide scheme colors.
+    ShadowScheme(crate::ColorIndexKind),
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -113,6 +119,21 @@ impl Transaction {
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
                 Hidden(_) => cell.is_none(),
+                Shadow(_)
+                | ShadowScheme(_)
+                | Scalar(Id::ShadowOffsetX | Id::ShadowOffsetY | Id::ShadowOpacity, _) => {
+                    cell.is_none()
+                        && (matches!(
+                            shape,
+                            ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_) | ShapeEnum::Line(_)
+                        ) || shape.as_picture().is_some_and(|p| {
+                            p.frame_kind() == crate::shapes::PictureFrameKind::Picture
+                        }))
+                },
+                FitShapeToText(_) => {
+                    cell.is_none()
+                        && matches!(shape, ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_))
+                },
                 Scalar(
                     Id::BlipCropFromLeft
                     | Id::BlipCropFromTop
@@ -341,6 +362,37 @@ impl Fields<'_> {
         let old = self.get(id)?.unwrap_or_default();
         self.set(id, (old & !mask) | (mask << 16) | if on { mask } else { 0 })
     }
+    fn set_flag(
+        &mut self,
+        inherited: &DrawingDefaults,
+        terminal: u16,
+        mask: i32,
+        on: bool,
+    ) -> Result<()> {
+        if self.flag(inherited, terminal, mask)?.unwrap_or(false) == on {
+            return Ok(());
+        }
+        self.bit(terminal, mask, on)
+    }
+    fn enable_shadow(&mut self, inherited: &DrawingDefaults, color: i32) -> Result<()> {
+        if self
+            .get(Id::ShadowType)?
+            .or(inherited.scalar(Id::ShadowType))
+            .unwrap_or(0)
+            != 0
+        {
+            return Err(unsupported("only offset shadows can be recolored"));
+        }
+        // Renderers disagree on the displacement of an unspecified offset.
+        // Materialize the defaults from [MS-ODRAW] 2.3.13.6 and 2.3.13.7.
+        for id in [Id::ShadowOffsetX, Id::ShadowOffsetY] {
+            if self.get(id)?.or(inherited.scalar(id)).is_none() {
+                self.set(id, 25_400)?;
+            }
+        }
+        self.set(Id::ShadowColor, color)?;
+        self.set_flag(inherited, 0x023f, 2, true)
+    }
     fn label(&mut self, id: Id, text: &str) -> Result<()> {
         let old = self.0.get(&id.raw());
         if id == Id::GroupName
@@ -379,17 +431,26 @@ impl Fields<'_> {
         match change {
             Name(text) => self.label(Id::GroupName, text),
             Description(text) => self.label(Id::GroupDescription, text),
-            Hidden(on) | LockAspect(on) => {
-                let (terminal, mask) = if matches!(change, Hidden(_)) {
-                    (0x03bf, 2)
-                } else {
-                    (0x007f, 1 << 7)
-                };
-                if self.flag(inherited, terminal, mask)?.unwrap_or(false) == *on {
-                    return Ok(());
-                }
-                self.bit(terminal, mask, *on)
+            // [MS-ODRAW] 2.3.21.15 and 2.3.13.23 place both flags in
+            // bit 1 of their respective groups, with use bits at 17.
+            FitShapeToText(on) => self.set_flag(inherited, 0x00bf, 2, *on),
+            Shadow(None) => self.set_flag(inherited, 0x023f, 2, false),
+            Shadow(Some([r, g, b])) => {
+                self.enable_shadow(inherited, i32::from_le_bytes([*r, *g, *b, 0]))
             },
+            ShadowScheme(slot) => {
+                // [MS-ODRAW] 2.2.2 and 2.3.13.2 use the low byte for
+                // the slide scheme index when fSchemeIndex is set.
+                let color = 0x0800_0000 | i32::from(*slot as u8);
+                if inherited.rgb(color).is_none() {
+                    return Err(unsupported(
+                        "the shadow needs an available slide scheme color",
+                    ));
+                }
+                self.enable_shadow(inherited, color)
+            },
+            Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
+            LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -432,7 +493,8 @@ impl Fields<'_> {
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,
-                    Id::LineOpacity | Id::FillOpacity => 0..=65536,
+                    Id::LineOpacity | Id::FillOpacity | Id::ShadowOpacity => 0..=65536,
+                    Id::ShadowOffsetX | Id::ShadowOffsetY => i32::MIN..=i32::MAX,
                     Id::LineStyle => 0..=4,
                     Id::LineJoinStyle | Id::LineEndCapStyle | Id::AnchorText => 0..=2,
                     Id::LineStartArrowhead | Id::LineEndArrowhead | Id::TextFlow => 0..=5,
@@ -589,7 +651,7 @@ fn rewrite(
         }
         // Composite properties use the high word as a per-bit ownership
         // mask. Changing one flag leaves unrelated secondary flags intact.
-        if !complex && matches!(id, 0x007f | 0x01bf | 0x01ff | 0x03bf) {
+        if !complex && matches!(id, 0x007f | 0x00bf | 0x01bf | 0x01ff | 0x023f | 0x03bf) {
             let delta = (old.map_or(0, |f| f.value) ^ field.value) as u32;
             return (delta | (delta >> 16)) & ((other as u32) >> 16) != 0;
         }
