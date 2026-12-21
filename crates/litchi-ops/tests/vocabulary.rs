@@ -662,6 +662,11 @@ fn render_keys(registry: &Registry) -> String {
                 .then_with(|| left.cmp(right))
         });
         for (name, property) in scoped_properties {
+            // keys::LOCKED already names the write-only spelling. Preserve
+            // keys::cell::LOCKED for reading and writing protection.locked.
+            if element == "cell" && name == "locked" {
+                continue;
+            }
             let ty = scoped_rust_type(
                 element,
                 scoped_key_type(element, name, property, property_enum.get(name)),
@@ -867,6 +872,12 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn cell_lock_keys_keep_their_wire_names() {
+    assert_eq!(litchi_ops::keys::LOCKED.name(), "locked");
+    assert_eq!(litchi_ops::keys::cell::LOCKED.name(), "protection.locked");
 }
 
 #[test]
