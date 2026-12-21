@@ -375,7 +375,7 @@ pub struct Tree<'a> {
     shape_groups: Vec<super::super::shape::ShapeGroup<'a>>,
     /// Stylesheet
     stylesheet: super::super::stylesheet::StyleSheet<'a>,
-    pub(crate) style_declarations: Vec<crate::stylesheet::StyleDeclarations>,
+    pub(crate) style_declarations: crate::stylesheet::DeclarationTable,
     /// Document information
     info: super::super::info::DocumentInfo<'a>,
     /// Annotations

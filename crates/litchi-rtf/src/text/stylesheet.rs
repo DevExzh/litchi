@@ -152,6 +152,9 @@ pub(crate) struct StyleDeclarations {
     pub(crate) parent: std::sync::OnceLock<Option<u16>>,
 }
 
+// A small stylesheet needs no separate heap buffer for its declarations.
+pub(crate) type DeclarationTable = smallvec::SmallVec<[StyleDeclarations; 8]>;
+
 impl StyleProperty {
     pub(crate) const fn bit(self) -> u32 {
         1 << self as u32

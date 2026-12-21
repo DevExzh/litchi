@@ -243,7 +243,7 @@ impl<'a> Parser<'a> {
             legacy_drawing_points: 0,
             shape_groups: Vec::new(),
             stylesheet: super::super::super::stylesheet::StyleSheet::new(),
-            style_declarations: Vec::new(),
+            style_declarations: crate::stylesheet::DeclarationTable::new(),
             info: super::super::super::info::DocumentInfo::new(),
             annotations: Vec::new(),
             annotation_ranges: HashMap::new(),
