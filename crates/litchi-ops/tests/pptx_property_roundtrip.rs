@@ -2187,3 +2187,52 @@ fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
         );
     }
 }
+
+#[test]
+fn unnamed_shapes_replay_with_a_generated_name() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, create};
+
+    let blank = create(FileFormat::Pptx).unwrap();
+    let slide = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file;
+    let plain = edit_part(&slide.to_bytes().unwrap(), SLIDE, |xml| {
+        replace(
+            xml,
+            "</p:spTree>",
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+                r#"<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>"#,
+                "<p:txBody><a:bodyPr/><a:p><a:r><a:t>Hi</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>"
+            ),
+        )
+    });
+    for (bytes, index, text) in [
+        (plain, 1, "Hi"),
+        (fixture("ooxml/pptx/shape-soft-edges.pptx"), 2, "Soft edge"),
+    ] {
+        let file = open_bytes(bytes).unwrap();
+        let path = format!("/slide[1]/shape[{index}]");
+        assert_eq!(value(&file, &path, "name").as_deref(), Some(""));
+        let dump = file.dump().unwrap();
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert!(value(replay.file(), &path, "name").is_some_and(|s| !s.is_empty()));
+        assert_eq!(
+            replay
+                .file()
+                .get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(text)
+        );
+    }
+}

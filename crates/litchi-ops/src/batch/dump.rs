@@ -320,6 +320,7 @@ struct Writable {
 struct Writes {
     add: bool,
     set: bool,
+    not_empty: bool,
     ty: crate::value::ValueType,
 }
 
@@ -381,6 +382,10 @@ impl Out {
                                 Writes {
                                     add: property.add(),
                                     set: property.set(),
+                                    not_empty: matches!(
+                                        property.constraint(),
+                                        crate::registry::Constraint::NotEmpty
+                                    ),
                                     ty: property.value_type(),
                                 },
                             )
@@ -463,6 +468,11 @@ impl Out {
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
                     let text = prop.to_string();
+                    // Producers can leave names empty. Omit the assignment so
+                    // replay can keep the generated name.
+                    if property.not_empty && text.is_empty() {
+                        continue;
+                    }
                     // A read form the write coercion does not accept (a
                     // colour with its theme annotation) is dropped and
                     // reported rather than failing the replay. PPTX writes
