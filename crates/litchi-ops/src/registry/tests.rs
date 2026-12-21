@@ -78,6 +78,31 @@ fn lookup_is_folded_and_preserves_declaration_indices() {
 }
 
 #[test]
+fn suggestions_use_canonical_names_and_distinguish_ties() {
+    let table = Table::new(
+        [
+            Entry::<()>::read(PropSpec::new("size", ValueType::Int)),
+            Entry::read(PropSpec::new("side", ValueType::Text)),
+        ],
+        [
+            Alias {
+                name: "width",
+                entry: 0,
+            },
+            Alias {
+                name: "wide",
+                entry: 0,
+            },
+        ],
+    );
+    // Both aliases are one edit from "widt".
+    let alias = table.resolve("widt").err().unwrap();
+    assert_eq!(alias.suggestion(), Some("did you mean 'size'?"));
+    assert_eq!(table.resolve("sile").err().unwrap().suggestion(), None);
+    assert_eq!(table.resolve(" SIZE ").err().unwrap().suggestion(), None);
+}
+
+#[test]
 fn access_coercion_and_constraints_run_before_staging() {
     let (_, size) = TABLE.resolve("size").unwrap();
     let result = size

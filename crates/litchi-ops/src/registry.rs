@@ -382,25 +382,33 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, &Entry<S>)> {
-        self.lookup(key).ok_or_else(|| {
-            let error = Error::new(
-                Code::UnsupportedProperty,
-                "the element has no such property",
-            );
-            let candidates = self
-                .entries
-                .iter()
-                .map(|entry| (entry.spec.name, entry.spec.name))
-                .chain(
-                    self.aliases
-                        .iter()
-                        .map(|alias| (alias.name, self.entries[alias.entry].spec.name)),
-                );
-            match crate::value::suggest::nearest_keyed(key, candidates) {
-                Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
-                None => error,
-            }
-        })
+        self.lookup(key)
+            .ok_or_else(|| unknown_property(key, N, &self.aliases, &|i| self.entries[i].spec.name))
+    }
+}
+
+// Erase the setter and table dimensions only on a miss. Reading names by
+// index keeps one copy of the suggestion code without a second name table.
+#[cold]
+#[inline(never)]
+fn unknown_property(
+    key: &str,
+    count: usize,
+    aliases: &[Alias],
+    name: &dyn Fn(usize) -> &'static str,
+) -> Error {
+    let error = Error::new(
+        Code::UnsupportedProperty,
+        "the element has no such property",
+    );
+    let canonical = (0..count).map(|i| {
+        let name = name(i);
+        (name, name)
+    });
+    let aliases = aliases.iter().map(|alias| (alias.name, name(alias.entry)));
+    match crate::value::suggest::nearest_keyed(key, canonical.chain(aliases)) {
+        Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
+        None => error,
     }
 }
 
