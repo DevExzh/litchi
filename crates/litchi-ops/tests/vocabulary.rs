@@ -454,10 +454,21 @@ fn token_enums(registry: &Registry) -> (BTreeMap<String, Vec<String>>, BTreeMap<
     let mut by_tokens = BTreeMap::<Vec<String>, Vec<String>>::new();
     for (name, property) in &registry.properties {
         if has_tokens(property) {
-            by_tokens
-                .entry(property.tokens.clone())
-                .or_default()
-                .push(name.clone());
+            // The PPT subsets must preserve the published PPTX enum order.
+            let mut tokens = property.tokens.clone();
+            if matches!(name.as_str(), "autoFit" | "slideSize")
+                && let Some(pptx) = registry.format_element_properties.get("pptx")
+                && let Some(domain) = pptx.values().find_map(|props| props.get(name))
+            {
+                tokens.sort_by_key(|t| {
+                    domain
+                        .tokens
+                        .iter()
+                        .position(|v| v == t)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+            by_tokens.entry(tokens).or_default().push(name.clone());
         }
     }
     let mut enums = BTreeMap::<String, Vec<String>>::new();
@@ -669,6 +680,9 @@ fn render_keys(registry: &Registry) -> String {
             // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
             let ident = if element == "tc" && name.starts_with("border.") {
                 format!("BORDER_{}", screaming(last))
+            } else if element == "shape" && name.starts_with("effective.") {
+                // Keep EA and LATIN bound to the writable font properties.
+                format!("EFFECTIVE_{}", screaming(last))
             } else {
                 screaming(last)
             };
@@ -901,4 +915,6 @@ fn presentation_keys_keep_their_existing_types() {
     ];
     let _: [PropKey<Length>; 2] = [keys::pptx::tc::SPACE_AFTER, keys::pptx::tc::SPACE_BEFORE];
     assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
+    assert_eq!(keys::shape::EA.name(), "font.ea");
+    assert_eq!(keys::shape::LATIN.name(), "font.latin");
 }
