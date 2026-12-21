@@ -232,8 +232,9 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Pictures and SmartArt are added, set and removed, as are
             // SmartArt nodes.
             "comment" | "picture" | "smartart" | "node" => (true, true, true),
-            // Chart series and axes are set.
-            "series" | "axis" => (true, false, false),
+            // Chart series can also be appended.
+            "series" => (true, true, false),
+            "axis" => (true, false, false),
             // Charts are added, set and removed.
             "chart" => (true, true, true),
             // Equations are added, set and removed.
