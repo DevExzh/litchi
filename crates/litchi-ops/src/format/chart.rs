@@ -23,17 +23,22 @@
     )
 )]
 
+mod series;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
+use litchi_drawingml::chart::edit::SeriesFormat;
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
 use litchi_drawingml::line::PresetDash;
+#[cfg(feature = "xlsx")]
+pub(crate) use series::RangeCache;
+pub(crate) use series::{SERIES_PROPS, series_kind};
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
@@ -315,6 +320,8 @@ pub(crate) enum FormatKey {
     UnderflowBin,
     QuartileMethod,
     ParentLabelLayout,
+    Series(u8),
+    SecondaryAxis,
 }
 
 const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
@@ -327,8 +334,104 @@ const fn read_write(name: &'static str, ty: ValueType) -> PropSpec {
     PropSpec::new(name, ty)
 }
 
+pub(crate) const SERIES_CHART_PROPS: [(FormatKey, PropSpec); 9] = [
+    (
+        FormatKey::Series(0),
+        read_write("markerColor", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(1),
+        read_write("showMarker", ValueType::Bool),
+    ),
+    (
+        FormatKey::Series(2),
+        write_only("lineDash", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(3),
+        write_only("invertIfNeg", ValueType::Bool),
+    ),
+    (FormatKey::Series(4), write_only("errBars", ValueType::Text)),
+    (
+        FormatKey::Series(5),
+        read_write("trendline", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(6),
+        write_only("seriesOutline", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(7),
+        write_only("seriesShadow", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(8),
+        write_only("transparency", ValueType::Number),
+    ),
+];
+
+/// Resolve aliases at compile time against the complete host table.
+const fn alias<S>(
+    entries: &[crate::registry::Entry<S>],
+    name: &'static str,
+    target: &str,
+) -> crate::registry::Alias {
+    let mut entry = 0;
+    while entry < entries.len() {
+        if entries[entry].spec.name.eq_ignore_ascii_case(target) {
+            return crate::registry::Alias { name, entry };
+        }
+        entry += 1;
+    }
+    panic!("missing chart alias target")
+}
+
+pub(crate) const fn chart_table<S: Copy, const N: usize, const A: usize>(
+    entries: [crate::registry::Entry<S>; N],
+    host: &[(&'static str, &str)],
+) -> crate::registry::Table<S, N, A> {
+    let shared = [
+        ("type", "chartType"),
+        ("htitle", "catTitle"),
+        ("vtitle", "axisTitle"),
+        ("marker.color", "markerColor"),
+        ("dash", "lineDash"),
+        ("invertifnegative", "invertIfNeg"),
+        ("errorbars", "errBars"),
+        ("series.outline", "seriesOutline"),
+        ("series.shadow", "seriesShadow"),
+        ("secondary", "secondaryAxis"),
+    ];
+    assert!(A == host.len() + shared.len());
+    let mut aliases = [alias(&entries, shared[0].0, shared[0].1); A];
+    let mut i = 1;
+    while i < A {
+        let (name, key) = if i < shared.len() {
+            shared[i]
+        } else {
+            host[i - shared.len()]
+        };
+        aliases[i] = alias(&entries, name, key);
+        i += 1;
+    }
+    crate::registry::Table::new(entries, aliases)
+}
+
 /// The formatting keys with their value types, OfficeCLI's spellings.
-pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
+pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 46] = [
+    SERIES_CHART_PROPS[0],
+    SERIES_CHART_PROPS[1],
+    SERIES_CHART_PROPS[2],
+    SERIES_CHART_PROPS[3],
+    SERIES_CHART_PROPS[4],
+    SERIES_CHART_PROPS[5],
+    SERIES_CHART_PROPS[6],
+    SERIES_CHART_PROPS[7],
+    SERIES_CHART_PROPS[8],
+    (
+        FormatKey::SecondaryAxis,
+        write_only("secondaryAxis", ValueType::Text),
+    ),
     (FormatKey::Colors, read_write("colors", ValueType::Text)),
     (
         FormatKey::DataLabels,
@@ -721,6 +824,20 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
     Ok(Some(Some(Line { color, width, dash })))
 }
 
+/// The chart part itself has no indication of a host theme.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsb"))]
+pub(crate) fn has_theme(package: &litchi_opc::OpcPackage) -> bool {
+    package
+        .iter_parts()
+        .any(|p| p.content_type() == litchi_opc::constants::content_type::OFC_THEME)
+}
+
+fn without_theme(format: &mut SeriesFormat) {
+    if let SeriesFormat::Alpha(v) = *format {
+        *format = SeriesFormat::AlphaWithoutTheme(v);
+    }
+}
+
 /// The admitted values of a chart `add` the two hosts share; geometry and
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
@@ -733,6 +850,8 @@ pub(crate) struct AddProps {
     pub(crate) category_axis_title: Option<String>,
     pub(crate) value_axis_title: Option<String>,
     pub(crate) appearance: Appearance,
+    pub(crate) formats: Vec<SeriesFormat>,
+    pub(crate) secondary: Option<String>,
     /// The `series{N}` and `series{N}.*` keys, one entry per number in
     /// first-assignment order.
     pub(crate) numbered: Vec<Numbered>,
@@ -743,6 +862,18 @@ pub(crate) struct AddProps {
 }
 
 impl AddProps {
+    pub(crate) fn resolve_theme(&mut self, has_theme: impl FnOnce() -> Result<bool>) -> Result<()> {
+        if self
+            .formats
+            .iter()
+            .any(|f| matches!(f, SeriesFormat::Alpha(_)))
+            && !has_theme()?
+        {
+            self.formats.iter_mut().for_each(without_theme);
+        }
+        Ok(())
+    }
+
     /// The entry of a series number, created on its first key.
     fn numbered_entry(&mut self, number: usize) -> &mut Numbered {
         let position = match self
@@ -827,6 +958,11 @@ impl AddProps {
         };
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Series(i) => self.formats.extend(series::formats(
+                SERIES_CHART_PROPS[usize::from(i)].1.name,
+                value,
+            )?),
+            FormatKey::SecondaryAxis => self.secondary = Some(text()),
             FormatKey::Colors => {
                 appearance.colors = text()
                     .split(',')
@@ -884,10 +1020,10 @@ impl AddProps {
             FormatKey::ScatterStyle => {
                 appearance.scatter_style =
                     Some(match text().trim().to_ascii_lowercase().as_str() {
-                        "line" => ScatterStyle::Line,
+                        "line" | "lineonly" => ScatterStyle::Line,
                         "linemarker" => ScatterStyle::LineMarker,
-                        "marker" => ScatterStyle::Marker,
-                        "smooth" => ScatterStyle::Smooth,
+                        "marker" | "markeronly" => ScatterStyle::Marker,
+                        "smooth" | "smoothline" => ScatterStyle::Smooth,
                         "smoothmarker" => ScatterStyle::SmoothMarker,
                         "none" => ScatterStyle::None,
                         _ => return Err(invalid("unknown scatter style", "scatterStyle")),
@@ -1126,7 +1262,14 @@ impl AddProps {
         if let Some(title) = self.value_axis_title {
             spec = spec.with_value_axis_title(title);
         }
-        spec = spec.with_appearance(self.appearance);
+        let secondary = series::axis_indices(
+            self.secondary.as_deref().unwrap_or_default(),
+            spec.series().len(),
+        )?;
+        spec = spec
+            .with_appearance(self.appearance)
+            .with_series_formats(self.formats)
+            .with_secondary_axis(secondary);
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1155,6 +1298,7 @@ impl AddProps {
                 ("data-label position", "labelPos"),
                 ("color", "colors"),
                 ("gridline", "gridlines"),
+                ("secondary axis", "secondaryAxis"),
                 ("axis", "axisMin"),
                 ("marker, line width or 3D view", "marker"),
                 ("format value", "holeSize"),
@@ -1358,7 +1502,7 @@ impl Summary {
     }
 
     pub(crate) fn of(chart: Chart) -> Self {
-        let series = chart
+        let mut series: Vec<_> = chart
             .plot_area
             .type_groups
             .iter()
@@ -1409,6 +1553,9 @@ impl Summary {
         {
             first.role = Role::Category;
         }
+        if chart.plot_area.type_groups.len() > 1 {
+            series.sort_by_key(|s| s.index);
+        }
         Self {
             variant: Variant::of(&chart),
             title: title_text(chart.title.as_ref()),
@@ -1449,7 +1596,15 @@ impl Summary {
     /// The value of a formatting key, read from the chart's spec; `None`
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
-        format_value(self.spec()?, key)
+        match key {
+            FormatKey::Series(i) => match SERIES_CHART_PROPS[usize::from(i)].1.name {
+                "showMarker" => self
+                    .series_value(0, "marker")
+                    .map(|v| crate::node::Value::Bool(v.as_str() != Some("none"))),
+                name => self.series_value(0, name),
+            },
+            _ => format_value(self.spec()?, key),
+        }
     }
 }
 
@@ -1583,7 +1738,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
                     .join(","),
             )
         },
-        FormatKey::ComboSplit => return None,
+        FormatKey::Series(_) | FormatKey::SecondaryAxis | FormatKey::ComboSplit => return None,
         FormatKey::Marker => text_value(marker_name(appearance.marker?)),
         FormatKey::MarkerSize => int(appearance.marker_size?),
         FormatKey::ShowMarkers => {
@@ -1646,7 +1801,7 @@ fn marker_name(style: MarkerStyle) -> &'static str {
 /// edits the chart (a title `set`) never decodes it twice.
 #[derive(Debug)]
 pub(crate) struct LazySummary {
-    xml: Vec<u8>,
+    pub(super) xml: Vec<u8>,
     summary: std::sync::OnceLock<std::sync::Arc<Summary>>,
 }
 
@@ -1698,6 +1853,8 @@ pub(crate) struct ChartEdit {
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
+    pub(crate) formats: Vec<(Option<u32>, &'static str, SeriesFormat)>,
+    pub(crate) sources: Vec<series::Source>,
     pub(crate) series_names: Vec<(u32, Option<String>)>,
     pub(crate) series_values: Vec<(u32, Vec<f64>)>,
     pub(crate) series_colors: Vec<(u32, Option<Argb>)>,
@@ -1732,7 +1889,7 @@ pub(crate) struct Edited {
     pub(crate) spec: Option<Spec>,
 }
 
-fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
+pub(super) fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
     let code = drawing_code(&error, Code::InvalidValue, Code::CorruptFile);
     Error::new(code, error.to_string()).with_property_wire(property)
 }
@@ -1747,6 +1904,20 @@ fn not_authored(property: &'static str) -> Error {
 }
 
 impl ChartEdit {
+    pub(crate) fn resolve_theme(&mut self, has_theme: impl FnOnce() -> Result<bool>) -> Result<()> {
+        if self
+            .formats
+            .iter()
+            .any(|(_, _, f)| matches!(f, SeriesFormat::Alpha(_)))
+            && !has_theme()?
+        {
+            for (_, _, f) in &mut self.formats {
+                without_theme(f);
+            }
+        }
+        Ok(())
+    }
+
     /// The spec a rebuild starts from: the chart's own, read from its part.
     pub(crate) fn rebuild(
         &mut self,
@@ -1805,6 +1976,36 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        // Historical chart-wide options are accepted even when this family
+        // has no matching series. An explicit series edit still checks its type.
+        if let Some(v) = summary.variant
+            && v.kind != Kind::Combo
+            && match key {
+                FormatKey::Marker | FormatKey::MarkerSize => {
+                    !matches!(v.kind, Kind::Line | Kind::Scatter | Kind::Radar)
+                },
+                FormatKey::Smooth => !matches!(v.kind, Kind::Line | Kind::Scatter) || v.three_d,
+                FormatKey::ScatterStyle => v.kind != Kind::Scatter,
+                _ => false,
+            }
+        {
+            return AddProps::default().format(key, value);
+        }
+        if matches!(
+            key,
+            FormatKey::Series(_)
+                | FormatKey::Marker
+                | FormatKey::MarkerSize
+                | FormatKey::LineWidth
+                | FormatKey::Smooth
+        ) {
+            self.formats.extend(
+                series::formats(property, value)?
+                    .into_iter()
+                    .map(|f| (None, property, f)),
+            );
+            return Ok(());
+        }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
             appearance: spec.appearance().clone(),
@@ -1813,6 +2014,13 @@ impl ChartEdit {
         props.format(key, value)?;
         if let Some(kinds) = props.combo_types {
             *spec = spec.clone().with_series_kinds(kinds);
+        }
+        if key == FormatKey::SecondaryAxis {
+            let indices = series::axis_indices(
+                props.secondary.as_deref().unwrap_or_default(),
+                spec.series().len(),
+            )?;
+            *spec = spec.clone().with_secondary_axis(indices);
         }
         *spec.appearance_mut() = props.appearance;
         Ok(())
@@ -1903,16 +2111,36 @@ impl ChartEdit {
             self.rebuild(&summary, "chart")?;
         }
         if self.rebuild.is_some() {
-            return self.apply_rebuild(&xml, embedded);
+            if extended && (!self.formats.is_empty() || !self.sources.is_empty()) {
+                return Err(not_authored("series"));
+            }
+            let rest = Self {
+                formats: std::mem::take(&mut self.formats),
+                sources: std::mem::take(&mut self.sources),
+                ..Self::default()
+            };
+            let Some(mut result) = self.apply_rebuild(&xml, embedded)? else {
+                return if rest.is_empty() {
+                    Ok(None)
+                } else {
+                    rest.apply(xml, embedded)
+                };
+            };
+            if !rest.is_empty()
+                && let Some(formatted) = rest.apply(result.xml.clone(), embedded)?
+            {
+                result.xml = formatted.xml;
+            }
+            return Ok(Some(result));
         }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
         let mut edit = snapshot.edit();
-        if let Some(title) = self.title {
+        if let Some(title) = self.title.take() {
             edit.set_title(title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
         }
-        if let Some(legend) = self.legend {
+        if let Some(legend) = self.legend.take() {
             edit.set_legend(legend)
                 .map_err(|error| native(error, "legend"))?;
         }
@@ -1922,18 +2150,8 @@ impl ChartEdit {
             edit.set_categories(categories)
                 .map_err(|error| native(error, "categories"))?;
         }
-        for (index, name) in self.series_names {
-            edit.set_series_title(index, name.map(TitleText::from_string))
-                .map_err(|error| native(error, "name"))?;
-        }
-        for (index, values) in &self.series_values {
-            edit.set_series_values(*index, values)
-                .map_err(|error| native(error, "values"))?;
-        }
-        for (index, color) in &self.series_colors {
-            edit.set_series_color(*index, color.as_ref().copied())
-                .map_err(|error| native(error, "color"))?;
-        }
+        self.apply_series(&mut edit)
+            .map_err(|(key, e)| native(e, key))?;
         for (id, title) in self.axis_titles {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
@@ -1955,10 +2173,64 @@ impl ChartEdit {
         }))
     }
 
+    /// A worksheet can publish a formatting-only series edit through its
+    /// existing drawing transaction, without a second package editor.
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn worksheet_formats(&self) -> Option<(u32, Vec<SeriesFormat>)> {
+        let index = self.formats.first()?.0?;
+        if !self.series_names.is_empty()
+            || !self.series_colors.is_empty()
+            || !self.series_values.is_empty()
+            || !self.sources.is_empty()
+            || self.formats.iter().any(|(i, _, _)| *i != Some(index))
+        {
+            return None;
+        }
+        Some((index, self.formats.iter().map(|(_, _, f)| *f).collect()))
+    }
+
+    pub(crate) fn apply_series(
+        &mut self,
+        edit: &mut litchi_drawingml::chart::Edit,
+    ) -> std::result::Result<(), (&'static str, litchi_drawingml::Error)> {
+        for (index, name) in self.series_names.drain(..) {
+            edit.set_series_title(index, name.map(TitleText::from_string))
+                .map_err(|e| ("name", e))?;
+        }
+        for (index, values) in &self.series_values {
+            edit.set_series_values(*index, values)
+                .map_err(|e| ("values", e))?;
+        }
+        for (index, color) in &self.series_colors {
+            edit.set_series_color(*index, *color)
+                .map_err(|e| ("color", e))?;
+        }
+        for source in &self.sources {
+            let cache = &source.cache;
+            match &cache.formula {
+                Some(formula) => edit.set_series_range(
+                    source.index,
+                    source.target,
+                    formula,
+                    &cache.points,
+                    &cache.formats,
+                ),
+                None => edit.set_series_data(source.index, source.target, &cache.points, None),
+            }
+            .map_err(|e| (source.key, e))?;
+        }
+        for &(index, key, change) in &self.formats {
+            edit.format_series(index, change).map_err(|e| (key, e))?;
+        }
+        Ok(())
+    }
+
     fn is_empty(&self) -> bool {
         self.title.is_none()
             && self.legend.is_none()
             && self.categories.is_none()
+            && self.formats.is_empty()
+            && self.sources.is_empty()
             && self.series_names.is_empty()
             && self.series_values.is_empty()
             && self.series_colors.is_empty()
@@ -2084,21 +2356,12 @@ pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
     let chart =
         litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
             .ok()?;
-    let summary = Summary::of(chart.clone());
-    let variant = summary.variant?;
-    let mut spec = Spec::new(variant).with_binding(Binding::sheet("Sheet1"));
-    if let Some(title) = &summary.title {
-        spec = spec.with_title(title.clone());
-    }
-    if let Some(categories) = summary.categories() {
-        spec = spec.with_categories(categories.iter().cloned());
-    }
-    for series in &summary.series {
-        spec = spec.with_series(Series::new(
-            series.name.clone().unwrap_or_default(),
-            series.values.clone(),
-        ));
-    }
+    // Recover series order and axis membership exactly as for a rebuild.
+    // Only the data and worksheet layout are needed for the embedded file.
+    let spec = Spec::of(&chart)
+        .ok()?
+        .with_appearance(Appearance::default())
+        .with_binding(Binding::sheet("Sheet1"));
     let rebuilt = spec.to_chart().ok()?;
     if !same_references(&chart, &rebuilt) {
         return None;
@@ -2120,6 +2383,7 @@ fn same_references(left: &Chart, right: &Chart) -> bool {
                     series.values.as_ref(),
                     series.y_values.as_ref(),
                     series.x_values.as_ref(),
+                    series.bubble_sizes.as_ref(),
                 ]
                 .into_iter()
                 .map(|data| {
@@ -2278,7 +2542,11 @@ mod tests {
                     .iter()
                     .position(|name| name == key)
                     .expect("a series key");
-                props.dotted_series(index / 3 + 1, SERIES_FIELDS[index % 3], value)?;
+                props.dotted_series(
+                    index / SERIES_FIELDS.len() + 1,
+                    SERIES_FIELDS[index % SERIES_FIELDS.len()],
+                    value,
+                )?;
             }
         }
         props.into_spec()

@@ -762,16 +762,7 @@ props! {
     }
 }
 
-props! {
-    /// A chart series (`chart-series`): its name, values, categories and
-    /// fill color.
-    SERIES_PROPS, SeriesKey {
-        Name = "name": ValueType::Text,
-        Values = "values": ValueType::Text,
-        Categories = "categories": ValueType::Text,
-        Color = "color": ValueType::Text,
-    }
-}
+pub(super) const SERIES_PROPS: &[PropSpec] = crate::format::chart::SERIES_PROPS;
 
 props! {
     /// A chart axis (`chart-axis`): its role, title and the range of a
@@ -3254,7 +3245,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     while number < crate::format::chart::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = Entry {
             spec: crate::format::chart::NUMBERED_SERIES_PROPS[number],
-            access: Access::Add(ChartSetter::Numbered(number as u8)),
+            access: Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             constraint: Constraint::NotEmpty,
             clear: false,
         };
@@ -3282,64 +3273,11 @@ const _: () = assert!(
 );
 /// The first formatting key of [`CHART_WRITE_TABLE`].
 pub(super) const CHART_FORMAT_INDEX: usize = CHART_FORMAT_START;
-pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 3> =
-    crate::registry::Table::new(
-        chart_write_entries(),
-        [
-            crate::registry::Alias {
-                name: "type",
-                entry: ChartKey::ChartType as usize,
-            },
-            crate::registry::Alias {
-                name: "htitle",
-                entry: ChartKey::CatTitle as usize,
-            },
-            crate::registry::Alias {
-                name: "vtitle",
-                entry: CHART_PROPS.len() + 1,
-            },
-        ],
-    );
+pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 10> =
+    crate::format::chart::chart_table(chart_write_entries(), &[]);
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-/// Chart-series assignments.
-#[derive(Clone, Copy)]
-pub(super) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
-const fn series_write_entries() -> [crate::registry::Entry<SeriesSetter>; SERIES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(SERIES_PROPS[0]); SERIES_PROPS.len()];
-    entries[SeriesKey::Name as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Name as usize],
-        access: Access::Set(SeriesSetter::Name),
-        constraint: Constraint::None,
-        clear: false,
-    };
-    entries[SeriesKey::Values as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Values as usize],
-        access: Access::Set(SeriesSetter::Values),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    };
-    entries[SeriesKey::Categories as usize] =
-        Entry::read(SERIES_PROPS[SeriesKey::Categories as usize]);
-    entries[SeriesKey::Color as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Color as usize],
-        access: Access::Set(SeriesSetter::Color),
-        constraint: Constraint::NotEmpty,
-        clear: true,
-    };
-    entries
-}
-pub(super) const SERIES_WRITE_TABLE: crate::registry::Table<
-    SeriesSetter,
-    { SERIES_PROPS.len() },
-    0,
-> = crate::registry::Table::new(series_write_entries(), []);
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
 /// Chart-axis assignments.
 #[derive(Clone, Copy)]
