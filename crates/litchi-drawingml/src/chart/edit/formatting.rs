@@ -70,7 +70,9 @@ pub struct Formatting {
     pub chart: Area,
     /// Plot background and outline.
     pub plot: Area,
-    /// One fill for all series or one per series in document order.
+    /// A single fill applied to every series.
+    pub all_series: Option<Fill>,
+    /// Individual fills in document order, limited to the available series.
     pub series: Vec<Fill>,
     /// Chart-space corner rounding.
     pub rounded: Option<bool>,

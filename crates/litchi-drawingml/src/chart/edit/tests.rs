@@ -194,9 +194,10 @@ fn edits_find_axes_with_negative_producer_ids() {
 fn formatting_preserves_source_and_updates_both_style_choices() {
     use super::formatting::{Area, Color, Fill, Font, Formatting};
     use crate::color::Rgb;
-    let source=std::str::from_utf8(CHART).unwrap().replace(
+    let original = std::str::from_utf8(CHART).unwrap();
+    let source = original.replace(
         r#"<c:style val="2"/>"#,
-        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="c14"><c14:style val="102"/></mc:Choice><mc:Fallback><c:style val="2"/></mc:Fallback></mc:AlternateContent>"#
+        r#"<compat:AlternateContent xmlns:compat="http://schemas.openxmlformats.org/markup-compatibility/2006"><compat:Choice xmlns:old="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="old"><old:style val="102"/></compat:Choice><compat:Fallback><c:style val="2"/></compat:Fallback></compat:AlternateContent>"#
     );
     let snapshot = Package::from_xml(source.into_bytes()).unwrap();
     let mut edit = snapshot.edit();
@@ -218,14 +219,46 @@ fn formatting_preserves_source_and_updates_both_style_choices() {
     edit.format(&changes).unwrap();
     let commit = edit.commit().unwrap();
     let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
-    assert!(xml.contains(r#"<c:roundedCorners val="1"/><mc:AlternateContent"#));
-    assert!(xml.contains(r#"<c14:style val="112"/>"#));
+    assert!(xml.contains(r#"<c:roundedCorners val="1"/><compat:AlternateContent"#));
+    assert!(xml.contains(r#"<old:style val="112"/>"#));
     assert!(xml.contains(r#"<c:style val="12"/>"#));
     assert!(xml.contains(r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#));
     assert!(xml.contains(r#"<c:ext uri="future"><x:payload keep="1"/></c:ext>"#));
     assert!(xml.contains("</c:spPr><c:cat>"));
     assert!(xml.contains("</c:txPr><c:showVal"));
+    let mut cleared = commit.package().edit();
+    cleared.set_style(None).unwrap();
+    let cleared = cleared.commit().unwrap();
+    assert!(
+        !std::str::from_utf8(cleared.package().xml_bytes())
+            .unwrap()
+            .contains("AlternateContent")
+    );
     let mut again = commit.package().edit();
     again.format(&changes).unwrap();
     assert!(!again.commit().unwrap().diagnostics().changed());
+}
+
+#[test]
+fn rich_title_uses_the_bound_drawing_prefix_and_keeps_one_text_body() {
+    use super::formatting::{Font, Formatting};
+    let xml=std::str::from_utf8(CHART).unwrap()
+        .replace("xmlns:a=",r#"xmlns:a="urn:other" xmlns:dd="#)
+        .replace("<c:chart>",r#"<c:chart><c:title><c:tx><c:rich><dd:bodyPr/><dd:p><dd:r><dd:t>Sales</dd:t></dd:r></dd:p></c:rich></c:tx></c:title>"#);
+    let snapshot = Package::from_xml(xml.into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    edit.format(&Formatting {
+        title: Font {
+            name: Some("Arial".into()),
+            ..Default::default()
+        },
+        rounded: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<dd:latin typeface="Arial"/><dd:ea typeface="Arial"/>"#));
+    assert!(!xml.contains("<c:txPr"));
+    assert!(xml.contains(r#"xmlns:a="urn:other""#));
 }

@@ -15,7 +15,7 @@ pub(crate) const PROPS: [PropSpec; 24] = [
     read_write("title.overlay", ValueType::Bool),
     read_write("legendFont", ValueType::Text),
     write_only("labelfont", ValueType::Text),
-    read_write("labelFont.size", ValueType::Number),
+    read_write("labelFont.size", ValueType::Length(LengthSpec::FONT_SIZE)),
     read_write("labelFont.color", ValueType::Text),
     read_write("labelFont.bold", ValueType::Bool),
     read_write("labelFont.name", ValueType::Text),
@@ -174,13 +174,19 @@ pub(crate) fn assign(
         "title.overlay" => f.overlay = Some(flag),
         "legendFont" => f.legend = font(text).ok_or_else(bad)?,
         "labelfont" => f.labels = font(text).ok_or_else(bad)?,
-        "labelFont.size" => f.labels.size = Some(size(number).ok_or_else(bad)?),
+        "labelFont.size" => {
+            if let Some(Scalar::Length(n)) = value {
+                f.labels.size = Some(size(n.points()).ok_or_else(bad)?);
+            }
+        },
         "labelFont.color" => f.labels.color = Some(color(text).ok_or_else(bad)?),
         "labelFont.bold" => f.labels.bold = Some(flag),
         "labelFont.name" => f.labels.name = Some(font_name(text).ok_or_else(bad)?),
         "chartFill" | "chartareafill" => f.chart.fill = Some(fill(text, false).ok_or_else(bad)?),
         "plotFill" => f.plot.fill = Some(fill(text, false).ok_or_else(bad)?),
-        "gradient" | "areafill" => f.series = vec![fill(text, key == "gradient").ok_or_else(bad)?],
+        "gradient" | "areafill" => {
+            f.all_series = Some(fill(text, key == "gradient").ok_or_else(bad)?)
+        },
         "gradients" => {
             f.series = text
                 .split(';')
@@ -269,7 +275,9 @@ pub(super) fn value(f: &Formatting, key: &str) -> Option<Value<'static>> {
             let name = f.legend.name.as_deref().unwrap_or_default();
             text_value(format!("{size}:{color}:{name}").trim_end_matches(':'))
         },
-        "labelFont.size" => Value::number(f64::from(f.labels.size?.get()) / 100.)?,
+        "labelFont.size" => Value::Length(Length::from_centipoints(
+            i32::try_from(f.labels.size?.get()).ok()?,
+        )),
         "labelFont.color" => text_value(color_name(f.labels.color?)),
         "labelFont.bold" => Value::Bool(f.labels.bold?),
         "labelFont.name" => text_value(f.labels.name.as_ref()?),
