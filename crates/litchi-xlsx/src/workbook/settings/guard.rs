@@ -326,20 +326,33 @@ fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> 
 }
 
 pub(super) fn workbook(xml: &[u8], sheets: usize) -> Result<Layout> {
-    resolve(xml, sheets, false)
+    resolve(xml, sheets, false, None)
 }
 
 pub(super) fn calculation(xml: &[u8], sheets: usize) -> Result<Layout> {
-    resolve(xml, sheets, true)
+    resolve(xml, sheets, true, None)
 }
 
-fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
+pub(super) fn properties(
+    xml: &[u8],
+    sheets: usize,
+    attrs: &mut super::properties::Attributes,
+) -> Result<Layout> {
+    resolve(xml, sheets, false, Some(attrs))
+}
+
+fn resolve(
+    xml: &[u8],
+    sheets: usize,
+    calculation: bool,
+    mut properties: Option<&mut super::properties::Attributes>,
+) -> Result<Layout> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
     let mut namespace = None;
     let mut layout = Layout::default();
-    let mut previous = None;
+    let mut previous: Option<usize> = None;
     let mut views = false;
     let mut catalog = false;
     let mut extension = false;
@@ -358,6 +371,13 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
                 )?;
                 let local = tag.local_name();
                 let name = local.as_ref();
+                if properties.is_some()
+                    && depth > 1
+                    && (name == b"workbookProtection"
+                        || previous.is_some_and(|i| ORDER[i] == b"workbookProtection"))
+                {
+                    return Err(ambiguous());
+                }
                 if name == b"AlternateContent" {
                     if depth != 1
                         || !start
@@ -434,6 +454,9 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
                     }
                     previous = Some(index);
                     layout.offsets[index] = Some(at);
+                    if let Some(props) = properties.as_deref_mut() {
+                        props.collect(xml, at, &tag)?;
+                    }
                     match name {
                         b"workbookPr" => layout.date = Some(attribute(xml, at, &tag, b"date1904")?),
                         b"calcPr" => {
@@ -449,6 +472,7 @@ fn resolve(xml: &[u8], sheets: usize, calculation: bool) -> Result<Layout> {
                         },
                         b"bookViews" if start => views = true,
                         b"sheets" if start => catalog = true,
+                        b"workbookProtection" if properties.is_some() => {},
                         b"workbookProtection"
                             if !start && tag.checked_attributes().next().is_none() => {},
                         b"bookViews" | b"sheets" | b"workbookProtection" => return Err(ambiguous()),
