@@ -8,7 +8,7 @@ use crate::props::Props;
 use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::{Scalar, ValueType};
-use litchi_sheet::drawing::plot::{Axis, Change, Properties, Series};
+use litchi_sheet::drawing::plot::{Axis, Change, Properties};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, sync::Arc};
 
@@ -27,11 +27,6 @@ enum Field {
     MajorUnit,
     MinorUnit,
     Format,
-    Marker,
-    MarkerSize,
-    MarkerColor,
-    LineWidth,
-    LineDash,
 }
 const fn field(name: &'static str, ty: ValueType, field: Field) -> Entry<Field> {
     Entry {
@@ -52,42 +47,12 @@ const AXIS: Table<Field, 6, 0> = Table::new(
     ],
     [],
 );
-const SERIES: Table<Field, 6, 0> = Table::new(
-    [
-        field("marker", ValueType::Text, Field::Marker),
-        field("markerSize", ValueType::Int, Field::MarkerSize),
-        field("markerColor", ValueType::Text, Field::MarkerColor),
-        Entry::read(PropSpec::new("smooth", ValueType::Bool)),
-        field("lineWidth", ValueType::Number, Field::LineWidth),
-        field("lineDash", ValueType::Text, Field::LineDash),
-    ],
-    [],
-);
-
-pub(crate) const fn extend(base: &[PropSpec], axis: bool) -> [PropSpec; 10] {
-    let extra = if axis {
-        AXIS.readable()
-    } else {
-        SERIES.readable()
-    };
+pub(crate) const fn extend(base: &[PropSpec]) -> [PropSpec; 10] {
+    let extra = AXIS.readable();
     [
         base[0], base[1], base[2], base[3], extra[0], extra[1], extra[2], extra[3], extra[4],
         extra[5],
     ]
-}
-
-// Keep the worksheet editor's admission, staging and relationship checks
-// for existing Excel line properties. Compound markers and mixed edits
-// go through the shared chart editor in one transaction.
-pub(crate) fn line_style(props: &Props<'_>) -> bool {
-    props.iter().all(|(k, v)| match k.as_str() {
-        "marker" => v.as_text().is_some_and(|s| !s.contains(':') && s != "auto"),
-        "markerSize" | "markerColor" | "lineWidth" => true,
-        "lineDash" => v
-            .as_text()
-            .is_some_and(|s| litchi_drawingml::line::PresetDash::from_token(s).is_some()),
-        _ => false,
-    })
 }
 
 fn text(value: &Option<String>) -> Option<Value<'_>> {
@@ -150,12 +115,11 @@ impl Part {
 
     pub(crate) fn change(
         &self,
-        axis: bool,
         child: u32,
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Change>> {
-        let table = if axis { &AXIS } else { &SERIES };
+        let table = &AXIS;
         if !props
             .iter()
             .any(|(key, _)| table.lookup(key.as_str()).is_some())
@@ -171,7 +135,6 @@ impl Part {
         let extra = self.properties.as_ref().ok_or_else(unavailable)?;
         let summary = self.get()?;
         let mut a = Axis::default();
-        let mut s = Series::default();
         let mut seen = [false; 6];
         let mut observed = size_of::<Change>();
         for (key, value) in props.iter() {
@@ -200,54 +163,35 @@ impl Part {
                     maximum: limits.max_staged_bytes(),
                 }));
             }
-            e.prepare(Operation::Set,value,|field,scalar|{
-                let v=scalar.ok_or_else(invalid)?;
-                if let (Some(raw),Scalar::Bool(_))=(value.as_text(),v) && !matches!(raw,"true"|"false"|"0"|"1"){return Err(invalid());}
-                if let (Some(raw),Scalar::Number(_) | Scalar::Int(_))=(value.as_text(),v) && raw.trim()!=raw{return Err(invalid());}
-                match (field,v){
-                    (Field::Visible,Scalar::Bool(v))=>a.visible=Some(v),
-                    (Field::MajorGridlines,Scalar::Bool(v))=>a.major_gridlines=Some(v),
-                    (Field::MinorGridlines,Scalar::Bool(v))=>a.minor_gridlines=Some(v),
-                    (Field::MajorUnit,v)=>a.major_unit=Some(positive(v)?),
-                    (Field::MinorUnit,v)=>a.minor_unit=Some(positive(v)?),
-                    (Field::Format,Scalar::Text(v))=>a.format=Some(v.to_owned()),
-                    (Field::Marker,Scalar::Text(v))=>s.marker=Some(v.to_owned()),
-                    (Field::MarkerSize,Scalar::Int(v @ 2..=72))=>s.marker_size=Some(u8::try_from(v).map_err(|_|invalid())?),
-                    (Field::MarkerColor,Scalar::Text(v))=>{
-                        let hex=v.strip_prefix('#').unwrap_or(v);
-                        if hex.len()!=6 || !hex.bytes().all(|c|c.is_ascii_hexdigit()){return Err(invalid());}
-                        let [_,r,g,b]=u32::from_str_radix(hex,16).map_err(|_|invalid())?.to_be_bytes();
-                        s.marker_color=Some([r,g,b]);
-                    },
-                    (Field::LineWidth,v)=>{
-                        let width=positive(v)?*12_700.0;
-                        if !(1.0..=20_116_800.0).contains(&width)||(width.round()-width).abs()>1e-6{return Err(invalid());}
-                        #[allow(clippy::cast_possible_truncation,clippy::cast_sign_loss,reason="the integral EMU width is positive and within the DrawingML limit")]
-                        let emu=width.round() as u32;
-                        s.line_width=Some(emu);
-                    },
-                    (Field::LineDash,Scalar::Text(v))=>s.line_dash=Some(v.to_owned()),
-                    _=>return Err(invalid()),
+            e.prepare(Operation::Set, value, |field, scalar| {
+                let v = scalar.ok_or_else(invalid)?;
+                if let (Some(raw), Scalar::Bool(_)) = (value.as_text(), v)
+                    && !matches!(raw, "true" | "false" | "0" | "1")
+                {
+                    return Err(invalid());
+                }
+                if let (Some(raw), Scalar::Number(_) | Scalar::Int(_)) = (value.as_text(), v)
+                    && raw.trim() != raw
+                {
+                    return Err(invalid());
+                }
+                match (field, v) {
+                    (Field::Visible, Scalar::Bool(v)) => a.visible = Some(v),
+                    (Field::MajorGridlines, Scalar::Bool(v)) => a.major_gridlines = Some(v),
+                    (Field::MinorGridlines, Scalar::Bool(v)) => a.minor_gridlines = Some(v),
+                    (Field::MajorUnit, v) => a.major_unit = Some(positive(v)?),
+                    (Field::MinorUnit, v) => a.minor_unit = Some(positive(v)?),
+                    (Field::Format, Scalar::Text(v)) => a.format = Some(v.to_owned()),
+                    _ => return Err(invalid()),
                 }
                 Ok(())
-            }).map_err(|err|err.with_property_wire(e.spec.name))?;
+            })
+            .map_err(|err| err.with_property_wire(e.spec.name))?;
         }
-        if axis {
-            let id = summary.axes.get(child as usize).ok_or_else(unavailable)?.id;
-            if !extra.axes.contains_key(&id) {
-                return Err(unavailable());
-            }
-            Ok(Some(Change::Axis(id, a)))
-        } else {
-            let id = summary
-                .series
-                .get(child as usize)
-                .ok_or_else(unavailable)?
-                .index;
-            if !extra.series.contains_key(&id) {
-                return Err(unavailable());
-            }
-            Ok(Some(Change::Series(id, s)))
+        let id = summary.axes.get(child as usize).ok_or_else(unavailable)?.id;
+        if !extra.axes.contains_key(&id) {
+            return Err(unavailable());
         }
+        Ok(Some(Change::Axis(id, a)))
     }
 }

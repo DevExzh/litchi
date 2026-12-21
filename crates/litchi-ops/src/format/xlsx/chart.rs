@@ -39,7 +39,7 @@ use crate::node::Value;
 use crate::node::spec::PropSpec;
 use crate::placement::Placement;
 use crate::props::Props;
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Scalar, ValueType};
@@ -170,18 +170,15 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
 
 const _: () = assert!(ChartKey::ALL.len() == CHART_PROPS.len());
 
-pub(crate) use shared::{SERIES_PROPS, SERIES_WRITE_TABLE};
+pub(crate) use shared::SERIES_PROPS;
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("role", ValueType::Text),
-        PropSpec::new("title", ValueType::Text),
-        PropSpec::new("min", ValueType::Number),
-        PropSpec::new("max", ValueType::Number),
-    ],
-    true,
-);
+pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(&[
+    PropSpec::new("role", ValueType::Text),
+    PropSpec::new("title", ValueType::Text),
+    PropSpec::new("min", ValueType::Number),
+    PropSpec::new("max", ValueType::Number),
+]);
 
 /// Chart assignments.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -369,26 +366,8 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 10> = Table::new(
-    chart_entries(),
-    shared::chart_aliases(
-        &[
-            Alias {
-                name: "type",
-                entry: 0,
-            },
-            Alias {
-                name: "htitle",
-                entry: 4,
-            },
-            Alias {
-                name: "vtitle",
-                entry: 8,
-            },
-        ],
-        CHART_FORMAT_START,
-    ),
-);
+pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 10> =
+    shared::chart_table(chart_entries(), &[]);
 
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
@@ -424,8 +403,7 @@ pub(crate) const AXIS_WRITE_TABLE: Table<AxisSetter, 4, 0> = Table::new(
     ],
     [],
 );
-pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] =
-    &plot::extend(&AXIS_WRITE_TABLE.readable(), true);
+pub(crate) const AXIS_CAPABILITY_PROPS: &[PropSpec] = &plot::extend(&AXIS_WRITE_TABLE.readable());
 
 fn text(value: Option<Scalar<'_>>) -> Option<String> {
     match value {
@@ -1183,16 +1161,10 @@ impl Xlsx {
         let (Item::Chart(item) | Item::Series(item) | Item::Axis(item)) = node.item() else {
             return Ok(None);
         };
-        if (matches!(node.item(), Item::Axis(_))
-            || matches!(node.item(), Item::Series(_)) && plot::line_style(props))
+        if matches!(node.item(), Item::Axis(_))
             && let Some(change) = item
                 .part
-                .change(
-                    matches!(node.item(), Item::Axis(_)),
-                    item.child,
-                    props,
-                    limits,
-                )
+                .change(item.child, props, limits)
                 .map_err(|e| e.with_format(FileFormat::Xlsx))?
         {
             let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -1217,6 +1189,17 @@ impl Xlsx {
         let mut staged = StageLedger::new(limits.max_staged_bytes());
         let mut expanded = ExpansionLedger::new(limits.max_expanded_targets());
         expanded.add(1, "chart")?;
+        if matches!(node.item(), Item::Series(_)) {
+            staged.add(size_of::<litchi_sheet::drawing::plot::Change>(), "series")?;
+            for (_, value) in props.iter() {
+                staged.add(
+                    value
+                        .as_text()
+                        .map_or_else(|| value.to_string().len(), str::len),
+                    "series",
+                )?;
+            }
+        }
         let mut geometry = [None::<u32>; 4];
         let summary = || item.summary();
         for (key, value) in props.iter() {
@@ -1289,31 +1272,32 @@ impl Xlsx {
                         .get(item.child as usize)
                         .map(|series| series.index)
                         .ok_or_else(|| error(Code::PathNotFound, "the series is missing"))?;
-                    let (_, entry) = SERIES_WRITE_TABLE
-                        .resolve(key.as_str())
-                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                    let name = entry.spec.name;
-                    entry.prepare(Operation::Set, value, |setter, scalar| {
-                        staged.add(scalar_text_bytes(scalar), name)?;
-                        if matches!(setter, "categories" | "values")
-                            && let Some(Scalar::Text(range)) = scalar
-                            && is_range(range)
-                        {
-                            Self::admit_series_range(range, name, &mut expanded, &staged)?;
-                            let source = self.editor_for_write_with_snapshot_limit(
-                                limits.max_snapshot_bytes(),
-                            )?;
-                            let (text, formula) = self.series_range(
-                                &source,
-                                node.sheet_position(),
-                                range,
-                                name,
-                                &mut staged,
-                            )?;
-                            return edit.source(index, name, &text, Some(formula));
-                        }
-                        edit.series(index, setter, scalar)
-                    })?;
+                    let name = key.as_str();
+                    let range_key = if name.eq_ignore_ascii_case("values") {
+                        Some("values")
+                    } else if name.eq_ignore_ascii_case("categories") {
+                        Some("categories")
+                    } else {
+                        None
+                    };
+                    if let Some(key) = range_key
+                        && let Some(range) = value.as_text()
+                        && is_range(range)
+                    {
+                        Self::admit_series_range(range, key, &mut expanded, &staged)?;
+                        let source =
+                            self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+                        let (text, formula) = self.series_range(
+                            &source,
+                            node.sheet_position(),
+                            range,
+                            key,
+                            &mut staged,
+                        )?;
+                        edit.source(index, key, &text, Some(formula))?;
+                    } else {
+                        edit.set_series(Some(index), name, value)?;
+                    }
                 },
                 _ => {
                     let axis = item

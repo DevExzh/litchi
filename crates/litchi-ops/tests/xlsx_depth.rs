@@ -2283,3 +2283,30 @@ fn unrelated_edits_preserve_invalid_paragraph_and_underline_values() {
         }
     }
 }
+
+#[test]
+fn real_excel_series_accept_individual_marker_properties() {
+    for format in EXCEL {
+        let file = chart_book(format);
+        for (key, input, expected) in [
+            ("markerSize", "9", "9"),
+            ("markerColor", "22CC33", "#22CC33"),
+            ("marker", "triangle", "triangle"),
+            ("lineWidth", "3", "3"),
+            ("lineDash", "lgDash", "lgDash"),
+        ] {
+            let changed = file.set(LINE, props! {Key::wire(key)=>input}).unwrap();
+            assert_eq!(
+                property(&reopen(&changed, SourceMode::Auto), LINE, key).as_deref(),
+                Some(expected),
+                "{format:?} {key}"
+            );
+        }
+        assert_eq!(
+            file.set(LINE, props! {Key::wire("markerSize")=>2.7})
+                .unwrap_err()
+                .code(),
+            litchi_ops::Code::InvalidValue
+        );
+    }
+}

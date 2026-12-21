@@ -111,7 +111,7 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &{
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &{
-    let mut props = shared::SERIES_WRITE_TABLE.readable();
+    let mut props = *shared::SERIES_PROPS;
     let mut i = 0;
     while i < props.len() {
         props[i].access.add = false;
@@ -121,15 +121,12 @@ pub(crate) const SERIES_PROPS: &[PropSpec] = &{
 };
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
-pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("role", ValueType::Text),
-        writable("title", ValueType::Text),
-        writable("min", ValueType::Number),
-        writable("max", ValueType::Number),
-    ],
-    true,
-);
+pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(&[
+    PropSpec::new("role", ValueType::Text),
+    writable("title", ValueType::Text),
+    writable("min", ValueType::Number),
+    writable("max", ValueType::Number),
+]);
 
 /// A worksheet chart read from its part: the chart's position on the sheet,
 /// its anchor's cell geometry and, for a series or axis, the child's

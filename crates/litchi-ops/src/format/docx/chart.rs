@@ -39,7 +39,7 @@ use crate::node::spec::PropSpec;
 use crate::path::navigate::KindSet;
 use crate::placement::Placement;
 use crate::props::Props;
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use crate::value::{LengthSpec, Scalar, ValueType};
 
 fn error(code: Code, message: &'static str) -> Error {
@@ -214,36 +214,14 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 11> = Table::new(
-    chart_entries(),
-    shared::chart_aliases(
-        &[
-            Alias {
-                name: "type",
-                entry: 0,
-            },
-            Alias {
-                name: "htitle",
-                entry: 4,
-            },
-            Alias {
-                name: "vtitle",
-                entry: 11,
-            },
-            Alias {
-                name: "description",
-                entry: 7,
-            },
-        ],
-        CHART_FORMAT_START,
-    ),
-);
+pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 11> =
+    shared::chart_table(chart_entries(), &[("description", "alt")]);
 
 /// The chart element's properties: the write table, readable where `get`
 /// is set.
 pub(crate) const CHART_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-pub(crate) use shared::{SERIES_PROPS, SERIES_WRITE_TABLE};
+pub(crate) use shared::SERIES_PROPS;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AxisSetter {
@@ -831,12 +809,7 @@ impl Docx {
                     .get(child as usize)
                     .map(|series| series.index)
                     .ok_or_else(|| error(Code::PathNotFound, "the series is missing"))?;
-                let (_, entry) = SERIES_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    edit.series(index, setter, scalar)
-                })?;
+                edit.set_series(Some(index), key.as_str(), value)?;
             } else {
                 let axis = summary
                     .axes

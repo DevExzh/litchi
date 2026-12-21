@@ -36,7 +36,7 @@ use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle,
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
 use litchi_drawingml::line::PresetDash;
-pub(crate) use series::{SERIES_PROPS, SERIES_WRITE_TABLE, series_kind};
+pub(crate) use series::{SERIES_PROPS, series_kind};
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
@@ -368,37 +368,51 @@ pub(crate) const SERIES_CHART_PROPS: [(FormatKey, PropSpec); 9] = [
     ),
 ];
 
-/// The alternate OfficeCLI spellings use the same chart entries and validation.
-pub(crate) const fn chart_aliases<const N: usize>(
-    base: &[crate::registry::Alias],
-    start: usize,
-) -> [crate::registry::Alias; N] {
-    use crate::registry::Alias;
-    let extra = [
-        ("marker.color", 0),
-        ("dash", 2),
-        ("invertifnegative", 3),
-        ("errorbars", 4),
-        ("series.outline", 6),
-        ("series.shadow", 7),
-        ("secondary", 9),
+/// Resolve aliases at compile time against the complete host table.
+const fn alias<S>(
+    entries: &[crate::registry::Entry<S>],
+    name: &'static str,
+    target: &str,
+) -> crate::registry::Alias {
+    let mut entry = 0;
+    while entry < entries.len() {
+        if entries[entry].spec.name.eq_ignore_ascii_case(target) {
+            return crate::registry::Alias { name, entry };
+        }
+        entry += 1;
+    }
+    panic!("missing chart alias target")
+}
+
+pub(crate) const fn chart_table<S: Copy, const N: usize, const A: usize>(
+    entries: [crate::registry::Entry<S>; N],
+    host: &[(&'static str, &str)],
+) -> crate::registry::Table<S, N, A> {
+    let shared = [
+        ("type", "chartType"),
+        ("htitle", "catTitle"),
+        ("vtitle", "axisTitle"),
+        ("marker.color", "markerColor"),
+        ("dash", "lineDash"),
+        ("invertifnegative", "invertIfNeg"),
+        ("errorbars", "errBars"),
+        ("series.outline", "seriesOutline"),
+        ("series.shadow", "seriesShadow"),
+        ("secondary", "secondaryAxis"),
     ];
-    assert!(base.len() + extra.len() == N);
-    let mut aliases = [base[0]; N];
-    let mut i = 0;
-    while i < base.len() {
-        aliases[i] = base[i];
-        i += 1;
-    }
-    while i < N {
-        let (name, offset) = extra[i - base.len()];
-        aliases[i] = Alias {
-            name,
-            entry: start + offset,
+    assert!(A == host.len() + shared.len());
+    let mut aliases = [alias(&entries, shared[0].0, shared[0].1); A];
+    let mut i = 1;
+    while i < A {
+        let (name, key) = if i < shared.len() {
+            shared[i]
+        } else {
+            host[i - shared.len()]
         };
+        aliases[i] = alias(&entries, name, key);
         i += 1;
     }
-    aliases
+    crate::registry::Table::new(entries, aliases)
 }
 
 /// The formatting keys with their value types, OfficeCLI's spellings.

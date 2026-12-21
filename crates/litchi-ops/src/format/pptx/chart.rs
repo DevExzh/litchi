@@ -24,9 +24,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 
 use super::node::{ChartItem, Item, TreeItem};
-use super::spec::{
-    AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind, SERIES_WRITE_TABLE,
-};
+use super::spec::{AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Editable, Nav, Pptx};
@@ -510,13 +508,12 @@ fn admit_set(
                 let _ = index;
             },
             SetTarget::Series(index) => {
-                let (_, entry) = SERIES_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                entry.prepare(Operation::Set, value, |setter, scalar| {
-                    charge(&scalar)?;
-                    edit.series(*index, setter, scalar)
-                })?;
+                if let Some(text) = value.as_text() {
+                    charge(&Some(Scalar::Text(text)))?;
+                } else {
+                    charge(&Some(Scalar::Text(&value.to_string())))?;
+                }
+                edit.set_series(Some(*index), key.as_str(), value)?;
             },
             SetTarget::Axis(id) => {
                 let (_, entry) = AXIS_WRITE_TABLE

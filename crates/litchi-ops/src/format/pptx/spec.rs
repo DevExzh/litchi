@@ -761,7 +761,7 @@ props! {
     }
 }
 
-pub(super) use crate::format::chart::{SERIES_PROPS, SERIES_WRITE_TABLE};
+pub(super) use crate::format::chart::SERIES_PROPS;
 
 props! {
     /// A chart axis (`chart-axis`): its role, title and the range of a
@@ -3233,29 +3233,10 @@ const _: () = assert!(
 /// The first formatting key of [`CHART_WRITE_TABLE`].
 pub(super) const CHART_FORMAT_INDEX: usize = CHART_FORMAT_START;
 pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WRITE_COUNT, 10> =
-    crate::registry::Table::new(
-        chart_write_entries(),
-        crate::format::chart::chart_aliases(
-            &[
-                crate::registry::Alias {
-                    name: "type",
-                    entry: ChartKey::ChartType as usize,
-                },
-                crate::registry::Alias {
-                    name: "htitle",
-                    entry: ChartKey::CatTitle as usize,
-                },
-                crate::registry::Alias {
-                    name: "vtitle",
-                    entry: CHART_PROPS.len() + 1,
-                },
-            ],
-            CHART_FORMAT_START,
-        ),
-    );
+    crate::format::chart::chart_table(chart_write_entries(), &[]);
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
 /// Chart-axis assignments.
 #[derive(Clone, Copy)]

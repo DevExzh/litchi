@@ -1,80 +1,92 @@
 //! Shared series property admission and projection for classic charts.
 use super::*;
 use crate::node::Value;
-use crate::registry::{Access, Alias, Constraint, Entry, Table};
+use crate::registry::{Access, Constraint, Entry, Operation, Table};
 use ValueType::{Bool, Int, Number, Text};
 use litchi_drawingml::chart::edit::SeriesFormat as F;
 use litchi_drawingml::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 
-const fn field(name: &'static str, ty: ValueType, add: bool) -> Entry<&'static str> {
+#[derive(Clone, Copy)]
+enum Setter {
+    Name,
+    Values,
+    Categories,
+    Color,
+    BubbleSize,
+    BubbleSizeRef,
+    Style,
+}
+
+const fn field(name: &'static str, ty: ValueType, setter: Setter) -> Entry<Setter> {
     Entry {
         spec: PropSpec::new(name, ty),
-        access: if add {
-            Access::SetAndAdd(name)
-        } else {
-            Access::Set(name)
+        access: match setter {
+            Setter::Style => Access::Set(setter),
+            Setter::BubbleSize | Setter::BubbleSizeRef => Access::Add(setter),
+            _ => Access::SetAndAdd(setter),
         },
         constraint: Constraint::None,
         clear: false,
     }
 }
-const fn read(name: &'static str, ty: ValueType) -> Entry<&'static str> {
+const fn read(name: &'static str, ty: ValueType) -> Entry<Setter> {
     Entry::read(PropSpec::new(name, ty))
 }
-pub(crate) const SERIES_WRITE_TABLE: Table<&str, 26, 2> = Table::new(
+const ENTRIES: [Entry<Setter>; 26] = [
+    field("name", Text, Setter::Name),
+    Entry {
+        constraint: Constraint::NotEmpty,
+        ..field("values", Text, Setter::Values)
+    },
+    field("categories", Text, Setter::Categories),
+    Entry {
+        clear: true,
+        constraint: Constraint::NotEmpty,
+        ..field("color", Text, Setter::Color)
+    },
+    field("marker", Text, Setter::Style),
+    field("markerSize", Int, Setter::Style),
+    field("markerColor", Text, Setter::Style),
+    field("smooth", Bool, Setter::Style),
+    field("lineWidth", Number, Setter::Style),
+    field("lineDash", Text, Setter::Style),
+    field("invertIfNeg", Bool, Setter::Style),
+    field("errBars", Text, Setter::Style),
+    read("alpha", Int),
+    read("outlineColor", Text),
+    read("dataLabels.numFmt", Text),
+    read("dataLabels.separator", Text),
+    read("scatterStyle", Text),
+    read("secondaryAxis", Bool),
+    read("trendline.dispEq", Bool),
+    read("trendline.dispRSqr", Bool),
+    read("nameRef", Text),
+    read("valuesRef", Text),
+    read("categoriesRef", Text),
+    read("x", Text),
+    field("bubbleSize", Text, Setter::BubbleSize),
+    field("bubbleSizeRef", Text, Setter::BubbleSizeRef),
+];
+static SERIES_WRITE_TABLE: Table<Setter, 26, 2> = Table::new(
+    ENTRIES,
     [
-        field("name", Text, true),
-        Entry {
-            constraint: Constraint::NotEmpty,
-            ..field("values", Text, true)
-        },
-        field("categories", Text, true),
-        Entry {
-            clear: true,
-            constraint: Constraint::NotEmpty,
-            ..field("color", Text, true)
-        },
-        field("marker", Text, false),
-        field("markerSize", Int, false),
-        field("markerColor", Text, false),
-        field("smooth", Bool, false),
-        field("lineWidth", Number, false),
-        field("lineDash", Text, false),
-        field("invertIfNeg", Bool, false),
-        field("errBars", Text, false),
-        read("alpha", Int),
-        read("outlineColor", Text),
-        read("dataLabels.numFmt", Text),
-        read("dataLabels.separator", Text),
-        read("scatterStyle", Text),
-        read("secondaryAxis", Bool),
-        read("trendline.dispEq", Bool),
-        read("trendline.dispRSqr", Bool),
-        read("nameRef", Text),
-        read("valuesRef", Text),
-        read("categoriesRef", Text),
-        read("x", Text),
-        Entry {
-            access: Access::Add("bubbleSize"),
-            ..read("bubbleSize", Text)
-        },
-        Entry {
-            access: Access::Add("bubbleSizeRef"),
-            ..read("bubbleSizeRef", Text)
-        },
-    ],
-    [
-        Alias {
-            name: "title",
-            entry: 0,
-        },
-        Alias {
-            name: "marker.color",
-            entry: 6,
-        },
+        alias(&ENTRIES, "title", "name"),
+        alias(&ENTRIES, "marker.color", "markerColor"),
     ],
 );
-pub(crate) const SERIES_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) const SERIES_PROPS: &[PropSpec; 26] = &SERIES_WRITE_TABLE.readable();
+
+#[cfg(feature = "xlsb")]
+static CHART_STYLES: [Entry<Setter>; SERIES_CHART_PROPS.len()] = {
+    let mut entries = [ENTRIES[0]; SERIES_CHART_PROPS.len()];
+    let mut i = 0;
+    while i < entries.len() {
+        let spec = SERIES_CHART_PROPS[i].1;
+        entries[i] = field(spec.name, spec.ty, Setter::Style);
+        i += 1;
+    }
+    entries
+};
 
 fn shape_attr(
     shape: Option<&litchi_drawingml::chart::ShapeProperties>,
@@ -303,7 +315,12 @@ pub(super) fn formats(key: &'static str, scalar: Option<Scalar<'_>>) -> Result<V
         } else {
             MarkerStyle::None
         })),
-        "markerSize" => out.push(size(numeric as u8)?),
+        "markerSize" => {
+            let Some(Scalar::Int(n)) = scalar else {
+                return Err(bad());
+            };
+            out.push(size(u8::try_from(n).map_err(|_| bad())?)?);
+        },
         "markerColor" => out.push(F::MarkerColor(rgb(text, key)?)),
         "lineWidth" => out.push(F::Width(scaled(numeric, 12700., 1584.)?)),
         "lineDash" => out.push(F::Dash(dash(text)?)),
@@ -417,36 +434,68 @@ impl ChartEdit {
         Ok(())
     }
 
-    pub(crate) fn series(
+    /// A missing index selects all applicable series on a worksheet chart.
+    pub(crate) fn set_series(
         &mut self,
-        index: u32,
-        key: &'static str,
-        scalar: Option<Scalar<'_>>,
+        index: Option<u32>,
+        key: &str,
+        value: &crate::PropValue<'_>,
     ) -> Result<()> {
-        let text = match scalar {
-            Some(Scalar::Text(v) | Scalar::Token(v)) => Some(v),
-            _ => None,
-        };
-        if matches!(key, "values" | "categories") && text.is_some_and(is_range_reference) {
-            return Err(range_refused(key));
+        #[cfg(feature = "xlsb")]
+        if index.is_none() {
+            let entry = CHART_STYLES
+                .iter()
+                .find(|e| e.spec.name.eq_ignore_ascii_case(key))
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "set series formatting separately",
+                    )
+                })?;
+            return self.assign_series(index, entry, value);
         }
-        match key {
-            "name" => self.series_names.push((index, text.map(str::to_owned))),
-            "values" => self
-                .series_values
-                .push((index, parse_values(text.unwrap_or_default(), key)?)),
-            "categories" => self.source(index, key, text.unwrap_or_default(), None)?,
-            "color" => self
-                .series_colors
-                .push((index, text.map(|c| parse_color(c, key)).transpose()?)),
-            _ => self.formats.extend(
-                formats(key, scalar)?
-                    .into_iter()
-                    .map(|f| (Some(index), key, f)),
-            ),
-        }
-        Ok(())
+        let (_, entry) = SERIES_WRITE_TABLE
+            .resolve(key)
+            .map_err(|e| e.with_property_wire(key.to_owned()))?;
+        self.assign_series(index, entry, value)
     }
+
+    fn assign_series(
+        &mut self,
+        index: Option<u32>,
+        entry: &Entry<Setter>,
+        value: &crate::PropValue<'_>,
+    ) -> Result<()> {
+        let key = entry.spec.name;
+        entry.prepare(Operation::Set, value, |setter, scalar| {
+            let text = match scalar {
+                Some(Scalar::Text(v) | Scalar::Token(v)) => Some(v),
+                _ => None,
+            };
+            if matches!(setter, Setter::Values | Setter::Categories)
+                && text.is_some_and(is_range_reference)
+            {
+                return Err(range_refused(key));
+            }
+            let id = || index.ok_or_else(|| missing_series(key));
+            match setter {
+                Setter::Name => self.series_names.push((id()?, text.map(str::to_owned))),
+                Setter::Values => self
+                    .series_values
+                    .push((id()?, parse_values(text.unwrap_or_default(), key)?)),
+                Setter::Categories => self.source(id()?, key, text.unwrap_or_default(), None)?,
+                Setter::Color => self
+                    .series_colors
+                    .push((id()?, text.map(|c| parse_color(c, key)).transpose()?)),
+                Setter::Style => self
+                    .formats
+                    .extend(formats(key, scalar)?.into_iter().map(|f| (index, key, f))),
+                _ => return Err(invalid("unsupported series property", key)),
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn numbered_set(
         &mut self,
         summary: &Summary,
@@ -481,7 +530,6 @@ impl ChartEdit {
         node: &crate::NewNode<'_>,
         mut range: Option<&mut RangeReader<'_>>,
     ) -> Result<Self> {
-        use crate::registry::Operation;
         if !matches!(node.placement(), None | Some(crate::Placement::End))
             || summary.extended
             || summary.series.is_empty()
@@ -507,15 +555,16 @@ impl ChartEdit {
             if !assigned.insert(i) {
                 return Err(invalid("duplicate series property", e.spec.name));
             }
-            e.prepare(Operation::Add, v, |key, value| {
+            let key = e.spec.name;
+            e.prepare(Operation::Add, v, |setter, value| {
                 let Some(Scalar::Text(text)) = value else {
                     return Err(invalid("expected series data", key));
                 };
                 let text = bounded(text, key)?;
-                match key {
-                    "name" => name = Some(text.to_owned()),
-                    "color" => color = Some(argb(text, key)?),
-                    "values" if is_range_reference(text) => {
+                match setter {
+                    Setter::Name => name = Some(text.to_owned()),
+                    Setter::Color => color = Some(argb(text, key)?),
+                    Setter::Values if is_range_reference(text) => {
                         if summary
                             .variant
                             .is_some_and(|v| matches!(v.kind, Kind::Bubble | Kind::Scatter))
@@ -527,10 +576,10 @@ impl ChartEdit {
                         values = Some(parse_values(&cached, key)?);
                         values_ref = Some(reference);
                     },
-                    "values" => values = Some(parse_values(text, key)?),
-                    "categories" => extra.categories = Some(text.to_owned()),
-                    "bubbleSize" => extra.sizes = Some(text.to_owned()),
-                    "bubbleSizeRef" => extra.reference = Some(text.to_owned()),
+                    Setter::Values => values = Some(parse_values(text, key)?),
+                    Setter::Categories => extra.categories = Some(text.to_owned()),
+                    Setter::BubbleSize => extra.sizes = Some(text.to_owned()),
+                    Setter::BubbleSizeRef => extra.reference = Some(text.to_owned()),
                     _ => return Err(invalid("unsupported series property", key)),
                 }
                 Ok(())
@@ -612,6 +661,9 @@ fn bubble(
     reference: Option<String>,
     range: &mut Option<&mut RangeReader<'_>>,
 ) -> Result<Spec> {
+    if spec.variant().kind != Kind::Bubble {
+        return Err(invalid("bubble sizes require a bubble chart", "bubbleSize"));
+    }
     let key = "bubbleSizeRef";
     let points = spec
         .series()

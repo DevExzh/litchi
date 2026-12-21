@@ -522,7 +522,6 @@ impl Xlsb {
                         .position(|a| a.id == current.id)
                         .ok_or_else(|| invalid("majorUnit", "missing axis"))?;
                     interval = item.part.change(
-                        true,
                         u32::try_from(at)
                             .map_err(|_overflow| invalid("majorUnit", "too many axes"))?,
                         props,
@@ -625,45 +624,34 @@ impl Xlsb {
                 .map(Some);
         }
         use crate::format::chart as shared;
-        let group_key = |key: &str| {
-            shared::SERIES_CHART_PROPS
-                .iter()
-                .find(|(_, p)| p.name.eq_ignore_ascii_case(key))
-        };
-        if kind == Kind::Series && !super::plot::line_style(props)
-            || kind == Kind::Chart && props.iter().any(|(k, _)| group_key(k.as_str()).is_some())
+        if kind == Kind::Series
+            || kind == Kind::Chart
+                && props.iter().any(|(key, _)| {
+                    shared::SERIES_CHART_PROPS
+                        .iter()
+                        .any(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+                })
         {
-            let summary = item.summary()?;
-            let mut changes = shared::ChartEdit::default();
-            appearance::check_staged(props, size_of_val(&changes), limits, FileFormat::Xlsb)?;
-            for (key, value) in props.iter() {
-                if kind == Kind::Series {
-                    let index = summary
+            let index = if kind == Kind::Series {
+                Some(
+                    item.summary()?
                         .series
                         .get(item.child as usize)
                         .ok_or_else(|| error(Code::PathNotFound, "series missing"))?
-                        .index;
-                    let (_, entry) = shared::SERIES_WRITE_TABLE.resolve(key.as_str())?;
-                    entry.prepare(Operation::Set, value, |name, v| {
-                        changes.series(index, name, v)
-                    })?;
-                } else {
-                    let &(format, spec) = group_key(key.as_str()).ok_or_else(|| {
-                        error(
-                            Code::UnsupportedProperty,
-                            "set series formatting separately",
-                        )
-                    })?;
-                    let entry = crate::registry::Entry {
-                        spec,
-                        access: crate::registry::Access::Set(format),
-                        constraint: crate::registry::Constraint::None,
-                        clear: false,
-                    };
-                    entry.prepare(Operation::Set, value, |f, v| {
-                        changes.format(summary, f, spec.name, v)
-                    })?;
-                }
+                        .index,
+                )
+            } else {
+                None
+            };
+            let mut changes = shared::ChartEdit::default();
+            appearance::check_staged(
+                props,
+                size_of::<litchi_sheet::drawing::plot::Change>(),
+                limits,
+                FileFormat::Xlsb,
+            )?;
+            for (key, value) in props.iter() {
+                changes.set_series(index, key.as_str(), value)?;
             }
             let base = self.editor_for_write()?;
             let mut edit = base.edit_drawings_with_options(feature_edit_options!(
@@ -678,10 +666,10 @@ impl Xlsb {
                 .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
                 .map(Some);
         }
-        if kind != Kind::Chart
+        if kind == Kind::Axis
             && let Some(change) = item
                 .part
-                .change(kind == Kind::Axis, item.child, props, limits)
+                .change(item.child, props, limits)
                 .map_err(|e| e.with_format(FileFormat::Xlsb))?
         {
             let base = self.editor_for_write()?;
