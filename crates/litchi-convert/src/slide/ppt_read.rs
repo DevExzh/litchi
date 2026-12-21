@@ -391,16 +391,23 @@ pub(super) const fn scheme_slot(index: u8) -> SchemeSlot {
 
 /// The eight PPT scheme colors as a twelve-color theme scheme.
 pub(super) fn theme_colors(scheme: &[RGBColor; 8]) -> ColorScheme {
+    let [
+        dark1,
+        light1,
+        dark2,
+        light2,
+        accent @ ..,
+        hyperlink,
+        followed_hyperlink,
+    ] = litchi_ppt::theme::SLIDE_SCHEME_SLOTS.map(|slot| scheme[slot as usize]);
     ColorScheme {
-        dark1: scheme[1],
-        light1: scheme[0],
-        dark2: scheme[3],
-        light2: scheme[2],
-        accent: [
-            scheme[4], scheme[5], scheme[6], scheme[7], scheme[4], scheme[5],
-        ],
-        hyperlink: scheme[6],
-        followed_hyperlink: scheme[7],
+        dark1,
+        light1,
+        dark2,
+        light2,
+        accent,
+        hyperlink,
+        followed_hyperlink,
     }
 }
 

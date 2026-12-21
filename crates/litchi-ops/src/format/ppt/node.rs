@@ -827,6 +827,9 @@ impl<'a> Props<'a> {
                 if super::spec::is_link_key(key) {
                     return super::elements::link_value(click.as_deref(), key);
                 }
+                if let Some(name) = key.strip_prefix("effective.") {
+                    return paragraph.effective(name);
+                }
                 if *kind == Kind::Connector && key == "color" {
                     return style.value("line");
                 }
