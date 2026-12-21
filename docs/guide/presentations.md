@@ -93,6 +93,30 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## Chart text and fills
+
+On a PPTX chart such as `/slide[1]/chart[1]`, set `title.font`, `title.size`
+(for example `18pt`), `title.color`, `title.bold` and `title.overlay` to format
+an existing title. Use `legendFont=11:333333:Arial` for the legend and
+`labelfont=10:333333:true:Arial` for data labels. To change one label setting,
+use `labelFont.size`, `labelFont.color`, `labelFont.bold` or `labelFont.name`.
+Setting a font leaves the labels' visibility unchanged.
+
+Use `chartFill` (also `chartareafill`) and `plotFill` for the backgrounds.
+Both accept a color, a gradient such as `4472C4-A5C8FF:90`, or `none`.
+The angle is in degrees. For outlines, `chartborder` and `plotborder` take
+`none` or a color with optional width in points and dash, such as
+`333333:0.5:dash`. Set `roundedCorners` for the outer frame and `style`
+to a built-in style from 1 to 48 or `none`.
+
+Use `areafill` for a common series fill, `gradient` for a common series
+gradient, or `gradients` for a semicolon-separated list in series order.
+Only paired entries change. On 3D charts, `view3d.rotateX` and
+`view3d.rotateY` are degrees and `view3d.perspective` is in half degrees.
+
+These settings also work on classic charts in DOCX, XLSX and XLSB.
+DOCX, XLSX and PPTX accept them when adding charts as well.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This
