@@ -3836,7 +3836,7 @@ pub(crate) fn put_style_graph(
     if markup.is_empty() {
         return Ok(source.to_vec());
     }
-    insert_automatic_styles(source, &markup, max_output)
+    insert_automatic_styles(source, &markup, &style_names(&markup)?, max_output)
 }
 
 /// Add the additive ODF data-style vocabulary to the mutable automatic-style
@@ -4867,31 +4867,13 @@ fn merge_text_properties(target: &mut TextProperties, source: &TextProperties) {
     }
 }
 
-pub(crate) fn resolve_package_cell_style(source: &[u8], name: &str) -> Result<EffectiveCellStyle> {
-    validate_token(name, "effective cell style name")?;
-    let package = Archive::from_bytes(source.to_vec())?;
-    let styles = CellFormats::read(
-        package.content_xml(),
-        package.styles_xml(),
-        package.xml_limits_value(),
-    )
-    .map_err(Error::from)?;
-    let mut lineage = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
-    let mut current = Some(name);
-    while let Some(selected) = current {
-        if !visited.insert(selected.to_string()) {
-            return invalid("ODS package cell style inheritance is cyclic");
-        }
-        let style = styles.get(selected).ok_or_else(|| {
-            invalid_error(format!("ODS package cell style '{selected}' was not found"))
-        })?;
-        lineage.push(style);
-        current = style.parent.as_deref();
-    }
-    lineage.reverse();
+pub(crate) fn resolve_package_cell_style(
+    styles: &CellFormats,
+    name: &str,
+) -> Result<EffectiveCellStyle> {
+    let lineage = styles.checked_lineage(name)?;
     let mut effective = EffectiveCellStyle::default();
-    for style in lineage {
+    for style in lineage.into_iter().rev() {
         effective.lineage.push(style.name.clone());
         if style.data_style.is_some() {
             effective.data_style.clone_from(&style.data_style);
@@ -4908,14 +4890,6 @@ fn parse_style_switch(value: Option<&str>, enabled: &str, disabled: &str) -> Opt
         value if value == disabled => Some(false),
         _ => None,
     })
-}
-
-pub(crate) fn insert_automatic_styles(
-    source: &[u8],
-    markup: &str,
-    max_output: usize,
-) -> Result<Vec<u8>> {
-    insert_automatic_styles_with_name_check(source, markup, max_output, true)
 }
 
 fn insert_extended_automatic_styles(
@@ -5141,11 +5115,11 @@ fn verify_extended_graph_visible(
     Ok(())
 }
 
-fn insert_automatic_styles_with_name_check(
+pub(crate) fn insert_automatic_styles(
     source: &[u8],
     markup: &str,
+    names: &[String],
     max_output: usize,
-    check_names: bool,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let automatic = spans
@@ -5165,15 +5139,12 @@ fn insert_automatic_styles_with_name_check(
             max_output,
         );
     };
-    if check_names {
-        for name in style_names(markup)? {
-            for (index, span) in spans.iter().enumerate() {
-                if span.parent == Some(automatic)
-                    && attribute(&xml, &spans[index], b"style:name")?.as_deref()
-                        == Some(name.as_str())
-                {
-                    return invalid("ODS automatic style name already exists");
-                }
+    for name in names {
+        for span in &spans {
+            if span.parent == Some(automatic)
+                && attribute(&xml, span, b"style:name")?.as_deref() == Some(name.as_str())
+            {
+                return invalid("ODS automatic style name already exists");
             }
         }
     }

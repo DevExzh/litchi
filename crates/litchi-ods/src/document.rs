@@ -789,9 +789,26 @@ impl Package {
     /// Returns an error for a missing/cyclic style or malformed package XML.
     pub fn effective_cell_style(&self, name: &str) -> FamilyResult<EffectiveCellStyle> {
         Ok(crate::advanced::resolve_package_cell_style(
-            self.source.as_ref(),
+            &self.cell_formats()?,
             name,
         )?)
+    }
+
+    fn cell_formats(&self) -> FamilyResult<crate::advanced::CellFormats> {
+        crate::advanced::CellFormats::read(
+            self.package.content_xml(),
+            self.package.styles_xml(),
+            self.xml_limits,
+        )
+    }
+
+    /// Check a cell style reference without constructing the merged properties.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or cyclic style or malformed style XML.
+    pub fn validate_cell_style(&self, name: &str) -> FamilyResult<()> {
+        self.cell_formats()?.checked_lineage(name)?;
+        Ok(())
     }
 
     /// Resolve the data-style definition selected by an effective table-cell
@@ -2052,6 +2069,7 @@ impl Edit {
             let bytes = crate::advanced::insert_automatic_styles(
                 &self.candidate,
                 &markup,
+                std::slice::from_ref(&name),
                 self.before.limits.package_bytes,
             )?;
             self.stage_spliced_family("style.put", &name, bytes)?;

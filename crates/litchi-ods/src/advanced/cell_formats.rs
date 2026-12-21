@@ -396,6 +396,25 @@ impl CellFormats {
         .take(self.styles.len())
     }
 
+    // An explicit style assignment must resolve every reference. Keep the
+    // same automatic-style precedence as Package::effective_cell_style.
+    pub(crate) fn checked_lineage(&self, name: &str) -> litchi_core::Result<Vec<&CellStyleNode>> {
+        super::validate_token(name, "effective cell style name")?;
+        let mut lineage = Vec::new();
+        let mut current = Some(name);
+        while let Some(selected) = current {
+            let style = self.get(selected).ok_or_else(|| {
+                invalid_error(format!("ODS package cell style '{selected}' was not found"))
+            })?;
+            if lineage.len() == self.styles.len() {
+                return super::invalid("ODS package cell style inheritance is cyclic");
+            }
+            lineage.push(style);
+            current = style.parent.as_deref();
+        }
+        Ok(lineage)
+    }
+
     pub(crate) fn derive(
         &self,
         xml: &str,

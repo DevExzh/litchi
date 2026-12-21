@@ -1059,8 +1059,7 @@ fn merge_range(
 /// Refuse a style name the package does not define.
 fn validate_style(file: &Ods, name: &str) -> Result<()> {
     file.materialized()?
-        .effective_cell_style(name)
-        .map(|_| ())
+        .validate_cell_style(name)
         .map_err(|error| odf_leaf(error, Code::InvalidValue).with_property_wire("style"))
 }
 
