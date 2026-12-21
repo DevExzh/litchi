@@ -541,6 +541,24 @@ fn binary_chart_uses_drawingml_axis_properties() {
     let book = ok(litchi_ops::open_bytes(bytes.to_vec()));
     let chart = "/Line_013/chart[1]";
     let axis = "/Line_013/chart[1]/axis[@role=value]";
+    // XLSB already supports category bounds on an existing axis.
+    let bounded = ok(book.set(
+        "/Line_013/chart[1]/axis[@role=category]",
+        props! {Key::wire("min") => 1, Key::wire("max") => 9},
+    ));
+    let pkg = litchi_opc::OpcPackage::from_bytes(&bounded.to_bytes().unwrap(), Default::default())
+        .unwrap();
+    let xml = pkg
+        .get_part(&litchi_opc::PackURI::new("/xl/charts/chart1.xml").unwrap())
+        .unwrap()
+        .blob();
+    let part =
+        litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
+            .unwrap();
+    let litchi_drawingml::chart::Axis::Category(category) = &part.plot_area.axes[0] else {
+        panic!("expected the horizontal category axis")
+    };
+    assert_eq!((category.min, category.max), (Some(1.0), Some(9.0)));
     let f = ok(book.set(
         chart,
         props! {

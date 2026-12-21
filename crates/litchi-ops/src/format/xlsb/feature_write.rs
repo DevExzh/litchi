@@ -702,11 +702,6 @@ impl Xlsb {
                     }
                 },
                 (Kind::Axis, "min" | "max") => {
-                    let a = summary
-                        .axes
-                        .get(item.child as usize)
-                        .ok_or_else(|| invalid("axis", "missing axis"))?;
-                    a.require_numeric(if k.as_str() == "min" { "min" } else { "max" })?;
                     let value = if v.is_null() {
                         None
                     } else {
