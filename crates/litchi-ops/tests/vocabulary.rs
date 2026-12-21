@@ -461,8 +461,18 @@ fn token_enums(registry: &Registry) -> (BTreeMap<String, Vec<String>>, BTreeMap<
     let mut by_tokens = BTreeMap::<Vec<String>, Vec<String>>::new();
     for (name, property) in &registry.properties {
         if has_tokens(property) {
+            // Paragraph marks use the public run enums. The DOCX registry
+            // still restricts the spelling to its supported subset.
+            let tokens = match name.strip_prefix("markRPr.") {
+                Some(key @ ("highlight" | "underline")) => {
+                    let shared = &registry.properties[key].tokens;
+                    assert!(property.tokens.iter().all(|t| shared.contains(t)), "{name}");
+                    shared
+                },
+                _ => &property.tokens,
+            };
             by_tokens
-                .entry(property.tokens.clone())
+                .entry(tokens.clone())
                 .or_default()
                 .push(name.clone());
         }
@@ -615,10 +625,14 @@ fn render_keys(registry: &Registry) -> String {
         } else {
             key_type(name, property, property_enum.get(name))
         };
+        // The paragraph's initial run already owns HIGHLIGHT and UNDERLINE
+        // in the element namespace. Keep the mark keys in their own namespace.
         if matches!(
             flat_type,
-            KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar") | KeyType::Tokens(_)
-        ) {
+            KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
+        ) || (matches!(flat_type, KeyType::Tokens(_))
+            && !matches!(name.as_str(), "markRPr.highlight" | "markRPr.underline"))
+        {
             continue;
         }
         let ty = flat_type.rust();

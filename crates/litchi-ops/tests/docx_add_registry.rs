@@ -137,9 +137,28 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             "firstLineChars" | "hangingChars" | "leftChars" | "rightChars" => {
                 Props::new().with(litchi_ops::Key::wire(key), 1)
             },
-            "keepNext" | "keepLines" | "pageBreakBefore" | "widowControl" => {
-                Props::new().with(litchi_ops::Key::wire(key), true)
-            },
+            "tabs" => Props::new().with(litchi_ops::Key::wire(key), "720,1440"),
+            "textAlignment" => Props::new().with(litchi_ops::Key::wire(key), "center"),
+            "textDirection" => Props::new().with(litchi_ops::Key::wire(key), "tbRl"),
+            "textboxTightWrap" => Props::new().with(litchi_ops::Key::wire(key), "allLines"),
+            "markRPr.kern" => Props::new().with(litchi_ops::Key::wire(key), 22),
+            "markRPr.rtl"
+            | "suppressLineNumbers"
+            | "suppressAutoHyphens"
+            | "kinsoku"
+            | "wordWrap"
+            | "overflowPunct"
+            | "topLinePunct"
+            | "autoSpaceDE"
+            | "autoSpaceDN"
+            | "adjustRightInd"
+            | "snapToGrid"
+            | "mirrorIndents"
+            | "suppressOverlap"
+            | "keepNext"
+            | "keepLines"
+            | "pageBreakBefore"
+            | "widowControl" => Props::new().with(litchi_ops::Key::wire(key), true),
             "direction" => Props::new().with(litchi_ops::Key::wire(key), "rtl"),
             "contextualSpacing" => Props::new().with(litchi_ops::Key::wire(key), true),
             "numId" => Props::new().with(litchi_ops::Key::wire(key), "9"),
@@ -148,7 +167,9 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             // A new paragraph joins a new list.
             "listStyle" => Props::new().with(litchi_ops::Key::wire(key), "bullet"),
             "start" => Props::new().with(litchi_ops::Key::wire(key), 3),
-            _ if INITIAL_RUN_KEYS.contains(&key) => sample_run_props(key),
+            _ if INITIAL_RUN_KEYS.contains(&key) || key.starts_with("markRPr.") => {
+                sample_run_props(key)
+            },
             _ => panic!("unhandled advertised DOCX paragraph add property {key}"),
         };
     }
@@ -160,7 +181,7 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
 }
 
 fn sample_run_props(key: &'static str) -> Props<'static> {
-    match key {
+    match key.strip_prefix("markRPr.").unwrap_or(key) {
         "text" => Props::new().with(litchi_ops::Key::wire(key), "added run"),
         "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
             Props::new().with(litchi_ops::Key::wire(key), "Arial")
