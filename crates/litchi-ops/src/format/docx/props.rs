@@ -276,17 +276,22 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         },
         Value::DiagramNode(value) => Props::DiagramNode(Arc::clone(value)),
         Value::Part(value) => Props::Part(super::parts::props(node.docx, *value)?),
-        Value::Mark(mark) => Props::Mark(Arc::clone(mark)),
+        Value::Mark(mark) => match mark.as_ref() {
+            super::marks::MarkValue::Section(sections, index) => Props::Section(
+                node.docx,
+                sections
+                    .section(*index)
+                    .ok_or_else(|| super::element::refusal("section is missing"))?,
+            ),
+            _ => Props::Mark(Arc::clone(mark)),
+        },
         Value::Column(block, column) => Props::Column(super::column::width(block, *column)?),
         Value::Section(_) => {
             let sections = super::section::inventory(node.docx)?;
             let final_section = sections
                 .section(litchi_docx::section::Selector::body_final())
                 .ok_or_else(|| super::element::refusal("the body-final section is missing"))?;
-            Props::Mark(Arc::new(super::marks::MarkValue::Section(
-                sections.clone(),
-                final_section.position().get(),
-            )))
+            Props::Section(node.docx, final_section)
         },
         Value::Body(_) | Value::Comments => Props::None,
     };
@@ -328,6 +333,13 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         );
     }
     let table = node.kind.spec().props;
+    // Skip the initial-run add keys and, on ordinary paragraphs, all
+    // paragraph-mark keys. The prefix keeps query indices unchanged.
+    let table = match &props {
+        Props::Paragraph { props, .. } if props.mark.is_none() => &table[..P_MARK],
+        Props::Paragraph { .. } => &table[..P_TEXT],
+        _ => table,
+    };
     // An axis's `role` is semantic: it selects and is shown.
     let hidden = if node.kind == Kind::Axis {
         &[]
@@ -419,6 +431,7 @@ pub(crate) enum Props<'a> {
     /// A tab stop, break, bookmark, field, table of contents, watermark or
     /// text box.
     Mark(Arc<super::marks::MarkValue>),
+    Section(&'a super::Docx, &'a litchi_docx::section::Descriptor),
     /// A table grid column's width in twips.
     Column(Option<u32>),
 }
@@ -454,6 +467,7 @@ impl<'a> Props<'a> {
             },
             Self::DiagramNode(node) => super::smartart::node_value(node, index),
             Self::Part(part) => part.get(index),
+            Self::Section(docx, section) => super::section::value(docx, section, index),
             Self::Mark(mark) => super::marks::value(mark, index),
             Self::Column(width) => super::column::column_value(*width, index),
         }
@@ -481,6 +495,7 @@ impl std::fmt::Debug for Props<'_> {
             Self::DiagramNode(_) => "Props::DiagramNode",
             Self::Part(_) => "Props::Part",
             Self::Mark(_) => "Props::Mark",
+            Self::Section(..) => "Props::Section",
             Self::Column(_) => "Props::Column",
         })
     }
@@ -734,6 +749,19 @@ fn border_value(border: direct::Border) -> NodeValue<'static> {
     )))
 }
 
+fn tab_description(tab: &direct::TabStop) -> String {
+    match tab.leader {
+        Some(leader) => format!(
+            "{}:{}:{}",
+            tab.position.0,
+            tab.kind.as_str(),
+            leader.as_str()
+        ),
+        None if tab.kind == direct::TabKind::Start => tab.position.0.to_string(),
+        None => format!("{}:{}", tab.position.0, tab.kind.as_str()),
+    }
+}
+
 const P_PARA_ID: usize = index_of(PARAGRAPH_PROPS, "paraId");
 const P_STYLE: usize = index_of(PARAGRAPH_PROPS, "style");
 const P_STYLE_ID: usize = index_of(PARAGRAPH_PROPS, "styleId");
@@ -758,6 +786,9 @@ const P_FIRST_LINE_CHARS: usize = index_of(PARAGRAPH_PROPS, "firstLineChars");
 const P_HANGING_CHARS: usize = index_of(PARAGRAPH_PROPS, "hangingChars");
 const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
+const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
+const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
+const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");
 const P_KEEP_LINES: usize = index_of(PARAGRAPH_PROPS, "keepLines");
 const P_PAGE_BREAK_BEFORE: usize = index_of(PARAGRAPH_PROPS, "pageBreakBefore");
@@ -827,6 +858,45 @@ pub(super) fn paragraph_value<'a>(
                 .right_chars
                 .or(indentation.end_chars)
                 .map(NodeValue::Int)
+        },
+        P_TABS..P_TEXT => {
+            use super::setters::Setter as S;
+            let crate::registry::Access::SetAndAdd(setter) =
+                super::spec::PARAGRAPH_REGISTRY.access(index)?
+            else {
+                return None;
+            };
+            match setter {
+                S::ParagraphTabs => Some(NodeValue::from(
+                    props
+                        .tabs
+                        .as_ref()?
+                        .iter()
+                        .map(tab_description)
+                        .collect::<Vec<_>>(),
+                )),
+                S::ParagraphSuppressLineNumbers => flag(props.suppress_line_numbers),
+                S::ParagraphSuppressAutoHyphens => flag(props.suppress_auto_hyphens),
+                S::ParagraphKinsoku => flag(props.kinsoku),
+                S::ParagraphWordWrap => flag(props.word_wrap),
+                S::ParagraphOverflowPunct => flag(props.overflow_punctuation),
+                S::ParagraphTopLinePunct => flag(props.top_line_punctuation),
+                S::ParagraphAutoSpaceDE => flag(props.auto_space_east_asian_latin),
+                S::ParagraphAutoSpaceDN => flag(props.auto_space_east_asian_numbers),
+                S::ParagraphAdjustRightInd => flag(props.adjust_right_indent),
+                S::ParagraphSnapToGrid => flag(props.snap_to_grid),
+                S::ParagraphMirrorIndents => flag(props.mirror_indents),
+                S::ParagraphSuppressOverlap => flag(props.suppress_overlap),
+                S::ParagraphTextDirection => Some(NodeValue::Token(props.text_direction?.as_str())),
+                S::ParagraphTextAlignment => Some(NodeValue::Token(props.text_alignment?.as_str())),
+                S::ParagraphTextboxTightWrap => {
+                    Some(NodeValue::Token(props.textbox_tight_wrap?.as_str()))
+                },
+                S::ParagraphMark(i) => run(props.mark.as_ref()?, usize::from(i)),
+                S::ParagraphMarkRtl => flag(props.mark.as_ref()?.right_to_left),
+                S::ParagraphMarkKern => Some(NodeValue::Int(props.mark.as_ref()?.kerning?.0)),
+                _ => None,
+            }
         },
         P_KEEP_NEXT => flag(props.keep_next),
         P_KEEP_LINES => flag(props.keep_lines),
