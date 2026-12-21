@@ -2778,14 +2778,6 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
 
-    /// `series1.bubbleSize` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series1.bubbleSize");
-
-    /// `series1.bubbleSizeRef` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series1.bubbleSizeRef");
-
     /// `series1.color` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
@@ -7467,15 +7459,6 @@ pub mod series {
 pub mod series1 {
     use super::*;
 
-    /// `series1.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series1.bubbleSize");
-
-    /// `series1.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series1.bubbleSizeRef");
-
-    /// `series1.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series1.categories");
-
     /// `series1.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
 
@@ -7489,15 +7472,6 @@ pub mod series1 {
 /// The `series10.*` properties.
 pub mod series10 {
     use super::*;
-
-    /// `series10.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series10.bubbleSize");
-
-    /// `series10.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series10.bubbleSizeRef");
-
-    /// `series10.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series10.categories");
 
     /// `series10.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series10.color");
@@ -7513,15 +7487,6 @@ pub mod series10 {
 pub mod series11 {
     use super::*;
 
-    /// `series11.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series11.bubbleSize");
-
-    /// `series11.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series11.bubbleSizeRef");
-
-    /// `series11.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series11.categories");
-
     /// `series11.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series11.color");
 
@@ -7535,15 +7500,6 @@ pub mod series11 {
 /// The `series12.*` properties.
 pub mod series12 {
     use super::*;
-
-    /// `series12.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series12.bubbleSize");
-
-    /// `series12.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series12.bubbleSizeRef");
-
-    /// `series12.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series12.categories");
 
     /// `series12.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series12.color");
@@ -7559,15 +7515,6 @@ pub mod series12 {
 pub mod series13 {
     use super::*;
 
-    /// `series13.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series13.bubbleSize");
-
-    /// `series13.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series13.bubbleSizeRef");
-
-    /// `series13.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series13.categories");
-
     /// `series13.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series13.color");
 
@@ -7581,15 +7528,6 @@ pub mod series13 {
 /// The `series14.*` properties.
 pub mod series14 {
     use super::*;
-
-    /// `series14.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series14.bubbleSize");
-
-    /// `series14.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series14.bubbleSizeRef");
-
-    /// `series14.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series14.categories");
 
     /// `series14.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series14.color");
@@ -7605,15 +7543,6 @@ pub mod series14 {
 pub mod series15 {
     use super::*;
 
-    /// `series15.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series15.bubbleSize");
-
-    /// `series15.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series15.bubbleSizeRef");
-
-    /// `series15.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series15.categories");
-
     /// `series15.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series15.color");
 
@@ -7627,15 +7556,6 @@ pub mod series15 {
 /// The `series16.*` properties.
 pub mod series16 {
     use super::*;
-
-    /// `series16.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series16.bubbleSize");
-
-    /// `series16.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series16.bubbleSizeRef");
-
-    /// `series16.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series16.categories");
 
     /// `series16.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series16.color");
@@ -7651,15 +7571,6 @@ pub mod series16 {
 pub mod series17 {
     use super::*;
 
-    /// `series17.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series17.bubbleSize");
-
-    /// `series17.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series17.bubbleSizeRef");
-
-    /// `series17.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series17.categories");
-
     /// `series17.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series17.color");
 
@@ -7673,15 +7584,6 @@ pub mod series17 {
 /// The `series18.*` properties.
 pub mod series18 {
     use super::*;
-
-    /// `series18.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series18.bubbleSize");
-
-    /// `series18.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series18.bubbleSizeRef");
-
-    /// `series18.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series18.categories");
 
     /// `series18.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series18.color");
@@ -7697,15 +7599,6 @@ pub mod series18 {
 pub mod series19 {
     use super::*;
 
-    /// `series19.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series19.bubbleSize");
-
-    /// `series19.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series19.bubbleSizeRef");
-
-    /// `series19.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series19.categories");
-
     /// `series19.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series19.color");
 
@@ -7719,15 +7612,6 @@ pub mod series19 {
 /// The `series2.*` properties.
 pub mod series2 {
     use super::*;
-
-    /// `series2.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series2.bubbleSize");
-
-    /// `series2.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series2.bubbleSizeRef");
-
-    /// `series2.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series2.categories");
 
     /// `series2.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series2.color");
@@ -7743,15 +7627,6 @@ pub mod series2 {
 pub mod series20 {
     use super::*;
 
-    /// `series20.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series20.bubbleSize");
-
-    /// `series20.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series20.bubbleSizeRef");
-
-    /// `series20.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series20.categories");
-
     /// `series20.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series20.color");
 
@@ -7765,15 +7640,6 @@ pub mod series20 {
 /// The `series3.*` properties.
 pub mod series3 {
     use super::*;
-
-    /// `series3.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series3.bubbleSize");
-
-    /// `series3.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series3.bubbleSizeRef");
-
-    /// `series3.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series3.categories");
 
     /// `series3.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series3.color");
@@ -7789,15 +7655,6 @@ pub mod series3 {
 pub mod series4 {
     use super::*;
 
-    /// `series4.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series4.bubbleSize");
-
-    /// `series4.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series4.bubbleSizeRef");
-
-    /// `series4.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series4.categories");
-
     /// `series4.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series4.color");
 
@@ -7811,15 +7668,6 @@ pub mod series4 {
 /// The `series5.*` properties.
 pub mod series5 {
     use super::*;
-
-    /// `series5.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series5.bubbleSize");
-
-    /// `series5.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series5.bubbleSizeRef");
-
-    /// `series5.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series5.categories");
 
     /// `series5.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series5.color");
@@ -7835,15 +7683,6 @@ pub mod series5 {
 pub mod series6 {
     use super::*;
 
-    /// `series6.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series6.bubbleSize");
-
-    /// `series6.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series6.bubbleSizeRef");
-
-    /// `series6.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series6.categories");
-
     /// `series6.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series6.color");
 
@@ -7857,15 +7696,6 @@ pub mod series6 {
 /// The `series7.*` properties.
 pub mod series7 {
     use super::*;
-
-    /// `series7.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series7.bubbleSize");
-
-    /// `series7.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series7.bubbleSizeRef");
-
-    /// `series7.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series7.categories");
 
     /// `series7.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series7.color");
@@ -7881,15 +7711,6 @@ pub mod series7 {
 pub mod series8 {
     use super::*;
 
-    /// `series8.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series8.bubbleSize");
-
-    /// `series8.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series8.bubbleSizeRef");
-
-    /// `series8.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series8.categories");
-
     /// `series8.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series8.color");
 
@@ -7903,15 +7724,6 @@ pub mod series8 {
 /// The `series9.*` properties.
 pub mod series9 {
     use super::*;
-
-    /// `series9.bubbleSize` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE: PropKey<Text> = PropKey::new("series9.bubbleSize");
-
-    /// `series9.bubbleSizeRef` (string): chart in docx, pptx, xlsx.
-    pub const BUBBLE_SIZE_REF: PropKey<Text> = PropKey::new("series9.bubbleSizeRef");
-
-    /// `series9.categories` (string): chart in docx, pptx, xlsx.
-    pub const CATEGORIES: PropKey<Text> = PropKey::new("series9.categories");
 
     /// `series9.color` (string): chart in docx, pptx, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series9.color");
