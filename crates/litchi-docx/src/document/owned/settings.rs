@@ -6,11 +6,10 @@ use crate::part_scan::{self, Child, Tree, rewrite_children};
 use crate::settings::{
     COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI, DocumentSettings, ProtectionType,
 };
+use crate::styles::Defaults;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 
 const STRICT_SETTINGS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/settings";
-// ECMA-376 CT_PPrBase sequence.
-const PARAGRAPH_FLAGS: [&str; 4] = ["kinsoku", "overflowPunct", "autoSpaceDE", "autoSpaceDN"];
 const FLAGS: &[&str] = &[
     "embedTrueTypeFonts",
     "embedSystemFonts",
@@ -103,7 +102,7 @@ impl Preferences {
     }
 
     pub(crate) fn read(xml: &[u8]) -> crate::Result<Self> {
-        let tree = scan(xml, false)?;
+        let tree = scan(xml)?;
         let attr = |i, key: &[u8]| attribute(&tree, i, key).map(|(_, v)| v);
         let child = |name: &[u8]| tree.child(0, name);
         let val = |name: &[u8]| attr(child(name)?, b"val");
@@ -178,24 +177,17 @@ fn mode_entry(tree: &Tree, compat: usize) -> Option<usize> {
     }))
 }
 
-fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
-    let mut tree = if styles {
-        part_scan::scan_qualified(xml, 4, |name| name == b"docDefaults")?
-    } else {
-        part_scan::scan_qualified(xml, 2, |_| true)?
-    };
+fn scan(xml: &[u8]) -> crate::Result<Tree> {
+    let mut tree = part_scan::scan_qualified(xml, 2, |_| true)?;
     for i in 0..tree.elements.len() {
         let e = &tree.elements[i];
         if !matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary") && !word(&tree, i, &e.prefix) {
             tree.elements[i].local = Box::default();
         }
     }
-    if !tree
-        .root()?
-        .is(if styles { b"styles" } else { b"settings" })
-    {
+    if !tree.root()?.is(b"settings") {
         return Err(crate::Error::InvalidFormat(
-            "unexpected Word settings or styles root".into(),
+            "unexpected Word settings root".into(),
         ));
     }
     Ok(tree)
@@ -207,9 +199,21 @@ impl Edit<crate::Package> {
     /// # Errors
     /// Returns an error for invalid names or values, malformed XML or package errors.
     pub fn set_preferences(&mut self, changes: &[Setting]) -> Result<&mut Self> {
-        let strict = self.is_strict()?;
+        self.set_preferences_with_defaults(changes, None)
+    }
+
+    /// Stage preferences and optional document defaults in the same edit.
+    /// East Asian paragraph flags override the supplied defaults. When
+    /// omitted, the current styles part supplies the defaults.
+    ///
+    /// # Errors
+    /// Returns an error for invalid preferences or an unreadable or unwritable part.
+    pub fn set_preferences_with_defaults(
+        &mut self,
+        changes: &[Setting],
+        mut defaults: Option<Defaults>,
+    ) -> Result<&mut Self> {
         let mut flags = Vec::new();
-        let mut paragraph = [None; PARAGRAPH_FLAGS.len()];
         let mut mode = None;
         for &change in changes {
             match change {
@@ -227,14 +231,28 @@ impl Edit<crate::Package> {
                 Setting::DefaultTabStop(value @ 0..=32767) => {
                     flags.push(("defaultTabStop", Some(value.to_string())))
                 },
-                Setting::Toggle(key, on) => {
-                    let i = PARAGRAPH_FLAGS.iter().position(|&name| name == key).ok_or(
-                        Error::Refused {
-                            position: 0,
-                            reason: Refusal::InvalidPropertyValue,
-                        },
-                    )?;
-                    paragraph[i] = Some(on);
+                // ECMA-376 §17.7.5.2 stores these in pPrDefault.
+                Setting::Toggle(
+                    key @ ("kinsoku" | "overflowPunct" | "autoSpaceDE" | "autoSpaceDN"),
+                    on,
+                ) => {
+                    let defaults = match &mut defaults {
+                        Some(defaults) => defaults,
+                        None => defaults.insert(
+                            self.style_catalog()?
+                                .map(|catalog| catalog.document_defaults())
+                                .transpose()?
+                                .unwrap_or_default(),
+                        ),
+                    };
+                    let paragraph = &mut defaults.paragraph;
+                    let flag = match key {
+                        "kinsoku" => &mut paragraph.kinsoku,
+                        "overflowPunct" => &mut paragraph.overflow_punctuation,
+                        "autoSpaceDE" => &mut paragraph.auto_space_east_asian_latin,
+                        _ => &mut paragraph.auto_space_east_asian_numbers,
+                    };
+                    *flag = Some(on);
                 },
                 _ => {
                     return Err(Error::Refused {
@@ -244,58 +262,39 @@ impl Edit<crate::Package> {
                 },
             }
         }
-        if paragraph.iter().any(Option::is_some) {
-            let rel = if strict {
-                rt::STRICT_STYLES
-            } else {
-                rt::STYLES
-            };
-            self.change_preferences(rel, "styles", ct::WML_STYLES, &|xml| {
-                paragraph_defaults(xml, paragraph)
-            })?;
+        if let Some(defaults) = defaults {
+            self.set_document_defaults(&defaults)?;
         }
-        if !flags.is_empty() || mode.is_some() {
-            let rel = if strict {
-                STRICT_SETTINGS
-            } else {
-                rt::SETTINGS
-            };
-            self.change_preferences(rel, "settings", ct::WML_SETTINGS, &|xml| {
-                settings_xml(xml, &flags, mode.as_deref())
-            })?;
+        if flags.is_empty() && mode.is_none() {
+            return Ok(self);
         }
-        Ok(self)
-    }
-
-    fn change_preferences(
-        &mut self,
-        rel: &str,
-        root: &str,
-        content_type: &str,
-        update: &dyn Fn(&[u8]) -> crate::Result<Vec<u8>>,
-    ) -> Result<()> {
-        let ns = if self.is_strict()? {
-            super::stories::STRICT_WORD_NAMESPACE
+        let (rel, ns) = if self.is_strict()? {
+            (STRICT_SETTINGS, super::stories::STRICT_WORD_NAMESPACE)
         } else {
-            super::stories::WORD_NAMESPACE
+            (rt::SETTINGS, super::stories::WORD_NAMESPACE)
         };
         let part = self.related_part(rel)?;
         let xml = match &part {
             Some((name, _)) => self
                 .part_payload(name)?
                 .ok_or_else(|| crate::Error::PartNotFound(name.clone()))?,
-            None => std::sync::Arc::new(format!(r#"<w:{root} xmlns:w="{ns}"/>"#).into_bytes()),
+            None => std::sync::Arc::new(format!(r#"<w:settings xmlns:w="{ns}"/>"#).into_bytes()),
         };
-        let updated = update(&xml)?;
-        if *xml == updated {
-            return Ok(());
+        let updated = settings_xml(&xml, &flags, mode.as_deref())?;
+        if *xml != updated {
+            if let Some((name, _)) = part {
+                self.replace_part(&name, updated)?;
+            } else {
+                self.stage_related_part(
+                    rel,
+                    ("", "settings", ".xml"),
+                    true,
+                    ct::WML_SETTINGS,
+                    updated,
+                )?;
+            }
         }
-        if let Some((name, _)) = part {
-            self.replace_part(&name, updated)?;
-        } else {
-            self.stage_related_part(rel, ("", root, ".xml"), true, content_type, updated)?;
-        }
-        Ok(())
+        Ok(self)
     }
 }
 
@@ -304,7 +303,7 @@ fn settings_xml(
     changes: &[(&'static str, Option<String>)],
     mode: Option<&str>,
 ) -> crate::Result<Vec<u8>> {
-    let mut tree = scan(xml, false)?;
+    let mut tree = scan(xml)?;
     let mut children = Vec::new();
     for &(local, ref value) in changes.iter().rev() {
         if children.iter().any(|e: &Child| e.local == local) {
@@ -347,61 +346,6 @@ fn settings_xml(
     rewrite_children(xml, &tree, 0, "settings", &children, SETTINGS_ORDER)
 }
 
-// ECMA-376 §17.7.5. Only the document's paragraph defaults are affected.
-fn paragraph_defaults(xml: &[u8], flags: [Option<bool>; 4]) -> crate::Result<Vec<u8>> {
-    let tree = scan(xml, true)?;
-    let mut at = 0;
-    let mut path = ["docDefaults", "pPrDefault", "pPr"].as_slice();
-    while let Some((name, tail)) = path.split_first() {
-        let Some(child) = tree.child(at, name.as_bytes()) else {
-            break;
-        };
-        at = child;
-        path = tail;
-    }
-    let parent = &tree.elements[at];
-    let name = String::from_utf8_lossy(&parent.local);
-    let mut children = Vec::new();
-    for (local, flag) in PARAGRAPH_FLAGS.into_iter().zip(flags) {
-        if let Some(on) = flag {
-            let bytes = leaf(xml, &tree, at, local, Some(if on { "1" } else { "0" }))?;
-            children.push(Child { local, bytes });
-        }
-    }
-    let Some(&first) = path.first() else {
-        return rewrite_children(
-            xml,
-            &tree,
-            at,
-            &name,
-            &children,
-            crate::properties::PARAGRAPH_ORDER,
-        );
-    };
-    let mut bytes = Vec::new();
-    for child in children {
-        if let Some(value) = child.bytes {
-            bytes.extend_from_slice(&value);
-        }
-    }
-    for local in path.iter().rev() {
-        bytes = part_scan::wrap(&parent.prefix, local, &bytes);
-    }
-    if first == "docDefaults" && !parent.empty {
-        return Ok(part_scan::splice(
-            xml,
-            parent.tag_end,
-            parent.tag_end,
-            &bytes,
-        ));
-    }
-    let child = Child {
-        local: first,
-        bytes: Some(bytes),
-    };
-    rewrite_children(xml, &tree, at, &name, &[child], &[first])
-}
-
 // A default namespace never qualifies an attribute. Reuse a Word
 // prefix or declare a fresh one without shadowing an extension binding.
 fn property_prefix(tree: &Tree, i: usize) -> (std::borrow::Cow<'_, str>, Option<&'static str>) {
@@ -436,7 +380,7 @@ fn leaf(
         let old = &xml[e.start..e.tag_end];
         let val = value.unwrap_or("0");
         let old_val = val_attr.map(|(_, v)| v);
-        let toggle = FLAGS.contains(&local) || PARAGRAPH_FLAGS.contains(&local);
+        let toggle = FLAGS.contains(&local);
         if old_val == Some(val)
             || (toggle && DocumentSettings::toggle(old_val).ok() == Some(val != "0"))
         {
@@ -574,9 +518,18 @@ mod tests {
         let xml = format!(
             r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku/><w:overflowPunct w:val="off"/><w:autoSpaceDE w:val="true"/><w:autoSpaceDN w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#
         );
-        let flags = [Some(true), Some(false), Some(true), Some(false)];
+        let mut edit = crate::Package::new().unwrap().edit().unwrap();
+        let (name, _) = edit.related_part(rt::STYLES).unwrap().unwrap();
+        edit.replace_part(&name, xml.as_bytes().to_vec()).unwrap();
+        edit.set_preferences(&[
+            Setting::Toggle("kinsoku", true),
+            Setting::Toggle("overflowPunct", false),
+            Setting::Toggle("autoSpaceDE", true),
+            Setting::Toggle("autoSpaceDN", false),
+        ])
+        .unwrap();
         assert_eq!(
-            paragraph_defaults(xml.as_bytes(), flags).unwrap(),
+            edit.part_payload(&name).unwrap().unwrap().as_slice(),
             xml.as_bytes()
         );
         let settings = format!(

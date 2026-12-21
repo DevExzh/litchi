@@ -97,12 +97,10 @@ impl Docx {
                 "root properties need the owning package editor",
             ));
         };
-        if !groups.defaults.is_empty() {
-            self.stage_defaults(&mut edit, &groups.defaults)?;
-        }
-        if !groups.settings.is_empty() {
-            super::settings::stage(&mut edit, &groups.settings, limits)?;
-        }
+        let defaults = (!groups.defaults.is_empty())
+            .then(|| self.prepare_defaults(&groups.defaults))
+            .transpose()?;
+        super::settings::stage(&mut edit, &groups.settings, defaults, limits)?;
         if groups.metadata.is_empty() {
             return WorkEdit::Eager(edit).commit(self);
         }
@@ -126,11 +124,7 @@ impl Docx {
         ))
     }
 
-    fn stage_defaults(
-        &self,
-        edit: &mut litchi_docx::document::Edit,
-        props: &Props<'_>,
-    ) -> Result<()> {
+    fn prepare_defaults(&self, props: &Props<'_>) -> Result<litchi_docx::styles::Defaults> {
         let mut defaults = super::parts::styles(self)?
             .map(|catalog| catalog.document_defaults())
             .transpose()?
@@ -172,8 +166,7 @@ impl Docx {
                         .with_format(FileFormat::Docx)
                 })?;
         }
-        edit.set_document_defaults(&defaults)?;
-        Ok(())
+        Ok(defaults)
     }
 
     /// Commit the admitted document-property assignments of `props`; the

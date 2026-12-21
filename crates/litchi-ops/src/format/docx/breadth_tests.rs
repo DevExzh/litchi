@@ -1493,7 +1493,7 @@ fn document_settings_are_ordered_and_round_trip() {
         }
         assert!(!view.contains_key("autoSpaceDE") && !view.contains_key("embedFonts"));
         assert!(part(&file,"word/settings.xml").contains(r#"<w:embedTrueTypeFonts/><w:defaultTabStop w:val="720"/><w:autoHyphenation/><w:evenAndOddHeaders/><w:characterSpacingControl w:val="compressPunctuation"/><w:updateFields/><w:compat><w:compatSetting w:name="compatibilityMode""#));
-        assert!(part(&file,"word/styles.xml").contains(r#"<w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku w:val="1"/><w:overflowPunct w:val="0"/><w:autoSpaceDE w:val="1"/><w:autoSpaceDN w:val="0"/>"#));
+        assert!(part(&file,"word/styles.xml").contains(r#"<w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku/><w:overflowPunct w:val="0"/><w:autoSpaceDE/><w:autoSpaceDN w:val="0"/>"#));
         let xml = doc_xml(&file);
         assert!(
             xml.contains(">IV</w:t>") && xml.contains(">untouched</w:t>"),

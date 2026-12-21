@@ -116,6 +116,7 @@ pub(super) fn value(p: &Preferences, index: usize) -> Option<Value<'static>> {
 pub(super) fn stage(
     edit: &mut litchi_docx::document::Edit,
     props: &Props<'_>,
+    defaults: Option<litchi_docx::styles::Defaults>,
     limits: &SemanticLimits,
 ) -> Result<()> {
     let mut changes = Vec::new();
@@ -175,7 +176,7 @@ pub(super) fn stage(
     if recalc {
         recalculate(edit, limits)?;
     }
-    edit.set_preferences(&changes)?;
+    edit.set_preferences_with_defaults(&changes, defaults)?;
     Ok(())
 }
 
