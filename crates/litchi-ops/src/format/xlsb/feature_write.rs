@@ -1351,7 +1351,7 @@ impl Xlsb {
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
-            Data::Run(_) | Data::Object(_) => return Ok(None),
+            Data::Run(_) | Data::Object(_) | Data::Detected(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

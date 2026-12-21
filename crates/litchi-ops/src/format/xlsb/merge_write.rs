@@ -166,7 +166,7 @@ fn resolve_ranges(
             )
             .with_format(FileFormat::Xlsb));
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             push(node?)?;
         }
         if targets.is_empty() {

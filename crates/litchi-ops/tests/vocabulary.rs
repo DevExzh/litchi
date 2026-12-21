@@ -215,6 +215,7 @@ fn snake(text: &str) -> String {
 const KIND_NAMES: &[(&str, &str)] = &[
     ("autofilter", "AutoFilter"),
     ("colbreak", "ColBreak"),
+    ("detectedtable", "DetectedTable"),
     ("formfield", "FormField"),
     ("linebreak", "LineBreak"),
     ("namedrange", "NamedRange"),

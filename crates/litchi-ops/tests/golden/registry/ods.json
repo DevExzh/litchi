@@ -201,6 +201,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "detectedtable",
+          "pathSegment": "<A1>:<A1>"
         }
       ],
       "properties": {
@@ -2153,16 +2157,32 @@
         "followUp": "not supported yet",
         "reason": "equations are not projected into nodes yet"
       }
+    },
+    {
+      "format": "ods",
+      "element": "detectedtable",
+      "parent": "sheet",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": false,
+        "query": false,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/sheet[N]/<A1>:<A1>"
+        ]
+      },
+      "properties": {},
+      "gap": {
+        "code": "unsupported_capability",
+        "followUp": "header-row table detection in queries",
+        "reason": "ODS needs a detector over repeated rows and columns"
+      }
     }
   ],
   "gaps": [
-    {
-      "subject": "element",
-      "element": "detectedtable",
-      "code": "unsupported_capability",
-      "followUp": "header-row table detection in queries",
-      "reason": "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only"
-    },
     {
       "subject": "operation",
       "verb": "query",

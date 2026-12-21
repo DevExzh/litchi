@@ -3255,7 +3255,7 @@ impl Element {
     }
 
     /// Format-level support; owner-state restrictions are reported by `Capabilities::verb`.
-    /// `get` reads every element without a gap and `query` matches every such
+    /// `get` excludes query-only detected tables. `query` matches every readable
     /// element the query walker reaches from the document root; the handler table answers
     /// `add`, `set` and `remove` here.
     #[must_use]
@@ -3635,7 +3635,7 @@ impl Element {
         Operations {
             add,
             set: settable,
-            get: readable,
+            get: readable && self.kind() != ElementKind::DetectedTable,
             query: readable && reachable(self.adapter, self.index),
             remove,
         }

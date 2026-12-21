@@ -1052,7 +1052,7 @@ fn table_style_edits_keep_columns_on_both_formats() {
         ));
         let file = litchi_ops::open(path).unwrap();
         let path = file
-            .query("table")
+            .query("listobject")
             .unwrap()
             .next()
             .unwrap()
@@ -1750,7 +1750,7 @@ fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() 
         let tables = open("visual-analytics");
         check(
             &tables,
-            &first(&tables, "table"),
+            &first(&tables, "listobject"),
             Props::new()
                 .with(Key::wire("style"), "TableStyleMedium5")
                 .with(Key::wire("ref"), "A1:F10")

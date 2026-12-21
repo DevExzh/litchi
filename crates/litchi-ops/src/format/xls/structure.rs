@@ -268,7 +268,7 @@ fn sheet_removal_target(file: &Xls, target: &TargetArg<'_>) -> Result<Option<usi
         ));
     }
     let mut found = None;
-    for node in walk {
+    for node in walk.write_targets(Code::UnsupportedCapability) {
         let node = node?;
         if node.element() != Kind::Sheet {
             if found.is_some() {
