@@ -919,10 +919,17 @@ fn valid_number(value: f64) -> bool {
 }
 
 pub(super) fn validate_cell_text(value: &str) -> Result<()> {
-    if value.encode_utf16().count() > 65_535
-        || value
-            .chars()
-            .any(|character| !is_xml_10_character(character))
+    if value.encode_utf16().count() > 32_767 {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "XLS cell text exceeds 32,767 UTF-16 code units",
+        )
+        .with_format(FileFormat::Xls)
+        .with_property_wire("value"));
+    }
+    if value
+        .chars()
+        .any(|character| !is_xml_10_character(character))
     {
         return Err(invalid_scalar());
     }

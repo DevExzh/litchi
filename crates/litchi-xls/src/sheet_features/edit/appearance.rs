@@ -138,6 +138,14 @@ impl Edit {
         self.ensure_ready()?;
         let globals = globals(&self.stream)?;
         let mut styles = Styles::read(&self.stream, &globals)?;
+        for color in [change.format.fill_foreground, change.format.fill_background]
+            .into_iter()
+            .flatten()
+        {
+            if !styles.palette.palette_colors().contains(&color) {
+                return Err(invalid("the fill color is outside the workbook palette"));
+            }
+        }
         let mut references =
             (change.font != FontChange::default()).then_some(&mut styles.font_references);
         let locations = resolve(

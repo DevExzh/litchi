@@ -1048,7 +1048,6 @@ fn add_styled_cells_round_trips_as_one_edit() {
                     "/Data",
                     NewNode::wire("cell")
                         .prop(Key::wire("value"), 42)
-                        .prop(Key::wire("clear"), true)
                         .prop(Key::wire("font.bold"), true)
                         .prop(Key::wire("numberformat"), "0.0000")
                         .prop(Key::wire("fill"), "#FF0000")
@@ -1266,4 +1265,48 @@ fn edits_to_inserted_cells_inherit_normal_without_copying_its_extension() {
             bytes
         );
     }
+}
+
+#[test]
+fn add_and_set_apply_the_same_cell_limits_and_conflicts() {
+    use litchi_ops::{Key, NewNode};
+
+    let bytes = fixture();
+    let owner = open_owner(&bytes, false);
+    let at = "/Data/B1";
+    let exact = "😀".repeat(16_383) + "x";
+
+    let valid = owner
+        .add(
+            at,
+            NewNode::wire("cell").prop(Key::wire("value"), exact.as_str()),
+        )
+        .unwrap();
+    assert_eq!(text(&valid.file, at), exact);
+    let too_long = exact + "y";
+    for (key, bad) in [
+        ("value", too_long.as_str()),
+        ("fill", "#123456"),
+        ("font.color", "#123456"),
+    ] {
+        let key = Key::wire(key);
+        let add = owner
+            .add(at, NewNode::wire("cell").prop(key.clone(), bad))
+            .unwrap_err();
+        let set = owner
+            .set("/Data/A1", Props::new().with(key, bad))
+            .unwrap_err();
+        assert_eq!(add.code(), Code::InvalidValue);
+        assert_eq!(set.code(), add.code());
+    }
+    for key in ["value", "formula"] {
+        let cell = NewNode::wire("cell")
+            .prop(Key::wire(key), "1")
+            .prop(Key::wire("clear"), true);
+        assert_eq!(
+            owner.add(at, cell).unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
