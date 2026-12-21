@@ -74,6 +74,15 @@ fn authored(error: xlsb::package::PackageError) -> Error {
     }
 }
 
+fn authored_axis(error: xlsb::package::PackageError) -> Error {
+    match error {
+        xlsb::package::PackageError::Drawing(litchi_drawingml::Error::Invalid(message)) => {
+            invalid("axis", message)
+        },
+        _ => authored(error),
+    }
+}
+
 fn native(error: xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }
@@ -471,8 +480,7 @@ impl Xlsb {
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(name))
             {
-                let value = crate::format::chart::axis::chart_input(spec.name, value);
-                value.with_coerced(spec.ty, |scalar| {
+                value.with_coerced(crate::format::chart::axis::input_type(*spec), |scalar| {
                     crate::format::chart::axis::chart_changes(
                         &mut changes,
                         Some(summary),
@@ -602,18 +610,13 @@ impl Xlsb {
                 .map_err(native)?;
         } else if !titles.is_empty() || bounds.is_some() || !changes.is_empty() {
             edit.update_matching_chart(sheet, item.part.digest, |editor| {
-                for (id, change) in &changes {
-                    editor.set_axis_property(*id, change)?;
-                }
+                crate::format::chart::axis::apply(editor, bounds.as_slice(), &changes)?;
                 for (id, title) in titles {
                     editor.set_axis_title(id, title)?;
                 }
-                if let Some((id, lo, hi)) = bounds {
-                    editor.set_axis_range(id, lo, hi)?;
-                }
                 Ok(())
             })
-            .map_err(authored)?;
+            .map_err(authored_axis)?;
         }
         self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
     }
@@ -705,9 +708,11 @@ impl Xlsb {
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| invalid("axis", "missing axis"))?;
-                    entry.prepare(Operation::Set, v, |key, scalar| {
-                        extra.set_axis(a, key, scalar)
-                    })?;
+                    crate::format::chart::axis::input(entry).prepare(
+                        Operation::Set,
+                        v,
+                        |key, scalar| extra.set_axis(a, key, scalar),
+                    )?;
                 },
                 (Kind::Chart | Kind::Axis, "title") => {
                     if title.replace(text()?).is_some() {
@@ -762,9 +767,10 @@ impl Xlsb {
         ))?;
         let axis = summary.axes.get(item.child as usize);
         edit.update_chart(node.sheet_position(), item.chart as usize, |edit| {
-            for (id, change) in &extra.axis_changes {
-                edit.set_axis_property(*id, change)?;
-            }
+            let bounds = axis
+                .filter(|_| min.is_some() || max.is_some())
+                .map(|a| (a.id, min.unwrap_or(a.min), max.unwrap_or(a.max)));
+            crate::format::chart::axis::apply(edit, bounds.as_slice(), &extra.axis_changes)?;
             if let Some(title) = title {
                 let title = title.map(TitleText::from_string);
                 match kind {
@@ -782,14 +788,9 @@ impl Xlsb {
             if let Some(legend) = legend {
                 edit.set_legend(legend)?;
             }
-            if (min.is_some() || max.is_some())
-                && let Some(a) = axis
-            {
-                edit.set_axis_range(a.id, min.unwrap_or(a.min), max.unwrap_or(a.max))?;
-            }
             Ok(())
         })
-        .map_err(authored)?;
+        .map_err(authored_axis)?;
         self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
             .map(Some)
     }

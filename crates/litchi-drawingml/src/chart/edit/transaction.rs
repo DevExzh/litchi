@@ -77,6 +77,8 @@ pub struct Edit {
     working: Chart,
 }
 
+const LOG_MINIMUM: &str = "a logarithmic axis minimum must be greater than 0";
+
 impl Edit {
     /// Borrow the projected chart value after pending edits.
     #[must_use]
@@ -202,6 +204,13 @@ impl Edit {
         max: Option<f64>,
     ) -> Result<&mut Self> {
         validation::validate_axis_range(min, max)?;
+        if min.is_some_and(|n| n <= 0.0)
+            && self
+                .value_axis(axis_id)
+                .is_some_and(|a| a.log_base.is_some())
+        {
+            return Err(Error::Invalid(LOG_MINIMUM.into()));
+        }
         let candidate = codec::set_axis_range(&self.working_xml, axis_id, min, max)?;
         self.apply(candidate)
     }
@@ -213,7 +222,26 @@ impl Edit {
     /// Returns an error for an absent or ambiguous axis, an inapplicable
     /// property, or an invalid value or resulting chart.
     pub fn set_axis_property(&mut self, id: u32, change: &super::AxisChange) -> Result<&mut Self> {
+        if matches!(change, super::AxisChange::LogBase(Some(_)))
+            && self
+                .value_axis(id)
+                .and_then(|a| a.min)
+                .is_some_and(|min| min <= 0.0)
+        {
+            return Err(Error::Invalid(LOG_MINIMUM.into()));
+        }
         self.apply(super::set_axis_change(&self.working_xml, id, change)?)
+    }
+
+    fn value_axis(&self, id: u32) -> Option<&crate::chart::ValueAxis> {
+        self.working
+            .plot_area
+            .axes
+            .iter()
+            .find_map(|axis| match axis {
+                crate::chart::Axis::Value(a) if a.common.axis_id == id => Some(a),
+                _ => None,
+            })
     }
 
     /// Set the position of an axis selected by its ID.

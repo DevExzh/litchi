@@ -1148,8 +1148,8 @@ impl AddProps {
         if let Some(title) = self.value_axis_title {
             spec = spec.with_value_axis_title(title);
         }
-        spec = axis::apply_to_spec(spec, self.axis_changes)?;
         spec = spec.with_appearance(self.appearance);
+        spec = axis::apply_to_spec(spec, self.axis_changes)?;
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -2020,14 +2020,16 @@ impl ChartEdit {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
         }
-        for (id, min, max) in self.axis_ranges {
-            edit.set_axis_range(id, min, max)
-                .map_err(|error| native(error, "min"))?;
-        }
-        for (id, change) in self.axis_changes {
-            edit.set_axis_property(id, &change)
-                .map_err(|error| native(error, "axis"))?;
-        }
+        axis::apply(&mut edit, &self.axis_ranges, &self.axis_changes).map_err(|err| {
+            native(
+                err,
+                if self.axis_ranges.is_empty() {
+                    "logBase"
+                } else {
+                    "min"
+                },
+            )
+        })?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
             return Ok(None);

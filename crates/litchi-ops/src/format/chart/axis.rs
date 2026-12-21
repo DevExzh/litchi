@@ -91,25 +91,40 @@ pub(super) const fn extend<const N: usize>(
 }
 pub(super) const N_FORMAT: usize = 36 + CHART.len();
 
-/// OfficeCLI also accepts switches for chart-level logarithmic scaling.
-pub(crate) fn chart_input<'a>(
-    key: &str,
-    value: &'a crate::PropValue<'a>,
-) -> &'a crate::PropValue<'a> {
-    use crate::PropValue;
-    if key == "logBase" {
-        match value {
-            PropValue::Bool(true) => return &PropValue::Int(10),
-            PropValue::Bool(false) => return &PropValue::Int(0),
-            PropValue::Text(t) => match t.trim().to_ascii_lowercase().as_str() {
-                "true" | "yes" | "log" => return &PropValue::Int(10),
-                "false" | "none" | "linear" => return &PropValue::Int(0),
-                _ => {},
-            },
-            _ => {},
-        }
+/// Keep boolean switches distinct from numeric inputs until the scale is parsed.
+pub(crate) fn input<S: Copy>(entry: &Entry<S>) -> Entry<S> {
+    let mut entry = *entry;
+    entry.spec.ty = input_type(entry.spec);
+    entry
+}
+
+pub(crate) fn input_type(spec: PropSpec) -> ValueType {
+    if spec.name == "logBase" {
+        ValueType::Scalar
+    } else {
+        spec.ty
     }
-    value
+}
+
+fn log_base(value: Scalar<'_>) -> Result<Option<f64>> {
+    let n = match value {
+        Scalar::Bool(on) => return Ok(on.then_some(10.0)),
+        Scalar::Text(text) => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" | "log" => return Ok(Some(10.0)),
+            "false" | "none" | "linear" | "no" => return Ok(None),
+            _ => crate::value::parse_number(text).ok(),
+        },
+        Scalar::Number(n) => Some(n),
+        Scalar::Int(n) => Some(n as f64),
+        _ => None,
+    };
+    match n {
+        Some(n @ 2.0..=1000.0) => Ok(Some(n)),
+        _ => Err(invalid(
+            "logBase must be between 2 and 1000, or linear to disable logarithmic scaling",
+            "logBase",
+        )),
+    }
 }
 
 fn roles(key: &str, v: &Change) -> &'static [Role] {
@@ -159,12 +174,7 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
                 Change::MinorUnit(n)
             }
         },
-        "logBase" => Change::LogBase(match num()? {
-            0.0 => None,
-            1.0 => Some(10.0),
-            n @ 2.0..=1000.0 => Some(n),
-            _ => return Err(bad()),
-        }),
+        "logBase" => Change::LogBase(log_base(v)?),
         "axisNumFmt" | "format" if !text.is_empty() => Change::Format(text.to_owned()),
         "axisOrientation" => Change::Orientation(match token.as_str() {
             "true" | "maxmin" => AxisOrientation::MaxMin,
@@ -299,6 +309,14 @@ pub(super) fn apply_to_spec(
     use super::Kind;
     let kind = spec.variant().kind;
     for (id, change) in changes {
+        if matches!(change, Change::LogBase(Some(_)))
+            && spec.appearance().axis_min.is_some_and(|min| min <= 0.0)
+        {
+            return Err(invalid(
+                "a logarithmic axis minimum must be greater than 0",
+                "axisMin",
+            ));
+        }
         if kind.is_extended()
             || matches!(kind, Kind::Pie | Kind::Doughnut)
             || (matches!(kind, Kind::Scatter | Kind::Bubble)
@@ -340,6 +358,29 @@ pub(crate) fn chart_changes(
             super::CATEGORY_AXIS_ID + u32::from(role == Role::Value)
         };
         changes.push((id, change.clone()));
+    }
+    Ok(())
+}
+
+/// Switching to linear must precede a nonpositive minimum. Switching to
+/// logarithmic must follow a new positive minimum, regardless of input order.
+pub(crate) fn apply(
+    edit: &mut litchi_drawingml::chart::edit::Edit,
+    ranges: &[(u32, Option<f64>, Option<f64>)],
+    changes: &[(u32, Change)],
+) -> litchi_drawingml::Result<()> {
+    for (id, change) in changes {
+        if matches!(change, Change::LogBase(None)) {
+            edit.set_axis_property(*id, change)?;
+        }
+    }
+    for &(id, min, max) in ranges {
+        edit.set_axis_range(id, min, max)?;
+    }
+    for (id, change) in changes {
+        if !matches!(change, Change::LogBase(None)) {
+            edit.set_axis_property(*id, change)?;
+        }
     }
     Ok(())
 }

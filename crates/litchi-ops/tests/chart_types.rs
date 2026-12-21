@@ -572,3 +572,68 @@ fn binary_chart_uses_drawingml_axis_properties() {
             .is_err()
     );
 }
+
+#[test]
+fn logarithmic_axes_require_a_valid_base_and_positive_minimum() {
+    use litchi_ops::Key;
+    let chart = "/Sheet1/chart[1]";
+    let axis = "/Sheet1/chart[1]/axis[@role=value]";
+    let source = workbook();
+    let error = source
+        .add(
+            "/Sheet1",
+            column()
+                .prop(Key::wire("axisMin"), 0)
+                .prop(Key::wire("logBase"), 10),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    let f = ok(source.add("/Sheet1", column())).file;
+    for path in [chart, axis] {
+        for base in ["0", "1", "1.99", "1001"] {
+            assert_eq!(
+                f.set(path, props! {Key::wire("logBase")=>base})
+                    .unwrap_err()
+                    .code(),
+                Code::InvalidValue
+            );
+        }
+    }
+    let err = f
+        .set(
+            chart,
+            props! {Key::wire("axisMin")=>0,Key::wire("logBase")=>10},
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert!(
+        err.to_string()
+            .contains("logarithmic axis minimum must be greater than 0")
+    );
+    let linear = ok(f.set(chart, props! {Key::wire("axisMin")=>-1}));
+    assert_eq!(
+        linear
+            .set(chart, props! {Key::wire("logBase")=>2})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    let log = ok(linear.set(
+        chart,
+        props! {Key::wire("logBase")=>1000,Key::wire("axisMin")=>1},
+    ));
+    assert_eq!(prop(&log, axis, "logBase").as_deref(), Some("1000"));
+    assert_eq!(
+        log.set(axis, props! {Key::wire("min")=>0})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    for off in ["false", "none", "linear", "no"] {
+        let cleared = ok(log.set(
+            chart,
+            props! {Key::wire("axisMin")=>0,Key::wire("logBase")=>off},
+        ));
+        assert_eq!(prop(&cleared, axis, "logBase"), None);
+    }
+}
