@@ -1220,7 +1220,9 @@ fn edits_to_inserted_cells_inherit_normal_without_copying_its_extension() {
     use litchi_ops::{Key, NewNode};
     let excel =
         include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xls");
-    for bytes in [fixture().as_slice(), excel.as_slice()] {
+    // None of this workbook's cell XFs has Normal's number format.
+    let custom = include_bytes!("../../../test-data/workbook-display/formatted-sheets.xls");
+    for bytes in [fixture().as_slice(), excel.as_slice(), custom.as_slice()] {
         let owner = open_owner(bytes, false);
         let commit = owner
             .edit(|tx| {
