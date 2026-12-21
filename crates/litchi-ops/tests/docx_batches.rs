@@ -3495,33 +3495,45 @@ fn story_group_metadata_retains_snapshot_charge_and_validates_the_last_story() {
 
 #[test]
 fn mixed_root_set_is_one_reversible_step_and_failed_groups_publish_nothing() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let input = items(
+        r#"[
+        {"command":"set","path":"/","props":{"title":"Sample","docDefaults.bold":true,"updateFields":true}},
+        {"command":"set","path":"/","props":{"title":"Rejected","docDefaults.alignment":"sideways","updateFields":false}},
+        {"command":"set","path":"/","props":{"title":"Rejected","docDefaults.bold":false,"compatibility.mode":"13"}},
+        {"command":"set","path":"/","props":{"created":"invalid","docDefaults.bold":false,"updateFields":false}},
+        {"command":"set","path":"/","props":{"docDefaults.bold":false,"contentType":"unsupported","updateFields":false}}
+    ]"#,
+    );
+    let unknown = items(
+        r#"[{"command":"set","path":"/","props":{"title":"Sample","unknownOption":true,"docDefaults.bold":true,"updateFields":true}}]"#,
+    );
     for eager in [false, true] {
         let file = open(eager);
-        let input = items(
-            r#"[
-            {"command":"set","path":"/","props":{"title":"Sample","docDefaults.bold":true}},
-            {"command":"set","path":"/","props":{"title":"Rejected","docDefaults.alignment":"sideways"}},
-            {"command":"set","path":"/","props":{"docDefaults.bold":false,"contentType":"unsupported"}}
-        ]"#,
-        );
-        let error = file.batch(&input, BatchMode::Atomic).unwrap_err();
-        assert_eq!(error.item(), Some(1));
-        assert_eq!(file.to_bytes().unwrap(), bytes());
-
+        for invalid in &input[1..] {
+            let error = file
+                .batch([&input[0], invalid], BatchMode::Atomic)
+                .unwrap_err();
+            assert_eq!(error.item(), Some(1));
+            assert_eq!(file.to_bytes().unwrap(), bytes());
+        }
         let commit = file.batch(&input, BatchMode::BestEffort).unwrap();
         assert_eq!(commit.diagnostics().operations(), 1);
+        assert_eq!(commit.diagnostics().commits(), 1);
         assert!(applied(&commit.value()[0]).changed);
-        failed(&commit.value()[1], 1, Code::InvalidValue);
-        failed(&commit.value()[2], 2, Code::UnsupportedProperty);
+        for i in 1..=3 {
+            failed(&commit.value()[i], i, Code::InvalidValue);
+        }
+        failed(&commit.value()[4], 4, Code::UnsupportedProperty);
         let replay = commit.patch().apply(&file).unwrap();
-        assert_eq!(
-            layout_value(&replay, "/", "title").as_deref(),
-            Some("Sample")
-        );
-        assert_eq!(
-            layout_value(&replay, "/", "docDefaults.bold").as_deref(),
-            Some("true")
-        );
+        for (key, value) in [
+            ("title", "Sample"),
+            ("docDefaults.bold", "true"),
+            ("updateFields", "true"),
+        ] {
+            assert_eq!(layout_value(&replay, "/", key).as_deref(), Some(value));
+        }
         assert_eq!(
             commit
                 .patch()
@@ -3532,6 +3544,40 @@ fn mixed_root_set_is_one_reversible_step_and_failed_groups_publish_nothing() {
                 .unwrap(),
             bytes()
         );
+
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let warned = file.apply_with(&unknown[0], &warn).unwrap();
+        let warnings = &warned.value().warnings;
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].property_wire(), Some("unknownOption"));
+        assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+        assert_eq!(warned.diagnostics().commits(), 1);
+        assert_eq!(
+            warned.file().to_bytes().unwrap(),
+            replay.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn cjk_flags_and_paragraph_defaults_share_one_styles_edit() {
+    let input = items(
+        r#"[{"command":"set","path":"/","props":{"kinsoku":true,"docDefaults.alignment":"center","autoSpaceDE":false,"docDefaults.bold":true,"overflowPunct":true,"autoSpaceDN":false}}]"#,
+    );
+    for eager in [false, true] {
+        let file = open(eager);
+        let commit = file.apply(&input[0]).unwrap();
+        assert_eq!(commit.diagnostics().leaf_operations(), 1);
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            layout_value(&saved, "/", "docDefaults.alignment").as_deref(),
+            Some("center")
+        );
+        assert_eq!(
+            layout_value(&saved, "/", "docDefaults.bold").as_deref(),
+            Some("true")
+        );
+        assert!(saved.apply(&input[0]).unwrap().patch().is_noop());
     }
 }
 

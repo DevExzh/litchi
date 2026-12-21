@@ -171,6 +171,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `charSpacingControl`.
+    CharSpacingControl {
+        /// `compressPunctuation`
+        CompressPunctuation => "compressPunctuation",
+        /// `compressPunctuationAndJapaneseKana`
+        CompressPunctuationAndJapaneseKana => "compressPunctuationAndJapaneseKana",
+        /// `doNotCompress`
+        DoNotCompress => "doNotCompress",
+    }
+}
+token_enum! {
     /// The values of `class`.
     Class {
         /// `footnote`
@@ -770,6 +781,21 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `protection`.
+    Protection {
+        /// `none`
+        None => "none",
+        /// `readOnly`
+        ReadOnly => "readOnly",
+        /// `comments`
+        Comments => "comments",
+        /// `trackedChanges`
+        TrackedChanges => "trackedChanges",
+        /// `forms`
+        Forms => "forms",
+    }
+}
+token_enum! {
     /// The values of `alignment.readingOrder`.
     ReadingOrder {
         /// `context`
@@ -778,6 +804,13 @@ token_enum! {
         Ltr => "ltr",
         /// `rtl`
         Rtl => "rtl",
+    }
+}
+token_enum! {
+    /// The values of `recalcFields`.
+    RecalcFields {
+        /// `seq`
+        Seq => "seq",
     }
 }
 token_enum! {
@@ -1411,6 +1444,9 @@ pub mod connector {
 
 pub mod document {
     pub use super::Alignment;
+    pub use super::CharSpacingControl;
+    pub use super::Protection;
+    pub use super::RecalcFields;
 }
 
 pub mod endnote {

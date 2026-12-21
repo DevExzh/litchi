@@ -73,6 +73,18 @@ impl Package {
         Ok(self.opc.get_part(&uri).ok().map(|part| part.blob_arc()))
     }
 
+    /// Read the document preferences from the related settings part alone.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable relationships or invalid settings.
+    pub fn preferences(&self) -> Result<crate::document::Preferences> {
+        let main = self.opc.main_document_part()?;
+        let Some(target) = crate::document::Preferences::target(main.rels())? else {
+            return Ok(Default::default());
+        };
+        crate::document::Preferences::read(self.opc.get_part(&target)?.blob())
+    }
+
     /// The payload of the first internal part the main part relates by a
     /// relationship type ending in `suffix`.
     fn related_xml(&self, suffix: &str) -> Result<Option<Arc<Vec<u8>>>> {

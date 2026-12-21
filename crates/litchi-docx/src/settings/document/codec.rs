@@ -514,16 +514,14 @@ fn parse_setting(
     match element.local_name().as_ref() {
         b"documentProtection" => {
             duplicate(std::mem::replace(&mut seen.document_protection, true));
-            settings.values.set_protected(true);
-            settings.values.set_protection_type(None);
-            if let Some(value) = word_attribute_value(element, b"edit", decoder, resolver)? {
-                settings
-                    .values
-                    .set_protection_type(ProtectionType::from_xml(&value));
-            }
-            if let Some(value) = word_attribute_value(element, b"enforcement", decoder, resolver)? {
-                settings.values.set_protected(parse_on_off_value(&value)?);
-            }
+            let edit = word_attribute_value(element, b"edit", decoder, resolver)?;
+            let enforcement = word_attribute_value(element, b"enforcement", decoder, resolver)?;
+            let (mode, enforced) =
+                DocumentSettings::protection_values(edit.as_deref(), enforcement.as_deref())?;
+            settings
+                .values
+                .set_protection_type(mode)
+                .set_protected(enforced);
         },
         b"trackRevisions" => {
             duplicate(std::mem::replace(&mut seen.track_revisions, true));
@@ -1590,9 +1588,26 @@ fn parse_on_off(
     decoder: Decoder,
     resolver: &NamespaceResolver,
 ) -> Result<bool> {
-    word_attribute_value(element, b"val", decoder, resolver)?
-        .as_deref()
-        .map_or(Ok(true), parse_on_off_value)
+    let value = word_attribute_value(element, b"val", decoder, resolver)?;
+    DocumentSettings::toggle(value.as_deref())
+}
+
+impl DocumentSettings {
+    // The package edit policy treats a present documentProtection marker
+    // without enforcement as enabled, including when edit is absent.
+    pub(crate) fn protection_values(
+        edit: Option<&str>,
+        enforcement: Option<&str>,
+    ) -> Result<(Option<ProtectionType>, bool)> {
+        Ok((
+            edit.and_then(ProtectionType::from_xml),
+            Self::toggle(enforcement)?,
+        ))
+    }
+
+    pub(crate) fn toggle(value: Option<&str>) -> Result<bool> {
+        value.map_or(Ok(true), parse_on_off_value)
+    }
 }
 
 fn parse_on_off_value(value: &str) -> Result<bool> {
