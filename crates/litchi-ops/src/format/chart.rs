@@ -822,6 +822,20 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
     Ok(Some(Some(Line { color, width, dash })))
 }
 
+/// The chart part itself has no indication of a host theme.
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsb"))]
+pub(crate) fn has_theme(package: &litchi_opc::OpcPackage) -> bool {
+    package
+        .iter_parts()
+        .any(|p| p.content_type() == litchi_opc::constants::content_type::OFC_THEME)
+}
+
+fn without_theme(format: &mut SeriesFormat) {
+    if let SeriesFormat::Alpha(v) = *format {
+        *format = SeriesFormat::AlphaWithoutTheme(v);
+    }
+}
+
 /// The admitted values of a chart `add` the two hosts share; geometry and
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
@@ -846,6 +860,18 @@ pub(crate) struct AddProps {
 }
 
 impl AddProps {
+    pub(crate) fn resolve_theme(&mut self, has_theme: impl FnOnce() -> Result<bool>) -> Result<()> {
+        if self
+            .formats
+            .iter()
+            .any(|f| matches!(f, SeriesFormat::Alpha(_)))
+            && !has_theme()?
+        {
+            self.formats.iter_mut().for_each(without_theme);
+        }
+        Ok(())
+    }
+
     /// The entry of a series number, created on its first key.
     fn numbered_entry(&mut self, number: usize) -> &mut Numbered {
         let position = match self
@@ -1882,6 +1908,20 @@ fn not_authored(property: &'static str) -> Error {
 }
 
 impl ChartEdit {
+    pub(crate) fn resolve_theme(&mut self, has_theme: impl FnOnce() -> Result<bool>) -> Result<()> {
+        if self
+            .formats
+            .iter()
+            .any(|(_, _, f)| matches!(f, SeriesFormat::Alpha(_)))
+            && !has_theme()?
+        {
+            for (_, _, f) in &mut self.formats {
+                without_theme(f);
+            }
+        }
+        Ok(())
+    }
+
     /// The spec a rebuild starts from: the chart's own, read from its part.
     pub(crate) fn rebuild(
         &mut self,

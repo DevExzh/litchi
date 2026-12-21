@@ -574,6 +574,13 @@ fn emu(value: Option<Scalar<'_>>) -> Option<i64> {
 }
 
 impl Docx {
+    fn chart_has_theme(&self) -> Result<bool> {
+        Ok(match self.owner() {
+            DocxOwner::Eager(p) => shared::has_theme(p.opc_package()),
+            DocxOwner::Source(p) => shared::has_theme(self.promoted(p)?.opc_package()),
+        })
+    }
+
     /// Add a chart to a paragraph: `/body/p[N]` (or a paragraph in a cell or
     /// a content control).
     pub(super) fn add_chart(
@@ -645,6 +652,7 @@ impl Docx {
                 return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
             }
         }
+        props.resolve_theme(|| self.chart_has_theme())?;
         let spec = props.into_spec()?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
@@ -839,7 +847,7 @@ impl Docx {
         &self,
         editor: DocxEditor,
         chart: &ChartValue,
-        edit: ChartEdit,
+        mut edit: ChartEdit,
         size: (Option<i64>, Option<i64>),
     ) -> Result<Commit> {
         let paragraph = element_path(&chart.paragraph_node(self))?;
@@ -863,6 +871,7 @@ impl Docx {
             .chart_parts(id)
             .map_err(Error::from)?
             .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))?;
+        edit.resolve_theme(|| self.chart_has_theme())?;
         if let Some(edited) = edit.apply(xml, true)? {
             let workbook = match workbook {
                 Some(_) if edited.data_changed || edited.names_changed => {

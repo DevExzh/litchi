@@ -9,7 +9,7 @@ use NamespaceKind::{Chart, Drawing};
 fn sequence(parent: &[u8]) -> &'static str {
     match parent {
         b"ser" => {
-            "idx order tx spPr invertIfNegative pictureOptions marker explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
+            "idx order tx spPr invertIfNegative marker pictureOptions explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
         },
         b"marker" => "symbol size spPr extLst",
         b"spPr" => {
@@ -112,7 +112,22 @@ impl Update<'_> {
                 value = u8::from(v).to_string();
                 "invertIfNegative"
             },
-            F::Alpha(v @ 0..=100_000) => {
+            F::Alpha(v @ 0..=100_000) | F::AlphaWithoutTheme(v @ 0..=100_000) => {
+                if family == b"scatterChart"
+                    && self.find(group, "scatterStyle", Chart).is_some_and(|i| {
+                        self.doc
+                            .attribute_from(self.xml, i, b"val")
+                            .ok()
+                            .flatten()
+                            .as_deref()
+                            == Some(b"marker")
+                    })
+                {
+                    return Err(Error::Invalid(
+                        "series transparency needs a visible line on a marker-only scatter chart"
+                            .into(),
+                    ));
+                }
                 value = v.to_string();
                 if line || matches!(family, b"line3DChart" | b"stockChart") {
                     "spPr ln solidFill srgbClr alpha"
@@ -242,6 +257,9 @@ impl Update<'_> {
                 }
                 if !last {
                     if name == "solidFill" && node.local != b"solidFill" {
+                        if family == b"scatterChart" && node.local == b"noFill" {
+                            return Err(Error::Invalid("series transparency is unavailable for a scatter series with no line".into()));
+                        }
                         return Err(invalid());
                     }
                     parent = i;
@@ -282,7 +300,7 @@ impl Update<'_> {
             if !body.is_empty() {
                 missing.pop();
             }
-            for tag in missing.into_iter().rev() {
+            for mut tag in missing.into_iter().rev() {
                 let attributes = if tag == "srgbClr" {
                     // A workbook can have no theme. Use the Office accent palette
                     // only for an implicit color, keeping any existing color node.
@@ -293,10 +311,13 @@ impl Update<'_> {
                         .doc
                         .attribute_from(self.xml, order, b"val")?
                         .ok_or_else(invalid)?;
-                    format!(
-                        r#" val="{}""#,
-                        ACCENTS[parse_u32(&order)? as usize % ACCENTS.len()]
-                    )
+                    let slot = parse_u32(&order)? as usize % ACCENTS.len();
+                    if matches!(change, F::AlphaWithoutTheme(_)) {
+                        format!(r#" val="{}""#, ACCENTS[slot])
+                    } else {
+                        tag = "schemeClr";
+                        format!(r#" val="accent{}""#, slot + 1)
+                    }
                 } else if body.is_empty() {
                     format!(r#" {attr}="{value}""#)
                 } else {

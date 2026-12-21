@@ -245,3 +245,43 @@ fn inapplicable_chart_defaults_remain_accepted() {
         assert_eq!(added.to_bytes().unwrap(), changed.to_bytes().unwrap());
     }
 }
+
+fn xml(file: &File, uri: &str) -> String {
+    use litchi_opc::{OpcPackage, PackURI};
+    let package = OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let part = package.get_part(&PackURI::new(uri).unwrap()).unwrap();
+    String::from_utf8(part.blob().to_vec()).unwrap()
+}
+
+#[test]
+fn implicit_colors_follow_the_host_theme() {
+    let slides =
+        open_bytes(include_bytes!("../../../test-data/ooxml/pptx/line-chart.pptx").to_vec())
+            .unwrap();
+    let before = xml(&slides, "/ppt/theme/theme1.xml");
+    assert!(before.contains(r#"<a:accent1><a:srgbClr val="4F81BD"/>"#));
+    let changed = slides
+        .set("/slide[1]/chart[1]", props! {Key::wire("transparency")=>50})
+        .unwrap();
+    assert_eq!(xml(&changed, "/ppt/theme/theme1.xml"), before);
+    let part = xml(&changed, "/ppt/charts/chart1.xml");
+    assert!(part.contains(r#"<a:schemeClr val="accent1"><a:alpha val="50000"/>"#));
+    assert!(!part.contains("4472C4"));
+
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/Sheet1", chart("line").prop(Key::wire("transparency"), 30))
+        .unwrap()
+        .file;
+    assert!(
+        xml(&book, "/xl/charts/chart1.xml")
+            .contains(r#"<a:srgbClr val="4472C4"><a:alpha val="70000"/>"#)
+    );
+    let changed = book
+        .set("/Sheet1/chart[1]", props! {Key::wire("transparency")=>50})
+        .unwrap();
+    assert!(
+        xml(&changed, "/xl/charts/chart1.xml")
+            .contains(r#"<a:srgbClr val="ED7D31"><a:alpha val="50000"/>"#)
+    );
+}

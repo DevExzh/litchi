@@ -167,6 +167,9 @@ impl Pptx {
                 Ok(())
             })?;
         }
+        let source = self.editable_owner()?;
+        let base = eager(&source, self.0.ooxml_limits)?;
+        props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
         let spec = props.into_spec()?;
         let bounds = (
             geometry[0].unwrap_or(DEFAULT_BOUNDS.0),
@@ -183,8 +186,6 @@ impl Pptx {
             .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Chart))
             .count();
         let name = name.unwrap_or_else(|| format!("Chart {}", ordinal + 1));
-        let source = self.editable_owner()?;
-        let base = eager(&source, self.0.ooxml_limits)?;
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
@@ -288,7 +289,7 @@ impl Pptx {
     fn publish_chart(
         &self,
         tree: &TreeItem,
-        edit: ChartEdit,
+        mut edit: ChartEdit,
         geometry: [Option<i64>; 4],
         limits: &SemanticLimits,
     ) -> Result<Commit> {
@@ -335,6 +336,7 @@ impl Pptx {
             )?;
         }
         let (xml, workbook) = native.chart(slide as usize, position)?;
+        edit.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
         if let Some(edited) = edit.apply(xml, true)? {
             // The embedded workbook follows a data or series-name edit when
             // the chart refers to the authored layout; a data edit of any

@@ -779,6 +779,12 @@ impl Xlsx {
         }
         numbers.sort_unstable();
         numbers.dedup();
+        props.resolve_theme(|| {
+            Ok(match &self.0.owner {
+                super::XlsxOwner::Source(w) => w.has_theme()?,
+                super::XlsxOwner::Eager(p) => p.has_theme()?,
+            })
+        })?;
         let mut spec = props.into_spec()?;
         for (number, reference, _) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
@@ -1372,7 +1378,7 @@ impl Xlsx {
         &self,
         sheet: usize,
         item: &ChartItem,
-        edit: ChartEdit,
+        mut edit: ChartEdit,
         geometry: [Option<u32>; 4],
         limits: &SemanticLimits,
     ) -> Result<Commit> {
@@ -1417,6 +1423,7 @@ impl Xlsx {
                 ));
             }
         }
+        edit.resolve_theme(|| Ok(source.has_theme()?))?;
         if let Some(edited) = edit.apply(xml, false)? {
             native.set(sheet, item.chart as usize, edited.xml)?;
         }

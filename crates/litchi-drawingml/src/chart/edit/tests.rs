@@ -229,7 +229,7 @@ fn series_insertions_follow_schema_order_and_keep_extensions() {
 fn alpha_supplies_a_color_without_replacing_existing_theme_choices() {
     use super::SeriesFormat;
     let mut edit = Package::from_xml(CHART).unwrap().edit();
-    edit.format_series(None, SeriesFormat::Alpha(80_000))
+    edit.format_series(None, SeriesFormat::AlphaWithoutTheme(80_000))
         .unwrap();
     let commit = edit.commit().unwrap();
     let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();

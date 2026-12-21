@@ -56,6 +56,8 @@ pub enum SeriesFormat {
     Shadow(Option<(crate::color::Rgb, u32, u32, u32, u32)>),
     /// Fill opacity in thousandths of a percent.
     Alpha(u32),
+    /// Opacity for a host with no theme part. Implicit colors use the Office RGB palette.
+    AlphaWithoutTheme(u32),
     /// Smooth interpolation of lines.
     Smooth(bool),
     /// Invert the fill of negative points.

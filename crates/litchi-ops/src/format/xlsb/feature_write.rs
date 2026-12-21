@@ -658,6 +658,7 @@ impl Xlsb {
                 drawing,
                 limits.max_snapshot_bytes()
             ))?;
+            changes.resolve_theme(|| Ok(shared::has_theme(base.opc_package())))?;
             edit.update_matching_chart(node.sheet_position(), item.part.digest, |editor| {
                 changes.apply_series(editor).map_err(|(_, e)| e)
             })
