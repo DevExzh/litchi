@@ -127,7 +127,13 @@ fn table_width(text: &str) -> Option<direct::Width> {
 /// Use the actual setter and serializer for large tags, including both
 /// slots written by the Latin font shorthand.
 fn replayable_tag(prior: &crate::Props<'_>, key: &str, value: &crate::PropValue<'_>) -> bool {
-    let font = key.starts_with("font");
+    let prefix = if key.starts_with("markRPr.") {
+        "markRPr."
+    } else {
+        ""
+    };
+    let name = &key[prefix.len()..];
+    let font = name.starts_with("font");
     let same_tag = |k: &str| {
         if font {
             k == "font" || k.starts_with("font.")
@@ -137,9 +143,9 @@ fn replayable_tag(prior: &crate::Props<'_>, key: &str, value: &crate::PropValue<
     };
     let fields = prior
         .iter()
-        .map(|(k, v)| (k.as_str(), v))
+        .filter_map(|(k, v)| Some((k.as_str().strip_prefix(prefix)?, v)))
         .filter(|(k, _)| same_tag(k))
-        .chain(std::iter::once((key, value)));
+        .chain(std::iter::once((name, value)));
     // Four family slots at six bytes per input byte still leave over
     // a megabyte for tag syntax and the bounded theme and hint tokens.
     if fields
@@ -181,7 +187,7 @@ pub(crate) fn replayable_property(
             .as_text()
             .is_some_and(|s| direct::validate_attribute_size(s).is_ok())
     };
-    match (element, key) {
+    match (element, key.strip_prefix("markRPr.").unwrap_or(key)) {
         (
             Run | Paragraph | Hyperlink,
             "font" | "font.ascii" | "font.hAnsi" | "font.latin" | "font.ea" | "font.cs"
@@ -195,6 +201,11 @@ pub(crate) fn replayable_property(
             Run | Paragraph | Hyperlink,
             "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
         ) => replayable_tag(prior, key, value),
+        (Paragraph, "rStyle") => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
+        (Paragraph, "kern") => matches!(value, crate::PropValue::Int(0..=MAX_MARK_KERN)),
+        (Paragraph, "tabs") => {
+            matches!(value, crate::PropValue::List(items) if tab_stops(Some(Scalar::List(items))).is_ok())
+        },
         (Hyperlink, "tooltip") => attribute(),
         // Table alternative text also has an independent physical write limit.
         (Table, "caption" | "description") => {
@@ -342,6 +353,25 @@ pub(crate) enum Setter {
     ParagraphHangingChars,
     ParagraphLeftChars,
     ParagraphRightChars,
+    ParagraphTabs,
+    ParagraphSuppressLineNumbers,
+    ParagraphSuppressAutoHyphens,
+    ParagraphKinsoku,
+    ParagraphWordWrap,
+    ParagraphOverflowPunct,
+    ParagraphTopLinePunct,
+    ParagraphAutoSpaceDE,
+    ParagraphAutoSpaceDN,
+    ParagraphAdjustRightInd,
+    ParagraphSnapToGrid,
+    ParagraphMirrorIndents,
+    ParagraphSuppressOverlap,
+    ParagraphTextDirection,
+    ParagraphTextAlignment,
+    ParagraphTextboxTightWrap,
+    ParagraphMark(u8),
+    ParagraphMarkRtl,
+    ParagraphMarkKern,
     ParagraphKeepNext,
     ParagraphKeepLines,
     ParagraphPageBreakBefore,
@@ -660,6 +690,78 @@ impl Setter {
                 }
                 Ok(())
             },
+            Self::ParagraphTabs => {
+                paragraph.tabs = tab_stops(value)?;
+                Ok(())
+            },
+            Self::ParagraphSuppressLineNumbers => {
+                set_bool(&mut paragraph.suppress_line_numbers, value)
+            },
+            Self::ParagraphSuppressAutoHyphens => {
+                set_bool(&mut paragraph.suppress_auto_hyphens, value)
+            },
+            Self::ParagraphKinsoku => set_bool(&mut paragraph.kinsoku, value),
+            Self::ParagraphWordWrap => set_bool(&mut paragraph.word_wrap, value),
+            Self::ParagraphOverflowPunct => set_bool(&mut paragraph.overflow_punctuation, value),
+            Self::ParagraphTopLinePunct => set_bool(&mut paragraph.top_line_punctuation, value),
+            Self::ParagraphAutoSpaceDE => {
+                set_bool(&mut paragraph.auto_space_east_asian_latin, value)
+            },
+            Self::ParagraphAutoSpaceDN => {
+                set_bool(&mut paragraph.auto_space_east_asian_numbers, value)
+            },
+            Self::ParagraphAdjustRightInd => set_bool(&mut paragraph.adjust_right_indent, value),
+            Self::ParagraphSnapToGrid => set_bool(&mut paragraph.snap_to_grid, value),
+            Self::ParagraphMirrorIndents => set_bool(&mut paragraph.mirror_indents, value),
+            Self::ParagraphSuppressOverlap => set_bool(&mut paragraph.suppress_overlap, value),
+            Self::ParagraphTextDirection => {
+                paragraph.text_direction = token(value)?
+                    .map(|v| {
+                        direct::TextDirection::from_xml(v)
+                            .ok_or_else(|| invalid("invalid textDirection"))
+                    })
+                    .transpose()?;
+                Ok(())
+            },
+            Self::ParagraphTextAlignment => {
+                paragraph.text_alignment = token(value)?
+                    .map(|v| {
+                        direct::TextAlignment::from_xml(v)
+                            .ok_or_else(|| invalid("invalid textAlignment"))
+                    })
+                    .transpose()?;
+                Ok(())
+            },
+            Self::ParagraphTextboxTightWrap => {
+                paragraph.textbox_tight_wrap = token(value)?
+                    .map(|v| {
+                        direct::TextboxTightWrap::from_xml(v)
+                            .ok_or_else(|| invalid("invalid textboxTightWrap"))
+                    })
+                    .transpose()?;
+                Ok(())
+            },
+            Self::ParagraphMark(_) | Self::ParagraphMarkRtl | Self::ParagraphMarkKern => {
+                if value.is_none() && paragraph.mark.is_none() {
+                    return Ok(());
+                }
+                // The native editor can see any revision markers and
+                // prunes the container only when it really is empty.
+                let mark = paragraph.mark.get_or_insert_default();
+                if let Self::ParagraphMark(index) = self {
+                    let Some(crate::registry::Access::SetAndAdd(setter)) =
+                        super::spec::RUN_REGISTRY.access(usize::from(index))
+                    else {
+                        return Err(unsupported("unknown paragraph mark property"));
+                    };
+                    setter.apply_run(mark, value)
+                } else if self == Self::ParagraphMarkRtl {
+                    set_bool(&mut mark.right_to_left, value)
+                } else {
+                    mark.kerning = value.map(int).transpose()?.map(direct::HalfPoints);
+                    Ok(())
+                }
+            },
             Self::ParagraphKeepNext => set_bool(&mut paragraph.keep_next, value),
             Self::ParagraphKeepLines => set_bool(&mut paragraph.keep_lines, value),
             Self::ParagraphPageBreakBefore => set_bool(&mut paragraph.page_break_before, value),
@@ -841,6 +943,55 @@ impl Setter {
             _ => Err(unsupported("the setter does not target run properties")),
         }
     }
+}
+
+// The largest Word font size is 819 points. The kerning threshold uses half-points.
+pub(super) const MAX_MARK_KERN: i64 = 1638;
+
+// ECMA-376 §17.3.1.37 and §17.3.1.38. Bare positions are signed twips.
+// The optional kind and leader preserve existing stops in dump and replay.
+fn tab_stop(text: &str) -> Result<direct::TabStop> {
+    use direct::{TabKind, TabLeader, TabStop, Twips};
+    let bad = || invalid("expected a tab stop in twips[:kind[:leader]]");
+    let mut parts = text.trim().split(':');
+    let position = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
+    // Word limits custom stops to 22 inches either side of the origin
+    // ([MS-OI29500] 2.1.61).
+    if !(-31_680..=31_680).contains(&position) {
+        return Err(invalid(
+            "tab position must be between -31680 and 31680 twips",
+        ));
+    }
+    let kind = TabKind::from_xml(parts.next().unwrap_or("start")).ok_or_else(bad)?;
+    let mut tab = TabStop::new(kind, Twips(position));
+    if let Some(leader) = parts.next() {
+        tab.leader = Some(TabLeader::from_xml(leader).ok_or_else(bad)?);
+    }
+    if parts.next().is_some() {
+        return Err(bad());
+    }
+    Ok(tab)
+}
+
+fn tab_stops(value: Option<Scalar<'_>>) -> Result<Option<Vec<direct::TabStop>>> {
+    let mut stops = match value {
+        // CT_Tabs requires at least one child (ECMA-376 §17.3.1.38).
+        None | Some(Scalar::List([])) => return Ok(None),
+        Some(Scalar::Text(text)) => text.split(',').map(tab_stop).collect::<Result<Vec<_>>>()?,
+        Some(Scalar::List(items)) => items
+            .iter()
+            .map(|s| tab_stop(s))
+            .collect::<Result<Vec<_>>>()?,
+        _ => return Err(invalid("expected a list of tab stops")),
+    };
+    stops.sort_unstable_by_key(|stop| stop.position.0);
+    if stops
+        .windows(2)
+        .any(|pair| pair[0].position == pair[1].position)
+    {
+        return Err(invalid("tab positions must be distinct"));
+    }
+    Ok(Some(stops))
 }
 
 /// A direct paragraph border in `w:pBdr`.
