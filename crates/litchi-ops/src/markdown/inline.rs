@@ -116,6 +116,8 @@ pub(super) struct ImageBudget {
     remaining: Cell<u64>,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
+    /// Distinct sources can produce identical files after conversion.
+    asset_indices: RefCell<HashMap<u64, usize>>,
     /// The image references already built, by the length and two keyed
     /// hashes of their source bytes.
     uris: RefCell<HashMap<(usize, u64, u64), Rc<String>>>,
@@ -143,6 +145,7 @@ impl ImageBudget {
             remaining: Cell::new(limit),
             export: None,
             assets: RefCell::default(),
+            asset_indices: RefCell::default(),
             uris: RefCell::new(HashMap::new()),
             hashers: (RandomState::new(), RandomState::new()),
         }
@@ -220,48 +223,55 @@ impl ImageBudget {
         if self.export.is_some() && bytes.is_empty() {
             return None;
         }
-        let next = self.assets.borrow().len() + 1;
-        let path = |mime: &str| {
-            let ext = match mime {
-                "image/svg+xml" => "svg",
-                "image/x-wmf" => "wmf",
-                "image/x-emf" => "emf",
-                "image/x-pict" => "pict",
-                "image/jpeg" => "jpg",
-                "image/tiff" => "tiff",
-                "image/png" => "png",
-                "image/bmp" => "bmp",
-                "image/gif" => "gif",
-                _ => "bin",
-            };
-            format!("assets/image{next}.{ext}")
-        };
-        let fits = |mime: &str, len: usize| {
-            let cost = if export.external_images {
-                len.saturating_add(path(mime).len()) as u64
-            } else {
-                data_uri_len(mime, len)
-            };
-            cost <= self.remaining.get()
-        };
-        let converted = export
-            .convert_image
-            .filter(|_| mime.starts_with("image/x-"))
-            .and_then(|convert| convert(mime, &bytes))
-            .filter(|(mime, data)| !data.is_empty() && fits(mime, data.len()));
-        let (mime, bytes) = match converted {
-            Some((mime, data)) => (mime, std::borrow::Cow::Owned(data)),
-            None if fits(mime, bytes.len()) => (mime, bytes),
-            None => return None,
-        };
-        if !export.external_images {
-            return Some(data_uri(mime, &bytes));
+        if mime.starts_with("image/x-")
+            && let Some(convert) = export.convert_image
+            && let Some((kind, data)) = convert(mime, &bytes)
+            && !data.is_empty()
+            && let Some(uri) =
+                self.store(kind, std::borrow::Cow::Owned(data), export.external_images)
+        {
+            return Some(uri);
         }
-        let path = path(mime);
+        self.store(mime, bytes, export.external_images)
+    }
+
+    fn store(
+        &self,
+        mime: &str,
+        bytes: std::borrow::Cow<'_, [u8]>,
+        external: bool,
+    ) -> Option<String> {
+        if !external {
+            return (data_uri_len(mime, bytes.len()) <= self.remaining.get())
+                .then(|| data_uri(mime, &bytes));
+        }
+        let hash = self.hashers.0.hash_one(bytes.as_ref());
+        let mut indices = self.asset_indices.borrow_mut();
+        let mut assets = self.assets.borrow_mut();
+        if let Some(&index) = indices.get(&hash)
+            && assets[index].1 == bytes.as_ref()
+        {
+            return Some(assets[index].0.clone());
+        }
+        let ext = match mime {
+            "image/svg+xml" => "svg",
+            "image/x-wmf" => "wmf",
+            "image/x-emf" => "emf",
+            "image/x-pict" => "pict",
+            "image/jpeg" => "jpg",
+            "image/tiff" => "tiff",
+            "image/png" => "png",
+            "image/bmp" => "bmp",
+            "image/gif" => "gif",
+            _ => "bin",
+        };
+        let path = format!("assets/image{}.{ext}", assets.len() + 1);
+        if bytes.len().saturating_add(path.len()) as u64 > self.remaining.get() {
+            return None;
+        }
         self.spend(bytes.len());
-        self.assets
-            .borrow_mut()
-            .push((path.clone(), bytes.into_owned()));
+        indices.insert(hash, assets.len());
+        assets.push((path.clone(), bytes.into_owned()));
         Some(path)
     }
 }
@@ -637,6 +647,26 @@ mod tests {
         assert!(image().is_placeholder());
         assert_eq!(text, format!("![logo](<{path}>)").repeat(2));
         assert_eq!(budget.into_assets(), [(path.to_owned(), b"abc".to_vec())]);
+    }
+
+    #[test]
+    fn distinct_sources_share_identical_converted_bytes() {
+        let mut budget = ImageBudget::with_limit(2 * 17 + 3);
+        budget.export = Some(crate::markdown::MarkdownExport {
+            external_images: true,
+            convert_image: Some(|_, _| Some(("image/png", b"abc".to_vec()))),
+            ..Default::default()
+        });
+        let mut text = String::new();
+        for source in [b"one", b"two"] {
+            budget
+                .image(String::new(), None, "image/x-wmf", source, |_, bytes| {
+                    Some(Cow::Borrowed(bytes))
+                })
+                .write(&mut text);
+        }
+        assert_eq!(text, "![](<assets/image1.png>)".repeat(2));
+        assert_eq!(budget.into_assets().len(), 1);
     }
 
     #[test]
