@@ -534,6 +534,43 @@ fn shared_chart_axes_round_trip() {
 
 #[cfg(feature = "xlsb")]
 #[test]
+fn binary_chart_batches_axis_fill_and_series_changes() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb");
+    let book = ok(litchi_ops::open_bytes(bytes.to_vec()));
+    let chart = "/Line_013/chart[1]";
+    let axis = "/Line_013/chart[1]/axis[@role=value]";
+    let series = "/Line_013/chart[1]/series[1]";
+    let mut mixed = BatchItem::new("set");
+    mixed.path = Some(chart.into());
+    mixed.props = Some(
+        Props::new()
+            .with(Key::wire("axisMin"), 1)
+            .with(Key::wire("axisFont"), "11:447711:Calibri")
+            .with(Key::wire("chartFill"), "FFEEDD")
+            .with(Key::wire("markerColor"), "114477"),
+    );
+    let mut label = BatchItem::new("set");
+    label.path = Some(chart.into());
+    label.props = Some(Props::new().with(Key::wire("labelFont.name"), "Arial"));
+    let commit = ok(book.batch([mixed, label], BatchMode::Atomic));
+    let read = reopen(commit.file(), true);
+    for (path, key, expected) in [
+        (axis, "min", "1"),
+        (axis, "axisFont", "Calibri"),
+        (chart, "chartFill", "#FFEEDD"),
+        (chart, "labelFont.name", "Arial"),
+        (series, "markerColor", "#114477"),
+    ] {
+        assert_eq!(prop(&read, path, key).as_deref(), Some(expected), "{key}");
+    }
+    let original = ok(commit.patch().inverse().apply(commit.file()));
+    assert_eq!(original.to_bytes().unwrap(), book.to_bytes().unwrap());
+}
+
+#[cfg(feature = "xlsb")]
+#[test]
 fn binary_chart_uses_drawingml_axis_properties() {
     use litchi_ops::Key;
     let bytes =

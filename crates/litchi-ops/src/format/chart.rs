@@ -467,6 +467,7 @@ const SERIES_AND_AXIS: [(FormatKey, PropSpec); 31] = [
 ];
 
 const TEXT_START: usize = SERIES_AND_AXIS.len() + CORE_FORMATS.len();
+#[cfg(feature = "xlsb")]
 pub(crate) const EXTRA_COUNT: usize = SERIES_AND_AXIS.len() + formatting::ROWS.len();
 
 /// XLSB exposes the same series, axis and text fields without the authoring options.
@@ -2838,6 +2839,33 @@ fn same_references(left: &Chart, right: &Chart) -> bool {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_axis_fast_path_excludes_chart_paint() {
+        let xml = Spec::new(Variant::new(Kind::Column))
+            .with_categories(["A", "B"])
+            .with_series(Series::new("Sales", vec![1.0, 2.0]))
+            .to_xml(None)
+            .unwrap();
+        let summary = Summary::read(&xml).unwrap();
+        let mut edit = ChartEdit::default();
+        edit.format(
+            &summary,
+            FormatKey::AxisMax,
+            "axisMax",
+            Some(Scalar::Number(20.0)),
+        )
+        .unwrap();
+        assert!(edit.authored_axis_edit(&xml).is_some());
+        let fill = FormatKey::Formatting(formatting::Field::ChartFill);
+        edit.format(&summary, fill, "chartFill", Some(Scalar::Text("ABCDEF")))
+            .unwrap();
+        assert!(edit.authored_axis_edit(&xml).is_none());
+        let edited = edit.apply(xml, false).unwrap().unwrap();
+        let result = Summary::read(&edited.xml).unwrap();
+        assert_eq!(result.format(fill).unwrap().to_string(), "#ABCDEF");
+        assert_eq!(result.format(FormatKey::AxisMax).unwrap().to_string(), "20");
+    }
 
     #[test]
     fn drawingml_native_errors_keep_typed_budget_and_replay_codes() {
