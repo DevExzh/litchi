@@ -403,7 +403,7 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.hint`.
+    /// The values of `font.hint`, `markRPr.font.hint`.
     Hint {
         /// `default`
         Default => "default",
@@ -577,6 +577,86 @@ token_enum! {
         ContentLocked => "contentLocked",
         /// `sdtContentLocked`
         SdtContentLocked => "sdtContentLocked",
+    }
+}
+token_enum! {
+    /// The values of `markRPr.highlight`.
+    MarkRPrHighlight {
+        /// `black`
+        Black => "black",
+        /// `blue`
+        Blue => "blue",
+        /// `cyan`
+        Cyan => "cyan",
+        /// `green`
+        Green => "green",
+        /// `magenta`
+        Magenta => "magenta",
+        /// `red`
+        Red => "red",
+        /// `yellow`
+        Yellow => "yellow",
+        /// `white`
+        White => "white",
+        /// `darkBlue`
+        DarkBlue => "darkBlue",
+        /// `darkCyan`
+        DarkCyan => "darkCyan",
+        /// `darkGreen`
+        DarkGreen => "darkGreen",
+        /// `darkMagenta`
+        DarkMagenta => "darkMagenta",
+        /// `darkRed`
+        DarkRed => "darkRed",
+        /// `darkYellow`
+        DarkYellow => "darkYellow",
+        /// `darkGray`
+        DarkGray => "darkGray",
+        /// `lightGray`
+        LightGray => "lightGray",
+        /// `none`
+        None => "none",
+    }
+}
+token_enum! {
+    /// The values of `markRPr.underline`.
+    MarkRPrUnderline {
+        /// `none`
+        None => "none",
+        /// `single`
+        Single => "single",
+        /// `words`
+        Words => "words",
+        /// `double`
+        Double => "double",
+        /// `thick`
+        Thick => "thick",
+        /// `dotted`
+        Dotted => "dotted",
+        /// `dottedHeavy`
+        DottedHeavy => "dottedHeavy",
+        /// `dash`
+        Dash => "dash",
+        /// `dashedHeavy`
+        DashedHeavy => "dashedHeavy",
+        /// `dashLong`
+        DashLong => "dashLong",
+        /// `dashLongHeavy`
+        DashLongHeavy => "dashLongHeavy",
+        /// `dotDash`
+        DotDash => "dotDash",
+        /// `dashDotHeavy`
+        DashDotHeavy => "dashDotHeavy",
+        /// `dotDotDash`
+        DotDotDash => "dotDotDash",
+        /// `dashDotDotHeavy`
+        DashDotDotHeavy => "dashDotDotHeavy",
+        /// `wave`
+        Wave => "wave",
+        /// `wavyHeavy`
+        WavyHeavy => "wavyHeavy",
+        /// `wavyDouble`
+        WavyDouble => "wavyDouble",
     }
 }
 token_enum! {
@@ -824,6 +904,21 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `textAlignment`.
+    TextAlignment {
+        /// `top`
+        Top => "top",
+        /// `center`
+        Center => "center",
+        /// `baseline`
+        Baseline => "baseline",
+        /// `bottom`
+        Bottom => "bottom",
+        /// `auto`
+        Auto => "auto",
+    }
+}
+token_enum! {
     /// The values of `textDirection`.
     TextDirection {
         /// `tb`
@@ -867,7 +962,22 @@ token_enum! {
     }
 }
 token_enum! {
-    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`.
+    /// The values of `textboxTightWrap`.
+    TextboxTightWrap {
+        /// `none`
+        None => "none",
+        /// `allLines`
+        AllLines => "allLines",
+        /// `firstAndLastLine`
+        FirstAndLastLine => "firstAndLastLine",
+        /// `firstLineOnly`
+        FirstLineOnly => "firstLineOnly",
+        /// `lastLineOnly`
+        LastLineOnly => "lastLineOnly",
+    }
+}
+token_enum! {
+    /// The values of `font.asciiTheme`, `font.csTheme`, `font.eaTheme`, `font.hAnsiTheme`, `markRPr.font.asciiTheme`, `markRPr.font.csTheme`, `markRPr.font.eaTheme`, `markRPr.font.hAnsiTheme`.
     ThemeFont {
         /// `majorEastAsia`
         MajorEastAsia => "majorEastAsia",
@@ -1373,7 +1483,12 @@ pub mod paragraph {
     pub use super::Hint;
     pub use super::LineRule;
     pub use super::ListStyle;
+    pub use super::MarkRPrHighlight;
+    pub use super::MarkRPrUnderline;
     pub use super::Strike;
+    pub use super::TextAlignment;
+    pub use super::TextDirection;
+    pub use super::TextboxTightWrap;
     pub use super::ThemeFont;
     pub use super::Underline;
 }

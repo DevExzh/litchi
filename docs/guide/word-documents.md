@@ -59,6 +59,13 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
+keys format the paragraph mark independently of the text runs. Use `tabs` to
+replace the direct tab stops. It accepts comma-separated positions in twips
+(`720,1440`) or a list of strings. The readback list keeps the alignment and
+leader when present, for example `["720", "1440:decimal:dot"]`. Bare positions
+use `start` alignment. Set a property to `null` to remove the direct setting.
+
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision

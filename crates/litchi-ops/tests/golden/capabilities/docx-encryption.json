@@ -899,6 +899,376 @@
           "set": true,
           "get": true
         },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressLineNumbers": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressAutoHyphens": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "wordWrap": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "topLinePunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDN": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "adjustRightInd": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mirrorIndents": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressOverlap": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "tb",
+            "rl",
+            "lr",
+            "tbV",
+            "rlV",
+            "lrV",
+            "btLr",
+            "lrTb",
+            "lrTbV",
+            "tbLrV",
+            "tbRl",
+            "tbRlV"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textAlignment": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "baseline",
+            "bottom",
+            "auto"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textboxTightWrap": {
+          "type": "enum",
+          "values": [
+            "none",
+            "allLines",
+            "firstAndLastLine",
+            "firstLineOnly",
+            "lastLineOnly"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.rtl": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.kern": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.strike": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.rStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.highlight": {
+          "type": "enum",
+          "values": [
+            "black",
+            "blue",
+            "cyan",
+            "green",
+            "magenta",
+            "red",
+            "yellow",
+            "white",
+            "darkBlue",
+            "darkCyan",
+            "darkGreen",
+            "darkMagenta",
+            "darkRed",
+            "darkYellow",
+            "darkGray",
+            "lightGray",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.hint": {
+          "type": "enum",
+          "values": [
+            "default",
+            "eastAsia",
+            "cs"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.charSpacing": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markRPr.lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,
