@@ -473,7 +473,7 @@ pub(crate) fn series_kind(name: &str) -> bool {
         .any(|v| name.eq_ignore_ascii_case(v))
 }
 
-pub(super) type RangeReader<'a> = dyn FnMut(&str, &'static str) -> Result<(String, String)> + 'a;
+type RangeReader<'a> = dyn FnMut(&str, &'static str) -> Result<(String, String)> + 'a;
 
 impl ChartEdit {
     pub(crate) fn append(
@@ -562,16 +562,13 @@ impl ChartEdit {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Extra {
-    pub(super) sizes: Option<String>,
-    pub(super) reference: Option<String>,
-    pub(super) categories: Option<String>,
+struct Extra {
+    sizes: Option<String>,
+    reference: Option<String>,
+    categories: Option<String>,
 }
 impl Extra {
-    pub(super) fn is_empty(&self) -> bool {
-        self.sizes.is_none() && self.reference.is_none() && self.categories.is_none()
-    }
-    pub(super) fn apply(
+    fn apply(
         self,
         mut spec: Spec,
         index: usize,

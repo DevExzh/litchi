@@ -103,18 +103,24 @@ Marker size and line width use points. Set `transparency=30` on the chart
 for 30 percent transparency. The series reports `alpha` as 70000.
 
 Append a `series` with `values` to an authored chart. For bubbles, supply
-one `bubbleSize` per value. The chart creation keys include
-`series1.categories`, `series1.bubbleSize` and `series1.bubbleSizeRef`.
+one `bubbleSize` per value on the new series. Use `categories` on the
+series to override its category labels.
 Excel reads a single row or column of worksheet cells for a bubble size
 reference. Word and PowerPoint generate a workbook on `Sheet1` and accept
 an explicit size reference only with matching literal sizes in the generated
-column, such as `Sheet1!$C$2:$C$4` for three points of the first series.
+column, such as `Sheet1!$F$2:$F$4` for three points of the second series.
 
 The properties `nameRef`, `valuesRef`, `categoriesRef` and `bubbleSizeRef`
 report worksheet formulas. Direct changes to those formulas are refused.
 To override a single series' categories independently of its siblings,
 set a comma-separated list on the series. This replaces its reference with
-literal labels. Appending a series or assigning `secondaryAxis` requires a
+literal labels. In DOCX and PPTX the embedded workbook keeps the original
+column. Opening **Edit Data** can therefore show different labels.
+
+Pie and doughnut charts can have a separate fill or outline for each slice.
+Those point styles override series transparency and outline settings.
+
+Appending a series or assigning `secondaryAxis` requires a
 chart that can be rebuilt without losing formatting.
 
 ## Photo albums in binary PowerPoint files

@@ -354,17 +354,13 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     }
     let mut dotted = 0;
     while dotted < shared::DOTTED_SERIES_PROPS.len() {
-        let field = shared::SERIES_FIELDS[dotted % 6];
-        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
+        let field = shared::SERIES_FIELDS[dotted % 3];
+        let setter = ChartSetter::Dotted((dotted / 3) as u8, field);
         entries[CHART_DOTTED_START + dotted] = entry(
             shared::DOTTED_SERIES_PROPS[dotted],
             // A series' name, values and color are also settable on the
             // chart (OfficeCLI's chart-level `set`).
-            if field.add_only() {
-                Access::Add(setter)
-            } else {
-                Access::SetAndAdd(setter)
-            },
+            Access::SetAndAdd(setter),
             Constraint::NotEmpty,
             false,
         );
@@ -724,7 +720,7 @@ impl Xlsx {
                         let number = usize::from(number) + 1;
                         let value = text(scalar).unwrap_or_default();
                         staged.add(value.len(), entry.spec.name)?;
-                        if field != shared::SeriesField::Color && !field.add_only() {
+                        if field != shared::SeriesField::Color {
                             numbers.push(number);
                         }
                         if field == shared::SeriesField::Values && is_range(&value) {
@@ -805,11 +801,7 @@ impl Xlsx {
         }
         numbers.sort_unstable();
         numbers.dedup();
-        let mut spec = props.into_spec_with_ranges(Some(&mut |range, key| {
-            Self::admit_series_range(range, key, &mut expanded, &staged)?;
-            let package = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-            self.series_range(&package, sheet, range, key, &mut staged)
-        }))?;
+        let mut spec = props.into_spec()?;
         for (number, reference, _) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             spec = spec.with_series_reference(index, reference, None);

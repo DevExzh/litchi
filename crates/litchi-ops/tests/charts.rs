@@ -830,7 +830,7 @@ fn warn_mode_failures_carry_the_skipped_properties() {
             litchi_ops::Props::new()
                 .with(litchi_ops::Key::wire("chartType"), "column")
                 .with(litchi_ops::Key::wire("series1.trendline"), "linear")
-                .with(litchi_ops::Key::wire("series1.lineStyle"), "dotted"),
+                .with(litchi_ops::Key::wire("series1.categories"), "Sheet1!A2:A3"),
         );
         let error = source.apply_with(&item, &warn).unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
@@ -850,13 +850,13 @@ fn warn_mode_failures_carry_the_skipped_properties() {
                 ),
                 (
                     Code::UnsupportedProperty,
-                    Some("series1.lineStyle"),
+                    Some("series1.categories"),
                     Some(0)
                 ),
             ]
         );
         assert!(error.to_string().contains(
-            "(after skipping unsupported properties: series1.trendline, series1.lineStyle)"
+            "(after skipping unsupported properties: series1.trendline, series1.categories)"
         ));
         assert_eq!(source.to_bytes().unwrap(), before);
         // Refuse reports the first unsupported key; with nothing skipped the

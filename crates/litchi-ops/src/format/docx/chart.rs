@@ -202,15 +202,10 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     }
     let mut dotted = 0;
     while dotted < shared::DOTTED_SERIES_PROPS.len() {
-        let field = shared::SERIES_FIELDS[dotted % 6];
-        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
+        let field = shared::SERIES_FIELDS[dotted % 3];
         entries[CHART_DOTTED_START + dotted] = entry(
             shared::DOTTED_SERIES_PROPS[dotted],
-            if field.add_only() {
-                Access::Add(setter)
-            } else {
-                Access::SetAndAdd(setter)
-            },
+            Access::SetAndAdd(ChartSetter::Dotted((dotted / 3) as u8, field)),
             Constraint::NotEmpty,
             false,
         );

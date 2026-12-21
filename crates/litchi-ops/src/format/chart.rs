@@ -577,28 +577,11 @@ pub(crate) enum SeriesField {
     Values,
     /// `series{N}.color`: the series fill, `RRGGBB` or `AARRGGBB`.
     Color,
-    Categories,
-    BubbleSize,
-    BubbleSizeRef,
-}
-impl SeriesField {
-    pub(crate) const fn add_only(self) -> bool {
-        matches!(
-            self,
-            Self::Categories | Self::BubbleSize | Self::BubbleSizeRef
-        )
-    }
 }
 
 /// The fields in the order [`DOTTED_SERIES`] lists them for each number.
-pub(crate) const SERIES_FIELDS: [SeriesField; 6] = [
-    SeriesField::Name,
-    SeriesField::Values,
-    SeriesField::Color,
-    SeriesField::Categories,
-    SeriesField::BubbleSize,
-    SeriesField::BubbleSizeRef,
-];
+pub(crate) const SERIES_FIELDS: [SeriesField; 3] =
+    [SeriesField::Name, SeriesField::Values, SeriesField::Color];
 
 macro_rules! dotted_series {
     ($($number:literal),*) => {
@@ -606,25 +589,22 @@ macro_rules! dotted_series {
             concat!("series", $number, ".name"),
             concat!("series", $number, ".values"),
             concat!("series", $number, ".color"),
-            concat!("series", $number, ".categories"),
-            concat!("series", $number, ".bubbleSize"),
-            concat!("series", $number, ".bubbleSizeRef"),
         )*]
     };
 }
 
 /// The dotted numbered series keys, `series1.name`, `series1.values`,
-/// `series1.color`, ... `series20.bubbleSizeRef`: entry
-/// `(N - 1) * 6 + field`, fields in [`SERIES_FIELDS`] order.
-pub(crate) const DOTTED_SERIES: [&str; 120] = dotted_series!(
+/// `series1.color`, `series2.name`, ... `series20.color`: entry
+/// `(N - 1) * 3 + field`, fields in [`SERIES_FIELDS`] order.
+pub(crate) const DOTTED_SERIES: [&str; 60] = dotted_series!(
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
 );
 
 /// The dotted numbered series keys as write-only properties.
-pub(crate) const DOTTED_SERIES_PROPS: [PropSpec; 120] = {
-    let mut props = [PropSpec::new("series1.name", ValueType::Text); 120];
+pub(crate) const DOTTED_SERIES_PROPS: [PropSpec; 60] = {
+    let mut props = [PropSpec::new("series1.name", ValueType::Text); 60];
     let mut index = 0;
-    while index < 120 {
+    while index < 60 {
         props[index] = write_only(DOTTED_SERIES[index], ValueType::Text);
         index += 1;
     }
@@ -637,11 +617,8 @@ fn dotted_key(number: usize, field: SeriesField) -> &'static str {
         SeriesField::Name => 0,
         SeriesField::Values => 1,
         SeriesField::Color => 2,
-        SeriesField::Categories => 3,
-        SeriesField::BubbleSize => 4,
-        SeriesField::BubbleSizeRef => 5,
     };
-    DOTTED_SERIES[(number - 1) * SERIES_FIELDS.len() + offset]
+    DOTTED_SERIES[(number - 1) * 3 + offset]
 }
 
 /// Whether a series value is a cell range (`Sheet1!B2:B13`, `B2:B13`),
@@ -675,7 +652,6 @@ pub(crate) struct Numbered {
     name: Option<String>,
     values: Option<Vec<f64>>,
     color: Option<Argb>,
-    extra: series::Extra,
 }
 
 impl Numbered {
@@ -900,17 +876,6 @@ impl AddProps {
     ) -> Result<()> {
         let property = dotted_key(number, field);
         match field {
-            SeriesField::Categories => {
-                self.numbered_entry(number).extra.categories =
-                    Some(bounded(text, property)?.to_owned())
-            },
-            SeriesField::BubbleSizeRef => {
-                self.numbered_entry(number).extra.reference =
-                    Some(bounded(text, property)?.to_owned())
-            },
-            SeriesField::BubbleSize => {
-                self.numbered_entry(number).extra.sizes = Some(bounded(text, property)?.to_owned())
-            },
             SeriesField::Name => {
                 let name = bounded(text, property)?.to_owned();
                 self.numbered_entry(number).name = Some(name);
@@ -1194,24 +1159,9 @@ impl AddProps {
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
-    pub(crate) fn into_spec(self) -> Result<Spec> {
-        self.into_spec_with_ranges(None)
-    }
-    pub(crate) fn into_spec_with_ranges(
-        mut self,
-        mut ranges: Option<&mut series::RangeReader<'_>>,
-    ) -> Result<Spec> {
+    pub(crate) fn into_spec(mut self) -> Result<Spec> {
         self.numbered.sort_by_key(|entry| entry.number);
         let defined = self.numbered.iter().any(Numbered::defines);
-        let mut extras = Vec::new();
-        for (i, entry) in self.numbered.iter_mut().enumerate() {
-            if !entry.extra.is_empty() {
-                extras.push((
-                    if defined { i } else { entry.number - 1 },
-                    std::mem::take(&mut entry.extra),
-                ));
-            }
-        }
         if defined {
             if self.data.is_some() {
                 return Err(Error::new(
@@ -1295,9 +1245,6 @@ impl AddProps {
         }
         for series in data {
             spec = spec.with_series(series);
-        }
-        for (index, extra) in extras {
-            spec = extra.apply(spec, index, &mut ranges)?;
         }
         if let Some(legend) = self.legend {
             spec = spec.with_legend(legend);
@@ -2055,9 +2002,6 @@ impl ChartEdit {
                     .with_property_wire(property)
             })?;
         match field {
-            SeriesField::Categories | SeriesField::BubbleSize | SeriesField::BubbleSizeRef => {
-                return Err(not_authored(property));
-            },
             SeriesField::Name => self.series_names.push((index, text)),
             SeriesField::Values => {
                 let text = text.unwrap_or_default();
@@ -2580,7 +2524,7 @@ mod tests {
     #[test]
     fn dotted_series_keys_follow_officecli() {
         assert_eq!(DOTTED_SERIES[0], "series1.name");
-        assert_eq!(DOTTED_SERIES[116], "series20.color");
+        assert_eq!(DOTTED_SERIES[59], "series20.color");
         assert_eq!(dotted_key(7, SeriesField::Values), "series7.values");
         // The corpus form: names, values and colors, in number order
         // whatever the key order.

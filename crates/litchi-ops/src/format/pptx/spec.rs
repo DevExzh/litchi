@@ -3212,17 +3212,13 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     }
     let mut dotted = 0;
     while dotted < crate::format::chart::DOTTED_SERIES_PROPS.len() {
-        let field = crate::format::chart::SERIES_FIELDS[dotted % 6];
-        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
+        let field = crate::format::chart::SERIES_FIELDS[dotted % 3];
+        let setter = ChartSetter::Dotted((dotted / 3) as u8, field);
         entries[CHART_DOTTED_START + dotted] = Entry {
             spec: crate::format::chart::DOTTED_SERIES_PROPS[dotted],
             // A series' name, values and color are also settable on the
             // chart (OfficeCLI's chart-level `set`).
-            access: if field.add_only() {
-                Access::Add(setter)
-            } else {
-                Access::SetAndAdd(setter)
-            },
+            access: Access::SetAndAdd(setter),
             constraint: Constraint::NotEmpty,
             clear: false,
         };

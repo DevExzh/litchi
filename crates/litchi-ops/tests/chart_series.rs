@@ -197,14 +197,16 @@ fn worksheet_references_carry_matching_caches() {
             )
             .unwrap();
     }
-    let path = "/Sheet1/chart[1]/series[1]";
+    let path = "/Sheet1/chart[1]/series[3]";
+    let file = file.add("/Sheet1", chart("bubble")).unwrap().file;
     let bubbles = |sizes| {
-        chart("bubble")
-            .prop(Key::wire("series1.bubbleSize"), sizes)
-            .prop(Key::wire("series1.bubbleSizeRef"), "Sheet1!A1:A3")
+        NewNode::wire("series")
+            .prop(Key::wire("values"), "1,2,3")
+            .prop(Key::wire("bubbleSize"), sizes)
+            .prop(Key::wire("bubbleSizeRef"), "Sheet1!A1:A3")
     };
-    assert!(file.add("/Sheet1", bubbles("7,9,3")).is_err());
-    let added = file.add("/Sheet1", bubbles("7,9,5")).unwrap().file;
+    assert!(file.add("/Sheet1/chart[1]", bubbles("7,9,3")).is_err());
+    let added = file.add("/Sheet1/chart[1]", bubbles("7,9,5")).unwrap().file;
     check(&added, path, "bubbleSize", "7,9,5");
     check(&added, path, "bubbleSizeRef", "Sheet1!$A$1:$A$3");
     let changed = added

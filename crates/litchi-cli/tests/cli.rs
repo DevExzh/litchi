@@ -1879,7 +1879,7 @@ fn unsupported_warn_failures_name_the_skipped_properties() {
         "--prop",
         "series1.trendline=linear",
         "--prop",
-        "series1.lineStyle=dotted",
+        "series1.categories=Sheet1!A2:A3",
         "--unsupported",
         "warn",
     ];
@@ -1899,7 +1899,7 @@ fn unsupported_warn_failures_name_the_skipped_properties() {
         run.stderr
     );
     assert!(warnings.contains("  property: series1.trendline"));
-    assert!(warnings.contains("  property: series1.lineStyle"));
+    assert!(warnings.contains("  property: series1.categories"));
     assert!(
         run.stderr[error..].contains("  property: data"),
         "{}",
@@ -1916,7 +1916,7 @@ fn unsupported_warn_failures_name_the_skipped_properties() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(warnings[0]["code"], "unsupported_property");
     assert_eq!(warnings[0]["property"], "series1.trendline");
-    assert_eq!(warnings[1]["property"], "series1.lineStyle");
+    assert_eq!(warnings[1]["property"], "series1.categories");
 
     // A failure with nothing skipped carries no warnings.
     let run = expect(
