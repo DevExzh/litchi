@@ -2,7 +2,7 @@
 #![cfg(all(feature = "xls", feature = "xlsb", feature = "xlsx"))]
 
 use litchi_core::FileFormat;
-use litchi_ops::{Code, File, Key, OpenOptions, SourceMode, props};
+use litchi_ops::{BatchItem, Code, File, Key, OpenOptions, SourceMode, props};
 
 fn paths(file: &File, selector: &str) -> Vec<String> {
     file.query(selector)
@@ -28,6 +28,87 @@ fn assert_xls_table_noop(file: &File, selector: &str) {
     assert!(!commit.diagnostics().changed());
     assert!(commit.patch().is_noop());
     assert_eq!(commit.file().to_bytes().unwrap(), before);
+}
+
+fn replace(selector: &str) -> BatchItem<'_> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(selector.into());
+    item.props = Some(props! {Key::wire("find") => "a", Key::wire("replace") => "Z"});
+    item
+}
+
+fn assert_find_noop(file: &File, selector: &str) {
+    let before = file.to_bytes().unwrap();
+    let commit = file.apply(replace(selector)).unwrap();
+    assert_eq!(commit.value().matched(), Some(0));
+    assert!(!commit.value().changed);
+    assert_eq!(commit.file().to_bytes().unwrap(), before);
+}
+
+#[test]
+fn find_over_a_chart_worksheet_with_only_an_inferred_table_is_a_noop() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/chart2/qa/extras/data/xlsx/tdf143127.xlsx"
+    ))
+    .unwrap();
+    assert_eq!(paths(&file, "/sheet[1] > table"), ["/sheet[1]/A1:B4"]);
+    assert_find_noop(&file, "/sheet[1] > table");
+}
+
+#[test]
+fn find_skips_inferred_blocks_in_order_workbooks() {
+    let dir = tempfile::tempdir().unwrap();
+    for (format, ext) in [
+        (FileFormat::Xlsx, "xlsx"),
+        (FileFormat::Xlsb, "xlsb"),
+        (FileFormat::Xls, "xls"),
+    ] {
+        // Keep both blocks unstructured so even the broad selector has no
+        // declared table. Both bodies contain the search text.
+        let mut file = litchi_ops::create(format).unwrap();
+        for (cell, text) in [
+            ("A1", "City"),
+            ("B1", "Pop"),
+            ("A2", "Lima"),
+            ("B2", "10"),
+            ("A6", "Name"),
+            ("B6", "Qty"),
+            ("A7", "a"),
+            ("B7", "1"),
+        ] {
+            let path = format!("/sheet[1]/{cell}");
+            file = file
+                .set(path.as_str(), props! {Key::wire("value") => text})
+                .unwrap();
+        }
+        let path = dir.path().join(format!("order.{ext}"));
+        std::fs::write(&path, file.to_bytes().unwrap()).unwrap();
+        let file = litchi_ops::open(path).unwrap();
+        assert_eq!(
+            paths(&file, "/sheet[1] > table"),
+            ["/sheet[1]/A1:B2", "/sheet[1]/A6:B7"]
+        );
+        assert_find_noop(&file, "/sheet[1] > table");
+        assert_find_noop(&file, "/sheet[1]/table[columns~=City]");
+        assert_find_noop(&file, "/sheet[1] > listobject");
+        for selector in [
+            "/sheet[1]/detectedtable[ref=A1:B2]",
+            "/sheet[1]/table[stable=false]",
+            "/sheet[1]/table[source=header-sniff]",
+        ] {
+            let error = file.apply(replace(selector)).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert!(error.message().contains("query-only"));
+        }
+        assert_eq!(
+            file.apply(replace("/sheet[1]/A1:B2"))
+                .unwrap()
+                .value()
+                .matched(),
+            Some(1)
+        );
+    }
 }
 
 #[test]
@@ -195,6 +276,11 @@ fn table_positions_count_only_declared_tables() {
         assert_eq!(
             paths(&file, "/sheet[1]/table[columns~=City]"),
             ["/sheet[1]/E1:F2"]
+        );
+        assert_find_noop(&file, "/sheet[1]/table[columns~=City]");
+        assert_eq!(
+            file.apply(replace("/sheet[1] > table")).unwrap_err().code(),
+            Code::UnsupportedCapability
         );
         if ext == "xls" {
             assert_xls_table_noop(&file, "/sheet[1]/table[columns~=City]");
