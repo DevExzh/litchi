@@ -1637,6 +1637,11 @@ impl Worksheet {
         worksheet::calculation_properties(self)
     }
 
+    /// Read active sheet protection and its original verifier text.
+    pub fn protection_details(&self) -> Result<crate::sheet_protection::ProtectionDetails> {
+        crate::sheet_protection::details(worksheet::xml(self)?)
+    }
+
     /// Parse the complete worksheet protection projection.
     pub fn protection(&self) -> Result<crate::sheet_protection::Metadata> {
         worksheet::protection(self)
@@ -1645,6 +1650,15 @@ impl Worksheet {
     /// Parse the worksheet's ordinary sheet-view collection.
     pub fn views(&self) -> Result<Option<crate::sheet_view::Collection>> {
         worksheet::views(self)
+    }
+
+    /// PivotTable reports with layout, style and cache field names, in relationship order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a package, XML or limit error if a report cannot be read.
+    pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
+        crate::pivot::reader::reports::eager(&self.owner.package, &self.data.part_uri, self.name())
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.
