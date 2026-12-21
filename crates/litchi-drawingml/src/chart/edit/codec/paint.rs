@@ -636,7 +636,20 @@ impl Formatting {
                         "surface charts do not have data labels".into(),
                     ));
                 }
+                let missing = group.get("dLbls").is_none();
                 let labels = group.ensure("c:dLbls", LABEL_TAIL);
+                if missing {
+                    for tag in [
+                        "c:showLegendKey",
+                        "c:showVal",
+                        "c:showCatName",
+                        "c:showSerName",
+                        "c:showPercent",
+                        "c:showBubbleSize",
+                    ] {
+                        labels.flag(tag, false, "")?;
+                    }
+                }
                 if labels.get("delete").is_some() {
                     return Err(Error::Invalid("data labels are deleted".into()));
                 }

@@ -536,3 +536,33 @@ fn partial_3d_edits_keep_the_other_angles() {
             .is_err()
     );
 }
+
+#[test]
+fn setting_a_font_does_not_enable_missing_labels() {
+    use std::io::{Cursor, Read};
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ooxml/defined-names/chart-usershape.xlsx"
+    ))
+    .unwrap();
+    let path = "/sheet[1]/chart[1]";
+    for (key, value) in [("labelFont.size", "10"), ("labelfont", "10:333333:Arial")] {
+        let changed = ok(file.set(path, props! { litchi_ops::Key::wire(key) => value }));
+        let mut package = zip::ZipArchive::new(Cursor::new(changed.to_bytes().unwrap())).unwrap();
+        let mut xml = String::new();
+        package
+            .by_name("xl/charts/chart1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains(concat!(
+            r#"</c:txPr><c:showLegendKey val="0"/><c:showVal val="0"/>"#,
+            r#"<c:showCatName val="0"/><c:showSerName val="0"/>"#,
+            r#"<c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#
+        )));
+        assert_eq!(
+            prop(&reopen(&changed, false), path, "dataLabels"),
+            prop(&file, path, "dataLabels")
+        );
+    }
+}
