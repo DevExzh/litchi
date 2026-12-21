@@ -12,6 +12,7 @@ pub mod source;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use codec::details;
 pub use codec::{
     parse_protection, replace_protection, validate_metadata, write_core, write_extensions,
     write_protection,

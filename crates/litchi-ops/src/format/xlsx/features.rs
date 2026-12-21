@@ -295,22 +295,97 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // ---------------------------------------------------------------------------
 // Listing
 
+pub(crate) struct SheetSettings {
+    common: super::spec::print::Settings,
+    paper: Option<u32>,
+    fit: Option<(u16, u16)>,
+    breaks: xlsx::page_breaks::PageBreaks,
+    protection: xlsx::sheet_protection::ProtectionDetails,
+}
+
+fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for b in collection?.breaks() {
+        if !text.is_empty() {
+            text.push(',');
+        }
+        // Match the raw brk@id used by rowbreak.row and colbreak.col.
+        write!(text, "{}", b.id()).ok()?;
+    }
+    (!text.is_empty()).then(|| owned(text))
+}
+
+impl SheetSettings {
+    pub(super) fn value(&self, index: usize) -> Option<Value<'static>> {
+        // The XLSX-only keys follow the common sheet print table.
+        let Some(slot) = index.checked_sub(super::spec::print::SHEET.len()) else {
+            return self.common.value(index);
+        };
+        match slot {
+            0 => self.paper.map(int),
+            1 => self.fit.map(|(w, h)| owned(format!("{w}x{h}"))),
+            2 => break_ids(self.breaks.horizontal()),
+            3 => break_ids(self.breaks.vertical()),
+            4 => self.protection.password_hash.clone().map(owned),
+            5 => self.protection.algorithm.clone().map(owned),
+            6 => self.protection.hash.clone().map(owned),
+            7 => self.protection.salt.clone().map(owned),
+            8 => self.protection.spin_count.map(int),
+            _ => None,
+        }
+    }
+}
+
 impl SheetHandle {
     pub(super) fn settings(
         &self,
         file: &Xlsx,
         pos: usize,
         request: Option<&str>,
-    ) -> Result<super::spec::print::Settings> {
-        let sheet = self.sheet_settings(file, pos, request)?;
-        super::spec::print::Settings::load(sheet, request, || {
+    ) -> Result<SheetSettings> {
+        let mut protection = xlsx::sheet_protection::ProtectionDetails::default();
+        let sheet = self.sheet_settings(file, pos, request, &mut protection)?;
+        let mut paper = None;
+        let mut fit = None;
+        let mut breaks = Default::default();
+        let extra = matches!(
+            request,
+            Some("paperSize" | "fitToPage" | "rowBreaks" | "colBreaks")
+        );
+        let common = super::spec::print::Settings::load(sheet, request.filter(|_| !extra), || {
             if !self.is_grid() {
                 return Ok(Default::default());
             }
-            Ok(match self {
-                Self::Eager { sheet, .. } => sheet.print_settings()?,
-                Self::Source { sheet } => sheet.print_settings()?,
-            })
+            if request.is_some() && !extra {
+                return Ok(match self {
+                    Self::Eager { sheet, .. } => sheet.print_settings()?,
+                    Self::Source { sheet } => sheet.print_settings()?,
+                });
+            }
+            let details = match self {
+                Self::Eager { sheet, .. } => sheet.print_details()?,
+                Self::Source { sheet } => sheet.print_details()?,
+            };
+            breaks = details.breaks;
+            if let Some(setup) = details.setup {
+                paper = setup.paper.map(|p| p.get());
+                // ECMA-376 §18.3.1.63. Each missing fit dimension defaults to one page.
+                if setup.fit_to_width.is_some() || setup.fit_to_height.is_some() {
+                    fit = Some((
+                        setup.fit_to_width.unwrap_or_default().get(),
+                        setup.fit_to_height.unwrap_or_default().get(),
+                    ));
+                }
+            }
+            Ok(details.settings)
+        })?;
+        Ok(SheetSettings {
+            common,
+            paper,
+            fit,
+            breaks,
+            protection,
         })
     }
 
@@ -319,6 +394,7 @@ impl SheetHandle {
         file: &Xlsx,
         pos: usize,
         request: Option<&str>,
+        protection: &mut xlsx::sheet_protection::ProtectionDetails,
     ) -> Result<crate::format::workbook::settings::Settings> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
@@ -347,12 +423,14 @@ impl SheetHandle {
                     .with_spreadsheet_tint(c.tint())
             });
         }
-        if wants(request, "protect") {
-            let value = match self {
-                Self::Eager { sheet, .. } => sheet.protection()?,
-                Self::Source { sheet } => sheet.protection()?,
+        if wants(request, "protect")
+            || request.is_some_and(|k| k == "passwordHash" || k.starts_with("protection."))
+        {
+            *protection = match self {
+                Self::Eager { sheet, .. } => sheet.protection_details()?,
+                Self::Source { sheet } => sheet.protection_details()?,
             };
-            out.protected = value.sheet_protection().is_some_and(|p| p.sheet_locked());
+            out.protected = protection.protected;
         }
         if wants(request, "autoFilter") {
             out.filter = self

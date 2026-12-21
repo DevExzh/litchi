@@ -332,6 +332,25 @@ struct CellTarget {
     address: Address,
 }
 
+// The write registries omit read-only keys. Consult the complete property
+// table only when a setter has rejected a key.
+pub(super) fn classify_property_error(
+    error: Error,
+    table: &[crate::node::spec::PropSpec],
+) -> Error {
+    if error.code() == Code::UnsupportedProperty
+        && let Some(key) = error.property_wire()
+        && let Some(prop) = table.iter().find(|p| p.name.eq_ignore_ascii_case(key))
+        && prop.access.get
+        && !prop.access.set
+    {
+        return Error::new(Code::UnsupportedProperty, "the property is read-only")
+            .with_property_wire(prop.name)
+            .with_format(FileFormat::Xlsx);
+    }
+    error
+}
+
 impl Xlsx {
     /// Assign cell payloads and supported formatting to cells, a range or
     /// scoped matches.
@@ -420,7 +439,10 @@ impl Xlsx {
         if let Some(commit) = self.try_set_dimensions(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_sheet(&target, &props, limits)? {
+        if let Some(commit) = self
+            .try_set_sheet(&target, &props, limits)
+            .map_err(|error| classify_property_error(error, super::SHEET_CAPABILITY_PROPS))?
+        {
             return Ok(commit);
         }
         // Even an empty property list must honor signed, retained-source and
@@ -468,6 +490,17 @@ impl Xlsx {
             .with_property_wire("link")
             .with_format(FileFormat::Xlsx));
         };
+        if props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("merge"))
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "apply merge and hyperlink properties in separate commands",
+            )
+            .with_format(FileFormat::Xlsx)
+            .with_property_wire("merge"));
+        }
         let source = if self.signature() == super::Signature::Signed {
             self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
         } else {
