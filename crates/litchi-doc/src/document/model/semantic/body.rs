@@ -256,9 +256,23 @@ impl Document {
         {
             flags = ParagraphFlags::from_sprm(&run.direct_grpprl);
         }
-        self.stylesheet().map_or(flags, |sheet| {
-            flags.with_style(sheet, paragraph.properties().style_index)
-        })
+        if let Some(istd) = paragraph.properties().style_index
+            && let Some(sheet) = self.stylesheet()
+        {
+            let masks = self.0.paragraph_style_flags.get_or_init(|| {
+                sheet
+                    .styles()
+                    .iter()
+                    .map(|_| std::sync::OnceLock::new())
+                    .collect()
+            });
+            if let Some(mask) = masks.get(usize::from(istd)) {
+                flags = flags.union(
+                    *mask.get_or_init(|| ParagraphFlags::default().with_style(sheet, Some(istd))),
+                );
+            }
+        }
+        flags
     }
 
     /// Stored text in the given document-wide UTF-16 character range.
@@ -293,4 +307,30 @@ fn byte_at(text: &str, start_cp: u32, cp: u32) -> Option<usize> {
         at = at.saturating_add(u32::try_from(character.len_utf16()).unwrap_or(2));
     }
     (at == cp).then_some(text.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parts::pap::ParagraphFlag;
+    use litchi_core::Position;
+
+    #[test]
+    fn flag_lookup_only_caches_requested_styles() {
+        let bytes = include_bytes!("../../../../../../test-data/ole/doc/Lists.doc");
+        let document = crate::Package::from_bytes(bytes).unwrap().document();
+        let heading = document.body_paragraph(Position::new(0)).unwrap().unwrap();
+        assert_eq!(heading.properties().style_index, Some(1));
+        assert!(document.0.paragraph_style_flags.get().is_none());
+        let flags = document.paragraph_flags(&heading);
+        let masks = document.0.paragraph_style_flags.get().unwrap();
+        assert_eq!(masks.iter().filter(|mask| mask.get().is_some()).count(), 1);
+        assert!(masks[1].get().is_some());
+        let key = ParagraphFlag::WidowControl;
+        assert_eq!(
+            flags.get(key, heading.properties()),
+            document
+                .paragraph_flags(&heading)
+                .get(key, heading.properties())
+        );
+    }
 }

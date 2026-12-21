@@ -86,6 +86,10 @@ impl ParagraphFlags {
         flags
     }
 
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
     pub(crate) fn with_style(
         mut self,
         sheet: &crate::parts::styles::StyleSheet,

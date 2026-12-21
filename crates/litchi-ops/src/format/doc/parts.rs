@@ -111,7 +111,7 @@ pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
 /// read.
 #[derive(Debug)]
 pub(crate) struct StyleView {
-    flags: litchi_doc::parts::pap::ParagraphFlags,
+    flags: std::sync::OnceLock<litchi_doc::parts::pap::ParagraphFlags>,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
 }
@@ -124,9 +124,7 @@ impl StyleView {
             .character_properties()
             .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
         Self {
-            flags: group
-                .map(litchi_doc::parts::pap::ParagraphFlags::from_sprm)
-                .unwrap_or_default(),
+            flags: std::sync::OnceLock::new(),
             paragraph,
             character,
         }
@@ -428,6 +426,12 @@ pub(super) fn style_value<'a>(
         )))),
         S_WIDOW.. => view
             .flags
+            .get_or_init(|| {
+                style
+                    .paragraph_sprms()
+                    .map(litchi_doc::parts::pap::ParagraphFlags::from_sprm)
+                    .unwrap_or_default()
+            })
             .get(*spec::FLAGS.get(index - S_WIDOW)?, paragraph?)
             .map(Value::Bool),
     }

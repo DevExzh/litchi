@@ -104,7 +104,7 @@ impl<'f> Children<'f> {
                     return Ok(State::Done);
                 };
                 let mut nodes = if wants(Kind::Run) {
-                    run_nodes(parent, paragraph)?
+                    run_nodes(parent, paragraph)
                 } else {
                     Vec::new()
                 };
@@ -217,15 +217,12 @@ fn root_children<'f>(doc: &'f Doc, wants: &dyn Fn(Kind) -> bool) -> Result<Vec<N
 
 /// The runs of a paragraph node. Runs of a main-story paragraph carry their
 /// UTF-16 range in the paragraph's text, the leaf's run edit target.
-pub(super) fn run_nodes<'f>(
-    parent: &Node<'f>,
-    paragraph: &litchi_doc::Paragraph,
-) -> Result<Vec<Node<'f>>> {
+pub(super) fn run_nodes<'f>(parent: &Node<'f>, paragraph: &litchi_doc::Paragraph) -> Vec<Node<'f>> {
     let start = paragraph.content_cp_range().map(|range| range.start());
     let body = parent.paragraph_position();
-    Ok(paragraph
-        .runs()?
-        .into_iter()
+    paragraph
+        .iter_runs()
+        .cloned()
         .enumerate()
         .map(|(index, run)| {
             let span = match (body, start, run.cp_range()) {
@@ -245,7 +242,7 @@ pub(super) fn run_nodes<'f>(
                 Position::new(index),
             )
         })
-        .collect())
+        .collect()
 }
 
 fn paragraph_nodes<'f>(

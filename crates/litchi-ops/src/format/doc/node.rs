@@ -489,16 +489,16 @@ impl<'f> Node<'f> {
         let (props, source) = match &self.item {
             Item::BodyParagraph { .. } | Item::Paragraph(_) => match self.native_paragraph()? {
                 Some(paragraph) => (
-                    spec::PARAGRAPH_PROPS,
+                    &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
                     NodeProps::Paragraph {
                         paragraph,
                         doc,
-                        flags: doc.parsed().paragraph_flags(paragraph),
+                        flags: None,
                     },
                 ),
                 None => return Ok(Format::empty()),
             },
-            Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
+            Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
@@ -633,6 +633,32 @@ const fn kind_step(kind: Kind) -> &'static str {
     }
 }
 
+/// Most runs carry only font, size, emphasis, color and underline. Stop
+/// iteration there when the remaining optional CHPX properties are absent.
+/// Indexed lookups past the slice also return None.
+fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::PropSpec] {
+    let p = run.properties();
+    if p.is_strikethrough.is_none()
+        && p.is_all_caps.is_none()
+        && p.is_small_caps.is_none()
+        && p.vertical_position.is_normal()
+        && p.style_index.is_none()
+        && p.highlight.is_none()
+        && p.is_vanish.is_none()
+        && p.is_hidden.is_none()
+        && p.is_double_strikethrough.is_none()
+        && p.is_outline.is_none()
+        && p.is_shadow.is_none()
+        && p.is_emboss.is_none()
+        && p.is_imprint.is_none()
+        && p.char_spacing.is_none()
+    {
+        &spec::RUN_PROPS[..7]
+    } else {
+        spec::RUN_PROPS
+    }
+}
+
 /// The values of a DOC node's `format` member, in its kind's property-table
 /// order.
 #[derive(Debug, Clone, Copy)]
@@ -642,7 +668,7 @@ pub(crate) enum NodeProps<'a> {
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
-        flags: litchi_doc::parts::pap::ParagraphFlags,
+        flags: Option<litchi_doc::parts::pap::ParagraphFlags>,
         doc: &'a Doc,
     },
     Run {
@@ -700,12 +726,12 @@ pub(crate) enum NodeProps<'a> {
 impl<'a> NodeProps<'a> {
     /// The value at `index` of the kind's property table, if the node has
     /// it. Text entries are node members and are read through `text`.
-    pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
+    pub(crate) fn get(&mut self, index: usize) -> Option<Value<'a>> {
         match *self {
             Self::Paragraph {
                 paragraph,
                 doc,
-                flags,
+                ref mut flags,
             } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
@@ -742,6 +768,7 @@ impl<'a> NodeProps<'a> {
                         .map(|n| Value::Length(Length::from_twips(-n))),
                     35 => properties.outline_level.map(|n| Value::Int(i64::from(n))),
                     spec::FLAG_START.. => flags
+                        .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
                         .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
                         .map(Value::Bool),
                     _ => None,
@@ -955,7 +982,7 @@ impl<'f> Project<'f> for Node<'f> {
             },
             Item::BodyParagraph { .. } | Item::Paragraph(_) => self
                 .native_paragraph()?
-                .map_or(Ok(0), |paragraph| paragraph.runs().map(|runs| runs.len()))?,
+                .map_or(0, |paragraph| paragraph.iter_runs().len()),
             Item::Run { .. } => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,
