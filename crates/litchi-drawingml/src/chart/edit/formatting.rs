@@ -89,8 +89,10 @@ pub struct Formatting {
 impl Font {
     pub(super) fn read(xml: &[u8], scope: quick_xml::name::NamespaceResolver) -> Option<Self> {
         use crate::text::body::reader;
-        let body = reader::read(xml, scope, reader::Limits::DEFAULT).ok()?;
-        let p = body.paragraphs.first()?;
+        // A producer's spelling of an unrelated text attribute must not hide the font.
+        let paragraphs =
+            reader::paragraphs_for_display(xml, scope, reader::Limits::DEFAULT).ok()?;
+        let p = paragraphs.first()?;
         let mut font = Self::default();
         for props in [
             p.properties.default_run.as_deref(),
