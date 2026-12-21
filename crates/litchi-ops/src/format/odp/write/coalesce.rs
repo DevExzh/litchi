@@ -176,14 +176,22 @@ impl Odp {
             return Ok(None);
         }
         let nodes = resolve_nodes(self, target, limits)?;
-        // Hyperlink sets take the ordinary route.
-        if nodes
-            .iter()
-            .any(|node| node.element() == crate::format::odp::Kind::Hyperlink)
-        {
+        // Hyperlinks and presentation settings have their own write handlers.
+        if nodes.iter().any(|node| {
+            matches!(
+                node.element(),
+                crate::format::odp::Kind::Hyperlink | crate::format::odp::Kind::Presentation
+            )
+        }) {
             return Ok(None);
         }
-        plan_set(&nodes, props, limits).map(Some)
+        let plan = plan_set(&nodes, props, limits)?;
+        // A graphic style derives from the preceding edit's style.
+        Ok(plan
+            .changes
+            .iter()
+            .all(|change| !matches!(change, Change::SetGraphicProperties { .. }))
+            .then_some(plan))
     }
 }
 

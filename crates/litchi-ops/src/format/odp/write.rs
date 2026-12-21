@@ -77,6 +77,8 @@ struct Values {
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
+    graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
+    z_index: Option<u32>,
 }
 
 /// A font size as ODF points (`18pt`, `10.5pt`).
@@ -112,12 +114,66 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return set_metadata(file, &props, limits);
     }
     let nodes = resolve_nodes(file, &target, limits)?;
+    if matches!(nodes.as_slice(), [node] if node.element() == Kind::Presentation) {
+        return set_presentation(file, &props, limits);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Hyperlink) {
         let changes = plan_links(file, &nodes, &props)?;
         return commit_changes(file, &changes, limits);
     }
     let plan = plan_set(&nodes, &props, limits)?;
     commit_changes(file, &plan.changes, limits)
+}
+
+/// Metadata and slide-show settings live in different package members.
+fn set_presentation(file: &Odp, props: &Props<'_>, limits: &SemanticLimits) -> Result<WriteCommit> {
+    if props.iter().all(|(key, _)| {
+        super::spec::ROOT[1..]
+            .iter()
+            .any(|spec| spec.name.eq_ignore_ascii_case(key.as_str()))
+    }) {
+        return set_metadata(file, props, limits);
+    }
+    let mut properties = Vec::new();
+    let mut staged = 0usize;
+    for (key, value) in props.iter() {
+        use litchi_odp::scene::ShowAttribute::*;
+        let &(attr, spec) = super::spec::SHOW
+            .iter()
+            .find(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+            .ok_or_else(|| {
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "set slide-show settings separately from presentation metadata",
+                )
+                .with_property_wire(key.as_str().to_owned())
+            })?;
+        if properties.iter().any(|(k, _)| *k == attr) {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "duplicate slide-show setting",
+            ));
+        }
+        let raw = value.with_coerced(spec.ty, |v| {
+            Ok(match (attr, v) {
+                (Animations | TransitionOnClick, Some(Scalar::Bool(b))) => {
+                    if b { "enabled" } else { "disabled" }.to_owned()
+                },
+                (ForceManual, Some(Scalar::Bool(b))) => (!b).to_string(),
+                (_, Some(v)) => v.to_string(),
+                _ => {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "a slide-show setting requires a value",
+                    ));
+                },
+            })
+        })?;
+        staged = staged.saturating_add(raw.len());
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        properties.push((attr, raw));
+    }
+    commit_changes(file, &[Change::SetShow { properties }], limits)
 }
 
 /// The `link` and `tooltip` a hyperlink write assigns.
@@ -246,7 +302,7 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(node, props, limits)?;
+        let values = admit(node.element(), props, Operation::Set, limits)?;
         plan_node(node, values, &mut plan)?;
         bound(
             LimitKind::StagedBytes,
@@ -257,38 +313,38 @@ pub(crate) fn plan_set(
     Ok(plan)
 }
 
-/// Admit `props` for `node` through its registry table.
-fn admit(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<Values> {
-    match node.element() {
-        Kind::Slide => admit_table(props, &SLIDE_WRITE_TABLE, limits),
-        Kind::Shape | Kind::Placeholder => admit_table(props, &SHAPE_WRITE_TABLE, limits),
-        Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => {
-            admit_table(props, &FRAME_WRITE_TABLE, limits)
-        },
-        Kind::Table => admit_table(props, &TABLE_WRITE_TABLE, limits),
-        Kind::Group | Kind::Connector => admit_table(props, &GROUP_WRITE_TABLE, limits),
-        Kind::Paragraph => admit_table(props, &PARAGRAPH_WRITE_TABLE, limits),
-        Kind::Run => admit_table(props, &RUN_WRITE_TABLE, limits),
-        Kind::Cell => admit_table(props, &CELL_WRITE_TABLE, limits),
-        Kind::Notes => admit_table(props, &NOTES_WRITE_TABLE, limits),
-        _ => Err(unsupported_target(
-            "this ODP element has no writable properties",
-        )),
-    }
-}
-
-fn admit_table<const N: usize, const A: usize>(
+/// Resolve the element-specific entry before coercion so add and set share
+/// the same property handling for all drawing targets.
+fn admit(
+    kind: Kind,
     props: &Props<'_>,
-    table: &crate::registry::Table<Setter, N, A>,
+    operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<Values> {
     let mut values = Values::default();
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
-        let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
+        let key = key.as_str();
+        let (index, entry) = match kind {
+            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
+            Kind::Shape | Kind::Placeholder => SHAPE_WRITE_TABLE.resolve(key),
+            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Table => TABLE_WRITE_TABLE.resolve(key),
+            Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
+            Kind::Paragraph => PARAGRAPH_WRITE_TABLE.resolve(key),
+            Kind::Run => RUN_WRITE_TABLE.resolve(key),
+            Kind::Cell => CELL_WRITE_TABLE.resolve(key),
+            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
+            _ => {
+                return Err(unsupported_target(
+                    "this ODP element has no writable properties",
+                ));
+            },
+        }
+        .map_err(|error| {
             error
                 .with_format(FileFormat::Odp)
-                .with_property_wire(key.as_str().to_owned())
+                .with_property_wire(key.to_owned())
         })?;
         let bit = 1_u128 << (index % 128);
         if seen & bit != 0 {
@@ -301,8 +357,23 @@ fn admit_table<const N: usize, const A: usize>(
         }
         seen |= bit;
         entry
-            .prepare(Operation::Set, value, |setter, value| {
+            .prepare(operation, value, |setter, value| {
                 match setter {
+                    Setter::Graphic(key) => {
+                        super::graphic::stage(
+                            &mut values.graphic,
+                            key,
+                            value.expect("graphic properties cannot be cleared"),
+                        )?;
+                    },
+                    Setter::ZIndex => {
+                        let Some(Scalar::Int(index)) = value else {
+                            unreachable!("ODP stacking order requires an integer")
+                        };
+                        values.z_index = Some(u32::try_from(index).map_err(|_| {
+                            Error::new(Code::InvalidValue, "invalid stacking order")
+                        })?);
+                    },
                     Setter::Text => {
                         let text = match value {
                             Some(Scalar::Text(text)) => text,
@@ -379,6 +450,8 @@ fn admit_table<const N: usize, const A: usize>(
         && values.name.is_none()
         && values.geometry.iter().all(Option::is_none)
         && values.format.is_empty()
+        && values.graphic.is_empty()
+        && values.z_index.is_none()
     {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -419,6 +492,19 @@ fn plan_node(node: &Node<'_>, values: Values, plan: &mut Plan) -> Result<()> {
                         unsupported_target("this ODP shape has no text story to format")
                     })?;
                 format_story(node, &story, &values.format, plan)?;
+            }
+            if !values.graphic.is_empty() {
+                plan.changes.push(Change::SetGraphicProperties {
+                    object: object.clone(),
+                    properties: values.graphic,
+                });
+            }
+            if let Some(z) = values.z_index {
+                plan.changes.push(Change::SetAttribute {
+                    object: object.clone(),
+                    attribute: Attribute::ZIndex,
+                    value: Some(z.to_string()),
+                });
             }
             if let Some(name) = values.name {
                 plan.changes.push(Change::SetAttribute {
@@ -720,8 +806,19 @@ pub(crate) fn add_with_limits(
                 .with_format(FileFormat::Odp)
                 .with_suggestion("add without a placement, then move the shape"));
             }
-            let text_box = new_text_box(&node)?;
-            bound(LimitKind::StagedBytes, text_box.text.len(), limits.max_staged_bytes())?;
+            let values = admit(Kind::Shape, node.props(), Operation::Add, limits)?;
+            let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
+            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
+                Change::InsertTextBox { page: *page, text_box }
+            } else {
+                Change::InsertStyledTextBox {
+                    page: *page,
+                    text_box: Box::new(text_box),
+                    properties: values.graphic,
+                    format: values.format,
+                    z_index: values.z_index,
+                }
+            };
             let ordinal = scene
                 .page(*page)
                 .map_or(0, |slide| {
@@ -731,14 +828,7 @@ pub(crate) fn add_with_limits(
                         .filter(|object| object_kind(object) == Kind::Shape)
                         .count()
                 });
-            let commit = commit_changes(
-                file,
-                &[Change::InsertTextBox {
-                    page: *page,
-                    text_box,
-                }],
-                limits,
-            )?;
+            let commit = commit_changes(file, &[change], limits)?;
             let mut steps = parent.steps().to_vec();
             steps.push(crate::node::PathStep::at("shape", Position::new(ordinal)));
             Ok((commit, owned_path(&steps)))
@@ -877,43 +967,11 @@ fn text_value(value: &crate::props::PropValue<'_>, key: &'static str) -> Result<
 }
 
 /// The text box an `add` of a shape describes.
-fn new_text_box(node: &crate::NewNode<'_>) -> Result<NewTextBox> {
-    let mut geometry: [Option<String>; 4] = Default::default();
-    let mut text = String::new();
-    let mut name = None;
-    for (key, value) in node.props().iter() {
-        let (index, entry) = SHAPE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Odp)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let _ = index;
-        entry
-            .prepare(Operation::Set, value, |setter, value| {
-                match (setter, value) {
-                    (Setter::Text, Some(Scalar::Text(value))) => text = value.to_owned(),
-                    (Setter::Text, None) => text.clear(),
-                    (Setter::Name, Some(Scalar::Text(value))) => name = Some(value.to_owned()),
-                    (setter, Some(Scalar::Length(length))) => {
-                        let index = match setter {
-                            Setter::X => 0,
-                            Setter::Y => 1,
-                            Setter::Width => 2,
-                            _ => 3,
-                        };
-                        geometry[index] = Some(crate::format::odf_odp::odf_length(length));
-                    },
-                    _ => {
-                        return Err(Error::new(
-                            Code::InvalidValue,
-                            "the property value does not fit a new ODP text box",
-                        ));
-                    },
-                }
-                Ok(())
-            })
-            .map_err(|error| error.with_format(FileFormat::Odp))?;
-    }
+fn new_text_box(
+    geometry: [Option<String>; 4],
+    name: Option<String>,
+    text: String,
+) -> Result<NewTextBox> {
     let [x, y, width, height] = geometry;
     let (Some(width), Some(height)) = (width, height) else {
         return Err(Error::new(
