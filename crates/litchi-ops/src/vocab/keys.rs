@@ -75,6 +75,12 @@ pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 /// `autoRedefine` (bool): style in doc, docx.
 pub const AUTO_REDEFINE: PropKey<bool> = PropKey::new("autoRedefine");
 
+/// `autoSpaceDE` (bool): paragraph, style in doc.
+pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
+
+/// `autoSpaceDN` (bool): paragraph, style in doc.
+pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
+
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
@@ -624,7 +630,7 @@ pub const HANGING: PropKey<i64> = PropKey::new("hanging");
 /// `hangingChars` (int): paragraph, style in docx.
 pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
-/// `hangingIndent` (length): paragraph, style in docx.
+/// `hangingIndent` (length): paragraph, style in doc, docx.
 pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
 /// `hasFormFieldData` (bool, read only): formfield in doc, docx.
@@ -710,6 +716,9 @@ pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `keywords` (list | string): document, metadata, presentation, workbook in docx, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
+
+/// `kinsoku` (bool): paragraph, style in doc.
+pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
 /// `label` (string): series in odc.
 pub const LABEL: PropKey<Text> = PropKey::new("label");
@@ -912,6 +921,9 @@ pub const MINOR_GRIDLINES: PropKey<Text> = PropKey::new("minorGridlines");
 /// `minorUnit` (number): axis in xls, xlsb, xlsx.
 pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 
+/// `mirrorIndents` (bool): paragraph in doc.
+pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
+
 /// `miterLimit` (int | number): connector, placeholder, shape in ppt, pptx.
 pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 
@@ -998,6 +1010,9 @@ pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
 /// `overflowBin` (number): chart in docx, pptx, xlsx.
 pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
+
+/// `overflowPunct` (bool): paragraph, style in doc.
+pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
 /// `overlap` (int): chart in docx, pptx, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
@@ -1383,7 +1398,7 @@ pub const SOURCE_SHEET: PropKey<Text> = PropKey::new("sourceSheet");
 /// `spaceAfter` (length | string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 
-/// `spaceAfterAuto` (bool): paragraph, style in docx.
+/// `spaceAfterAuto` (bool): paragraph, style in doc, docx.
 pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
 /// `spaceAfterLines` (int): paragraph, style in docx.
@@ -1392,7 +1407,7 @@ pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
 /// `spaceBefore` (length | string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 
-/// `spaceBeforeAuto` (bool): paragraph, style in docx.
+/// `spaceBeforeAuto` (bool): paragraph, style in doc, docx.
 pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
 /// `spaceBeforeLines` (int): paragraph, style in docx.
@@ -1449,6 +1464,15 @@ pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
 /// `superscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, xls, xlsb, xlsx.
 pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
+/// `suppressAutoHyphens` (bool): paragraph, style in doc.
+pub const SUPPRESS_AUTO_HYPHENS: PropKey<bool> = PropKey::new("suppressAutoHyphens");
+
+/// `suppressLineNumbers` (bool): paragraph, style in doc.
+pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbers");
+
+/// `suppressOverlap` (bool): paragraph in doc.
+pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
+
 /// `tabColor` (color): sheet in xlsb, xlsx.
 pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 
@@ -1487,6 +1511,9 @@ pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 
 /// `tooltip` (string): cell, group, hyperlink, picture, placeholder, run, shape in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+/// `topLinePunct` (bool): paragraph, style in doc.
+pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 
 /// `totalColor` (string): chart in docx, pptx, xlsx.
 pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
@@ -1562,6 +1589,9 @@ pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
 /// `widowControl` (bool): paragraph, style in doc, docx.
 pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
+
+/// `wordWrap` (bool): paragraph, style in doc.
+pub const WORD_WRAP: PropKey<bool> = PropKey::new("wordWrap");
 
 /// `zIndex` (int): frame in odi.
 pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
@@ -1887,7 +1917,7 @@ pub mod axis {
 pub mod based_on {
     use super::*;
 
-    /// `basedOn.path` (string, read only): style in docx.
+    /// `basedOn.path` (string, read only): style in doc, docx.
     pub const PATH: PropKey<Text> = PropKey::new("basedOn.path");
 }
 
@@ -5363,16 +5393,24 @@ pub mod paragraph {
     /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const ALIGN: PropKey<tokens::paragraph::Align> = PropKey::new("align");
 
+    /// `autoSpaceDE` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
+
+    /// `autoSpaceDN` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
+
     /// `bold` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `caps` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `paragraph` element.
@@ -5380,7 +5418,7 @@ pub mod paragraph {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `contextualSpacing` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
     /// `direction` (enum), scoped to the `paragraph` element.
@@ -5388,11 +5426,11 @@ pub mod paragraph {
     pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `paragraph` element.
@@ -5416,15 +5454,15 @@ pub mod paragraph {
     pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
     /// `hangingIndent` (length), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
     /// `highlight` (color | enum), scoped to the `paragraph` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
     /// `indent` (length), scoped to the `paragraph` element.
@@ -5442,6 +5480,10 @@ pub mod paragraph {
     /// `keepNext` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
+
+    /// `kinsoku` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `leftChars` (int), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -5475,6 +5517,10 @@ pub mod paragraph {
     /// Declared by pptx.
     pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
+    /// `mirrorIndents` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
+
     /// `noproof` (bool), scoped to the `paragraph` element.
     /// Declared by docx.
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
@@ -5496,12 +5542,16 @@ pub mod paragraph {
     pub const OBJECTS: PropKey<i64> = PropKey::new("objects");
 
     /// `outline` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
 
     /// `outlineLvl` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
+
+    /// `overflowPunct` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageBreakBefore` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -5532,7 +5582,7 @@ pub mod paragraph {
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `shadow` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `shd` (string), scoped to the `paragraph` element.
@@ -5544,7 +5594,7 @@ pub mod paragraph {
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `smallcaps` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
     /// `spaceAfter` (length | string), scoped to the `paragraph` element.
@@ -5552,7 +5602,7 @@ pub mod paragraph {
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 
     /// `spaceAfterAuto` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
     /// `spaceAfterLines` (int), scoped to the `paragraph` element.
@@ -5564,7 +5614,7 @@ pub mod paragraph {
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 
     /// `spaceBeforeAuto` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
     /// `spaceBeforeLines` (int), scoped to the `paragraph` element.
@@ -5576,7 +5626,7 @@ pub mod paragraph {
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `strike` (bool | enum), scoped to the `paragraph` element.
-    /// Declared by docx, odm, odt, oth, pptx.
+    /// Declared by doc, docx, odm, odt, oth, pptx.
     pub const STRIKE: PropKey<tokens::paragraph::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `paragraph` element.
@@ -5592,28 +5642,52 @@ pub mod paragraph {
     pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
     /// `subscript` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `suppressAutoHyphens` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const SUPPRESS_AUTO_HYPHENS: PropKey<bool> = PropKey::new("suppressAutoHyphens");
+
+    /// `suppressLineNumbers` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbers");
+
+    /// `suppressOverlap` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `text` (string), scoped to the `paragraph` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `topLinePunct` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 
     /// `underline` (bool | enum), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
     pub const UNDERLINE: PropKey<tokens::paragraph::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
+    /// `vertAlign` (enum), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const VERT_ALIGN: PropKey<tokens::paragraph::VertAlign> = PropKey::new("vertAlign");
+
     /// `widowControl` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
+
+    /// `wordWrap` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const WORD_WRAP: PropKey<bool> = PropKey::new("wordWrap");
 
     /// `bold.cs` (bool), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -7021,7 +7095,7 @@ pub mod run {
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `run` element.
@@ -7135,6 +7209,10 @@ pub mod run {
     /// `vanish` (bool), scoped to the `run` element.
     /// Declared by doc, docx, rtf.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
+
+    /// `vertAlign` (enum), scoped to the `run` element.
+    /// Declared by doc.
+    pub const VERT_ALIGN: PropKey<tokens::run::VertAlign> = PropKey::new("vertAlign");
 
     /// `bold.cs` (bool), scoped to the `run` element.
     /// Declared by docx.
@@ -8485,6 +8563,14 @@ pub mod style {
     /// Declared by doc, docx.
     pub const AUTO_REDEFINE: PropKey<bool> = PropKey::new("autoRedefine");
 
+    /// `autoSpaceDE` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
+
+    /// `autoSpaceDN` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
+
     /// `basedOn` (string), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
     pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
@@ -8577,6 +8663,10 @@ pub mod style {
     /// Declared by doc, docx.
     pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
+    /// `kinsoku` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
+
     /// `leftChars` (int), scoped to the `style` element.
     /// Declared by docx.
     pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
@@ -8621,6 +8711,10 @@ pub mod style {
     /// Declared by doc, docx.
     pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
+    /// `overflowPunct` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
+
     /// `pageBreakBefore` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
     pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
@@ -8658,7 +8752,7 @@ pub mod style {
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 
     /// `spaceAfterAuto` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
     /// `spaceAfterLines` (int), scoped to the `style` element.
@@ -8670,7 +8764,7 @@ pub mod style {
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 
     /// `spaceBeforeAuto` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
     /// `spaceBeforeLines` (int), scoped to the `style` element.
@@ -8688,6 +8782,18 @@ pub mod style {
     /// `superscript` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `suppressAutoHyphens` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const SUPPRESS_AUTO_HYPHENS: PropKey<bool> = PropKey::new("suppressAutoHyphens");
+
+    /// `suppressLineNumbers` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const SUPPRESS_LINE_NUMBERS: PropKey<bool> = PropKey::new("suppressLineNumbers");
+
+    /// `topLinePunct` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 
     /// `type` (enum), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
@@ -8713,8 +8819,12 @@ pub mod style {
     /// Declared by doc, docx.
     pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
+    /// `wordWrap` (bool, read only), scoped to the `style` element.
+    /// Declared by doc.
+    pub const WORD_WRAP: PropKey<bool> = PropKey::new("wordWrap");
+
     /// `basedOn.path` (string, read only), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const PATH: PropKey<Text> = PropKey::new("basedOn.path");
 
     /// `bold.cs` (bool), scoped to the `style` element.
@@ -9693,9 +9803,15 @@ pub mod doc {
     }
     pub mod paragraph {
         use super::super::*;
+        /// `highlight` in `doc`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<tokens::paragraph::Highlight> = PropKey::new("highlight");
         /// `lineRule` in `doc`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LINE_RULE: PropKey<Text> = PropKey::new("lineRule");
+        /// `strike` in `doc`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
     }
     pub mod run {
         use super::super::*;

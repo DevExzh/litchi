@@ -1194,6 +1194,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `vertAlign`.
+    VertAlign {
+        /// `baseline`
+        Baseline => "baseline",
+        /// `superscript`
+        Superscript => "superscript",
+        /// `subscript`
+        Subscript => "subscript",
+    }
+}
+token_enum! {
     /// The values of `alignment.vertical`.
     Vertical {
         /// `top`
@@ -1376,6 +1387,7 @@ pub mod paragraph {
     pub use super::Strike;
     pub use super::ThemeFont;
     pub use super::Underline;
+    pub use super::VertAlign;
 }
 
 pub mod perm_start {
@@ -1456,6 +1468,7 @@ pub mod run {
     pub use super::Strike;
     pub use super::ThemeFont;
     pub use super::Underline;
+    pub use super::VertAlign;
 }
 
 pub mod sdt {
