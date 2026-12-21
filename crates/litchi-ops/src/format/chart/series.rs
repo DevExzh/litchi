@@ -402,36 +402,56 @@ pub(super) fn formats(key: &'static str, scalar: Option<Scalar<'_>>) -> Result<V
     Ok(out)
 }
 
+/// A cache retains the range's cardinality. Empty points occupy positions
+/// but do not emit a c:pt. Empty formats indicate text categories.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RangeCache {
+    pub(crate) points: Vec<String>,
+    pub(crate) formula: Option<String>,
+    pub(crate) formats: Vec<String>,
+}
+
+impl RangeCache {
+    // Authoring needs a dense vector for layout. The original sparse cache
+    // replaces this projection before the host publishes the chart.
+    pub(crate) fn numbers(&self, key: &'static str) -> Result<Vec<f64>> {
+        self.points
+            .iter()
+            .map(|v| {
+                if v.is_empty() {
+                    Ok(0.)
+                } else {
+                    v.parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(|| invalid("expected numeric range data", key))
+                }
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Source {
     pub(super) index: u32,
     pub(super) key: &'static str,
     pub(super) target: litchi_drawingml::chart::edit::SeriesData,
-    pub(super) points: Vec<String>,
-    pub(super) formula: Option<String>,
+    pub(super) cache: RangeCache,
 }
 impl ChartEdit {
-    pub(crate) fn source(
-        &mut self,
-        index: u32,
-        key: &'static str,
-        text: &str,
-        formula: Option<String>,
-    ) -> Result<()> {
+    pub(crate) fn source(&mut self, index: u32, key: &'static str, cache: RangeCache) {
         use litchi_drawingml::chart::edit::SeriesData;
-        let target = if key == "categories" {
-            SeriesData::Categories
-        } else {
-            SeriesData::Values
+        let target = match key {
+            "categories" => SeriesData::Categories,
+            "bubbleSizeRef" => SeriesData::BubbleSize,
+            _ => SeriesData::Values,
         };
         self.sources.push(Source {
             index,
             key,
             target,
-            points: parse_list(text, key)?,
-            formula,
+            cache,
         });
-        Ok(())
     }
 
     /// A missing index selects all applicable series on a worksheet chart.
@@ -483,7 +503,14 @@ impl ChartEdit {
                 Setter::Values => self
                     .series_values
                     .push((id()?, parse_values(text.unwrap_or_default(), key)?)),
-                Setter::Categories => self.source(id()?, key, text.unwrap_or_default(), None)?,
+                Setter::Categories => self.source(
+                    id()?,
+                    key,
+                    RangeCache {
+                        points: parse_list(text.unwrap_or_default(), key)?,
+                        ..RangeCache::default()
+                    },
+                ),
                 Setter::Color => self
                     .series_colors
                     .push((id()?, text.map(|c| parse_color(c, key)).transpose()?)),
@@ -522,7 +549,7 @@ pub(crate) fn series_kind(name: &str) -> bool {
         .any(|v| name.eq_ignore_ascii_case(v))
 }
 
-type RangeReader<'a> = dyn FnMut(&str, &'static str) -> Result<(String, String)> + 'a;
+type RangeReader<'a> = dyn FnMut(&str, &'static str) -> Result<RangeCache> + 'a;
 
 impl ChartEdit {
     pub(crate) fn append(
@@ -548,7 +575,8 @@ impl ChartEdit {
         let mut extra = Extra::default();
         let mut color = None;
 
-        let mut values_ref = None;
+        let index = summary.series.len();
+        let id = u32::try_from(index).map_err(|_| missing_series("values"))?;
         let mut assigned = Assigned::default();
         for (k, v) in node.props().iter() {
             let (i, e) = SERIES_WRITE_TABLE.resolve(k.as_str())?;
@@ -565,16 +593,9 @@ impl ChartEdit {
                     Setter::Name => name = Some(text.to_owned()),
                     Setter::Color => color = Some(argb(text, key)?),
                     Setter::Values if is_range_reference(text) => {
-                        if summary
-                            .variant
-                            .is_some_and(|v| matches!(v.kind, Kind::Bubble | Kind::Scatter))
-                        {
-                            return Err(range_refused(key));
-                        }
-                        let (cached, reference) =
-                            range.as_mut().ok_or_else(|| range_refused(key))?(text, key)?;
-                        values = Some(parse_values(&cached, key)?);
-                        values_ref = Some(reference);
+                        let cache = range.as_mut().ok_or_else(|| range_refused(key))?(text, key)?;
+                        values = Some(cache.numbers(key)?);
+                        edit.source(id, key, cache);
                     },
                     Setter::Values => values = Some(parse_values(text, key)?),
                     Setter::Categories => extra.categories = Some(text.to_owned()),
@@ -589,7 +610,6 @@ impl ChartEdit {
             Error::new(Code::MissingProperty, "a new series requires values")
                 .with_property_wire("values")
         })?;
-        let index = summary.series.len();
         let mut series = Series::new(
             name.unwrap_or_else(|| format!("Series {}", index + 1)),
             values,
@@ -600,10 +620,32 @@ impl ChartEdit {
             .ok_or_else(|| not_authored("series"))?
             .clone()
             .with_series(series);
-        if let Some(reference) = values_ref {
-            spec = spec.with_series_reference(index, reference, None);
+        if let Some(labels) = extra.categories {
+            if is_range_reference(&labels) {
+                let key = "categories";
+                let cache = range.as_mut().ok_or_else(|| range_refused(key))?(&labels, key)?;
+                if cache.points.len() != spec.series()[index].values.len() {
+                    return Err(invalid("categories must match the series points", key));
+                }
+                edit.source(id, key, cache);
+            } else {
+                spec = spec.with_series_categories(index, parse_list(&labels, "categories")?, None);
+            }
         }
-        spec = extra.apply(spec, index, &mut range)?;
+        let mut reference = extra.reference;
+        let sizes = match extra.sizes {
+            Some(s) if is_range_reference(&s) => {
+                if reference.replace(s).is_some() {
+                    return Err(invalid("duplicate bubble size range", "bubbleSize"));
+                }
+                None
+            },
+            Some(s) => Some(parse_values(&s, "bubbleSize")?),
+            None => None,
+        };
+        if sizes.is_some() || reference.is_some() {
+            spec = edit.bubble(spec, id, sizes, reference, range)?;
+        }
         edit.data_replaced = true;
         edit.rebuild = Some(spec);
         Ok(edit)
@@ -616,92 +658,60 @@ struct Extra {
     reference: Option<String>,
     categories: Option<String>,
 }
-impl Extra {
-    fn apply(
-        self,
+impl ChartEdit {
+    fn bubble(
+        &mut self,
         mut spec: Spec,
-        index: usize,
-        range: &mut Option<&mut RangeReader<'_>>,
+        id: u32,
+        mut sizes: Option<Vec<f64>>,
+        reference: Option<String>,
+        range: Option<&mut RangeReader<'_>>,
     ) -> Result<Spec> {
-        if let Some(labels) = self.categories {
-            let (labels, formula) = if is_range_reference(&labels) {
-                let (cached, r) = range.as_mut().ok_or_else(|| range_refused("categories"))?(
-                    &labels,
-                    "categories",
-                )?;
-                (cached, Some(r))
-            } else {
-                (labels, None)
-            };
-            spec = spec.with_series_categories(index, parse_list(&labels, "categories")?, formula);
+        let index = id as usize;
+        if spec.variant().kind != Kind::Bubble {
+            return Err(invalid("bubble sizes require a bubble chart", "bubbleSize"));
         }
-        let mut reference = self.reference;
-        let sizes = match self.sizes {
-            Some(s) if is_range_reference(&s) => {
-                if reference.is_some() {
-                    return Err(invalid("duplicate bubble size range", "bubbleSize"));
+        let key = "bubbleSizeRef";
+        let points = spec
+            .series()
+            .get(index)
+            .ok_or_else(|| missing_series(key))?
+            .values
+            .len();
+        if let Some(reference) = reference {
+            if let Some(resolve) = range {
+                let cache = resolve(&reference, key)?;
+                let cells = cache.numbers(key)?;
+                if sizes
+                    .as_ref()
+                    .is_some_and(|v| *v != cells || cache.points.iter().any(String::is_empty))
+                {
+                    return Err(invalid(
+                        "bubble sizes differ from the referenced cells",
+                        key,
+                    ));
                 }
-                reference = Some(s);
-                None
-            },
-            Some(s) => Some(parse_values(&s, "bubbleSize")?),
-            None => None,
-        };
-        if sizes.is_none() && reference.is_none() {
-            return Ok(spec);
-        }
-        bubble(spec, index, sizes, reference, range)
-    }
-}
-
-fn bubble(
-    mut spec: Spec,
-    index: usize,
-    mut sizes: Option<Vec<f64>>,
-    reference: Option<String>,
-    range: &mut Option<&mut RangeReader<'_>>,
-) -> Result<Spec> {
-    if spec.variant().kind != Kind::Bubble {
-        return Err(invalid("bubble sizes require a bubble chart", "bubbleSize"));
-    }
-    let key = "bubbleSizeRef";
-    let points = spec
-        .series()
-        .get(index)
-        .ok_or_else(|| missing_series(key))?
-        .values
-        .len();
-    let mut formula = None;
-    if let Some(reference) = reference {
-        if let Some(resolve) = range {
-            let (cached, absolute) = resolve(&reference, key)?;
-            let cells = parse_values(&cached, key)?;
-            if sizes.as_ref().is_some_and(|v| *v != cells) {
-                return Err(invalid(
-                    "bubble sizes differ from the referenced cells",
-                    key,
-                ));
-            }
-            sizes = Some(cells);
-            formula = Some(absolute);
-        } else {
-            let col = litchi_drawingml::chart::authoring::column_name(index * 3 + 2);
-            if !reference
-                .replace('$', "")
-                .eq_ignore_ascii_case(&format!("Sheet1!{col}2:{col}{}", points + 1))
-                || sizes.is_none()
-            {
-                return Err(range_refused(key));
+                sizes = Some(cells);
+                self.source(id, key, cache);
+            } else {
+                let col = litchi_drawingml::chart::authoring::column_name(index * 3 + 2);
+                if !reference
+                    .replace('$', "")
+                    .eq_ignore_ascii_case(&format!("Sheet1!{col}2:{col}{}", points + 1))
+                    || sizes.is_none()
+                {
+                    return Err(range_refused(key));
+                }
             }
         }
+        if let Some(sizes) = sizes {
+            spec = spec.with_bubble_sizes(index, sizes, None);
+        }
+        spec.validate().map_err(|e| {
+            Error::new(Code::InvalidValue, e.to_string()).with_property_wire("bubbleSize")
+        })?;
+        Ok(spec)
     }
-    if let Some(sizes) = sizes {
-        spec = spec.with_bubble_sizes(index, sizes, formula);
-    }
-    spec.validate().map_err(|e| {
-        Error::new(Code::InvalidValue, e.to_string()).with_property_wire("bubbleSize")
-    })?;
-    Ok(spec)
 }
 
 /// Series numbers in input are one-based. A plain switch selects the last

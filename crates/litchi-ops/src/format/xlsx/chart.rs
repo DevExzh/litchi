@@ -612,7 +612,8 @@ impl Xlsx {
         let mut assigned = shared::Assigned::default();
         // `series{N}.values` given as a cell range, on any sheet:
         // the series number and the range's absolute reference.
-        let mut references: Vec<(usize, String, &'static str)> = Vec::new();
+        let mut references = Vec::new();
+        let mut edits = ChartEdit::default();
         // Range-backed series are admitted before the native workbook is
         // promoted.  The promoted owner is then reused for every range read
         // and for the final chart edit.
@@ -735,10 +736,10 @@ impl Xlsx {
         };
         if let Some(source) = source.as_ref() {
             for (number, range, key) in range_series {
-                let (values, reference) =
-                    self.series_range(source, sheet, &range, key, &mut staged)?;
-                references.push((number, reference, key));
-                props.dotted_series(number, shared::SeriesField::Values, &values)?;
+                let cache = self.series_range(source, sheet, &range, key, &mut staged)?;
+                let dense = shared::join_values(&cache.numbers(key)?);
+                props.dotted_series(number, shared::SeriesField::Values, &dense)?;
+                references.push((number, cache, key));
             }
         }
         let binding = match range {
@@ -748,6 +749,7 @@ impl Xlsx {
                 &range,
                 &mut props,
                 &mut staged,
+                &mut edits,
             )?),
             None => None,
         };
@@ -786,9 +788,9 @@ impl Xlsx {
             })
         })?;
         let mut spec = props.into_spec()?;
-        for (number, reference, _) in references {
+        for (number, cache, key) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
-            spec = spec.with_series_reference(index, reference, None);
+            edits.source(index as u32, key, cache);
         }
         if let Some(binding) = binding {
             spec = spec.with_binding(binding);
@@ -799,6 +801,14 @@ impl Xlsx {
         let xml = spec.to_xml(None).map_err(|error| {
             Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
         })?;
+        let xml = if edits.sources.is_empty() {
+            xml
+        } else {
+            edits
+                .apply(xml, false)?
+                .ok_or_else(|| error(Code::InvalidValue, "worksheet chart references unchanged"))?
+                .xml
+        };
         let to_col = origin[0].saturating_add(span[0]);
         let to_row = origin[1].saturating_add(span[1]);
         if to_col >= 16_384 || to_row >= 1_048_576 {
@@ -926,9 +936,7 @@ impl Xlsx {
 
     /// Read the values of a `series{N}.values` cell range (`Sheet1!B2:B13`,
     /// `'My Data'!$C$1:$C$4` or `B2:B5` on the chart's sheet):
-    /// the values as inline text the shared admission parses, and the
-    /// range's absolute reference the chart refers to. The range is one row
-    /// or one column; a cell without a number reads as 0, as `dataRange`.
+    /// including the number format and the position of every blank cell.
     fn series_range(
         &self,
         package: &xlsx::Package,
@@ -936,7 +944,7 @@ impl Xlsx {
         range: &str,
         key: &'static str,
         staged: &mut StageLedger,
-    ) -> Result<(String, String)> {
+    ) -> Result<shared::RangeCache> {
         let invalid = |message: &'static str| {
             Error::new(Code::InvalidValue, message)
                 .with_property_wire(key)
@@ -974,42 +982,90 @@ impl Xlsx {
         let worksheet = workbook
             .sheet(sheet_name.as_str())?
             .ok_or_else(|| invalid("the series range names no worksheet"))?;
-        let mut values = Vec::new();
+        Self::cache(
+            &worksheet,
+            workbook.date_system(),
+            (first_row, first_column),
+            (last_row, last_column),
+            key,
+            staged,
+        )
+    }
+
+    fn cache(
+        worksheet: &xlsx::Worksheet,
+        dates: xlsx::DateSystem,
+        (first_row, first_column): (u32, u32),
+        (last_row, last_column): (u32, u32),
+        key: &'static str,
+        staged: &mut StageLedger,
+    ) -> Result<shared::RangeCache> {
+        let mut cache = shared::RangeCache::default();
+        let mut numeric = true;
         for row in first_row..=last_row {
-            for column in first_column..=last_column {
-                let address = xlsx::Address::at(row, column)
-                    .map_err(|_| invalid("the series range is outside the worksheet"))?;
-                let cell = worksheet.cell(address)?;
+            for col in first_column..=last_column {
+                let at = xlsx::Address::at(row, col)
+                    .map_err(|_| error(Code::InvalidValue, "invalid series address"))?;
+                let cell = worksheet.cell(at)?;
                 let stored = match cell.stored() {
                     Some(xlsx::Cell::Value(v)) => Some(v),
                     Some(xlsx::Cell::Formula(f)) => f.cached().map(|c| c.value()),
                     _ => None,
                 };
-                let value = if key == "categories" {
-                    let (label, n) = cell_value(
-                        stored.ok_or_else(|| invalid("missing category cache"))?,
-                        staged,
-                    )?;
-                    let label = label
-                        .or_else(|| n.map(|v| v.to_string()))
-                        .ok_or_else(|| invalid("missing category cache"))?;
-                    if label.contains(',') || label.trim() != label {
-                        return Err(invalid("category cannot be represented by a comma list"));
-                    }
-                    label
-                } else {
-                    let n = stored.and_then(cell_number);
-                    if matches!(key, "bubbleSizeRef" | "values") && n.is_none() {
-                        return Err(invalid("missing numeric series value"));
-                    }
-                    n.unwrap_or(0.0).to_string()
+                let point = match stored {
+                    None => String::new(),
+                    Some(xlsx::Value::Date(_)) => {
+                        let serial = cell.stored().map(|c| {
+                            super::sheet::cached_value(
+                                c,
+                                "yyyy-mm-dd",
+                                matches!(dates, xlsx::DateSystem::Excel1904),
+                            )
+                        });
+                        match serial {
+                            Some(litchi_core::sheet::CellValue::DateTime(n)) => n.to_string(),
+                            _ => return Err(shared::invalid("invalid date in chart range", key)),
+                        }
+                    },
+                    Some(v) if key == "categories" => {
+                        let (label, n) = cell_value(v, staged)?;
+                        numeric &= label.is_none();
+                        label
+                            .or_else(|| n.map(|v| v.to_string()))
+                            .unwrap_or_default()
+                    },
+                    Some(v) => match cell_number(v) {
+                        Some(n) if n.is_finite() => n.to_string(),
+                        _ if matches!(key, "values" | "bubbleSizeRef") => {
+                            return Err(shared::invalid("expected numeric series data", key));
+                        },
+                        _ => "0".into(),
+                    },
                 };
+                let mut code = match worksheet.local_style(at)? {
+                    Some(xlsx::LocalStyle::Shared(style)) if !point.is_empty() => style
+                        .format()?
+                        .number_format()
+                        .code()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    _ => String::new(),
+                };
+                if matches!(stored, Some(xlsx::Value::Date(_)))
+                    && (code.is_empty() || code == "General")
+                {
+                    code = "yyyy-mm-dd".into();
+                }
                 staged.add(
-                    value.len().saturating_add(usize::from(!values.is_empty())),
+                    point.len() + code.len() + usize::from(!cache.points.is_empty()),
                     key,
                 )?;
-                values.push(value);
+                cache.points.push(point);
+                cache.formats.push(code);
             }
+        }
+        if !numeric {
+            cache.formats.clear();
         }
         let column = |index: u32| litchi_drawingml::chart::authoring::column_name(index as usize);
         let reference = if first_row == last_row && first_column == last_column {
@@ -1030,8 +1086,8 @@ impl Xlsx {
             )
         };
         staged.add(reference.len(), key)?;
-        let rendered = values.join(",");
-        Ok((rendered, reference))
+        cache.formula = Some(reference);
+        Ok(cache)
     }
 
     /// Read `Sheet!A1:E13`: series names in the first row, categories in the
@@ -1043,6 +1099,7 @@ impl Xlsx {
         range: &str,
         props: &mut AddProps,
         staged: &mut StageLedger,
+        edits: &mut ChartEdit,
     ) -> Result<Binding> {
         let invalid = |message: &'static str| {
             Error::new(Code::InvalidValue, message)
@@ -1096,28 +1153,24 @@ impl Xlsx {
                 _ => (None, None),
             })
         };
-        let number = |row: u32, column: u32| -> Result<Option<f64>> {
-            let address = xlsx::Address::at(row, column)
-                .map_err(|_| invalid("dataRange is outside the worksheet"))?;
-            Ok(match worksheet.cell(address)?.stored() {
-                Some(xlsx::Cell::Value(value)) => cell_number(value),
-                Some(xlsx::Cell::Formula(formula)) => formula
-                    .cached()
-                    .and_then(|cache| cell_number(cache.value())),
-                _ => None,
-            })
+        let column_cache = |col, key, staged: &mut StageLedger| {
+            Self::cache(
+                &worksheet,
+                workbook.date_system(),
+                (first_row + 1, col),
+                (last_row, col),
+                key,
+                staged,
+            )
         };
-        let mut categories = Vec::new();
-        if props.categories.is_none() {
-            for row in first_row + 1..=last_row {
-                let (label, value) = cell(row, first_column, staged)?;
-                let value = label
-                    .or_else(|| value.map(|value| value.to_string()))
-                    .unwrap_or_default();
-                staged.add(value.len(), "dataRange")?;
-                categories.push(value);
-            }
-        }
+        let categories = if props.categories.is_none() {
+            Some(column_cache(first_column, "categories", staged)?)
+        } else {
+            None
+        };
+        let classic = props.variant.is_none_or(|v| {
+            !v.kind.is_extended() && !matches!(v.kind, shared::Kind::Scatter | shared::Kind::Bubble)
+        });
         let mut series = Vec::new();
         for column in first_column + 1..=last_column {
             let (header, value) = cell(first_row, column, staged)?;
@@ -1125,16 +1178,28 @@ impl Xlsx {
                 .or_else(|| value.map(|value| value.to_string()))
                 .unwrap_or_else(|| format!("Series {}", column - first_column));
             staged.add(name.len(), "dataRange")?;
-            let mut values = Vec::new();
-            for row in first_row + 1..=last_row {
-                let value = number(row, column)?.unwrap_or(0.0);
-                staged.add(size_of::<f64>(), "dataRange")?;
-                values.push(value);
+            let cache = column_cache(column, "dataRange", staged)?;
+            let index = column - first_column - 1;
+            staged.add(cache.points.len() * size_of::<f64>(), "dataRange")?;
+            series.push(Series::new(name, cache.numbers("dataRange")?));
+            if classic {
+                if cache.points.iter().any(String::is_empty)
+                    || cache
+                        .formats
+                        .iter()
+                        .any(|c| !c.is_empty() && c != "General")
+                {
+                    edits.source(index, "dataRange", cache);
+                }
+                if let Some(labels) = &categories
+                    && (!labels.formats.is_empty() || labels.points.iter().any(String::is_empty))
+                {
+                    edits.source(index, "categories", labels.clone());
+                }
             }
-            series.push(Series::new(name, values));
         }
-        if props.categories.is_none() {
-            props.categories = Some(categories);
+        if let Some(cache) = categories {
+            props.categories = Some(cache.points);
         }
         props.data = Some(series);
         let sheet_name = worksheet.name().to_owned();
@@ -1293,14 +1358,14 @@ impl Xlsx {
                         Self::admit_series_range(range, key, &mut expanded, &staged)?;
                         let source =
                             self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-                        let (text, formula) = self.series_range(
+                        let cache = self.series_range(
                             &source,
                             node.sheet_position(),
                             range,
                             key,
                             &mut staged,
                         )?;
-                        edit.source(index, key, &text, Some(formula))?;
+                        edit.source(index, key, cache);
                     } else {
                         edit.set_series(Some(index), name, value)?;
                     }

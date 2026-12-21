@@ -36,6 +36,8 @@ use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle,
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
 use litchi_drawingml::line::PresetDash;
+#[cfg(feature = "xlsx")]
+pub(crate) use series::RangeCache;
 pub(crate) use series::{SERIES_PROPS, series_kind};
 
 use crate::error::{Code, Error, Result};
@@ -2188,12 +2190,17 @@ impl ChartEdit {
                 .map_err(|e| ("color", e))?;
         }
         for source in &self.sources {
-            edit.set_series_data(
-                source.index,
-                source.target,
-                &source.points,
-                source.formula.as_deref(),
-            )
+            let cache = &source.cache;
+            match &cache.formula {
+                Some(formula) => edit.set_series_range(
+                    source.index,
+                    source.target,
+                    formula,
+                    &cache.points,
+                    &cache.formats,
+                ),
+                None => edit.set_series_data(source.index, source.target, &cache.points, None),
+            }
             .map_err(|e| (source.key, e))?;
         }
         for &(index, key, change) in &self.formats {

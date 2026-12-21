@@ -75,4 +75,6 @@ pub enum SeriesData {
     Categories,
     /// Numeric values, or Y coordinates on a scatter or bubble chart.
     Values,
+    /// Numeric bubble radii.
+    BubbleSize,
 }

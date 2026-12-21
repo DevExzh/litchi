@@ -353,3 +353,60 @@ fn secondary_series_share_one_axis_pair_and_can_move_back() {
         }
     }
 }
+
+#[test]
+fn numeric_categories_and_sparse_values_retain_formats_and_indices() {
+    let mut file = create(FileFormat::Xlsx).unwrap();
+    for (address, value, code) in [
+        ("A2", 45292.0, "yyyy-mm-dd"),
+        ("A4", 45294.0, "yyyy-mm-dd"),
+        ("B2", 0.25, "0%"),
+        ("B4", 0.125, "0.0%"),
+    ] {
+        file = file
+            .set(
+                format!("/Sheet1/{address}").as_str(),
+                props! {Key::wire("value")=>value, Key::wire("numfmt")=>code},
+            )
+            .unwrap();
+    }
+    let check_caches = |file: &File| {
+        let part = xml(file, "/xl/charts/chart1.xml");
+        let series = part
+            .split("<c:ser>")
+            .nth(1)
+            .unwrap()
+            .split("</c:ser>")
+            .next()
+            .unwrap();
+        assert!(series.contains("<c:cat><c:numRef><c:f>Sheet1!$A$2:$A$4</c:f><c:numCache><c:formatCode>yyyy-mm-dd</c:formatCode>"),"{series}");
+        assert!(
+            series.contains("<c:formatCode>0%</c:formatCode>"),
+            "{series}"
+        );
+        assert_eq!(series.matches(r#"<c:ptCount val="3"/>"#).count(), 2);
+        assert!(!series.contains(r#"<c:pt idx="1""#));
+        assert!(
+            series.contains(r#"<c:pt idx="2" formatCode="0.0%"><c:v>0.125</c:v>"#),
+            "{series}"
+        );
+    };
+    let changed = file
+        .add("/Sheet1", chart("column"))
+        .unwrap()
+        .file
+        .set(
+            "/Sheet1/chart[1]/series[1]",
+            props! {Key::wire("values")=>"Sheet1!B2:B4",Key::wire("categories")=>"Sheet1!A2:A4"},
+        )
+        .unwrap();
+    check_caches(&changed);
+    let ranged = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("chart").prop(Key::wire("dataRange"), "Sheet1!A1:B4"),
+        )
+        .unwrap()
+        .file;
+    check_caches(&ranged);
+}

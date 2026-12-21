@@ -318,6 +318,31 @@ impl Edit {
             target,
             points,
             reference,
+            &[],
+        )?)
+    }
+
+    /// Set a worksheet range and its cached points. An empty point is a blank
+    /// cell. For numeric data, supply one number format per cell, with an
+    /// empty format denoting General. Use no formats for text categories.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid series, point, format count, or range.
+    pub fn set_series_range(
+        &mut self,
+        index: u32,
+        target: super::SeriesData,
+        formula: &str,
+        points: &[String],
+        formats: &[String],
+    ) -> Result<&mut Self> {
+        self.apply(codec::series_data(
+            &self.working_xml,
+            index,
+            target,
+            points,
+            Some(formula),
+            formats,
         )?)
     }
 
