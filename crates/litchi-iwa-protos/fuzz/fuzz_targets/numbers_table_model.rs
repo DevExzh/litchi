@@ -1,6 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::numbers_table_cell_storage_codec::{
     DataStoreSnapshot, DecodeError, DecodeOptions, HeaderRecord, ReferenceRecord, StorageVisitor,
     TableDataListEntrySnapshot, TableModelSnapshot, TileReferenceRecord, TileRowInfoSnapshot,
@@ -18,7 +19,6 @@ use litchi_iwa_protos::tst::{
     DataStore, HeaderStorage, TableDataList, TableDataListSegment, TableModelArchive, TableRbTree,
     TileStorage,
 };
-use prost::Message as _;
 
 // Inputs are skipped rather than truncated, so every decode path receives one
 // unchanged caller-owned source. The codec's aggregate ledger is bounded by
@@ -307,11 +307,11 @@ fn exercise_model(source: &[u8]) {
     if let Ok((snapshot, _report)) = strict {
         assert_model_borrows(source, snapshot);
         // Fields 39/93 are intentionally opaque in the strict projection;
-        // a wire-valid payload can therefore be outside Prost's typed schema.
-        // Use Prost as a semantic oracle whenever it accepts that complete
+        // a wire-valid payload can therefore be outside Buffa's typed schema.
+        // Use Buffa as a semantic oracle whenever it accepts that complete
         // generated shape, while retaining strict coverage for opaque-only
         // successes.
-        if let Ok(oracle) = TableModelArchive::decode(source) {
+        if let Ok(oracle) = TableModelArchive::decode_from_slice(source) {
             assert_table_model_matches(snapshot, &oracle);
         }
         exercise_store(snapshot.base_data_store());
@@ -367,9 +367,9 @@ fn exercise_store(source: &[u8]) {
         assert_store_borrows(source, snapshot);
         // Row/header trees and sidecar payloads remain source-owned opaque
         // routes in this projection. A strict wire success may consequently
-        // be rejected by Prost's typed nested schema; compare the semantic
-        // oracle for the subset Prost can decode.
-        if let Ok(oracle) = DataStore::decode(source) {
+        // be rejected by Buffa's typed nested schema; compare the semantic
+        // oracle for the subset Buffa can decode.
+        if let Ok(oracle) = DataStore::decode_from_slice(source) {
             assert_data_store_matches(snapshot, &oracle);
         }
     }
@@ -412,11 +412,11 @@ fn exercise_segment_route(source: &[u8], segment: bool) {
             assert_storage_report(full_report, source.len());
             assert_eq!(full_snapshot.list_type(), snapshot.list_type());
             // The scalar probe intentionally skips repeated entry payloads.
-            // Only ask Prost to act as an oracle after the full strict route
+            // Only ask Buffa to act as an oracle after the full strict route
             // accepts; arbitrary fuzz bytes may contain a valid envelope and
             // a malformed repeated child that the probe correctly leaves
             // opaque.
-            if let Ok(oracle) = TableDataListSegment::decode(source) {
+            if let Ok(oracle) = TableDataListSegment::decode_from_slice(source) {
                 assert_eq!(snapshot.list_type(), oracle.list_type);
             }
         }
@@ -428,7 +428,7 @@ fn exercise_segment_route(source: &[u8], segment: bool) {
     {
         assert_storage_report(full_report, source.len());
         assert_eq!(full_snapshot.list_type(), snapshot.list_type());
-        if let Ok(oracle) = TableDataList::decode(source) {
+        if let Ok(oracle) = TableDataList::decode_from_slice(source) {
             assert_eq!(snapshot.list_type(), oracle.list_type);
         }
     }
@@ -539,9 +539,9 @@ fn assert_table_model_matches(snapshot: TableModelSnapshot<'_>, oracle: &TableMo
         let expected = oracle
             .conditional_style_formula_owner_id
             .as_ref()
-            .expect("strict conditional-owner presence disagreed with Prost");
-        let decoded = tsp::CfuuidArchive::decode(raw).unwrap_or_else(|error| {
-            panic!("strict conditional-owner acceptance disagreed with Prost: {error}")
+            .expect("strict conditional-owner presence disagreed with Buffa");
+        let decoded = tsp::CfuuidArchive::decode_from_slice(raw).unwrap_or_else(|error| {
+            panic!("strict conditional-owner acceptance disagreed with Buffa: {error}")
         });
         assert_eq!(&decoded, expected);
     }
@@ -549,9 +549,9 @@ fn assert_table_model_matches(snapshot: TableModelSnapshot<'_>, oracle: &TableMo
         let expected = oracle
             .spill_owner
             .as_ref()
-            .expect("strict spill-owner presence disagreed with Prost");
-        let decoded = tsce::SpillOwnerArchive::decode(raw).unwrap_or_else(|error| {
-            panic!("strict spill-owner acceptance disagreed with Prost: {error}")
+            .expect("strict spill-owner presence disagreed with Buffa");
+        let decoded = tsce::SpillOwnerArchive::decode_from_slice(raw).unwrap_or_else(|error| {
+            panic!("strict spill-owner acceptance disagreed with Buffa: {error}")
         });
         assert_eq!(&decoded, expected);
     }
@@ -566,20 +566,21 @@ fn assert_store_borrows(source: &[u8], snapshot: DataStoreSnapshot<'_>) {
 }
 
 fn assert_data_store_matches(snapshot: DataStoreSnapshot<'_>, oracle: &DataStore) {
-    let row_headers = HeaderStorage::decode(snapshot.row_headers()).unwrap_or_else(|error| {
-        panic!("strict row-header acceptance disagreed with Prost: {error}")
-    });
+    let row_headers =
+        HeaderStorage::decode_from_slice(snapshot.row_headers()).unwrap_or_else(|error| {
+            panic!("strict row-header acceptance disagreed with Buffa: {error}")
+        });
     assert_eq!(&row_headers, &oracle.row_headers);
-    let tiles = TileStorage::decode(snapshot.tiles()).unwrap_or_else(|error| {
-        panic!("strict tile-storage acceptance disagreed with Prost: {error}")
+    let tiles = TileStorage::decode_from_slice(snapshot.tiles()).unwrap_or_else(|error| {
+        panic!("strict tile-storage acceptance disagreed with Buffa: {error}")
     });
     assert_eq!(&tiles, &oracle.tiles);
-    let row_tile_tree = TableRbTree::decode(snapshot.row_tile_tree())
-        .unwrap_or_else(|error| panic!("strict row-tree acceptance disagreed with Prost: {error}"));
+    let row_tile_tree = TableRbTree::decode_from_slice(snapshot.row_tile_tree())
+        .unwrap_or_else(|error| panic!("strict row-tree acceptance disagreed with Buffa: {error}"));
     assert_eq!(&row_tile_tree, &oracle.row_tile_tree);
-    let column_tile_tree =
-        TableRbTree::decode(snapshot.column_tile_tree()).unwrap_or_else(|error| {
-            panic!("strict column-tree acceptance disagreed with Prost: {error}")
+    let column_tile_tree = TableRbTree::decode_from_slice(snapshot.column_tile_tree())
+        .unwrap_or_else(|error| {
+            panic!("strict column-tree acceptance disagreed with Buffa: {error}")
         });
     assert_eq!(&column_tile_tree, &oracle.column_tile_tree);
 
@@ -654,7 +655,7 @@ fn assert_optional_reference(
         // the strict decoder also retained one; this arm documents that the
         // generated default is not evidence that the source contained it.
         (None, Some(_)) => {},
-        (Some(_), None) => panic!("strict optional reference presence disagreed with Prost"),
+        (Some(_), None) => panic!("strict optional reference presence disagreed with Buffa"),
     }
 }
 

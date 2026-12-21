@@ -320,10 +320,7 @@ impl Body {
         let mut merge = TokenStream::new();
         if kind == Type::Message {
             self.size.extend(scope(quote! {
-                let slot = cache.reserve();
-                let len = value.compute_size(cache);
-                cache.set(slot, len);
-                size += #tag_len + ::buffa::encoding::varint_len(len as u64) as u64 + len as u64;
+                size += #tag_len + crate::nested_size::<#ty>(value, cache);
             }));
             self.write.extend(scope(quote! {
                 ::buffa::types::put_len_delimited_header(#tag, cache.consume_next() as u64, buf);

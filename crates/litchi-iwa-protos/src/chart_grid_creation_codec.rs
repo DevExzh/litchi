@@ -11,7 +11,7 @@
 //! The only generated value used here is the private Buffa `GridValueView`.
 //! It is a scalar `ViewEncode` leaf; rows, values, labels, and identifier-map
 //! entries never enter generated repeated vectors.  The writer's byte order
-//! and field defaults intentionally match the former Prost source builder.
+//! and field defaults intentionally match the native source builder.
 
 use std::{error::Error, fmt, mem::size_of};
 
@@ -1889,7 +1889,7 @@ fn overflow_limit(limit: EncodeLimit) -> EncodeError {
 mod tests {
     use super::*;
     use crate::tsch;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn request<'source>(
         rows: &'source [String],
@@ -1971,7 +1971,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_legacy_prost_grid_bytes() {
+    fn matches_legacy_native_grid_bytes() {
         let (rows, columns, values) = sample();
         let request = request(&rows, &columns, &values, u64::MAX);
         let output = encode_chart_grid(request, EncodeOptions::for_request(&request))

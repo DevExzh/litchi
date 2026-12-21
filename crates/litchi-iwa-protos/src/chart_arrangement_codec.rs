@@ -2189,7 +2189,7 @@ mod tests {
     #[test]
     fn generated_chart_drawable_wire_matches_the_strict_projection() {
         use crate::{tsch, tsd};
-        use prost::Message as _;
+        use buffa::Message as _;
 
         for locked in [None, Some(false), Some(true)] {
             for constrained in [None, Some(false), Some(true)] {

@@ -3644,10 +3644,10 @@ mod tests {
     }
 
     #[test]
-    fn prost_schema_oracle_matches_selected_outer_fields() -> Result<(), Box<dyn std::error::Error>>
+    fn native_schema_oracle_matches_selected_outer_fields() -> Result<(), Box<dyn std::error::Error>>
     {
         use crate::{kn, tsp, tss};
-        use prost::Message as _;
+        use buffa::Message as _;
 
         let native = kn::ThemeArchive {
             super_: tss::ThemeArchive::default(),
@@ -3683,7 +3683,7 @@ mod tests {
         source.extend(length_field(THEME_LIVE_VIDEO_FIELD, &ref_payload(16)));
         let snapshot = decode_theme_archive(&source, DecodeOptions::for_source(&source))?;
         let native_bytes = native.encode_to_vec();
-        let _ = kn::ThemeArchive::decode(native_bytes.as_slice())?;
+        let _ = kn::ThemeArchive::decode_from_slice(native_bytes.as_slice())?;
         assert_eq!(snapshot.uuid(), native.uuid.as_deref());
         assert_eq!(
             snapshot

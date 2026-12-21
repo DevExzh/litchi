@@ -1,12 +1,12 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::numbers_table_cell_storage_codec::{
     CellSpans, DecodeError, DecodeOptions, StorageVisitor, TileRowInfoSnapshot,
     decode_tile_with_report, decode_tile_with_visitor,
 };
 use litchi_iwa_protos::tst::{Tile, TileRowInfo};
-use prost::Message as _;
 
 // Keep both libFuzzer's input and the codec's aggregate accounting finite. The
 // target deliberately skips larger mutations instead of truncating them: the
@@ -96,7 +96,7 @@ impl<'expected> StorageVisitor for RowCollector<'expected> {
         if let Some(expected_rows) = self.expected_rows {
             let expected = expected_rows
                 .get(ordinal)
-                .unwrap_or_else(|| panic!("streamed row count exceeded Prost row count"));
+                .unwrap_or_else(|| panic!("streamed row count exceeded Buffa row count"));
             assert_row_matches(row, expected);
         }
         self.total_rows = self.total_rows.saturating_add(1);
@@ -204,16 +204,16 @@ fn exercise(source: &[u8]) {
     let options = options();
 
     // Keep both calls on precisely the same borrowed source. In particular, do
-    // not decode one path from a reconstructed or generated Prost value: every
+    // not decode one path from a reconstructed or generated Buffa value: every
     // visitor callback checks row payload identity against this source.
     let scalar = decode_tile_with_report(source, options);
     // Strict acceptance is authoritative. Only after it succeeds do we invoke
-    // Prost; a Prost rejection here is a differential failure and must panic.
-    let prost = scalar.as_ref().ok().map(|_| {
-        Tile::decode(source)
-            .unwrap_or_else(|error| panic!("strict tile acceptance disagreed with Prost: {error}"))
+    // Buffa; a Buffa rejection here is a differential failure and must panic.
+    let native = scalar.as_ref().ok().map(|_| {
+        Tile::decode_from_slice(source)
+            .unwrap_or_else(|error| panic!("strict tile acceptance disagreed with Buffa: {error}"))
     });
-    let expected_rows = prost.as_ref().map(|tile| tile.row_infos.as_slice());
+    let expected_rows = native.as_ref().map(|tile| tile.row_infos.as_slice());
     let mut visitor = RowCollector::new(source, expected_rows);
     let streamed = decode_tile_with_visitor(source, options, &mut visitor);
 
@@ -223,10 +223,10 @@ fn exercise(source: &[u8]) {
         (Ok((scalar, scalar_report)), Ok((streamed, streamed_report))) => {
             assert_eq!(streamed, scalar);
             assert_eq!(scalar_report, streamed_report);
-            let prost = prost
+            let native = native
                 .as_ref()
-                .expect("strict scalar success must have a Prost oracle");
-            assert_tile_matches(scalar, prost);
+                .expect("strict scalar success must have a Buffa oracle");
+            assert_tile_matches(scalar, native);
             assert_visitor_rows(&visitor);
         },
         (Err(_), Err(_)) => {
@@ -240,35 +240,35 @@ fn exercise(source: &[u8]) {
 
 fn assert_tile_matches(
     strict: litchi_iwa_protos::numbers_table_cell_storage_codec::TileSnapshot,
-    prost: &Tile,
+    native: &Tile,
 ) {
-    assert_eq!(strict.max_column(), prost.max_column);
-    assert_eq!(strict.max_row(), prost.max_row);
-    assert_eq!(strict.num_cells(), prost.num_cells);
-    assert_eq!(strict.num_rows(), prost.numrows);
-    assert_eq!(strict.storage_version(), prost.storage_version);
-    assert_eq!(strict.last_saved_in_bnc(), prost.last_saved_in_bnc);
-    assert_eq!(strict.should_use_wide_rows(), prost.should_use_wide_rows);
+    assert_eq!(strict.max_column(), native.max_column);
+    assert_eq!(strict.max_row(), native.max_row);
+    assert_eq!(strict.num_cells(), native.num_cells);
+    assert_eq!(strict.num_rows(), native.numrows);
+    assert_eq!(strict.storage_version(), native.storage_version);
+    assert_eq!(strict.last_saved_in_bnc(), native.last_saved_in_bnc);
+    assert_eq!(strict.should_use_wide_rows(), native.should_use_wide_rows);
 }
 
-fn assert_row_matches(strict: TileRowInfoSnapshot<'_>, prost: &TileRowInfo) {
-    assert_eq!(strict.tile_row_index(), prost.tile_row_index);
-    assert_eq!(strict.cell_count(), prost.cell_count);
-    assert_eq!(strict.storage_version(), prost.storage_version);
-    assert_eq!(strict.has_wide_offsets(), prost.has_wide_offsets);
+fn assert_row_matches(strict: TileRowInfoSnapshot<'_>, native: &TileRowInfo) {
+    assert_eq!(strict.tile_row_index(), native.tile_row_index);
+    assert_eq!(strict.cell_count(), native.cell_count);
+    assert_eq!(strict.storage_version(), native.storage_version);
+    assert_eq!(strict.has_wide_offsets(), native.has_wide_offsets);
     assert_eq!(
         strict.cell_storage_buffer_pre_bnc(),
-        prost.cell_storage_buffer_pre_bnc.as_slice()
+        native.cell_storage_buffer_pre_bnc.as_slice()
     );
     assert_eq!(
         strict.cell_offsets_pre_bnc(),
-        prost.cell_offsets_pre_bnc.as_slice()
+        native.cell_offsets_pre_bnc.as_slice()
     );
     assert_eq!(
         strict.cell_storage_buffer(),
-        prost.cell_storage_buffer.as_deref()
+        native.cell_storage_buffer.as_deref()
     );
-    assert_eq!(strict.cell_offsets(), prost.cell_offsets.as_deref());
+    assert_eq!(strict.cell_offsets(), native.cell_offsets.as_deref());
 }
 
 fn assert_visitor_rows(visitor: &RowCollector<'_>) {
@@ -277,7 +277,7 @@ fn assert_visitor_rows(visitor: &RowCollector<'_>) {
         assert_eq!(
             visitor.total_rows,
             expected_rows.len(),
-            "streamed row count differed from Prost source order"
+            "streamed row count differed from Buffa source order"
         );
     }
     if visitor.truncated {

@@ -3,7 +3,7 @@ use super::chart_grid_creation_codec::{
     PreparedChartGridCreation, prepare_chart_grid_creation,
 };
 
-use prost::Message;
+use buffa::Message;
 
 fn request<'a>(
     row_labels: &'a [String],
@@ -86,7 +86,7 @@ fn prepared<'a>(
 }
 
 #[test]
-fn creation_matches_the_native_prost_grid_byte_for_byte() {
+fn creation_matches_the_native_native_grid_byte_for_byte() {
     let row_labels = vec![String::from("North"), String::from("South")];
     let column_labels = vec![String::from("Q1"), String::from("Q2")];
     let values = vec![vec![Some(17.25), None], vec![Some(-8.5), Some(42.0)]];
@@ -99,7 +99,8 @@ fn creation_matches_the_native_prost_grid_byte_for_byte() {
 
     let encoded = output.into_bytes();
     assert_eq!(encoded, expected);
-    let decoded = crate::tsch::ChartGridArchive::decode(encoded.as_slice()).expect("prost decode");
+    let decoded = crate::tsch::ChartGridArchive::decode_from_slice(encoded.as_slice())
+        .expect("native decode");
     assert_eq!(
         decoded,
         native_grid(&row_labels, &column_labels, &values, 0x0102_0304_0506_0708,)
@@ -139,7 +140,8 @@ fn signed_zero_and_missing_numeric_cells_keep_presence_and_bits() {
     let bytes = super::chart_grid_creation_codec::encode_chart_grid(request, options)
         .expect("signed zero grid")
         .into_bytes();
-    let decoded = crate::tsch::ChartGridArchive::decode(bytes.as_slice()).expect("prost decode");
+    let decoded =
+        crate::tsch::ChartGridArchive::decode_from_slice(bytes.as_slice()).expect("native decode");
     let cells = &decoded.grid_row[0].value;
     assert_eq!(
         cells[0].numeric_value.expect("negative zero").to_bits(),
@@ -162,7 +164,8 @@ fn unicode_labels_are_encoded_as_valid_utf8_without_normalization() {
     let output = super::chart_grid_creation_codec::encode_chart_grid(request, options)
         .expect("unicode labels");
     let encoded = output.into_bytes();
-    let decoded = crate::tsch::ChartGridArchive::decode(encoded.as_slice()).expect("prost decode");
+    let decoded = crate::tsch::ChartGridArchive::decode_from_slice(encoded.as_slice())
+        .expect("native decode");
     assert_eq!(decoded.row_name, row_labels);
     assert_eq!(decoded.column_name, column_labels);
 }

@@ -1751,9 +1751,9 @@ mod tests {
     }
 
     #[test]
-    fn prost_chart_non_style_archive_is_the_field_20_oracle() {
+    fn native_chart_non_style_archive_is_the_field_20_oracle() {
         use crate::tsch::generated::ChartNonStyleArchive;
-        use prost::Message as _;
+        use buffa::Message as _;
 
         for expected in [None, Some(false), Some(true)] {
             let native = ChartNonStyleArchive {
@@ -1769,7 +1769,8 @@ mod tests {
                 decode_chart_legend_visibility(&source, options(&source)).expect("oracle");
             assert_eq!(snapshot.visible(), expected);
             assert_eq!(snapshot.is_visible(), expected.unwrap_or(false));
-            let decoded = ChartNonStyleArchive::decode(source.as_slice()).expect("prost oracle");
+            let decoded =
+                ChartNonStyleArchive::decode_from_slice(source.as_slice()).expect("native oracle");
             assert_eq!(decoded.tschchartinfodefaultshowlegend, expected);
         }
     }
