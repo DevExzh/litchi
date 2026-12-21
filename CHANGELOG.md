@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- `litchi markdown` now saves Markdown or a ZIP with images, converts legacy pictures to SVG or PNG, skips empty links and images, and offers dollar or LaTeX math delimiters.
+- `litchi markdown` can save a Markdown file or ZIP with images. It converts legacy pictures, omits empty links and images, and supports dollar and LaTeX math delimiters.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
