@@ -898,6 +898,13 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 None,
             )
             litchi_spec = target.properties[hit] if hit is not None else None
+            # XLSX cell setters include write-only aliases such as "locked"
+            # whose readback uses a separate canonical key, "protection.locked".
+            if fmt == "xlsx" and schema.name == "cell" and not spec.get("get") and hit is None:
+                for prop in target.properties.values():
+                    if key in prop.get("aliases", ()):
+                        litchi_spec = dict(prop, get=False)
+                        break
             if (reference_format(fmt), schema.name, key) in {("docx", "paragraph", "paraId"), ("docx", "sdt", "id"), ("xlsx", "cell", "numFmtId")}:
                 row_status, row_follow = "raw-only", "native selection requires explicit raw admission"
             elif target.gap:
