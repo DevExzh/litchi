@@ -492,3 +492,32 @@ fn mixed_axis_and_series_chart_settings_publish_together() {
         );
     }
 }
+
+#[test]
+fn chart_properties_suggest_known_spellings_and_require_axes_for_gridlines() {
+    use litchi_ops::Code;
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let pie = file.add(parent, chart("pie")).unwrap().file;
+        for (key, target) in [("titel", "title"), ("colr", "colors")] {
+            let err = pie.set(&path, props! {Key::wire(key) => "X"}).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(
+                err.suggestion(),
+                Some(format!("did you mean '{target}'?").as_str())
+            );
+        }
+        for key in ["gridlines", "minorGridlines"] {
+            for value in ["false", "true", "008844:1"] {
+                let err = file
+                    .add(parent, chart("pie").prop(Key::wire(key), value))
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                let err = pie
+                    .set(&path, props! {Key::wire(key) => value})
+                    .unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+            }
+        }
+    }
+}

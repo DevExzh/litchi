@@ -592,7 +592,27 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
 
     pub(crate) fn resolve(&self, key: &str) -> Result<(usize, crate::registry::Entry<S>)> {
         self.lookup(key)
-            .ok_or_else(|| Error::new(Code::UnsupportedProperty, "the chart has no such property"))
+            .ok_or_else(|| unknown_chart_property(key, &self.props, &self.aliases))
+    }
+}
+
+#[cold]
+fn unknown_chart_property(
+    key: &str,
+    props: &[PropSpec],
+    aliases: &[crate::registry::Alias],
+) -> Error {
+    let error = Error::new(
+        Code::UnsupportedProperty,
+        "the element has no such property",
+    );
+    let candidates = props
+        .iter()
+        .map(|p| (p.name, p.name))
+        .chain(aliases.iter().map(|a| (a.name, props[a.entry].name)));
+    match crate::value::suggest::nearest_keyed(key, candidates) {
+        Some(name) => error.with_suggestion(format!("did you mean '{name}'?")),
+        None => error,
     }
 }
 
@@ -1031,6 +1051,7 @@ fn without_theme(format: &mut SeriesFormat) {
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
+    pub(crate) gridlines_requested: bool,
     pub(crate) axis_changes: axis::Changes,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
@@ -1235,14 +1256,18 @@ impl AddProps {
             FormatKey::AxisMin => appearance.axis_min = Some(number()),
             FormatKey::AxisMax => appearance.axis_max = Some(number()),
             FormatKey::MajorUnit => appearance.major_unit = Some(number()),
-            FormatKey::Gridlines => match gridline(&text(), "gridlines")? {
-                Some(line) => {
-                    appearance.hide_gridlines = false;
-                    appearance.gridlines = Some(line);
-                },
-                None => appearance.hide_gridlines = true,
+            FormatKey::Gridlines => {
+                self.gridlines_requested = true;
+                match gridline(&text(), "gridlines")? {
+                    Some(line) => {
+                        appearance.hide_gridlines = false;
+                        appearance.gridlines = Some(line);
+                    },
+                    None => appearance.hide_gridlines = true,
+                }
             },
             FormatKey::MinorGridlines => {
+                self.gridlines_requested = true;
                 appearance.minor_gridlines = gridline(&text(), "minorGridlines")?;
             },
             FormatKey::ComboTypes => {
@@ -1446,7 +1471,8 @@ impl AddProps {
                 || self.value_axis_title.is_some()
                 || self.appearance.axis_min.is_some()
                 || self.appearance.axis_max.is_some()
-                || self.appearance.major_unit.is_some())
+                || self.appearance.major_unit.is_some()
+                || self.gridlines_requested)
         {
             return Err(Error::new(
                 Code::UnsupportedCapability,
@@ -2205,19 +2231,27 @@ impl ChartEdit {
         if !summary.extended
             && matches!(key, FormatKey::Gridlines | FormatKey::MinorGridlines)
             && let Some(Scalar::Text(text)) = value
-            && let toggle @ (None | Some(None)) = gridline(text, property)?
         {
-            let name = if key == FormatKey::Gridlines {
-                axis::Key::MajorGridlines
-            } else {
-                axis::Key::MinorGridlines
-            };
-            return axis::chart_changes(
-                &mut self.axis_changes,
-                Some(summary),
-                name,
-                Some(Scalar::Bool(toggle.is_some())),
-            );
+            let toggle = gridline(text, property)?;
+            if summary.axis(Role::Value).is_none() {
+                return Err(
+                    Error::new(Code::UnsupportedCapability, "the chart has no value axis")
+                        .with_property_wire(property),
+                );
+            }
+            if matches!(toggle, None | Some(None)) {
+                let name = if key == FormatKey::Gridlines {
+                    axis::Key::MajorGridlines
+                } else {
+                    axis::Key::MinorGridlines
+                };
+                return axis::chart_changes(
+                    &mut self.axis_changes,
+                    Some(summary),
+                    name,
+                    Some(Scalar::Bool(toggle.is_some())),
+                );
+            }
         }
         if !summary.extended
             && matches!(
