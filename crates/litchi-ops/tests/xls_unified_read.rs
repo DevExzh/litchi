@@ -208,10 +208,7 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
             property_text(&formula, "type").as_deref(),
             Some("SharedString")
         );
-        assert_eq!(
-            property_text(&formula, "formula").as_deref(),
-            Some("C3*2")
-        );
+        assert_eq!(property_text(&formula, "formula").as_deref(), Some("C3*2"));
 
         assert!(file.find("/missing").expect("find missing sheet").is_none());
         assert_eq!(
