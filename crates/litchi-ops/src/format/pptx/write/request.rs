@@ -265,7 +265,9 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Table => lookup!(TABLE_WRITE_TABLE),
         Kind::Picture => lookup!(PICTURE_WRITE_TABLE),
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
-        Kind::Chart => lookup!(CHART_WRITE_TABLE),
+        Kind::Chart => crate::format::chart::lookup(key)
+            .map(|(_, _, p)| p.name)
+            .or_else(|| lookup!(CHART_WRITE_TABLE)),
         Kind::Presentation => lookup!(SETTINGS),
         Kind::Theme => lookup!(THEME_WRITE_TABLE),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),

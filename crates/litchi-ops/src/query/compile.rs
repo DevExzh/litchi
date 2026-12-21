@@ -275,6 +275,13 @@ impl Tables {
 
 fn view_of<'f, N: Inspect<'f>>(ordinal: usize) -> View {
     let spec = &N::SPEC.elements[ordinal];
+    let props = spec.props;
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
+    let props = if spec.name() == "chart" {
+        crate::format::chart::properties(N::FORMAT).unwrap_or(props)
+    } else {
+        props
+    };
     View {
         kind: spec.kind.name(),
         name: spec.name(),
@@ -282,7 +289,7 @@ fn view_of<'f, N: Inspect<'f>>(ordinal: usize) -> View {
             .children
             .iter()
             .fold(0, |bits, child| bits | bit_of(usize::from(child.ordinal()))),
-        props: spec.props,
+        props,
         gap: spec.gap,
     }
 }

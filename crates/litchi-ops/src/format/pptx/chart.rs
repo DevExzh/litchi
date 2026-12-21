@@ -107,9 +107,9 @@ impl Pptx {
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
         for (key, value) in node.props().iter() {
-            let (index, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
-                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+            let (index, entry) =
+                shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
+                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
                     Code::InvalidArgument,
@@ -392,9 +392,9 @@ fn admit_set(
     for (key, value) in props.iter() {
         match which {
             SetTarget::Chart => {
-                let (index, entry) = CHART_WRITE_TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                let (index, entry) =
+                    shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 let name = entry.spec.name;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;

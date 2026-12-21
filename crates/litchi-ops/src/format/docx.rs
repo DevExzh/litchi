@@ -111,6 +111,7 @@ fn map_text_output_error<E: Into<Error>>(
 pub mod __unified;
 pub(crate) mod append;
 mod chart;
+pub(crate) use chart::CHART_PROPS;
 mod children;
 mod column;
 mod control;

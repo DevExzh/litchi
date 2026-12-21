@@ -3141,7 +3141,7 @@ pub(super) enum ChartSetter {
     Dotted(u8, crate::format::chart::SeriesField),
 }
 const CHART_FORMAT_START: usize = CHART_PROPS.len() + 2;
-const CHART_NUMBERED_START: usize = CHART_FORMAT_START + crate::format::chart::FORMAT_PROPS.len();
+const CHART_NUMBERED_START: usize = CHART_FORMAT_START;
 const CHART_DOTTED_START: usize =
     CHART_NUMBERED_START + crate::format::chart::NUMBERED_SERIES_PROPS.len();
 const CHART_WRITE_COUNT: usize =
@@ -3198,17 +3198,6 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
         constraint: Constraint::None,
         clear: true,
     };
-    let mut format = 0;
-    while format < crate::format::chart::FORMAT_PROPS.len() {
-        let (key, spec) = crate::format::chart::FORMAT_PROPS[format];
-        entries[CHART_FORMAT_START + format] = Entry {
-            spec,
-            access: Access::SetAndAdd(ChartSetter::Format(key)),
-            constraint: Constraint::None,
-            clear: false,
-        };
-        format += 1;
-    }
     let mut number = 0;
     while number < crate::format::chart::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = Entry {
@@ -3236,7 +3225,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     entries
 }
 const _: () = assert!(
-    CHART_WRITE_COUNT <= crate::format::chart::MAX_TABLE,
+    CHART_WRITE_COUNT + crate::format::chart::FORMAT_PROPS.len() <= crate::format::chart::MAX_TABLE,
     "chart adds track assignments in an Assigned set"
 );
 /// The first formatting key of [`CHART_WRITE_TABLE`].

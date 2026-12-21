@@ -3761,6 +3761,8 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
         };
 
         let canonical = crate::path::navigate::ElementKind::name(element.kind);
+        #[cfg(any(feature="docx",feature="xlsx",feature="pptx",feature="xlsb"))]
+        let props=if canonical=="chart"{crate::format::chart::properties(adapter.format()).unwrap_or(props)}else{props};
         Data {
             kind: element.element,
             name: element.name(),

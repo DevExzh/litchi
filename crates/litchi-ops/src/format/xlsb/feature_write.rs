@@ -676,10 +676,13 @@ impl Xlsb {
                     }
                 },
                 (Kind::Chart, key) => {
-                    let (i, spec) = formatting::PROPS
-                        .iter()
-                        .enumerate()
-                        .find(|(_, p)| p.name.eq_ignore_ascii_case(key))
+                    let (i, field, spec) = crate::format::chart::lookup(key)
+                        .and_then(|(i, k, p)| match k {
+                            crate::format::chart::FormatKey::Formatting(field) => {
+                                Some((i, field, p))
+                            },
+                            _ => None,
+                        })
                         .ok_or_else(|| {
                             error(Code::UnsupportedProperty, "unsupported chart property")
                                 .with_property_wire(key.to_owned())
@@ -691,7 +694,7 @@ impl Xlsb {
                         if value.is_none() {
                             return Err(invalid(spec.name, "a chart format needs a value"));
                         }
-                        formatting::assign(formatting.get_or_insert_default(), spec.name, value)
+                        formatting::assign(formatting.get_or_insert_default(), field, value)
                     })
                     .map_err(|e| e.with_property_wire(spec.name))?;
                 },

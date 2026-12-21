@@ -95,11 +95,11 @@ const fn entry<S: Copy>(
 
 const CHART_BASE_COUNT: usize = 12;
 const CHART_FORMAT_START: usize = CHART_BASE_COUNT;
-const CHART_NUMBERED_START: usize = CHART_FORMAT_START + shared::FORMAT_PROPS.len();
+const CHART_NUMBERED_START: usize = CHART_FORMAT_START;
 const CHART_DOTTED_START: usize = CHART_NUMBERED_START + shared::NUMBERED_SERIES_PROPS.len();
 const CHART_WRITE_COUNT: usize = CHART_DOTTED_START + shared::DOTTED_SERIES_PROPS.len();
 const _: () = assert!(
-    CHART_WRITE_COUNT <= shared::MAX_TABLE,
+    CHART_WRITE_COUNT + crate::format::chart::FORMAT_PROPS.len() <= shared::MAX_TABLE,
     "chart adds track assignments in an Assigned set"
 );
 
@@ -178,17 +178,6 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     while index < CHART_BASE_COUNT {
         entries[index] = base[index];
         index += 1;
-    }
-    let mut format = 0;
-    while format < shared::FORMAT_PROPS.len() {
-        let (key, spec) = shared::FORMAT_PROPS[format];
-        entries[CHART_FORMAT_START + format] = entry(
-            spec,
-            Access::SetAndAdd(ChartSetter::Format(key)),
-            Constraint::None,
-            false,
-        );
-        format += 1;
     }
     let mut number = 0;
     while number < shared::NUMBERED_SERIES_PROPS.len() {
@@ -652,9 +641,9 @@ impl Docx {
         let mut size = (None, None);
         let mut assigned = shared::Assigned::default();
         for (key, value) in node.props().iter() {
-            let (index, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
-                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+            let (index, entry) =
+                shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
+                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
                     Code::InvalidArgument,
@@ -768,8 +757,7 @@ impl Docx {
         let mut edit = ChartEdit::default();
         let mut size = (None, None);
         for (key, value) in props.iter() {
-            let (_, entry) = CHART_WRITE_TABLE
-                .resolve(key.as_str())
+            let (_, entry) = shared::resolve(&CHART_WRITE_TABLE, key.as_str(), ChartSetter::Format)
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let name = entry.spec.name;
             entry.prepare(Operation::Set, value, |setter, scalar| {

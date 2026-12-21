@@ -93,22 +93,7 @@ const BASE: &[PropSpec] = &[
 ];
 
 const _: () = assert!(CHART_KEYS.len() == BASE.len());
-pub(crate) const CHART_PROPS: &[PropSpec] = &{
-    let extra = shared::formatting::PROPS;
-    let mut all = [BASE[0]; BASE.len() + shared::formatting::PROPS.len()];
-    let mut i = 0;
-    while i < BASE.len() {
-        all[i] = BASE[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < extra.len() {
-        all[i + j] = extra[j];
-        all[i + j].access.set = true;
-        j += 1;
-    }
-    all
-};
+pub(crate) const CHART_PROPS: &[PropSpec] = BASE;
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
@@ -178,8 +163,8 @@ impl ChartItem {
         match kind {
             Kind::Chart if index >= BASE.len() => {
                 let extra = index - BASE.len();
-                shared::formatting::PROPS.get(extra)?;
-                summary.format(shared::FormatKey::Formatting(extra as u8))
+                let (key, _) = shared::FORMAT_PROPS.get(shared::BASE_FORMAT.len() + extra)?;
+                summary.format(*key)
             },
             Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => {
@@ -219,7 +204,7 @@ impl ChartItem {
 /// The property table of a chart element kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
-        Kind::Chart => CHART_PROPS,
+        Kind::Chart => shared::properties(FileFormat::Xlsb).unwrap_or(BASE),
         Kind::Series => SERIES_PROPS,
         _ => AXIS_PROPS,
     }

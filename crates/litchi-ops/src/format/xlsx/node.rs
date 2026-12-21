@@ -1299,7 +1299,8 @@ impl<'f> Node<'f> {
             ),
             Item::Table(table) => (TABLE_PROPS, Props::Table(table.part.table())),
             Item::Chart(chart) => (
-                super::chart::CHART_CAPABILITY_PROPS,
+                crate::format::chart::properties(litchi_core::FileFormat::Xlsx)
+                    .unwrap_or(super::chart::CHART_CAPABILITY_PROPS),
                 Props::Chart(
                     Arc::clone(chart.summary()?),
                     file.sheet_chart_cells(self.sheet_position(), chart.chart as usize)?,

@@ -7,32 +7,52 @@ use litchi_drawingml::chart::edit::formatting::{Border, Color as Paint, Fill, Fo
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
-pub(crate) const PROPS: [PropSpec; 24] = [
-    read_write("title.bold", ValueType::Bool),
-    read_write("title.color", ValueType::Color(ColorContext::Drawing)),
-    read_write("title.font", ValueType::Text),
-    read_write("title.size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read_write("title.overlay", ValueType::Bool),
-    read_write("legendFont", ValueType::Text),
-    write_only("labelfont", ValueType::Text),
-    read_write("labelFont.size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read_write("labelFont.color", ValueType::Text),
-    read_write("labelFont.bold", ValueType::Bool),
-    read_write("labelFont.name", ValueType::Text),
-    read_write("chartFill", ValueType::Text),
-    read_write("plotFill", ValueType::Text),
-    write_only("chartareafill", ValueType::Text),
-    write_only("areafill", ValueType::Text),
-    read_write("gradient", ValueType::Text),
-    write_only("gradients", ValueType::Text),
-    write_only("chartborder", ValueType::Text),
-    write_only("plotborder", ValueType::Text),
-    read_write("roundedCorners", ValueType::Bool),
-    read_write("style", ValueType::Text),
-    read_write("view3d.perspective", ValueType::Int),
-    read_write("view3d.rotateX", ValueType::Int),
-    read_write("view3d.rotateY", ValueType::Int),
-];
+macro_rules! fields {
+    ($($field:ident => $spec:expr),+ $(,)?) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+        #[repr(u8)]
+        pub(crate) enum Field { $($field),+ }
+
+        pub(super) const ROWS: [(super::FormatKey,PropSpec);24] = [
+            $((super::FormatKey::Formatting(Field::$field),$spec)),+
+        ];
+    }
+}
+
+fields! {
+    TitleBold => read_write("title.bold", ValueType::Bool),
+    TitleColor => read_write("title.color", ValueType::Color(ColorContext::Drawing)),
+    TitleFont => read_write("title.font", ValueType::Text),
+    TitleSize => read_write("title.size", ValueType::Length(LengthSpec::FONT_SIZE)),
+    TitleOverlay => read_write("title.overlay", ValueType::Bool),
+    LegendFont => read_write("legendFont", ValueType::Text),
+    LabelFont => write_only("labelfont", ValueType::Text),
+    LabelSize => read_write("labelFont.size", ValueType::Length(LengthSpec::FONT_SIZE)),
+    LabelColor => read_write("labelFont.color", ValueType::Text),
+    LabelBold => read_write("labelFont.bold", ValueType::Bool),
+    LabelName => read_write("labelFont.name", ValueType::Text),
+    ChartFill => read_write("chartFill", ValueType::Text),
+    PlotFill => read_write("plotFill", ValueType::Text),
+    ChartAreaFill => write_only("chartareafill", ValueType::Text),
+    AreaFill => write_only("areafill", ValueType::Text),
+    Gradient => read_write("gradient", ValueType::Text),
+    Gradients => write_only("gradients", ValueType::Text),
+    ChartBorder => write_only("chartborder", ValueType::Text),
+    PlotBorder => write_only("plotborder", ValueType::Text),
+    RoundedCorners => read_write("roundedCorners", ValueType::Bool),
+    Style => read_write("style", ValueType::Text),
+    Perspective => read_write("view3d.perspective", ValueType::Int),
+    RotateX => read_write("view3d.rotateX", ValueType::Int),
+    RotateY => read_write("view3d.rotateY", ValueType::Int),
+}
+
+impl Field {
+    pub(super) fn name(self) -> &'static str {
+        super::FORMAT_PROPS[super::BASE_FORMAT.len() + self as usize]
+            .1
+            .name
+    }
+}
 
 fn paint(c: Color) -> Option<Paint> {
     if !c.transforms().is_empty() {
@@ -142,14 +162,10 @@ fn border(text: &str) -> Option<Border> {
     })
 }
 
-pub(crate) fn assign(
-    f: &mut Formatting,
-    key: &'static str,
-    value: Option<Scalar<'_>>,
-) -> Result<()> {
-    let bad = || invalid("invalid chart formatting value", key);
+pub(crate) fn assign(f: &mut Formatting, key: Field, value: Option<Scalar<'_>>) -> Result<()> {
+    let bad = || invalid("invalid chart formatting value", key.name());
     let text = match value {
-        Some(Scalar::Text(s)) => super::bounded(s, key)?.trim(),
+        Some(Scalar::Text(s)) => super::bounded(s, key.name())?.trim(),
         _ => "",
     };
     let flag = matches!(value, Some(Scalar::Bool(true)));
@@ -159,54 +175,56 @@ pub(crate) fn assign(
         _ => 0.0,
     };
     match key {
-        "title.bold" => f.title.bold = Some(flag),
-        "title.color" => {
+        Field::TitleBold => f.title.bold = Some(flag),
+        Field::TitleColor => {
             if let Some(Scalar::Color(c)) = value {
                 f.title.color = Some(paint(c).ok_or_else(bad)?);
             }
         },
-        "title.font" => f.title.name = Some(font_name(text).ok_or_else(bad)?),
-        "title.size" => {
+        Field::TitleFont => f.title.name = Some(font_name(text).ok_or_else(bad)?),
+        Field::TitleSize => {
             if let Some(Scalar::Length(n)) = value {
                 f.title.size = Some(size(n.points()).ok_or_else(bad)?);
             }
         },
-        "title.overlay" => f.overlay = Some(flag),
-        "legendFont" => f.legend = font(text).ok_or_else(bad)?,
-        "labelfont" => f.labels = font(text).ok_or_else(bad)?,
-        "labelFont.size" => {
+        Field::TitleOverlay => f.overlay = Some(flag),
+        Field::LegendFont => f.legend = font(text).ok_or_else(bad)?,
+        Field::LabelFont => f.labels = font(text).ok_or_else(bad)?,
+        Field::LabelSize => {
             if let Some(Scalar::Length(n)) = value {
                 f.labels.size = Some(size(n.points()).ok_or_else(bad)?);
             }
         },
-        "labelFont.color" => f.labels.color = Some(color(text).ok_or_else(bad)?),
-        "labelFont.bold" => f.labels.bold = Some(flag),
-        "labelFont.name" => f.labels.name = Some(font_name(text).ok_or_else(bad)?),
-        "chartFill" | "chartareafill" => f.chart.fill = Some(fill(text, false).ok_or_else(bad)?),
-        "plotFill" => f.plot.fill = Some(fill(text, false).ok_or_else(bad)?),
-        "gradient" | "areafill" => {
-            f.all_series = Some(fill(text, key == "gradient").ok_or_else(bad)?)
+        Field::LabelColor => f.labels.color = Some(color(text).ok_or_else(bad)?),
+        Field::LabelBold => f.labels.bold = Some(flag),
+        Field::LabelName => f.labels.name = Some(font_name(text).ok_or_else(bad)?),
+        Field::ChartFill | Field::ChartAreaFill => {
+            f.chart.fill = Some(fill(text, false).ok_or_else(bad)?)
         },
-        "gradients" => {
+        Field::PlotFill => f.plot.fill = Some(fill(text, false).ok_or_else(bad)?),
+        Field::Gradient | Field::AreaFill => {
+            f.all_series = Some(fill(text, key == Field::Gradient).ok_or_else(bad)?)
+        },
+        Field::Gradients => {
             f.series = text
                 .split(';')
                 .map(|v| fill(v.trim(), true).ok_or_else(bad))
                 .collect::<Result<_>>()?
         },
-        "plotborder" | "chartborder" => {
+        Field::PlotBorder | Field::ChartBorder => {
             let border = if text.eq_ignore_ascii_case("none") {
                 None
             } else {
                 Some(border(text).ok_or_else(bad)?)
             };
-            if key == "plotborder" {
+            if key == Field::PlotBorder {
                 f.plot.border = Some(border)
             } else {
                 f.chart.border = Some(border)
             }
         },
-        "roundedCorners" => f.rounded = Some(flag),
-        "style" => {
+        Field::RoundedCorners => f.rounded = Some(flag),
+        Field::Style => {
             f.style = Some(if text.eq_ignore_ascii_case("none") {
                 None
             } else {
@@ -218,11 +236,9 @@ pub(crate) fn assign(
                 )
             })
         },
-        "view3d.perspective" if (0.0..=240.).contains(&number) => {
-            f.perspective = Some(number as u8)
-        },
-        "view3d.rotateX" if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
-        "view3d.rotateY" if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
+        Field::Perspective if (0.0..=240.).contains(&number) => f.perspective = Some(number as u8),
+        Field::RotateX if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
+        Field::RotateY if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
         _ => return Err(bad()),
     }
     Ok(())
@@ -250,22 +266,26 @@ fn fill_name(fill: &Fill) -> String {
     }
 }
 
-pub(super) fn title(f: &Font, key: &str) -> Option<Value<'static>> {
+pub(super) fn title(f: &Font, key: Field) -> Option<Value<'static>> {
     Some(match key {
-        "title.bold" => Value::Bool(f.bold?),
-        "title.color" => {
+        Field::TitleBold => Value::Bool(f.bold?),
+        Field::TitleColor => {
             Value::Color(Color::parse(&color_name(f.color?), ColorContext::Drawing).ok()?)
         },
-        "title.font" => text_value(f.name.as_ref()?),
-        "title.size" => Value::Length(Length::from_centipoints(i32::try_from(f.size?.get()).ok()?)),
+        Field::TitleFont => text_value(f.name.as_ref()?),
+        Field::TitleSize => {
+            Value::Length(Length::from_centipoints(i32::try_from(f.size?.get()).ok()?))
+        },
         _ => return None,
     })
 }
 
-pub(super) fn value(f: &Formatting, key: &str) -> Option<Value<'static>> {
+pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
     Some(match key {
-        _ if key.starts_with("title.") => return title(&f.title, key),
-        "legendFont" if f.legend != Font::default() => {
+        Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont => {
+            return title(&f.title, key);
+        },
+        Field::LegendFont if f.legend != Font::default() => {
             let size = f
                 .legend
                 .size
@@ -275,15 +295,15 @@ pub(super) fn value(f: &Formatting, key: &str) -> Option<Value<'static>> {
             let name = f.legend.name.as_deref().unwrap_or_default();
             text_value(format!("{size}:{color}:{name}").trim_end_matches(':'))
         },
-        "labelFont.size" => Value::Length(Length::from_centipoints(
+        Field::LabelSize => Value::Length(Length::from_centipoints(
             i32::try_from(f.labels.size?.get()).ok()?,
         )),
-        "labelFont.color" => text_value(color_name(f.labels.color?)),
-        "labelFont.bold" => Value::Bool(f.labels.bold?),
-        "labelFont.name" => text_value(f.labels.name.as_ref()?),
-        "chartFill" => text_value(fill_name(f.chart.fill.as_ref()?)),
-        "plotFill" => text_value(fill_name(f.plot.fill.as_ref()?)),
-        "gradient" => text_value(fill_name(
+        Field::LabelColor => text_value(color_name(f.labels.color?)),
+        Field::LabelBold => Value::Bool(f.labels.bold?),
+        Field::LabelName => text_value(f.labels.name.as_ref()?),
+        Field::ChartFill => text_value(fill_name(f.chart.fill.as_ref()?)),
+        Field::PlotFill => text_value(fill_name(f.plot.fill.as_ref()?)),
+        Field::Gradient => text_value(fill_name(
             f.series.iter().find(|s| matches!(s, Fill::Linear(..)))?,
         )),
         _ => return None,

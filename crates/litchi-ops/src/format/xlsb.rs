@@ -52,6 +52,7 @@ pub(crate) mod appearance;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;
+pub(crate) use chart::CHART_PROPS;
 mod children;
 pub(crate) mod create;
 mod feature_write;

@@ -326,7 +326,12 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             Format::new(super::parts::table(node.kind), Source::Docx(props)).without(hidden),
         );
     }
-    let table = node.kind.spec().props;
+    let table = if node.kind == Kind::Chart {
+        crate::format::chart::properties(litchi_core::FileFormat::Docx)
+            .unwrap_or(super::chart::CHART_PROPS)
+    } else {
+        node.kind.spec().props
+    };
     // An axis's `role` is semantic: it selects and is shown.
     let hidden = if node.kind == Kind::Axis {
         &[]

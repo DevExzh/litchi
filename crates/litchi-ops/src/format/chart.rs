@@ -281,7 +281,7 @@ pub(crate) fn parse_data(text: &str) -> Result<Vec<Series>> {
 /// the spec carries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatKey {
-    Formatting(u8),
+    Formatting(formatting::Field),
     Colors,
     DataLabels,
     LabelPos,
@@ -331,7 +331,7 @@ const fn read_write(name: &'static str, ty: ValueType) -> PropSpec {
 }
 
 /// The formatting keys with their value types, OfficeCLI's spellings.
-const BASE_FORMAT: [(FormatKey, PropSpec); 36] = [
+pub(super) const BASE_FORMAT: [(FormatKey, PropSpec); 36] = [
     (FormatKey::Colors, read_write("colors", ValueType::Text)),
     (
         FormatKey::DataLabels,
@@ -441,23 +441,87 @@ const BASE_FORMAT: [(FormatKey, PropSpec); 36] = [
         read_write("parentLabelLayout", ValueType::Text),
     ),
 ];
-pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec);
-    BASE_FORMAT.len() + formatting::PROPS.len()] = {
-    let base = BASE_FORMAT;
-    let mut all = [base[0]; BASE_FORMAT.len() + formatting::PROPS.len()];
+pub(crate) static FORMAT_PROPS: [(FormatKey, PropSpec);
+    BASE_FORMAT.len() + formatting::ROWS.len()] = {
+    let mut all = [BASE_FORMAT[0]; BASE_FORMAT.len() + formatting::ROWS.len()];
     let mut i = 0;
-    while i < base.len() {
-        all[i] = base[i];
+    while i < BASE_FORMAT.len() {
+        all[i] = BASE_FORMAT[i];
         i += 1;
     }
     let mut j = 0;
-    while j < formatting::PROPS.len() {
-        let spec = formatting::PROPS[j];
-        all[i + j] = (FormatKey::Formatting(j as u8), spec);
+    while j < formatting::ROWS.len() {
+        all[i + j] = formatting::ROWS[j];
         j += 1;
     }
     all
 };
+
+pub(crate) fn lookup(name: &str) -> Option<(usize, FormatKey, PropSpec)> {
+    FORMAT_PROPS
+        .iter()
+        .enumerate()
+        .find(|(_, (_, p))| p.name.eq_ignore_ascii_case(name))
+        .map(|(i, &(key, spec))| (i, key, spec))
+}
+
+pub(crate) fn resolve<S: Copy + 'static, const N: usize, const A: usize>(
+    table: &crate::registry::Table<S, N, A>,
+    name: &str,
+    setter: fn(FormatKey) -> S,
+) -> Result<(usize, crate::registry::Entry<S>)> {
+    use crate::registry::{Access, Constraint, Entry};
+    if let Some((i, key, spec)) = lookup(name) {
+        return Ok((
+            N + i,
+            Entry {
+                spec,
+                access: Access::SetAndAdd(setter(key)),
+                constraint: Constraint::None,
+                clear: false,
+            },
+        ));
+    }
+    table.resolve(name).map(|(i, e)| (i, *e))
+}
+
+/// Node and registry views require contiguous slices. Build each view once,
+/// leaving all assignment and readback dispatch in the shared table.
+pub(crate) fn properties(format: litchi_core::FileFormat) -> Option<&'static [PropSpec]> {
+    use litchi_core::FileFormat;
+    use std::sync::OnceLock;
+    static VIEWS: [OnceLock<Vec<PropSpec>>; 4] = [const { OnceLock::new() }; 4];
+    let (slot, base) = match format {
+        #[cfg(feature = "docx")]
+        FileFormat::Docx => (0, super::docx::CHART_PROPS),
+        #[cfg(feature = "xlsx")]
+        FileFormat::Xlsx => (1, super::xlsx::CHART_CAPABILITY_PROPS),
+        #[cfg(feature = "pptx")]
+        FileFormat::Pptx => (2, super::pptx::capability_props("chart")?),
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb => (3, super::xlsb::CHART_PROPS),
+        _ => return None,
+    };
+    Some(VIEWS[slot].get_or_init(|| {
+        let binary = format == FileFormat::Xlsb;
+        let start = if binary {
+            base.len()
+        } else {
+            base.len() - NUMBERED_SERIES.len() - DOTTED_SERIES.len()
+        };
+        let mut props = Vec::with_capacity(base.len() + FORMAT_PROPS.len());
+        props.extend_from_slice(&base[..start]);
+        for &(key, mut prop) in &FORMAT_PROPS {
+            if !binary || matches!(key, FormatKey::Formatting(_)) {
+                prop.access.set = true;
+                prop.access.add = !binary;
+                props.push(prop);
+            }
+        }
+        props.extend_from_slice(&base[start..]);
+        props
+    }))
+}
 
 /// A set of property-table indices, for duplicate-assignment checks on
 /// tables of up to 256 entries without allocating.
@@ -849,8 +913,7 @@ impl AddProps {
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Formatting(index) => {
-                let name = formatting::PROPS[usize::from(index)].name;
-                return formatting::assign(self.formatting.get_or_insert_default(), name, value);
+                return formatting::assign(self.formatting.get_or_insert_default(), index, value);
             },
             FormatKey::Colors => {
                 appearance.colors = text()
@@ -1494,30 +1557,29 @@ impl Summary {
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
         if let FormatKey::Formatting(index) = key {
-            let name = formatting::PROPS[usize::from(index)].name;
             use crate::node::Value;
+            use formatting::Field;
             let chart = self.chart.as_ref()?;
-            if name.starts_with("title.")
-                && let Some(font) = self.rich_title.as_ref()
-                && let Some(value) = formatting::title(font, name)
+            if let Some(font) = self.rich_title.as_ref()
+                && let Some(value) = formatting::title(font, index)
             {
                 return Some(value);
             }
-            return Some(match name {
-                "style" => text_value(chart.style?.to_string()),
-                "roundedCorners" => {
+            return Some(match index {
+                Field::Style => text_value(chart.style?.to_string()),
+                Field::RoundedCorners => {
                     return self
                         .has_rounding
                         .then_some(Value::Bool(chart.rounded_corners));
                 },
-                "title.overlay" if chart.title.is_some() => Value::Bool(chart.title_overlay),
-                "view3d.rotateX" => Value::Int(chart.view_3d.as_ref()?.elevation()?),
-                "view3d.rotateY" => Value::Int(i64::from(chart.view_3d.as_ref()?.rot_y?)),
-                "view3d.perspective" => Value::Int(i64::from(chart.view_3d.as_ref()?.perspective?)),
+                Field::TitleOverlay if chart.title.is_some() => Value::Bool(chart.title_overlay),
+                Field::RotateX => Value::Int(chart.view_3d.as_ref()?.elevation()?),
+                Field::RotateY => Value::Int(i64::from(chart.view_3d.as_ref()?.rot_y?)),
+                Field::Perspective => Value::Int(i64::from(chart.view_3d.as_ref()?.perspective?)),
                 _ => formatting::value(
                     self.formatting
                         .get_or_init(|| std::sync::Arc::new(Formatting::of(chart))),
-                    name,
+                    index,
                 )?,
             });
         }
@@ -1880,7 +1942,7 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         if let FormatKey::Formatting(index) = key {
-            let name = formatting::PROPS[usize::from(index)].name;
+            let name = index.name();
             if summary.extended {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -1888,7 +1950,7 @@ impl ChartEdit {
                 )
                 .with_property_wire(name));
             }
-            return formatting::assign(self.formatting.get_or_insert_default(), name, value);
+            return formatting::assign(self.formatting.get_or_insert_default(), index, value);
         }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
