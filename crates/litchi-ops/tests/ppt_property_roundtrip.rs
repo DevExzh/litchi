@@ -2004,16 +2004,58 @@ fn shadow_alpha_and_scheme_colors_keep_their_native_encodings() {
     let edited = set(&source, RECT, &["shadow=11223380-0-45-6-60"]);
     assert_eq!(props(&edited, RECT)["shadow"], "#112233-0-45-6-60");
     let scheme = set(&edited, RECT, &["shadow=accent1"]);
-    assert_eq!(shape_field(&scheme, 2, Id::ShadowColor), 0x0800_0005);
-    assert_eq!(props(&scheme, RECT)["shadow"], "#333399-0-45-6-60");
+    assert_eq!(shape_field(&scheme, 2, Id::ShadowColor), 0x0800_0004);
+    assert_eq!(props(&scheme, RECT)["shadow"], "#BBE0E3-0-45-6-60");
     same(&scheme, RECT, &["shadow=accent1"]);
-    assert_eq!(
-        source
-            .set(RECT, wire_entries(&["shadow=accent6"][..]))
-            .unwrap_err()
-            .code(),
-        Code::UnsupportedCapability
-    );
+    for input in ["shadow=accent1+shade50", "shadow=windowText"] {
+        assert_eq!(
+            source
+                .set(RECT, wire_entries(&[input][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn shadow_scheme_names_match_the_converted_pptx_theme() {
+    use litchi_ppt::odraw::prop::Id;
+    let source = open(SHAPES);
+    let converted = source.convert_to(FileFormat::Pptx).unwrap();
+    let theme = props(&litchi_ops::open_bytes(converted.output).unwrap(), "/theme");
+    assert_eq!(theme["accent1"], "#BBE0E3");
+    let path = "/slide[1]/shape[2]";
+    for (name, key, slot) in [
+        ("bg1", "lt1", 0),
+        ("tx1", "dk1", 1),
+        ("bg2", "lt2", 2),
+        ("tx2", "dk2", 3),
+        ("accent1", "accent1", 4),
+        ("accent2", "accent2", 5),
+        ("accent3", "accent3", 6),
+        ("accent4", "accent4", 7),
+        ("accent5", "accent5", 4),
+        ("accent6", "accent6", 5),
+        ("hlink", "hyperlink", 6),
+        ("folHlink", "followedhyperlink", 7),
+    ] {
+        let input = format!("shadow={name}");
+        let edited = set(&source, path, &[&input]);
+        assert_eq!(
+            shape_field(&edited, 1, Id::ShadowColor),
+            0x0800_0000 | slot,
+            "{name}"
+        );
+        let read = props(&edited, path);
+        assert_eq!(
+            read["shadow"].split_once('-').unwrap().0,
+            theme[key],
+            "{name}"
+        );
+        same(&edited, path, &[&input]);
+    }
 }
 
 #[test]

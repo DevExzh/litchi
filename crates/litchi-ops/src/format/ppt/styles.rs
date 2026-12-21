@@ -167,7 +167,7 @@ fn shadow_percent(raw: i32) -> f64 {
 
 fn shadow_color(text: &str) -> Result<(Change, Option<u8>)> {
     use crate::value::{Base, Scheme};
-    use litchi_ppt::ColorIndexKind as Slot;
+    use litchi_ppt::theme::{COLOR_SLOTS, SLIDE_SCHEME_SLOTS};
 
     // OfficeCLI shadow hex always ends in alpha, even without a leading #.
     let text = text.trim();
@@ -182,28 +182,25 @@ fn shadow_color(text: &str) -> Result<(Change, Option<u8>)> {
     if !color.transforms().is_empty() {
         return Err(invalid());
     }
-    let slot = match color.base() {
+    let role = match color.base() {
         Base::Rgb(c) => {
             return Ok((
                 Change::Shadow(Some([c.red(), c.green(), c.blue()])),
                 (c.alpha() != 255).then_some(c.alpha()),
             ));
         },
-        // [MS-PPT] 2.5.14 shares the last two accents with the link colors.
-        Base::Scheme(Scheme::Background1) => Slot::Background,
-        Base::Scheme(Scheme::Text1) => Slot::Text,
-        Base::Scheme(Scheme::Accent1) => Slot::Accent1,
-        Base::Scheme(Scheme::Accent2 | Scheme::Hyperlink) => Slot::Accent2,
-        Base::Scheme(Scheme::Accent3 | Scheme::FollowedHyperlink) => Slot::Accent3,
-        Base::Scheme(_) => {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "the PPT slide scheme supports bg1, tx1, accent1 through accent3, hlink and folHlink for shadows",
-            ));
-        },
+        Base::Scheme(Scheme::Background1) => "lt1",
+        Base::Scheme(Scheme::Text1) => "dk1",
+        Base::Scheme(Scheme::Background2) => "lt2",
+        Base::Scheme(Scheme::Text2) => "dk2",
+        Base::Scheme(scheme) => scheme.drawing_token(),
         _ => return Err(invalid()),
     };
-    Ok((Change::ShadowScheme(slot), None))
+    let index = COLOR_SLOTS
+        .iter()
+        .position(|&name| name == role)
+        .ok_or_else(invalid)?;
+    Ok((Change::ShadowScheme(SLIDE_SCHEME_SLOTS[index]), None))
 }
 
 // [MS-ODRAW] 2.3.13.22 recommends ignoring shadowSoftness.
