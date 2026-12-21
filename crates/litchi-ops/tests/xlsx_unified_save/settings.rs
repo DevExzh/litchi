@@ -1299,9 +1299,9 @@ fn direct_calculation_print_and_protection_properties() {
                     r#"<calcPr fullCalcOnLoad="1" refMode="R1C1"/></workbook>"#,
                 );
             let verifier = if strong {
-                r#"algorithmName="SHA-512" hashValue="AQI=" saltValue="AwQ=" spinCount="100000""#
+                r#"algorithmName="SHA-512" hashValue="A QI=" saltValue="Aw Q=" spinCount="100000""#
             } else {
-                r#"password="ABCD""#
+                r#"password="aBcD""#
             };
             let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
             *sheet=sheet.replace("</worksheet>",&format!(concat!(
@@ -1309,7 +1309,24 @@ fn direct_calculation_print_and_protection_properties() {
                 r#"<rowBreaks count="3" manualBreakCount="2"><brk id="2" man="1"/><brk id="4"/><brk id="8" man="1"/></rowBreaks>"#,
                 r#"<colBreaks count="1" manualBreakCount="1"><brk id="1" man="1"/></colBreaks></worksheet>"#),verifier));
         });
+        let inactive = modify(&input, |parts| {
+            let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+            *sheet = sheet.replace(
+                r#"sheetProtection sheet="1""#,
+                r#"sheetProtection sheet="0""#,
+            );
+        });
         for eager in [false, true] {
+            let unprotected = open_bytes_owner(inactive.clone(), eager);
+            assert!(
+                unprotected
+                    .get("/Sheet1")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .all(|p| p.key() != "passwordHash" && !p.key().starts_with("protection."))
+            );
             let file = open_bytes_owner(input.clone(), eager);
             expect_properties(
                 &file,
@@ -1338,13 +1355,13 @@ fn direct_calculation_print_and_protection_properties() {
                     "/Sheet1",
                     &[
                         ("protection.algorithm", "SHA-512"),
-                        ("protection.hash", "AQI="),
-                        ("protection.salt", "AwQ="),
+                        ("protection.hash", "A QI="),
+                        ("protection.salt", "Aw Q="),
                         ("protection.spinCount", "100000"),
                     ],
                 );
             } else {
-                expect_properties(&file, "/Sheet1", &[("passwordHash", "ABCD")]);
+                expect_properties(&file, "/Sheet1", &[("passwordHash", "aBcD")]);
             }
             assert!(
                 file.set("/", props! {Key::wire("lockstructure") => false})

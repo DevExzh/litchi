@@ -383,6 +383,14 @@ impl SourceWorksheet {
         )
     }
 
+    /// Read active sheet protection and its original verifier text.
+    pub fn protection_details(&self) -> Result<crate::sheet_protection::ProtectionDetails> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet_protection::details(blocks.xml())),
+        )
+    }
+
     /// Sheet protection and protected ranges stored outside the cell grid.
     pub fn protection(&self) -> Result<crate::sheet_protection::Metadata> {
         self.finish_result(

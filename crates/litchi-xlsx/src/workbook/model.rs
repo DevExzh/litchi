@@ -1637,6 +1637,11 @@ impl Worksheet {
         worksheet::calculation_properties(self)
     }
 
+    /// Read active sheet protection and its original verifier text.
+    pub fn protection_details(&self) -> Result<crate::sheet_protection::ProtectionDetails> {
+        crate::sheet_protection::details(worksheet::xml(self)?)
+    }
+
     /// Parse the complete worksheet protection projection.
     pub fn protection(&self) -> Result<crate::sheet_protection::Metadata> {
         worksheet::protection(self)
