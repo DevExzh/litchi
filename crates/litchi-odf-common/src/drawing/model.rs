@@ -48,3 +48,30 @@ pub struct Frame {
     /// container.
     pub sheet_shape: bool,
 }
+
+crate::odf_keyword_enum! {
+    /// Standard names in `style:graphic-properties` (ODF 1.3 Part 3 §17.21).
+    pub enum GraphicAttribute("graphic property") {
+        Fill => "draw:fill",
+        FillColor => "draw:fill-color",
+        Opacity => "draw:opacity",
+        Stroke => "draw:stroke",
+        StrokeColor => "svg:stroke-color",
+        StrokeWidth => "svg:stroke-width",
+        StrokeOpacity => "svg:stroke-opacity",
+        StrokeLineCap => "svg:stroke-linecap",
+        StrokeLineJoin => "draw:stroke-linejoin",
+        Shadow => "draw:shadow",
+        ShadowColor => "draw:shadow-color",
+        TextareaVerticalAlign => "draw:textarea-vertical-align",
+        AutoGrowHeight => "draw:auto-grow-height",
+        AutoGrowWidth => "draw:auto-grow-width",
+        FitToSize => "draw:fit-to-size",
+        WrapOption => "fo:wrap-option",
+        Padding => "fo:padding",
+        PaddingLeft => "fo:padding-left",
+        PaddingTop => "fo:padding-top",
+        PaddingRight => "fo:padding-right",
+        PaddingBottom => "fo:padding-bottom",
+    }
+}

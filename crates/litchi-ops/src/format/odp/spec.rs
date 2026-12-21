@@ -15,6 +15,7 @@ use crate::node::spec::{
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, ValueType};
+use litchi_odp::scene::ShowAttribute;
 
 /// A node kind in an OpenDocument presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -200,15 +201,70 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
     PropSpec::new(name, ValueType::Length(ty))
 }
 
-/// The presentation root: slide count and the `meta.xml` projection.
-pub(crate) const PRESENTATION_PROPS: &[PropSpec] = &[
+/// Append the property declarations from a table of native attributes.
+pub(super) const fn extend<T: Copy, const N: usize>(
+    base: &[PropSpec],
+    extra: &[(T, PropSpec)],
+) -> [PropSpec; N] {
+    let mut props = [base[0]; N];
+    let mut i = 0;
+    while i < N {
+        props[i] = if i < base.len() {
+            base[i]
+        } else {
+            extra[i - base.len()].1
+        };
+        i += 1;
+    }
+    props
+}
+
+pub(super) static SHOW: &[(ShowAttribute, PropSpec)] = &[
+    (
+        ShowAttribute::Endless,
+        PropSpec::new("show.loop", ValueType::Bool),
+    ),
+    (
+        ShowAttribute::Animations,
+        PropSpec::new("show.animation", ValueType::Bool),
+    ),
+    (
+        ShowAttribute::ForceManual,
+        PropSpec::new("show.useTimings", ValueType::Bool),
+    ),
+    (
+        ShowAttribute::TransitionOnClick,
+        PropSpec::new("show.transitionOnClick", ValueType::Bool),
+    ),
+    (
+        ShowAttribute::StartPage,
+        PropSpec::new("show.startPage", ValueType::Text),
+    ),
+    (
+        ShowAttribute::Pause,
+        PropSpec::new("show.pause", ValueType::Text),
+    ),
+];
+
+pub(super) static ROOT: &[PropSpec] = &[
     PropSpec::new("slideCount", ValueType::Int),
     PropSpec::new("title", ValueType::Text),
     PropSpec::new("author", ValueType::Text),
     PropSpec::new("subject", ValueType::Text),
     PropSpec::new("keywords", ValueType::List),
     PropSpec::new("description", ValueType::Text),
+    PropSpec::new("lastModifiedBy", ValueType::Text),
 ];
+
+pub(super) static PRESENTATION_PROPS: &[PropSpec] = &{
+    let mut props = extend::<ShowAttribute, { ROOT.len() + SHOW.len() }>(ROOT, SHOW);
+    let mut i = 1;
+    while i < props.len() {
+        props[i].access.set = true;
+        i += 1;
+    }
+    props
+};
 
 /// A `draw:page`.
 pub(crate) const SLIDE_PROPS: &[PropSpec] = &[
@@ -220,7 +276,11 @@ pub(crate) const SLIDE_PROPS: &[PropSpec] = &[
 ];
 
 /// A text frame or drawing shape, and a placeholder.
-pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
+pub(crate) static SHAPE_PROPS: &[PropSpec] = &extend::<
+    _,
+    { SHAPE_BASE.len() + super::graphic::SHAPE.len() },
+>(SHAPE_BASE, super::graphic::SHAPE);
+pub(super) static SHAPE_BASE: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
@@ -276,6 +336,20 @@ pub(crate) const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     PropSpec::new("zorder", ValueType::Int),
 ];
+
+pub(super) static ENDPOINTS: &[(&str, PropSpec)] = &[
+    ("start-shape", PropSpec::new("startShape", ValueType::Text)),
+    ("end-shape", PropSpec::new("endShape", ValueType::Text)),
+    (
+        "start-glue-point",
+        PropSpec::new("startIdx", ValueType::Int),
+    ),
+    ("end-glue-point", PropSpec::new("endIdx", ValueType::Int)),
+    ("type", PropSpec::new("shape", ValueType::Text)),
+];
+
+pub(super) static CONNECTOR_PROPS: &[PropSpec] =
+    &extend::<_, { GROUP_PROPS.len() + ENDPOINTS.len() }>(GROUP_PROPS, ENDPOINTS);
 
 /// A table cell.
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
@@ -519,15 +593,6 @@ const fn pptx_only(element: &'static str) -> GapSpec {
     }
 }
 
-static SHAPE_FILL_GAP: GapSpec = GapSpec {
-    subject: Subject::PropertyWire {
-        element: "shape",
-        key: "fill",
-    },
-    code: Code::UnsupportedCapability,
-    follow_up: "ODP graphic styles",
-    reason: "fill and line come from automatic graphic styles, which the adapter does not resolve",
-};
 static STATS_FONT_GAP: GapSpec = GapSpec {
     subject: Subject::ViewWire("stats.fonts"),
     code: Code::UnsupportedCapability,
@@ -664,7 +729,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/connector[N]"],
-            GROUP_PROPS,
+            CONNECTOR_PROPS,
         ),
         element(
             Kind::Ole,
@@ -858,7 +923,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         ),
     ],
     gaps: &[
-        SHAPE_FILL_GAP,
         STATS_FONT_GAP,
         pptx_only("theme"),
         pptx_only("modernComment"),
