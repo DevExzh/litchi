@@ -133,6 +133,30 @@ pub(crate) struct Markdown {
     /// Write a CommonMark hard break for each manual line break.
     #[arg(long)]
     pub(crate) hard_breaks: bool,
+    /// Write a .md file or a .zip containing Markdown and its images.
+    #[arg(short, long, value_name = "PATH")]
+    pub(crate) output: Option<PathBuf>,
+    /// Write images to a sibling assets directory instead of packing a ZIP.
+    #[arg(long)]
+    pub(crate) no_pack: bool,
+    /// Keep original metafiles instead of converting them to SVG or PNG.
+    #[arg(long)]
+    pub(crate) no_convert_images: bool,
+    /// Retain empty links and image placeholders.
+    #[arg(long)]
+    pub(crate) keep_empty: bool,
+    /// Select inline and display math delimiters.
+    #[arg(long, value_enum, default_value = "dollar")]
+    pub(crate) math: Math,
+    /// Replace an existing output file. Never replace an assets directory.
+    #[arg(long, requires = "output")]
+    pub(crate) force: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum Math {
+    Dollar,
+    Latex,
 }
 
 /// Cross-format conversion arguments.

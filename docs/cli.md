@@ -43,7 +43,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
 | `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. Word targets include DOC, DOCX, ODT and RTF. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
-| `markdown FILE [--hard-breaks]` | Write Markdown to standard output. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
+| `markdown FILE [-o PATH] [--hard-breaks]` | [Export Markdown](#markdown) to standard output or a file. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
@@ -81,6 +81,32 @@ has a snake_case `category` and `severity`. Its `location` and `reason` objects
 have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
+
+## Markdown
+
+`litchi markdown report.docx` writes Markdown to standard output with embedded
+images as `data:` URIs. Add `--json` to get the Markdown as a JSON string.
+
+`litchi markdown report.docx -o notes.md` writes `notes.md` if the document
+needs no image files. Otherwise it writes `notes.zip` containing `notes.md`
+and the images it references, such as `assets/image1.png`. Repeated images
+share a file. Both `-o` and `--output` replace the supplied extension and
+print the resulting path. With `--json` the result looks like
+`{"path":"notes.zip","format":"zip","assets":1}`.
+
+Use `--no-pack` with `--output` to write the Markdown file and any `assets/`
+directory side by side. Use `--force` to replace an existing output file.
+An existing `assets/` directory is never reused or replaced.
+
+- DOC and DOCX supply image bytes. The CLI converts PICT, WMF and EMF
+  (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.
+  Failed conversions keep the original image. Use `--no-convert-images`
+  to keep all original formats.
+- Empty links and missing images are omitted. A link without a destination
+  keeps its label. Use `--keep-empty` to retain placeholders and empty links.
+- `--math dollar` is the default. It writes inline math as `$x$` and puts
+  display math between lines containing `$$`. Use `--math latex` for
+  `\(x\)` and `\[x\]`.
 
 ## Writes
 

@@ -56,7 +56,9 @@
     ],
     "litchi-cli": [
       "litchi-core",
-      "litchi-ops"
+      "litchi-imgconv",
+      "litchi-ops",
+      "soapberry-zip"
     ],
     "litchi-codepage": [],
     "litchi-convert": [

@@ -276,17 +276,38 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
 }
 
 fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8> {
-    use litchi_ops::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
-
-    let mut options = MarkdownOptions::new();
+    use litchi_ops::markdown::{EquationStyle, LineBreakStyle, MarkdownExport, MarkdownOptions};
+    let mut options = MarkdownOptions::new().with_equation_style(match args.math {
+        cli::Math::Dollar => EquationStyle::Dollar,
+        cli::Math::Latex => EquationStyle::LaTeX,
+    });
     if args.hard_breaks {
         options.line_break_style = LineBreakStyle::Hard;
     }
-    let text = crate::limits::open(&args.file)?.to_markdown_with_options(&options)?;
-    if json {
-        render::json(out, &text)?;
+    let export = MarkdownExport {
+        external_images: args.output.is_some(),
+        omit_empty: !args.keep_empty,
+        convert_image: (!args.no_convert_images).then_some(crate::markdown::convert_image),
+    };
+    let output = crate::limits::open(&args.file)?.export_markdown(&options, &export)?;
+    if let Some(path) = &args.output {
+        let path = crate::markdown::save(path, &output, !args.no_pack, args.force)?;
+        if json {
+            render::json(
+                out,
+                &serde_json::json!({
+                    "path": path.display().to_string(),
+                    "format": path.extension().and_then(|ext| ext.to_str()),
+                    "assets": output.assets.len(),
+                }),
+            )?;
+        } else {
+            writeln!(out, "wrote {}", path.display()).map_err(|error| render::io(&error))?;
+        }
+    } else if json {
+        render::json(out, &output.text)?;
     } else {
-        out.write_all(text.as_bytes())
+        out.write_all(output.text.as_bytes())
             .map_err(|error| render::io(&error))?;
     }
     Ok(exit::OK)
