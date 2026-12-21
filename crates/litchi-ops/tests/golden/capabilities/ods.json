@@ -143,7 +143,7 @@
       "element": "workbook",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -167,31 +167,31 @@
         "title": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "author": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "subject": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "keywords": {
           "type": "list",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "description": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "category": {
@@ -203,7 +203,7 @@
         "lastModifiedBy": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "revisionNumber": {
@@ -220,6 +220,54 @@
         },
         "modified": {
           "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.date1904": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.nullDate": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterate": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateCount": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateDelta": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.fullPrecision": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.caseSensitive": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "activeTab": {
+          "type": "int",
           "add": false,
           "set": false,
           "get": true
@@ -338,6 +386,30 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "zoom": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "freeze": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -356,7 +428,7 @@
         "range"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -392,7 +464,7 @@
         },
         "formula": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -434,19 +506,67 @@
         },
         "value": {
           "type": "scalar",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "font.bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "alignment.wrapText": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         },
         "clear": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "style": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -457,7 +577,14 @@
           "text",
           "type",
           "value"
-        ]
+        ],
+        "aliases": {
+          "bold": "font.bold",
+          "color": "font.color",
+          "font": "font.name",
+          "italic": "font.italic",
+          "size": "font.size"
+        }
       }
     },
     {
@@ -509,6 +636,48 @@
         },
         "style": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.name": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fill": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.wrapText": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": false
@@ -2078,22 +2247,6 @@
     },
     {
       "subject": "property",
-      "element": "workbook",
-      "key": "workbook.date1904",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "the ODS null date lives in settings.xml, which is not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "workbook",
-      "key": "activeTab",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "the ODS active table lives in settings.xml, which is not projected yet"
-    },
-    {
-      "subject": "property",
       "element": "sheet",
       "key": "hidden",
       "code": "unsupported_capability",
@@ -2107,14 +2260,6 @@
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
       "reason": "ODS sheet visibility lives in the table's automatic style, which is not resolved yet"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.bold",
-      "code": "unsupported_capability",
-      "followUp": "ODS adapter follow-up",
-      "reason": "ODS cell formatting lives in named and automatic styles, which node views do not resolve yet; set `style` to apply a named style"
     },
     {
       "subject": "property",
@@ -2189,7 +2334,7 @@
       "context": "formatting-properties",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "cell formatting is applied by naming an existing cell style (`style`); direct font, fill, border, alignment and number-format keys need an automatic-style author in the unified layer"
+      "reason": "font, fill and wrap changes require a shared base style that can be reproduced exactly. Use style to reference other existing formats"
     },
     {
       "subject": "operation",
