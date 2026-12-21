@@ -25,6 +25,7 @@ use litchi_ods::worksheet::{CellChange, Selector};
 use litchi_ods::{Cell, CellValue, Merge, Package, Row, Sheet};
 
 use super::node::{Item, Node};
+use super::spec::FormatKey;
 use super::spec::{
     CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CellSetter, CommentSetter, Kind, MERGE_WRITE_TABLE,
     MergeSetter, NAME_WRITE_TABLE, NameSetter, SHEET_WRITE_TABLE, SheetSetter,
@@ -39,6 +40,7 @@ use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
+use litchi_ods::document::{CellProperties, TextProperties};
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
@@ -470,13 +472,14 @@ fn set_targets(
         return no_op(file, limits);
     };
     match first.element() {
+        Kind::Workbook => super::settings::set(file, props, limits),
         Kind::Cell | Kind::Range => set_cells(file, targets, props, limits),
         Kind::Sheet => set_sheet(file, targets, props, limits),
         Kind::NamedRange => set_name(file, targets, props, limits),
         Kind::Comment => set_comment(file, targets, props, limits),
         _ => Err(refusal(
             Code::UnsupportedElement,
-            "ODS writes set cells, ranges, sheets, named ranges and annotations",
+            "ODS writes set the workbook, cells, ranges, sheets, named ranges and annotations",
         )
         .with_suggestion("see `capabilities()` for the settable ODS elements")),
     }
@@ -489,6 +492,7 @@ pub(super) struct CellAssignments {
     clear: bool,
     formula: Option<Option<String>>,
     style: Option<Option<String>>,
+    format: Option<Box<(CellProperties, TextProperties)>>,
     merge: Option<bool>,
     bytes: usize,
 }
@@ -553,6 +557,34 @@ impl CellAssignments {
                                 },
                             });
                         },
+                        CellSetter::Format(key) => {
+                            let (cell, text) = out.format.get_or_insert_default().as_mut();
+                            match (key, scalar) {
+                                (FormatKey::Bold, Some(Scalar::Bool(b))) => text.bold = Some(b),
+                                (FormatKey::Italic, Some(Scalar::Bool(b))) => text.italic = Some(b),
+                                (FormatKey::Wrap, Some(Scalar::Bool(b))) => cell.wrap = Some(b),
+                                (FormatKey::Name, Some(Scalar::Text(s))) => {
+                                    text.font_family = Some(s.to_owned())
+                                },
+                                (FormatKey::Size, Some(Scalar::Length(l))) => {
+                                    text.font_size_pt = Some(l.points())
+                                },
+                                (FormatKey::Color, Some(Scalar::Color(c))) => {
+                                    text.color =
+                                        Some(super::feature_write::rgb(entry.spec.name, &c)?)
+                                },
+                                (FormatKey::Fill, Some(Scalar::Color(c))) => {
+                                    cell.background =
+                                        Some(super::feature_write::rgb(entry.spec.name, &c)?)
+                                },
+                                _ => {
+                                    return Err(refusal(
+                                        Code::InvalidValue,
+                                        "invalid ODS cell formatting",
+                                    ));
+                                },
+                            }
+                        },
                         CellSetter::Style => {
                             out.style = Some(match scalar {
                                 Some(Scalar::Text(text)) => Some(text.to_owned()),
@@ -582,7 +614,7 @@ impl CellAssignments {
 
     /// Whether only content keys (no merge, no style) are assigned.
     pub(super) fn is_content_only(&self) -> bool {
-        self.merge.is_none() && self.style.is_none()
+        self.merge.is_none() && self.style.is_none() && self.format.is_none()
     }
 
     /// The staged bytes of one target.
@@ -802,6 +834,23 @@ fn cell_changes(
     Ok(changes)
 }
 
+impl Ods {
+    pub(super) fn cell_formats(&self) -> Option<&litchi_ods::advanced::CellFormats> {
+        self.cache()
+            .cell_formats
+            .get_or_init(|| {
+                let xml = match self.flat_bytes() {
+                    Some(bytes) => std::str::from_utf8(bytes).ok()?,
+                    None => self.content_xml().ok()?,
+                };
+                litchi_ods::advanced::CellFormats::parse(xml, self.odf_options().xml_limits_value())
+                    .ok()
+                    .map(Box::new)
+            })
+            .as_deref()
+    }
+}
+
 fn set_cells(
     file: &Ods,
     targets: &[Target],
@@ -811,15 +860,50 @@ fn set_cells(
     let ranges = targets
         .iter()
         .any(|target| matches!(target, Target::Range { .. }));
-    let assignments = CellAssignments::admit(props, ranges)?;
+    let mut assignments = CellAssignments::admit(props, ranges)?;
     if let Some(style) = assignments.style.as_ref().and_then(Option::as_deref) {
         validate_style(file, style)?;
+    }
+    let mut staged = None;
+    if let Some(format) = assignments.format.take() {
+        let sheets = file.worksheets()?;
+        let mut base = None;
+        for (sheet, coords) in cell_coordinates(targets, limits)? {
+            let data = sheets
+                .get(sheet as usize)
+                .ok_or_else(super::node::missing_sheet)?;
+            for (r, c) in coords {
+                let name = assignments
+                    .style
+                    .as_ref()
+                    .map(Option::as_deref)
+                    .unwrap_or_else(|| {
+                        data.cell(r as usize, c as usize)
+                            .and_then(|cell| cell.style_name.as_deref())
+                    });
+                if base.replace(name).is_some_and(|prior| prior != name) {
+                    return Err(refusal(
+                        Code::UnsupportedCapability,
+                        "format cells with different base styles separately",
+                    ));
+                }
+            }
+        }
+        let mut edit = file.leaf_edit()?;
+        let name = edit
+            .ensure_cell_format(base.flatten(), &format.0, &format.1)
+            .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
+        assignments.style = Some(Some(name));
+        staged = Some(edit);
     }
     let changes = cell_changes(file, targets, &assignments, limits)?;
     if changes.values().all(BTreeMap::is_empty) {
         return no_op(file, limits);
     }
-    let mut edit = file.leaf_edit()?;
+    let mut edit = match staged {
+        Some(edit) => edit,
+        None => file.leaf_edit()?,
+    };
     stage_cells(&mut edit, changes)?;
     finish(file, edit, 1, limits)
 }
@@ -1418,6 +1502,55 @@ fn add(
     if kind.eq_ignore_ascii_case("sheet") || kind.eq_ignore_ascii_case("worksheet") {
         return add_sheet(file, parent, node, limits);
     }
+    if kind.eq_ignore_ascii_case("cell") {
+        let Target::Sheet(sheet) = parent else {
+            return Err(refusal(
+                Code::UnsupportedType,
+                "add an ODS cell under a worksheet",
+            ));
+        };
+        if node.props().len() > limits.max_operations() {
+            return Err(limit(
+                LimitKind::Operations,
+                node.props().len(),
+                limits.max_operations(),
+            ));
+        }
+        let mut reference = None;
+        let mut props = Props::new();
+        for (key, value) in node.props().iter() {
+            if key.eq_ignore_ascii_case("ref") {
+                if reference.is_some() {
+                    return Err(refusal(Code::InvalidArgument, "a cell takes one ref"));
+                }
+                reference = Some(
+                    value
+                        .as_text()
+                        .and_then(litchi_core::selector::CellRef::parse)
+                        .ok_or_else(|| {
+                            refusal(Code::InvalidValue, "expected an A1 cell reference")
+                                .with_property_wire("ref")
+                        })?,
+                );
+            } else {
+                props.push(key.reborrow(), value.reborrow());
+            }
+        }
+        let cell = reference.ok_or_else(|| {
+            refusal(Code::InvalidArgument, "adding a cell requires ref").with_property_wire("ref")
+        })?;
+        let (row, column) = (cell.row(), cell.column());
+        let commit = set_cells(file, &[Target::Cell { sheet, row, column }], &props, limits)?;
+        let path = Path::from_steps([
+            Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
+            Step::new(
+                crate::format::workbook::Label::cell(column, row)
+                    .as_str()
+                    .to_owned(),
+            ),
+        ]);
+        return Ok((commit, path));
+    }
     if kind.eq_ignore_ascii_case("row") {
         return add_row(file, parent, node, limits);
     }
@@ -1429,7 +1562,7 @@ fn add(
     }
     Err(refusal(
         Code::UnsupportedElement,
-        "ODS adds sheets, rows, named ranges and annotations; set cells instead of adding them",
+        "ODS adds sheets, rows, cells, named ranges and annotations",
     ))
 }
 

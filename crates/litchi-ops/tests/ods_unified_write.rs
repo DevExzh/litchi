@@ -192,10 +192,20 @@ fn styles_apply_by_name_and_unknown_styles_are_refused() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("style"));
+    let bold = file
+        .set(
+            "/Sheet1/B2",
+            props! { litchi_ops::Key::wire("font.bold")=>true },
+        )
+        .must();
+    let bold = reopen(&bold);
+    assert_eq!(json(&bold, "/Sheet1/B2")["format"]["fill"], "#2A6099");
+    assert_eq!(json(&bold, "/Sheet1/B2")["format"]["font.bold"], true);
+    assert!(json(&bold, "/Sheet1/A2")["format"]["font.bold"].is_null());
     let error = file
         .set(
             "/Sheet1/D3",
-            props! { litchi_ops::Key::wire("font.bold") => true },
+            props! { litchi_ops::Key::wire("font.missing") => true },
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -697,4 +707,185 @@ fn cell_paragraphs_survive_an_edit_and_line_breaks_author_paragraphs() {
         assert_eq!(text(&reopened, "/Sheet1/A1"), "first\n\nthird\n");
         assert_eq!(text(&reopened, "/Sheet1/B1"), "one\ntwo");
     }
+}
+
+#[test]
+fn calculation_settings_keep_unrelated_fields_and_round_trip() {
+    use litchi_ops::Key;
+    let file = open_bytes("odf/corpus/calc-two-sheets.ods");
+    let edited = file
+        .set(
+            "/",
+            props! {
+                Key::wire("calc.iterate") => true,
+                Key::wire("calc.iterateCount") => 32,
+                Key::wire("calc.iterateDelta") => 0.002,
+                Key::wire("calc.fullPrecision") => false,
+                Key::wire("calc.caseSensitive") => true,
+                Key::wire("workbook.date1904") => true,
+            },
+        )
+        .must();
+    let edited = reopen(&edited);
+    let root = &json(&edited, "/")["format"];
+    assert_eq!(root["calc.iterate"], true);
+    assert_eq!(root["calc.iterateCount"], 32);
+    assert_eq!(root["calc.iterateDelta"], 0.002);
+    assert_eq!(root["calc.fullPrecision"], false);
+    assert_eq!(root["calc.caseSensitive"], true);
+    assert_eq!(root["workbook.date1904"], true);
+    assert_eq!(root["calc.nullDate"], "1904-01-01");
+    let leaf = litchi_ods::Package::from_bytes(&edited.to_bytes().must())
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let settings = leaf.settings().unwrap();
+    assert_eq!(settings.precision_as_shown, Some(true));
+    assert_eq!(settings.use_wildcards, Some(true));
+    assert!(json(&file, "/")["format"]["calc.iterate"].is_null());
+    let changed = edited
+        .set("/", props! { Key::wire("calc.nullDate") => "1900-01-01" })
+        .must();
+    assert_eq!(
+        json(&reopen(&changed), "/")["format"]["workbook.date1904"],
+        false
+    );
+    assert_eq!(
+        edited
+            .set("/", props! { Key::wire("calc.iterate") => true })
+            .must()
+            .to_bytes()
+            .must(),
+        edited.to_bytes().must()
+    );
+}
+
+#[test]
+fn invalid_calculation_settings_do_not_publish() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    let bytes = file.to_bytes().must();
+    for (key, value) in [
+        ("calc.iterateCount", "0"),
+        ("calc.iterateDelta", "-1"),
+        ("calc.nullDate", "2025-02-29"),
+    ] {
+        let error = file
+            .set(
+                "/",
+                props! { Key::wire("calc.iterate") => true, Key::wire(key) => value },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+    }
+    assert_eq!(file.to_bytes().must(), bytes);
+    let file = file
+        .set(
+            "/",
+            props! {Key::wire("title") => "ODS", Key::wire("author") => "Ada"},
+        )
+        .must();
+    assert_eq!(json(&reopen(&file), "/")["format"]["title"], "ODS");
+}
+
+#[test]
+fn calc_view_uses_sheet_names_and_survives_calculation_changes() {
+    use litchi_ops::Key;
+    let path = fixture("odf/corpus/calc-two-sheets.ods");
+    let source = litchi_ops::open(&path).must();
+    let edited = reopen(
+        &source
+            .set("/", props! { Key::wire("calc.fullPrecision") => true })
+            .must(),
+    );
+    for file in [&source, &edited] {
+        assert_eq!(json(file, "/")["format"]["activeTab"], 1);
+        let sheet = &json(file, "/sheet1")["format"];
+        assert_eq!(sheet["zoom"], 83);
+        assert!(sheet["gridlines"].is_null());
+        assert!(sheet["headings"].is_null());
+        assert!(sheet["freeze"].is_null());
+    }
+}
+
+#[test]
+fn add_cell_uses_an_a1_reference_and_the_cell_setters() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    let added = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "b2")
+                .prop(Key::wire("value"), 8)
+                .prop(Key::wire("formula"), "4+4"),
+        )
+        .must();
+    assert_eq!(added.path.to_string(), "/sheet[1]/B2");
+    let cell = &json(&reopen(&added.file), "/Sheet1/B2")["format"];
+    assert_eq!(cell["formula"], "of:=4+4");
+    assert_eq!(cell["value"], 8.0);
+    for bad in ["", "A0", "XFE1", "A1:B2"] {
+        let e = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), bad)
+                    .prop(Key::wire("value"), 42),
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn automatic_styles_are_shared_and_edits_leave_other_cells_alone() {
+    use litchi_ops::Key;
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    let format = props! {
+        Key::wire("font.name") => "Liberation Sans",
+        Key::wire("font.bold") => true,
+        Key::wire("font.size") => "14pt",
+        Key::wire("font.color") => "#003366",
+        Key::wire("fill") => "#FFEEDD",
+        Key::wire("alignment.wrapText") => true,
+    };
+    let file = file
+        .set("/Sheet1/A1:B1", &format)
+        .must()
+        .set("/Sheet1/C1", &format)
+        .must();
+    let file = reopen(&file);
+    let style = |path: &str| {
+        file.get(path)
+            .must()
+            .view()
+            .style()
+            .must()
+            .unwrap()
+            .into_owned()
+    };
+    assert_eq!(style("/Sheet1/A1"), style("/Sheet1/C1"));
+    let original = file.to_bytes().must();
+    assert_eq!(
+        file.set("/Sheet1/A1", &format).must().to_bytes().must(),
+        original
+    );
+    let edited = file
+        .set(
+            "/Sheet1/B1",
+            props! {Key::wire("font.italic")=>true,Key::wire("value")=>"text"},
+        )
+        .must();
+    let edited = reopen(&edited);
+    let cell = &json(&edited, "/Sheet1/B1")["format"];
+    assert_eq!(cell["font.bold"], true);
+    assert_eq!(cell["font.italic"], true);
+    assert_eq!(cell["font.name"], "Liberation Sans");
+    assert_eq!(cell["font.color"], "#003366");
+    assert_eq!(cell["fill"], "#FFEEDD");
+    assert_eq!(cell["alignment.wrapText"], true);
+    assert_eq!(cell["font.size"], "14pt");
+    assert!(json(&edited, "/Sheet1/A1")["format"]["font.italic"].is_null());
 }
