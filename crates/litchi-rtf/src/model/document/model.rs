@@ -375,6 +375,7 @@ pub struct Tree<'a> {
     shape_groups: Vec<super::super::shape::ShapeGroup<'a>>,
     /// Stylesheet
     stylesheet: super::super::stylesheet::StyleSheet<'a>,
+    pub(crate) style_declarations: crate::stylesheet::DeclarationTable,
     /// Document information
     info: super::super::info::DocumentInfo<'a>,
     /// Annotations
@@ -1011,6 +1012,7 @@ impl<'a> Tree<'a> {
                 .collect(),
             shape_groups: Self::convert_shape_groups_to_owned(parsed.shape_groups),
             stylesheet: Self::convert_stylesheet_to_owned(&parsed.stylesheet),
+            style_declarations: parsed.style_declarations,
             info: Self::convert_info_to_owned(parsed.info),
             annotations: Self::convert_annotations_to_owned(parsed.annotations),
             notes: Self::convert_notes_to_owned(parsed.notes),

@@ -270,7 +270,19 @@ pub(crate) const SPACING: LengthSpec =
 pub(crate) const SIGNED_POINTS: LengthSpec =
     LengthSpec::new(LengthContext::Emu, LengthStyle::Points);
 
-pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
+pub(crate) static SCRIPT: Tokens = Tokens::new(
+    "vertAlign",
+    &["baseline", "superscript", "subscript"],
+    &[("sub", 2), ("super", 1)],
+);
+
+const ADD_ONLY: Access = Access {
+    get: false,
+    set: false,
+    add: true,
+};
+
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "text",
         ty: ValueType::Text,
@@ -288,7 +300,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -299,7 +311,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -310,7 +322,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -321,7 +333,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -332,7 +344,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -343,7 +355,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -354,7 +366,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -365,7 +377,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -376,7 +388,7 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
         access: Access {
             get: true,
             set: true,
-            add: false,
+            add: true,
         },
         raw: false,
         admission: crate::registry::Admission::NONE,
@@ -384,15 +396,32 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("style", ValueType::Text, Access::READ),
     prop("numId", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
+    prop("outlineLvl", ValueType::Int, Access::READ),
+    prop("widowControl", ValueType::Bool, Access::READ),
+    // Character properties apply to the initial run of an added paragraph.
+    prop("bold", ValueType::Bool, ADD_ONLY),
+    prop("italic", ValueType::Bool, ADD_ONLY),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), ADD_ONLY),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), ADD_ONLY),
+    prop("strike", ValueType::Bool, ADD_ONLY),
+    prop("dstrike", ValueType::Bool, ADD_ONLY),
+    prop("vanish", ValueType::Bool, ADD_ONLY),
+    prop("caps", ValueType::Bool, ADD_ONLY),
+    prop("smallcaps", ValueType::Bool, ADD_ONLY),
+    prop("outline", ValueType::Bool, ADD_ONLY),
+    prop("superscript", ValueType::Bool, ADD_ONLY),
+    prop("subscript", ValueType::Bool, ADD_ONLY),
+    prop("vertAlign", ValueType::Token(&SCRIPT), ADD_ONLY),
+    prop("charSpacing", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
 ];
 
 /// Local character properties for a native RTF run.  The scalar types follow
 /// the common word-processing run registry, while the native RTF projection
-/// keeps its own exact underline token vocabulary.  The ten format facets are
+/// keeps its own exact underline token vocabulary.  The format facets are
 /// writable through the native omission-preserving run patch; font and
 /// foreground colour remain read-only until their resource-preserving editors
 /// exist.
-pub(crate) const RUN_PROPS: &[PropSpec] = &[
+pub(crate) static RUN_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "text",
         ty: ValueType::Text,
@@ -529,6 +558,19 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
         admission: crate::registry::Admission::NONE,
     },
     prop("rStyle", ValueType::Text, Access::READ),
+    prop("superscript", ValueType::Bool, READ_SET_ADD),
+    prop("subscript", ValueType::Bool, READ_SET_ADD),
+    prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET_ADD),
+    prop(
+        "charSpacing",
+        ValueType::Length(SIGNED_POINTS),
+        READ_SET_ADD,
+    ),
+    prop(
+        "highlight",
+        ValueType::Color(ColorContext::Word),
+        Access::READ,
+    ),
 ];
 
 pub(crate) const fn alignment_name(alignment: litchi_rtf::Alignment) -> &'static str {
@@ -687,12 +729,41 @@ pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
-pub(crate) const STYLE_PROPS: &[PropSpec] = &[
+pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("name", ValueType::Text, Access::READ),
     prop("type", ValueType::Token(&STYLE_TYPE), Access::READ),
     prop("id", ValueType::Int, Access::READ),
     prop("basedOn", ValueType::Text, Access::READ),
     prop("next", ValueType::Text, Access::READ),
+    prop("align", ValueType::Token(&ALIGNMENT), Access::READ),
+    prop("spaceBefore", ValueType::Length(SPACING), Access::READ),
+    prop("spaceAfter", ValueType::Length(SPACING), Access::READ),
+    prop("keepLines", ValueType::Bool, Access::READ),
+    prop("keepNext", ValueType::Bool, Access::READ),
+    prop("pageBreakBefore", ValueType::Bool, Access::READ),
+    prop("widowControl", ValueType::Bool, Access::READ),
+    prop("outlineLvl", ValueType::Int, Access::READ),
+    prop("font", ValueType::Text, Access::READ),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        Access::READ,
+    ),
+    prop("bold", ValueType::Bool, Access::READ),
+    prop("italic", ValueType::Bool, Access::READ),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), Access::READ),
+    prop("strike", ValueType::Bool, Access::READ),
+    prop("dstrike", ValueType::Bool, Access::READ),
+    prop("caps", ValueType::Bool, Access::READ),
+    prop("smallCaps", ValueType::Bool, Access::READ),
+    prop("vanish", ValueType::Bool, Access::READ),
+    prop("vertAlign", ValueType::Token(&SCRIPT), Access::READ),
+    prop(
+        "charSpacing",
+        ValueType::Length(SIGNED_POINTS),
+        Access::READ,
+    ),
+    prop("color", ValueType::Color(ColorContext::Word), Access::READ),
 ];
 
 /// List-definition (`\list`) properties.

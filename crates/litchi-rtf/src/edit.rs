@@ -186,6 +186,52 @@ impl ParagraphAlignmentUpdate {
     }
 }
 
+/// Script placement in an ordinary body run (RTF 1.9.1, Character Formatting Properties).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Script {
+    /// Normal text (\nosupersub).
+    Normal,
+    /// Superscript (\super).
+    Super,
+    /// Subscript (\sub).
+    Sub,
+    /// Clear superscript without disturbing subscript.
+    ClearSuper,
+    /// Clear subscript without disturbing superscript.
+    ClearSub,
+}
+
+impl Script {
+    /// Apply this request to the current script placement.
+    #[must_use]
+    pub fn resolve(self, current: Self) -> Self {
+        match (self, current) {
+            (Self::ClearSuper, Self::Super | Self::ClearSub)
+            | (Self::ClearSub, Self::Sub | Self::ClearSuper) => Self::Normal,
+            (Self::ClearSuper | Self::ClearSub, _) => current,
+            _ => self,
+        }
+    }
+
+    /// The script flag of a baseline. Numeric offsets are independent of script flags.
+    #[must_use]
+    pub const fn from_baseline(baseline: CharacterBaseline) -> Self {
+        match baseline {
+            CharacterBaseline::Superscript => Self::Super,
+            CharacterBaseline::Subscript => Self::Sub,
+            _ => Self::Normal,
+        }
+    }
+
+    const fn baseline(self) -> CharacterBaseline {
+        match self {
+            Self::Normal | Self::ClearSuper | Self::ClearSub => CharacterBaseline::Normal,
+            Self::Super => CharacterBaseline::Superscript,
+            Self::Sub => CharacterBaseline::Subscript,
+        }
+    }
+}
+
 /// An omission-preserving character-format delta for one ordinary body run.
 ///
 /// Every `None` facet keeps the value already stored by the selected run. The
@@ -236,6 +282,8 @@ pub struct RunFormatPatch {
     all_caps: Option<bool>,
     small_caps: Option<bool>,
     outline: Option<bool>,
+    script: Option<Script>,
+    expansion: Option<CharacterExpansion>,
 }
 
 impl RunFormatPatch {
@@ -253,6 +301,8 @@ impl RunFormatPatch {
             all_caps: None,
             small_caps: None,
             outline: None,
+            script: None,
+            expansion: None,
         }
     }
 
@@ -326,6 +376,46 @@ impl RunFormatPatch {
         self
     }
 
+    /// Set the run's superscript or subscript placement, or return to normal.
+    #[must_use]
+    pub const fn with_script(mut self, value: Script) -> Self {
+        self.script = Some(value);
+        self
+    }
+
+    fn resolved(mut self, current: &crate::types::Formatting) -> Self {
+        if let Some(request) = self.script {
+            let baseline = effective_baseline(current);
+            let script = Script::from_baseline(baseline);
+            self.script = Some(request.resolve(script));
+        }
+        self
+    }
+
+    /// The requested script placement.
+    #[must_use]
+    pub const fn script(self) -> Option<Script> {
+        self.script
+    }
+
+    /// Set signed character spacing, normalizing either spelling of zero.
+    #[must_use]
+    pub const fn with_expansion(mut self, value: CharacterExpansion) -> Self {
+        self.expansion = Some(match value {
+            CharacterExpansion::Twips(0) | CharacterExpansion::QuarterPoints(0) => {
+                CharacterExpansion::None
+            },
+            value => value,
+        });
+        self
+    }
+
+    /// The requested character spacing.
+    #[must_use]
+    pub const fn expansion(self) -> Option<CharacterExpansion> {
+        self.expansion
+    }
+
     /// Returns whether this patch names no character facet.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -339,6 +429,8 @@ impl RunFormatPatch {
             && self.all_caps.is_none()
             && self.small_caps.is_none()
             && self.outline.is_none()
+            && self.script.is_none()
+            && self.expansion.is_none()
     }
 
     /// Returns the requested bold value, if present.
@@ -413,10 +505,16 @@ impl RunFormatPatch {
             all_caps: requested.all_caps.map(|_| formatting.all_caps),
             small_caps: requested.small_caps.map(|_| formatting.smallcaps),
             outline: requested.outline.map(|_| formatting.outline),
+            script: requested
+                .script
+                .map(|_| Script::from_baseline(effective_baseline(formatting))),
+            expansion: requested
+                .expansion
+                .map(|_| formatting.character_positioning.expansion),
         }
     }
 
-    fn all_from_format(formatting: &crate::types::Formatting) -> Self {
+    fn all_from_format(formatting: &crate::types::Formatting, patch: Option<Self>) -> Self {
         Self {
             bold: Some(formatting.bold),
             italic: Some(formatting.italic),
@@ -428,6 +526,12 @@ impl RunFormatPatch {
             all_caps: Some(formatting.all_caps),
             small_caps: Some(formatting.smallcaps),
             outline: Some(formatting.outline),
+            script: patch
+                .and_then(Self::script)
+                .map(|_| Script::from_baseline(effective_baseline(formatting))),
+            expansion: patch
+                .and_then(Self::expansion)
+                .map(|_| formatting.character_positioning.expansion),
         }
     }
 
@@ -455,6 +559,12 @@ impl RunFormatPatch {
                 .flatten(),
             small_caps: (before.small_caps != after.small_caps)
                 .then_some(after.small_caps)
+                .flatten(),
+            script: (before.script != after.script)
+                .then_some(after.script)
+                .flatten(),
+            expansion: (before.expansion != after.expansion)
+                .then_some(after.expansion)
                 .flatten(),
             outline: (before.outline != after.outline)
                 .then_some(after.outline)
@@ -489,6 +599,18 @@ impl RunFormatPatch {
         }
         if let Some(value) = self.small_caps {
             formatting.smallcaps = value;
+        }
+        if let Some(script) = self.script {
+            formatting.character_positioning.baseline = script.baseline();
+            formatting.superscript = script == Script::Super;
+            formatting.subscript = script == Script::Sub;
+        }
+        if let Some(expansion) = self.expansion {
+            formatting.character_positioning.expansion = expansion;
+            formatting.char_spacing = match expansion {
+                CharacterExpansion::None => 0,
+                CharacterExpansion::QuarterPoints(n) | CharacterExpansion::Twips(n) => i32::from(n),
+            };
         }
         if let Some(value) = self.outline {
             formatting.outline = value;
@@ -4111,7 +4233,8 @@ impl Edit {
                     .unwrap_or_default()
             };
             let mut after = inherited;
-            if let Some(patch) = insertion.format {
+            let format = insertion.format.map(|patch| patch.resolved(&inherited));
+            if let Some(patch) = format {
                 patch.apply_to(&mut after);
             }
             let span = TextSpan {
@@ -4123,7 +4246,7 @@ impl Edit {
                 run: run_index,
                 span,
                 text: insertion.text.clone(),
-                format: insertion.format,
+                format,
                 inherited: Box::new(inherited),
                 after,
             });
@@ -4242,7 +4365,7 @@ impl Edit {
                             paragraph,
                             run: requested_run,
                             before,
-                            after: update.patch,
+                            after: update.patch.resolved(selected_run.format().raw()),
                             text_before: None,
                             text_after: None,
                         });
@@ -4369,13 +4492,16 @@ impl Edit {
                         });
                     };
                     if run_index == requested_run {
-                        let before_format =
-                            RunFormatPatch::all_from_format(selected_run.format().raw());
+                        let before_format = RunFormatPatch::all_from_format(
+                            selected_run.format().raw(),
+                            replacement.format,
+                        );
                         let mut target_format = *selected_run.format().raw();
                         if let Some(patch) = replacement.format {
-                            patch.apply_to(&mut target_format);
+                            patch.resolved(&target_format).apply_to(&mut target_format);
                         }
-                        let after_format = RunFormatPatch::all_from_format(&target_format);
+                        let after_format =
+                            RunFormatPatch::all_from_format(&target_format, replacement.format);
                         staged.push(Operation::RunFormat {
                             paragraph,
                             run: requested_run,
@@ -6652,7 +6778,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
                     count: paragraph_run_counts.len(),
                 })?;
         let encoding_format = if paragraph_run_count == 0 {
-            RunFormatPatch::all_from_format(after)
+            RunFormatPatch::all_from_format(after, *format)
         } else {
             format.unwrap_or_default()
         };
@@ -7180,6 +7306,12 @@ fn encoded_run_format_controls(
     }
     if let Some(value) = patch.small_caps {
         write_small_caps(&mut output, value)?;
+    }
+    if let Some(value) = patch.script {
+        write_baseline(&mut output, value.baseline())?;
+    }
+    if let Some(value) = patch.expansion {
+        write_expansion(&mut output, normalize_character_expansion(value)?)?;
     }
     if let Some(value) = patch.outline {
         write_outline(&mut output, value)?;

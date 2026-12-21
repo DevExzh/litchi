@@ -29,6 +29,28 @@ pub struct Parsed {
 }
 
 impl Parsed {
+    /// Rebuild a two-axis-pair chart when existing axis formatting is the
+    /// only content outside the spec. A missing result means the source
+    /// cannot be rebuilt without losing content.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid replacement chart or malformed XML.
+    pub fn rebuild_with_secondary_axes(
+        &self,
+        source: &[u8],
+        next: &Spec,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.spec.secondary.is_empty() || next.secondary.is_empty() {
+            return Ok(None);
+        }
+        let external = self.external_data.as_deref();
+        crate::chart::edit::codec::axis::retain_axes(
+            source,
+            self.spec.to_xml(external)?,
+            next.to_xml(external)?,
+        )
+    }
+
     /// Whether rebuilding the chart from [`Self::spec`] keeps everything the
     /// chart model reads from `xml`: for a `cx:chartSpace` part, whether the
     /// spec writes exactly `xml`; for a `c:chartSpace` part, whether the
@@ -353,6 +375,10 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
     for axis in &chart.plot_area.axes {
         match axis {
             Axis::Category(axis) => {
+                if !spec.secondary.is_empty() && axis.common.axis_id == super::SECONDARY_CATEGORY_ID
+                {
+                    continue;
+                }
                 if let Some(title) = title_text(axis.common.title.as_ref()) {
                     spec.category_axis_title = Some(title);
                 }

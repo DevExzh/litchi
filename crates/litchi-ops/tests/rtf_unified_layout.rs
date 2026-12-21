@@ -248,14 +248,13 @@ fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_at
         error.leaf(),
         Source::RtfEdit(litchi_rtf::edit::Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation && refusal.reason() == "paragraph-layout updates cannot compose with body text or character changes"
     ));
-    assert!(
-        source
-            .add(
-                "/body",
-                NewNode::wire("p").prop(litchi_ops::Key::wire("keepNext"), true)
-            )
-            .is_err()
-    );
+    let added = source
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("keepNext"), true),
+        )
+        .unwrap();
+    assert_eq!(property(&added.file, "/body/p[4]", "keepNext"), "true");
     assert_eq!(source.to_bytes().unwrap(), INPUT);
 }
 

@@ -100,16 +100,19 @@ impl Tokens {
     /// The canonical value `text` means, if any.
     #[must_use]
     pub fn get(&self, text: &str) -> Option<&'static str> {
+        self.index(text).map(|i| self.values[i])
+    }
+
+    /// Index into a parallel table of typed values.
+    pub(crate) fn index(&self, text: &str) -> Option<usize> {
         let text = text.trim();
-        if let Some(value) = self
-            .values
+        self.values
             .iter()
-            .find(|value| value.eq_ignore_ascii_case(text))
-        {
-            return Some(value);
-        }
-        find_folded(self.aliases, |(spelling, _)| spelling, text)
-            .map(|&(_, target)| self.values[usize::from(target)])
+            .position(|value| value.eq_ignore_ascii_case(text))
+            .or_else(|| {
+                find_folded(self.aliases, |(spelling, _)| spelling, text)
+                    .map(|&(_, target)| usize::from(target))
+            })
     }
 
     /// Parses `text` to its canonical value.
