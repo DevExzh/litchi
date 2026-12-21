@@ -1303,7 +1303,8 @@ pub fn wmf_with_header<'data>(
         // Use the actual payload, excluding our own placeable header.
         let metafile_words = u32::try_from((total - PLACEABLE_LEN) / 2)
             .map_err(|_| parse("WMF size exceeds the 32-bit word count"))?;
-        let largest = read_u32_at(&data, 12)
+        let largest = largest_wmf_record(&data[STANDARD_HEADER_LEN..], limits.max_records)
+            .or_else(|| read_u32_at(&data, 12))
             .unwrap_or(0)
             .max(FRAME_RECORD_MAX_WORDS);
         let header = &mut output[PLACEABLE_LEN..PLACEABLE_LEN + STANDARD_HEADER_LEN];
@@ -1313,6 +1314,21 @@ pub fn wmf_with_header<'data>(
         output.extend_from_slice(&data);
     }
     Ok(Cow::Owned(output))
+}
+
+/// The stored maximum can also be stale. Preserve it if the original
+/// stream cannot be walked to its end within the record limit.
+fn largest_wmf_record(mut records: &[u8], limit: usize) -> Option<u32> {
+    let mut largest = 0;
+    for _ in 0..limit {
+        let words = read_u32_at(records, 0).filter(|&n| n >= 3)?;
+        records = records.get(usize::try_from(words).ok()?.checked_mul(2)?..)?;
+        largest = largest.max(words);
+        if records.is_empty() {
+            return Some(largest);
+        }
+    }
+    None
 }
 
 /// Size in 16-bit words of a `META_HEADER`, as stored in its `HeaderSize`.
@@ -2499,7 +2515,11 @@ mod tests {
 
     #[test]
     fn frame_records_keep_the_standard_header_consistent() {
-        let metafile = wmf_metafile(40, 20);
+        let mut metafile = wmf_metafile(40, 20);
+        // A stripped placeable header still counted by the embedding producer.
+        let stale_words = u32::try_from(metafile.len() / 2 + 11).unwrap();
+        metafile[6..10].copy_from_slice(&stale_words.to_le_bytes());
+        metafile[12..16].copy_from_slice(&stale_words.to_le_bytes());
         let bytes = wmf_blip(
             Rect {
                 left: 0,
