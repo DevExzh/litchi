@@ -513,9 +513,12 @@ impl SheetSettings {
             protected,
             zoom: view
                 .zoom_fraction()
-                .map(|(n, d)| {
+                .and_then(|(n, d)| {
                     let d = u32::from(d);
-                    ((100 * u32::from(n) + d / 2) / d) as u16
+                    let percent = (100 * u32::from(n) + d / 2) / d;
+                    u16::try_from(percent)
+                        .ok()
+                        .filter(|p| (10..=400).contains(p))
                 })
                 .or_else(|| {
                     if view.is_page_break_preview() {
@@ -1611,4 +1614,19 @@ fn icon_set(
         show_value: flags & 1 == 0,
         thresholds,
     })
+}
+
+#[test]
+fn invalid_scl_ratios_do_not_wrap_into_valid_zoom_levels() {
+    use crate::view::{SCL_RECORD_TYPE, ViewCollector, WINDOW2_RECORD_TYPE};
+    let mut collector = ViewCollector::new();
+    collector
+        .feed_record(WINDOW2_RECORD_TYPE, &[0; 18])
+        .unwrap();
+    // 65600% would truncate to 64% in u16.
+    collector
+        .feed_record(SCL_RECORD_TYPE, &[0x90, 2, 1, 0])
+        .unwrap();
+    let views = collector.finish().unwrap();
+    assert_eq!(SheetSettings::from_view(views.first(), false).zoom, None);
 }
