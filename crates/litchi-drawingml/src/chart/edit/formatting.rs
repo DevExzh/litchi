@@ -1,6 +1,12 @@
 //! Chart formatting shared by chart authoring and edits of existing parts.
 
 use crate::color::{Rgb, Scheme};
+use crate::lexical::attribute;
+use litchi_ooxml_common::xml::{is_drawingml_chart_name, is_drawingml_name};
+use quick_xml::{
+    events::{BytesStart, Event},
+    reader::NsReader,
+};
 
 /// A chart color, either fixed or selected from the document theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,31 +92,130 @@ pub struct Formatting {
     pub perspective: Option<u8>,
 }
 
-impl Font {
-    pub(super) fn read(xml: &[u8], scope: quick_xml::name::NamespaceResolver) -> Option<Self> {
-        use crate::text::body::reader;
-        // A producer's spelling of an unrelated text attribute must not hide the font.
-        let paragraphs =
-            reader::paragraphs_for_display(xml, scope, reader::Limits::DEFAULT).ok()?;
-        let p = paragraphs.first()?;
-        let mut font = Self::default();
-        for props in [
-            p.properties.default_run.as_deref(),
-            p.runs.first().map(|r| &r.properties),
-        ]
-        .into_iter()
-        .flatten()
+// These fragments are retained by the chart reader. Project just the
+// requested children, skipping unrelated effects, extensions and runs.
+fn child<'a>(reader: &mut NsReader<&'a [u8]>, names: &[&[u8]]) -> Option<BytesStart<'a>> {
+    loop {
+        match reader.read_resolved_event().ok()? {
+            (ns, Event::Start(e)) => {
+                if names
+                    .iter()
+                    .any(|name| is_drawingml_name(&ns, e.name(), name))
+                {
+                    return Some(e);
+                }
+                reader.read_to_end(e.name()).ok()?;
+            },
+            (_, Event::End(_) | Event::Eof) => return None,
+            _ => {},
+        }
+    }
+}
+
+fn fragment(xml: &[u8]) -> Option<NsReader<&[u8]>> {
+    let mut reader = NsReader::from_reader(xml);
+    reader.config_mut().expand_empty_elements = true;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(_) => return Some(reader),
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}
+
+// Read a solid fill or gradient stop through its closing tag.
+fn color(reader: &mut NsReader<&[u8]>, plain: bool) -> Option<Color> {
+    let mut result = None;
+    while let Some(e) = child(reader, &[b"srgbClr", b"schemeClr"]) {
+        // Font properties expose only unmodified colors. Fill tokens
+        // identify their base color even when it carries transformations.
+        let content = *reader.get_ref();
+        let span = reader.read_to_end(e.name()).ok()?;
+        if plain
+            && !content
+                .get(..usize::try_from(span.end - span.start).ok()?)?
+                .trim_ascii()
+                .is_empty()
         {
-            font.size = props.size.or(font.size);
-            font.bold = props.bold.or(font.bold);
-            if let Some(latin) = &props.latin {
-                font.name = Some(latin.typeface.clone())
+            continue;
+        }
+        if let Some(value) = attribute(&e, b"val", reader.decoder()).ok()? {
+            result = if e.local_name().as_ref() == b"srgbClr" {
+                Rgb::parse(value.trim()).ok().map(Color::Rgb)
+            } else {
+                Scheme::from_token(value.trim()).map(Color::Scheme)
+            };
+        }
+    }
+    result
+}
+
+impl Fill {
+    pub(super) fn read(shape: &crate::chart::ShapeProperties) -> Option<Self> {
+        let mut r = fragment(shape.as_xml())?;
+        match child(&mut r, &[b"noFill", b"solidFill", b"gradFill"])?
+            .local_name()
+            .as_ref()
+        {
+            b"noFill" => Some(Self::None),
+            b"solidFill" => color(&mut r, false).map(Self::Solid),
+            _ => {
+                child(&mut r, &[b"gsLst"])?;
+                let mut colors = Vec::new();
+                while child(&mut r, &[b"gs"]).is_some() {
+                    colors.push(color(&mut r, false)?);
+                }
+                let linear = child(&mut r, &[b"lin"])?;
+                let angle = attribute(&linear, b"ang", r.decoder())
+                    .ok()?
+                    .map(|v| v.trim().parse::<u32>())
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(0);
+                Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
+            },
+        }
+    }
+}
+
+impl Font {
+    pub(super) fn read(text: &crate::chart::TextProperties) -> Option<Self> {
+        Self::paragraph(&mut fragment(text.as_xml())?)
+    }
+
+    fn paragraph(reader: &mut NsReader<&[u8]>) -> Option<Self> {
+        reader.config_mut().expand_empty_elements = true;
+        child(reader, &[b"p"])?;
+        let mut font = Self::default();
+        // The first run inherits any unspecified values from the paragraph.
+        while let Some(part) = child(reader, &[b"pPr", b"r", b"fld"]) {
+            let default = part.local_name().as_ref() == b"pPr";
+            let name = if default {
+                b"defRPr".as_slice()
+            } else {
+                b"rPr"
+            };
+            if let Some(run) = child(reader, &[name]) {
+                let decoder = reader.decoder();
+                if let Some(size) = attribute(&run, b"sz", decoder).ok()? {
+                    font.size = size.parse().ok().or(font.size);
+                }
+                if let Some(bold) = attribute(&run, b"b", decoder).ok()? {
+                    font.bold = crate::lexical::boolean(&bold).or(font.bold);
+                }
+                while let Some(prop) = child(reader, &[b"solidFill", b"latin"]) {
+                    if prop.local_name().as_ref() == b"latin" {
+                        font.name = attribute(&prop, b"typeface", decoder).ok()?.or(font.name);
+                        reader.read_to_end(prop.name()).ok()?;
+                    } else {
+                        font.color = color(reader, true).or(font.color);
+                    }
+                }
+                reader.read_to_end(part.name()).ok()?;
             }
-            if let Some(c) = props.color() {
-                font.color = c
-                    .as_rgb()
-                    .map(Color::Rgb)
-                    .or_else(|| c.as_scheme().map(Color::Scheme))
+            if !default {
+                break;
             }
         }
         Some(font)
@@ -126,20 +231,13 @@ impl Font {
     }
 
     fn rich_title(xml: &[u8], has_rounding: &mut bool) -> Option<Self> {
-        use litchi_ooxml_common::xml::is_drawingml_chart_name;
-        use quick_xml::{events::Event, reader::NsReader};
         let mut reader = NsReader::from_reader(xml);
-        let origin = litchi_core::xml::ReaderOrigin::of(xml);
         for tag in [b"chartSpace".as_slice(), b"chart", b"title", b"tx", b"rich"] {
             loop {
-                let start = origin.offset(reader.buffer_position())?;
                 match reader.read_resolved_event().ok()? {
                     (ns, Event::Start(e)) if is_drawingml_chart_name(&ns, e.name(), tag) => {
                         if tag == b"rich" {
-                            let scope = reader.resolver().clone();
-                            reader.read_to_end(e.name()).ok()?;
-                            let end = origin.offset(reader.buffer_position())?;
-                            return Self::read(xml.get(start..end)?, scope);
+                            return Self::paragraph(&mut reader);
                         }
                         break;
                     },

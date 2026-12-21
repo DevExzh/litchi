@@ -74,10 +74,6 @@ impl Document {
     // Keep counting all XML nodes and checking nesting, but do not allocate
     // offsets or copy names for series caches when only axes can be edited.
     fn index(xml: &[u8], axes_only: bool) -> Result<Self> {
-        Self::index_root(xml, axes_only, b"chartSpace")
-    }
-
-    fn index_root(xml: &[u8], axes_only: bool, local: &[u8]) -> Result<Self> {
         if xml.len() > validation::MAX_XML_BYTES {
             return Err(validation::limit(
                 crate::LimitKind::XmlBytes,
@@ -198,7 +194,7 @@ impl Document {
             .filter(|(_, node)| node.parent.is_none())
             .map(|(index, _)| index)
             .collect();
-        if roots.len() != 1 || nodes[roots[0]].local != local {
+        if roots.len() != 1 || nodes[roots[0]].local != b"chartSpace" {
             return Err(Error::Invalid(
                 "chart editor XML must have one chartSpace root".into(),
             ));

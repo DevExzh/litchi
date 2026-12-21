@@ -518,4 +518,29 @@ fn rich_title_uses_the_bound_drawing_prefix_and_keeps_one_text_body() {
     assert!(xml.contains(r#"<dd:latin typeface="Arial"/><dd:ea typeface="Arial"/>"#));
     assert!(!xml.contains("<c:txPr"));
     assert!(xml.contains(r#"xmlns:a="urn:other""#));
+    let (font, rounding) = Font::chart_header(xml.as_bytes());
+    assert!(rounding);
+    assert_eq!(font.unwrap().name.as_deref(), Some("Arial"));
+}
+
+#[test]
+fn title_run_inherits_the_paragraph_font_without_reading_extensions() {
+    use super::formatting::{Color, Font};
+    use crate::color::Rgb;
+    let xml = br#"<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart"
+        xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:x="urn:other">
+        <chart><title><tx><rich><d:bodyPr/><d:p>
+        <d:pPr><d:defRPr b="1" sz="1100"><d:latin typeface="A&amp;B"/></d:defRPr></d:pPr>
+        <d:r><d:rPr b="0"><d:solidFill><d:srgbClr val="112233"/></d:solidFill>
+        <x:latin typeface="ignored"/><d:extLst><d:latin typeface="unrelated"/></d:extLst>
+        </d:rPr><d:t>First</d:t></d:r>
+        <d:r><d:rPr sz="2400"/><d:t>Second</d:t></d:r>
+        </d:p></rich></tx></title></chart></chartSpace>"#;
+    let (font, rounding) = Font::chart_header(xml);
+    let font = font.unwrap();
+    assert!(!rounding);
+    assert_eq!(font.name.as_deref(), Some("A&B"));
+    assert_eq!(font.bold, Some(false));
+    assert_eq!(font.size.unwrap().get(), 1100);
+    assert_eq!(font.color, Some(Color::Rgb(Rgb::new(17, 34, 51))));
 }

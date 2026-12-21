@@ -2,12 +2,11 @@
 
 use super::NamespaceKind::{Chart as C, Drawing as A};
 use super::{
-    Document, element, fill_child,
+    Document, element,
     order::{Patch, Update},
     parse_namespace_attributes, remove_node, replace_attribute_if_changed, set_style,
 };
 use crate::chart::edit::formatting::{Area, Color, Fill, Font, Formatting};
-use crate::color::{Rgb, Scheme};
 use crate::{Error, Result};
 
 const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -28,47 +27,6 @@ impl Document {
                 return Ok(false);
             };
             index = parent;
-        }
-    }
-
-    fn chart_color(&self, xml: &[u8], parent: usize) -> Option<Color> {
-        let i = self
-            .direct(parent)
-            .find(|&i| self.matches_namespace(self.node(i), A))?;
-        let value = self.attribute_from(xml, i, b"val").ok()??;
-        let value = std::str::from_utf8(&value).ok()?.trim();
-        match self.node(i).local.as_slice() {
-            b"srgbClr" => Rgb::parse(value).ok().map(Color::Rgb),
-            b"schemeClr" => Scheme::from_token(value).map(Color::Scheme),
-            _ => None,
-        }
-    }
-
-    fn shape_fill(shape: &crate::chart::ShapeProperties) -> Option<Fill> {
-        let xml = shape.as_xml();
-        let doc = Self::index_root(xml, false, b"spPr").ok()?;
-        let i = fill_child(&doc, doc.root).ok()??;
-        match doc.node(i).local.as_slice() {
-            b"noFill" => Some(Fill::None),
-            b"solidFill" => doc.chart_color(xml, i).map(Fill::Solid),
-            b"gradFill" => {
-                let stops = doc.child(i, b"gsLst", A).ok()??;
-                let colors = doc
-                    .children(stops, b"gs", A)
-                    .into_iter()
-                    .map(|i| doc.chart_color(xml, i))
-                    .collect::<Option<Vec<_>>>()?;
-                let linear = doc.child(i, b"lin", A).ok()??;
-                let angle = doc
-                    .attribute_from(xml, linear, b"ang")
-                    .ok()?
-                    .map(|v| super::parse_u32(&v))
-                    .transpose()
-                    .ok()?
-                    .unwrap_or(0);
-                Some(Fill::Linear(colors, ((angle / 60_000) % 360) as u16))
-            },
-            _ => None,
         }
     }
 }
@@ -355,8 +313,7 @@ impl Formatting {
     #[must_use]
     pub fn of(chart: &crate::chart::Chart) -> Self {
         fn font(tx: Option<&crate::chart::TextProperties>) -> Font {
-            tx.and_then(|p| Font::read(p.as_xml(), Default::default()))
-                .unwrap_or_default()
+            tx.and_then(Font::read).unwrap_or_default()
         }
         let mut f = Self {
             title: font(chart.title_text_properties.as_ref()),
@@ -368,15 +325,12 @@ impl Formatting {
             ),
             ..Self::default()
         };
-        f.chart.fill = chart
-            .shape_properties
-            .as_ref()
-            .and_then(Document::shape_fill);
+        f.chart.fill = chart.shape_properties.as_ref().and_then(Fill::read);
         f.plot.fill = chart
             .plot_area
             .shape_properties
             .as_ref()
-            .and_then(Document::shape_fill);
+            .and_then(Fill::read);
         for common in chart.plot_area.type_groups.iter().map(|g| g.common()) {
             if let Some(tx) = common
                 .data_labels
@@ -394,10 +348,8 @@ impl Formatting {
                     f.labels = font(Some(tx));
                 }
                 if f.series.is_empty()
-                    && let Some(fill @ Fill::Linear(..)) = series
-                        .shape_properties
-                        .as_ref()
-                        .and_then(Document::shape_fill)
+                    && let Some(fill @ Fill::Linear(..)) =
+                        series.shape_properties.as_ref().and_then(Fill::read)
                 {
                     f.series.push(fill)
                 }
