@@ -741,7 +741,7 @@ fn formula_value(rendered: &str) -> Value<'_> {
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
         .unwrap_or(formula);
-    if formula.matches('(').nth(1).is_some()
+    if (formula.matches('(').nth(1).is_some() || (body != formula && body.contains(',')))
         && let Ok(parsed) = text::parse(formula)
     {
         let cleaned = text::clean_rendered(parsed);
