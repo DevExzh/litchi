@@ -1411,6 +1411,25 @@ fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
 }
 
 #[test]
+fn recalculating_sequences_matches_refresh_after_resets() {
+    for (reset, first, second) in [
+        ("abc", "?", "?"),
+        ("5000000000", "5000000000", "5000000001"),
+    ] {
+        let body = format!(
+            r#"<w:p><w:fldSimple w:instr=" SEQ Fig \r {reset} "><w:r><w:t>?</w:t></w:r></w:fldSimple><w:fldSimple w:instr=" SEQ Fig "><w:r><w:t>?</w:t></w:r></w:fldSimple></w:p>"#
+        );
+        for eager in [false, true] {
+            let file = open(&body, eager);
+            let refreshed = file.refresh(&crate::refresh::Options::new()).unwrap();
+            let actual = put(&file, "/", "recalcFields", "seq");
+            assert_eq!(doc_xml(&actual), doc_xml(refreshed.file()), "reset {reset}");
+            assert_eq!(actual.text().unwrap().trim(), format!("{first}{second}"));
+        }
+    }
+}
+
+#[test]
 fn document_settings_are_ordered_and_round_trip() {
     fn part(file: &File, name: &str) -> String {
         use std::io::Read as _;

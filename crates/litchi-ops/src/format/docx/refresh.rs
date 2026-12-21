@@ -261,12 +261,7 @@ pub(crate) fn plan(
             continue;
         }
         let instruction = &Instruction::parse(field.instruction());
-        if sequences_only
-            && (instruction.kind != "SEQ"
-                || instruction
-                    .switch('r')
-                    .is_some_and(|s| s.trim().parse::<u32>().is_err()))
-        {
+        if sequences_only && instruction.kind != "SEQ" {
             continue;
         }
         let kind = if instruction.kind.is_empty() {
