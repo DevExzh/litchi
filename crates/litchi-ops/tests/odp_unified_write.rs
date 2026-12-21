@@ -507,11 +507,26 @@ fn graphic_edits_derive_the_presentation_style_and_keep_its_other_children() {
     let source = content(&file);
     let original = prop(&file, path, "style").unwrap();
     assert_eq!(prop(&file, path, "valign").as_deref(), Some("center"));
-    let commit = file.edit(|tx| {
-        tx.set(path, props! { Key::wire("fill") => "123456", Key::wire("opacity") => 0.35, Key::wire("line") => "#FF0000" })?;
-        tx.set(path, props! { Key::wire("lineWidth") => "2pt", Key::wire("wrap") => false, Key::wire("bold") => true })?;
-        Ok(())
-    }).unwrap();
+    let commit = file
+        .edit(|tx| {
+            use litchi_ops::keys::odp::shape;
+            tx.set(
+                path,
+                props! {
+                    shape::FILL => "123456", shape::OPACITY => 0.35, Key::wire("line") => "#FF0000",
+                    Key::wire("lineOpacity") => 0.8, Key::wire("lineCap") => "flat",
+                    shape::LINE_JOIN => "round", Key::wire("shadow") => "445566"
+                },
+            )?;
+            tx.set(
+                path,
+                props! {
+                    Key::wire("lineWidth") => "2pt", shape::WRAP => false, Key::wire("bold") => true
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
     let changed = reopen(commit.file());
     let xml = content(&changed);
     let derived = prop(&changed, path, "style").unwrap();
@@ -523,7 +538,19 @@ fn graphic_edits_derive_the_presentation_style_and_keep_its_other_children() {
     let end = start + source[start..].find("</style:style>").unwrap();
     assert!(xml.contains(&source[start..end]));
     assert!(xml.contains("draw:opacity=\"35%\""));
+    assert_eq!(
+        changed
+            .get(path)
+            .unwrap()
+            .get(litchi_ops::keys::odp::shape::OPACITY)
+            .unwrap(),
+        Some(0.35)
+    );
     assert_eq!(prop(&changed, path, "fill").as_deref(), Some("#123456"));
+    assert_eq!(prop(&changed, path, "shadow").as_deref(), Some("#445566"));
+    assert_eq!(prop(&changed, path, "lineCap").as_deref(), Some("flat"));
+    assert_eq!(prop(&changed, path, "lineJoin").as_deref(), Some("round"));
+    assert_eq!(prop(&changed, path, "lineOpacity").as_deref(), Some("0.8"));
     assert_eq!(prop(&changed, path, "line").as_deref(), Some("#FF0000"));
     assert_eq!(prop(&changed, path, "lineWidth").as_deref(), Some("2pt"));
     assert_eq!(prop(&changed, path, "bold").as_deref(), Some("true"));
@@ -583,17 +610,17 @@ fn new_text_box_styles_round_trip() {
     assert_eq!(text(&changed, path), "a\nb");
     assert!(
         changed
-            .set(path, props! { Key::wire("opacity")=>1.1 })
+            .set(path, props! { Key::wire("opacity") => 1.1 })
             .is_err()
     );
     assert!(
         changed
-            .set(path, props! { Key::wire("lineWidth")=>"-1pt" })
+            .set(path, props! { Key::wire("lineWidth") => "-1pt" })
             .is_err()
     );
     assert!(
         changed
-            .set(path, props! { Key::wire("valign")=>"diagonal" })
+            .set(path, props! { Key::wire("valign") => "diagonal" })
             .is_err()
     );
 }
@@ -603,18 +630,18 @@ fn slide_show_settings_and_root_metadata_publish_separately() {
     use litchi_ops::Key;
     let file = open("odf/corpus/impress-basic.odp");
     let deck = file
-        .set("/", props! {Key::wire("title")=>"Review"})
+        .set("/", props! { Key::wire("title") => "Review"})
         .unwrap();
     let saved = deck
         .set(
             "/",
             props! {
-                Key::wire("show.startPage")=>"OL",Key::wire("show.pause")=>"PT2S",
-                Key::wire("show.useTimings")=>false,Key::wire("show.loop")=>true,
-                Key::wire("show.animation")=>false,Key::wire("show.transitionOnClick")=>true
+                Key::wire("show.startPage") => "OL", Key::wire("show.pause") => "PT2S",
+                Key::wire("show.useTimings") => false, Key::wire("show.loop") => true,
+                Key::wire("show.animation") => false, Key::wire("show.transitionOnClick") => true
             },
         )
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{}", e.message()));
     let saved = reopen(&saved);
     let xml = content(&saved);
     assert!(xml.contains("presentation:mouse-visible=\"false\""));
@@ -626,17 +653,17 @@ fn slide_show_settings_and_root_metadata_publish_separately() {
     assert_eq!(prop(&saved, "/", "title").as_deref(), Some("Review"));
     assert!(
         saved
-            .set("/", props! {Key::wire("show.pause")=>"later"})
+            .set("/", props! { Key::wire("show.pause") => "later"})
             .is_err()
     );
     assert!(
         saved
-            .set("/", props! {Key::wire("show.startPage")=>"missing"})
+            .set("/", props! { Key::wire("show.startPage") => "missing"})
             .is_err()
     );
     let new = litchi_ops::create(FileFormat::Odp)
         .unwrap()
-        .set("/", props! {Key::wire("show.loop")=>true})
+        .set("/", props! { Key::wire("show.loop") => true})
         .unwrap();
     assert_eq!(
         prop(&reopen(&new), "/", "show.loop").as_deref(),
@@ -673,9 +700,9 @@ fn connector_references_and_shared_graphic_styles_use_document_prefixes() {
         &file
             .set(
                 "/slide[1]/shape[1]",
-                props! {litchi_ops::Key::wire("fill")=>"none"},
+                props! { litchi_ops::Key::wire("fill") => "none" },
             )
-            .unwrap(),
+            .unwrap_or_else(|e| panic!("{}", e.message())),
     );
     assert_eq!(
         prop(&saved, "/slide[1]/shape[1]", "fill").as_deref(),
