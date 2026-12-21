@@ -5,6 +5,8 @@
 //! leaf/container; every other byte, including unknown extensions, prefixes,
 //! attribute order, whitespace, and cached values, remains untouched.
 
+mod paint;
+
 use super::model::DataLabelFlag;
 use super::validation;
 use crate::chart::data::TitleText;
@@ -62,6 +64,10 @@ pub(crate) struct Document {
 
 impl Document {
     pub(crate) fn parse(xml: &[u8]) -> Result<Self> {
+        Self::parse_root(xml, b"chartSpace")
+    }
+
+    fn parse_root(xml: &[u8], local: &[u8]) -> Result<Self> {
         if xml.len() > validation::MAX_XML_BYTES {
             return Err(validation::limit(
                 crate::LimitKind::XmlBytes,
@@ -173,7 +179,7 @@ impl Document {
             .filter(|(_, node)| node.parent.is_none())
             .map(|(index, _)| index)
             .collect();
-        if roots.len() != 1 || nodes[roots[0]].local != b"chartSpace" {
+        if roots.len() != 1 || nodes[roots[0]].local != local {
             return Err(Error::Invalid(
                 "chart editor XML must have one chartSpace root".into(),
             ));

@@ -189,3 +189,45 @@ fn edits_find_axes_with_negative_producer_ids() {
     let after = std::str::from_utf8(commit.patch().after_xml()).unwrap();
     assert!(after.contains(r#"<c:axId val="-1884094432"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="t"/>"#), "{after}");
 }
+
+#[test]
+fn formatting_preserves_source_and_updates_both_style_choices() {
+    use super::formatting::{Area, Color, Fill, Font, Formatting};
+    use crate::color::Rgb;
+    let source=std::str::from_utf8(CHART).unwrap().replace(
+        r#"<c:style val="2"/>"#,
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" Requires="c14"><c14:style val="102"/></mc:Choice><mc:Fallback><c:style val="2"/></mc:Fallback></mc:AlternateContent>"#
+    );
+    let snapshot = Package::from_xml(source.into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    let fill = Fill::Solid(Color::Rgb(Rgb::new(1, 2, 3)));
+    let changes = Formatting {
+        rounded: Some(true),
+        style: Some(Some(12)),
+        series: vec![fill.clone()],
+        labels: Font {
+            bold: Some(true),
+            ..Font::default()
+        },
+        chart: Area {
+            fill: Some(fill),
+            ..Area::default()
+        },
+        opacity: Some(70000),
+        ..Formatting::default()
+    };
+    edit.format(&changes).unwrap();
+    let commit = edit.commit().unwrap();
+    let xml = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert!(xml.contains(r#"<c:roundedCorners val="1"/><mc:AlternateContent"#));
+    assert!(xml.contains(r#"<c14:style val="112"/>"#));
+    assert!(xml.contains(r#"<c:style val="12"/>"#));
+    assert!(xml.contains(r#"<a:alpha val="70000"/>"#));
+    assert!(xml.contains(r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#));
+    assert!(xml.contains(r#"<c:ext uri="future"><x:payload keep="1"/></c:ext>"#));
+    assert!(xml.contains("</c:spPr><c:cat>"));
+    assert!(xml.contains("</c:txPr><c:showVal"));
+    let mut again = commit.package().edit();
+    again.format(&changes).unwrap();
+    assert!(!again.commit().unwrap().diagnostics().changed());
+}

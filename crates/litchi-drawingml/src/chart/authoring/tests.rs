@@ -533,11 +533,8 @@ fn formatting_reads_back_into_the_spec() {
 fn foreign_formatting_is_not_authored() {
     let spec = sales(Variant::new(Kind::Column));
     let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
-    // A rounded-corner chart has a field the spec cannot write.
-    let foreign = xml.replace(
-        r#"<c:roundedCorners val="0"/>"#,
-        r#"<c:roundedCorners val="1"/>"#,
-    );
+    // The spec does not change the chart language.
+    let foreign = xml.replace(r#"<c:lang val="en-US"/>"#, r#"<c:lang val="fr-FR"/>"#);
     assert_ne!(foreign, xml);
     let parsed = read(foreign.as_bytes(), &crate::chart::Limits::DEFAULT).unwrap();
     assert!(!parsed.is_authored(foreign.as_bytes(), &crate::chart::Limits::DEFAULT));
@@ -560,4 +557,38 @@ fn signed_elevation_survives_the_chart_authoring_view() {
             .unwrap()
             .contains("<c:rotX val=\"-30\"/>")
     );
+}
+
+#[test]
+fn chart_formatting_survives_a_spec_rebuild() {
+    use crate::chart::edit::formatting::{Color, Fill, Font, Formatting};
+    let mut spec = sales(Variant::new(Kind::Column));
+    let color = Color::Rgb(Rgb::new(17, 34, 51));
+    let font = Font {
+        bold: Some(true),
+        color: Some(color),
+        size: Some("1050".parse().unwrap()),
+        name: Some("A & B".into()),
+    };
+    let mut change = Formatting {
+        title: font.clone(),
+        legend: font.clone(),
+        labels: font,
+        rounded: Some(true),
+        style: Some(Some(2)),
+        overlay: Some(true),
+        opacity: Some(70000),
+        ..Formatting::default()
+    };
+    change.chart.fill = Some(Fill::Solid(color));
+    change.plot.fill = Some(Fill::Linear(
+        vec![color, Color::Scheme(crate::color::Scheme::Accent1)],
+        90,
+    ));
+    change.series = vec![change.plot.fill.clone().unwrap(); 2];
+    spec.set_formatting(change.clone());
+    let xml = spec.to_xml(None).unwrap();
+    let parsed = read(&xml, &crate::chart::Limits::DEFAULT).unwrap();
+    assert_eq!(parsed.spec.formatting(), Some(&change));
+    assert!(parsed.is_authored(&xml, &crate::chart::Limits::DEFAULT));
 }

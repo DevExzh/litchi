@@ -6,6 +6,7 @@
 //! ordinary chart reader before it becomes visible to the caller.
 
 mod codec;
+pub mod formatting;
 mod model;
 mod transaction;
 mod validation;
