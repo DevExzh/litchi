@@ -72,6 +72,7 @@ mod publish;
 mod remove;
 mod rows;
 mod scenes;
+mod settings;
 mod shape_add;
 mod slide_text;
 mod smartart;
@@ -93,7 +94,7 @@ pub(crate) use spec::{
     COMMENT_CAPABILITY_PROPS, GROUP_CAPABILITY_PROPS, NOTES_CAPABILITY_PROPS,
     PARAGRAPH_CAPABILITY_PROPS, PARAGRAPH_PROP_ALIASES, PICTURE_CAPABILITY_PROPS,
     PLACEHOLDER_CAPABILITY_PROPS, RUN_CAPABILITY_PROPS, RUN_PROP_ALIASES, SERIES_CAPABILITY_PROPS,
-    SHAPE_CAPABILITY_PROPS, SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
+    SETTINGS_ALIASES, SHAPE_CAPABILITY_PROPS, SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
 };
 pub(crate) use spec::{
     COLUMN_CAPABILITY_PROPS, HYPERLINK_CAPABILITY_PROPS, LAYOUT_CAPABILITY_PROPS,
@@ -345,7 +346,7 @@ struct PptxState {
     /// the first successful [`Pptx::metadata`] call for the source owner; a
     /// failed read leaves it unset so a later call can retry.
     metadata: OnceLock<Option<Metadata>>,
-    theme: OnceLock<Option<Arc<litchi_drawingml::theme::Theme>>>,
+    theme: OnceLock<Result<Option<Arc<litchi_drawingml::theme::Theme>>>>,
     /// Whether the opened source stays available for an editor
     /// ([`OpenOptions::retain_source`]).
     retain_source: bool,

@@ -398,9 +398,14 @@ fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
 /// relationship target.
 pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
     let main = package.main_document_part()?;
-    if let Some(target) = theme_target(main)? {
+    if let Some(target) = theme_target(main.rels())? {
         return Ok(Some(target));
     }
+    first_master_theme(package)
+}
+
+pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
+    let main = package.main_document_part()?;
     let presentation = crate::parts::PresentationPart::from_part(main)?;
     let Some(first) = presentation.slide_master_references()?.into_iter().next() else {
         return Ok(None);
@@ -411,14 +416,53 @@ pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
     if relationship.is_external() {
         return Err(invalid("slide-master relationship must be internal"));
     }
-    let master = package.get_part(&relationship.target_partname()?)?;
-    theme_target(master)
+    let master = package
+        .part_metadata(&relationship.target_partname()?)
+        .ok_or_else(|| invalid("missing slide master"))?;
+    theme_target(master.rels())
+}
+
+/// What the caller already knows about this presentation's theme.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum ThemeRead<'a> {
+    /// No read attempted. Resolve the first master's theme normally.
+    Unread,
+    /// The theme was absent or its optional read failed.
+    Unavailable,
+    /// The parsed theme of the same presentation.
+    Parsed(&'a Theme),
+}
+
+impl<'a> From<Option<&'a Theme>> for ThemeRead<'a> {
+    fn from(cached: Option<&'a Theme>) -> Self {
+        cached.map_or(Self::Unread, Self::Parsed)
+    }
+}
+
+pub(crate) fn master_font(
+    root: &dyn litchi_opc::Part,
+    master_theme: &PackURI,
+    cached: ThemeRead<'_>,
+    load: impl FnOnce() -> Result<Theme>,
+) -> Result<Option<String>> {
+    // Without a direct relationship, theme() already selected the first
+    // master. A distinct master remains readable even if that lookup failed.
+    if !matches!(cached, ThemeRead::Unread)
+        && let Ok(target) = theme_target(root.rels())
+        && target.is_none_or(|uri| uri.is_equivalent_to(master_theme))
+    {
+        return Ok(match cached {
+            ThemeRead::Parsed(theme) => Some(theme.fonts.minor().latin.clone()),
+            _ => None,
+        });
+    }
+    Ok(Some(load()?.fonts.minor().latin.clone()))
 }
 
 /// The internal theme relationship target of one part, if it has one.
-pub(crate) fn theme_target(part: &dyn litchi_opc::Part) -> Result<Option<PackURI>> {
-    match part
-        .rels()
+pub(crate) fn theme_target(rels: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
+    match rels
         .iter()
         .find(|relationship| is_theme_rel(relationship.reltype()) && !relationship.is_external())
     {
@@ -482,6 +526,20 @@ mod tests {
             .fold(Palette::new("Office"), |palette, slot| {
                 palette.with(slot, Color::rgb("4F81BD").unwrap())
             })
+    }
+
+    #[test]
+    fn unavailable_shared_theme_is_not_loaded_again() {
+        let package = crate::Package::new().unwrap();
+        let opc = package.opc().unwrap();
+        let root = opc.main_document_part().unwrap();
+        let target = first_master_theme(opc).unwrap().unwrap();
+        let font = master_font(root, &target, ThemeRead::Unavailable, || {
+            panic!("shared theme was already read")
+        })
+        .unwrap();
+        assert_eq!(font, None);
+        assert!(package.default_font(None).unwrap().is_some());
     }
 
     #[test]

@@ -293,7 +293,18 @@ fn resolve_target(
 
 fn master_targets(owner: &SourceInner, presentation: &SourcePart) -> Result<Vec<Target>> {
     let presentation_part = PresentationPart::from_part(presentation)?;
-    let relationship_ids = presentation_part.slide_master_references()?;
+    resolve_masters(
+        owner,
+        presentation,
+        presentation_part.slide_master_references()?,
+    )
+}
+
+fn resolve_masters(
+    owner: &SourceInner,
+    presentation: &SourcePart,
+    relationship_ids: Vec<String>,
+) -> Result<Vec<Target>> {
     if relationship_ids.len() > MAX_REFERENCES {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::References),
@@ -589,35 +600,66 @@ impl SourceBackedPresentation {
     /// Returns typed source, execution, limit, relationship or XML errors.
     pub fn theme(&self) -> Result<Option<litchi_drawingml::theme::Theme>> {
         super::with_fences(&self.inner, || {
-            let presentation = presentation_part(&self.inner)?;
-            let target = match crate::shape::theme::package::theme_target(&presentation)? {
-                Some(target) => Some(target),
-                None => match master_targets(&self.inner, &presentation)?.first() {
-                    Some(master) => {
-                        let part = super::load_part(
-                            &self.inner,
-                            &master.part_uri,
-                            ct::PML_SLIDE_MASTER,
-                            shape_input_limit(&self.inner),
-                        )?;
-                        crate::shape::theme::package::theme_target(&part)?
-                    },
-                    None => None,
+            let root = &self.inner._presentation;
+            let target = match crate::shape::theme::package::theme_target(root.rels())? {
+                Some(uri) => uri,
+                None => match self.first_master_theme(&master_targets(&self.inner, root)?)? {
+                    Some(uri) => uri,
+                    None => return Ok(None),
                 },
             };
-            let Some(target) = target else {
+            self.load_theme(&target).map(Some)
+        })
+    }
+
+    // The relationship table identifies the theme without inflating the
+    // slide master. Master order still comes from p:sldMasterIdLst.
+    fn first_master_theme(&self, masters: &[Target]) -> Result<Option<PackURI>> {
+        let Some(master) = masters.first() else {
+            return Ok(None);
+        };
+        let view = self.inner.package.part(&master.part_uri)?;
+        if view.content_type() != ct::PML_SLIDE_MASTER {
+            return Err(Error::ContentType {
+                expected: ct::PML_SLIDE_MASTER.into(),
+                actual: view.content_type().into(),
+            });
+        }
+        crate::shape::theme::package::theme_target(view.rels())
+    }
+
+    fn load_theme(&self, target: &PackURI) -> Result<litchi_drawingml::theme::Theme> {
+        let part = super::load_part(
+            &self.inner,
+            target,
+            ct::OFC_THEME,
+            shape_input_limit(&self.inner),
+        )?;
+        Ok(litchi_drawingml::theme::codec::read(
+            part.blob(),
+            litchi_drawingml::theme::codec::Limits::DEFAULT,
+        )?)
+    }
+
+    /// The first slide master's minor Latin typeface. Pass the result of
+    /// [`Self::theme`] from this presentation to reuse a shared theme.
+    ///
+    /// # Errors
+    /// Returns an error for source changes, a malformed master or theme.
+    pub fn default_font<'a>(
+        &self,
+        cached: impl Into<crate::shape::theme::ThemeRead<'a>>,
+    ) -> Result<Option<String>> {
+        super::with_fences(&self.inner, || {
+            let root = &self.inner._presentation;
+            let ids = PresentationPart::from_part(root)?.font_master_references()?;
+            let masters = resolve_masters(&self.inner, root, ids)?;
+            let Some(target) = self.first_master_theme(&masters)? else {
                 return Ok(None);
             };
-            let part = super::load_part(
-                &self.inner,
-                &target,
-                ct::OFC_THEME,
-                shape_input_limit(&self.inner),
-            )?;
-            Ok(Some(litchi_drawingml::theme::codec::read(
-                part.blob(),
-                litchi_drawingml::theme::codec::Limits::DEFAULT,
-            )?))
+            crate::shape::theme::package::master_font(root, &target, cached.into(), || {
+                self.load_theme(&target)
+            })
         })
     }
 

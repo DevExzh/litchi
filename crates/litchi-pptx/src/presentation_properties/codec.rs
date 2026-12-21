@@ -1235,10 +1235,10 @@ fn write_web(x: &mut XmlSink, v: &Web, s: bool, limits: Limits) -> Result<()> {
 fn write_print(x: &mut XmlSink, v: &Print, s: bool, limits: Limits) -> Result<()> {
     x.push_str("<p:prnPr");
     if let Some(z) = v.output {
-        attr_write(x, "prnWhat", output_str(z));
+        attr_write(x, "prnWhat", z.xml_token());
     }
     if let Some(z) = v.color_mode {
-        attr_write(x, "clrMode", print_color_str(z));
+        attr_write(x, "clrMode", z.xml_token());
     }
     for (n, b) in [
         ("hiddenSlides", v.hidden_slides),
@@ -1887,8 +1887,15 @@ macro_rules! enums{($parse:ident,$write:ident,$ty:ty,$($s:literal=>$v:path),+)=>
 enums!(parse_browser,browser_str,BrowserSupport,"v3"=>BrowserSupport::V3,"v4"=>BrowserSupport::V4,"v3v4"=>BrowserSupport::V3V4);
 enums!(parse_screen,screen_str,WebScreenSize,"544x376"=>WebScreenSize::S544x376,"640x480"=>WebScreenSize::S640x480,"720x512"=>WebScreenSize::S720x512,"800x600"=>WebScreenSize::S800x600,"1024x768"=>WebScreenSize::S1024x768,"1152x882"=>WebScreenSize::S1152x882,"1152x900"=>WebScreenSize::S1152x900,"1280x1024"=>WebScreenSize::S1280x1024,"1600x1200"=>WebScreenSize::S1600x1200,"1800x1400"=>WebScreenSize::S1800x1400,"1920x1200"=>WebScreenSize::S1920x1200);
 enums!(parse_web_color,web_color_str,WebColor,"none"=>WebColor::None,"browser"=>WebColor::Browser,"presentationText"=>WebColor::PresentationText,"presentationAccent"=>WebColor::PresentationAccent,"whiteTextOnBlack"=>WebColor::WhiteTextOnBlack,"blackTextOnWhite"=>WebColor::BlackTextOnWhite);
-enums!(parse_output,output_str,PrintOutput,"slides"=>PrintOutput::Slides,"handouts1"=>PrintOutput::Handouts1,"handouts2"=>PrintOutput::Handouts2,"handouts3"=>PrintOutput::Handouts3,"handouts4"=>PrintOutput::Handouts4,"handouts6"=>PrintOutput::Handouts6,"handouts9"=>PrintOutput::Handouts9,"notes"=>PrintOutput::Notes,"outline"=>PrintOutput::Outline);
-enums!(parse_print_color,print_color_str,PrintColorMode,"bw"=>PrintColorMode::BlackWhite,"gray"=>PrintColorMode::Gray,"clr"=>PrintColorMode::Color);
+fn parse_output(value: String) -> Result<PrintOutput> {
+    PrintOutput::from_xml_token(&value)
+        .ok_or_else(|| invalid(format!("invalid enumeration '{value}'")))
+}
+
+fn parse_print_color(value: String) -> Result<PrintColorMode> {
+    PrintColorMode::from_xml_token(&value)
+        .ok_or_else(|| invalid(format!("invalid enumeration '{value}'")))
+}
 fn invalid(v: impl Into<String>) -> Error {
     Error::Invalid(v.into())
 }

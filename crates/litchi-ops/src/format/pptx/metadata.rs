@@ -56,7 +56,7 @@ impl Pptx {
     /// immutable, so every later metadata set on it commits on the same
     /// before state, and the leaf's source graph adoption, not the edit,
     /// was most of a set's cost.
-    fn metadata_owner(&self, source: &Editable) -> Result<Arc<pptx::Package>> {
+    pub(super) fn metadata_owner(&self, source: &Editable) -> Result<Arc<pptx::Package>> {
         match source {
             Editable::Eager(package) => Ok(Arc::clone(package)),
             Editable::Source(package) => {

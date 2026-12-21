@@ -330,6 +330,9 @@ pub const COMMAND: PropKey<Text> = PropKey::new("command");
 /// `comment` (string): cell, namedrange, tc in keynote, numbers, pages, xls, xlsb, xlsx.
 pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
+/// `compatMode` (bool): presentation in pptx.
+pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
+
 /// `contentType` (string, read only): picture in ods, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
@@ -398,6 +401,9 @@ pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
 /// `default` (bool, read only): style in doc, docx.
 pub const DEFAULT: PropKey<bool> = PropKey::new("default");
+
+/// `defaultFont` (string, read only): presentation in pptx.
+pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
 /// `delay` (int, read only): animation in ppt, pptx.
 pub const DELAY: PropKey<i64> = PropKey::new("delay");
@@ -525,7 +531,7 @@ pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 /// `firstSliceAngle` (int): chart in docx, pptx, xlsx.
 pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 
-/// `firstSlideNum` (int): presentation in ppt.
+/// `firstSlideNum` (int): presentation in ppt, pptx.
 pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
 
 /// `fldLock` (bool, read only): field in doc, docx, odm, odt, oth, rtf.
@@ -1137,6 +1143,9 @@ pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 /// `relativeHeight` (int, read only): picture, shape in docx.
 pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
+/// `removePersonalInfo` (bool): presentation in pptx.
+pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo");
+
 /// `resolved` (bool): modernComment in pptx.
 pub const RESOLVED: PropKey<bool> = PropKey::new("resolved");
 
@@ -1185,7 +1194,7 @@ pub const ROWS: PropKey<i64> = PropKey::new("rows");
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
 pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
-/// `rtl` (bool): presentation in ppt.
+/// `rtl` (bool): presentation in ppt, pptx.
 pub const RTL: PropKey<bool> = PropKey::new("rtl");
 
 /// `rtlGutter` (bool): section in doc.
@@ -6142,20 +6151,28 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const CATEGORY: PropKey<Text> = PropKey::new("category");
 
+    /// `compatMode` (bool), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
+
     /// `created` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `defaultFont` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
     /// `description` (string), scoped to the `presentation` element.
     /// Declared by odp, ppt, pptx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `direction` (enum), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const DIRECTION: PropKey<tokens::presentation::Direction> = PropKey::new("direction");
 
     /// `firstSlideNum` (int), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const FIRST_SLIDE_NUM: PropKey<i64> = PropKey::new("firstSlideNum");
 
     /// `keywords` (list | string), scoped to the `presentation` element.
@@ -6170,12 +6187,16 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
+    /// `removePersonalInfo` (bool), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo");
+
     /// `revisionNumber` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
     pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
     /// `rtl` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const RTL: PropKey<bool> = PropKey::new("rtl");
 
     /// `slideCount` (int, read only), scoped to the `presentation` element.
@@ -6186,7 +6207,7 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const SLIDE_HEIGHT: PropKey<Length> = PropKey::new("slideHeight");
 
-    /// `slideSize` (enum, read only), scoped to the `presentation` element.
+    /// `slideSize` (enum), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const SLIDE_SIZE: PropKey<tokens::presentation::SlideSize> = PropKey::new("slideSize");
 
@@ -6255,39 +6276,39 @@ pub mod presentation {
     pub const USE_GRAYSCALE: PropKey<bool> = PropKey::new("photoAlbum.useGrayscale");
 
     /// `print.colorMode` (enum), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const COLOR_MODE: PropKey<tokens::presentation::ColorMode> = PropKey::new("print.colorMode");
 
     /// `print.frameSlides` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const FRAME_SLIDES: PropKey<bool> = PropKey::new("print.frameSlides");
 
     /// `print.hiddenSlides` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const HIDDEN_SLIDES: PropKey<bool> = PropKey::new("print.hiddenSlides");
 
     /// `print.scaleToFitPaper` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const SCALE_TO_FIT_PAPER: PropKey<bool> = PropKey::new("print.scaleToFitPaper");
 
     /// `print.what` (enum), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const WHAT: PropKey<tokens::presentation::What> = PropKey::new("print.what");
 
     /// `show.animation` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const ANIMATION: PropKey<bool> = PropKey::new("show.animation");
 
     /// `show.loop` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("show.loop");
 
     /// `show.narration` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const NARRATION: PropKey<bool> = PropKey::new("show.narration");
 
     /// `show.useTimings` (bool), scoped to the `presentation` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const USE_TIMINGS: PropKey<bool> = PropKey::new("show.useTimings");
 
     /// `theme.color.accent1` (color), scoped to the `presentation` element.
@@ -6351,13 +6372,13 @@ pub mod presentation {
 pub mod print {
     use super::*;
 
-    /// `print.frameSlides` (bool): presentation in ppt.
+    /// `print.frameSlides` (bool): presentation in ppt, pptx.
     pub const FRAME_SLIDES: PropKey<bool> = PropKey::new("print.frameSlides");
 
-    /// `print.hiddenSlides` (bool): presentation in ppt.
+    /// `print.hiddenSlides` (bool): presentation in ppt, pptx.
     pub const HIDDEN_SLIDES: PropKey<bool> = PropKey::new("print.hiddenSlides");
 
-    /// `print.scaleToFitPaper` (bool): presentation in ppt.
+    /// `print.scaleToFitPaper` (bool): presentation in ppt, pptx.
     pub const SCALE_TO_FIT_PAPER: PropKey<bool> = PropKey::new("print.scaleToFitPaper");
 }
 
@@ -7986,16 +8007,16 @@ pub mod sheet {
 pub mod show {
     use super::*;
 
-    /// `show.animation` (bool): presentation in ppt.
+    /// `show.animation` (bool): presentation in ppt, pptx.
     pub const ANIMATION: PropKey<bool> = PropKey::new("show.animation");
 
-    /// `show.loop` (bool): presentation in ppt.
+    /// `show.loop` (bool): presentation in ppt, pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("show.loop");
 
-    /// `show.narration` (bool): presentation in ppt.
+    /// `show.narration` (bool): presentation in ppt, pptx.
     pub const NARRATION: PropKey<bool> = PropKey::new("show.narration");
 
-    /// `show.useTimings` (bool): presentation in ppt.
+    /// `show.useTimings` (bool): presentation in ppt, pptx.
     pub const USE_TIMINGS: PropKey<bool> = PropKey::new("show.useTimings");
 }
 

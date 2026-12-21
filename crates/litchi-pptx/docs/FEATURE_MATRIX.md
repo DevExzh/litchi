@@ -12,6 +12,8 @@
 | Opened-presentation atomic composition | ✅ | ✅ | ✅ |
 | Source-backed cross-slide image/chart leaf copy | 🟡 | ✅ | 🟡 |
 | Presentation size, root properties, and view settings | 🟡 | ✅ | ✅ |
+| Print settings and slide show playback flags | ✅ | ✅ | ✅ |
+| Default body font | ✅ | ✅ | N/A |
 | Sections | ✅ | ✅ | ✅ |
 | Custom slide shows | ✅ | ✅ | ✅ |
 | Slide masters and layouts | ✅ | ✅ | ✅ |
