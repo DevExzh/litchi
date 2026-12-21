@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::super::{Error, Refusal, Result};
 use super::Edit;
 use crate::Package;
+use crate::styles::Defaults;
 use crate::styles::catalog::{Catalog, NewStyle, StyleChange};
 
 const STYLES_RELATIONSHIP: &str =
@@ -69,19 +70,39 @@ impl Edit<Package> {
     /// Returns [`Refusal::InvalidPropertyValue`] for an empty or taken
     /// identifier, or a typed error for a malformed part.
     pub fn add_style(&mut self, style: &NewStyle) -> Result<&mut Self> {
-        let strict = self.is_strict()?;
         if style.id().is_empty() {
             return Err(invalid_value());
         }
+        self.update_styles(|catalog| {
+            if catalog.get(style.id()).is_some() {
+                return Err(invalid_value());
+            }
+            catalog.with_added(style).map(Some).map_err(Error::Document)
+        })
+    }
+
+    /// Set the run and paragraph defaults, creating the styles part if needed.
+    /// Start with [`Catalog::document_defaults`] to retain other properties.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed styles or a property that cannot be written.
+    pub fn set_document_defaults(&mut self, defaults: &Defaults) -> Result<&mut Self> {
+        self.update_styles(|catalog| catalog.with_defaults(defaults))
+    }
+
+    fn update_styles(
+        &mut self,
+        update: impl FnOnce(&Catalog) -> Result<Option<Vec<u8>>>,
+    ) -> Result<&mut Self> {
         match self.style_part()? {
             Some((name, catalog)) => {
-                if catalog.get(style.id()).is_some() {
-                    return Err(invalid_value());
+                if let Some(updated) = update(&catalog)? {
+                    self.replace_part(&name, updated)?;
                 }
-                let updated = catalog.with_added(style).map_err(Error::Document)?;
-                self.replace_part(&name, updated)?;
             },
             None => {
+                let strict = self.is_strict()?;
                 let namespace = if strict {
                     STRICT_WORD_NAMESPACE
                 } else {
@@ -92,14 +113,15 @@ impl Edit<Package> {
                 );
                 let catalog =
                     Catalog::from_xml(Arc::new(empty.into_bytes())).map_err(Error::Document)?;
-                let xml = catalog.with_added(style).map_err(Error::Document)?;
-                self.stage_related_part(
-                    styles_relationship(strict),
-                    ("", "styles", ".xml"),
-                    true,
-                    STYLES_CONTENT_TYPE,
-                    xml,
-                )?;
+                if let Some(xml) = update(&catalog)? {
+                    self.stage_related_part(
+                        styles_relationship(strict),
+                        ("", "styles", ".xml"),
+                        true,
+                        STYLES_CONTENT_TYPE,
+                        xml,
+                    )?;
+                }
             },
         }
         Ok(self)

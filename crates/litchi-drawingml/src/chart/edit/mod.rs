@@ -6,7 +6,7 @@
 //! ordinary chart reader before it becomes visible to the caller.
 
 mod axis;
-mod codec;
+pub(crate) mod codec;
 pub use axis::AxisChange;
 use codec::axis::set as set_axis_change;
 mod model;
@@ -17,5 +17,9 @@ mod validation;
 mod tests;
 
 pub use crate::Error;
-pub use model::DataLabelFlag;
-pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch, apply_axis_changes};
+pub use codec::series::format_worksheet_series;
+pub use model::{DataLabelFlag, SeriesData, SeriesFormat};
+pub use transaction::{
+    Commit, Diagnostics, Edit, LimitKind, Package, Patch, apply_axis_changes,
+    apply_worksheet_axis_changes,
+};

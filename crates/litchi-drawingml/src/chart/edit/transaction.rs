@@ -65,6 +65,7 @@ impl Package {
             base: self.clone(),
             working_xml: self.xml.as_ref().to_vec(),
             working: self.value.clone(),
+            worksheet: false,
         }
     }
 }
@@ -75,11 +76,17 @@ pub struct Edit {
     base: Package,
     working_xml: Vec<u8>,
     working: Chart,
+    worksheet: bool,
 }
 
 const LOG_MINIMUM: &str = "a logarithmic axis minimum must be greater than 0";
 
 impl Edit {
+    /// Use Excel's explicit end tags when formatting worksheet chart leaves.
+    pub fn use_worksheet_spelling(&mut self) {
+        self.worksheet = true;
+    }
+
     /// Borrow the projected chart value after pending edits.
     #[must_use]
     pub const fn value(&self) -> &Chart {
@@ -229,6 +236,21 @@ impl Edit {
             .iter()
             .find(|a| a.axis_id() == id)
         {
+            if self.worksheet {
+                let common = axis.common();
+                match change {
+                    super::AxisChange::Visible(on) if *on != common.deleted => return Ok(self),
+                    super::AxisChange::Format(code)
+                        if common
+                            .number_format
+                            .as_ref()
+                            .is_some_and(|fmt| fmt.format_code == *code) =>
+                    {
+                        return Ok(self);
+                    },
+                    _ => {},
+                }
+            }
             if !change.applies_to(axis.axis_type()) {
                 return Err(Error::Invalid(format!(
                     "property does not apply to {}",
@@ -242,7 +264,12 @@ impl Edit {
                 return Err(Error::Invalid(LOG_MINIMUM.into()));
             }
         }
-        self.apply(super::set_axis_change(&self.working_xml, id, change)?)
+        self.apply(super::set_axis_change(
+            &self.working_xml,
+            id,
+            change,
+            self.worksheet,
+        )?)
     }
 
     fn value_axis(&self, id: u32) -> Option<&crate::chart::ValueAxis> {
@@ -321,6 +348,23 @@ impl Edit {
         self.apply(candidate)
     }
 
+    /// Format one series by stable index or all applicable series when the index is absent.
+    ///
+    /// # Errors
+    /// Returns an error for an unsupported or ambiguous selection or invalid formatting.
+    pub fn format_series(
+        &mut self,
+        index: Option<u32>,
+        change: super::SeriesFormat,
+    ) -> Result<&mut Self> {
+        self.apply(codec::series::apply_one(
+            &self.working_xml,
+            index,
+            change,
+            self.worksheet,
+        )?)
+    }
+
     /// Replace the values of a series selected by its stable index (its Y
     /// values for a scatter or bubble series).
     ///
@@ -335,6 +379,53 @@ impl Edit {
     pub fn set_series_values(&mut self, series_index: u32, values: &[f64]) -> Result<&mut Self> {
         let candidate = codec::set_series_values(&self.working_xml, series_index, values)?;
         self.apply(candidate)
+    }
+
+    /// Replace a single series data source with literals, or with a worksheet
+    /// range and its cached points. The caller supplies the cell values.
+    ///
+    /// # Errors
+    /// Returns an error for invalid points, a range of a different length,
+    /// a missing series or unsupported extensions in the replaced source.
+    pub fn set_series_data(
+        &mut self,
+        index: u32,
+        target: super::SeriesData,
+        points: &[String],
+        reference: Option<&str>,
+    ) -> Result<&mut Self> {
+        self.apply(codec::series_data(
+            &self.working_xml,
+            index,
+            target,
+            points,
+            reference,
+            &[],
+        )?)
+    }
+
+    /// Set a worksheet range and its cached points. An empty point is a blank
+    /// cell. For numeric data, supply one number format per cell, with an
+    /// empty format denoting General. Use no formats for text categories.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid series, point, format count, or range.
+    pub fn set_series_range(
+        &mut self,
+        index: u32,
+        target: super::SeriesData,
+        formula: &str,
+        points: &[String],
+        formats: &[String],
+    ) -> Result<&mut Self> {
+        self.apply(codec::series_data(
+            &self.working_xml,
+            index,
+            target,
+            points,
+            Some(formula),
+            formats,
+        )?)
     }
 
     /// Replace the category labels of every series (the X values of
@@ -385,10 +476,30 @@ impl Edit {
 ///
 /// Returns an error if the part is invalid or a change cannot be applied.
 pub fn apply_axis_changes(xml: Vec<u8>, changes: &[(u32, super::AxisChange)]) -> Result<Vec<u8>> {
+    apply_axes(xml, changes, false)
+}
+
+/// Format the axes of a finished worksheet chart with Excel's leaf spelling.
+///
+/// # Errors
+/// Returns an error for an invalid chart or an inapplicable edit.
+pub fn apply_worksheet_axis_changes(
+    xml: Vec<u8>,
+    changes: &[(u32, super::AxisChange)],
+) -> Result<Vec<u8>> {
+    apply_axes(xml, changes, true)
+}
+
+fn apply_axes(
+    xml: Vec<u8>,
+    changes: &[(u32, super::AxisChange)],
+    worksheet: bool,
+) -> Result<Vec<u8>> {
     if changes.is_empty() {
         return Ok(xml);
     }
     let mut edit = Package::from_xml(xml)?.edit();
+    edit.worksheet = worksheet;
     for (id, change) in changes {
         edit.set_axis_property(*id, change)?;
     }

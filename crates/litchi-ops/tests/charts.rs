@@ -564,7 +564,7 @@ fn chart_capabilities_report_the_registry() {
         let values = series
             .property(litchi_ops::Key::wire("values"))
             .expect("values");
-        assert!(values.set() && values.get() && !values.add());
+        assert!(values.set() && values.get() && values.add());
         let color = series
             .property(litchi_ops::Key::wire("color"))
             .expect("color");

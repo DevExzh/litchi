@@ -1,28 +1,12 @@
 //! Patch only the requested axis leaves, in schema order.
 use super::{
-    CHART_STRICT, DRAWING_STRICT, DRAWING_TRANSITIONAL, Document, Error,
+    Document, Error,
     NamespaceKind::{Chart, Drawing},
-    Result, append_to_parent, element, ensure_namespace, insert_at, remove_node,
-    replace_attribute_if_changed, set_fill_in,
+    Result,
+    order::{Update, drawing_prefix},
+    remove_node, replace_range,
 };
 use crate::chart::edit::AxisChange;
-
-// ECMA-376 Part 1 §21.2. The axis kinds have disjoint tails after crossesAt.
-fn order(parent: &[u8]) -> &'static str {
-    match parent {
-        b"scaling" => "logBase orientation max min extLst",
-        b"dispUnits" => "custUnit builtInUnit dispUnitsLbl extLst",
-        b"txPr" => "bodyPr lstStyle p",
-        b"p" => "pPr r br fld endParaRPr",
-        b"pPr" => "defRPr extLst",
-        b"defRPr" => "latin ea cs sym hlinkClick hlinkMouseOver rtl extLst",
-        b"spPr" => "ln effectLst effectDag scene3d sp3d extLst",
-        b"ln" => "prstDash custDash round bevel miter headEnd tailEnd extLst",
-        _ => {
-            "axId scaling delete axPos majorGridlines minorGridlines title numFmt majorTickMark minorTickMark tickLblPos spPr txPr crossAx crosses crossesAt auto lblAlgn lblOffset tickLblSkip tickMarkSkip noMultiLvlLbl crossBetween baseTimeUnit majorUnit majorTimeUnit minorUnit minorTimeUnit dispUnits extLst"
-        },
-    }
-}
 
 fn child_namespace(local: &[u8]) -> super::NamespaceKind {
     match local {
@@ -31,34 +15,22 @@ fn child_namespace(local: &[u8]) -> super::NamespaceKind {
     }
 }
 
-pub(super) fn insert(
-    xml: &[u8],
-    doc: &Document,
-    parent: usize,
-    name: &str,
-    fragment: &str,
-) -> Result<Vec<u8>> {
-    let local = doc.node(parent).local.as_slice();
-    let ns = child_namespace(local);
-    let mut later = order(local).split_ascii_whitespace();
-    later.find(|n| *n == name);
-    if let Some(node) = doc.nodes.iter().find(|n| {
-        n.parent == Some(parent)
-            && later.clone().any(|s| s.as_bytes() == n.local)
-            && doc.matches_namespace(n, ns)
-    }) {
-        return insert_at(xml, node.start, fragment.as_bytes());
-    }
-    append_to_parent(xml, doc, parent, fragment)
-}
-
 struct Patch {
     xml: Vec<u8>,
     doc: Document,
     axis: usize,
+    worksheet: bool,
 }
 
 impl Patch {
+    fn update(&self) -> Update<'_> {
+        Update {
+            xml: &self.xml,
+            doc: &self.doc,
+            worksheet: self.worksheet,
+        }
+    }
+
     fn replace(&mut self, xml: Vec<u8>) -> Result<()> {
         if self.xml != xml {
             self.doc = Document::parse(&xml)?;
@@ -87,45 +59,38 @@ impl Patch {
         if let Some(node) = get(&self.doc)? {
             return Ok(node);
         }
-        let prefix = self
-            .doc
-            .namespace_prefix(ns)
-            .ok_or_else(|| Error::Invalid("missing axis namespace".into()))?;
-        let fragment = element(&prefix, name, "", "");
-        self.replace(insert(&self.xml, &self.doc, parent, name, &fragment)?)?;
+        let prefix = if ns == Chart {
+            self.doc.prefix(self.doc.root)
+        } else {
+            self.doc
+                .namespace_prefix(ns)
+                .ok_or_else(|| Error::Invalid("missing axis namespace".into()))?
+        };
+        let update = self.update();
+        let fragment = update.leaf(&prefix, name, "");
+        self.replace(update.insert(parent, name, ns, fragment)?)?;
         get(&self.doc)?.ok_or_else(|| Error::Invalid("missing axis child".into()))
     }
 
-    fn attr(&mut self, node: usize, key: &[u8], value: &str) -> Result<()> {
-        self.replace(replace_attribute_if_changed(
-            &self.xml, &self.doc, node, key, value,
-        )?)
+    fn attr(&mut self, node: usize, key: &str, value: &str) -> Result<()> {
+        let (range, fragment) = self.update().attribute(node, key, value, true)?;
+        if range.end != 0 {
+            self.replace(replace_range(&self.xml, range, fragment.as_bytes())?)?;
+        }
+        Ok(())
     }
 
     fn val(&mut self, parent: usize, name: &str, value: &str) -> Result<()> {
         let node = self.child(parent, name)?;
-        self.attr(node, b"val", value)
+        self.attr(node, "val", value)
     }
 
     fn drawing(&mut self) -> Result<Vec<u8>> {
-        if let Some(prefix) = self.doc.namespace_prefix(Drawing) {
-            return Ok(prefix);
+        let (prefix, amended) = drawing_prefix(&mut self.doc, &self.xml)?;
+        if let Some(xml) = amended {
+            self.xml = xml;
         }
-        let prefix = if self.doc.namespaces.iter().any(|(p, _)| p == b"a") {
-            b"dml".as_slice()
-        } else {
-            b"a"
-        };
-        if self.doc.namespaces.iter().any(|(p, _)| p == prefix) {
-            return Err(Error::Invalid("no available DrawingML prefix".into()));
-        }
-        let uri = if self.doc.namespace_uri(&self.doc.node(self.axis).qname) == Some(CHART_STRICT) {
-            DRAWING_STRICT
-        } else {
-            DRAWING_TRANSITIONAL
-        };
-        self.replace(ensure_namespace(&self.xml, &self.doc, prefix, uri)?)?;
-        Ok(prefix.to_owned())
+        Ok(prefix)
     }
 
     fn apply(&mut self, change: &AxisChange) -> Result<()> {
@@ -203,8 +168,8 @@ impl Patch {
             },
             C::Format(code) => {
                 let fmt = self.child(axis, "numFmt")?;
-                self.attr(fmt, b"sourceLinked", "0")?;
-                self.attr(fmt, b"formatCode", code)
+                self.attr(fmt, "formatCode", code)?;
+                self.attr(fmt, "sourceLinked", "0")
             },
             C::Rotation(_) | C::Font(..) => {
                 let prefix = self.drawing()?;
@@ -215,40 +180,18 @@ impl Patch {
                     let props = self.child(p, "pPr")?;
                     let run = self.child(props, "defRPr")?;
                     if let Some(size) = size {
-                        self.attr(run, b"sz", &size.to_string())?;
+                        self.attr(run, "sz", &size.to_string())?;
                     }
                     if let Some(color) = color {
-                        let fill = solid(&prefix, *color);
-                        self.replace(set_fill_in(
-                            &self.xml,
-                            &self.doc,
-                            run,
-                            Some(&fill),
-                            &[
-                                b"effectLst",
-                                b"effectDag",
-                                b"highlight",
-                                b"uLnTx",
-                                b"uLn",
-                                b"uFillTx",
-                                b"uFill",
-                                b"latin",
-                                b"ea",
-                                b"cs",
-                                b"sym",
-                                b"hlinkClick",
-                                b"hlinkMouseOver",
-                                b"rtl",
-                                b"extLst",
-                            ],
-                        )?)?;
+                        let fill = self.update().solid_fill(&prefix, (*color).into());
+                        self.replace(self.update().fill(run, Some(fill))?)?;
                     }
                     if let Some(name) = name {
                         let latin = self.child(run, "latin")?;
-                        self.attr(latin, b"typeface", name)?;
+                        self.attr(latin, "typeface", name)?;
                     }
                 } else if let C::Rotation(rot) = change {
-                    self.attr(body, b"rot", &rot.to_string())?;
+                    self.attr(body, "rot", &rot.to_string())?;
                 }
                 Ok(())
             },
@@ -257,28 +200,13 @@ impl Patch {
                 let sp = self.child(axis, "spPr")?;
                 let ln = self.child(sp, "ln")?;
                 let fill = line.as_ref().map_or_else(
-                    || element(&prefix, "noFill", "", ""),
-                    |v| solid(&prefix, v.color),
+                    || self.update().leaf(&prefix, "noFill", ""),
+                    |v| self.update().solid_fill(&prefix, v.color.into()),
                 );
-                self.replace(set_fill_in(
-                    &self.xml,
-                    &self.doc,
-                    ln,
-                    Some(&fill),
-                    &[
-                        b"prstDash",
-                        b"custDash",
-                        b"round",
-                        b"bevel",
-                        b"miter",
-                        b"headEnd",
-                        b"tailEnd",
-                        b"extLst",
-                    ],
-                )?)?;
+                self.replace(self.update().fill(ln, Some(fill))?)?;
                 if let Some(line) = line {
                     if let Some(w) = line.width {
-                        self.attr(ln, b"w", &(w * 12700.0).round().to_string())?;
+                        self.attr(ln, "w", &(w * 12700.0).round().to_string())?;
                     }
                     if let Some(dash) = &line.dash {
                         self.remove(ln, "custDash")?;
@@ -291,23 +219,95 @@ impl Patch {
     }
 }
 
-fn solid(prefix: &[u8], color: crate::color::Rgb) -> String {
-    element(
-        prefix,
-        "solidFill",
-        "",
-        &element(prefix, "srgbClr", &format!(r#" val="{color}""#), ""),
-    )
-}
-
-pub(crate) fn set(xml: &[u8], id: u32, change: &AxisChange) -> Result<Vec<u8>> {
+pub(crate) fn set(xml: &[u8], id: u32, change: &AxisChange, worksheet: bool) -> Result<Vec<u8>> {
     let doc = Document::parse(xml)?;
     let axis = doc.axis(xml, id)?;
     let mut patch = Patch {
         xml: xml.to_vec(),
         doc,
         axis,
+        worksheet,
     };
     patch.apply(change)?;
     Ok(patch.xml)
+}
+
+// A type change can keep edits to the four authored axes. Prove that the
+// source differs from its authoring template only inside those axes, then
+// retain the original bytes except for a change of plot direction.
+pub(crate) fn retain_axes(
+    source: &[u8],
+    template: Vec<u8>,
+    mut target: Vec<u8>,
+) -> Result<Option<Vec<u8>>> {
+    use crate::chart::authoring::{
+        CATEGORY_AXIS_ID, SECONDARY_CATEGORY_ID, SECONDARY_VALUE_ID, VALUE_AXIS_ID,
+    };
+    let original = Document::parse(source)?;
+    let before = Document::parse(&template)?;
+    let after = Document::parse(&target)?;
+    let mut source_end = source.len();
+    let mut template_end = template.len();
+    let mut patches = Vec::new();
+    for id in [
+        SECONDARY_VALUE_ID,
+        SECONDARY_CATEGORY_ID,
+        VALUE_AXIS_ID,
+        CATEGORY_AXIS_ID,
+    ] {
+        let s = original.axis(source, id)?;
+        let a = before.axis(&template, id)?;
+        let b = after.axis(&target, id)?;
+        let (src, old, new) = (original.node(s), before.node(a), after.node(b));
+        if src.end > source_end
+            || src.qname != old.qname
+            || old.qname != new.qname
+            || source[src.end..source_end] != template[old.end..template_end]
+        {
+            return Ok(None);
+        }
+        source_end = src.start;
+        template_end = old.start;
+        let current = &source[src.start..src.end];
+        let old_bytes = &template[old.start..old.end];
+        if old_bytes == current {
+            continue;
+        }
+        let mut replacement = current.to_vec();
+        if old_bytes != &target[new.start..new.end] {
+            // If another setting also changes this axis, there is no
+            // unambiguous splice. Never drop an axis assignment.
+            let position = |doc: &Document, xml: &[u8], parent| {
+                let node = doc.child(parent, b"axPos", Chart).ok()??;
+                doc.find_attribute(xml, node, b"val").ok()?
+            };
+            let (Some(old_pos), Some(new_pos), Some(src_pos)) = (
+                position(&before, &template, a),
+                position(&after, &target, b),
+                position(&original, source, s),
+            ) else {
+                return Ok(None);
+            };
+            let relative = |v: &super::Attribute, start| {
+                v.value_range.start - start..v.value_range.end - start
+            };
+            if replace_range(old_bytes, relative(&old_pos, old.start), &new_pos.value)?
+                != target[new.start..new.end]
+            {
+                return Ok(None);
+            }
+            if src_pos.value == old_pos.value {
+                replacement =
+                    replace_range(current, relative(&src_pos, src.start), &new_pos.value)?;
+            }
+        }
+        patches.push((new.start..new.end, replacement));
+    }
+    if source[..source_end] != template[..template_end] {
+        return Ok(None);
+    }
+    for (range, body) in patches {
+        target = replace_range(&target, range, &body)?;
+    }
+    Ok(Some(target))
 }

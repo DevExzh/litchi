@@ -53,7 +53,14 @@ fn include_resolution() {
     let includes = root.join("conf.d");
     fs::create_dir(&includes).unwrap();
     let extra = format!("<fontconfig>{LIBERATION}</fontconfig>");
-    fs::write(includes.join("local.conf"), &extra).unwrap();
+    // Directory includes load only files named like `10-name.conf`, as
+    // fontconfig does; the other file must be skipped.
+    fs::write(includes.join("10-local.conf"), &extra).unwrap();
+    fs::write(
+        includes.join("local.conf"),
+        "<fontconfig><dir>/nonexistent-litchi-fonts</dir></fontconfig>",
+    )
+    .unwrap();
     fs::write(root.join("litchi-test-fonts.conf"), extra).unwrap();
 
     let absolute = litchi_core::xml::escape_xml(includes.to_str().unwrap());
@@ -61,11 +68,12 @@ fn include_resolution() {
         render(root, &format!("{DEJAVU}<include>{absolute}</include>")),
         render(root, &format!("{DEJAVU}{LIBERATION}"))
     );
+    // A relative include resolves against FONTCONFIG_PATH, as fontconfig does.
     assert_eq!(
         render(
             root,
             &format!("{DEJAVU}<include>litchi-test-fonts.conf</include>")
         ),
-        render(root, DEJAVU)
+        render(root, &format!("{DEJAVU}{LIBERATION}"))
     );
 }

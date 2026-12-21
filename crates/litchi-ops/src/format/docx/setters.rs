@@ -1114,7 +1114,7 @@ fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
-fn bool_value(value: Option<Scalar<'_>>) -> Result<Option<bool>> {
+pub(super) fn bool_value(value: Option<Scalar<'_>>) -> Result<Option<bool>> {
     match value {
         None => Ok(None),
         Some(Scalar::Bool(value)) => Ok(Some(value)),

@@ -1,7 +1,7 @@
 //! Shared chart-axis registry, OfficeCLI shorthand and readback.
 use super::{
-    Axis, AxisSummary, AxisType, ChartEdit, Code, Error, FormatKey, PropSpec, Result, Role, Scalar,
-    Summary, ValueType, gridline, invalid, rgb, text_value,
+    Axis, AxisSummary, AxisType, ChartEdit, Code, Error, PropSpec, Result, Role, Scalar, Summary,
+    ValueType, gridline, invalid, rgb, text_value,
 };
 use crate::node::Value;
 use crate::registry::{self, Access, Entry};
@@ -76,48 +76,49 @@ pub(crate) fn resolve(name: &str) -> Result<Entry<usize>> {
     Ok(input(&entry))
 }
 
-pub(crate) const CHART: &[PropSpec] = &[
-    PropSpec::new("catAxisVisible", ValueType::Bool),
-    PropSpec::new("valAxisVisible", ValueType::Bool),
-    super::write_only("axisVisible", ValueType::Bool),
-    super::write_only("axisLine", ValueType::Text),
-    super::write_only("catAxisLine", ValueType::Text),
-    super::write_only("valAxisLine", ValueType::Text),
-    super::write_only("axisPosition", ValueType::Text),
-    PropSpec::new("majorTickMark", ValueType::Text),
-    PropSpec::new("minorTickMark", ValueType::Text),
-    PropSpec::new("tickLabelPos", ValueType::Text),
-    PropSpec::new("crosses", ValueType::Text),
-    PropSpec::new("crossesAt", ValueType::Number),
-    PropSpec::new("crossBetween", ValueType::Text),
-    PropSpec::new("minorUnit", ValueType::Number),
-    PropSpec::new("logBase", ValueType::Number),
-    PropSpec::new("axisFont", ValueType::Text),
-    PropSpec::new("axisNumFmt", ValueType::Text),
-    PropSpec::new("axisOrientation", ValueType::Text),
-    PropSpec::new("labelRotation", ValueType::Number),
-    PropSpec::new("labelOffset", ValueType::Number),
-    PropSpec::new("tickLabelSkip", ValueType::Number),
-    PropSpec::new("dispUnits", ValueType::Text),
-];
-
-pub(super) const fn extend<const N: usize>(
-    base: [(FormatKey, PropSpec); N],
-) -> [(FormatKey, PropSpec); N_FORMAT] {
-    let mut all = [base[0]; N_FORMAT];
-    let mut i = 0;
-    while i < N {
-        all[i] = base[i];
-        i += 1;
-    }
-    while i < N_FORMAT {
-        let p = CHART[i - N];
-        all[i] = (FormatKey::Axis((i - N) as u8), p);
-        i += 1;
-    }
-    all
+/// The axis shortcuts shared by all classic chart hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Key {
+    CatAxisVisible,
+    ValAxisVisible,
+    AxisVisible,
+    AxisLine,
+    CatAxisLine,
+    ValAxisLine,
+    AxisPosition,
+    MajorTickMark,
+    MinorTickMark,
+    TickLabelPos,
+    Crosses,
+    CrossesAt,
+    CrossBetween,
+    MinorUnit,
+    LogBase,
+    AxisFont,
+    AxisNumFmt,
+    AxisOrientation,
+    LabelRotation,
+    LabelOffset,
+    TickLabelSkip,
+    DispUnits,
+    MajorGridlines,
+    MinorGridlines,
+    MajorUnit,
 }
-pub(super) const N_FORMAT: usize = 36 + CHART.len();
+impl Key {
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::MajorGridlines => "majorGridlines",
+            Self::MinorGridlines => "minorGridlines",
+            Self::MajorUnit => "majorUnit",
+            _ => {
+                super::CHART_EXTRA_PROPS[super::SERIES_KEYS + self as usize]
+                    .1
+                    .name
+            },
+        }
+    }
+}
 
 /// Keep boolean switches distinct from numeric inputs until the scale is parsed.
 pub(crate) fn input<S: Copy>(entry: &Entry<S>) -> Entry<S> {
@@ -155,10 +156,12 @@ fn log_base(value: Scalar<'_>) -> Result<Option<f64>> {
     }
 }
 
-fn roles(key: &str, v: &Change) -> &'static [Role] {
+fn roles(key: Key, v: &Change) -> &'static [Role] {
     match key {
-        "catAxisVisible" | "catAxisLine" | "labelOffset" | "tickLabelSkip" => &[Role::Category],
-        "axisPosition"
+        Key::CatAxisVisible | Key::CatAxisLine | Key::LabelOffset | Key::TickLabelSkip => {
+            &[Role::Category]
+        },
+        Key::AxisPosition
             if matches!(
                 v,
                 Change::Position(AxisPosition::Top | AxisPosition::Bottom)
@@ -166,14 +169,19 @@ fn roles(key: &str, v: &Change) -> &'static [Role] {
         {
             &[Role::Category]
         },
-        "axisVisible" | "axisLine" | "axisFont" | "labelRotation" | "majorTickMark"
-        | "minorTickMark" | "tickLabelPos" => &[Role::Category, Role::Value],
+        Key::AxisVisible
+        | Key::AxisLine
+        | Key::AxisFont
+        | Key::LabelRotation
+        | Key::MajorTickMark
+        | Key::MinorTickMark
+        | Key::TickLabelPos => &[Role::Category, Role::Value],
         _ => &[Role::Value],
     }
 }
 
-fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
-    let bad = || invalid("invalid chart axis property", key);
+fn parse(key: Key, value: Option<Scalar<'_>>) -> Result<Change> {
+    let bad = || invalid("invalid chart axis property", key.name());
     let v = value.ok_or_else(bad)?;
     let num = || match v {
         Scalar::Number(n) => Ok(n),
@@ -193,62 +201,62 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
     }
     let flag = matches!(v, Scalar::Bool(true));
     Ok(match key {
-        "axisVisible" | "catAxisVisible" | "valAxisVisible" | "visible" => Change::Visible(flag),
-        "majorGridlines" => Change::MajorGridlines(flag),
-        "minorGridlines" => Change::MinorGridlines(flag),
-        "majorUnit" | "minorUnit" => {
+        Key::AxisVisible | Key::CatAxisVisible | Key::ValAxisVisible => Change::Visible(flag),
+        Key::MajorGridlines => Change::MajorGridlines(flag),
+        Key::MinorGridlines => Change::MinorGridlines(flag),
+        Key::MajorUnit | Key::MinorUnit => {
             let n = num()?;
             if n <= 0.0 {
                 return Err(bad());
             }
-            if key == "majorUnit" {
+            if key == Key::MajorUnit {
                 Change::MajorUnit(n)
             } else {
                 Change::MinorUnit(n)
             }
         },
-        "logBase" => Change::LogBase(log_base(v)?),
-        "axisNumFmt" | "format" => {
+        Key::LogBase => Change::LogBase(log_base(v)?),
+        Key::AxisNumFmt => {
             if text.is_empty() || text.encode_utf16().take(256).count() > 255 {
                 return Err(invalid(
                     "an axis number format must be 1 to 255 UTF-16 code units",
-                    key,
+                    key.name(),
                 ));
             }
             Change::Format(text.to_owned())
         },
-        "axisOrientation" => Change::Orientation(token!(
+        Key::AxisOrientation => Change::Orientation(token!(
             AxisOrientation,
             [MinMax, MaxMin],
             &[("false", 0), ("true", 1)]
         )),
-        "majorTickMark" | "minorTickMark" => {
+        Key::MajorTickMark | Key::MinorTickMark => {
             let tick = token!(
                 TickMark,
                 [In, Out, Cross, None],
                 &[("inside", 0), ("outside", 1)]
             );
-            if key == "majorTickMark" {
+            if key == Key::MajorTickMark {
                 Change::MajorTick(tick)
             } else {
                 Change::MinorTick(tick)
             }
         },
-        "axisPosition" => Change::Position(token!(
+        Key::AxisPosition => Change::Position(token!(
             AxisPosition,
             [Bottom, Left, Right, Top],
             &[("bottom", 0), ("left", 1), ("right", 2), ("top", 3)]
         )),
-        "tickLabelPos" => {
+        Key::TickLabelPos => {
             Change::TickLabels(token!(TickLabelPosition, [High, Low, NextTo, None], &[]))
         },
-        "crosses" => Change::Crosses(token!(AxisCrossMode, [AutoZero, Max, Min], &[])),
-        "crossesAt" => Change::CrossesAt(num()?),
-        "crossBetween" => {
+        Key::Crosses => Change::Crosses(token!(AxisCrossMode, [AutoZero, Max, Min], &[])),
+        Key::CrossesAt => Change::CrossesAt(num()?),
+        Key::CrossBetween => {
             Change::CrossBetween(token!(AxisCrossBetween, [Between, MidCategory], &[]))
         },
-        "dispUnits" if text.trim().eq_ignore_ascii_case("none") => Change::DisplayUnits(None),
-        "dispUnits" => Change::DisplayUnits(Some(token!(
+        Key::DispUnits if text.trim().eq_ignore_ascii_case("none") => Change::DisplayUnits(None),
+        Key::DispUnits => Change::DisplayUnits(Some(token!(
             BuiltInUnit,
             [
                 Hundreds,
@@ -268,41 +276,45 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
                 ("100000000", 6)
             ]
         ))),
-        "labelOffset" | "tickLabelSkip" => {
+        Key::LabelOffset | Key::TickLabelSkip => {
             let n = num()?;
             if n.fract() != 0.0 {
                 return Err(bad());
             }
             match key {
-                "labelOffset" if (0.0..=1000.0).contains(&n) => Change::LabelOffset(n as u32),
-                "tickLabelSkip" if (1.0..=65535.0).contains(&n) => Change::TickLabelSkip(n as u32),
-                "tickLabelSkip" => {
+                Key::LabelOffset if (0.0..=1000.0).contains(&n) => Change::LabelOffset(n as u32),
+                Key::TickLabelSkip if (1.0..=65535.0).contains(&n) => {
+                    Change::TickLabelSkip(n as u32)
+                },
+                Key::TickLabelSkip => {
                     return Err(invalid(
                         "tickLabelSkip must be an integer from 1 to 65535",
-                        key,
+                        key.name(),
                     ));
                 },
                 _ => return Err(bad()),
             }
         },
-        "labelRotation" => {
+        Key::LabelRotation => {
             let n = num()?;
             if !(-90.0..=90.0).contains(&n) {
                 return Err(bad());
             }
             Change::Rotation((n * 60_000.0).round() as i32)
         },
-        "axisLine" | "catAxisLine" | "valAxisLine" => Change::Line(match gridline(text, key)? {
-            None => None,
-            Some(Some(line)) => Some(line),
-            _ => return Err(bad()),
-        }),
-        "axisFont"
+        Key::AxisLine | Key::CatAxisLine | Key::ValAxisLine => {
+            Change::Line(match gridline(text, key.name())? {
+                None => None,
+                Some(Some(line)) => Some(line),
+                _ => return Err(bad()),
+            })
+        },
+        Key::AxisFont
             if !text.contains(':') && !text.trim().is_empty() && text.parse::<f64>().is_err() =>
         {
             Change::Font(None, None, Some(text.to_owned()))
         },
-        "axisFont" => {
+        Key::AxisFont => {
             let mut fields = text.split(':').map(str::trim);
             let mut next = || fields.next().filter(|s| !s.is_empty());
             let size = next()
@@ -314,14 +326,13 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
                         .ok_or_else(bad)
                 })
                 .transpose()?;
-            let color = next().map(|s| rgb(s, key)).transpose()?;
+            let color = next().map(|s| rgb(s, key.name())).transpose()?;
             let name = next().map(str::to_owned);
             if fields.next().is_some() || (size.is_none() && color.is_none() && name.is_none()) {
                 return Err(bad());
             }
             Change::Font(size, color, name)
         },
-        _ => return Err(bad()),
     })
 }
 
@@ -391,6 +402,22 @@ pub(super) fn validate_spec(spec: &super::Spec, changes: &mut Changes) -> Result
             return Err(inapplicable(key, AxisType::Value));
         }
     }
+    // A secondary category axis starts hidden. Only the secondary value
+    // axis receives chart-wide tick settings on creation or rebuild.
+    if changes.iter().any(|(_, change)| tick(change)) {
+        changes.retain(|(id, change)| {
+            !tick(change) || *id == super::CATEGORY_AXIS_ID || *id == super::CATEGORY_AXIS_ID + 1
+        });
+        if let Some((_, secondary)) = spec.secondary_axis_ids() {
+            let count = changes.len();
+            for i in 0..count {
+                let (id, change) = &changes[i];
+                if *id == super::CATEGORY_AXIS_ID + 1 && tick(change) {
+                    changes.push((secondary, change.clone()));
+                }
+            }
+        }
+    }
     // A newly authored classic chart starts with two visible plot axes.
     for id in [super::CATEGORY_AXIS_ID, super::CATEGORY_AXIS_ID + 1] {
         let visibility = changes
@@ -421,7 +448,7 @@ fn plot_axis(axis: &Axis) -> bool {
 pub(crate) fn chart_changes(
     changes: &mut Vec<(u32, Change)>,
     summary: Option<&Summary>,
-    key: &'static str,
+    key: Key,
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     let change = parse(key, value)?;
@@ -431,12 +458,15 @@ pub(crate) fn chart_changes(
             (Change::CrossesAt(_), Change::Crosses(_)) | (Change::Crosses(_), Change::CrossesAt(_))
         )
     }) {
-        return Err(invalid("choose crosses or crossesAt", key));
+        return Err(invalid("choose crosses or crossesAt", key.name()));
     }
     if tick(&change)
         && let Some(summary) = summary
     {
-        let chart = summary.chart.as_ref().ok_or_else(|| unsupported(key))?;
+        let chart = summary
+            .chart
+            .as_ref()
+            .ok_or_else(|| unsupported(key.name()))?;
         let start = changes.len();
         for axis in &chart.plot_area.axes {
             if plot_axis(axis) {
@@ -444,14 +474,14 @@ pub(crate) fn chart_changes(
             }
         }
         if changes.len() == start {
-            return Err(unsupported(key));
+            return Err(unsupported(key.name()));
         }
         return Ok(());
     }
     for &role in roles(key, &change) {
         let id = if let Some(s) = summary {
-            let axis = s.axis(role).ok_or_else(|| unsupported(key))?;
-            axis.check(key, &change)?;
+            let axis = s.axis(role).ok_or_else(|| unsupported(key.name()))?;
+            axis.check(key.name(), &change)?;
             axis.id
         } else {
             super::CATEGORY_AXIS_ID + u32::from(role == Role::Value)
@@ -519,7 +549,19 @@ impl ChartEdit {
                 },
             )?,
             _ => {
-                let change = parse(key, value)?;
+                let field = match key {
+                    "visible" => Key::AxisVisible,
+                    "majorGridlines" => Key::MajorGridlines,
+                    "minorGridlines" => Key::MinorGridlines,
+                    "majorUnit" => Key::MajorUnit,
+                    "minorUnit" => Key::MinorUnit,
+                    "format" => Key::AxisNumFmt,
+                    "logBase" => Key::LogBase,
+                    "labelRotation" => Key::LabelRotation,
+                    "dispUnits" => Key::DispUnits,
+                    _ => return Err(unsupported(key)),
+                };
+                let change = parse(field, value)?;
                 axis.check(key, &change)?;
                 self.axis_changes.push((axis.id, change));
             },
@@ -529,8 +571,11 @@ impl ChartEdit {
 }
 
 impl Summary {
-    pub(crate) fn chart_axis_value(&self, key: &str) -> Option<Value<'static>> {
-        if matches!(key, "majorTickMark" | "minorTickMark" | "tickLabelPos") {
+    pub(crate) fn chart_axis_value(&self, key: Key) -> Option<Value<'static>> {
+        if matches!(
+            key,
+            Key::MajorTickMark | Key::MinorTickMark | Key::TickLabelPos
+        ) {
             let mut values = self
                 .chart
                 .as_ref()?
@@ -539,22 +584,23 @@ impl Summary {
                 .iter()
                 .filter(|a| plot_axis(a) && !a.common().deleted)
                 .map(|a| match key {
-                    "majorTickMark" => a.common().major_tick_mark.xml_value(),
-                    "minorTickMark" => a.common().minor_tick_mark.xml_value(),
+                    Key::MajorTickMark => a.common().major_tick_mark.xml_value(),
+                    Key::MinorTickMark => a.common().minor_tick_mark.xml_value(),
                     _ => a.common().tick_label_position.xml_value(),
                 });
             let value = values.next()?;
             return values.all(|v| v == value).then(|| text_value(value));
         }
-        if matches!(key, "axisFont" | "labelRotation") {
-            let value = self.axis_field(self.axis(Role::Value)?, key)?;
-            return (value == self.axis_field(self.axis(Role::Category)?, key)?).then_some(value);
+        if matches!(key, Key::AxisFont | Key::LabelRotation) {
+            let value = self.axis_field(self.axis(Role::Value)?, key.name())?;
+            return (value == self.axis_field(self.axis(Role::Category)?, key.name())?)
+                .then_some(value);
         }
         let role = match key {
-            "catAxisVisible" | "labelOffset" | "tickLabelSkip" => Role::Category,
+            Key::CatAxisVisible | Key::LabelOffset | Key::TickLabelSkip => Role::Category,
             _ => Role::Value,
         };
-        self.axis_field(self.axis(role)?, key)
+        self.axis_field(self.axis(role)?, key.name())
     }
 
     pub(crate) fn axis_value(&self, axis: &AxisSummary, index: usize) -> Option<Value<'static>> {
@@ -609,7 +655,7 @@ impl Summary {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, AxisPosition, Code, Scalar, Summary, chart_changes};
+    use super::{Axis, AxisPosition, Code, Key, Scalar, Summary, chart_changes};
     use litchi_drawingml::chart::{Chart, DateAxis};
 
     #[test]
@@ -624,14 +670,14 @@ mod tests {
         chart_changes(
             &mut changes,
             Some(&summary),
-            "labelOffset",
+            Key::LabelOffset,
             Some(Scalar::Int(30)),
         )
         .unwrap();
         let error = chart_changes(
             &mut changes,
             Some(&summary),
-            "tickLabelSkip",
+            Key::TickLabelSkip,
             Some(Scalar::Int(2)),
         )
         .unwrap_err();

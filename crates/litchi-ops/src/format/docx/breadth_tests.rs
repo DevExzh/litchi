@@ -1409,3 +1409,128 @@ fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
         assert_eq!(error.code(), crate::Code::InvalidValue);
     }
 }
+
+#[test]
+fn recalculating_sequences_matches_refresh_after_resets() {
+    for (reset, first, second) in [
+        ("abc", "?", "?"),
+        ("5000000000", "5000000000", "5000000001"),
+    ] {
+        let body = format!(
+            r#"<w:p><w:fldSimple w:instr=" SEQ Fig \r {reset} "><w:r><w:t>?</w:t></w:r></w:fldSimple><w:fldSimple w:instr=" SEQ Fig "><w:r><w:t>?</w:t></w:r></w:fldSimple></w:p>"#
+        );
+        for eager in [false, true] {
+            let file = open(&body, eager);
+            let refreshed = file.refresh(&crate::refresh::Options::new()).unwrap();
+            let actual = put(&file, "/", "recalcFields", "seq");
+            assert_eq!(doc_xml(&actual), doc_xml(refreshed.file()), "reset {reset}");
+            assert_eq!(actual.text().unwrap().trim(), format!("{first}{second}"));
+        }
+    }
+}
+
+#[test]
+fn document_compatibility_modes_are_checked_on_write() {
+    let file = open("<w:p/>", false);
+    for mode in ["11", "12", "14", "15"] {
+        let result = put(&file, "/", "compatibility.mode", mode);
+        assert_eq!(values(&reopened(&result), "/")["compatibility.mode"], mode);
+    }
+    for mode in ["-1", "0", "13", "99", "modern"] {
+        let err = file
+            .set("/", props! { Key::wire("compatibility.mode") => mode })
+            .unwrap_err();
+        assert_eq!(err.code(), crate::Code::InvalidValue);
+        assert!(err.to_string().contains("11, 12, 14 or 15"));
+    }
+}
+
+#[test]
+fn document_settings_are_ordered_and_round_trip() {
+    fn part(file: &File, name: &str) -> String {
+        use std::io::Read as _;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+        let mut xml = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    }
+    let body = r#"<w:p><w:fldSimple w:instr=" SEQ Figure \r 4 \* ROMAN "><w:r><w:t>?</w:t></w:r></w:fldSimple><w:fldSimple w:instr=" TITLE "><w:r><w:t>untouched</w:t></w:r></w:fldSimple></w:p>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        let edited = original
+            .set(
+                "/",
+                props::Props::from_wire([
+                    ("compatibility.mode", "15"),
+                    ("updateFieldsOnOpen", "true"),
+                    ("defaultTabStop", "0.5in"),
+                    ("evenAndOddHeaders", "true"),
+                    ("autoHyphenation", "true"),
+                    ("embedFonts", "true"),
+                    ("charSpacingControl", "punctuation"),
+                    ("autoSpaceDN", "false"),
+                    ("kinsoku", "true"),
+                    ("overflowPunct", "false"),
+                    ("autoSpaceDE", "true"),
+                    ("recalcFields", "seq"),
+                    ("title", "Draft"),
+                ]),
+            )
+            .unwrap();
+        let file = reopened(&edited);
+        let view = values(&file, "/");
+        for (key, value) in [
+            ("compatibility.mode", "15"),
+            ("charSpacingControl", "compressPunctuation"),
+            ("autoHyphenation", "true"),
+            ("evenAndOddHeaders", "true"),
+            ("updateFields", "true"),
+            ("title", "Draft"),
+            ("protection", "none"),
+            ("protectionEnforced", "false"),
+        ] {
+            assert_eq!(view[key], value, "{key}");
+        }
+        assert!(!view.contains_key("autoSpaceDE") && !view.contains_key("embedFonts"));
+        assert!(part(&file,"word/settings.xml").contains(r#"<w:embedTrueTypeFonts/><w:defaultTabStop w:val="720"/><w:autoHyphenation/><w:evenAndOddHeaders/><w:characterSpacingControl w:val="compressPunctuation"/><w:updateFields/><w:compat><w:compatSetting w:name="compatibilityMode""#));
+        assert!(part(&file,"word/styles.xml").contains(r#"<w:docDefaults><w:pPrDefault><w:pPr><w:kinsoku/><w:overflowPunct w:val="0"/><w:autoSpaceDE/><w:autoSpaceDN w:val="0"/>"#));
+        let xml = doc_xml(&file);
+        assert!(
+            xml.contains(">IV</w:t>") && xml.contains(">untouched</w:t>"),
+            "{xml}"
+        );
+        assert!(part(&file, "[Content_Types].xml").contains("wordprocessingml.settings+xml"));
+        assert!(part(&file, "word/_rels/document.xml.rels").contains("relationships/settings"));
+        let tracking = put(&file, "/", "trackChanges", "true");
+        assert_eq!(values(&tracking, "/")["trackRevisions"], "true");
+        assert!(
+            tracking
+                .set(
+                    "/",
+                    props! {
+                        Key::wire("trackRevisions") => false,
+                        Key::wire("updateFields") => false,
+                    }
+                )
+                .is_err()
+        );
+        let off = put(&tracking, "/", "trackRevisions", "false");
+        assert!(!values(&reopened(&off), "/").contains_key("trackRevisions"));
+        for (key, value) in [
+            ("defaultTabStop", "32768"),
+            ("recalcFields", "toc"),
+            ("protection", "none"),
+            ("bookFoldReversePrinting", "true"),
+        ] {
+            assert!(
+                original.set("/", props! {Key::wire(key) => value}).is_err(),
+                "{key}"
+            );
+        }
+        assert!(
+            original
+                .set("/metadata", props! {Key::wire("mirrorMargins") => true})
+                .is_err()
+        );
+    }
+}

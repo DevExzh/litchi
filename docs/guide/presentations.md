@@ -93,6 +93,39 @@ PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
+## Chart series
+
+A PowerPoint chart at `/slide[1]/chart[1]` uses the same series properties as
+a Word chart at `/body/p[1]/chart[1]` or an Excel chart at `/Sheet1/chart[1]`.
+Set `series2=Sales:4,6,5` on the chart to replace a name and values, or set
+`marker=circle:8:4472C4` and `lineWidth=1.5` on its `series[2]` child.
+Marker size and line width use points. Set `transparency=30` on the chart
+for 30 percent transparency. The series reports `alpha` as 70000.
+
+Append a `series` with `values` to an authored chart. For bubbles, supply
+one `bubbleSize` per value on the new series. Use `categories` on the
+series to override its category labels.
+Excel reads a single row or column of worksheet cells for a bubble size
+reference. Word and PowerPoint generate a workbook on `Sheet1` and accept
+an explicit size reference only with matching literal sizes in the generated
+column, such as `Sheet1!$F$2:$F$4` for three points of the second series.
+
+The properties `nameRef`, `valuesRef`, `categoriesRef` and `bubbleSizeRef`
+report worksheet formulas. Direct changes to those formulas are refused.
+To override a single series' categories independently of its siblings,
+set a comma-separated list on the series. This replaces its reference with
+literal labels. In DOCX and PPTX the embedded workbook keeps the original
+column. Opening **Edit Data** can therefore show different labels.
+
+Pie and doughnut charts can have a separate fill or outline for each slice.
+Those point styles override series transparency and outline settings.
+
+Appending a series or assigning `secondaryAxis` requires a chart that can be
+rebuilt without losing formatting. Set `secondaryAxis=2,4` to move the
+second and fourth series to the secondary scale. Use `series2` for just the
+second series, `true` for the last series or `none` to move every series
+back to the primary scale.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This

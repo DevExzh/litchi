@@ -52,7 +52,7 @@ use super::spec::{
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
     PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
     RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_PROPS, SLIDE_PROPS, SLIDE_SIZE,
-    SMARTART_PROPS, SeriesKey, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
+    SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -2571,7 +2571,9 @@ impl<'a> Props<'a> {
                     .map(|entry| Value::Int(i64::from(entry.depth) + 1)),
             },
             PropKind::Chart(props) => props.value_at(index),
-            PropKind::Series(item) => series_value(item, SeriesKey::at(index)?),
+            PropKind::Series(item) => item
+                .summary
+                .series_value(item.index as usize, SERIES_PROPS.get(index)?.name),
             PropKind::Axis(item) => item
                 .summary
                 .axis_value(item.summary.axes.get(item.index as usize)?, index),
@@ -2783,25 +2785,6 @@ impl<'a> ChartProps<'a> {
                 .map(|title| Value::Text(Cow::Owned(title))),
             _ => None,
         }
-    }
-}
-
-fn series_value(item: &ChartItem, key: SeriesKey) -> Option<Value<'_>> {
-    let series = item.summary.series.get(item.index as usize)?;
-    match key {
-        SeriesKey::Name => series
-            .name
-            .as_deref()
-            .map(|name| Value::Text(Cow::Borrowed(name))),
-        SeriesKey::Values => Some(Value::Text(Cow::Owned(crate::format::chart::join_values(
-            &series.values,
-        )))),
-        SeriesKey::Categories => (!series.categories.is_empty())
-            .then(|| Value::Text(Cow::Owned(series.categories.join(",")))),
-        SeriesKey::Color => series
-            .color
-            .as_deref()
-            .map(|color| Value::Text(Cow::Borrowed(color))),
     }
 }
 
