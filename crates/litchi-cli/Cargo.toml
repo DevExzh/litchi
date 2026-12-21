@@ -29,7 +29,7 @@ clap        = { version = "4.6.10", default-features = false, features = ["deriv
 litchi-core = { workspace = true }
 litchi-imgconv = { workspace = true }
 soapberry-zip = { workspace = true }
-litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "pages", "keynote", "numbers", "eval", "markdown", "markdown-equations"] }
+litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "pages", "keynote", "numbers", "eval", "images", "markdown", "markdown-equations"] }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 

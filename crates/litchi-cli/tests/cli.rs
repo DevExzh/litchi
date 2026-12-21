@@ -170,6 +170,68 @@ fn markdown_selects_the_extension_and_refuses_existing_destinations() {
 }
 
 #[test]
+fn markdown_doc_wmf_keeps_the_picture_frame() {
+    for (file, index, width, height, label) in [
+        (
+            "ole/doc/trigonometric_ratios.doc",
+            7,
+            960_i16,
+            448_i16,
+            "kZ",
+        ),
+        (
+            "govdocs1/doc/530491.doc",
+            1,
+            271,
+            137,
+            "MEAN Of WEIGHTED RATINGS",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let input = fixture(file);
+        let out = dir.path().join("drawing.md");
+        expect(0, ["markdown", arg(&input), "-o", arg(&out), "--no-pack"]);
+        let svg =
+            std::fs::read_to_string(dir.path().join(format!("assets/image{index}.svg"))).unwrap();
+        let frame = svg
+            .split_once("viewBox=\"0 0 ")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
+        let (w, h) = frame.split_once(' ').unwrap();
+        let ratio = w.parse::<f64>().unwrap() / h.parse::<f64>().unwrap();
+        assert!(
+            (ratio - f64::from(width) / f64::from(height)).abs() < 0.001,
+            "{file} {frame}"
+        );
+        assert!(svg.contains(label), "{file}");
+        if label == "kZ" {
+            assert!(svg.contains("∈") && svg.contains(r#"x="46.4 507.2""#));
+        }
+        let raw = dir.path().join("raw");
+        std::fs::create_dir(&raw).unwrap();
+        expect(
+            0,
+            [
+                "markdown",
+                arg(&input),
+                "-o",
+                arg(&raw.join("drawing.md")),
+                "--no-pack",
+                "--no-convert-images",
+            ],
+        );
+        let wmf = std::fs::read(raw.join(format!("assets/image{index}.wmf"))).unwrap();
+        assert_eq!(&wmf[..4], &0x9ac6_cdd7_u32.to_le_bytes());
+        assert_eq!(&wmf[10..12], &width.to_le_bytes());
+        assert_eq!(&wmf[12..14], &height.to_le_bytes());
+        litchi_imgconv::wmf::WmfParser::new(&wmf, &Default::default()).unwrap();
+    }
+}
+
+#[test]
 fn markdown_converts_metafiles_and_deduplicates_loose_images() {
     for (source, extension) in [
         ("images/wmf/santa.wmf", "svg"),

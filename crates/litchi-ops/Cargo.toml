@@ -16,6 +16,7 @@ features = [
     "encryption",
     "equation",
     "eval",
+    "images",
     "keynote",
     "markdown",
     "numbers",
@@ -186,6 +187,8 @@ encryption = [
 # (an XLS-only build with OPC enabled bounds its workbook path probe).
 opc = ["dep:litchi-opc"]
 
+images = ["dep:litchi-imgconv"]
+
 # `markdown` implements `litchi_markdown::ToMarkdown` for `File`, its
 # family views and the `compat` element wrappers: the facade's Markdown
 # adapter moved here, because the trait and `File` are both foreign to the
@@ -234,6 +237,7 @@ litchi-docx         = { workspace = true, optional = true }
 litchi-drawingml    = { workspace = true, optional = true }
 litchi-equation     = { workspace = true, optional = true }
 litchi-eval         = { workspace = true, optional = true } # Formula evaluation
+litchi-imgconv      = { workspace = true, optional = true }
 litchi-iwa-archive  = { workspace = true, optional = true } # iWork physical error classification
 litchi-iwa-detect   = { workspace = true, optional = true } # iWork detection
 litchi-keynote      = { workspace = true, optional = true } # Keynote owner

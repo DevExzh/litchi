@@ -176,27 +176,45 @@ impl<'d> DocContext<'d> {
             },
         };
         let compressed = kind.is_meta() && is_zlib(data);
-        let size = compressed
-            .then(|| {
-                file.blip()
-                    .ok()
-                    .and_then(|blip| blip.meta().map(|meta| meta.header().size))
-            })
-            .flatten();
-        self.images
-            .image(alt, title, mime, data, |budget, data| match kind {
-                Kind::Dib => bmp(data).map(Cow::Owned),
-                // A deflated metafile that cannot be inflated has no bytes
-                // a reader can show.
+        // The same WMF payload can be shown in different OfficeArt frames.
+        // Include the frame in the cache key only when restoring it.
+        #[cfg(feature = "images")]
+        let blip = (kind == Kind::Wmf
+            && self
+                .images
+                .export
+                .is_some_and(|e| e.external_images || e.convert_image.is_some()))
+        .then(|| file.blip().ok())
+        .flatten();
+        #[cfg(feature = "images")]
+        let frame = blip.as_ref().and_then(|blip| blip.meta());
+        let source = data;
+        #[cfg(feature = "images")]
+        let source = frame.map_or(source, |meta| meta.record().data());
+        self.images.image(alt, title, mime, source, |budget, _| {
+            let bytes = match kind {
+                Kind::Dib => Cow::Owned(bmp(data)?),
                 _ if compressed => {
-                    let size = usize::try_from(size?).ok()?;
+                    let size = usize::try_from(file.blip().ok()?.meta()?.header().size).ok()?;
                     if !budget.spend(size) {
                         return None;
                     }
-                    inflate(data, size).map(Cow::Owned)
+                    Cow::Owned(inflate(data, size)?)
                 },
-                _ => Some(Cow::Borrowed(data)),
-            })
+                _ => Cow::Borrowed(data),
+            };
+            #[cfg(feature = "images")]
+            if let Some(meta) = frame
+                && let Ok(Cow::Owned(framed)) = litchi_imgconv::wmf_with_header(
+                    meta,
+                    Cow::Borrowed(&bytes),
+                    &Default::default(),
+                )
+            {
+                return Some(Cow::Owned(framed));
+            }
+            Some(bytes)
+        })
     }
 
     fn omit_empty(&self) -> bool {

@@ -1205,8 +1205,15 @@ fn check_dimensions(width: u32, height: u32, limits: &Limits) -> Result<()> {
 /// placeable rectangle at the origin plus the mapping records a viewer would
 /// have set before the first record. Without a usable rectangle the metafile
 /// is left bare and the converter frames it from its own records.
-fn wmf_with_header<'data>(
-    meta: &Meta<'data>,
+///
+/// Pass the decoded WMF payload as `data`. Existing placeable headers are preserved.
+///
+/// # Errors
+///
+/// Returns an error if the framed data exceeds the uncompressed byte limit
+/// or the frame would require an unsupported mapping.
+pub fn wmf_with_header<'data>(
+    meta: &Meta<'_>,
     data: Cow<'data, [u8]>,
     limits: &Limits,
 ) -> Result<Cow<'data, [u8]>> {
