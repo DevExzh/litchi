@@ -682,7 +682,7 @@ fn doc_note_definitions(
             }
         }
         let body = writer.finish();
-        let body = super::inline::word_note_body(&body);
+        let body = super::inline::strip_note_separator(body.trim());
         if body.is_empty() {
             continue;
         }

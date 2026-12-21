@@ -216,7 +216,7 @@ impl<'p> Bundle<'p> {
             super::inline::append_note_definition(
                 &mut output,
                 *key,
-                super::inline::word_note_body(&body),
+                super::inline::strip_note_separator(body.trim_end()),
             );
         }
         Ok(output)
