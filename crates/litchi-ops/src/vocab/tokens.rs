@@ -2014,6 +2014,7 @@ pub mod style {
     pub use super::ThemeFont;
     pub use super::Type;
     pub use super::Underline;
+    pub use super::VertAlign;
 }
 
 pub mod tab {
