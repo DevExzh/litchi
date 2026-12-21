@@ -1350,3 +1350,21 @@ fn script_and_underline_use_the_run_span() {
     assert_eq!(prop(&file, r, "superscript"), None);
     assert_eq!(body_texts(&file), original);
 }
+
+#[test]
+fn underline_readback_tracks_replaced_utf16_ranges() {
+    use litchi_ops::Key;
+    let original = open_bytes(rich_doc()).unwrap();
+    let edited = original
+        .set(
+            "/body/p[2] > r",
+            props! { Key::wire("text") => "Ω🌳", Key::wire("underline") => "double" },
+        )
+        .unwrap();
+    let saved = reopen(&edited);
+    assert_eq!(text(&saved, "/body/p[2]"), "Ω🌳Ω🌳Ω🌳");
+    for index in 1..=3 {
+        let run = format!("/body/p[2]/r[{index}]");
+        assert_eq!(prop(&saved, &run, "underline").as_deref(), Some("double"));
+    }
+}
