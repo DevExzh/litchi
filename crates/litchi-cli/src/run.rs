@@ -284,11 +284,10 @@ fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8
     if args.hard_breaks {
         options.line_break_style = LineBreakStyle::Hard;
     }
-    let export = MarkdownExport {
-        external_images: args.output.is_some(),
-        omit_empty: !args.keep_empty,
-        convert_image: (!args.no_convert_images).then_some(crate::markdown::convert_image),
-    };
+    let mut export = MarkdownExport::new();
+    export.external_images = args.output.is_some();
+    export.omit_empty = !args.keep_empty;
+    export.convert_image = (!args.no_convert_images).then_some(crate::markdown::convert_image);
     let output = crate::limits::open(&args.file)?.export_markdown(&options, &export)?;
     if let Some(path) = &args.output {
         let path = crate::markdown::save(path, &output, !args.no_pack, args.force)?;

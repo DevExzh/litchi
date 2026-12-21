@@ -52,13 +52,22 @@ pub type ImageConverter = fn(&str, &[u8]) -> Option<(&'static str, Vec<u8>)>;
 
 /// How a whole-file Markdown export handles embedded resources.
 #[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
 pub struct MarkdownExport {
     /// Collect images as relative files under `assets/` instead of data URIs.
     pub external_images: bool,
-    /// Omit missing images and links without visible text. Keep the label of a targetless link.
+    /// Omit unlabeled missing images and links without visible text. Keep the label of a targetless link.
     pub omit_empty: bool,
     /// Optional image conversion before encoding or collecting the image.
     pub convert_image: Option<ImageConverter>,
+}
+
+impl MarkdownExport {
+    /// Start with inline images, no conversion and empty elements preserved.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
 }
 
 /// The document and the files its generated image links reference.

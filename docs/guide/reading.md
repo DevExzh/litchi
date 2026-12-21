@@ -333,11 +333,9 @@ use litchi::markdown::{MarkdownExport, MarkdownOptions};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ole/doc/PngPicture.doc")?;
-    let export = MarkdownExport {
-        external_images: true,
-        omit_empty: true,
-        ..Default::default()
-    };
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_empty = true;
     let result = file.export_markdown(&MarkdownOptions::new(), &export)?;
     let (path, bytes) = &result.assets[0];
     assert!(result.text.contains(path));
