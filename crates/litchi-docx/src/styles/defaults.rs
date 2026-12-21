@@ -54,7 +54,7 @@ impl Catalog {
             let scope = child.or(defaults).unwrap_or(0);
             let element_prefix = &tree.elements[scope].prefix;
             let mut bindings = tree.bindings(scope);
-            let (prefix, declaration) = property_prefix(element_prefix, &mut bindings)?;
+            let (prefix, declaration) = part_scan::property_prefix(element_prefix, &mut bindings)?;
             let inner = child.map_or(&[][..], |index| {
                 let element = &tree.elements[index];
                 &xml[element.tag_end..element.close]
@@ -150,38 +150,6 @@ fn fill(xml: &[u8], element: &Element, local: &str, content: &[u8]) -> Vec<u8> {
 fn fragment(xml: &[u8], tree: &Tree, index: usize, tag: &str) -> Vec<u8> {
     let element = &tree.elements[index];
     wrap(&element.prefix, tag, &xml[element.tag_end..element.close])
-}
-
-// A default namespace applies to elements only. The property splicer needs
-// a named binding for attributes such as w:val, even on an unprefixed part.
-fn property_prefix(
-    prefix: &[u8],
-    bindings: &mut part_scan::Bindings,
-) -> Result<(Vec<u8>, Option<String>)> {
-    if !prefix.is_empty() {
-        return Ok((prefix.to_vec(), None));
-    }
-    let (_, namespace) = bindings
-        .iter()
-        .find(|(name, _)| name.is_none())
-        .ok_or_else(|| Error::InvalidFormat("missing default Word namespace".into()))?;
-    if let Some((Some(name), _)) = bindings
-        .iter()
-        .find(|(name, uri)| name.is_some() && uri == namespace)
-    {
-        return Ok((name.clone(), None));
-    }
-    let mut name = String::from("w");
-    while bindings
-        .iter()
-        .any(|(bound, _)| bound.as_deref() == Some(name.as_bytes()))
-    {
-        name.push('w');
-    }
-    let declaration = format!(r#" xmlns:{name}="{}""#, String::from_utf8_lossy(namespace));
-    let prefix = name.into_bytes();
-    bindings.push((Some(prefix.clone()), namespace.clone()));
-    Ok((prefix, Some(declaration)))
 }
 
 // Keep this scan out of ordinary style lookups. A foreign element with the

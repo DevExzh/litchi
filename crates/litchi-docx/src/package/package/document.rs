@@ -365,9 +365,12 @@ impl Package {
         if patch.is_noop() {
             return Ok(candidate);
         }
-        // Protection and tracked revisions refuse a changed publication here
-        // exactly as they do on the source-backed publisher.
-        crate::source_backed::document_policy::validate_changed_owned_document(&self.opc)?;
+        if let Err(error) = self.check_document_edit_policy()
+            && (self.check_revision_review_policy().is_err()
+                || !patch.disables_tracking(&self.opc)?)
+        {
+            return Err(error.into());
+        }
         // A commit that proved its candidate's exact allocation to the
         // writer's source audit publishes that allocation with the proof: the
         // writer then does not audit those bytes again, and the part shares the

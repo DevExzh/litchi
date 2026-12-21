@@ -18,8 +18,9 @@ use crate::header_footer::{Kind, Role};
 use crate::part_scan::{self, Child, Tree, escape, qualified, splice_error};
 use crate::properties;
 
-const WORD_NAMESPACE: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const STRICT_WORD_NAMESPACE: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+pub(super) const WORD_NAMESPACE: &str =
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const STRICT_WORD_NAMESPACE: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const RELATIONSHIPS_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT_RELATIONSHIPS_NAMESPACE: &str =
@@ -51,8 +52,8 @@ const SECTION_ORDER: &[&str] = &[
     "sectPrChange",
 ];
 
-/// The `CT_Settings` children, in schema order.
-const SETTINGS_ORDER: &[&str] = &[
+/// The `CT_Settings` sequence (ECMA-376 §17.15.1, Annex A).
+pub(super) const SETTINGS_ORDER: &[&str] = &[
     "writeProtection",
     "view",
     "zoom",

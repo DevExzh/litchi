@@ -678,17 +678,7 @@ fn inspect_track_revisions(
         ));
     }
     let value = word_attribute_value(element, b"val", decoder, resolver)?;
-    let enabled = match value.as_deref() {
-        None => true,
-        Some("true" | "1" | "on") => true,
-        Some("false" | "0" | "off") => false,
-        Some(value) => {
-            return Err(Error::InvalidFormat(format!(
-                "invalid Word on/off value '{value}'"
-            )));
-        },
-    };
-    *track_revisions = Some(enabled);
+    *track_revisions = Some(crate::settings::DocumentSettings::toggle(value.as_deref())?);
     Ok(())
 }
 
@@ -713,10 +703,8 @@ fn word_attribute_value(
             continue;
         }
         let (namespace, _) = resolver.resolve_attribute(attribute.key);
-        let is_word_attribute = is_wordprocessing_namespace(&namespace)
-            || matches!(namespace, ResolveResult::Unbound)
-            || matches!(namespace, ResolveResult::Unknown(prefix) if prefix.as_slice() == b"w");
-        if !is_word_attribute {
+        // A default namespace applies to trackRevisions, never to a bare val.
+        if !is_wordprocessing_namespace(&namespace) {
             continue;
         }
         if value.is_some() {
