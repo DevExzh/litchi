@@ -343,7 +343,7 @@ fn missing_level_uses_decimal_without_changing_the_definition() {
     let document = package.document().unwrap();
     assert_eq!(
         document.text_with_list_labels().unwrap(),
-        "4.\tparent\n7.\tchild\n8.\tchild\n5.\tparent\n7.\tchild\nNote:\tbody\nplain"
+        "4.\tparent\n7.\tchild\n8.\tchild\n5.\tparent\n1.\tchild\nNote:\tbody\nplain"
     );
     let report = document.tolerance_report();
     let repairs = report

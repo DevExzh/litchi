@@ -96,6 +96,11 @@ impl OpaqueInline {
             InlineKind::BidiOverride => b"bdo",
             _ => return Ok(None),
         };
+        self.parse_children(root, &[b"smartTagPr", b"customXmlPr", b"fldData"])
+            .map(Some)
+    }
+
+    fn parse_children(&self, root: &[u8], properties: &[&[u8]]) -> Result<Vec<Inline>> {
         let source = self.xml_ref();
         let lease;
         let recovered;
@@ -107,13 +112,7 @@ impl OpaqueInline {
             lease.check()?;
             &recovered
         };
-        super::codec::parse_inlines(
-            source,
-            inherited,
-            root,
-            &[b"smartTagPr", b"customXmlPr", b"fldData"],
-        )
-        .map(Some)
+        super::codec::parse_inlines(source, inherited, root, properties)
     }
 
     /// [`Self::children`] with hyperlinks resolved, as
@@ -141,16 +140,53 @@ impl OpaqueInline {
 }
 
 fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<InlineHyperlink> {
+    let (mut hyperlink, check_children) = direct_hyperlink(opaque, rels)?;
+    if check_children {
+        // Resolve namespace aliases and retain the physical position of
+        // each nested link without flattening it into the outer run list.
+        let mut before = 0;
+        for child in opaque.parse_children(b"hyperlink", &[])? {
+            match child {
+                Inline::Run(_) => before += 1,
+                Inline::Unknown(child) if child.is_word_hyperlink() => {
+                    hyperlink
+                        .nested
+                        .push((before, parse_hyperlink(&child, rels)?));
+                },
+                Inline::Unknown(child) if child.kind() == InlineKind::Math => {},
+                Inline::Unknown(child) if child.kind() == InlineKind::ProofError => {
+                    // Compatibility processing can expand an empty marker
+                    // to paired tags. Only an empty marker is invisible.
+                    let mut reader = Reader::from_reader(child.xml_bytes());
+                    if !matches!(reader.read_event(), Ok(Event::Empty(_)))
+                        && !matches!(reader.read_event(), Ok(Event::End(_)))
+                    {
+                        hyperlink.other_content = true;
+                    }
+                },
+                _ => hyperlink.other_content = true,
+            }
+        }
+    }
+    Ok(hyperlink)
+}
+
+/// Read the link and its direct runs, flagging children that need
+/// namespace-aware classification in the enclosing paragraph's scope.
+fn direct_hyperlink(
+    opaque: &OpaqueInline,
+    rels: &Relationships,
+) -> Result<(InlineHyperlink, bool)> {
     let source = opaque.xml_ref();
     let xml = source.bytes();
-    let mut links = Hyperlink::extract_from_paragraph(xml, rels)?;
-    if links.len() != 1 {
-        return Err(crate::Error::InvalidFormat(format!(
-            "direct hyperlink child resolved to {} hyperlinks",
-            links.len()
-        )));
-    }
-    let link = links.remove(0);
+    // The first link is the physical root. Its descendants have their
+    // own targets and do not contribute direct runs or edit positions.
+    let links = Hyperlink::extract_from_paragraph(xml, rels)?;
+    let nested_markup = links.len() > 1;
+    let link = links
+        .into_iter()
+        .next()
+        .ok_or_else(|| crate::Error::InvalidFormat("hyperlink XML has no root".into()))?;
     let mut reader = Reader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -165,6 +201,7 @@ fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<Inline
     let mut equations = Vec::new();
     let mut equation = None::<(usize, usize)>;
     let mut other_content = false;
+    let mut check_children = false;
     let mut saw_root = false;
 
     loop {
@@ -210,6 +247,9 @@ fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<Inline
                     } else if element.local_name().as_ref() == b"oMath" {
                         has_unmodeled_content = true;
                         equation = Some((start, depth));
+                    } else if matches!(element.local_name().as_ref(), b"hyperlink" | b"proofErr") {
+                        has_unmodeled_content = true;
+                        check_children = true;
                     } else {
                         has_unmodeled_content = true;
                         other_content = true;
@@ -226,6 +266,9 @@ fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<Inline
                     } else if element.local_name().as_ref() == b"oMath" {
                         has_unmodeled_content = true;
                         equations.push((runs.len(), retained_xml(source, start, end)?));
+                    } else if element.local_name().as_ref() == b"proofErr" {
+                        has_unmodeled_content = true;
+                        check_children = true;
                     } else {
                         has_unmodeled_content = true;
                         other_content = true;
@@ -289,14 +332,16 @@ fn parse_hyperlink(opaque: &OpaqueInline, rels: &Relationships) -> Result<Inline
             run.namespaces = Some(std::sync::Arc::clone(scope));
         }
     }
-    Ok(InlineHyperlink::new(
+    let hyperlink = InlineHyperlink::new(
         link,
         runs,
         target_frame,
         document_location,
         has_unmodeled_content,
+        nested_markup,
     )
-    .with_equations(equations, other_content))
+    .with_equations(equations, other_content);
+    Ok((hyperlink, check_children))
 }
 
 /// The self-contained XML of `source[start..end]`.

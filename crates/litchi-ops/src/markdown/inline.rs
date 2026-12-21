@@ -427,6 +427,15 @@ impl NoteKey {
     }
 }
 
+/// Word separates the note mark from the body with layout whitespace.
+/// The paragraph writer may have escaped the first tab or space.
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(super) fn strip_note_separator(body: &str) -> &str {
+    body.strip_prefix("&#9;")
+        .or_else(|| body.strip_prefix("&#32;"))
+        .map_or(body, str::trim_start)
+}
+
 /// Append the note definition `[^label]: body` to `output`, with the body's
 /// continuation lines indented by four spaces so that they stay inside it.
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
