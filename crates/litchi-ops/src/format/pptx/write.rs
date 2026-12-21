@@ -378,6 +378,9 @@ impl Pptx {
         if let Some(commit) = self.try_set_root_theme(&target, &props, total, request)? {
             return Ok(commit);
         }
+        if let Some(commit) = self.try_set_settings(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }

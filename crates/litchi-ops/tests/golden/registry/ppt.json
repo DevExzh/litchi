@@ -212,6 +212,11 @@
             "grayscale",
             "color"
           ],
+          "valueAliases": {
+            "bw": "blackAndWhite",
+            "clr": "color",
+            "gray": "grayscale"
+          },
           "add": false,
           "set": true,
           "get": true

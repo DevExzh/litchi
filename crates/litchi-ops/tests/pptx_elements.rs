@@ -750,3 +750,98 @@ fn shape_run_picture_and_group_links_as_properties() {
         assert_eq!(prop(&file, "/slide[1]/group[1]/shape[1]", "link"), None);
     }
 }
+
+#[test]
+fn presentation_settings_round_trip_for_both_owners() {
+    use litchi_ops::props::wire_entries;
+    let edits = [
+        "slideSize=a4",
+        "firstSlideNum=10",
+        "compatMode=true",
+        "rtl=true",
+        "removePersonalInfo=true",
+        "print.what=handouts",
+        "print.colorMode=grayscale",
+        "print.frameSlides=true",
+        "print.hiddenSlides=true",
+        "print.scaleToFitPaper=false",
+        "show.loop=true",
+        "show.narration=false",
+        "show.animation=false",
+        "show.useTimings=true",
+        "title=New",
+        "theme.font.minor.latin=Cambria",
+    ];
+    for source in owners(&deck()) {
+        let original = source.to_bytes().unwrap();
+        let updated = source.set("/", wire_entries(&edits[..])).unwrap();
+        let bytes = updated.to_bytes().unwrap();
+        assert_eq!(source.to_bytes().unwrap(), original);
+        for file in [&updated, &reopen(&updated)] {
+            for (key, expected) in [
+                ("slideSize", "a4"),
+                ("firstSlideNum", "10"),
+                ("compatMode", "true"),
+                ("direction", "rtl"),
+                ("removePersonalInfo", "true"),
+                ("print.what", "handouts1"),
+                ("print.colorMode", "gray"),
+                ("print.frameSlides", "true"),
+                ("print.hiddenSlides", "true"),
+                ("print.scaleToFitPaper", "false"),
+                ("show.loop", "true"),
+                ("show.narration", "false"),
+                ("show.animation", "false"),
+                ("show.useTimings", "true"),
+                ("title", "New"),
+                ("defaultFont", "Cambria"),
+            ] {
+                assert_eq!(prop(file, "/", key).as_deref(), Some(expected), "{key}");
+            }
+            assert_eq!(prop(file, "/", "rtl"), None);
+            assert_eq!(
+                file.set("/", wire_entries(&edits[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+        let height = prop(&updated, "/", "slideHeight");
+        let custom = updated
+            .set("/", wire_entries(&["slideWidth=720pt", "rtl=false"][..]))
+            .unwrap();
+        assert_eq!(prop(&custom, "/", "slideSize").as_deref(), Some("custom"));
+        assert_eq!(prop(&custom, "/", "slideHeight"), height);
+        assert_eq!(prop(&custom, "/", "direction"), None);
+        let custom = custom
+            .set("/", wire_entries(&["slideHeight=6858000"][..]))
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&custom), "/", "slideSize").as_deref(),
+            Some("custom")
+        );
+        for invalid in [
+            "slideWidth=914399",
+            "slideHeight=51206401",
+            "slideSize=huge",
+            "print.what=handouts7",
+            "print.colorMode=red",
+            "firstSlideNum=-1",
+            "firstSlideNum=10000",
+        ] {
+            assert!(
+                source
+                    .set("/", wire_entries(&["title=Ignored", invalid][..]))
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(
+            source
+                .set("/", wire_entries(&["slideSize=standard", "width=4in"][..]))
+                .is_err()
+        );
+        assert_eq!(source.to_bytes().unwrap(), original);
+    }
+}

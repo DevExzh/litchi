@@ -174,6 +174,12 @@ token_enum! {
         Grayscale => "grayscale",
         /// `color`
         Color => "color",
+        /// `clr`
+        Clr => "clr",
+        /// `gray`
+        Gray => "gray",
+        /// `bw`
+        Bw => "bw",
     }
 }
 token_enum! {

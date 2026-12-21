@@ -99,6 +99,23 @@ fn every_route(name: &str) -> Vec<(&'static str, Pptx)> {
     routes
 }
 
+#[test]
+fn theme_parse_failure_is_cached_without_hiding_the_direct_read_error() {
+    for (route, file) in every_route("sample.pptx") {
+        let first = file.presentation_theme().unwrap_err();
+        assert_eq!(first.code(), Code::InvalidValue, "{route}");
+        assert!(matches!(file.0.theme.get(), Some(Err(_))), "{route}");
+        let again = file.presentation_theme().unwrap_err();
+        assert!(
+            std::ptr::addr_eq(
+                std::error::Error::source(&first).unwrap(),
+                std::error::Error::source(&again).unwrap()
+            ),
+            "{route}"
+        );
+    }
+}
+
 // ---- leaf expectations (the computations the facade wraps) --------------
 //
 // `litchi::Presentation` cannot be called from here (no `litchi` dependency),
