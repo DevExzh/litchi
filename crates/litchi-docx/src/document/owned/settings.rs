@@ -2,8 +2,10 @@
 
 use super::super::{Error, Refusal, Result};
 use super::{Edit, stories::SETTINGS_ORDER};
-use crate::part_scan::{self, Child, Tree, on_off, rewrite_children};
-use crate::settings::{COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI, ProtectionType};
+use crate::part_scan::{self, Child, Tree, rewrite_children};
+use crate::settings::{
+    COMPATIBILITY_MODE_SETTING_NAME, COMPATIBILITY_SETTING_URI, DocumentSettings, ProtectionType,
+};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 
 const STRICT_SETTINGS: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/settings";
@@ -25,6 +27,12 @@ const FLAGS: &[&str] = &[
     "removeDateAndTime",
     "printFormsData",
 ];
+
+const READ_ONLY: &[&str] = &["bookFoldRevPrinting", "doNotDisplayPageBoundaries"];
+
+fn flag_names() -> impl Iterator<Item = &'static str> {
+    FLAGS.iter().chain(READ_ONLY).copied()
+}
 
 /// One document preference. Flags only change Word's instructions for the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +73,7 @@ fn checked_mode(mode: Option<i32>) -> crate::Result<i32> {
 /// Direct settings in the related settings part, without applying defaults.
 #[derive(Debug, Default)]
 pub struct Preferences {
-    flags: Vec<(&'static str, bool)>,
+    flags: [Option<bool>; FLAGS.len() + READ_ONLY.len()],
     /// Character compression token.
     pub character_spacing: Option<String>,
     /// The value of the named compatibility setting.
@@ -74,17 +82,14 @@ pub struct Preferences {
     pub book_fold_printing_sheets: Option<i64>,
     /// Editing restriction declared by documentProtection.
     pub protection: Option<ProtectionType>,
-    /// OfficeCLI's projection of enforcement, independent of edit admission.
+    /// Whether document protection is enforced by the package edit policy.
     pub protection_enforced: bool,
 }
 
 impl Preferences {
     /// The explicit value of an on/off setting, by XML local name.
     pub fn flag(&self, name: &str) -> Option<bool> {
-        self.flags
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, on)| *on)
+        self.flags[flag_names().position(|key| key == name)?]
     }
 
     pub(crate) fn target(
@@ -102,25 +107,26 @@ impl Preferences {
         let attr = |i, key: &[u8]| attribute(&tree, i, key).map(|(_, v)| v);
         let child = |name: &[u8]| tree.child(0, name);
         let val = |name: &[u8]| attr(child(name)?, b"val");
-        let protection = child(b"documentProtection");
-        let edit = protection.and_then(|i| attr(i, b"edit"));
-        let mode = tree
-            .child(0, b"compat")
-            .and_then(|i| tree.child(i, b"compatSetting"));
-        let flags = FLAGS
-            .iter()
-            .chain(["bookFoldRevPrinting", "doNotDisplayPageBoundaries"].iter())
-            .filter_map(|&key| Some((key, on_off(attr(child(key.as_bytes())?, b"val"))?)))
-            .collect();
+        let (protection, protection_enforced) = match child(b"documentProtection") {
+            Some(i) => {
+                DocumentSettings::protection_values(attr(i, b"edit"), attr(i, b"enforcement"))?
+            },
+            None => (None, false),
+        };
+        let mode = child(b"compat").and_then(|i| mode_entry(&tree, i));
+        let mut flags = [None; FLAGS.len() + READ_ONLY.len()];
+        for (flag, key) in flags.iter_mut().zip(flag_names()) {
+            if let Some(i) = child(key.as_bytes()) {
+                *flag = DocumentSettings::toggle(attr(i, b"val")).ok();
+            }
+        }
         Ok(Self {
             flags,
             character_spacing: val(b"characterSpacingControl").map(str::to_owned),
             compatibility_mode: mode.and_then(|i| attr(i, b"val")).map(str::to_owned),
             book_fold_printing_sheets: val(b"bookFoldPrintingSheets").and_then(|s| s.parse().ok()),
-            protection: edit.and_then(ProtectionType::from_xml),
-            protection_enforced: protection
-                .and_then(|i| attr(i, b"enforcement"))
-                .map_or(edit.is_some(), |v| on_off(Some(v)) == Some(true)),
+            protection,
+            protection_enforced,
         })
     }
 }
@@ -162,6 +168,16 @@ fn attribute<'a>(tree: &'a Tree, i: usize, key: &[u8]) -> Option<(&'a str, &'a s
         })
 }
 
+fn mode_entry(tree: &Tree, compat: usize) -> Option<usize> {
+    crate::settings::compatibility_mode_entry(tree.children(compat).filter_map(|i| {
+        let e = &tree.elements[i];
+        if !e.is(b"compatSetting") {
+            return None;
+        }
+        Some((attribute(tree, i, b"name")?.1, i))
+    }))
+}
+
 fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
     let mut tree = if styles {
         part_scan::scan_qualified(xml, 4, |name| name == b"docDefaults")?
@@ -170,11 +186,7 @@ fn scan(xml: &[u8], styles: bool) -> crate::Result<Tree> {
     };
     for i in 0..tree.elements.len() {
         let e = &tree.elements[i];
-        if (!matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary") && !word(&tree, i, &e.prefix))
-            || (e.is(b"compatSetting")
-                && attribute(&tree, i, b"name").map(|(_, v)| v)
-                    != Some(COMPATIBILITY_MODE_SETTING_NAME))
-        {
+        if !matches!(e.local.as_ref(), b"mathPr" | b"schemaLibrary") && !word(&tree, i, &e.prefix) {
             tree.elements[i].local = Box::default();
         }
     }
@@ -292,7 +304,7 @@ fn settings_xml(
     changes: &[(&'static str, Option<String>)],
     mode: Option<&str>,
 ) -> crate::Result<Vec<u8>> {
-    let tree = scan(xml, false)?;
+    let mut tree = scan(xml, false)?;
     let mut children = Vec::new();
     for &(local, ref value) in changes.iter().rev() {
         if children.iter().any(|e: &Child| e.local == local) {
@@ -305,6 +317,14 @@ fn settings_xml(
         // CT_Compat ends with a repeatable compatSetting. Select by name,
         // preserving the other entries and all compatibility flags.
         let compat = tree.child(0, b"compat");
+        if let Some(at) = compat {
+            let selected = mode_entry(&tree, at);
+            for (i, e) in tree.elements.iter_mut().enumerate() {
+                if e.is(b"compatSetting") && Some(i) != selected {
+                    e.local = Box::default();
+                }
+            }
+        }
         let local = "compatSetting";
         let bytes = leaf(xml, &tree, compat.unwrap_or(0), local, Some(mode))?;
         let entry = Child { local, bytes };
@@ -417,7 +437,9 @@ fn leaf(
         let val = value.unwrap_or("0");
         let old_val = val_attr.map(|(_, v)| v);
         let toggle = FLAGS.contains(&local) || PARAGRAPH_FLAGS.contains(&local);
-        if old_val == Some(val) || (toggle && on_off(old_val) == Some(val != "0")) {
+        if old_val == Some(val)
+            || (toggle && DocumentSettings::toggle(old_val).ok() == Some(val != "0"))
+        {
             return Ok(Some(xml[e.start..e.end].to_vec()));
         }
         // A plain false flag is removed. Preserve any extension payload on
@@ -507,16 +529,8 @@ impl super::super::Patch {
         if before.as_slice() != source {
             return Ok(false);
         }
-        let tree = scan(source, false)?;
-        let Some(i) = tree.child(0, b"trackRevisions") else {
-            return Ok(false);
-        };
-        let bytes = leaf(source, &tree, 0, "trackRevisions", None)?;
-        let e = &tree.elements[i];
-        Ok(after
-            .strip_prefix(&before[..e.start])
-            .and_then(|tail| tail.strip_suffix(&before[e.end..]))
-            == Some(bytes.as_deref().unwrap_or_default()))
+        let disabled = settings_xml(source, &[("trackRevisions", None)], None)?;
+        Ok(disabled == **after)
     }
 }
 
@@ -632,6 +646,19 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("11, 12, 14 or 15"));
+    }
+
+    #[test]
+    fn bare_protection_marker_matches_edit_admission() {
+        let mut edit = crate::Package::new().unwrap().edit().unwrap();
+        let (name, _) = edit.related_part(rt::SETTINGS).unwrap().unwrap();
+        let xml = format!(r#"<w:settings xmlns:w="{W}"><w:documentProtection/></w:settings>"#);
+        edit.replace_part(&name, xml.into_bytes()).unwrap();
+        let package = edit.commit().unwrap().into_package();
+        let prefs = package.preferences().unwrap();
+        assert_eq!(prefs.protection, None);
+        assert!(prefs.protection_enforced);
+        assert!(package.check_document_edit_policy().is_err());
     }
 
     #[test]
