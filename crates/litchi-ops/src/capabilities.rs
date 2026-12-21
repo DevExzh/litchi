@@ -3335,6 +3335,7 @@ impl Element {
                     self.data().canonical,
                     "workbook"
                         | "table"
+                        | "pivottable"
                         | "cell"
                         | "range"
                         | "sheet"
