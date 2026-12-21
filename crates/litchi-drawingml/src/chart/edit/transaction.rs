@@ -271,6 +271,18 @@ impl Edit {
         self.apply(candidate)
     }
 
+    /// Format one series by stable index or all applicable series when the index is absent.
+    ///
+    /// # Errors
+    /// Returns an error for an unsupported or ambiguous selection or invalid formatting.
+    pub fn format_series(
+        &mut self,
+        index: Option<u32>,
+        change: super::SeriesFormat,
+    ) -> Result<&mut Self> {
+        self.apply(codec::series::apply(&self.working_xml, index, change)?)
+    }
+
     /// Replace the values of a series selected by its stable index (its Y
     /// values for a scatter or bubble series).
     ///
@@ -285,6 +297,15 @@ impl Edit {
     pub fn set_series_values(&mut self, series_index: u32, values: &[f64]) -> Result<&mut Self> {
         let candidate = codec::set_series_values(&self.working_xml, series_index, values)?;
         self.apply(candidate)
+    }
+
+    /// Replace one series’ categories or numeric X coordinates with literal points.
+    /// The other series keep their shared worksheet references.
+    ///
+    /// # Errors
+    /// Returns an error for invalid labels, a missing series, or extended category data.
+    pub fn set_series_categories(&mut self, index: u32, labels: &[String]) -> Result<&mut Self> {
+        self.apply(codec::series_categories(&self.working_xml, index, labels)?)
     }
 
     /// Replace the category labels of every series (the X values of

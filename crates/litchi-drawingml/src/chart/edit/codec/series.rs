@@ -1,0 +1,388 @@
+//! Apply one property across a plot in one pass over its XML ranges.
+use super::super::SeriesFormat;
+use super::*;
+use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
+use NamespaceKind::{Chart, Drawing};
+
+// ECMA-376 Part 1 §21.2. The union of the series sequences is ordered
+// consistently. Each family admits only a subset of these children.
+fn sequence(parent: &[u8]) -> &'static str {
+    match parent {
+        b"ser" => {
+            "idx order tx spPr invertIfNegative pictureOptions marker explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
+        },
+        b"marker" => "symbol size spPr extLst",
+        b"spPr" => {
+            "xfrm prstGeom custGeom noFill solidFill gradFill blipFill pattFill grpFill ln effectLst effectDag scene3d sp3d extLst"
+        },
+        b"ln" => {
+            "noFill solidFill gradFill pattFill prstDash custDash round bevel miter headEnd tailEnd extLst"
+        },
+        b"effectLst" => "blur fillOverlay glow innerShdw outerShdw prstShdw reflection softEdge",
+        _ => "",
+    }
+}
+
+struct Update<'a> {
+    xml: &'a [u8],
+    doc: &'a Document,
+    chart: Vec<u8>,
+    drawing: Vec<u8>,
+}
+
+impl Update<'_> {
+    // Restrict searches to direct children in the selected subtree. In
+    // particular, never select a second series inside an extension.
+    fn children(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        (id + 1..self.doc.nodes.len())
+            .take_while(move |&i| self.doc.node(i).start < self.doc.node(id).end)
+            .filter(move |&i| self.doc.node(i).parent == Some(id))
+    }
+
+    fn find(&self, id: usize, name: &str, ns: NamespaceKind) -> Option<usize> {
+        self.children(id).find(|&i| {
+            self.doc.node(i).local == name.as_bytes()
+                && self.doc.matches_namespace(self.doc.node(i), ns)
+        })
+    }
+
+    fn patch(&self, ser: usize, change: SeriesFormat) -> Result<Option<(Range<usize>, String)>> {
+        use SeriesFormat as F;
+        let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
+        let family = self.doc.node(group).local.as_slice();
+        let line = matches!(family, b"lineChart" | b"scatterChart");
+        let supported = match change {
+            F::Marker(_) | F::MarkerSize(_) | F::MarkerColor(_) => {
+                line || matches!(family, b"radarChart" | b"line3DChart")
+            },
+            F::Smooth(_) => line,
+            F::Invert(_) => matches!(family, b"barChart" | b"bar3DChart" | b"bubbleChart"),
+            F::Trend(_) | F::ErrorBars(_) => {
+                line || matches!(family, b"areaChart" | b"barChart" | b"bubbleChart")
+            },
+            _ => true,
+        };
+        if !supported {
+            return Ok(None);
+        }
+        let c = |name: &str, v: &str| element(&self.chart, name, &format!(r#" val="{v}""#), "");
+        let a = |name: &str, attr: &str, body: &str| element(&self.drawing, name, attr, body);
+        let color = |rgb: crate::color::Rgb| {
+            a(
+                "solidFill",
+                "",
+                &a("srgbClr", &format!(r#" val="{rgb}""#), ""),
+            )
+        };
+        let mut body = String::new();
+        let mut attr = "val";
+        let mut value = String::new();
+        let mut clear = false;
+        let path = match change {
+            F::Marker(v) => {
+                value = v.xml_value().into();
+                "marker symbol"
+            },
+            F::MarkerSize(v @ 2..=72) => {
+                value = v.to_string();
+                "marker size"
+            },
+            F::MarkerColor(v) => {
+                body = color(v);
+                "marker spPr solidFill"
+            },
+            F::Width(v @ 1..=20_116_800) => {
+                attr = "w";
+                value = v.to_string();
+                "spPr ln"
+            },
+            F::Dash(v) => {
+                value = v.as_str().into();
+                "spPr ln prstDash"
+            },
+            F::Outline(v) => {
+                body = v.map_or_else(|| a("noFill", "", ""), color);
+                "spPr ln solidFill"
+            },
+            F::Smooth(v) => {
+                value = u8::from(v).to_string();
+                "smooth"
+            },
+            F::Invert(v) => {
+                value = u8::from(v).to_string();
+                "invertIfNegative"
+            },
+            F::Alpha(v @ 0..=100_000) => {
+                value = v.to_string();
+                if line || matches!(family, b"line3DChart" | b"stockChart") {
+                    "spPr ln solidFill schemeClr alpha"
+                } else {
+                    "spPr solidFill schemeClr alpha"
+                }
+            },
+            F::Shadow(shadow) => {
+                if let Some((rgb, blur, dist, dir, opacity)) = shadow {
+                    if opacity > 100_000 || dir >= 21_600_000 {
+                        return Err(invalid());
+                    }
+                    let alpha = a("alpha", &format!(r#" val="{opacity}""#), "");
+                    let clr = a("srgbClr", &format!(r#" val="{rgb}""#), &alpha);
+                    body = a(
+                        "outerShdw",
+                        &format!(r#" blurRad="{blur}" dist="{dist}" dir="{dir}" rotWithShape="0""#),
+                        &clr,
+                    );
+                } else {
+                    clear = true;
+                }
+                "spPr effectLst outerShdw"
+            },
+            F::ErrorBars(bars) => {
+                if let Some((kind, n)) = bars {
+                    if !n.is_finite() || n < 0.0 {
+                        return Err(invalid());
+                    }
+                    let ty = match kind {
+                        Bars::Fixed => "fixedVal",
+                        Bars::Percentage => "percentage",
+                        Bars::StdDev => "stdDev",
+                        Bars::StdErr => "stdErr",
+                        Bars::Custom => return Err(invalid()),
+                    };
+                    let horizontal = self.find(group, "barDir", Chart).is_some_and(|i| {
+                        self.doc
+                            .attribute_from(self.xml, i, b"val")
+                            .ok()
+                            .flatten()
+                            .as_deref()
+                            == Some(b"bar")
+                    });
+                    let mut fields = c("errDir", if horizontal { "x" } else { "y" })
+                        + &c("errBarType", "both")
+                        + &c("errValType", ty);
+                    if kind != Bars::StdErr {
+                        fields += &c("val", &n.to_string());
+                    }
+                    body = element(&self.chart, "errBars", "", &fields);
+                } else {
+                    clear = true;
+                }
+                "errBars"
+            },
+            F::Trend(trend) => {
+                if let Some((kind, n, f, b)) = trend {
+                    if !f.is_finite() || !b.is_finite() || f < 0.0 || b < 0.0 {
+                        return Err(invalid());
+                    }
+                    let ty = match kind {
+                        Trend::Linear => "linear",
+                        Trend::Logarithmic => "log",
+                        Trend::Exponential => "exp",
+                        Trend::Polynomial if (2..=6).contains(&n) => "poly",
+                        Trend::Power => "power",
+                        Trend::MovingAverage if (2..=255).contains(&n) => "movingAvg",
+                        _ => return Err(invalid()),
+                    };
+                    let mut fields = c("trendlineType", ty);
+                    if kind == Trend::Polynomial {
+                        fields += &c("order", &n.to_string());
+                    }
+                    if kind == Trend::MovingAverage {
+                        fields += &c("period", &n.to_string());
+                    }
+                    if f > 0.0 {
+                        fields += &c("forward", &f.to_string());
+                    }
+                    if b > 0.0 {
+                        fields += &c("backward", &b.to_string());
+                    }
+                    body = element(&self.chart, "trendline", "", &fields);
+                } else {
+                    clear = true;
+                }
+                "trendline"
+            },
+            _ => return Err(invalid()),
+        };
+        let mut parent = ser;
+        let mut parts = path.split_ascii_whitespace().peekable();
+        while let Some(name) = parts.next() {
+            let last = parts.peek().is_none();
+            let p = self.doc.node(parent);
+            let ns = if matches!(p.local.as_slice(), b"ser" | b"marker") {
+                Chart
+            } else {
+                Drawing
+            };
+            let mut matching = self.children(parent).filter(|&i| {
+                let node = self.doc.node(i);
+                self.doc.matches_namespace(node, ns)
+                    && match name {
+                        "schemeClr" => matches!(
+                            node.local.as_slice(),
+                            b"schemeClr"
+                                | b"srgbClr"
+                                | b"sysClr"
+                                | b"prstClr"
+                                | b"scrgbClr"
+                                | b"hslClr"
+                        ),
+                        "solidFill" => FILLS.contains(&node.local.as_slice()),
+                        "prstDash" => matches!(node.local.as_slice(), b"prstDash" | b"custDash"),
+                        _ => node.local == name.as_bytes(),
+                    }
+            });
+            if let Some(i) = matching.next() {
+                let node = self.doc.node(i);
+                if matching.next().is_some() {
+                    return Err(invalid());
+                }
+                if !last {
+                    if name == "solidFill" && node.local != b"solidFill" {
+                        return Err(invalid());
+                    }
+                    parent = i;
+                    continue;
+                }
+                if body.is_empty() && !clear && node.local == name.as_bytes() {
+                    if let Some(old) = self.doc.find_attribute(self.xml, i, attr.as_bytes())? {
+                        if old.value == value.as_bytes()
+                            || value
+                                .parse::<u32>()
+                                .is_ok_and(|n| parse_u32(&old.value).ok() == Some(n))
+                        {
+                            return Ok(Some((0..0, String::new())));
+                        }
+                        return Ok(Some((old.value_range, value)));
+                    }
+                    let end = node.open_end - if node.is_empty() { 2 } else { 1 };
+                    return Ok(Some((end..end, format!(r#" {attr}="{value}""#))));
+                }
+                if self.children(i).any(|j| {
+                    self.doc.node(j).local == b"extLst"
+                        || !self.doc.matches_namespace(self.doc.node(j), ns)
+                }) {
+                    return Err(invalid());
+                }
+                if body.is_empty() && !clear {
+                    body = a(name, &format!(r#" val="{value}""#), "");
+                }
+                return Ok(Some((node.start..node.end, body)));
+            }
+            if clear {
+                return Ok(Some((0..0, String::new())));
+            }
+            if name == "effectLst" && self.find(parent, "effectDag", Drawing).is_some() {
+                return Err(invalid());
+            }
+            let mut missing = std::iter::once(name).chain(parts).collect::<Vec<_>>();
+            if !body.is_empty() {
+                missing.pop();
+            }
+            for tag in missing.into_iter().rev() {
+                let attributes = if tag == "schemeClr" {
+                    r#" val="accent1""#.to_owned()
+                } else if body.is_empty() {
+                    format!(r#" {attr}="{value}""#)
+                } else {
+                    String::new()
+                };
+                let prefix = if matches!(
+                    tag,
+                    "marker" | "symbol" | "size" | "spPr" | "smooth" | "invertIfNegative"
+                ) {
+                    &self.chart
+                } else {
+                    &self.drawing
+                };
+                body = element(prefix, tag, &attributes, &body);
+            }
+            if p.is_empty() {
+                let n = String::from_utf8_lossy(&p.qname);
+                return Ok(Some((p.open_end - 2..p.open_end, format!(">{body}</{n}>"))));
+            }
+            let order = sequence(&p.local);
+            let after = order
+                .split_ascii_whitespace()
+                .skip_while(|&x| x != name)
+                .skip(1);
+            let at = self
+                .children(parent)
+                .map(|i| self.doc.node(i))
+                .find(|node| {
+                    self.doc.matches_namespace(node, ns)
+                        && after.clone().any(|x| x.as_bytes() == node.local)
+                })
+                .map_or(p.close_start.ok_or_else(invalid)?, |n| n.start);
+            return Ok(Some((at..at, body)));
+        }
+        Err(invalid())
+    }
+}
+
+fn invalid() -> Error {
+    Error::Invalid("invalid or ambiguous chart series formatting".into())
+}
+
+pub(crate) fn apply(xml: &[u8], index: Option<u32>, change: SeriesFormat) -> Result<Vec<u8>> {
+    let doc = Document::parse(xml)?;
+    let Some(drawing) = doc.namespace_prefix(Drawing) else {
+        if doc.namespaces.iter().any(|(p, _)| p == b"a") {
+            return Err(invalid());
+        }
+        let uri = if doc.namespace_uri(&doc.node(doc.root).qname) == Some(CHART_STRICT) {
+            DRAWING_STRICT
+        } else {
+            DRAWING_TRANSITIONAL
+        };
+        return apply(&ensure_namespace(xml, &doc, b"a", uri)?, index, change);
+    };
+    let u = Update {
+        xml,
+        doc: &doc,
+        chart: doc.prefix(doc.root),
+        drawing,
+    };
+    let plot = doc.plot_area()?;
+    let mut output = Vec::with_capacity(xml.len());
+    let mut offset = 0;
+    let mut count = 0;
+    for g in u.children(plot).filter(|&i| {
+        doc.matches_namespace(doc.node(i), Chart) && doc.node(i).local.ends_with(b"Chart")
+    }) {
+        for s in u
+            .children(g)
+            .filter(|&i| doc.node(i).local == b"ser" && doc.matches_namespace(doc.node(i), Chart))
+        {
+            if let Some(index) = index {
+                let id = u.find(s, "idx", Chart).ok_or_else(invalid)?;
+                if parse_u32(&doc.attribute_from(xml, id, b"val")?.ok_or_else(invalid)?)? != index {
+                    continue;
+                }
+            }
+            if let Some((range, body)) = u.patch(s, change)? {
+                count += 1;
+                if range.end == 0 {
+                    continue;
+                }
+                output.extend_from_slice(&xml[offset..range.start]);
+                output.extend_from_slice(body.as_bytes());
+                offset = range.end;
+                if output.len() > validation::MAX_XML_BYTES {
+                    return Err(validation::limit(
+                        crate::LimitKind::XmlBytes,
+                        output.len(),
+                        validation::MAX_XML_BYTES,
+                    ));
+                }
+            }
+        }
+    }
+    if count == 0 || index.is_some() && count != 1 {
+        return Err(Error::Invalid(
+            "the selected chart series does not support this property".into(),
+        ));
+    }
+    output.extend_from_slice(&xml[offset..]);
+    Ok(output)
+}

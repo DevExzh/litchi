@@ -189,3 +189,37 @@ fn edits_find_axes_with_negative_producer_ids() {
     let after = std::str::from_utf8(commit.patch().after_xml()).unwrap();
     assert!(after.contains(r#"<c:axId val="-1884094432"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="t"/>"#), "{after}");
 }
+
+#[test]
+fn series_insertions_follow_schema_order_and_keep_extensions() {
+    use super::SeriesFormat as F;
+    use crate::chart::series::{ErrorBarValueType, TrendlineType};
+    let opaque = r#"<c:extLst><c:ext uri="abc"><c15:payload xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart" x:data='kept'/></c:ext></c:extLst>"#;
+    let xml = String::from_utf8(CHART.to_vec())
+        .unwrap()
+        .replace("</c:ser>", &format!("{opaque}</c:ser>"));
+    let mut edit = Package::from_xml(xml.into_bytes()).unwrap().edit();
+    for change in [
+        F::ErrorBars(Some((ErrorBarValueType::StdDev, 1.0))),
+        F::Trend(Some((TrendlineType::Linear, 2, 0., 0.))),
+        F::Invert(true),
+        F::Dash(crate::line::PresetDash::SystemDot),
+        F::Width(12700),
+    ] {
+        edit.format_series(Some(0), change).unwrap();
+    }
+    let result = edit.commit().unwrap();
+    let out = std::str::from_utf8(result.package().xml_bytes()).unwrap();
+    assert!(out.contains(opaque));
+    let tags = [
+        "<c:spPr",
+        "<c:invertIfNegative",
+        "<c:trendline>",
+        "<c:errBars>",
+        "<c:cat>",
+    ];
+    for pair in tags.windows(2) {
+        assert!(out.find(pair[0]).unwrap() < out.find(pair[1]).unwrap());
+    }
+    assert!(out.contains(r#"<a:ln w="12700"><a:prstDash val="sysDot"/></a:ln>"#));
+}

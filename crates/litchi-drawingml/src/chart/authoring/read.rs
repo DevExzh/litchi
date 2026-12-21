@@ -259,6 +259,12 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
         {
             appearance.line_width = Some(width);
         }
+        if let Some(sizes) = &series.bubble_sizes
+            && sizes.values != built.values
+        {
+            spec.sizes
+                .push((spec.series.len(), sizes.values.clone(), None));
+        }
         spec.series.push(built);
     }
     if variant.kind == Kind::Combo {

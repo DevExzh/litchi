@@ -35,3 +35,33 @@ impl DataLabelFlag {
         }
     }
 }
+
+/// One change to the presentation of a classic chart series.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum SeriesFormat {
+    /// Point symbol.
+    Marker(crate::chart::types::MarkerStyle),
+    /// Symbol size in points, from 2 through 72.
+    MarkerSize(u8),
+    /// Symbol fill.
+    MarkerColor(crate::color::Rgb),
+    /// Line width in English metric units.
+    Width(u32),
+    /// Preset line dash.
+    Dash(crate::line::PresetDash),
+    /// Outline color or no outline.
+    Outline(Option<crate::color::Rgb>),
+    /// Outer shadow color, blur and distance in EMUs, angle in 60000ths of a degree and opacity in thousandths of a percent.
+    Shadow(Option<(crate::color::Rgb, u32, u32, u32, u32)>),
+    /// Fill opacity in thousandths of a percent.
+    Alpha(u32),
+    /// Smooth interpolation of lines.
+    Smooth(bool),
+    /// Invert the fill of negative points.
+    Invert(bool),
+    /// Error bar type and magnitude, or remove the error bars.
+    ErrorBars(Option<(crate::chart::series::ErrorBarValueType, f64)>),
+    /// Trend type, order or period, forward and backward forecasts.
+    Trend(Option<(crate::chart::series::TrendlineType, u32, f64, f64)>),
+}

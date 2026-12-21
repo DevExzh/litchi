@@ -5,6 +5,7 @@
 //! leaf/container; every other byte, including unknown extensions, prefixes,
 //! attribute order, whitespace, and cached values, remains untouched.
 
+pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
 use crate::chart::data::TitleText;
@@ -1652,4 +1653,44 @@ fn replace_range(xml: &[u8], range: Range<usize>, replacement: &[u8]) -> Result<
     output.extend_from_slice(replacement);
     output.extend_from_slice(&xml[range.end..]);
     Ok(output)
+}
+
+pub(crate) fn series_categories(xml: &[u8], index: u32, labels: &[String]) -> Result<Vec<u8>> {
+    if labels.is_empty() {
+        return Err(Error::Invalid("chart categories cannot be empty".into()));
+    }
+    for label in labels {
+        validation::validate_text(label, "category label")?;
+    }
+    let doc = Document::parse(xml)?;
+    let ser = doc.series(xml, index)?;
+    let prefix = doc.prefix(ser);
+    let xy = doc.child(ser, b"yVal", NamespaceKind::Chart)?.is_some();
+    if xy
+        && labels
+            .iter()
+            .any(|v| v.parse::<f64>().map_or(true, |x| !x.is_finite()))
+    {
+        return Err(Error::Invalid("X values must be finite numbers".into()));
+    }
+    let name = if xy { "xVal" } else { "cat" };
+    let fragment = element(
+        &prefix,
+        name,
+        "",
+        &literal(&prefix, labels, if xy { Kind::Number } else { Kind::Text }),
+    );
+    if let Some(existing) = doc.child(ser, name.as_bytes(), NamespaceKind::Chart)? {
+        if !doc
+            .descendants(existing, b"extLst", NamespaceKind::Chart)
+            .is_empty()
+        {
+            return Err(Error::Invalid("category data has extensions".into()));
+        }
+        let node = doc.node(existing);
+        replace_range(xml, node.start..node.end, fragment.as_bytes())
+    } else {
+        let anchor = series_values_node(&doc, ser)?;
+        insert_at(xml, doc.node(anchor).start, fragment.as_bytes())
+    }
 }

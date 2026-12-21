@@ -5,7 +5,7 @@
 //! parts, or host placement. Every candidate is passed back through the
 //! ordinary chart reader before it becomes visible to the caller.
 
-mod codec;
+pub(crate) mod codec;
 mod model;
 mod transaction;
 mod validation;
@@ -14,5 +14,5 @@ mod validation;
 mod tests;
 
 pub use crate::Error;
-pub use model::DataLabelFlag;
+pub use model::{DataLabelFlag, SeriesFormat};
 pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch};

@@ -489,6 +489,9 @@ pub struct Spec {
     binding: Binding,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
+    formats: Vec<crate::chart::edit::SeriesFormat>,
+    secondary: Vec<usize>,
+    sizes: Vec<(usize, Vec<f64>, Option<String>)>,
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
     series_references: Vec<(usize, String, Option<String>)>,
@@ -547,8 +550,42 @@ impl Spec {
             binding: Binding::Literal,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
+            formats: Vec::new(),
+            secondary: Vec::new(),
+            sizes: Vec::new(),
             series_references: Vec::new(),
         }
+    }
+
+    /// Apply presentation changes to all applicable series in order.
+    #[must_use]
+    pub fn with_series_formats(mut self, formats: Vec<crate::chart::edit::SeriesFormat>) -> Self {
+        self.formats = formats;
+        self
+    }
+
+    /// Plot the selected zero-based series on a secondary axis pair.
+    #[must_use]
+    pub fn with_secondary_axis(mut self, indices: Vec<usize>) -> Self {
+        self.secondary = indices;
+        self
+    }
+
+    /// Supply bubble sizes and an optional worksheet formula with those cached values.
+    #[must_use]
+    pub fn with_bubble_sizes(
+        mut self,
+        index: usize,
+        sizes: Vec<f64>,
+        reference: Option<String>,
+    ) -> Self {
+        self.sizes.retain(|(i, _, _)| *i != index);
+        self.sizes.push((index, sizes, reference));
+        self
+    }
+
+    fn sizes(&self, index: usize) -> Option<&(usize, Vec<f64>, Option<String>)> {
+        self.sizes.iter().find(|(i, _, _)| *i == index)
     }
 
     /// Set the family of each series of a combo chart, in order; series
@@ -773,6 +810,40 @@ impl Spec {
             return Err(Error::Invalid(
                 "the chart family does not admit this grouping or 3D form".into(),
             ));
+        }
+        if self.variant.kind.is_extended() && !self.formats.is_empty() {
+            return Err(Error::Invalid(
+                "classic series formatting requires a classic chart".into(),
+            ));
+        }
+        if !self.secondary.is_empty()
+            && (self.variant.three_d
+                || !matches!(
+                    self.variant.kind,
+                    Kind::Column | Kind::Bar | Kind::Area | Kind::Line | Kind::Combo
+                )
+                || self.secondary.iter().any(|&i| i >= self.series.len())
+                || (0..self.series.len()).all(|i| self.secondary.contains(&i)))
+        {
+            return Err(Error::Invalid(
+                "a secondary axis needs primary and secondary series in a 2D category chart".into(),
+            ));
+        }
+        for (i, sizes, reference) in &self.sizes {
+            if self.variant.kind != Kind::Bubble
+                || self
+                    .series
+                    .get(*i)
+                    .is_none_or(|s| s.values.len() != sizes.len())
+                || sizes.iter().any(|n| !n.is_finite())
+                || reference
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > MAX_TEXT_BYTES)
+            {
+                return Err(Error::Invalid(
+                    "bubble sizes must match the series points".into(),
+                ));
+            }
         }
         if self.series.is_empty() {
             return Err(Error::Invalid("a chart needs at least one series".into()));
@@ -1128,7 +1199,12 @@ impl Spec {
                     }
                     cells.push((row + 1, first + 1, Cell::Number(value)));
                     if self.variant.kind == Kind::Bubble {
-                        cells.push((row + 1, first + 2, Cell::Number(value)));
+                        let size = self
+                            .sizes(index)
+                            .and_then(|(_, sizes, _)| sizes.get(row))
+                            .copied()
+                            .unwrap_or(value);
+                        cells.push((row + 1, first + 2, Cell::Number(size)));
                     }
                 } else {
                     cells.push((row + 1, index + 1, Cell::Number(value)));
@@ -1289,7 +1365,11 @@ impl Spec {
                     built.x_values = Some(self.numbers(first, x));
                     built.y_values = Some(self.numbers(first + 1, series.values.clone()));
                     if self.variant.kind == Kind::Bubble {
-                        built.bubble_sizes = Some(self.numbers(first + 2, series.values.clone()));
+                        let mut sizes=self.numbers(first+2,self.sizes(index).map_or(&series.values,|(_,v,_)|v).clone());
+                        if let Some((_,_,Some(reference)))=self.sizes(index) {
+                            sizes.source_ref=Some(crate::chart::data::DataSourceRef::new(reference.clone()));
+                        }
+                        built.bubble_sizes=Some(sizes);
                     }
                 } else {
                     let reference = self
@@ -1574,6 +1654,16 @@ impl Spec {
     ///
     /// Returns the errors of [`Self::validate`].
     pub fn to_chart(&self) -> Result<Chart> {
+        if !self.formats.is_empty() && !self.variant.kind.is_extended() {
+            return crate::chart::reader::read(
+                self.to_xml(None)?.as_slice(),
+                &crate::chart::Limits::DEFAULT,
+            );
+        }
+        self.base_chart()
+    }
+
+    fn base_chart(&self) -> Result<Chart> {
         self.validate()?;
         if self.variant.kind.is_extended() {
             return Err(Error::Invalid(
@@ -1585,8 +1675,52 @@ impl Spec {
         for axis in self.axes(&groups) {
             plot_area = plot_area.add_axis(axis);
         }
-        for group in groups {
-            plot_area = plot_area.add_type_group(group);
+        if self.secondary.is_empty() {
+            plot_area.type_groups = groups;
+        } else {
+            let x = SERIES_AXIS_ID + 1;
+            let y = x + 1;
+            let horizontal = self.variant.kind == Kind::Bar;
+            let mut category = CategoryAxis::new(
+                x,
+                if horizontal {
+                    AxisPosition::Right
+                } else {
+                    AxisPosition::Top
+                },
+                y,
+            );
+            category.common.deleted = true;
+            let mut value = ValueAxis::new(
+                y,
+                if horizontal {
+                    AxisPosition::Top
+                } else {
+                    AxisPosition::Right
+                },
+                x,
+            );
+            value.common.cross_mode = crate::chart::axis::AxisCrossMode::Max;
+            value.common.show_major_gridlines = false;
+            plot_area
+                .axes
+                .extend([Axis::Category(category), Axis::Value(value)]);
+            for mut group in groups {
+                let (second, first): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut group.common_mut().series)
+                        .into_iter()
+                        .partition(|s| self.secondary.contains(&(s.index as usize)));
+                if !first.is_empty() {
+                    let mut primary = group.clone();
+                    primary.common_mut().series = first;
+                    plot_area.type_groups.push(primary);
+                }
+                if !second.is_empty() {
+                    group.common_mut().series = second;
+                    group.common_mut().axis_ids = vec![x, y];
+                    plot_area.type_groups.push(group);
+                }
+            }
         }
         let mut chart = Chart::new().with_plot_area(plot_area);
         chart.title = self.title.as_ref().map(TitleText::from_string);
@@ -1644,13 +1778,23 @@ impl Spec {
         if self.variant.kind.is_extended() {
             return crate::chart::chartex::write_with_limits(self, external_data, &limits);
         }
-        let mut chart = self.to_chart()?;
+        let mut chart = self.base_chart()?;
         if external_data.is_some() {
             chart.external_data = Some(crate::chart::model::ExternalData::pending());
         }
         limits.validate_chart(&chart)?;
         let mut xml = Vec::with_capacity(4096.min(limits.max_output_bytes));
         crate::chart::writer::write_with_rels(&mut xml, &chart, &limits, external_data, None)?;
+        for &change in &self.formats {
+            xml = crate::chart::edit::codec::series::apply(&xml, None, change)?;
+            if xml.len() > limits.max_output_bytes {
+                return Err(Error::limit(
+                    crate::LimitKind::XmlBytes,
+                    xml.len(),
+                    limits.max_output_bytes,
+                ));
+            }
+        }
         Ok(xml)
     }
 }
