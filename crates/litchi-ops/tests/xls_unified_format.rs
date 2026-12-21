@@ -1034,3 +1034,163 @@ fn dump_omits_unwritable_names_and_keeps_the_rest_of_the_font() {
         }
     }
 }
+
+#[test]
+fn add_styled_cells_round_trips_as_one_edit() {
+    use litchi_ops::{Key, NewNode};
+
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let commit = owner
+            .edit(|tx| {
+                let path = tx.add(
+                    "/Data",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("value"), 42)
+                        .prop(Key::wire("clear"), true)
+                        .prop(Key::wire("font.bold"), true)
+                        .prop(Key::wire("numberformat"), "0.0000")
+                        .prop(Key::wire("fill"), "#FF0000")
+                        .prop(Key::wire("border.bottom"), "thin")
+                        .prop(Key::wire("alignment.horizontal"), "center")
+                        .prop(Key::wire("locked"), false),
+                )?;
+                assert_eq!(path.to_string(), "/sheet[1]/B1");
+                let path = tx.add(
+                    "/Data/row[2]",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("ref"), "c2")
+                        .prop(Key::wire("formula"), "B1*2")
+                        .prop(Key::wire("font.italic"), true),
+                )?;
+                assert_eq!(path.to_string(), "/sheet[1]/C2");
+                tx.add(
+                    "/Data/D3",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("value"), "hello")
+                        .prop(Key::wire("font.name"), "Arial")
+                        .prop(Key::wire("font.size"), "14pt"),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = open_owner(&saved, !eager);
+        assert_eq!(text(&reopened, "/Data/B1"), "42");
+        assert_eq!(text(&reopened, "/Data/D3"), "hello");
+        for (key, expected) in [
+            ("font.bold", "true"),
+            ("numberformat", "0.0000"),
+            ("fill", "#FF0000"),
+            ("border.bottom", "thin"),
+            ("alignment.horizontal", "center"),
+            ("protection.locked", "false"),
+        ] {
+            assert_eq!(
+                property(&reopened, "/Data/B1", key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+            assert_eq!(property(&reopened, "/Data/A1", key), None, "{key}");
+        }
+        assert_eq!(
+            property(&reopened, "/Data/C2", "formula").as_deref(),
+            Some("B1*2")
+        );
+        assert_eq!(
+            property(&reopened, "/Data/C2", "font.italic").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            rendered(&reopened, "/Data/D3", "font.size").as_deref(),
+            Some("14pt")
+        );
+        assert_eq!(
+            commit.patch().apply(&owner).unwrap().to_bytes().unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn cell_add_rejects_collisions_and_invalid_formatting_atomically() {
+    use litchi_ops::{Key, NewNode, Placement};
+
+    let bytes = fixture();
+    let owner = open_owner(&bytes, false);
+    let cell = || NewNode::wire("cell").prop(Key::wire("value"), "new");
+    for (parent, node) in [
+        ("/Data/A1", cell()),
+        ("/Data", cell().prop(Key::wire("ref"), "A3")),
+        ("/Data/row[2]", cell().prop(Key::wire("ref"), "B1")),
+        ("/Data/B2", cell().prop(Key::wire("ref"), "C2")),
+        ("/Data", cell().prop(Key::wire("ref"), "IW1")),
+        ("/Data", cell().prop(Key::wire("ref"), "A65537")),
+        (
+            "/Data",
+            cell()
+                .prop(Key::wire("ref"), "B2")
+                .prop(Key::wire("address"), "C3"),
+        ),
+        ("/Data", cell().at(Placement::Start)),
+        ("/Data", cell().prop(Key::wire("formula"), "1+2")),
+        ("/Data", cell().prop(Key::wire("clear"), false)),
+        ("/Data", cell().prop(Key::wire("fill"), "#123456")),
+        (
+            "/Data",
+            cell()
+                .prop(Key::wire("locked"), false)
+                .prop(Key::wire("protection.locked"), true),
+        ),
+        ("/Data", NewNode::wire("cell")),
+    ] {
+        assert!(owner.add(parent, node).is_err(), "{parent}");
+        assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn explicit_blank_reserves_its_address_and_add_respects_limits() {
+    use litchi_ops::{EditOptions, Key, NewNode, transaction::SemanticLimits};
+    let owner = open_owner(&fixture(), false);
+    let blank = owner
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("address"), "B1")
+                .prop(Key::wire("clear"), true),
+        )
+        .unwrap();
+    assert_eq!(
+        property(&blank.file, "/Data/B1", "empty").as_deref(),
+        Some("true")
+    );
+    let cell = || NewNode::wire("cell").prop(Key::wire("value"), "text");
+    assert!(blank.file.add("/Data/B1", cell()).is_err());
+    assert_eq!(
+        blank.file.add("/Data", cell()).unwrap().path.to_string(),
+        "/sheet[1]/C1"
+    );
+    let limits = SemanticLimits::builder()
+        .max_staged_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let err = owner
+        .edit_with_options(EditOptions::new().semantic_limits(limits), |tx| {
+            tx.add("/Data", cell())
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), Code::LimitExceeded);
+}
