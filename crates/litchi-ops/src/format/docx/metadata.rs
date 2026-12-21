@@ -10,21 +10,162 @@
 
 use litchi_core::FileFormat;
 
-use super::write::{Commit, WorkEdit};
+use super::setters::Setter;
+use super::spec::DOCUMENT_REGISTRY;
+use super::write::{Commit, Publish, WorkEdit};
 use super::{Docx, DocxOwner};
 use crate::error::{Code, Error, Result};
 use crate::format::metadata;
 use crate::props::Props;
+use crate::registry::Operation;
 use crate::target::TargetArg;
 
+enum Group {
+    Metadata,
+    Defaults,
+    Theme,
+}
+
+fn group(key: &str) -> Group {
+    if key
+        .get(.."docDefaults.".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
+    {
+        Group::Defaults
+    } else if super::theme::is_key(key) {
+        Group::Theme
+    } else {
+        Group::Metadata
+    }
+}
+
+/// Preserve order within each group so a general font can be followed
+/// by individual slot overrides.
+#[derive(Default)]
+struct RootProps<'a> {
+    metadata: Props<'a>,
+    defaults: Props<'a>,
+    theme: Props<'a>,
+}
+
+impl<'a> RootProps<'a> {
+    fn split(props: Props<'a>) -> Self {
+        let mut groups = Self::default();
+        for (key, value) in props {
+            let target = match group(key.as_str()) {
+                Group::Defaults => &mut groups.defaults,
+                Group::Theme => &mut groups.theme,
+                Group::Metadata => &mut groups.metadata,
+            };
+            target.push(key, value);
+        }
+        groups
+    }
+}
+
 impl Docx {
-    /// Whether a set on `target` with `props` is a metadata set: `/metadata`,
-    /// or the root with at least one property.
-    pub(super) fn is_metadata_set(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
+    /// Root and metadata writes are barriers to paragraph/run coalescing.
+    pub(super) fn is_property_set(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
         metadata::is_target(target) || (metadata::is_root(target) && !props.is_empty())
     }
 
-    pub(super) fn property_package(&self) -> Result<litchi_docx::Package> {
+    pub(super) fn set_root<O: Publish>(&self, props: Props<'_>, budget: usize) -> Result<O> {
+        if props
+            .iter()
+            .all(|(key, _)| matches!(group(key.as_str()), Group::Metadata))
+        {
+            return O::metadata(self, &props, budget);
+        }
+        self.set_root_parts(RootProps::split(props), budget)
+            .map(O::from_commit)
+    }
+
+    /// Stage every non-metadata group on the same owning editor. Apply
+    /// metadata to its private candidate before adopting a single endpoint.
+    fn set_root_parts(&self, groups: RootProps<'_>, budget: usize) -> Result<Commit> {
+        self.edit_policy()?;
+        let options = litchi_docx::document::EditOptions::default().max_snapshot_bytes(budget);
+        let mut edit = Box::new(self.property_package()?.edit_with_options(options)?);
+        if !groups.defaults.is_empty() {
+            self.stage_defaults(&mut edit, &groups.defaults)?;
+        }
+        if !groups.theme.is_empty() {
+            self.stage_theme(&mut edit, &groups.theme)?;
+        }
+        if groups.metadata.is_empty() {
+            return WorkEdit::Eager(edit).commit(self);
+        }
+
+        // The transaction keeps the native graph patch and compares metadata
+        // at the two package endpoints. No intermediate handle is exposed.
+        let staged = edit.stage()?;
+        let diagnostics = staged.diagnostics();
+        let (package, patch) = staged.into_parts();
+        let assignments = admit_metadata(&groups.metadata)?;
+        let mut package = apply_metadata(&package, &assignments)?.into_package();
+        if !self.0.grouped
+            && let Some(checked) = package.finish_staged_stories()?
+        {
+            package = checked;
+        }
+        Ok(Commit::from_parts(
+            self.adopt_eager_package(package),
+            patch,
+            diagnostics,
+        ))
+    }
+
+    fn stage_defaults(
+        &self,
+        edit: &mut litchi_docx::document::Edit,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        let mut defaults = super::parts::styles(self)?
+            .map(|catalog| catalog.document_defaults())
+            .transpose()?
+            .unwrap_or_default();
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            let (_, entry) = DOCUMENT_REGISTRY.resolve(name).map_err(|error| {
+                error
+                    .with_property_wire(name.to_owned())
+                    .with_format(FileFormat::Docx)
+            })?;
+            entry
+                .prepare(Operation::Set, value, |setter, value| match setter {
+                    // OfficeCLI's document-wide font covers all four explicit
+                    // slots. Later assignments can override individual slots.
+                    Setter::RunFontLatin => {
+                        setter.apply_run(&mut defaults.run, value)?;
+                        Setter::RunFontEastAsia.apply_run(&mut defaults.run, value)?;
+                        Setter::RunFontComplexScript.apply_run(&mut defaults.run, value)
+                    },
+                    Setter::ParagraphAlign
+                    | Setter::ParagraphSpaceBefore
+                    | Setter::ParagraphSpaceAfter
+                    | Setter::ParagraphLineSpacing => {
+                        setter.apply_paragraph(&mut defaults.paragraph, value)
+                    },
+                    Setter::ParagraphDirection => {
+                        // OfficeCLI uses bidi in the default paragraph properties
+                        // (ECMA-376 §17.7.5.2) and removes the legacy run flag.
+                        defaults.paragraph.bidi = super::setters::bool_value(value)?;
+                        defaults.run.right_to_left = None;
+                        Ok(())
+                    },
+                    _ => setter.apply_run(&mut defaults.run, value),
+                })
+                .map_err(|error| {
+                    error
+                        .with_property_wire(name.to_owned())
+                        .with_format(FileFormat::Docx)
+                })?;
+        }
+        edit.set_document_defaults(&defaults)?;
+        Ok(())
+    }
+
+    fn property_package(&self) -> Result<litchi_docx::Package> {
         if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
             return self.unsigned_package();
         }
@@ -39,27 +180,9 @@ impl Docx {
     /// without its source, an authorized signature removal).
     fn commit_metadata(&self, props: &Props<'_>) -> Result<Docx> {
         self.edit_policy()?;
-        let assignments = metadata::admit(props, FileFormat::Docx)?;
-        if let Some(key) = assignments.unsupported_property() {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "the format cannot store this metadata field",
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Docx));
-        }
+        let assignments = admit_metadata(props)?;
         let package = self.property_package()?;
-        let mut edit = package.edit_metadata();
-        edit.update(|value| assignments.apply_core(value));
-        if assignments.has_app() {
-            let base = edit.app_props().map_err(native)?;
-            edit.set_app_props(Some(assignments.apply_app(base)));
-        }
-        if assignments.has_custom() {
-            let custom = assignments.apply_custom(edit.custom_props(), FileFormat::Docx)?;
-            edit.set_custom_props(custom);
-        }
-        let commit = edit.commit().map_err(native)?;
+        let commit = apply_metadata(&package, &assignments)?;
         let changed = commit.diagnostics().changed();
         self.owner().check_source()?;
         Ok(if changed {
@@ -100,6 +223,36 @@ impl Docx {
         let (patch, diagnostics) = editor.commit_patch(self)?;
         Ok(Commit::from_parts(file, patch, diagnostics))
     }
+}
+
+fn admit_metadata(props: &Props<'_>) -> Result<metadata::Assignments> {
+    let assignments = metadata::admit(props, FileFormat::Docx)?;
+    if let Some(key) = assignments.unsupported_property() {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "the format cannot store this metadata field",
+        )
+        .with_property_wire(key)
+        .with_format(FileFormat::Docx));
+    }
+    Ok(assignments)
+}
+
+fn apply_metadata(
+    package: &litchi_docx::Package,
+    assignments: &metadata::Assignments,
+) -> Result<litchi_docx::metadata::Commit> {
+    let mut edit = package.edit_metadata();
+    edit.update(|value| assignments.apply_core(value));
+    if assignments.has_app() {
+        let base = edit.app_props().map_err(native)?;
+        edit.set_app_props(Some(assignments.apply_app(base)));
+    }
+    if assignments.has_custom() {
+        let custom = assignments.apply_custom(edit.custom_props(), FileFormat::Docx)?;
+        edit.set_custom_props(custom);
+    }
+    edit.commit().map_err(native)
 }
 
 /// A leaf metadata error, with the application- and custom-properties

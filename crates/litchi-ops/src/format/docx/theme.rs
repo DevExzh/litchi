@@ -9,7 +9,7 @@ use litchi_drawingml::theme::{Color, FontSet, Slot, Theme, codec};
 use super::spec::{DOCUMENT_PROPS, DOCUMENT_REGISTRY};
 use super::{Docx, DocxOwner};
 use crate::node::Value;
-use crate::registry::{Entry, Operation};
+use crate::registry::Operation;
 use crate::value::{Base, Scalar};
 use crate::{Code, Error, Props, Result};
 
@@ -66,22 +66,18 @@ impl Docx {
     }
 }
 
-pub(super) fn entry(key: &str) -> Option<(usize, Entry<()>)> {
-    let (index, entry) = DOCUMENT_REGISTRY.lookup(key)?;
-    entry
-        .spec
-        .name
-        .starts_with("theme.")
-        .then_some((index, *entry))
+pub(super) fn is_key(key: &str) -> bool {
+    DOCUMENT_REGISTRY
+        .lookup(key)
+        .is_some_and(|(_, entry)| entry.spec.name.starts_with("theme."))
 }
 
 impl Docx {
-    pub(super) fn set_theme(
+    pub(super) fn stage_theme(
         &self,
+        edit: &mut litchi_docx::document::Edit,
         props: &Props<'_>,
-        budget: usize,
-    ) -> Result<super::write::Commit> {
-        self.edit_policy()?;
+    ) -> Result<()> {
         let before = self
             .theme_xml()?
             .ok_or_else(|| Error::new(Code::PathNotFound, "the document has no theme"))?;
@@ -90,13 +86,9 @@ impl Docx {
         let mut colors = theme.colors.clone();
         let mut major = theme.fonts.major().clone();
         let mut minor = theme.fonts.minor().clone();
-        let mut rest = Props::new();
         let mut seen = [false; DOCUMENT_PROPS.len()];
         for (key, value) in props.iter() {
-            let Some((index, entry)) = entry(key.as_str()) else {
-                rest.push(key.reborrow(), value.reborrow());
-                continue;
-            };
+            let (index, entry) = DOCUMENT_REGISTRY.resolve(key.as_str())?;
             let name = entry.spec.name;
             if std::mem::replace(&mut seen[index], true) {
                 return Err(Error::new(
@@ -105,7 +97,7 @@ impl Docx {
                 )
                 .with_property_wire(name));
             }
-            if let Some(rgb) = entry.prepare(Operation::Set, value, |(), scalar| match scalar {
+            if let Some(rgb) = entry.prepare(Operation::Set, value, |_, scalar| match scalar {
                 Some(Scalar::Color(color)) => {
                     let Base::Rgb(rgb) = color.base() else {
                         return Err(invalid_rgb());
@@ -136,23 +128,10 @@ impl Docx {
             }
         }
         let fonts = FontSet::new(theme.fonts.name(), major, minor);
-        let file = if rest.is_empty() {
-            self.clone()
-        } else {
-            self.set_metadata_file(&rest)?
-        };
-        let package = file.property_package()?;
-        let main = package.opc_package().main_document_part()?.blob_arc();
-        let next = if theme.colors == colors && theme.fonts == fonts {
-            file
-        } else {
-            let edited = package.with_theme_schemes(&colors, &fonts)?;
-            file.adopt_eager_package(edited)
-        };
-        let after = next
-            .theme_xml()?
-            .ok_or_else(|| Error::new(Code::InternalError, "the updated theme is missing"))?;
-        super::write::Commit::from_theme(next, main, before, after, budget)
+        if theme.colors != colors || theme.fonts != fonts {
+            edit.set_theme_schemes(&colors, &fonts)?;
+        }
+        Ok(())
     }
 }
 

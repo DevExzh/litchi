@@ -337,6 +337,98 @@
           "set": false,
           "get": true
         },
+        "docDefaults.font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.hAnsi": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.complexScript": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.fontSize": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.rtl": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.alignment": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceBefore": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceAfter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.lineSpacing": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "theme.color.dk1": {
           "type": "color",
           "add": false,

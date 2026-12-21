@@ -622,21 +622,28 @@ const fn write_only(
     }
 }
 
-const fn theme_property(name: &'static str, ty: ValueType) -> crate::registry::Entry<()> {
-    crate::registry::Entry {
-        spec: PropSpec::new(name, ty),
-        access: crate::registry::Access::Set(()),
-        constraint: match ty {
-            ValueType::Text => Constraint::Chars { max: 256 },
-            _ => Constraint::None,
-        },
-        clear: false,
-    }
+// Document defaults use the same types and domains as direct formatting.
+const fn default_property(
+    name: &'static str,
+    source: PropSpec,
+    setter: Setter,
+) -> crate::registry::Entry<Setter> {
+    let mut entry = read_set(name, source.ty, setter, source.admission.constraint);
+    entry.clear = true;
+    entry
 }
 
-// `GetRootNode`: the document properties and theme.
+const fn theme_property(name: &'static str, ty: ValueType) -> crate::registry::Entry<Setter> {
+    let constraint = match ty {
+        ValueType::Text => Constraint::Chars { max: 256 },
+        _ => Constraint::None,
+    };
+    read_set(name, ty, Setter::Theme, constraint)
+}
+
+// `GetRootNode`: document properties, defaults and theme.
 crate::registry::registry! {
-    pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: () {
+    pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: Setter {
     crate::registry::Entry::read(PropSpec::new("title", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("author", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("subject", ValueType::Text)),
@@ -659,6 +666,21 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.lines", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
+    // ECMA-376 §17.3.2.26 gives theme references precedence over explicit
+    // faces. Editing explicit names leaves theme bindings intact.
+    default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")], Setter::RunFontLatin),
+    default_property("docDefaults.font.eastAsia", RUN_PROPS[index_of(RUN_PROPS, "font.ea")], Setter::RunFontEastAsia),
+    default_property("docDefaults.font.hAnsi", RUN_PROPS[index_of(RUN_PROPS, "font.hAnsi")], Setter::RunFontHAnsi),
+    default_property("docDefaults.font.complexScript", RUN_PROPS[index_of(RUN_PROPS, "font.cs")], Setter::RunFontComplexScript),
+    default_property("docDefaults.fontSize", RUN_PROPS[index_of(RUN_PROPS, "size")], Setter::RunSize),
+    default_property("docDefaults.color", RUN_PROPS[index_of(RUN_PROPS, "color")], Setter::RunColor),
+    default_property("docDefaults.bold", RUN_PROPS[index_of(RUN_PROPS, "bold")], Setter::RunBold),
+    default_property("docDefaults.italic", RUN_PROPS[index_of(RUN_PROPS, "italic")], Setter::RunItalic),
+    default_property("docDefaults.rtl", PropSpec::new("rtl", ValueType::Bool), Setter::ParagraphDirection),
+    default_property("docDefaults.alignment", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "align")], Setter::ParagraphAlign),
+    default_property("docDefaults.spaceBefore", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceBefore")], Setter::ParagraphSpaceBefore),
+    default_property("docDefaults.spaceAfter", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceAfter")], Setter::ParagraphSpaceAfter),
+    default_property("docDefaults.lineSpacing", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "lineSpacing")], Setter::ParagraphLineSpacing),
     theme_property("theme.color.dk1", ValueType::Color(ColorContext::Word)),
     theme_property("theme.color.lt1", ValueType::Color(ColorContext::Word)),
     theme_property("theme.color.dk2", ValueType::Color(ColorContext::Word)),

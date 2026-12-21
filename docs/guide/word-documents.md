@@ -220,6 +220,41 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## DOCX document defaults
+
+Set `docDefaults.*` on `/` to change the formatting inherited by unstyled
+text. Named styles such as Normal and direct formatting can override these
+values. Reading `/` returns the explicit defaults, including false flags.
+
+```rust
+use litchi::{FileFormat, keys::doc_defaults, props, value::Length};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?.set("/", props! {
+        doc_defaults::FONT => "Georgia",
+        doc_defaults::FONT_SIZE => Length::from_points(12),
+        doc_defaults::SPACE_AFTER => Length::from_points(8),
+        doc_defaults::LINE_SPACING => "1.15x",
+    })?;
+    let root = file.get("/")?;
+    let mut format = root.view().format()?;
+    assert!(format.any(|p| p.key() == "docDefaults.spaceAfter" && p.to_string() == "8pt"));
+    Ok(())
+}
+```
+
+Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
+Asian and complex-script text. Reading it returns the ASCII name. To override
+one slot, set `docDefaults.font.hAnsi`, `docDefaults.font.eastAsia` or
+`docDefaults.font.complexScript` after the general font.
+
+Like OfficeCLI, Litchi preserves theme references such as `w:asciiTheme`.
+Word gives each theme reference precedence over the explicit name for that
+slot, so a font change can appear in readback without changing the rendered
+text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
+size unchanged. `docDefaults.rtl` controls paragraph direction. Writing it
+also removes any legacy direction flag from the default run properties.
+
 ## Legacy DOCX form fields
 
 Use `formfield` to query legacy text inputs, checkboxes and dropdowns in the main

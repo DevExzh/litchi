@@ -215,13 +215,35 @@ pub(crate) fn target(
     Ok(selected.map(|(_, uri)| uri))
 }
 
-fn theme_target(opc: &litchi_opc::OpcPackage) -> Result<Option<litchi_opc::PackURI>> {
+pub(crate) fn theme_target(opc: &litchi_opc::OpcPackage) -> Result<Option<litchi_opc::PackURI>> {
     target(opc.main_document_part()?.rels(), |uri| {
         Ok(opc
             .get_part(uri)?
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_THEME))
     })
+}
+
+pub(crate) fn updated_schemes(
+    source: &[u8],
+    colors: &Palette,
+    fonts: &litchi_drawingml::theme::FontSet,
+) -> Result<Option<Vec<u8>>> {
+    use litchi_drawingml::theme::codec::{self, Limits};
+    let limits = Limits::DEFAULT;
+    let current = codec::read_for_edit(source, limits)?;
+    let mut updated = None;
+    if current.colors != *colors {
+        updated = Some(codec::replace_rgb_slots(source, colors, limits)?);
+    }
+    if current.fonts != *fonts {
+        updated = Some(codec::replace_typefaces(
+            updated.as_deref().unwrap_or(source),
+            fonts,
+            limits,
+        )?);
+    }
+    Ok(updated)
 }
 
 impl crate::Package {
@@ -247,20 +269,14 @@ impl crate::Package {
         colors: &Palette,
         fonts: &litchi_drawingml::theme::FontSet,
     ) -> Result<Self> {
-        use litchi_drawingml::theme::codec::{self, Limits};
         self.check_document_edit_policy()?;
         let mut next = self.clone();
         next.edit_semantic_opc("update document theme", |opc| {
             let uri =
                 theme_target(opc)?.ok_or_else(|| Error::PartNotFound("document theme".into()))?;
             let part = opc.get_part_mut(&uri)?;
-            let limits = Limits::DEFAULT;
-            let current = codec::read_for_edit(part.blob(), limits)?;
-            if current.colors != *colors {
-                part.set_blob(codec::replace_rgb_slots(part.blob(), colors, limits)?);
-            }
-            if current.fonts != *fonts {
-                part.set_blob(codec::replace_typefaces(part.blob(), fonts, limits)?);
+            if let Some(xml) = updated_schemes(part.blob(), colors, fonts)? {
+                part.set_blob(xml);
             }
             Ok(())
         })?;

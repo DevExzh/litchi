@@ -3845,7 +3845,7 @@ fn wrap<T>(
 ) -> Result<(Step, T)> {
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
-    let snapshot_bytes = main.snapshot_bytes();
+    let snapshot_bytes = main.before().len().saturating_add(main.after().len());
     Ok((
         Step {
             before: File::Docx(before.clone()),
@@ -4258,21 +4258,13 @@ fn changed(steps: &[Step]) -> Result<bool> {
             let before = first_patch.before();
             let after = last_patch.after();
             Ok((!std::ptr::eq(before, after) && before != after)
-                || steps.iter().any(|step| match &step.leaf {
-                    Leaf::Docx(patch) => patch.changed_graph(),
-                    #[allow(unreachable_patterns)]
-                    _ => false,
-                })
-                || {
-                    let mut themes = steps.iter().filter_map(|step| match &step.leaf {
-                        Leaf::Docx(patch) => patch.theme(),
+                || litchi_docx::document::Patch::graph_changed(steps.iter().filter_map(|step| {
+                    match &step.leaf {
+                        Leaf::Docx(patch) => patch.native(),
                         #[allow(unreachable_patterns)]
                         _ => None,
-                    });
-                    themes.next().is_some_and(|(before, after)| {
-                        before != themes.next_back().map_or(after, |(_, last)| last)
-                    })
-                }
+                    }
+                }))
                 || docx_metadata_changed(&first.before, &last.after)?)
         },
         #[cfg(feature = "xlsx")]

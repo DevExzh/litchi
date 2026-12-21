@@ -1478,6 +1478,27 @@ impl<P: Clone> Edit<P> {
 }
 
 impl Edit<Package> {
+    /// Stage an update of the document's existing theme on this editor.
+    /// Unchanged schemes do not produce a graph operation.
+    ///
+    /// # Errors
+    /// Returns an error for a missing theme or an unsupported scheme edit.
+    pub fn set_theme_schemes(
+        &mut self,
+        colors: &litchi_drawingml::theme::Palette,
+        fonts: &litchi_drawingml::theme::FontSet,
+    ) -> Result<&mut Self> {
+        let uri = crate::theme::theme_target(self.package.opc_package())?
+            .ok_or_else(|| crate::Error::PartNotFound("document theme".into()))?;
+        let source = self
+            .part_payload(uri.as_str())?
+            .ok_or_else(|| crate::Error::PartNotFound(uri.to_string()))?;
+        if let Some(xml) = crate::theme::updated_schemes(&source, colors, fonts)? {
+            self.replace_part(uri.as_str(), xml)?;
+        }
+        Ok(self)
+    }
+
     /// Stage one step of an atomic group. Later steps can replace an
     /// intermediate header or footer, so only the final story is checked.
     /// Continue editing the returned package, then call

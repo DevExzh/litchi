@@ -12,7 +12,7 @@
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use litchi_core::Metadata;
 use litchi_docx::color::Theme;
@@ -21,6 +21,7 @@ use litchi_docx::properties::{
     self as direct, HexColor, Indentation, Justification, Merge, TableJustification, TableLayout,
     VerticalAlign, Width,
 };
+use litchi_docx::styles::Defaults;
 use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 
 use super::nav::Nav;
@@ -178,10 +179,11 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
+            docx: node.docx,
             metadata: node.docx.metadata()?.unwrap_or_default(),
             app: node.docx.app_props()?,
+            defaults: OnceLock::new(),
             theme: super::theme::Read::default(),
-            file: node.docx,
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
@@ -375,13 +377,6 @@ pub(crate) struct SdtProps {
     id: Option<i32>,
 }
 
-pub(crate) struct DocumentProps<'a> {
-    metadata: Metadata,
-    app: Option<litchi_ooxml_common::properties::app::Props>,
-    theme: super::theme::Read,
-    file: &'a super::Docx,
-}
-
 /// A DOCX node's parsed property set, read once per `format` request; the
 /// node view's and the query walker's source of `format` values.
 pub(crate) enum Props<'a> {
@@ -389,7 +384,6 @@ pub(crate) enum Props<'a> {
     None,
     /// An equation: its mode, its LaTeX and its OMML.
     Equation(Box<super::equation::EquationProps>),
-    /// Core and application properties and the lazy theme projection.
     Document(Box<DocumentProps<'a>>),
     Paragraph {
         /// The handle the paragraph's style and list properties read the
@@ -435,9 +429,7 @@ impl<'a> Props<'a> {
         match self {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
-            Self::Document(root) => document(&root.metadata, index)
-                .or_else(|| extended(root.app.as_ref()?, index))
-                .or_else(|| root.theme.value(root.file, index)),
+            Self::Document(props) => props.value(index),
             Self::Paragraph { docx, props, id } => match index {
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
@@ -596,6 +588,62 @@ fn word_color<'a>(color: &direct::Color) -> NodeValue<'a> {
 // ---------------------------------------------------------------------------
 // Document
 // ---------------------------------------------------------------------------
+
+pub(crate) struct DocumentProps<'a> {
+    docx: &'a super::Docx,
+    metadata: Metadata,
+    app: Option<litchi_ooxml_common::properties::app::Props>,
+    defaults: OnceLock<Option<Box<Defaults>>>,
+    theme: super::theme::Read,
+}
+
+impl<'a> DocumentProps<'a> {
+    fn value(&self, index: usize) -> Option<NodeValue<'a>> {
+        document(&self.metadata, index)
+            .or_else(|| extended(self.app.as_ref()?, index))
+            .or_else(|| default_value(self, index))
+            .or_else(|| self.theme.value(self.docx, index))
+    }
+}
+
+fn default_value<'a>(props: &DocumentProps<'_>, index: usize) -> Option<NodeValue<'a>> {
+    let name = DOCUMENT_PROPS
+        .get(index)?
+        .name
+        .strip_prefix("docDefaults.")?;
+    let defaults = props
+        .defaults
+        .get_or_init(|| {
+            // As for paragraph style names, unreadable optional formatting
+            // must not prevent access to unrelated properties.
+            Some(Box::new(
+                super::parts::styles(props.docx)
+                    .ok()??
+                    .document_defaults()
+                    .ok()?,
+            ))
+        })
+        .as_deref()?;
+    let r = &defaults.run;
+    let p = &defaults.paragraph;
+    // Unlike run.font.latin, the two Latin slots read independently even when equal.
+    match name {
+        "font" => text_of(r.fonts.as_ref()?.ascii.as_ref()),
+        "font.eastAsia" => run(r, R_FONT_EA),
+        "font.hAnsi" => text_of(r.fonts.as_ref()?.h_ansi.as_ref()),
+        "font.complexScript" => run(r, R_FONT_CS),
+        "fontSize" => run(r, R_SIZE),
+        "color" => run(r, R_COLOR),
+        "bold" => run(r, R_BOLD),
+        "italic" => run(r, R_ITALIC),
+        "rtl" => p.bidi.map(NodeValue::Bool),
+        "alignment" => paragraph_value(p, None, P_ALIGN),
+        "spaceBefore" => paragraph_value(p, None, P_SPACE_BEFORE),
+        "spaceAfter" => paragraph_value(p, None, P_SPACE_AFTER),
+        "lineSpacing" => paragraph_value(p, None, P_LINE_SPACING),
+        _ => None,
+    }
+}
 
 const D_TITLE: usize = index_of(DOCUMENT_PROPS, "title");
 const D_AUTHOR: usize = index_of(DOCUMENT_PROPS, "author");
