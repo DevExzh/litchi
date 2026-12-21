@@ -465,6 +465,7 @@ impl<'f> Node<'f> {
                 Props::Style {
                     doc: self.doc,
                     style,
+                    position: Position::new(self.steps.positions[1]),
                 },
             ),
             Item::AbstractNum(list) => (spec::ABSTRACT_NUM_PROPS, Props::AbstractNum(list)),
@@ -553,6 +554,7 @@ pub(crate) enum Props<'a> {
     Style {
         doc: &'a Rtf,
         style: &'a Style<'a>,
+        position: Position,
     },
     AbstractNum(&'a List<'a>),
     Num(&'a ListOverride),
@@ -751,8 +753,16 @@ impl<'a> Props<'a> {
                 })),
                 _ => None,
             },
-            Self::Style { doc, style } => {
-                let f = doc.0.package.body().style_format(style);
+            Self::Style {
+                doc,
+                style,
+                position,
+            } => {
+                use litchi_rtf::style::Property as P;
+                let package = &doc.0.package;
+                let source = |property| package.style_property_source(position, property);
+                let paragraph = |property| source(property)?.paragraph.as_ref();
+                let character = |property| Some(package.body().style_format(source(property)?));
                 let named = |id: Option<u16>| {
                     id.and_then(|id| super::stories::style_name(doc, style.style_type, id))
                         .map(|name| Value::Text(Cow::Borrowed(name)))
@@ -769,36 +779,42 @@ impl<'a> Props<'a> {
                     3 => named(style.based_on),
                     4 => named(style.next_style),
                     5 => Some(Value::Token(super::alignment_name(
-                        style.paragraph.as_ref()?.alignment,
+                        paragraph(P::Alignment)?.alignment,
                     ))),
                     6 => Some(Value::Length(Length::from_twips(
-                        style.paragraph.as_ref()?.spacing.before,
+                        paragraph(P::SpaceBefore)?.spacing.before,
                     ))),
                     7 => Some(Value::Length(Length::from_twips(
-                        style.paragraph.as_ref()?.spacing.after,
+                        paragraph(P::SpaceAfter)?.spacing.after,
                     ))),
-                    8 => Some(Value::Bool(style.paragraph.as_ref()?.keep_together)),
-                    9 => Some(Value::Bool(style.paragraph.as_ref()?.keep_next)),
-                    10 => Some(Value::Bool(style.paragraph.as_ref()?.page_break_before)),
-                    11 => Some(Value::Bool(style.paragraph.as_ref()?.widow_control)),
+                    8 => Some(Value::Bool(paragraph(P::KeepTogether)?.keep_together)),
+                    9 => Some(Value::Bool(paragraph(P::KeepNext)?.keep_next)),
+                    10 => Some(Value::Bool(
+                        paragraph(P::PageBreakBefore)?.page_break_before,
+                    )),
+                    11 => Some(Value::Bool(paragraph(P::WidowControl)?.widow_control)),
                     12 => Some(Value::Int(i64::from(
-                        style.paragraph.as_ref()?.outline_level?,
+                        paragraph(P::OutlineLevel)?.outline_level?,
                     ))),
-                    13 => Some(Value::Text(Cow::Borrowed(f.font()?.name()))),
+                    13 => Some(Value::Text(Cow::Borrowed(
+                        character(P::Font)?.font()?.name(),
+                    ))),
                     14 => Some(Value::Length(Length::from_half_points(i32::from(
-                        f.size().get(),
+                        character(P::Size)?.size().get(),
                     )))),
-                    15 => Some(Value::Bool(f.bold())),
-                    16 => Some(Value::Bool(f.italic())),
-                    17 => Some(Value::Token(super::underline_name(f.underline()))),
-                    18 => Some(Value::Bool(f.strike())),
-                    19 => Some(Value::Bool(f.double_strike())),
-                    20 => Some(Value::Bool(f.all_caps())),
-                    21 => Some(Value::Bool(f.small_caps())),
-                    22 => Some(Value::Bool(f.hidden())),
-                    23 => Some(script(f)),
-                    24 => Some(spacing(f)),
-                    25 => paint(f.foreground()?),
+                    15 => Some(Value::Bool(character(P::Bold)?.bold())),
+                    16 => Some(Value::Bool(character(P::Italic)?.italic())),
+                    17 => Some(Value::Token(super::underline_name(
+                        character(P::Underline)?.underline(),
+                    ))),
+                    18 => Some(Value::Bool(character(P::Strike)?.strike())),
+                    19 => Some(Value::Bool(character(P::DoubleStrike)?.double_strike())),
+                    20 => Some(Value::Bool(character(P::Caps)?.all_caps())),
+                    21 => Some(Value::Bool(character(P::SmallCaps)?.small_caps())),
+                    22 => Some(Value::Bool(character(P::Hidden)?.hidden())),
+                    23 => Some(script(character(P::Baseline)?)),
+                    24 => Some(spacing(character(P::Expansion)?)),
+                    25 => paint(character(P::Color)?.foreground()?),
                     _ => None,
                 }
             },

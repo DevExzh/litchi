@@ -96,6 +96,68 @@ impl TableStyleConditionalFormatting {
     }
 }
 
+/// A stylesheet property that can be inherited independently through `\sbasedon`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StyleProperty {
+    /// Paragraph alignment.
+    Alignment,
+    /// Space above the paragraph.
+    SpaceBefore,
+    /// Space below the paragraph.
+    SpaceAfter,
+    /// Keep this paragraph on one page.
+    KeepTogether,
+    /// Keep this paragraph with its successor.
+    KeepNext,
+    /// Start a new page before the paragraph.
+    PageBreakBefore,
+    /// Widow and orphan control.
+    WidowControl,
+    /// Outline level.
+    OutlineLevel,
+    /// Font selection.
+    Font,
+    /// Font size.
+    Size,
+    /// Bold.
+    Bold,
+    /// Italic.
+    Italic,
+    /// Underline style.
+    Underline,
+    /// Single strikethrough.
+    Strike,
+    /// Double strikethrough.
+    DoubleStrike,
+    /// All capitals.
+    Caps,
+    /// Small capitals.
+    SmallCaps,
+    /// Hidden text.
+    Hidden,
+    /// Script placement.
+    Baseline,
+    /// Character spacing.
+    Expansion,
+    /// Foreground color.
+    Color,
+}
+
+// Keep source provenance separate from the public raw style values. An
+// explicit reset such as `\b0` has the same raw value as an omitted control.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StyleDeclarations {
+    pub(crate) mask: u32,
+    pub(crate) parent: std::sync::OnceLock<Option<u16>>,
+}
+
+impl StyleProperty {
+    pub(crate) const fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
 /// RTF style definition
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Style<'a> {

@@ -37,7 +37,7 @@
     {"id": "doc-family", "keys": ["delta:doc:*"], "disposition": "deferred", "reason": "DOC is outside the v1 boundary"},
     {"id": "rtf-paragraph-properties", "keys": ["delta:rtf:paragraph.*"], "disposition": "deferred", "reason": "Remaining paragraph properties need native control editing, resource lookup or formatting across existing runs. Initial character formatting applies only on insertion."},
     {"id": "rtf-run-properties", "keys": ["delta:rtf:run.*"], "disposition": "deferred", "reason": "Remaining run properties need resource-preserving font and color edits, additional character controls or inherited formatting resolution."},
-    {"id": "rtf-style-properties", "keys": ["delta:rtf:style.*"], "disposition": "deferred", "reason": "Local style properties are read-only. Stylesheet insertion, editing and inherited formatting resolution are deferred."},
+    {"id": "rtf-style-properties", "keys": ["delta:rtf:style.*"], "disposition": "deferred", "reason": "Style reads resolve supported paragraph and character properties through the based-on chain. Additional style properties, style creation and editing are deferred."},
     {"id": "rtf-family", "keys": ["delta:rtf:*"], "disposition": "deferred", "reason": "RTF is outside the v1 boundary (tier 3)"},
     {"id": "odt-family", "keys": ["delta:odt:*"], "disposition": "deferred", "reason": "ODT is outside the v1 boundary (tier 3)"},
     {"id": "odp-family", "keys": ["delta:odp:*"], "disposition": "deferred", "reason": "ODP is outside the v1 boundary (tier 3)"},

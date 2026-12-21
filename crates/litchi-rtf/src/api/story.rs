@@ -106,7 +106,8 @@ impl<'a> Story<'a> {
     }
 
     /// Read a stylesheet entry's local character properties using this
-    /// story's font and color tables. Does not walk the based-on chain.
+    /// story's font and color tables. Use [`crate::Package::style_property_source`]
+    /// to select the defining entry first when resolving inherited values.
     #[must_use]
     pub const fn style_format(self, style: &'a crate::style::Style<'_>) -> Format<'a> {
         Format {

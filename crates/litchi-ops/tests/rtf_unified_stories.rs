@@ -735,3 +735,61 @@ fn local_style_properties_resolve_resources_and_skip_absent_paragraphs() {
         Some("2")
     );
 }
+
+#[test]
+fn stylesheet_inherits_each_missing_property_and_respects_explicit_resets() {
+    // LibreOffice writes only the italic delta for Sub. A character style
+    // with the same number as Heading must not supply paragraph properties.
+    let file = open_bytes(
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1 Times;}}{\stylesheet
+{\s0\ql\fs24\f1\sa80 Normal;}
+{\s20\sbasedon15\snext0\i Sub;}
+{\*\cs15\strike Other;}
+{\s15\sbasedon0\snext0\qc\fs32\b\widctlpar\uldb\expndtw20 Heading;}
+{\s21\sbasedon20\b0\ql\fs24\nowidctlpar\ulnone\expndtw0\sa0 Reset;}
+{\s22\sbasedon99\caps Orphan;}
+{\*\cs23\sbasedon15\i Child;}
+}\pard\plain\s20\i Text\par}",
+    )
+    .unwrap();
+    for (key, sub, reset) in [
+        ("align", "center", "left"),
+        ("size", "16pt", "12pt"),
+        ("italic", "true", "true"),
+        ("bold", "true", "false"),
+        ("widowControl", "true", "false"),
+        ("charSpacing", "1pt", "0pt"),
+        ("underline", "double", "none"),
+        ("font", "Times", "Times"),
+        ("spaceAfter", "4pt", "0pt"),
+    ] {
+        assert_eq!(
+            property(&file, "/styles/Sub", key).as_deref(),
+            Some(sub),
+            "{key}"
+        );
+        assert_eq!(
+            property(&file, "/styles/Reset", key).as_deref(),
+            Some(reset),
+            "{key}"
+        );
+    }
+    assert_eq!(property(&file, "/styles/Sub", "strike"), None);
+    assert_eq!(
+        property(&file, "/styles/Child", "strike").as_deref(),
+        Some("true")
+    );
+    assert_eq!(property(&file, "/styles/Child", "align"), None);
+    assert_eq!(
+        property(&file, "/styles/Orphan", "caps").as_deref(),
+        Some("true")
+    );
+    assert_eq!(property(&file, "/styles/Orphan", "bold"), None);
+    assert_eq!(property(&file, "/styles/Normal", "color"), None);
+}
+
+#[test]
+fn cyclic_style_references_are_rejected_before_projection() {
+    let input = br"{\rtf1\ansi{\stylesheet{\s1\sbasedon2 A;}{\s2\sbasedon1 B;}}Text}";
+    assert_eq!(open_bytes(input).unwrap_err().code(), Code::CorruptFile);
+}
