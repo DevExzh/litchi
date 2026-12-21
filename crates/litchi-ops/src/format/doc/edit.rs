@@ -379,7 +379,7 @@ impl Assignment {
         let paragraph = node.native_paragraph()?.ok_or_else(refused)?;
         let properties = paragraph.properties();
         if style.is_some_and(|s| properties.style_index.unwrap_or(0) != s)
-            || self.layout.iter().any(|value| !value.matches(properties))
+            || !ParagraphValue::matches_all(&self.layout, properties)
         {
             return Err(refused());
         }

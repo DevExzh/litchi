@@ -85,11 +85,27 @@ impl ParagraphValue {
     /// control such as automatic spacing that would override the value.
     #[must_use]
     pub fn matches(self, properties: &ParagraphProperties) -> bool {
-        self.holds(properties).unwrap_or(false)
+        self.holds(properties, &[]).unwrap_or(false)
     }
 
-    fn holds(self, p: &ParagraphProperties) -> Result<bool> {
-        let horizontal = !p.bi_directional && !p.mirror_indents;
+    /// Whether all the requested settings are stored together. A flag such
+    /// as automatic spacing can coexist with its fallback distance when
+    /// both are explicitly requested, including during dump replay.
+    #[must_use]
+    pub fn matches_all(values: &[Self], properties: &ParagraphProperties) -> bool {
+        values
+            .iter()
+            .all(|v| v.holds(properties, values).unwrap_or(false))
+    }
+
+    fn holds(self, p: &ParagraphProperties, values: &[Self]) -> Result<bool> {
+        let specified = |flag| {
+            values
+                .iter()
+                .any(|v| matches!(v, Self::Flag(key, _) if *key == flag))
+        };
+        let horizontal =
+            !p.bi_directional && (!p.mirror_indents || specified(ParagraphFlag::MirrorIndents));
         let indent = horizontal
             && p.list_format_override.unwrap_or(0) == 0
             && p.legacy_autonumbering.is_none();
@@ -113,16 +129,16 @@ impl ParagraphValue {
                 Ok(p.indent_first_line == Some(i32::from(v)))
             },
             Self::SpaceBefore(v)
-                if !p.space_before_auto
+                if (!p.space_before_auto || specified(ParagraphFlag::SpaceBeforeAuto))
                     && p.space_before_lines.is_none()
-                    && !p.contextual_spacing =>
+                    && (!p.contextual_spacing || specified(ParagraphFlag::ContextualSpacing)) =>
             {
                 Ok(p.space_before == Some(v))
             },
             Self::SpaceAfter(v)
-                if !p.space_after_auto
+                if (!p.space_after_auto || specified(ParagraphFlag::SpaceAfterAuto))
                     && p.space_after_lines.is_none()
-                    && !p.contextual_spacing =>
+                    && (!p.contextual_spacing || specified(ParagraphFlag::ContextualSpacing)) =>
             {
                 Ok(p.space_after == Some(v))
             },
@@ -228,7 +244,7 @@ impl Edit {
         for &value in values {
             // A stored off must override Word's default even if the legacy
             // Boolean projection already reads false for an omitted setting.
-            if !value.holds(&properties)?
+            if !value.holds(&properties, values)?
                 || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, &properties).is_none())
             {
                 value.encode(&mut encoded)?;
@@ -240,7 +256,7 @@ impl Edit {
             layout.extend_from_slice(&encoded);
             let check = resolve(style, &layout)?;
             for &value in values {
-                if !value.holds(&check)? {
+                if !value.holds(&check, values)? {
                     return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
                 }
             }

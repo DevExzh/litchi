@@ -1605,3 +1605,28 @@ fn style_flags_distinguish_explicit_off_from_inheritance() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn replay_preserves_distances_alongside_their_controls() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    let p = "/body/p[2]";
+    let file = file
+        .set(
+            p,
+            props! {
+                Key::wire("spaceBefore")=>"6pt", Key::wire("spaceBeforeAuto")=>true,
+                Key::wire("spaceAfter")=>"9pt", Key::wire("contextualSpacing")=>true,
+                Key::wire("mirrorIndents")=>true, Key::wire("hangingIndent")=>"4pt"
+            },
+        )
+        .unwrap();
+    let replayed = replay(&file);
+    assert_eq!(prop(&replayed, p, "hangingIndent").as_deref(), Some("4pt"));
+    assert_eq!(prop(&replayed, p, "spaceBefore").as_deref(), Some("6pt"));
+    assert_eq!(prop(&replayed, p, "spaceAfter").as_deref(), Some("9pt"));
+    assert!(
+        replayed
+            .set(p, props! {Key::wire("spaceBefore")=>"5pt"})
+            .is_err()
+    );
+}
