@@ -843,18 +843,20 @@ fn add_cell_uses_an_a1_reference_and_the_cell_setters() {
 fn automatic_styles_are_shared_and_edits_leave_other_cells_alone() {
     use litchi_ops::Key;
     let file = litchi_ops::create(FileFormat::Ods).must();
-    let format = props! {
-        Key::wire("font.name") => "Liberation Sans",
-        Key::wire("font.bold") => true,
-        Key::wire("font.size") => "14pt",
-        Key::wire("font.color") => "#003366",
-        Key::wire("fill") => "#FFEEDD",
-        Key::wire("alignment.wrapText") => true,
+    let format = || {
+        props! {
+            Key::wire("font.name") => "Liberation Sans",
+            Key::wire("font.bold") => true,
+            Key::wire("font.size") => "14pt",
+            Key::wire("font.color") => "#003366",
+            Key::wire("fill") => "#FFEEDD",
+            Key::wire("alignment.wrapText") => true,
+        }
     };
     let file = file
-        .set("/Sheet1/A1:B1", &format)
+        .set("/Sheet1/A1:B1", format())
         .must()
-        .set("/Sheet1/C1", &format)
+        .set("/Sheet1/C1", format())
         .must();
     let file = reopen(&file);
     let style = |path: &str| {
@@ -869,7 +871,7 @@ fn automatic_styles_are_shared_and_edits_leave_other_cells_alone() {
     assert_eq!(style("/Sheet1/A1"), style("/Sheet1/C1"));
     let original = file.to_bytes().must();
     assert_eq!(
-        file.set("/Sheet1/A1", &format).must().to_bytes().must(),
+        file.set("/Sheet1/A1", format()).must().to_bytes().must(),
         original
     );
     let edited = file
