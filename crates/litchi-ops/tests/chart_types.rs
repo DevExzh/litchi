@@ -688,3 +688,50 @@ fn changing_chart_family_never_replays_old_axis_ids() {
         Code::UnsupportedCapability
     );
 }
+
+#[test]
+fn chart_axis_tokens_and_limits_are_property_specific() {
+    use litchi_ops::Key;
+    let chart = "/Sheet1/chart[1]";
+    let f = ok(workbook().add("/Sheet1", column())).file;
+    for value in ["nextTo", "high", "low", "none"] {
+        assert_eq!(
+            f.set(chart, props! {Key::wire("axisPosition")=>value})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        let edited = ok(f.set(chart, props! {Key::wire("tickLabelPos")=>value}));
+        assert_eq!(prop(&edited, chart, "tickLabelPos").as_deref(), Some(value));
+    }
+    for n in [0, 65536, 4294967295_i64] {
+        assert_eq!(
+            f.set(chart, props! {Key::wire("tickLabelSkip")=>n})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+    let edited = ok(f.set(
+        chart,
+        props! {
+            Key::wire("axisPosition")=>"top",
+            Key::wire("dispUnits")=>"100000",
+            Key::wire("tickLabelSkip")=>65535,
+            Key::wire("axisNumFmt")=>"0".repeat(255)
+        },
+    ));
+    assert_eq!(
+        prop(&edited, chart, "tickLabelSkip").as_deref(),
+        Some("65535")
+    );
+    assert_eq!(
+        prop(&edited, chart, "dispUnits").as_deref(),
+        Some("hundredThousands")
+    );
+    let err = f
+        .set(chart, props! {Key::wire("axisNumFmt")=>"0".repeat(256)})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert!(err.to_string().contains("255"));
+}

@@ -136,14 +136,14 @@ impl Patch {
             !text.is_empty() && text.len() <= crate::chart::Limits::DEFAULT.max_text_bytes && !text.chars().any(|ch|matches!(ch, '\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'))
         };
         let valid = match change {
-            C::Format(text) => text_ok(text),
+            C::Format(text) => text_ok(text) && text.encode_utf16().take(256).count() <= 255,
             C::MajorUnit(v) | C::MinorUnit(v) => kind == b"valAx" && v.is_finite() && *v > 0.0,
             C::LogBase(v) => {
                 kind == b"valAx" && v.is_none_or(|base| (2.0..=1000.0).contains(&base))
             },
             C::CrossBetween(_) | C::DisplayUnits(_) => kind == b"valAx",
             C::LabelOffset(n) => matches!(kind, b"catAx" | b"dateAx") && *n <= 1000,
-            C::TickLabelSkip(n) => matches!(kind, b"catAx" | b"serAx") && *n > 0,
+            C::TickLabelSkip(n) => matches!(kind, b"catAx" | b"serAx") && (1..=65535).contains(n),
             C::Rotation(v) => (-5400000..=5400000).contains(v),
             C::Font(size, _, name) => {
                 size.is_none_or(|n| (100..=400000).contains(&n))

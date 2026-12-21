@@ -5,6 +5,7 @@ use super::{
 };
 use crate::node::Value;
 use crate::registry::{self, Access, Entry};
+use crate::value::Tokens;
 use litchi_drawingml::chart::{
     axis::{AxisCrossBetween, AxisCrossMode, BuiltInUnit},
     edit::AxisChange as Change,
@@ -95,8 +96,8 @@ pub(crate) const CHART: &[PropSpec] = &[
     PropSpec::new("axisNumFmt", ValueType::Text),
     PropSpec::new("axisOrientation", ValueType::Text),
     PropSpec::new("labelRotation", ValueType::Number),
-    PropSpec::new("labelOffset", ValueType::Int),
-    PropSpec::new("tickLabelSkip", ValueType::Int),
+    PropSpec::new("labelOffset", ValueType::Number),
+    PropSpec::new("tickLabelSkip", ValueType::Number),
     PropSpec::new("dispUnits", ValueType::Text),
 ];
 
@@ -167,7 +168,6 @@ fn roles(key: &str, v: &Change) -> &'static [Role] {
         },
         "axisVisible" | "axisLine" | "axisFont" | "labelRotation" | "majorTickMark"
         | "minorTickMark" | "tickLabelPos" => &[Role::Category, Role::Value],
-        "axisPosition" if matches!(v, Change::TickLabels(_)) => &[Role::Category, Role::Value],
         _ => &[Role::Value],
     }
 }
@@ -184,7 +184,13 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
         Scalar::Text(t) | Scalar::Token(t) => t,
         _ => "",
     };
-    let token = text.trim().to_ascii_lowercase();
+    // The canonical tokens come from the writer. Only OfficeCLI aliases live here.
+    macro_rules! token {
+        ($ty:ident, [$($name:ident),+], $aliases:expr) => {{
+            const TOKENS: Tokens = Tokens::new(stringify!($ty), &[$($ty::$name.xml_value()),+], $aliases);
+            [$($ty::$name),+][TOKENS.index(text).ok_or_else(bad)?]
+        }};
+    }
     let flag = matches!(v, Scalar::Bool(true));
     Ok(match key {
         "axisVisible" | "catAxisVisible" | "valAxisVisible" | "visible" => Change::Visible(flag),
@@ -202,82 +208,80 @@ fn parse(key: &'static str, value: Option<Scalar<'_>>) -> Result<Change> {
             }
         },
         "logBase" => Change::LogBase(log_base(v)?),
-        "axisNumFmt" | "format" if !text.is_empty() => Change::Format(text.to_owned()),
-        "axisOrientation" => Change::Orientation(match token.as_str() {
-            "true" | "maxmin" => AxisOrientation::MaxMin,
-            "false" | "minmax" => AxisOrientation::MinMax,
-            _ => return Err(bad()),
-        }),
+        "axisNumFmt" | "format" => {
+            if text.is_empty() || text.encode_utf16().take(256).count() > 255 {
+                return Err(invalid(
+                    "an axis number format must be 1 to 255 UTF-16 code units",
+                    key,
+                ));
+            }
+            Change::Format(text.to_owned())
+        },
+        "axisOrientation" => Change::Orientation(token!(
+            AxisOrientation,
+            [MinMax, MaxMin],
+            &[("false", 0), ("true", 1)]
+        )),
         "majorTickMark" | "minorTickMark" => {
-            let tick = match token.as_str() {
-                "out" | "outside" => TickMark::Out,
-                "in" | "inside" => TickMark::In,
-                "cross" => TickMark::Cross,
-                "none" => TickMark::None,
-                _ => return Err(bad()),
-            };
+            let tick = token!(
+                TickMark,
+                [In, Out, Cross, None],
+                &[("inside", 0), ("outside", 1)]
+            );
             if key == "majorTickMark" {
                 Change::MajorTick(tick)
             } else {
                 Change::MinorTick(tick)
             }
         },
-        "axisPosition" | "tickLabelPos" => match token.as_str() {
-            "top" | "t" if key == "axisPosition" => Change::Position(AxisPosition::Top),
-            "bottom" | "b" if key == "axisPosition" => Change::Position(AxisPosition::Bottom),
-            "right" | "r" if key == "axisPosition" => Change::Position(AxisPosition::Right),
-            "left" | "l" if key == "axisPosition" => Change::Position(AxisPosition::Left),
-            "nextto" => Change::TickLabels(TickLabelPosition::NextTo),
-            "high" => Change::TickLabels(TickLabelPosition::High),
-            "low" => Change::TickLabels(TickLabelPosition::Low),
-            "none" => Change::TickLabels(TickLabelPosition::None),
-            _ => return Err(bad()),
+        "axisPosition" => Change::Position(token!(
+            AxisPosition,
+            [Bottom, Left, Right, Top],
+            &[("bottom", 0), ("left", 1), ("right", 2), ("top", 3)]
+        )),
+        "tickLabelPos" => {
+            Change::TickLabels(token!(TickLabelPosition, [High, Low, NextTo, None], &[]))
         },
-        "crosses" => Change::Crosses(match token.as_str() {
-            "autozero" => AxisCrossMode::AutoZero,
-            "max" => AxisCrossMode::Max,
-            "min" => AxisCrossMode::Min,
-            _ => return Err(bad()),
-        }),
+        "crosses" => Change::Crosses(token!(AxisCrossMode, [AutoZero, Max, Min], &[])),
         "crossesAt" => Change::CrossesAt(num()?),
-        "crossBetween" => Change::CrossBetween(match token.as_str() {
-            "between" => AxisCrossBetween::Between,
-            "midcat" => AxisCrossBetween::MidCategory,
-            _ => return Err(bad()),
-        }),
-        "dispUnits" => {
-            use BuiltInUnit as U;
-            let unit = match token.as_str() {
-                "none" => None,
-                "10000" => Some(U::TenThousands),
-                "100000" => Some(U::HundredThousands),
-                "10000000" => Some(U::TenMillions),
-                "100000000" => Some(U::HundredMillions),
-                _ => Some(
-                    [
-                        U::Hundreds,
-                        U::Thousands,
-                        U::TenThousands,
-                        U::HundredThousands,
-                        U::Millions,
-                        U::TenMillions,
-                        U::HundredMillions,
-                        U::Billions,
-                        U::Trillions,
-                    ]
-                    .into_iter()
-                    .find(|u| u.xml_value().eq_ignore_ascii_case(&token))
-                    .ok_or_else(bad)?,
-                ),
-            };
-            Change::DisplayUnits(unit)
+        "crossBetween" => {
+            Change::CrossBetween(token!(AxisCrossBetween, [Between, MidCategory], &[]))
         },
+        "dispUnits" if text.trim().eq_ignore_ascii_case("none") => Change::DisplayUnits(None),
+        "dispUnits" => Change::DisplayUnits(Some(token!(
+            BuiltInUnit,
+            [
+                Hundreds,
+                Thousands,
+                TenThousands,
+                HundredThousands,
+                Millions,
+                TenMillions,
+                HundredMillions,
+                Billions,
+                Trillions
+            ],
+            &[
+                ("10000", 2),
+                ("100000", 3),
+                ("10000000", 5),
+                ("100000000", 6)
+            ]
+        ))),
         "labelOffset" | "tickLabelSkip" => {
-            let Scalar::Int(n) = v else { return Err(bad()) };
-            let n = u32::try_from(n).map_err(|_| bad())?;
+            let n = num()?;
+            if n.fract() != 0.0 {
+                return Err(bad());
+            }
             match key {
-                "labelOffset" if n <= 1000 => Change::LabelOffset(n),
-                "tickLabelSkip" if n > 0 => Change::TickLabelSkip(n),
+                "labelOffset" if (0.0..=1000.0).contains(&n) => Change::LabelOffset(n as u32),
+                "tickLabelSkip" if (1.0..=65535.0).contains(&n) => Change::TickLabelSkip(n as u32),
+                "tickLabelSkip" => {
+                    return Err(invalid(
+                        "tickLabelSkip must be an integer from 1 to 65535",
+                        key,
+                    ));
+                },
                 _ => return Err(bad()),
             }
         },
@@ -495,10 +499,12 @@ impl Summary {
             "axisFont" => text_value(c.label_font()?),
             "labelRotation" => Value::number(f64::from(c.label_rotation()?) / 60_000.0)?,
             _ => match (key, a) {
-                ("labelOffset", Axis::Category(a)) => Value::Int(a.label_offset?.into()),
-                ("labelOffset", Axis::Date(a)) => Value::Int(a.label_offset?.into()),
-                ("tickLabelSkip", Axis::Category(a)) => Value::Int(a.tick_label_skip?.into()),
-                ("tickLabelSkip", Axis::Series(a)) => Value::Int(a.tick_label_skip?.into()),
+                ("labelOffset", Axis::Category(a)) => Value::number(f64::from(a.label_offset?))?,
+                ("labelOffset", Axis::Date(a)) => Value::number(f64::from(a.label_offset?))?,
+                ("tickLabelSkip", Axis::Category(a)) => {
+                    Value::number(f64::from(a.tick_label_skip?))?
+                },
+                ("tickLabelSkip", Axis::Series(a)) => Value::number(f64::from(a.tick_label_skip?))?,
                 ("minorUnit", Axis::Value(a)) => Value::number(a.minor_unit?)?,
                 ("majorUnit", Axis::Value(a)) => Value::number(a.major_unit?)?,
                 ("logBase", Axis::Value(a)) => Value::number(a.log_base?)?,
