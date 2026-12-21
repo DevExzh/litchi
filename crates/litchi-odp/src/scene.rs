@@ -93,6 +93,18 @@ pub(crate) fn apply_changes(
     litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication).map(Some)
 }
 
+litchi_odf_common::odf_keyword_enum! {
+    /// Local attribute names on `presentation:settings` (ODF 1.3 Part 3 §10.9.3.7).
+    pub enum ShowAttribute("presentation setting") {
+        Endless => "endless",
+        Animations => "animations",
+        ForceManual => "force-manual",
+        TransitionOnClick => "transition-on-click",
+        StartPage => "start-page",
+        Pause => "pause",
+    }
+}
+
 /// The pages of one presentation body and the namespace prefixes its root
 /// element binds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +114,7 @@ pub struct Scene {
     /// Where an inserted page goes when the body has no page yet: just
     /// before the end tag of `office:presentation`.
     pub(crate) body_end: Option<usize>,
+    pub(crate) settings_tag: Option<Range<usize>>,
     pub(crate) len: usize,
     /// The content of `office:automatic-styles`, indexed on demand by
     /// [`Scene::automatic_styles`].

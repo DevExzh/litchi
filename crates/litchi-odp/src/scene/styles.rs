@@ -387,7 +387,7 @@ pub(crate) fn parse(
 ) -> Result<AutomaticStyles> {
     use quick_xml::events::{BytesStart, Event};
 
-    let (Some(range), Some(style), Some(fo)) = (range, &prefixes.style, &prefixes.fo) else {
+    let (Some(range), Some(style)) = (range, &prefixes.style) else {
         return Ok(AutomaticStyles::default());
     };
     let invalid = |message: String| Error::InvalidFormat(message);
@@ -395,6 +395,9 @@ pub(crate) fn parse(
         .get(range.clone())
         .ok_or_else(|| invalid("ODP automatic styles are outside the content".to_string()))?;
     let qualified = |prefix: &str, local: &str| format!("{prefix}:{local}");
+    // Graphic styles can exist without any XSL-FO binding. In that case
+    // the names beginning with a bare colon below cannot match a QName.
+    let fo = prefixes.fo.as_deref().unwrap_or_default();
     let default_style = qualified(style, "default-style");
     let names = [
         qualified(style, "style"),
