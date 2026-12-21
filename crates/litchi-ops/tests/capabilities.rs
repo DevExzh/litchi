@@ -466,18 +466,35 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "equation {name}"
                 );
             } else if element.name() == "document" {
-                // Every root key is a document property, set
-                // through the metadata writer; of the application keys
-                // the derived counts and the producer are
-                // read only.
-                let settable = !property.name().starts_with("extended.")
-                    || matches!(
-                        property.name(),
-                        "extended.company" | "extended.manager" | "extended.template"
-                    );
-                assert!(property.get(), "document {}", property.name());
-                assert_eq!(property.set(), settable, "document {}", property.name());
-                assert!(!property.add(), "document {}", property.name());
+                let name = property.name();
+                let (get, set) = match name {
+                    "protection"
+                    | "protectionEnforced"
+                    | "bookFoldPrintingSheets"
+                    | "bookFoldReversePrinting"
+                    | "doNotDisplayPageBoundaries" => (true, false),
+                    "autoSpaceDE"
+                    | "autoSpaceDN"
+                    | "kinsoku"
+                    | "overflowPunct"
+                    | "embedFonts"
+                    | "embedSystemFonts"
+                    | "saveSubsetFonts"
+                    | "mirrorMargins"
+                    | "gutterAtTop"
+                    | "bookFoldPrinting"
+                    | "recalcFields"
+                    | "defaultTabStop"
+                    | "displayBackgroundShape"
+                    | "removePersonalInformation"
+                    | "removeDateAndTime"
+                    | "printFormsData" => (false, true),
+                    "extended.company" | "extended.manager" | "extended.template" => (true, true),
+                    _ => (true, !name.starts_with("extended.")),
+                };
+                assert_eq!(property.get(), get, "document {name}");
+                assert_eq!(property.set(), set, "document {name}");
+                assert!(!property.add(), "document {name}");
             } else if matches!(element.name(), "series" | "axis" | "node") {
                 // Chart series and axes read and set the PPTX
                 // keys; a SmartArt node reads its level, and its text is

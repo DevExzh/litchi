@@ -676,12 +676,16 @@ crate::registry::registry! {
     }
 }
 
-/// The root's capability table: the core-property keys and the settable
-/// application keys are settable, through the metadata writer on `/` and
-/// `/metadata`. Same order as [`DOCUMENT_PROPS`],
-/// so reads index either.
-pub(crate) static DOCUMENT_ROOT_PROPS: [PropSpec; DOCUMENT_PROPS.len()] =
-    crate::format::metadata::root_capability(DOCUMENT_PROPS);
+/// Keep the metadata indexes and append the document settings in registry order.
+pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
+    let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
+        crate::format::metadata::root_capability(DOCUMENT_PROPS);
+    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::PROPS.len()];
+    let (head, tail) = all.split_at_mut(metadata.len());
+    head.copy_from_slice(&metadata);
+    tail.copy_from_slice(super::settings::PROPS);
+    all
+};
 
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
@@ -1365,7 +1369,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Section,
                 ],
                 &["/"],
-                &DOCUMENT_ROOT_PROPS,
+                DOCUMENT_ROOT_PROPS,
             ),
             element(
                 K::Body,

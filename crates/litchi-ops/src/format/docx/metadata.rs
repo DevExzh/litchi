@@ -19,10 +19,12 @@ use crate::format::metadata;
 use crate::props::Props;
 use crate::registry::Operation;
 use crate::target::TargetArg;
+use crate::transaction::SemanticLimits;
 
 enum Group {
     Metadata,
     Defaults,
+    Settings,
 }
 
 fn group(key: &str) -> Group {
@@ -31,6 +33,8 @@ fn group(key: &str) -> Group {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
     {
         Group::Defaults
+    } else if super::settings::lookup(key).is_some() {
+        Group::Settings
     } else {
         Group::Metadata
     }
@@ -42,6 +46,7 @@ fn group(key: &str) -> Group {
 struct RootProps<'a> {
     metadata: Props<'a>,
     defaults: Props<'a>,
+    settings: Props<'a>,
 }
 
 impl<'a> RootProps<'a> {
@@ -50,6 +55,7 @@ impl<'a> RootProps<'a> {
         for (key, value) in props {
             let target = match group(key.as_str()) {
                 Group::Defaults => &mut groups.defaults,
+                Group::Settings => &mut groups.settings,
                 Group::Metadata => &mut groups.metadata,
             };
             target.push(key, value);
@@ -64,31 +70,37 @@ impl Docx {
         metadata::is_target(target) || (metadata::is_root(target) && !props.is_empty())
     }
 
-    pub(super) fn set_root<O: Publish>(&self, props: Props<'_>, budget: usize) -> Result<O> {
+    pub(super) fn set_root<O: Publish>(
+        &self,
+        props: Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<O> {
         if props
             .iter()
             .all(|(key, _)| matches!(group(key.as_str()), Group::Metadata))
         {
-            return O::metadata(self, &props, budget);
+            return O::metadata(self, &props, limits.max_snapshot_bytes());
         }
-        self.set_root_parts(RootProps::split(props), budget)
+        self.set_root_parts(RootProps::split(props), limits)
             .map(O::from_commit)
     }
 
     /// Stage every non-metadata group on the same owning editor. Apply
     /// metadata to its private candidate before adopting a single endpoint.
-    fn set_root_parts(&self, groups: RootProps<'_>, budget: usize) -> Result<Commit> {
+    fn set_root_parts(&self, groups: RootProps<'_>, limits: &SemanticLimits) -> Result<Commit> {
         self.edit_policy()?;
-        let options = litchi_docx::document::EditOptions::default().max_snapshot_bytes(budget);
+        let options = litchi_docx::document::EditOptions::default()
+            .max_snapshot_bytes(limits.max_snapshot_bytes());
         let editor = super::merge::owning_editor(self, options)?;
         let WorkEdit::Eager(mut edit) = WorkEdit::from(editor)? else {
             return Err(super::element::refusal(
                 "root properties need the owning package editor",
             ));
         };
-        if !groups.defaults.is_empty() {
-            self.stage_defaults(&mut edit, &groups.defaults)?;
-        }
+        let defaults = (!groups.defaults.is_empty())
+            .then(|| self.prepare_defaults(&groups.defaults))
+            .transpose()?;
+        super::settings::stage(&mut edit, &groups.settings, defaults, limits)?;
         if groups.metadata.is_empty() {
             return WorkEdit::Eager(edit).commit(self);
         }
@@ -112,11 +124,7 @@ impl Docx {
         ))
     }
 
-    fn stage_defaults(
-        &self,
-        edit: &mut litchi_docx::document::Edit,
-        props: &Props<'_>,
-    ) -> Result<()> {
+    fn prepare_defaults(&self, props: &Props<'_>) -> Result<litchi_docx::styles::Defaults> {
         let mut defaults = super::parts::styles(self)?
             .map(|catalog| catalog.document_defaults())
             .transpose()?
@@ -158,8 +166,7 @@ impl Docx {
                         .with_format(FileFormat::Docx)
                 })?;
         }
-        edit.set_document_defaults(&defaults)?;
-        Ok(())
+        Ok(defaults)
     }
 
     /// Commit the admitted document-property assignments of `props`; the
