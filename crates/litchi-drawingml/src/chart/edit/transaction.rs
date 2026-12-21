@@ -111,7 +111,7 @@ impl Edit {
     /// # Errors
     /// Returns an error for invalid or inapplicable options or a malformed part.
     pub fn format(&mut self, change: &super::formatting::Formatting) -> Result<&mut Self> {
-        self.apply(change.apply(&self.working_xml, validation::MAX_XML_BYTES)?)
+        self.apply(change.apply(&self.working_xml)?)
     }
 
     /// Set or clear the built-in chart style.

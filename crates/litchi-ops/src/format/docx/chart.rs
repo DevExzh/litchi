@@ -707,7 +707,7 @@ impl Docx {
                 return Err(error(Code::InvalidValue, "chart text cannot contain NUL"));
             }
         }
-        let spec = props.into_spec()?;
+        let (spec, formatting) = props.build()?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
         let mut chart = NewChart::new(spec).with_size(size.0, size.1);
@@ -723,7 +723,7 @@ impl Docx {
             return Err(refusal("charts need the owning package editor"));
         };
         let ordinal = eager
-            .insert_chart_at(&paragraph, direct, &chart)
+            .insert_formatted_chart_at(&paragraph, direct, &chart, formatting.as_deref())
             .map_err(Error::from)?;
         let commit = edit.commit(self)?;
         Ok((commit, path_with(parent, Some((Kind::Chart, ordinal)))))

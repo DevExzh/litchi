@@ -1077,6 +1077,12 @@ impl AddProps {
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
+    pub(crate) fn build(mut self) -> Result<(Spec, Option<Box<Formatting>>)> {
+        let formatting = self.formatting.take();
+        let spec = self.into_spec()?;
+        Ok((spec, formatting))
+    }
+
     pub(crate) fn into_spec(mut self) -> Result<Spec> {
         self.numbered.sort_by_key(|entry| entry.number);
         let defined = self.numbered.iter().any(Numbered::defines);
@@ -1152,9 +1158,6 @@ impl AddProps {
             spec = spec.with_value_axis_title(title);
         }
         spec = spec.with_appearance(self.appearance);
-        if let Some(formatting) = self.formatting {
-            spec.set_formatting(*formatting);
-        }
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1803,7 +1806,7 @@ pub(crate) struct Edited {
     pub(crate) spec: Option<Spec>,
 }
 
-fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
+pub(crate) fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
     let code = drawing_code(&error, Code::InvalidValue, Code::CorruptFile);
     Error::new(code, error.to_string()).with_property_wire(property)
 }
@@ -2142,16 +2145,7 @@ impl ChartEdit {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("chart")
             })?;
         if let Some(change) = self.formatting {
-            let package = litchi_drawingml::chart::edit::Package::from_xml(rebuilt)
-                .map_err(|e| native(e, "chart"))?;
-            let mut edit = package.edit();
-            edit.format(&change).map_err(|e| native(e, "chart"))?;
-            rebuilt = edit
-                .commit()
-                .map_err(|e| native(e, "chart"))?
-                .into_package()
-                .xml_bytes()
-                .to_vec();
+            rebuilt = change.apply(&rebuilt).map_err(|e| native(e, "chart"))?;
         }
         if rebuilt == xml {
             return Ok(None);

@@ -488,7 +488,6 @@ pub struct Spec {
     value_axis_title: Option<String>,
     binding: Binding,
     appearance: Appearance,
-    formatting: Option<Box<crate::chart::edit::formatting::Formatting>>,
     series_kinds: Vec<Kind>,
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
@@ -547,21 +546,9 @@ impl Spec {
             value_axis_title: None,
             binding: Binding::Literal,
             appearance: Appearance::default(),
-            formatting: None,
             series_kinds: Vec::new(),
             series_references: Vec::new(),
         }
-    }
-
-    /// Set the text and fill changes to apply when writing the chart part.
-    pub fn set_formatting(&mut self, formatting: crate::chart::edit::formatting::Formatting) {
-        self.formatting = Some(Box::new(formatting));
-    }
-
-    /// Additional chart part formatting, if present.
-    #[must_use]
-    pub fn formatting(&self) -> Option<&crate::chart::edit::formatting::Formatting> {
-        self.formatting.as_deref()
     }
 
     /// Set the family of each series of a combo chart, in order; series
@@ -666,10 +653,6 @@ impl Spec {
     #[must_use]
     pub fn without_title(mut self) -> Self {
         self.title = None;
-        if let Some(f) = self.formatting.as_mut() {
-            f.title = Default::default();
-            f.overlay = None;
-        }
         self
     }
 
@@ -921,11 +904,6 @@ impl Spec {
     }
 
     fn validate_appearance(&self) -> Result<()> {
-        if self.formatting.is_some() && self.variant.kind.is_extended() {
-            return Err(Error::Invalid(
-                "chart-space formatting requires a classic chart".into(),
-            ));
-        }
         let appearance = &self.appearance;
         let invalid = |message: &str| Err(Error::Invalid(message.into()));
         if appearance.colors.len() > MAX_POINTS {
@@ -1596,14 +1574,6 @@ impl Spec {
     ///
     /// Returns the errors of [`Self::validate`].
     pub fn to_chart(&self) -> Result<Chart> {
-        if self.formatting.is_some() && !self.variant.kind.is_extended() {
-            let xml = self.to_xml(None)?;
-            return crate::chart::reader::read(xml.as_slice(), &crate::chart::Limits::DEFAULT);
-        }
-        self.build_chart()
-    }
-
-    fn build_chart(&self) -> Result<Chart> {
         self.validate()?;
         if self.variant.kind.is_extended() {
             return Err(Error::Invalid(
@@ -1674,16 +1644,13 @@ impl Spec {
         if self.variant.kind.is_extended() {
             return crate::chart::chartex::write_with_limits(self, external_data, &limits);
         }
-        let mut chart = self.build_chart()?;
+        let mut chart = self.to_chart()?;
         if external_data.is_some() {
             chart.external_data = Some(crate::chart::model::ExternalData::pending());
         }
         limits.validate_chart(&chart)?;
         let mut xml = Vec::with_capacity(4096.min(limits.max_output_bytes));
         crate::chart::writer::write_with_rels(&mut xml, &chart, &limits, external_data, None)?;
-        if let Some(formatting) = &self.formatting {
-            return formatting.apply(&xml, limits.max_output_bytes);
-        }
         Ok(xml)
     }
 }

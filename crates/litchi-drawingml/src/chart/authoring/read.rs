@@ -12,7 +12,6 @@ use super::{Appearance, Binding, Kind, Labels, Series, Spec, Variant};
 use crate::chart::Limits;
 use crate::chart::axis::Axis;
 use crate::chart::data::TitleText;
-use crate::chart::edit::formatting::{Color, Fill, Formatting};
 use crate::chart::model::{Chart, ShapeProperties};
 use crate::chart::plot_area::TypeGroup;
 use crate::chart::types::{RadarStyle, ScatterStyle};
@@ -371,17 +370,6 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
                 view.perspective,
             ));
         }
-    }
-    let mut formatting = Formatting::of(chart);
-    if formatting
-        .series
-        .iter()
-        .all(|f| matches!(f, Fill::Solid(Color::Rgb(_))))
-    {
-        formatting.series.clear();
-    }
-    if formatting != Formatting::default() {
-        spec.set_formatting(formatting);
     }
     spec.appearance = appearance;
     spec.binding = binding(chart);

@@ -410,7 +410,12 @@ impl Formatting {
         values
     }
 
-    pub(crate) fn apply(&self, xml: &[u8], limit: usize) -> Result<Vec<u8>> {
+    /// Apply the requested edits to a serialized classic chart part.
+    ///
+    /// # Errors
+    /// Returns an error for invalid or inapplicable options or malformed chart markup.
+    pub fn apply(&self, xml: &[u8]) -> Result<Vec<u8>> {
+        let limit = super::validation::MAX_XML_BYTES;
         for font in [&self.title, &self.legend, &self.labels] {
             if font
                 .name
