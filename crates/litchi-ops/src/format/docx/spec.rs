@@ -622,9 +622,20 @@ const fn write_only(
     }
 }
 
-// `GetRootNode`: the core document properties.
+// Document defaults use the same types and domains as direct formatting.
+const fn default_property(
+    name: &'static str,
+    source: PropSpec,
+    setter: Setter,
+) -> crate::registry::Entry<Setter> {
+    let mut entry = read_set(name, source.ty, setter, source.admission.constraint);
+    entry.clear = true;
+    entry
+}
+
+// `GetRootNode`: the core document properties and explicit document defaults.
 crate::registry::registry! {
-    pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: () {
+    pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: Setter {
     crate::registry::Entry::read(PropSpec::new("title", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("author", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("subject", ValueType::Text)),
@@ -647,6 +658,21 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.lines", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
+    // ECMA-376 §17.3.2.26 gives theme references precedence over explicit
+    // faces. Edit only the named slot and keep the matching theme intact.
+    default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.ascii")], Setter::RunFontAscii),
+    default_property("docDefaults.font.eastAsia", RUN_PROPS[index_of(RUN_PROPS, "font.ea")], Setter::RunFontEastAsia),
+    default_property("docDefaults.font.hAnsi", RUN_PROPS[index_of(RUN_PROPS, "font.hAnsi")], Setter::RunFontHAnsi),
+    default_property("docDefaults.font.complexScript", RUN_PROPS[index_of(RUN_PROPS, "font.cs")], Setter::RunFontComplexScript),
+    default_property("docDefaults.fontSize", RUN_PROPS[index_of(RUN_PROPS, "size")], Setter::RunSize),
+    default_property("docDefaults.color", RUN_PROPS[index_of(RUN_PROPS, "color")], Setter::RunColor),
+    default_property("docDefaults.bold", RUN_PROPS[index_of(RUN_PROPS, "bold")], Setter::RunBold),
+    default_property("docDefaults.italic", RUN_PROPS[index_of(RUN_PROPS, "italic")], Setter::RunItalic),
+    default_property("docDefaults.rtl", PropSpec::new("rtl", ValueType::Bool), Setter::RunDirection),
+    default_property("docDefaults.alignment", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "align")], Setter::ParagraphAlign),
+    default_property("docDefaults.spaceBefore", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceBefore")], Setter::ParagraphSpaceBefore),
+    default_property("docDefaults.spaceAfter", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceAfter")], Setter::ParagraphSpaceAfter),
+    default_property("docDefaults.lineSpacing", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "lineSpacing")], Setter::ParagraphLineSpacing),
     }
 }
 

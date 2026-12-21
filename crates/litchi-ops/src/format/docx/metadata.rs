@@ -10,18 +10,87 @@
 
 use litchi_core::FileFormat;
 
+use super::setters::Setter;
+use super::spec::DOCUMENT_REGISTRY;
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxOwner};
 use crate::error::{Code, Error, Result};
 use crate::format::metadata;
 use crate::props::Props;
+use crate::registry::Operation;
 use crate::target::TargetArg;
+
+pub(super) fn is_default(key: &str) -> bool {
+    key.get(.."docDefaults.".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
+        || key.eq_ignore_ascii_case("defaultFont")
+}
 
 impl Docx {
     /// Whether a set on `target` with `props` is a metadata set: `/metadata`,
     /// or the root with at least one property.
     pub(super) fn is_metadata_set(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
         metadata::is_target(target) || (metadata::is_root(target) && !props.is_empty())
+    }
+
+    /// A single root set may update metadata as well as the styles part.
+    /// Keep both edits private until the whole set succeeds.
+    pub(super) fn set_defaults(&self, props: &Props<'_>, budget: usize) -> Result<Commit> {
+        self.edit_policy()?;
+        let mut metadata = Props::new();
+        let mut defaults = super::parts::styles(self)?
+            .map(|catalog| catalog.document_defaults())
+            .transpose()?
+            .unwrap_or_default();
+        for (key, value) in props.iter() {
+            if !is_default(key.as_str()) {
+                metadata.push(key.reborrow(), value.reborrow());
+                continue;
+            }
+            let name = if key.eq_ignore_ascii_case("defaultFont") {
+                "docDefaults.font"
+            } else {
+                key.as_str()
+            };
+            let (_, entry) = DOCUMENT_REGISTRY.resolve(name).map_err(|error| {
+                error
+                    .with_property_wire(name.to_owned())
+                    .with_format(FileFormat::Docx)
+            })?;
+            entry
+                .prepare(Operation::Set, value, |setter, value| match setter {
+                    Setter::ParagraphAlign
+                    | Setter::ParagraphSpaceBefore
+                    | Setter::ParagraphSpaceAfter
+                    | Setter::ParagraphLineSpacing => {
+                        setter.apply_paragraph(&mut defaults.paragraph, value)
+                    },
+                    Setter::RunDirection => {
+                        defaults.run.right_to_left = super::setters::bool_value(value)?;
+                        Ok(())
+                    },
+                    _ => setter.apply_run(&mut defaults.run, value),
+                })
+                .map_err(|error| {
+                    error
+                        .with_property_wire(name.to_owned())
+                        .with_format(FileFormat::Docx)
+                })?;
+        }
+        let source = if metadata.is_empty() {
+            self.clone()
+        } else {
+            self.commit_metadata(&metadata)?
+        };
+        let editor = source.edit_with_snapshot_budget(budget)?;
+        let mut edit = WorkEdit::from(source.eager_editor(editor)?)?;
+        let WorkEdit::Eager(eager) = &mut edit else {
+            return Err(super::element::refusal(
+                "document defaults need the owning package editor",
+            ));
+        };
+        eager.set_document_defaults(&defaults)?;
+        edit.commit(&source)
     }
 
     /// Commit the admitted document-property assignments of `props`; the

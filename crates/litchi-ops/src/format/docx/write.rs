@@ -357,6 +357,15 @@ impl Docx {
             || crate::format::metadata::is_root(target)
         {
             let props = Props::from_props(props)?;
+            if crate::format::metadata::is_root(target)
+                && props
+                    .iter()
+                    .any(|(key, _)| super::metadata::is_default(key.as_str()))
+            {
+                return self
+                    .set_defaults(&props, snapshot_budget)
+                    .map(O::from_commit);
+            }
             if Self::is_metadata_set(target, &props) {
                 return O::metadata(self, &props, snapshot_budget);
             }

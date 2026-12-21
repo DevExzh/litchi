@@ -3369,3 +3369,34 @@ fn story_group_metadata_retains_snapshot_charge_and_validates_the_last_story() {
         original
     );
 }
+
+#[test]
+fn document_defaults_create_a_reversible_styles_part() {
+    let input = items(
+        r#"[
+        {"command":"set","path":"/","props":{"docDefaults.spaceAfter":"6pt"}},
+        {"command":"set","path":"/","props":{"docDefaults.bold":false,"title":"Sample"}}
+    ]"#,
+    );
+    for eager in [false, true] {
+        let file = open(eager);
+        let commit = file.batch(&input, BatchMode::Atomic).unwrap();
+        let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        let root = saved.get("/").unwrap();
+        for (key, value) in [
+            ("title", "Sample"),
+            ("docDefaults.spaceAfter", "6pt"),
+            ("docDefaults.bold", "false"),
+        ] {
+            let prop = root
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(prop.to_string(), value, "{key}");
+        }
+        let original = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(original.to_bytes().unwrap(), bytes());
+    }
+}

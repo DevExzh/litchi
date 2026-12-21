@@ -636,3 +636,72 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn document_defaults_round_trip_separately_from_styles_and_metadata() {
+    let values = [
+        ("docDefaults.font", "Georgia"),
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.hAnsi", "Cambria"),
+        ("docDefaults.font.complexScript", "Arial"),
+        ("docDefaults.fontSize", "12.5pt"),
+        ("docDefaults.color", "#2F3640"),
+        ("docDefaults.bold", "false"),
+        ("docDefaults.italic", "true"),
+        ("docDefaults.rtl", "false"),
+        ("docDefaults.alignment", "justify"),
+        ("docDefaults.spaceBefore", "0pt"),
+        ("docDefaults.spaceAfter", "8pt"),
+        ("docDefaults.lineSpacing", "1.15x"),
+        ("title", "Defaults"),
+    ];
+    for eager in [false, true] {
+        let file = open(eager, fixture("FancyFoot.docx"));
+        let normal = property(&file, "/styles/Normal", "size");
+        let mut input = values;
+        input[4].1 = "12.5";
+        input[5].1 = "2f3640";
+        let changed = file.set("/", litchi_ops::Props::from_wire(input)).unwrap();
+        let saved = reopen(&changed, eager);
+        for (key, expected) in values {
+            assert_eq!(
+                property(&saved, "/", key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(property(&saved, "/styles/Normal", "size"), normal);
+        let updated = saved
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([
+                    ("docDefaults.lineSpacing", "16pt"),
+                    ("docDefaults.font", "Cambria"),
+                ]),
+            )
+            .unwrap();
+        for (key, expected) in [
+            ("docDefaults.lineSpacing", "16pt"),
+            ("docDefaults.spaceAfter", "8pt"),
+            ("docDefaults.font", "Cambria"),
+            ("docDefaults.font.hAnsi", "Cambria"),
+        ] {
+            assert_eq!(
+                property(&updated, "/", key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        let bad = saved
+            .set(
+                "/",
+                litchi_ops::Props::from_wire([
+                    ("title", "Unpublished"),
+                    ("docDefaults.lineSpacing", "0x"),
+                ]),
+            )
+            .expect_err("zero line spacing");
+        assert_eq!(bad.code(), Code::InvalidValue);
+        assert_eq!(property(&saved, "/", "title").as_deref(), Some("Defaults"));
+    }
+}
