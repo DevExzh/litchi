@@ -1468,6 +1468,17 @@ fn document_settings_are_ordered_and_round_trip() {
         assert!(part(&file, "word/_rels/document.xml.rels").contains("relationships/settings"));
         let tracking = put(&file, "/", "trackChanges", "true");
         assert_eq!(values(&tracking, "/")["trackRevisions"], "true");
+        assert!(
+            tracking
+                .set(
+                    "/",
+                    props! {
+                        Key::wire("trackRevisions") => false,
+                        Key::wire("updateFields") => false,
+                    }
+                )
+                .is_err()
+        );
         let off = put(&tracking, "/", "trackRevisions", "false");
         assert!(!values(&reopened(&off), "/").contains_key("trackRevisions"));
         for (key, value) in [
