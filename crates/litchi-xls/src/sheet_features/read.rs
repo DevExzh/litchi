@@ -479,7 +479,7 @@ fn rgb_of(palette: &crate::Palette, icv: u32) -> Option<u32> {
     Some((u32::from(color.red()) << 16) | (u32::from(color.green()) << 8) | u32::from(color.blue()))
 }
 
-/// The first worksheet window's freeze geometry and the protection of its grid.
+/// The first worksheet window's display settings and grid protection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SheetSettings {
@@ -487,6 +487,48 @@ pub struct SheetSettings {
     pub frozen_panes: Option<(u16, u16)>,
     /// Whether the worksheet contents are protected.
     pub protected: bool,
+    /// Current scale rounded to a whole percent, when stored.
+    pub zoom: Option<u16>,
+    /// Whether columns run from right to left.
+    pub right_to_left: bool,
+    /// Whether gridlines are hidden.
+    pub gridlines_hidden: bool,
+    /// Whether row and column headings are hidden.
+    pub headings_hidden: bool,
+}
+
+impl SheetSettings {
+    pub(super) fn from_view(view: Option<&crate::view::View>, protected: bool) -> Self {
+        let Some(view) = view else {
+            return Self {
+                protected,
+                ..Self::default()
+            };
+        };
+        Self {
+            frozen_panes: view
+                .pane()
+                .filter(|_| view.has_frozen_panes())
+                .map(|p| (p.horizontal_split(), p.vertical_split())),
+            protected,
+            zoom: view
+                .zoom_fraction()
+                .map(|(n, d)| {
+                    let d = u32::from(d);
+                    ((100 * u32::from(n) + d / 2) / d) as u16
+                })
+                .or_else(|| {
+                    if view.is_page_break_preview() {
+                        view.page_break_zoom_percent()
+                    } else {
+                        view.normal_zoom_percent()
+                    }
+                }),
+            right_to_left: view.is_right_to_left(),
+            gridlines_hidden: !view.shows_gridlines(),
+            headings_hidden: !view.shows_row_column_headers(),
+        }
+    }
 }
 
 pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
@@ -500,16 +542,12 @@ pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
         protection.feed_record(record.kind, record.payload(bytes), offset)?;
     }
     let (views, _) = views.finish_reporting()?;
-    Ok(SheetSettings {
-        frozen_panes: views
-            .first()
-            .filter(|v| v.has_frozen_panes())
-            .and_then(|v| v.pane())
-            .map(|p| (p.horizontal_split(), p.vertical_split())),
-        protected: protection
+    Ok(SheetSettings::from_view(
+        views.first(),
+        protection
             .finish(&mut crate::ToleranceReport::default())?
             .is_protected(),
-    })
+    ))
 }
 
 /// Every feature `select` names on the worksheet at catalog position `sheet`.

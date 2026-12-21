@@ -138,6 +138,14 @@ impl Edit {
         self.ensure_ready()?;
         let globals = globals(&self.stream)?;
         let mut styles = Styles::read(&self.stream, &globals)?;
+        for color in [change.format.fill_foreground, change.format.fill_background]
+            .into_iter()
+            .flatten()
+        {
+            if !styles.palette.palette_colors().contains(&color) {
+                return Err(invalid("the fill color is outside the workbook palette"));
+            }
+        }
         let mut references =
             (change.font != FontChange::default()).then_some(&mut styles.font_references);
         let locations = resolve(
@@ -628,6 +636,14 @@ impl Styles {
         if let Some(found) = formats.iter().find(|f| f.code() == code) {
             return Ok(found.id());
         }
+        // Locale-specific aliases are not portable. An explicit FORMAT
+        // can also override a built-in identifier ([MS-XLS] 2.4.126).
+        if let Some(id) = (1u16..=22).chain(37..=49).find(|&id| {
+            litchi_sheet::number_format::builtin(u32::from(id)) == Some(code)
+                && self.formatting.number_format(id).is_none()
+        }) {
+            return Ok(id);
+        }
         if formats.len() >= 218 {
             return Err(unsupported("the number format table is full"));
         }
@@ -715,11 +731,13 @@ impl Styles {
             })
             .ok_or_else(|| unsupported("cell formatting requires an ordinary cell XF"))?;
         let parent = xf.parent_style_xf_index().unwrap_or(0);
+        // Normal stays the parent of a fresh cell XF. Leave its XFExt on
+        // the style ([MS-XLS] 2.2.6.1.2.1), including on subsequent edits.
         if self
             .formatting
             .xf_extensions()
             .iter()
-            .any(|ext| ext.xf_index() == index || ext.xf_index() == parent)
+            .any(|ext| ext.xf_index() != 0 && (ext.xf_index() == index || ext.xf_index() == parent))
         {
             return Err(unsupported("the cell or parent has an XF extension"));
         }
