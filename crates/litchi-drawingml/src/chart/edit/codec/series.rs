@@ -196,6 +196,9 @@ impl Update<'_> {
                     if b > 0.0 {
                         fields += &c("backward", &b.to_string());
                     }
+                    // Some consumers display both labels when these flags are absent.
+                    fields += &c("dispRSqr", "0");
+                    fields += &c("dispEq", "0");
                     body = element(&self.chart, "trendline", "", &fields);
                 } else {
                     clear = true;
@@ -281,7 +284,12 @@ impl Update<'_> {
             }
             for tag in missing.into_iter().rev() {
                 let attributes = if tag == "schemeClr" {
-                    r#" val="accent1""#.to_owned()
+                    let order = self.find(ser, "order", Chart).ok_or_else(invalid)?;
+                    let order = self
+                        .doc
+                        .attribute_from(self.xml, order, b"val")?
+                        .ok_or_else(invalid)?;
+                    format!(r#" val="accent{}""#, parse_u32(&order)? % 6 + 1)
                 } else if body.is_empty() {
                     format!(r#" {attr}="{value}""#)
                 } else {

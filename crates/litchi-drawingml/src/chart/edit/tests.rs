@@ -211,6 +211,7 @@ fn series_insertions_follow_schema_order_and_keep_extensions() {
     let result = edit.commit().unwrap();
     let out = std::str::from_utf8(result.package().xml_bytes()).unwrap();
     assert!(out.contains(opaque));
+    assert!(out.contains(r#"<c:dispRSqr val="0"/><c:dispEq val="0"/>"#));
     let tags = [
         "<c:spPr",
         "<c:invertIfNegative",
