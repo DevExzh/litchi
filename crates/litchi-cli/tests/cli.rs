@@ -93,6 +93,7 @@ fn markdown_docx(dir: &Path, body: &str, ext: &str, bytes: &[u8]) -> PathBuf {
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
     <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
     <Default Extension="{ext}" ContentType="image/x-{ext}"/>
+    <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
     <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#
     );
     let rels = |kind: &str, target: &str| {
@@ -110,7 +111,8 @@ fn markdown_docx(dir: &Path, body: &str, ext: &str, bytes: &[u8]) -> PathBuf {
     for (name, text) in [
         ("[Content_Types].xml", types),
         ("_rels/.rels", rels("officeDocument", "word/document.xml")),
-        ("word/_rels/document.xml.rels", rels("image", &media)),
+        ("word/styles.xml", r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_owned()),
+        ("word/_rels/document.xml.rels", rels("image", &media).replace("</Relationships>", r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#)),
         ("word/document.xml", document),
     ] {
         zip.write_stored_file(name, text.as_bytes()).unwrap();
@@ -171,6 +173,8 @@ fn markdown_converts_metafiles_and_deduplicates_loose_images() {
     for (source, extension) in [
         ("images/wmf/santa.wmf", "svg"),
         ("images/emf/vector_image.emf", "svg"),
+        ("metafiles/emf/govdocs1-664223-ppt-ae7ff4da1e.emf", "png"),
+        ("metafiles/pict/govdocs1-002680-doc-b2e139a62a.pict", "svg"),
         (
             "libreoffice-core/emfio/qa/cppunit/emf/data/TestEmfPlusDrawBeziers.emf",
             "svg",

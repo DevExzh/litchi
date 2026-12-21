@@ -16,10 +16,59 @@ pub(crate) fn convert_image(mime: &str, data: &[u8]) -> Option<(&'static str, Ve
         "image/x-emf" => InputFormat::Emf,
         _ => return None,
     };
+    if input == InputFormat::Emf
+        && let Some(png) = wrapped_bitmap(data)
+    {
+        return Some(("image/png", png));
+    }
     let image =
         litchi_imgconv::convert_metafile(data, input, OutputFormat::Auto, Options::default())
             .ok()?;
     Some((image.mime_type, image.bytes))
+}
+
+/// A single unscaled SRCCOPY can use the DIB encoder directly. This avoids
+/// embedding a PNG in SVG, parsing the SVG and then encoding the pixels again.
+fn wrapped_bitmap(data: &[u8]) -> Option<Vec<u8>> {
+    use litchi_imgconv::emf::{EmfParser, parser::EmfHeader, records::EmrType};
+    use litchi_imgconv::metafile_bitmap::{BitmapOp, BitmapSource};
+    let header = EmfHeader::parse(data).ok()?;
+    if header.num_records != 3 {
+        return None;
+    }
+    let emf = EmfParser::new_compatible(data, &Default::default()).ok()?;
+    let [record, end] = emf.records.as_slice() else {
+        return None;
+    };
+    if record.record_type != EmrType::StretchDIBits as u32 || end.record_type != EmrType::Eof as u32
+    {
+        return None;
+    }
+    let op = BitmapOp::parse_emf(
+        record.record_type,
+        &record.data,
+        Default::default(),
+        Default::default(),
+    )
+    .ok()?;
+    let BitmapSource::Dib(dib) = op.source? else {
+        return None;
+    };
+    let rect = op.source_rect;
+    let width = dib.info().width;
+    let height = i32::try_from(dib.info().height).ok()?;
+    // Some producers round the source width up to a multiple of four pixels.
+    if op.rop3.table() != 0xcc
+        || op.destination != rect
+        || rect.x != 0
+        || rect.y != 0
+        || !(width..=width.next_multiple_of(4)).contains(&u32::try_from(rect.width).ok()?)
+        || rect.height != height
+        || header.bounds != (0, 0, rect.width - 1, height - 1)
+    {
+        return None;
+    }
+    dib.to_png().ok()
 }
 
 pub(crate) fn save(
