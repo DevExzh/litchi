@@ -2483,7 +2483,7 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
         spec: SHAPE_PROPS[ShapeKey::Adjustments as usize],
         access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Adjustments)),
         constraint: Constraint::NotEmpty,
-        clear: false,
+        clear: true,
     };
     entries[ShapeKey::Geometry as usize] = Entry {
         spec: SHAPE_PROPS[ShapeKey::Geometry as usize],
@@ -2887,6 +2887,7 @@ static CONNECTOR_PRESETS: Tokens = Tokens::new(
         "bentConnector5",
         "curvedConnector4",
         "curvedConnector5",
+        "line",
     ],
     &[
         ("bentconnector2", 1),

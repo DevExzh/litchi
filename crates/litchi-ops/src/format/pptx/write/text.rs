@@ -101,7 +101,7 @@ pub(in crate::format::pptx) struct TextValues {
     adjustments: Option<Box<Adjustments>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Adjustments {
     bytes: usize,
     guides: Vec<Guide>,
@@ -841,6 +841,10 @@ impl TextValues {
                 });
             },
             TextSetter::Adjustments => {
+                if value.is_none() {
+                    self.adjustments = Some(Box::default());
+                    return Ok(());
+                }
                 let Some(Scalar::Text(input)) = value else {
                     unreachable!("adjustment coercion")
                 };

@@ -3774,7 +3774,8 @@ pub(super) fn connector_preset(preset: litchi_drawingml::geom::Preset) -> bool {
     use litchi_drawingml::geom::Preset;
     matches!(
         preset,
-        Preset::StraightConnector1
+        Preset::Line
+            | Preset::StraightConnector1
             | Preset::BentConnector2
             | Preset::BentConnector3
             | Preset::BentConnector4

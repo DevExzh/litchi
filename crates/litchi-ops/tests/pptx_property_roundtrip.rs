@@ -2126,6 +2126,22 @@ fn add_and_style_a_connector_beside_a_named_shape() {
     }
     assert_eq!(before, saved.to_bytes().unwrap());
     saved.remove(path).unwrap();
+
+    let line = saved
+        .add(
+            "/slide[1]",
+            NewNode::wire("connector").prop(Key::wire("shape"), "line"),
+        )
+        .unwrap();
+    let reopened = open_bytes(line.file.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        value(&reopened, &line.path.to_string(), "shape").as_deref(),
+        Some("line")
+    );
+    let straight = reopened
+        .set(path, props! {Key::wire("shape") => "line"})
+        .unwrap();
+    assert_eq!(value(&straight, path, "shape").as_deref(), Some("line"));
 }
 
 #[test]
@@ -2147,6 +2163,7 @@ fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
     assert_reapply(&bytes, &path, "adj");
     let saved = open_bytes(bytes).unwrap();
     assert_eq!(value(&saved, &path, "adj").as_deref(), Some(guides));
+    assert!(slide_xml(&saved).contains(r#"<a:prstGeom prst="leftArrow"><a:avLst>"#));
     let changed = saved
         .set(path.as_str(), props! {Key::wire("adj") => "adj1:val 80000"})
         .unwrap();
@@ -2178,6 +2195,28 @@ fn preset_adjustments_reopen_and_can_be_replaced_without_changing_the_preset() {
         value(&reshaped, &path, "adj").as_deref(),
         Some("adj:val 16667")
     );
+    let cleared = reshaped
+        .set(
+            path.as_str(),
+            props! {Key::wire("adj") => litchi_ops::PropValue::Null},
+        )
+        .unwrap();
+    let reopened = open_bytes(cleared.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, &path, "adj"), None);
+    assert_eq!(
+        value(&reopened, &path, "geometry").as_deref(),
+        Some("triangle")
+    );
+    assert!(slide_xml(&reopened).contains(r#"<a:prstGeom prst="triangle"><a:avLst/>"#));
+    for (preset, invalid) in [
+        ("leftArrow", "g0"),
+        ("leftArrow", "adj3"),
+        ("rect", "adj1"),
+        ("roundRect", "adj1"),
+    ] {
+        let failure = saved.set(path.as_str(), props!{Key::wire("geometry") => preset, Key::wire("adj") => format!("{invalid}:val 1")}).unwrap_err();
+        assert_eq!(failure.code(), Code::InvalidValue, "{preset}.{invalid}");
+    }
     for bad in [
         "adj",
         "adj:val",

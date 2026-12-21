@@ -20,6 +20,9 @@ use super::{
 /// # Errors
 /// Rejects invalid guides and lists exceeding the default guide or output limits.
 pub fn preset_adjustments(guides: &[Guide]) -> crate::Result<String> {
+    if guides.is_empty() {
+        return Ok("<a:avLst/>".into());
+    }
     let limits = Limits::DEFAULT;
     if guides.len() > limits.max_guides {
         return Err(crate::Error::limit(

@@ -3248,19 +3248,24 @@ fn rewrite_sppr(
                 .ok_or_else(|| {
                     invalid_property_value("adjustment guides require a preset geometry")
                 })?;
-            let dml = if properties.strict {
-                "http://purl.oclc.org/ooxml/drawingml/main"
-            } else {
-                "http://schemas.openxmlformats.org/drawingml/2006/main"
-            };
+            if guides.iter().any(|g| !preset.accepts_adjustment(&g.name)) {
+                return Err(invalid_property_value(
+                    "unknown adjustment for the shape preset",
+                ));
+            }
             let guides = preset_adjustments(guides)?;
-            let bytes = format!(
-                r#"<a:prstGeom xmlns:a="{dml}" prst="{}">{guides}</a:prstGeom>"#,
+            let mut bytes = format!(
+                r#"<a:prstGeom prst="{}">{guides}</a:prstGeom>"#,
                 preset.token()
-            );
+            )
+            .into_bytes();
+            let (ns, _) = scope.resolve_element(quick_xml::name::QName(b"a:prstGeom"));
+            if !super::geometry::is_dml(&ns) {
+                bytes = DrawingSibling::new(shape, None, properties.strict).bind(bytes)?;
+            }
             changes.push(ChildChange {
                 rank: 1,
-                bytes: Some(bytes.into_bytes()),
+                bytes: Some(bytes),
             });
         } else if let Some(preset) = properties.geometry
             && (custom || current.as_deref() != Some(preset.token()))
