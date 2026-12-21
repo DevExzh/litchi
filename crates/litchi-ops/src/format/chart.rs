@@ -2414,19 +2414,11 @@ impl ChartEdit {
                 .map_err(|error| native(error, "title"))?;
         }
         axis::apply(&mut edit, &self.axis_ranges, &self.axis_changes).map_err(|err| {
-            let key = if !self.axis_ranges.is_empty() {
-                "min"
-            } else if self.axis_changes.iter().any(|(_, change)| {
-                matches!(
-                    change,
-                    litchi_drawingml::chart::edit::AxisChange::LogBase(_)
-                )
-            }) {
-                "logBase"
+            if self.axis_ranges.is_empty() {
+                axis::error(err, &self.axis_changes)
             } else {
-                "axis"
-            };
-            native(err, key)
+                native(err, "min")
+            }
         })?;
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {

@@ -1338,11 +1338,49 @@ impl Xlsx {
                 },
             }
         }
+        let sheet = node.sheet_position();
+        let axis_format = matches!(node.item(), Item::Axis(_))
+            && !edit.axis_changes.is_empty()
+            && edit.axis_ranges.is_empty()
+            && edit.axis_titles.is_empty()
+            && !item.summary()?.extended;
         if matches!(node.item(), Item::Axis(_)) {
             item.part.check_intervals(&edit.axis_changes)?;
         }
-        self.publish_chart(node.sheet_position(), item, edit, geometry, limits)
-            .map(Some)
+        let series = edit.worksheet_formats();
+        if !axis_format && series.is_none() {
+            return self
+                .publish_chart(sheet, item, edit, geometry, limits)
+                .map(Some);
+        }
+
+        // A formatting-only child edit needs just the drawing transaction.
+        // Select and check the unique chart once for either kind of child.
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let mut drawing = source.edit_drawings_with_options(
+            super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
+        )?;
+        if let Some((index, formats)) = series {
+            drawing.format_series(sheet, item.part.digest, index, &formats)
+        } else {
+            drawing.format_axes(sheet, item.part.digest, &edit.axis_changes)
+        }
+        .map_err(|err| match err {
+            xlsx::Error::Drawing(e) if axis_format => shared::axis::error(e, &edit.axis_changes),
+            xlsx::Error::Drawing(e) => shared::native(e, edit.formats[0].1),
+            other => Error::from(other),
+        })?;
+        let commit = drawing.commit()?;
+        let changed = commit.diagnostics().changed();
+        let charge = commit.patch().retained_bytes();
+        self.publish_with_limit(
+            source,
+            commit.into_package(),
+            changed,
+            charge,
+            limits.max_snapshot_bytes(),
+        )
+        .map(Some)
     }
 
     pub(super) fn add_series(
@@ -1394,27 +1432,6 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        if let Some((index, formats)) = edit.worksheet_formats() {
-            let mut drawing = source.edit_drawings_with_options(
-                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
-            )?;
-            drawing
-                .format_series(sheet, item.part.digest, index, &formats)
-                .map_err(|err| match err {
-                    xlsx::Error::Drawing(e) => shared::native(e, edit.formats[0].1),
-                    other => Error::from(other),
-                })?;
-            let commit = drawing.commit()?;
-            let changed = commit.diagnostics().changed();
-            let charge = commit.patch().retained_bytes();
-            return self.publish_with_limit(
-                source,
-                commit.into_package(),
-                changed,
-                charge,
-                limits.max_snapshot_bytes(),
-            );
-        }
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;

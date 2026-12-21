@@ -491,6 +491,15 @@ pub(crate) fn chart_changes(
     Ok(())
 }
 
+pub(crate) fn error(err: litchi_drawingml::Error, changes: &[(u32, Change)]) -> Error {
+    let key = if changes.iter().any(|(_, c)| matches!(c, Change::LogBase(_))) {
+        "logBase"
+    } else {
+        "axis"
+    };
+    super::native(err, key)
+}
+
 /// Switching to linear must precede a nonpositive minimum. Switching to
 /// logarithmic must follow a new positive minimum, regardless of input order.
 pub(crate) fn apply(
