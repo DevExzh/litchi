@@ -137,6 +137,7 @@ fn markdown_selects_the_extension_and_refuses_existing_destinations() {
         json!({"path":md,"format":"md","assets":0})
     );
     expect(6, args);
+    expect(0, ["markdown", arg(&plain), "-o", arg(&zip), "--force"]);
     assert_eq!(std::fs::read_to_string(&md).unwrap(), "Hello World\\!\n\n");
     let image = fixture("ole/doc/PngPicture.doc");
     let args = ["markdown", arg(&image), "--output", arg(&md), "--json"];
@@ -238,6 +239,17 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
         std::fs::read(dir.path().join("assets/image1.wmf")).unwrap(),
         b"broken"
     );
+    expect(
+        6,
+        [
+            "markdown",
+            arg(&path),
+            "-o",
+            arg(&out),
+            "--no-pack",
+            "--force",
+        ],
+    );
     let body = format!(
         r#"<w:p><w:hyperlink><w:r><w:t>label</w:t></w:r></w:hyperlink></w:p>{PICTURE}<w:p><w:hyperlink w:anchor="unused"><w:r/></w:hyperlink></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
     );
@@ -251,6 +263,15 @@ fn markdown_keeps_failed_conversions_and_omits_empty_content() {
         kept.contains("[label](<>)") && kept.contains("![logo]") && kept.contains("[](<#unused>)"),
         "{kept}"
     );
+}
+
+#[test]
+fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
+    let book = fixture("iwork/numbers/table-relocation-native-resaved.numbers");
+    let text = expect(0, ["markdown", arg(&book), "--json"]).json();
+    let kept = expect(0, ["markdown", arg(&book), "--keep-empty"]).stdout;
+    assert!(kept.contains("![Image]"));
+    assert_eq!(text, kept.replace("![Image]\n\n", ""));
 }
 
 #[test]
