@@ -155,7 +155,8 @@ fn nested_rank(name: &[u8]) -> Option<u8> {
 }
 
 // Apply nested edits first, so all offsets still refer to the source fragment.
-// Newly created elements bind their own prefix even in default-namespace documents.
+// A generated parent always supplies a Word binding for w, either inherited
+// from the source or declared on the parent itself.
 fn patch(
     context: &FragmentContext,
     xml: &[u8],
@@ -224,11 +225,11 @@ fn patch(
                 let empty = if let Some(base) = start
                     && context
                         .in_scope_word_attribute_prefix(base, Some(b"w"))?
-                        .is_some()
+                        .is_none()
                 {
-                    format!("<w:{local}/>")
-                } else {
                     format!(r#"<w:{local} xmlns:w="{ns}"/>"#)
+                } else {
+                    format!("<w:{local}/>")
                 };
                 edits.push((
                     at,
@@ -270,6 +271,37 @@ fn patch(
 }
 
 impl super::raw::Tree {
+    /// Copy the projected layout for a paragraph section break in the same body.
+    /// The original section keeps its revision identifiers and change history.
+    ///
+    /// # Errors
+    /// Returns an error if the attributes or the source fragment are invalid.
+    pub fn section_break_fragment(
+        &self,
+        changes: &mut [(Field, Option<String>)],
+        clear_borders: bool,
+    ) -> Result<Vec<u8>> {
+        let edit = &self.inner;
+        let (start, end) = edit.source_span.range();
+        // A new break still needs a copy when every requested value already matches.
+        let mut xml = self
+            .section_fragment_with(changes, clear_borders)?
+            .map_or_else(|| edit.base.xml[start..end].to_vec(), |(_, bytes)| bytes);
+        // ECMA-376 Part 1 §17.6.17 and §17.13.5.32. Keep the actual layout
+        // and its relationships, excluding the earlier revision of the section.
+        let context = FragmentContext::from_fragment(&xml, &edit.source_span, self.limits())?;
+        if let Some(change) = unique_child(&context.children(0)?, &xml, b"sectPrChange")? {
+            xml.drain(change.start..change.end);
+        }
+        patch_known_attributes_at(
+            &context,
+            0,
+            &xml,
+            b"<x/>",
+            &[b"rsidRPr", b"rsidDel", b"rsidR", b"rsidSect"],
+        )
+    }
+
     /// Apply raw section attributes to the projected geometry. Values are
     /// OOXML tokens or signed decimal integers. Pass `None` to remove a value.
     ///

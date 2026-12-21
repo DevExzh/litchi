@@ -403,6 +403,11 @@ fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
         assert!(refs[key].starts_with("/word/"));
         assert_eq!(refs[key], refs[&format!("{key}.default")]);
     }
+    let added = reopened(&f.add("/body", crate::NewNode::wire("section")).unwrap());
+    for key in ["headerRef", "footerRef"] {
+        assert_eq!(values(&added, "/section[1]")[key], refs[key]);
+        assert_eq!(values(&added, "/section[2]")[key], refs[key]);
+    }
     assert_eq!(f.query("ole").unwrap().count(), 0);
     assert_eq!(f.query("shape").unwrap().count(), 0);
     assert_eq!(values(&f, "/header[1]/p[1]/shape[1]")["name"], "Box");
@@ -1413,6 +1418,83 @@ fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
             .unwrap_err();
         assert_eq!(error.code(), crate::Code::InvalidValue);
     }
+}
+
+#[test]
+fn section_break_keeps_the_layout_of_the_content_it_closes() {
+    let body = r#"<w:p/><w:sectPr w:rsidR="005B5A11" w:rsidSect="005B5A11"><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="567" w:right="568" w:bottom="569" w:left="570" w:header="110" w:footer="111" w:gutter="72"/><w:cols w:num="2" w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/><w:sectPrChange w:id="1" w:author="Ada"><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:sectPrChange></w:sectPr>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        let layout = values(&original, "/section[1]");
+        let add = |node| reopened(&original.add("/body", node).unwrap());
+        let section = || crate::NewNode::wire("section");
+        let bare = add(section());
+        assert_eq!(values(&bare, "/section[1]"), layout);
+        assert_eq!(values(&bare, "/section[2]"), layout);
+        let xml = doc_xml(&bare);
+        assert_eq!(xml.matches("<w:sectPrChange").count(), 1);
+        assert_eq!(xml.matches("w:rsid").count(), 2);
+        assert_eq!(xml.matches("xmlns:w=").count(), 1);
+
+        let land = add(section().prop(Key::wire("orientation"), "landscape"));
+        let first = values(&land, "/section[1]");
+        assert_eq!(first["pageWidth"], layout["pageHeight"]);
+        assert_eq!(first["pageHeight"], layout["pageWidth"]);
+        assert_eq!(values(&land, "/section[2]"), layout);
+
+        let top = add(section().prop(Key::wire("marginTop"), "1in"));
+        let mut wanted = layout.clone();
+        wanted.insert("marginTop".into(), "2.54cm".into());
+        assert_eq!(values(&top, "/section[1]"), wanted);
+        assert_eq!(values(&top, "/section[2]"), layout);
+    }
+}
+
+#[test]
+fn section_break_keeps_the_last_header_and_page_size() {
+    let source = super::open("ooxml/docx/Headers.docx");
+    let mut expected = values(&source, "/section[3]");
+    assert_eq!(expected["headerRef"], "/word/header3.xml");
+    assert_eq!(expected["pageWidth"], "595.3pt");
+    let result = reopened(&source.add("/", crate::NewNode::wire("section")).unwrap());
+    assert_eq!(values(&result, "/section[4]"), expected);
+    expected.insert("type".into(), "nextPage".into());
+    assert_eq!(values(&result, "/section[3]"), expected);
+}
+
+#[test]
+fn section_break_reuses_the_body_namespace_and_binds_new_containers_once() {
+    for body in ["<w:p/>", "<w:p/><w:sectPr/>"] {
+        let source = open(body, false);
+        let result = source
+            .add(
+                "/body",
+                crate::NewNode::wire("section")
+                    .prop(Key::wire("pgBorders"), "box")
+                    .prop(Key::wire("footnotePr.pos"), "pageBottom"),
+            )
+            .unwrap();
+        assert_eq!(doc_xml(&result).matches("xmlns:w=").count(), 1);
+        assert_eq!(
+            values(&reopened(&result), "/section[1]")["pgBorders.top"],
+            "single"
+        );
+    }
+    let xml = format!(
+        r#"<document xmlns="{W}" xmlns:w="urn:other"><body><p/><sectPr><w:titlePg/></sectPr></body></document>"#
+    );
+    let source = crate::open_bytes(package(&xml, None)).unwrap();
+    let result = source
+        .add(
+            "/body",
+            crate::NewNode::wire("section").prop(Key::wire("pgBorders"), "box"),
+        )
+        .unwrap();
+    let xml = doc_xml(&result);
+    assert_eq!(xml.matches(&format!(r#"xmlns:w="{W}""#)).count(), 1);
+    let layout = values(&reopened(&result), "/section[1]");
+    assert_eq!(layout["pgBorders.top"], "single");
+    assert!(!layout.contains_key("titlePage"));
 }
 
 #[test]

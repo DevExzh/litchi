@@ -2712,6 +2712,20 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
     })
 }
 
+impl super::Snapshot {
+    /// A named WordprocessingML prefix in scope for new body children.
+    /// Returns `None` when the body uses only the default namespace.
+    ///
+    /// # Errors
+    /// Returns an XML error if the body or its prefix cannot be read.
+    pub fn body_word_prefix(&self) -> Result<Option<String>> {
+        body_start(self.xml_bytes(), self.conformance)?
+            .1
+            .map(|prefix| String::from_utf8(prefix).map_err(|_| invalid("invalid body prefix")))
+            .transpose()
+    }
+}
+
 /// The offset just past the body's start tag, and a prefix bound to the
 /// document's WordprocessingML namespace there.
 fn body_start(xml: &[u8], conformance: Conformance) -> Result<(usize, Option<Vec<u8>>)> {

@@ -653,21 +653,24 @@ pub(super) fn rewrite_sections(
         let adding = matches!(operation, Operation::Add);
         let preceding = &snapshot.inventory().sections()[..section.position().get()];
         let implicit = section.ownership() == litchi_docx::section::Ownership::Implicit;
-        let mut tree = if implicit || adding {
+        let body_prefix = if adding {
+            document.body_word_prefix()?
+        } else {
+            None
+        };
+        let mut tree = if implicit {
             let namespace = document.word_namespace();
+            let section = if body_prefix.as_deref() == Some("w") {
+                "<w:sectPr/>".to_owned()
+            } else {
+                format!(r#"<w:sectPr xmlns:w="{namespace}"/>"#)
+            };
             let xml = format!(
-                r#"<w:document xmlns:w="{namespace}"><w:body><w:sectPr xmlns:w="{namespace}"/></w:body></w:document>"#
+                r#"<w:document xmlns:w="{namespace}"><w:body>{section}</w:body></w:document>"#
             );
             layout::raw::Tree::from_xml_at(xml.into_bytes(), 0, limits)?
         } else {
             snapshot.raw_tree_at(selector, limits)?
-        };
-        let empty;
-        let section = if adding {
-            empty = tree.source().inventory().clone();
-            &empty.sections()[0]
-        } else {
-            section
         };
         let mut changed = Layout::of(section);
         if adding {
@@ -787,17 +790,18 @@ pub(super) fn rewrite_sections(
         if section.start() != start {
             tree.set_start(start)?;
         }
-        if let Some(replacement) = tree.section_fragment_with(&mut attrs, clear_borders)? {
-            if adding {
-                // ECMA-376 Part 1 §17.6.17. A break closes the preceding
-                // content. The final section remains a direct body child.
-                let end = document.body_content_end();
-                let mut para =
-                    format!(r#"<w:p xmlns:w="{}"><w:pPr>"#, document.word_namespace()).into_bytes();
-                para.extend_from_slice(&replacement.1);
-                para.extend_from_slice(b"</w:pPr></w:p>");
-                replacements.push((end..end, para));
-            } else if implicit {
+        // ECMA-376 Part 1 §17.6.17. The break governs the preceding
+        // content, so copy its final layout and leave the body owner intact.
+        let replacement = if adding {
+            let fragment = tree.section_break_fragment(&mut attrs, clear_borders)?;
+            let prefix = body_prefix.map_or_else(String::new, |p| format!("{p}:"));
+            let mut para = format!("<{prefix}p><{prefix}pPr>").into_bytes();
+            para.extend_from_slice(&fragment);
+            para.extend_from_slice(format!("</{prefix}pPr></{prefix}p>").as_bytes());
+            let end = document.body_content_end();
+            (end..end, para)
+        } else if let Some(replacement) = tree.section_fragment_with(&mut attrs, clear_borders)? {
+            if implicit {
                 let end = document.body_content_end();
                 if !before
                     .get(end..)
@@ -807,12 +811,15 @@ pub(super) fn rewrite_sections(
                         "the implicit section has no body end tag",
                     ));
                 }
-                replacements.push((end..end, replacement.1));
+                (end..end, replacement.1)
             } else {
-                replacements.push(replacement);
+                replacement
             }
-            expected.push((selector, size, margins, columns, start, attrs));
-        }
+        } else {
+            continue;
+        };
+        replacements.push(replacement);
+        expected.push((selector, size, margins, columns, start, attrs));
     }
     if replacements.is_empty() {
         return Ok(before.clone());
