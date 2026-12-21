@@ -107,3 +107,37 @@ fn run_addresses_text_and_markdown() {
 }
 
 mod compatibility;
+
+#[test]
+fn masked_underline_writes_cannot_publish_a_false_success() {
+    use litchi_ops::{Code, Key, props};
+
+    let run = "/body/p[1]/r[1]";
+    let second = "/body/p[2]/r[1]";
+    for (group, name, path, value) in [
+        ("switches", "order00-char00-133", run, "double"),
+        ("switches", "order00-layer15-063", run, "words"),
+        ("families", "underline-switch-1-1", run, "double"),
+        ("resets", "reset-0-3-0", "/body/p[1]", "double"),
+        ("tables", "pc-offset-9-0", second, "double"),
+        ("switches", "switch-2-0-0", run, "single"),
+        ("resets", "reset-3-0-2", run, "none"),
+        ("tables", "pc-offset-9-0", second, "single"),
+    ] {
+        let (_, cases) = fixtures::MATRICES
+            .iter()
+            .find(|(key, _)| *key == group)
+            .unwrap();
+        let row = cases
+            .lines()
+            .find(|line| line.split_once('\t').unwrap().0 == name)
+            .unwrap();
+        let (_, bytes) = fixtures::case(row);
+        let file = open_bytes(bytes.clone()).unwrap();
+        let error = file
+            .set(path, props! {Key::wire("underline")=>value})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{name} {value}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

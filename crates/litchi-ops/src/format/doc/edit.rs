@@ -384,12 +384,12 @@ impl Assignment {
             return Err(refused());
         }
         if !self.formats.is_empty() {
-            let runs = paragraph.runs()?;
-            if runs.is_empty() {
+            let runs = paragraph.iter_runs();
+            if runs.len() == 0 {
                 return Err(refused());
             }
             let reader = doc.reader()?;
-            for run in &runs {
+            for run in runs {
                 for format in &self.formats {
                     if !format.matches_saved(reader, run)? {
                         return Err(refused());
@@ -706,6 +706,25 @@ impl AppendedRun {
         self.formats.iter().flat_map(Format::font_names)
     }
 
+    pub(super) fn verify_underline(&self, doc: &Doc) -> Result<()> {
+        if let Some(Format::Underline(style)) = self
+            .formats
+            .iter()
+            .find(|f| matches!(f, Format::Underline(_)))
+        {
+            let node = Node::paragraph(doc, Position::new(self.position));
+            let paragraph = node.native_paragraph()?.ok_or_else(effect_target_error)?;
+            if paragraph
+                .iter_runs()
+                .next()
+                .is_none_or(|run| run.underline_style() != *style)
+            {
+                return Err(effect_target_error());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn stage(
         &self,
         doc: &Doc,
@@ -1003,19 +1022,30 @@ impl Target {
         })
     }
 
-    /// Rebuilding CHPX may merge adjacent equal runs. Verify the original
-    /// absolute CP interval instead of looking up a possibly new run ordinal.
-    fn verify_effects(&self, doc: &Doc, formats: &[Format], replay: bool) -> Result<()> {
+    /// CHPX edits can join adjacent runs. Verify coverage of the saved CP
+    /// interval, accounting for earlier replacements in the same selection.
+    fn verify_run(
+        &self,
+        doc: &Doc,
+        formats: &[Format],
+        replay: bool,
+        replacement: Option<u32>,
+        shift: &mut i64,
+    ) -> Result<()> {
         let Self::Run { paragraph, run, .. } = self else {
             return Err(effect_target_error());
         };
         let expected = run.cp_range().ok_or_else(effect_target_error)?;
         let node = Node::paragraph(doc, *paragraph);
         let native = node.native_paragraph()?.ok_or_else(effect_target_error)?;
-        let mut cursor = expected.start();
-        for actual in native.runs()? {
+        let mut cursor = u32::try_from(i64::from(expected.start()) + *shift)
+            .map_err(|_| effect_target_error())?;
+        let len = replacement.unwrap_or(expected.len());
+        let end = cursor.checked_add(len).ok_or_else(effect_target_error)?;
+        *shift += i64::from(len) - i64::from(expected.len());
+        for actual in native.iter_runs() {
             let range = actual.cp_range().ok_or_else(effect_target_error)?;
-            if range.end() <= cursor || range.start() >= expected.end() {
+            if range.end() <= cursor || range.start() >= end {
                 continue;
             }
             if range.start() > cursor {
@@ -1023,17 +1053,17 @@ impl Target {
             }
             for format in formats {
                 let matches = if format.is_effect() {
-                    format.holds(&actual, None, replay)
+                    format.holds(actual, None, replay)
                 } else {
-                    format.matches_saved(doc.reader()?, &actual)?
+                    format.matches_saved(doc.reader()?, actual)?
                 };
                 if !matches {
                     return Err(effect_target_error());
                 }
             }
-            cursor = range.end().min(expected.end());
+            cursor = range.end().min(end);
         }
-        if cursor != expected.end() {
+        if cursor != end {
             return Err(effect_target_error());
         }
         Ok(())
@@ -1298,6 +1328,13 @@ impl Doc {
                 return Err(effect_target_error());
             }
             let paragraph_style = assignment.resolve_styles(self)?;
+            // Identical direct sprmCKul bytes can be masked by a later
+            // sprmCIstd or reset. Check effective formatting even on a no-op.
+            let underline = assignment
+                .formats
+                .iter()
+                .find(|f| matches!(f, Format::Underline(_)))
+                .map(std::slice::from_ref);
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             let mut targets = resolve_targets(
                 self,
@@ -1319,7 +1356,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() {
+                    if mixed_style.is_some() || underline.is_some() {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1433,14 +1470,37 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects {
-                for target in &targets {
-                    target.verify_effects(&candidate.after, &assignment.formats, replay)?;
-                }
-            }
-            if let Some(style) = mixed_style {
-                for position in view_positions {
-                    assignment.verify_paragraph(&candidate.after, position, Some(style))?;
+            if effects || mixed_style.is_some() || underline.is_some() {
+                let mut shift = 0;
+                let replacement = assignment
+                    .text
+                    .as_ref()
+                    .map(|text| u32::try_from(text.encode_utf16().count()))
+                    .transpose()
+                    .map_err(|_| effect_target_error())?;
+                // Targets were staged last-to-first. Check in document order.
+                for (i, target) in targets.iter().enumerate().rev() {
+                    match target {
+                        Target::Paragraph { position, .. } => assignment.verify_paragraph(
+                            &candidate.after,
+                            view_positions.get(i).copied().unwrap_or(*position),
+                            mixed_style,
+                        )?,
+                        Target::Run { .. } => {
+                            let formats = if effects {
+                                &assignment.formats
+                            } else {
+                                underline.unwrap_or_default()
+                            };
+                            target.verify_run(
+                                &candidate.after,
+                                formats,
+                                replay,
+                                replacement,
+                                &mut shift,
+                            )?;
+                        },
+                    }
                 }
             }
             Ok(candidate)
