@@ -1912,3 +1912,120 @@ fn assert_paragraph_publication(file: &File, shape: &str, count: usize, value: &
     };
     assert!(live(batch, true) == live(&sequential, false), "{shape}");
 }
+
+#[test]
+fn textbox_insets_and_resize_share_the_existing_drawing() {
+    use litchi_ppt::odraw::prop::Id;
+    let path = "/slide[1]/textbox[3]";
+    let f = open(SHAPES);
+    let change = [
+        "autoFit=resize",
+        "padding.left=2pt",
+        "padding.right=4pt",
+        "padding.top=3pt",
+        "padding.bottom=5pt",
+        "wrap=false",
+        "valign=bottom",
+    ];
+    let edited = set(&f, path, &change);
+    let read = props(&edited, RECT);
+    assert_eq!(read["autoFit"], "shape");
+    assert_eq!(read["padding.top"], "3pt");
+    assert_eq!(read["padding.bottom"], "5pt");
+    assert!(!read.contains_key("margin"));
+    assert_eq!(shape_field(&edited, 2, Id::TextLeft), 25_400);
+    assert_eq!(shape_field(&edited, 2, Id::TextRight), 50_800);
+    let bits = shape_field(&edited, 2, Id::from(0xbf));
+    assert_eq!(bits & 0x20002, 0x20002);
+    same(&edited, RECT, &change);
+    let off = set(&edited, RECT, &["autoFit=none"]);
+    assert_eq!(shape_field(&off, 2, Id::from(0xbf)), bits & !2);
+    assert_eq!(props(&off, RECT)["autoFit"], "none");
+    assert!(
+        f.set(RECT, wire_entries(&["margin=1pt", "padding.left=2pt"][..]))
+            .is_err()
+    );
+    assert!(f.set(RECT, wire_entries(&["autoFit=shrink"][..])).is_err());
+}
+
+#[test]
+fn shadow_roundtrips_in_shape_and_picture_tables() {
+    use litchi_ppt::odraw::prop::Id;
+    for (name, path, index) in [(SHAPES, RECT, 2), (PNG, "/slide[1]/picture[1]", 0)] {
+        let source = open(name);
+        let fields = ["shadow=#123456-0-90-4-50", "flipH=true"];
+        let edited = set(&source, path, &fields);
+        assert_eq!(props(&edited, path)["shadow"], "#123456-0-90-4-50");
+        assert_eq!(shape_field(&edited, index, Id::ShadowColor), 0x563412);
+        assert_eq!(shape_field(&edited, index, Id::ShadowOffsetY), 50800);
+        assert_eq!(shape_field(&edited, index, Id::ShadowOpacity), 32768);
+        same(&edited, path, &fields);
+        let plain = set(&edited, path, &["shadow=none"]);
+        assert_eq!(props(&plain, path)["shadow"], "none");
+        let black = set(&plain, path, &["shadow=true"]);
+        assert_eq!(props(&black, path)["shadow"], "#000000-0-90-4-50");
+        assert!(
+            edited
+                .set(path, wire_entries(&["shadow=112233-3-0-4-50"][..]))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn page_presets_and_notes_keep_other_document_settings() {
+    use litchi_ppt::{DocumentDimensions, SlideSizeType};
+    let atom = |f: &File| {
+        litchi_ppt::Package::from_bytes(&f.to_bytes().unwrap())
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .document_atom()
+            .unwrap()
+            .unwrap()
+    };
+    let source = open(SHAPES);
+    let change = ["slideSize=16:9", "notesHeight=11in", "firstSlideNum=12"];
+    let edited = set(&source, "/", &change);
+    let mut expected = atom(&source);
+    expected.slide_size_type = SlideSizeType::Screen;
+    expected.slide_size = DocumentDimensions::new(7680, 4320).unwrap();
+    expected.notes_size.height = 6336;
+    expected.first_slide_number = 12;
+    assert_eq!(atom(&edited), expected);
+    assert_eq!(props(&edited, "/")["slideSize"], "widescreen");
+    same(&edited, "/", &change);
+    let paper = set(&edited, "/", &["slideSize=a4", "notesWidth=8in"]);
+    assert_eq!(atom(&paper).slide_size_type, SlideSizeType::A4Paper);
+    assert_eq!(
+        atom(&paper).notes_size,
+        DocumentDimensions::new(4608, 6336).unwrap()
+    );
+    let notes = set(&paper, "/", &["notesHeight=10in"]);
+    assert_eq!(atom(&notes).slide_size_type, SlideSizeType::A4Paper);
+    assert_eq!(atom(&notes).slide_size, atom(&paper).slide_size);
+    let custom = set(&paper, "/", &["slideSize=custom"]);
+    assert_eq!(atom(&custom).slide_size, atom(&paper).slide_size);
+    assert_eq!(props(&custom, "/")["slideSize"], "custom");
+    for bad in [
+        &["slideWidth=10in", "slideSize=standard"][..],
+        &["notesWidth=57in"],
+        &["slideSize=unknown"],
+    ] {
+        assert!(source.set("/", wire_entries(bad)).is_err());
+    }
+}
+
+#[test]
+fn inherited_text_values_disappear_on_direct_formatting() {
+    let base = open(SHAPES);
+    let inherited = props(&base, RECT);
+    assert_eq!(inherited["effective.italic"], "false");
+    let edited = set(&base, RECT, &["italic=true", "size=37pt", "color=#123456"]);
+    let read = props(&edited, RECT);
+    assert_eq!(read["italic"], "true");
+    assert_eq!(read["size"], "37pt");
+    for key in ["effective.italic", "effective.size", "effective.color"] {
+        assert!(!read.contains_key(key));
+    }
+}

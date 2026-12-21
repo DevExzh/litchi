@@ -1,7 +1,7 @@
 //! PPT metadata: initial metadata at creation and the `/metadata` set path.
 
 use litchi_core::{FileFormat, Metadata};
-use litchi_ppt::Package;
+use litchi_ppt::{Package, SlideSizeType};
 use std::mem::size_of;
 
 use super::Ppt;
@@ -167,6 +167,20 @@ impl Ppt {
     }
 }
 
+// [MS-PPT] 2.13.26 has only one screen type. Use the dimensions to
+// distinguish screen presets. Sizes follow OfficeCLI, rounded to 1/576 inch.
+pub(super) static PRESETS: &[(SlideSizeType, i32, i32)] = &[
+    (SlideSizeType::Screen, 5760, 4320),
+    (SlideSizeType::LetterPaper, 6336, 4896),
+    (SlideSizeType::A4Paper, 6735, 4762),
+    (SlideSizeType::Photo35mm, 6480, 4320),
+    (SlideSizeType::Overhead, 5760, 4320),
+    (SlideSizeType::Banner, 4608, 576),
+    (SlideSizeType::Custom, 0, 0),
+    (SlideSizeType::Screen, 7680, 4320),
+    (SlideSizeType::Screen, 7680, 4800),
+];
+
 pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static>)>> {
     let mut out = Vec::new();
     if let Some(meta) = file.metadata()? {
@@ -197,6 +211,21 @@ pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static
     }
     let reader = file.reader()?;
     if let Ok(Some(atom)) = reader.document_atom() {
+        let kind = atom.slide_size_type;
+        let size = atom.slide_size;
+        let preset = if kind == SlideSizeType::Screen && size.width * 9 == size.height * 16 {
+            7
+        } else if kind == SlideSizeType::Screen && size.width * 10 == size.height * 16 {
+            8
+        } else {
+            usize::from(kind.as_u16())
+        };
+        out.push((
+            "slideSize",
+            Value::Token(super::spec::SLIDE_SIZE.values()[preset]),
+        ));
+        out.push(("notesWidth", super::node::length(atom.notes_size.width)));
+        out.push(("notesHeight", super::node::length(atom.notes_size.height)));
         out.push((
             "firstSlideNum",
             Value::Int(i64::from(atom.first_slide_number)),

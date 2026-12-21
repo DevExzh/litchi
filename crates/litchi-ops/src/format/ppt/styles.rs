@@ -6,6 +6,11 @@ use crate::{Code, Error, Result};
 use litchi_ppt::odraw::prop::{Id, Props};
 use litchi_ppt::slide_order::DrawingChange as Change;
 
+pub(super) static AUTO_FIT: Tokens = Tokens::new(
+    "text autofit",
+    &["none", "shape"],
+    &[("false", 0), ("resize", 1)],
+);
 pub(super) static DASH: Tokens = Tokens::new(
     "line dash",
     &[
@@ -55,7 +60,7 @@ enum Unit {
     Wrap,
 }
 use Unit::{Fixed, Token};
-const PROPERTIES: &[(&str, Id, Unit)] = &[
+static PROPERTIES: &[(&str, Id, Unit)] = &[
     ("lineDash", Id::LineDashing, Token(&DASH)),
     ("lineJoin", Id::LineJoinStyle, Token(&JOIN)),
     ("lineCap", Id::LineEndCapStyle, Token(&CAP)),
@@ -116,6 +121,51 @@ pub(super) fn paint(text: &str) -> Result<Option<[u8; 3]>> {
     }
 }
 
+// [MS-ODRAW] 2.3.13.5–7 store opacity in 16.16 and the displacement
+// as signed EMUs. Section 2.3.13.22 recommends ignoring shadowSoftness.
+fn shadow(changes: &mut Vec<Change>, text: &str) -> Result<Change> {
+    if text.eq_ignore_ascii_case("true") {
+        return Ok(Change::Shadow(Some([0; 3])));
+    }
+    let mut parts = text.split('-');
+    let rgb = paint(parts.next().ok_or_else(invalid)?)?;
+    if let Some(blur) = parts.next() {
+        let mut number =
+            || crate::value::parse_number(parts.next().ok_or_else(invalid)?).map_err(|_| invalid());
+        let angle = number()?;
+        let distance = number()? * 12_700.0;
+        let opacity = number()?;
+        if crate::value::parse_number(blur).map_err(|_| invalid())? != 0.0 {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "PPT offset shadows require zero blur",
+            ));
+        }
+        if rgb.is_none()
+            || !(0.0..=360.0).contains(&angle)
+            || !(0.0..=f64::from(i32::MAX)).contains(&distance)
+            || !(0.0..=100.0).contains(&opacity)
+            || parts.next().is_some()
+        {
+            return Err(invalid());
+        }
+        let (sin, cos) = angle.to_radians().sin_cos();
+        push(
+            changes,
+            Change::Scalar(Id::ShadowOffsetX, (distance * cos).round() as i32),
+        )?;
+        push(
+            changes,
+            Change::Scalar(Id::ShadowOffsetY, (distance * sin).round() as i32),
+        )?;
+        push(
+            changes,
+            Change::Scalar(Id::ShadowOpacity, fixed(opacity, 100.0)?),
+        )?;
+    }
+    Ok(Change::Shadow(rgb))
+}
+
 pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'_>>) -> Result<()> {
     use Change::*;
     let next = match (key, value.ok_or_else(invalid)?) {
@@ -123,6 +173,8 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
         ("alt", crate::value::Scalar::Text(s)) => Description(s.to_owned()),
         ("hidden", crate::value::Scalar::Bool(b)) => Hidden(b),
         ("keepAspect", crate::value::Scalar::Bool(b)) => LockAspect(b),
+        ("autoFit", crate::value::Scalar::Token(t)) => FitShapeToText(t == "shape"),
+        ("shadow", crate::value::Scalar::Text(s)) => shadow(changes, s)?,
         ("fill", crate::value::Scalar::Text(s)) => Fill(paint(s)?),
         ("line" | "color", crate::value::Scalar::Text(s)) => Line(paint(s)?),
         ("geometry", crate::value::Scalar::Text(s)) => {
@@ -273,6 +325,47 @@ pub(super) fn read(
         && left == bottom
     {
         values.push(("padding", Value::Length(Length::from_emu(i64::from(left)))));
+    }
+    let flag = |id: Id| {
+        props.get_bool(id).or_else(|| {
+            defaults
+                .scalar(Id::from(id.raw() | 0x3f))
+                .filter(|bits| bits & 0x20000 != 0)
+                .map(|bits| bits & 2 != 0)
+        })
+    };
+    if let Some(fit) = flag(Id::FitShapeToText) {
+        values.push(("autoFit", Value::Token(AUTO_FIT.values()[usize::from(fit)])));
+    }
+    if let Some(enabled) = flag(Id::Shadow) {
+        let scalar = |id, fallback| {
+            props
+                .get_int(id)
+                .or_else(|| defaults.scalar(id))
+                .unwrap_or(fallback)
+        };
+        if !enabled {
+            values.push(("shadow", Value::Text(std::borrow::Cow::Borrowed("none"))));
+        } else if scalar(Id::ShadowType, 0) == 0
+            && let Some([r, g, b]) = defaults.rgb(scalar(Id::ShadowColor, 0x0080_8080))
+        {
+            use crate::format::presentation_values::decimal;
+            let x = f64::from(scalar(Id::ShadowOffsetX, 25_400));
+            let y = f64::from(scalar(Id::ShadowOffsetY, 25_400));
+            let angle = decimal(y.atan2(x).to_degrees().rem_euclid(360.0), 8);
+            let distance = decimal(x.hypot(y) / 12_700.0, 6);
+            let opacity = decimal(
+                f64::from(scalar(Id::ShadowOpacity, 65536)) * 100.0 / 65536.0,
+                4,
+            );
+            let color = Color::rgb(r, g, b);
+            values.push((
+                "shadow",
+                Value::Text(std::borrow::Cow::Owned(format!(
+                    "{color}-0-{angle}-{distance}-{opacity}"
+                ))),
+            ));
+        }
     }
     if let Some(bits) = props.get_int(Id::from(0x03bf))
         && bits & 0x20000 != 0

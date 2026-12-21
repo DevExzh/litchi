@@ -172,7 +172,11 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
-    Dimensions(litchi_ppt::DocumentDimensions),
+    Dimensions(
+        litchi_ppt::DocumentDimensions,
+        Option<litchi_ppt::SlideSizeType>,
+        Option<litchi_ppt::DocumentDimensions>,
+    ),
     Shape(ShapePlan),
     Slide(SlidePlan),
     Title(SlideTextPlan),
@@ -1416,6 +1420,9 @@ fn dimension_plan(
         .slide_dimensions()?
         .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
     let original = size;
+    let mut preset = None;
+    let mut explicit = false;
+    let mut notes = None;
     let mut prefs = litchi_ppt::slide_order::Preferences::default();
     let mut album = litchi_ppt::PhotoAlbumChange::default();
     let mut enabled = None;
@@ -1475,6 +1482,13 @@ fn dimension_plan(
                         value,
                     );
                 }
+                if let (DimensionSetter::SlideSize, Some(Scalar::Token(token))) = (setter, &value) {
+                    preset = super::spec::SLIDE_SIZE
+                        .values()
+                        .iter()
+                        .position(|name| name == token);
+                    return Ok(());
+                }
                 let Some(Scalar::Length(length)) = value else {
                     unreachable!("PPT dimension coercion requires a length")
                 };
@@ -1482,8 +1496,27 @@ fn dimension_plan(
                 let native = i32::try_from(master)
                     .map_err(|_| invalid_geometry("PPT dimension exceeds the native range"))?;
                 match setter {
-                    DimensionSetter::Width => size.width = native,
-                    DimensionSetter::Height => size.height = native,
+                    DimensionSetter::NotesWidth | DimensionSetter::NotesHeight => {
+                        if notes.is_none() {
+                            notes = root.file().reader()?.document_atom()?.map(|a| a.notes_size);
+                        }
+                        let page = notes
+                            .as_mut()
+                            .ok_or_else(|| unsupported_target("missing PPT notes dimensions"))?;
+                        if matches!(setter, DimensionSetter::NotesWidth) {
+                            page.width = native;
+                        } else {
+                            page.height = native;
+                        }
+                    },
+                    DimensionSetter::Width => {
+                        size.width = native;
+                        explicit = true;
+                    },
+                    DimensionSetter::Height => {
+                        size.height = native;
+                        explicit = true;
+                    },
                     _ => return Err(unsupported_target("unexpected document setting")),
                 }
                 Ok(())
@@ -1522,8 +1555,20 @@ fn dimension_plan(
     } else if enabled.is_some() || album != Default::default() {
         plans.push(Plan::PhotoAlbum(Some(album)));
     }
-    if size != original {
-        plans.push(Plan::Dimensions(size));
+    if preset.is_some() && explicit {
+        return Err(invalid_geometry(
+            "set slideSize separately from slideWidth and slideHeight",
+        ));
+    }
+    let kind = preset.map(|index| {
+        let (kind, width, height) = super::metadata::PRESETS[index];
+        if kind != litchi_ppt::SlideSizeType::Custom {
+            size = litchi_ppt::DocumentDimensions { width, height };
+        }
+        kind
+    });
+    if size != original || kind.is_some() || notes.is_some() {
+        plans.push(Plan::Dimensions(size, kind, notes));
     }
     if prefs != Default::default() {
         plans.push(Plan::Preferences(prefs));
@@ -2396,7 +2441,7 @@ fn stage_plans(
             Plan::Paragraphs { .. } => 1,
             Plan::Title(_)
             | Plan::Notes(_)
-            | Plan::Dimensions(_)
+            | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
             | Plan::Ruler { .. }
@@ -2515,7 +2560,9 @@ fn stage_plans(
             },
             Plan::PhotoAlbum(None) => edit.clear_photo_album().map_err(native_edit_error)?,
             Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
-            Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
+            Plan::Dimensions(size, preset, notes) => edit
+                .set_page_dimensions(size, preset, notes)
+                .map_err(native_edit_error)?,
             Plan::Slide(plan) => {
                 if plan.layout.is_some() || plan.master_id.is_some() {
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
