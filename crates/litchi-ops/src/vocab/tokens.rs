@@ -809,6 +809,8 @@ token_enum! {
         CurvedConnector4 => "curvedConnector4",
         /// `curvedConnector5`
         CurvedConnector5 => "curvedConnector5",
+        /// `line`
+        Line => "line",
     }
 }
 token_enum! {

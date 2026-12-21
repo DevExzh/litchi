@@ -1152,6 +1152,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true
@@ -1912,6 +1913,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": false,
           "set": true,
           "get": true
@@ -4771,7 +4773,8 @@
             "bentConnector4",
             "bentConnector5",
             "curvedConnector4",
-            "curvedConnector5"
+            "curvedConnector5",
+            "line"
           ],
           "valueAliases": {
             "bentconnector2": "bentConnector3",

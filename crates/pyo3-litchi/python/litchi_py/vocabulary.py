@@ -2099,7 +2099,7 @@ ConnectorProps = TypedDict(
         "miterLimit": int,
         "name": str,
         "rotation": Union[int, float],
-        "shape": Literal["bentConnector3", "bentConnector4", "bentConnector5", "bentconnector2", "curve", "curvedConnector3", "curvedConnector4", "curvedConnector5", "curvedconnector2", "elbow", "straight", "straightConnector1"],
+        "shape": Literal["bentConnector3", "bentConnector4", "bentConnector5", "bentconnector2", "curve", "curvedConnector3", "curvedConnector4", "curvedConnector5", "curvedconnector2", "elbow", "line", "straight", "straightConnector1"],
         "tailEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
         "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
