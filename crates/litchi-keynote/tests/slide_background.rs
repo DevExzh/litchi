@@ -1420,7 +1420,7 @@ fn sparse_versioned_stylesheet_metadata_allows_cow_and_stays_unchanged() -> Test
     let stylesheet = archive
         .object_mut(STYLESHEET_ID)
         .ok_or_else(|| io::Error::other("missing stylesheet"))?;
-    let mut payload = tss::StylesheetArchive::decode_from_slice(&*stylesheet.messages[0].data)?;
+    let mut payload = tss::StylesheetArchive::decode_from_slice(&stylesheet.messages[0].data)?;
     payload.styles_for_12_1 = Some(tss::stylesheet_archive::VersionedStyles {
         styles: vec![reference(VARIATION_STYLE_ID)],
         ..tss::stylesheet_archive::VersionedStyles::default()
@@ -1736,7 +1736,7 @@ fn stylesheet_cull_flag_is_authoritative() -> TestResult<()> {
         .object_mut(STYLESHEET_ID)
         .ok_or_else(|| io::Error::other("missing stylesheet"))?;
     let mut stylesheet_payload =
-        tss::StylesheetArchive::decode_from_slice(&*stylesheet.messages[0].data)?;
+        tss::StylesheetArchive::decode_from_slice(&stylesheet.messages[0].data)?;
     stylesheet_payload.can_cull_styles = Some(false);
     stylesheet.messages[0].data = stylesheet_payload.encode_to_vec();
     let stream = archive.to_bytes(Default::default())?;
