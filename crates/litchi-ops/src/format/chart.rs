@@ -2098,6 +2098,8 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
+    /// Already read by the host when resolving chart-level scale and gridline keys.
+    pub(crate) axis_source: Option<std::sync::Arc<Chart>>,
     pub(crate) axis_changes: axis::Changes,
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
@@ -2240,6 +2242,7 @@ impl ChartEdit {
                 );
             }
             if matches!(toggle, None | Some(None)) {
+                self.axis_source.clone_from(&summary.chart);
                 let name = if key == FormatKey::Gridlines {
                     axis::Key::MajorGridlines
                 } else {
@@ -2262,6 +2265,7 @@ impl ChartEdit {
             let current = summary.axis(Role::Value).ok_or_else(|| {
                 Error::new(Code::UnsupportedCapability, "the chart has no value axis")
             })?;
+            self.axis_source.clone_from(&summary.chart);
             return self.set_axis(
                 current,
                 match key {
@@ -2423,6 +2427,14 @@ impl ChartEdit {
             }
             return Ok(Some(result));
         }
+        if let Some(rebuilt) = self.authored_axis_edit(&xml) {
+            return Ok((rebuilt != xml).then_some(Edited {
+                xml: rebuilt,
+                data_changed: false,
+                names_changed: false,
+                spec: None,
+            }));
+        }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
         let mut edit = snapshot.edit();
@@ -2522,6 +2534,10 @@ impl ChartEdit {
     }
 
     fn is_empty(&self) -> bool {
+        self.axis_changes.is_empty() && self.axis_ranges.is_empty() && self.only_axis_fields()
+    }
+
+    fn only_axis_fields(&self) -> bool {
         self.title.is_none()
             && self.legend.is_none()
             && self.categories.is_none()
@@ -2530,9 +2546,7 @@ impl ChartEdit {
             && self.series_names.is_empty()
             && self.series_values.is_empty()
             && self.series_colors.is_empty()
-            && self.axis_changes.is_empty()
             && self.axis_titles.is_empty()
-            && self.axis_ranges.is_empty()
             && self.rebuild.is_none()
     }
 

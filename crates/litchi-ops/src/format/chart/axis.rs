@@ -535,6 +535,43 @@ pub(crate) fn apply(
 }
 
 impl ChartEdit {
+    /// Reuse the resolved chart for scale and gridline changes that the
+    /// authoring writer can express. Exact source equality protects unknown
+    /// markup, extension payloads, custom prefixes and producer spellings.
+    /// Every other case goes through the source-preserving editor.
+    pub(super) fn authored_axis_edit(&self, xml: &[u8]) -> Option<Vec<u8>> {
+        let chart = self.axis_source.as_deref()?;
+        let primary = super::CATEGORY_AXIS_ID + 1;
+        if !self.only_axis_fields()
+            || self.axis_ranges.iter().any(|&(id, _, _)| id != primary)
+            || self.axis_changes.iter().any(|(id, _)| *id != primary)
+        {
+            return None;
+        }
+        let external = chart
+            .external_data
+            .as_ref()
+            .and_then(|data| data.relationship_id.as_deref());
+        let mut spec = super::Spec::of(chart).ok()?;
+        if spec.to_xml(external).ok()? != xml {
+            return None;
+        }
+        let appearance = spec.appearance_mut();
+        if let Some(&(_, min, max)) = self.axis_ranges.first() {
+            appearance.axis_min = min;
+            appearance.axis_max = max;
+        }
+        for (_, change) in &self.axis_changes {
+            match change {
+                Change::MajorUnit(n) => appearance.major_unit = Some(*n),
+                Change::MajorGridlines(show) => appearance.hide_gridlines = !show,
+                Change::MinorGridlines(show) => appearance.minor_gridlines = show.then_some(None),
+                _ => return None,
+            }
+        }
+        spec.to_xml(external).ok()
+    }
+
     pub(crate) fn set_axis(
         &mut self,
         axis: &AxisSummary,
