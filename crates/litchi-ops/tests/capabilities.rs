@@ -1032,10 +1032,36 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
         assert!(property.get() && property.set(), "table.{key}");
     }
-    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
+    let operations = pivot.operations();
+    assert!(operations.get && operations.query && operations.set);
+    assert!(!operations.add && !operations.remove);
+    for property in pivot.properties() {
+        assert!(property.get() && !property.add());
+        assert_eq!(
+            property.set(),
+            matches!(
+                property.name(),
+                "name"
+                    | "style"
+                    | "showRowHeaders"
+                    | "showColHeaders"
+                    | "showRowStripes"
+                    | "showColStripes"
+                    | "showLastColumn"
+                    | "rowGrandTotals"
+                    | "colGrandTotals"
+                    | "grandTotalCaption"
+                    | "layout"
+                    | "subtotals"
+                    | "blankRows"
+                    | "grandTotals"
+            )
+        );
+    }
+    // Merged ranges, sparklines and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::PivotTable,
         litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {

@@ -85,6 +85,7 @@ native_feature_commit!(xlsx::auto_filter::edit::Commit);
 native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
 mod equations;
+pub(super) mod pivot;
 
 /// Reserve both package endpoints before admitting a part-family patch. The
 /// patch editor then checks its own exact semantic payload before constructing
@@ -441,6 +442,7 @@ impl Xlsx {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::PivotTable => self.set_pivot(sheet, feature.index as usize, props, limits)?,
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
@@ -552,7 +554,7 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
-            Data::Object(_) | Data::Detected(_) => return Ok(None),
+            Data::Pivot(_) | Data::Object(_) | Data::Detected(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;
