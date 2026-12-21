@@ -42,7 +42,8 @@ fn renders_resolved_numbering_semantics() {
     std::fs::write(temporary.path(), bytes).unwrap();
     let source_document = litchi::open(temporary.path()).unwrap();
 
-    let expected = "- bullet \\& \\*\n\n1. one\n\n  1. nested\n\n  2. nested two\n\n3. restart\n\n";
+    let expected =
+        "- bullet \\& \\*\n\n1. one\n\n   1. nested\n\n   2. nested two\n\n3) restart\n\n";
     assert_eq!(document.to_markdown().unwrap(), expected);
     assert_eq!(source_document.to_markdown().unwrap(), expected);
 }
@@ -111,7 +112,7 @@ fn missing_numbering_level_uses_its_own_decimal_counter() {
         <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>"#;
     assert_eq!(
         render_list(&body.repeat(2), levels).unwrap(),
-        "  1. child\n\n  2. child\n\n"
+        "1. child\n\n2. child\n\n"
     );
 }
 
@@ -133,5 +134,122 @@ fn deep_numbered_headings_use_six_hashes() {
     assert_eq!(
         render_list(&body, &levels).unwrap(),
         "###### 1. Title 7\n\n###### 1. Title 8\n\n###### 1. Title 9\n\n"
+    );
+}
+
+#[test]
+fn list_children_follow_rendered_marker_columns() {
+    let levels = r#"
+        <w:lvl w:ilvl="0"><w:start w:val="9"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        <w:lvl w:ilvl="2"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>"#;
+    let item = |level, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let body = [
+        item(0, "  nine"),
+        item(2, "bullet</w:t><w:br/><w:br/><w:t>continuation"),
+        item(3, "grandchild"),
+        item(0, "ten"),
+        item(2, ""),
+        item(3, "&#9;child"),
+        item(0, ""),
+        item(2, "under empty"),
+        item(0, "twelve"),
+        String::from("<w:p><w:r><w:t>break</w:t></w:r></w:p>"),
+        item(2, "orphan"),
+    ]
+    .concat();
+    assert_eq!(
+        render_list(&body, levels).unwrap(),
+        "9. &#32; nine\n\n   - bullet\n\n     continuation\n\n     1. grandchild\n\n10. ten\n\n    1. &#9;child\n\n11.\n    - under empty\n\n12. twelve\n\nbreak\n\n- orphan\n\n"
+    );
+}
+
+#[test]
+fn dropped_bullet_keeps_ordered_restarts_separate() {
+    let markdown = render_mixed_list(&[
+        (1, 0, "one"),
+        (1, 0, "two"),
+        (2, 0, ""),
+        (3, 0, "restart"),
+        (3, 0, "next"),
+    ]);
+    assert_eq!(markdown, "1. one\n\n2. two\n\n1) restart\n\n2) next\n\n");
+    let html = litchi_markdown::reader::Snapshot::read(&markdown)
+        .unwrap()
+        .to_html()
+        .unwrap();
+    assert_eq!(html.matches("<ol>").count(), 2, "{html}");
+}
+
+#[test]
+fn dropped_bullet_keeps_children_under_the_previous_item() {
+    let markdown = render_mixed_list(&[
+        (2, 0, "A"),
+        (2, 0, ""),
+        (2, 1, "child of empty"),
+        (2, 0, "B"),
+    ]);
+    assert_eq!(markdown, "- A\n\n  1. child of empty\n\n- B\n\n");
+}
+
+fn render_mixed_list(items: &[(u8, u8, &str)]) -> String {
+    let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let mut body = String::new();
+    for (num, level, text) in items {
+        body.push_str(&format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        ));
+    }
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{namespace}">
+        <w:abstractNum w:abstractNumId="1">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        </w:abstractNum>
+        <w:abstractNum w:abstractNumId="2">
+          <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+        <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+        <w:num w:numId="3"><w:abstractNumId w:val="1"/>
+          <w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>
+        </w:num></w:numbering>"#
+    );
+    let xml = format!(r#"<w:document xmlns:w="{namespace}"><w:body>{body}</w:body></w:document>"#);
+    litchi::open_bytes(docx(&xml, &numbering))
+        .unwrap()
+        .to_markdown()
+        .unwrap()
+}
+
+#[test]
+fn consecutive_code_uses_one_fence_per_style_and_keeps_blank_lines() {
+    let body = r#"
+        <w:p><w:pPr><w:pStyle w:val="wBCode"/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="WBCode"/></w:pPr></w:p>
+        <w:p><w:pPr><w:pStyle w:val="WBCode"/></w:pPr><w:r><w:t>~~~~</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r><w:t>two</w:t></w:r></w:p>
+        <w:p><w:r><w:t>break</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r><w:t>three</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:hyperlink w:anchor="target"><w:r><w:t>four</w:t></w:r></w:hyperlink></w:p>"#;
+    let levels = r#"<w:lvl w:ilvl="0"><w:numFmt w:val="none"/><w:pStyle w:val="Code"/><w:lvlText w:val=""/></w:lvl>"#;
+    assert_eq!(
+        render_list(body, levels).unwrap(),
+        "~~~~~\none\n\n~~~~\n~~~~~\n\n~~~\ntwo\n~~~\n\nbreak\n\n~~~\nthree\nfour\n~~~\n\n"
+    );
+}
+
+#[test]
+fn leading_whitespace_is_prose_even_across_emphasis_boundaries() {
+    let body = r#"
+        <w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">   </w:t></w:r><w:r><w:t xml:space="preserve">   x</w:t></w:r></w:p>
+        <w:p><w:r><w:tab/><w:t>y</w:t></w:r></w:p>
+        <w:p><w:r><w:t xml:space="preserve">    z</w:t></w:r></w:p>"#;
+    assert_eq!(
+        render_list(body, "").unwrap(),
+        "&#32;     x\n\n&#9;y\n\n&#32;   z\n\n"
     );
 }

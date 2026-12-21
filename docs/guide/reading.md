@@ -337,9 +337,11 @@ and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
 headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 Only breaks between a block’s contents produce line-break markup.
 
-DOCX paragraphs with the `Code`, `CodeBlock` or `Preformatted` style use
-fenced code blocks. A numbered or bulleted code paragraph keeps its list
-marker and uses inline code, with `<br>` between lines. In both forms the
+Consecutive DOCX paragraphs with the same code style (`Code`, `CodeBlock`,
+`Preformatted` or `WBCode`, case insensitive) share one fenced block.
+An empty paragraph in that style keeps a blank line. A numbered or
+bulleted code paragraph keeps its list marker and uses inline code, with
+`<br>` between lines. In both forms the
 export keeps the visible text of links and omits their destinations and
 inline formatting. An image, note reference or inline equation that cannot
 be shown as code returns `unsupported_element`.
@@ -347,6 +349,8 @@ be shown as code returns `unsupported_element`.
 In prose, spaces at the edges of bold, italic and strikethrough text go
 outside the Markdown delimiters. A bold label followed by a space and
 plain text becomes `**ObjectPathId:** The identifier`.
+When leading spaces or tabs could start an indented code block or change
+list indentation, the first one is written as `&#32;` or `&#9;`.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
 section or column break becomes CR in whole-file and streaming text. Paragraphs,
@@ -408,6 +412,15 @@ before the paragraph or above a fenced code block. If both the list and
 its override omit a referenced level, Markdown and labeled text use a
 decimal counter followed by a period. It starts at one unless overridden.
 This fallback leaves the stored numbering definition unchanged.
+
+DOCX lists that share a numbering definition continue the same counters.
+A start override restarts its level on first use. When the next number
+breaks the sequence, the marker switches between `.` and `)` so CommonMark
+starts a new list at the right number. Nested items align with
+the text of the nearest enclosing item, even when the source skips levels.
+Markdown omits empty bullets. Their children nest under the previous
+visible item at that level, if one exists. Empty ordered items keep
+their numbers so that following items retain theirs.
 
 Binary Word documents export list labels in body paragraphs and table cells.
 A missing list override leaves the paragraph's existing numbering in effect.
