@@ -676,15 +676,17 @@ fn document_defaults_round_trip_separately_from_styles_and_metadata() {
                 "/",
                 litchi_ops::Props::from_wire([
                     ("docDefaults.lineSpacing", "16pt"),
-                    ("docDefaults.font", "Cambria"),
+                    ("docDefaults.font", "Verdana"),
                 ]),
             )
             .unwrap();
         for (key, expected) in [
             ("docDefaults.lineSpacing", "16pt"),
             ("docDefaults.spaceAfter", "8pt"),
-            ("docDefaults.font", "Cambria"),
-            ("docDefaults.font.hAnsi", "Cambria"),
+            ("docDefaults.font", "Verdana"),
+            ("docDefaults.font.hAnsi", "Verdana"),
+            ("docDefaults.font.eastAsia", "Verdana"),
+            ("docDefaults.font.complexScript", "Verdana"),
         ] {
             assert_eq!(
                 property(&updated, "/", key).as_deref(),

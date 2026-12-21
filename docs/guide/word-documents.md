@@ -201,10 +201,16 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`docDefaults.font` writes the ASCII font name. Set `docDefaults.font.hAnsi`,
-`docDefaults.font.eastAsia` and `docDefaults.font.complexScript` separately.
-An existing theme reference such as `w:asciiTheme` stays in place and takes
-precedence over the explicit name when Word renders that script.
+Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
+Asian and complex-script text. Reading it returns the ASCII name. To override
+one slot, set `docDefaults.font.hAnsi`, `docDefaults.font.eastAsia` or
+`docDefaults.font.complexScript` after the general font.
+
+Like OfficeCLI, Litchi preserves theme references such as `w:asciiTheme`.
+Word gives each theme reference precedence over the explicit name for that
+slot, so a font change can appear in readback without changing the rendered
+text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
+size unchanged.
 
 ## Legacy DOCX form fields
 

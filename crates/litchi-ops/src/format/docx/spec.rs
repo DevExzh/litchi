@@ -659,8 +659,8 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.paragraphs", ValueType::Int)),
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
     // ECMA-376 §17.3.2.26 gives theme references precedence over explicit
-    // faces. Edit only the named slot and keep the matching theme intact.
-    default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.ascii")], Setter::RunFontAscii),
+    // faces. Editing explicit names leaves theme bindings intact.
+    default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")], Setter::RunFontLatin),
     default_property("docDefaults.font.eastAsia", RUN_PROPS[index_of(RUN_PROPS, "font.ea")], Setter::RunFontEastAsia),
     default_property("docDefaults.font.hAnsi", RUN_PROPS[index_of(RUN_PROPS, "font.hAnsi")], Setter::RunFontHAnsi),
     default_property("docDefaults.font.complexScript", RUN_PROPS[index_of(RUN_PROPS, "font.cs")], Setter::RunFontComplexScript),

@@ -59,6 +59,13 @@ impl Docx {
             })?;
             entry
                 .prepare(Operation::Set, value, |setter, value| match setter {
+                    // OfficeCLI's document-wide font covers all four explicit
+                    // slots. Later assignments can override individual slots.
+                    Setter::RunFontLatin => {
+                        setter.apply_run(&mut defaults.run, value)?;
+                        Setter::RunFontEastAsia.apply_run(&mut defaults.run, value)?;
+                        Setter::RunFontComplexScript.apply_run(&mut defaults.run, value)
+                    },
                     Setter::ParagraphAlign
                     | Setter::ParagraphSpaceBefore
                     | Setter::ParagraphSpaceAfter
