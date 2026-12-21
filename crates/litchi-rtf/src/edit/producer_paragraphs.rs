@@ -38,6 +38,7 @@
 //! table row; every section must read back with its properties and headers
 //! unchanged.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use bumpalo::Bump;
@@ -128,6 +129,43 @@ enum Slot<'a> {
     Reformatted(usize, &'a crate::types::Paragraph),
 }
 
+fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
+    let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+        "snapshot has no exact RTF source",
+    ))?;
+    if crate::compressed::is_compressed_rtf(source_bytes) {
+        return Err(Error::unsupported_source(
+            "producer paragraph splicing refuses compressed RTF",
+        ));
+    }
+    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
+        Error::unsupported_source(
+            "producer paragraph splicing requires an ASCII or UTF-8 transport",
+        )
+    })?;
+    // A formatting group that holds several paragraphs is first rewritten
+    // as one group per paragraph (the result is then value-exact, not
+    // byte-exact); the readback below proves the rewrite kept every run.
+    let (source_bytes, cut) = match segments(source, input) {
+        Ok(cut) => (Cow::Borrowed(source_bytes), cut),
+        Err(error @ Error::Refused(refusal))
+            if refusal.kind() == super::RefusalKind::UnsupportedContent
+                && refusal.reason() == GROUP_CONTINUES =>
+        {
+            let normalized = split_paragraph_groups(source, input)?.ok_or(error)?;
+            let cut = segments(source, &normalized)?;
+            (Cow::Owned(normalized.into_bytes()), cut)
+        },
+        Err(error) => return Err(error),
+    };
+    if cut.ranges.len() != source.paragraph_count() {
+        return Err(Error::unsupported_source(
+            "the body's paragraphs are not delimited by root-level \\par controls",
+        ));
+    }
+    Ok((source_bytes, cut))
+}
+
 impl super::Edit {
     /// Insert a formatted body paragraph as one source-bound edit.
     ///
@@ -154,28 +192,21 @@ impl super::Edit {
         let run = run.resolved(&crate::types::Formatting::default());
         let source = self.source;
         super::ensure_changed_publication_allowed(&source)?;
-        let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
-            "snapshot has no exact RTF source",
-        ))?;
         let index = position.get();
         let count = source.paragraph_count();
-        let (offset, terminate) = if count == 0 {
+        let (bytes, offset, terminate) = if count == 0 {
+            let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+                "snapshot has no exact RTF source",
+            ))?;
             let span =
                 super::ordinary_paragraph_body_source_span(bytes, source.text(), source.options())?;
-            (span.start, false)
+            (Cow::Borrowed(bytes), span.start, false)
         } else {
-            let input = std::str::from_utf8(bytes).map_err(|_| {
-                Error::unsupported_source(
-                    "formatted paragraph insertion requires an ASCII or UTF-8 transport",
-                )
-            })?;
-            let cut = segments(&source, input)?;
-            if cut.ranges.len() != count {
-                return Err(Error::unsupported_source("ambiguous paragraph boundaries"));
-            }
+            let (bytes, cut) = paragraph_segments(&source)?;
             match cut.ranges.get(index) {
-                Some(range) => (range.start, false),
+                Some(range) => (bytes, range.start, false),
                 None => (
+                    bytes,
                     cut.blocks
                         .last()
                         .ok_or(Error::unsupported_source("missing final block"))?
@@ -213,7 +244,7 @@ impl super::Edit {
             .write_text(text)
             .map_err(|error| group.map_io_error(error))?;
         group.append(br"}\par}")?;
-        let output = super::splice_body(bytes, offset..offset, &group.bytes, source.limits())?;
+        let output = super::splice_body(&bytes, offset..offset, &group.bytes, source.limits())?;
         let snapshot = Package::from_bytes_with_options(&output, source.options())?;
         let mut order: Vec<_> = (0..count).map(Slot::Source).collect();
         order.insert(index, Slot::New(text));
@@ -234,7 +265,8 @@ impl super::Edit {
                 "inserted paragraph formatting did not survive readback",
             ));
         }
-        Ok(Commit::new(source, snapshot, 1, Vec::new()))
+        let delta = semantic_changes(&self.operations, &[]);
+        Ok(Commit::new(source, snapshot, 1, delta))
     }
 }
 
@@ -303,40 +335,8 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             ));
         },
     };
-    let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
-        "snapshot has no exact RTF source",
-    ))?;
-    if crate::compressed::is_compressed_rtf(source_bytes) {
-        return Err(Error::unsupported_source(
-            "producer paragraph splicing refuses compressed RTF",
-        ));
-    }
-    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
-        Error::unsupported_source(
-            "producer paragraph splicing requires an ASCII or UTF-8 transport",
-        )
-    })?;
-    // A formatting group that holds several paragraphs is first rewritten
-    // as one group per paragraph (the result is then value-exact, not
-    // byte-exact); the readback below proves the rewrite kept every run.
-    let normalized;
-    let (source_bytes, cut) = match segments(&source, input) {
-        Ok(cut) => (source_bytes, cut),
-        Err(error @ Error::Refused(refusal))
-            if refusal.kind() == super::RefusalKind::UnsupportedContent
-                && refusal.reason() == GROUP_CONTINUES =>
-        {
-            normalized = split_paragraph_groups(&source, input)?.ok_or(error)?;
-            let cut = segments(&source, &normalized)?;
-            (normalized.as_bytes(), cut)
-        },
-        Err(error) => return Err(error),
-    };
-    if cut.ranges.len() != count {
-        return Err(Error::unsupported_source(
-            "the body's paragraphs are not delimited by root-level \\par controls",
-        ));
-    }
+    let (input, cut) = paragraph_segments(&source)?;
+    let source_bytes = input.as_ref();
     let last = count.saturating_sub(1);
     if cut.unterminated_last
         && touched.contains(&last)
@@ -3322,9 +3322,7 @@ fn splice(
         match item {
             Item::New(text) => {
                 if index + 1 == items.len() && cut.unterminated_last {
-                    return Err(Error::unsupported_source(
-                        "a paragraph cannot be appended after a last paragraph that has no \\par of its own",
-                    ));
+                    output.extend_from_slice(br"\par");
                 }
                 // A group scopes the new paragraph's reset properties, so
                 // the blocks after it keep the state they had.
