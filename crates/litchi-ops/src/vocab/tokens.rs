@@ -48,6 +48,35 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `docDefaults.alignment`.
+    Alignment {
+        /// `left`
+        Left => "left",
+        /// `center`
+        Center => "center",
+        /// `right`
+        Right => "right",
+        /// `justify`
+        Justify => "justify",
+        /// `start`
+        Start => "start",
+        /// `end`
+        End => "end",
+        /// `distribute`
+        Distribute => "distribute",
+        /// `mediumKashida`
+        MediumKashida => "mediumKashida",
+        /// `highKashida`
+        HighKashida => "highKashida",
+        /// `lowKashida`
+        LowKashida => "lowKashida",
+        /// `thaiDistribute`
+        ThaiDistribute => "thaiDistribute",
+        /// `numTab`
+        NumTab => "numTab",
+    }
+}
+token_enum! {
     /// The values of `anchor`.
     Anchor {
         /// `paragraph`
@@ -1268,6 +1297,10 @@ pub mod connector {
     pub use super::HeadEnd;
     pub use super::LineDash;
     pub use super::LineJoin;
+}
+
+pub mod document {
+    pub use super::Alignment;
 }
 
 pub mod endnote {
