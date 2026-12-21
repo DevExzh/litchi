@@ -990,9 +990,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             );
             // An added cell takes the cell setters; an added sheet takes its
             // tab color and auto-filter.
-            let cell_add = element.name() == "cell"
-                && cell_write
-                && !matches!(property.name(), "clear" | "merge");
+            let cell_add = element.name() == "cell" && (cell_write || link_write);
             let sheet_add =
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
@@ -1034,10 +1032,36 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
         assert!(property.get() && property.set(), "table.{key}");
     }
-    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
+    let operations = pivot.operations();
+    assert!(operations.get && operations.query && operations.set);
+    assert!(!operations.add && !operations.remove);
+    for property in pivot.properties() {
+        assert!(property.get() && !property.add());
+        assert_eq!(
+            property.set(),
+            matches!(
+                property.name(),
+                "name"
+                    | "style"
+                    | "showRowHeaders"
+                    | "showColHeaders"
+                    | "showRowStripes"
+                    | "showColStripes"
+                    | "showLastColumn"
+                    | "rowGrandTotals"
+                    | "colGrandTotals"
+                    | "grandTotalCaption"
+                    | "layout"
+                    | "subtotals"
+                    | "blankRows"
+                    | "grandTotals"
+            )
+        );
+    }
+    // Merged ranges, sparklines and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::PivotTable,
         litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {

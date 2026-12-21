@@ -347,6 +347,19 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `grandTotals`.
+    GrandTotals {
+        /// `both`
+        Both => "both",
+        /// `none`
+        None => "none",
+        /// `rows`
+        Rows => "rows",
+        /// `cols`
+        Cols => "cols",
+    }
+}
+token_enum! {
     /// The values of `hRelative`.
     HRelative {
         /// `margin`
@@ -467,6 +480,12 @@ token_enum! {
         Fixed => "fixed",
         /// `autofit`
         Autofit => "autofit",
+        /// `compact`
+        Compact => "compact",
+        /// `outline`
+        Outline => "outline",
+        /// `tabular`
+        Tabular => "tabular",
     }
 }
 token_enum! {
@@ -793,6 +812,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `workbook.showObjects`.
+    ShowObjects {
+        /// `all`
+        All => "all",
+        /// `placeholders`
+        Placeholders => "placeholders",
+        /// `none`
+        None => "none",
+    }
+}
+token_enum! {
     /// The values of `slideSize`.
     SlideSize {
         /// `widescreen`
@@ -843,6 +873,15 @@ token_enum! {
         Double => "double",
         /// `none`
         None => "none",
+    }
+}
+token_enum! {
+    /// The values of `subtotals`.
+    Subtotals {
+        /// `on`
+        On => "on",
+        /// `off`
+        Off => "off",
     }
 }
 token_enum! {
@@ -1423,6 +1462,12 @@ pub mod picture {
     pub use super::Type;
 }
 
+pub mod pivottable {
+    pub use super::GrandTotals;
+    pub use super::Layout;
+    pub use super::Subtotals;
+}
+
 pub mod placeholder {
     pub use super::Align;
     pub use super::AutoFit;
@@ -1574,4 +1619,5 @@ pub mod tc {
 
 pub mod workbook {
     pub use super::CalcMode;
+    pub use super::ShowObjects;
 }
