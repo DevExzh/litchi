@@ -1801,6 +1801,7 @@ impl MarkdownWriter {
             }
 
             if let Some(link) = projection.links.get(link_index)
+                && link.start_run < link.end_run
                 && link.end_run == run_index.saturating_add(1)
             {
                 // A link's equations after its last run stay inside it.
