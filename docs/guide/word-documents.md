@@ -203,8 +203,13 @@ fn main() -> litchi::Result<()> {
 paragraph properties. Set `charSpacingControl` to `doNotCompress`,
 `compressPunctuation` or `compressPunctuationAndJapaneseKana`.
 
-`recalcFields=seq` updates supported SEQ results in the main story.
-Heading-relative sequences and fields that need page layout stay unchanged.
+Set `compatibility.mode` to `11`, `12`, `14` or `15`. You can still read other
+values stored by the document producer.
+
+`recalcFields=seq` updates supported SEQ results in the main story. If a
+sequence has an invalid reset, that field and later fields in the same
+sequence keep their cached values. Heading-relative sequences and fields
+that need page layout stay unchanged.
 `removePersonalInformation` and `removeDateAndTime` set instructions for Word.
 Litchi leaves the existing personal information and dates in the file.
 
