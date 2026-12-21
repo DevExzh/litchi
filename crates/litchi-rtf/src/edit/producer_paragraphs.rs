@@ -128,6 +128,116 @@ enum Slot<'a> {
     Reformatted(usize, &'a crate::types::Paragraph),
 }
 
+impl super::Edit {
+    /// Insert a formatted body paragraph as one source-bound edit.
+    ///
+    /// The new paragraph starts with default paragraph and character formatting.
+    /// An empty paragraph can have layout but has no run to format.
+    ///
+    /// # Errors
+    /// Returns an error for conflicting staged work, invalid input or limits,
+    /// or if the source boundary or the resulting formatting cannot be verified.
+    pub fn commit_formatted_paragraph(
+        mut self,
+        position: litchi_core::Position,
+        text: &str,
+        alignment: Option<crate::Alignment>,
+        layout: super::ParagraphLayoutPatch,
+        run: super::RunFormatPatch,
+    ) -> Result<Commit, Error> {
+        if !self.marks.is_empty() {
+            return Err(Error::unsupported_operation(
+                "formatted paragraph insertion requires a fresh edit",
+            ));
+        }
+        self.insert_paragraph(position, text)?;
+        let run = run.resolved(&crate::types::Formatting::default());
+        let source = self.source;
+        super::ensure_changed_publication_allowed(&source)?;
+        let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+            "snapshot has no exact RTF source",
+        ))?;
+        let index = position.get();
+        let count = source.paragraph_count();
+        let (offset, terminate) = if count == 0 {
+            let span =
+                super::ordinary_paragraph_body_source_span(bytes, source.text(), source.options())?;
+            (span.start, false)
+        } else {
+            let input = std::str::from_utf8(bytes).map_err(|_| {
+                Error::unsupported_source(
+                    "formatted paragraph insertion requires an ASCII or UTF-8 transport",
+                )
+            })?;
+            let cut = segments(&source, input)?;
+            if cut.ranges.len() != count {
+                return Err(Error::unsupported_source("ambiguous paragraph boundaries"));
+            }
+            match cut.ranges.get(index) {
+                Some(range) => (range.start, false),
+                None => (
+                    cut.blocks
+                        .last()
+                        .ok_or(Error::unsupported_source("missing final block"))?
+                        .range
+                        .end,
+                    cut.unterminated_last,
+                ),
+            }
+        };
+
+        // RTF 1.9.1, Paragraph Formatting Properties. Scope both resets
+        // and the paragraph mark so the following block inherits its old state.
+        let mut group = super::BoundedVec::new(source.limits().max_input_bytes());
+        if terminate {
+            group.append(br"\par")?;
+        }
+        group.append(br"{\pard\plain\uc1")?;
+        let default = crate::types::Paragraph::default();
+        let before = super::ParagraphLayout::from_raw(&default);
+        let mut after = before;
+        layout.apply(&mut after);
+        let (changes, _) = layout_controls(default, before, after)?;
+        for change in changes {
+            group.append(&change.control)?;
+        }
+        group.append(b" ")?;
+        if alignment.is_some() {
+            super::write_alignment(&mut group, alignment)?;
+        }
+        // Keep the paragraph mark outside the run. In particular, a
+        // superscript mark makes Writer apply the preceding alignment.
+        group.append(b"{")?;
+        group.append(&super::encoded_run_format_controls(run, source.limits())?)?;
+        super::Writer::new(&mut group)
+            .write_text(text)
+            .map_err(|error| group.map_io_error(error))?;
+        group.append(br"}\par}")?;
+        let output = super::splice_body(bytes, offset..offset, &group.bytes, source.limits())?;
+        let snapshot = Package::from_bytes_with_options(&output, source.options())?;
+        let mut order: Vec<_> = (0..count).map(Slot::Source).collect();
+        order.insert(index, Slot::New(text));
+        verify(&source, &snapshot, &order, None)?;
+        let inserted = snapshot
+            .body()
+            .paragraphs()
+            .nth(index)
+            .ok_or(Error::unsupported_source("missing inserted paragraph"))?;
+        if inserted.format().layout() != after
+            || alignment.is_some_and(|a| a != inserted.format().alignment())
+            || (!run.is_empty() && inserted.runs().next().is_none())
+            || inserted
+                .runs()
+                .any(|r| super::RunFormatPatch::from_format(r.format().raw(), run) != run)
+        {
+            return Err(Error::unsupported_source(
+                "inserted paragraph formatting did not survive readback",
+            ));
+        }
+        Ok(Commit::new(source, snapshot, 1, Vec::new()))
+    }
+}
+
 /// Publishes one paragraph insertion, removal, move or swap on a producer
 /// source.
 pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, Error> {
@@ -680,7 +790,14 @@ pub(super) fn layout_changes(
     before: super::ParagraphLayout,
     after: super::ParagraphLayout,
 ) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
-    let raw = *paragraph_format(source, position)?;
+    layout_controls(*paragraph_format(source, position)?, before, after)
+}
+
+fn layout_controls(
+    raw: crate::types::Paragraph,
+    before: super::ParagraphLayout,
+    after: super::ParagraphLayout,
+) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
     let mut expected = raw;
     let mut changes = Vec::new();
     let number = |name: &str, value: i32| format!("\\{name}{value}").into_bytes();
