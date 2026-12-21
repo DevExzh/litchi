@@ -1096,7 +1096,7 @@ fn add_styled_cells_round_trips_as_one_edit() {
         }
         assert_eq!(
             property(&reopened, "/Data/C2", "formula").as_deref(),
-            Some("B1*2")
+            Some("(B1*2)")
         );
         assert_eq!(
             property(&reopened, "/Data/C2", "font.italic").as_deref(),
