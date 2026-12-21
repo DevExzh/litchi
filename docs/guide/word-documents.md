@@ -178,28 +178,36 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-## DOCX document defaults
+## DOCX document defaults and settings
 
-Set `docDefaults.*` on `/` to change the formatting inherited by unstyled
-text. Named styles such as Normal and direct formatting can override these
-values. Reading `/` returns the explicit defaults, including false flags.
+Set metadata, formatting defaults and document settings together on `/`.
+If a value is invalid, the whole edit fails and the original file stays unchanged.
 
 ```rust
-use litchi::{FileFormat, keys::doc_defaults, props, value::Length};
+use litchi::{FileFormat, keys::{doc_defaults, document}, props, value::Length};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?.set("/", props! {
+        document::TITLE => "Quarterly results",
         doc_defaults::FONT => "Georgia",
         doc_defaults::FONT_SIZE => Length::from_points(12),
         doc_defaults::SPACE_AFTER => Length::from_points(8),
         doc_defaults::LINE_SPACING => "1.15x",
+        document::EVEN_AND_ODD_HEADERS => true,
+        document::UPDATE_FIELDS => true,
+        document::DEFAULT_TAB_STOP => "0.5in",
     })?;
     let root = file.get("/")?;
     let mut format = root.view().format()?;
     assert!(format.any(|p| p.key() == "docDefaults.spaceAfter" && p.to_string() == "8pt"));
+    assert!(root.view().format()?.any(|p| p.key() == "updateFields"));
     Ok(())
 }
 ```
+
+Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
+formatting can override these values. Reading `/` returns the explicit defaults,
+including false flags.
 
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override
@@ -212,6 +220,25 @@ slot, so a font change can appear in readback without changing the rendered
 text. Like run `size`, `docDefaults.fontSize` leaves the separate complex-script
 size unchanged. `docDefaults.rtl` controls paragraph direction. Writing it
 also removes any legacy direction flag from the default run properties.
+
+`defaultTabStop` accepts twips or a length such as `1cm`. The document keys
+`autoSpaceDE`, `autoSpaceDN`, `kinsoku` and `overflowPunct` change the default
+paragraph properties. Set `charSpacingControl` to `doNotCompress`,
+`compressPunctuation` or `compressPunctuationAndJapaneseKana`.
+
+Set `compatibility.mode` to `11`, `12`, `14` or `15`. You can still read other
+values stored by the document producer.
+
+`recalcFields=seq` updates supported SEQ results in the main story. If a
+sequence has an invalid reset, that field and later fields in the same
+sequence keep their cached values. Heading-relative sequences and fields
+that need page layout stay unchanged.
+`removePersonalInformation` and `removeDateAndTime` set instructions for Word.
+Litchi leaves the existing personal information and dates in the file.
+
+Read `protection` and `protectionEnforced` on `/`. To turn tracking off,
+set `trackRevisions` to false in a separate operation. Enforced protection
+still applies.
 
 ## Legacy DOCX form fields
 
