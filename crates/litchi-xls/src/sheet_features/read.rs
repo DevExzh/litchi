@@ -516,9 +516,7 @@ impl SheetSettings {
                 .and_then(|(n, d)| {
                     let d = u32::from(d);
                     let percent = (100 * u32::from(n) + d / 2) / d;
-                    u16::try_from(percent)
-                        .ok()
-                        .filter(|p| (10..=400).contains(p))
+                    u16::try_from(percent).ok()
                 })
                 .or_else(|| {
                     if view.is_page_break_preview() {
@@ -1617,16 +1615,24 @@ fn icon_set(
 }
 
 #[test]
-fn invalid_scl_ratios_do_not_wrap_into_valid_zoom_levels() {
+fn scl_zoom_uses_the_full_numerator_and_rejects_excessive_ratios() {
     use crate::view::{SCL_RECORD_TYPE, ViewCollector, WINDOW2_RECORD_TYPE};
     let mut collector = ViewCollector::new();
     collector
         .feed_record(WINDOW2_RECORD_TYPE, &[0; 18])
         .unwrap();
-    // 65600% would truncate to 64% in u16.
+    // 65600% would truncate to 64% in u16. SCL rejects it before projection.
+    assert!(
+        collector
+            .feed_record(SCL_RECORD_TYPE, &[0x90, 2, 1, 0])
+            .is_err()
+    );
     collector
-        .feed_record(SCL_RECORD_TYPE, &[0x90, 2, 1, 0])
+        .feed_record(SCL_RECORD_TYPE, &[0xff, 0x7f, 0, 0x20])
         .unwrap();
     let views = collector.finish().unwrap();
-    assert_eq!(SheetSettings::from_view(views.first(), false).zoom, None);
+    assert_eq!(
+        SheetSettings::from_view(views.first(), false).zoom,
+        Some(400)
+    );
 }
