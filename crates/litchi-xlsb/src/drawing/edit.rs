@@ -588,7 +588,7 @@ impl Edit {
         let xml = self.staged.blob(&target)?;
         drawing_layout(xml, &limits, false)?
             .check_edit()
-            .map_err(|_| unsupported_drawing())?;
+            .map_err(|_error| unsupported_drawing())?;
         let Some(updated) =
             litchi_drawingml::chart::edit::format_worksheet_series(xml, index, changes)?
         else {
