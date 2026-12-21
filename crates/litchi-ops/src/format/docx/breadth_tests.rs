@@ -398,6 +398,11 @@ fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
         )
         .unwrap();
     let f = crate::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let refs = values(&f, "/section[1]");
+    for key in ["headerRef", "footerRef"] {
+        assert!(refs[key].starts_with("/word/"));
+        assert_eq!(refs[key], refs[&format!("{key}.default")]);
+    }
     assert_eq!(f.query("ole").unwrap().count(), 0);
     assert_eq!(f.query("shape").unwrap().count(), 0);
     assert_eq!(values(&f, "/header[1]/p[1]/shape[1]")["name"], "Box");
@@ -1408,4 +1413,162 @@ fn dropdown_arrays_keep_commas_and_distinguish_numeric_names_from_indices() {
             .unwrap_err();
         assert_eq!(error.code(), crate::Code::InvalidValue);
     }
+}
+
+#[test]
+fn section_break_add_and_set_share_local_layout() {
+    let props = [
+        ("titlePage", "true"),
+        ("noEndnote", "true"),
+        ("direction", "rtl"),
+        ("rtlGutter", "true"),
+        ("formProt", "true"),
+        ("textDirection", "tbRl"),
+        ("docGrid.linePitch", "360"),
+        ("docGrid.type", "lines"),
+        ("docGrid.charSpace", "-100"),
+        ("lineNumbers", "restartSection"),
+        ("lineNumberDistance", "288"),
+        ("lineNumberCountBy", "5"),
+        ("paperSrc.other", "4"),
+        ("paperSrc.first", "1"),
+        ("pageNumFmt", "lowerRoman"),
+        ("pageStart", "8"),
+        ("pageNumChapterStyle", "2"),
+        ("pageNumChapterSeparator", "period"),
+        ("vAlign", "center"),
+        ("type", "continuous"),
+        ("orientation", "landscape"),
+        ("columns", "2"),
+        ("columns.separator", "true"),
+        ("columns.equalWidth", "true"),
+        ("endnotePr.numRestart", "eachSect"),
+        ("endnotePr.numFmt", "upperLetter"),
+        ("endnotePr.numStart", "2"),
+        ("endnotePr.pos", "docEnd"),
+        ("footnotePr.numRestart", "eachPage"),
+        ("footnotePr.numStart", "1"),
+        ("footnotePr.numFmt", "chicago"),
+        ("footnotePr.pos", "beneath"),
+        ("pgBorders.offsetFrom", "page"),
+        ("pgBorders.zOrder", "back"),
+        ("pgBorders.display", "firstPage"),
+    ];
+    for eager in [false, true] {
+        let f = open(
+            r#"<w:p/><w:sectPr><w:pgNumType w:start="3"/></w:sectPr>"#,
+            eager,
+        );
+        let mut node = crate::NewNode::wire("section")
+            .prop(Key::wire("pgBorders"), "box")
+            .prop(Key::wire("pgBorders.left"), "double;1pt;aa8800;10");
+        for (key, val) in props {
+            node = node.prop(Key::wire(key), val);
+        }
+        let f = reopened(&f.add("/", node).unwrap());
+        let section = "/section[1]";
+        let layout = values(&f, section);
+        for (key, val) in props {
+            assert_eq!(layout[key], val, "{key}");
+        }
+        assert_eq!(layout["pgBorders.top.sz"], "32");
+        assert_eq!(layout["pgBorders.left"], "double");
+        assert_eq!(layout["pgBorders.left.sz"], "8");
+        assert_eq!(layout["pgBorders.left.color"], "AA8800");
+        assert_eq!(layout["pgBorders.left.space"], "10");
+        assert_eq!(values(&f, "/section[2]")["pageStart"], "3");
+        let xml = doc_xml(&f);
+        assert!(xml.contains(r#"w:restart="newSection""#));
+        assert!(xml.contains(r#"w:val="beneathText""#));
+        let f = reopened(
+            &f.set(
+                section,
+                props! {
+                    Key::wire("pageStart")=>"off", Key::wire("pgBorders")=>"none",
+                    Key::wire("lineNumbers")=>"restartPage", Key::wire("direction")=>"ltr",
+                    Key::wire("vAlign")=>"none"
+                },
+            )
+            .unwrap(),
+        );
+        let layout = values(&f, section);
+        assert_eq!(layout["pageNumFmt"], "lowerRoman");
+        assert_eq!(layout["lineNumbers"], "restartPage");
+        assert_eq!(layout["direction"], "ltr");
+        assert!(!layout.contains_key("pageStart") && !layout.contains_key("vAlign"));
+        assert!(!doc_xml(&f).contains("pgBorders"));
+        let f = f
+            .add("/body", crate::NewNode::wire("sectionbreak"))
+            .unwrap();
+        assert_eq!(values(&f, "/section[2]")["type"], "nextPage");
+        assert_eq!(values(&f, "/section[3]")["pageStart"], "3");
+    }
+}
+
+#[test]
+fn section_attributes_preserve_other_namespaces_and_reject_invalid_values() {
+    let f = open(
+        r#"<w:p/><w:sectPr xmlns:q="urn:other"><q:titlePg/><w:footnotePr><q:numFmt/><w:numStart w:val="4"/></w:footnotePr><w:pgNumType q:start="old" w:fmt="decimal"/><w:cols w:equalWidth="0" w:num="2"><w:col w:w="3000" w:space="200"/><w:col w:w="3000" w:space="0"/></w:cols></w:sectPr>"#,
+        false,
+    );
+    let section = "/body/section[1]";
+    let layout = values(&f, section);
+    assert!(!layout.contains_key("titlePage"));
+    assert_eq!(layout["colSpaces"], "200,0");
+    let f = reopened(
+        &f.set(
+            section,
+            props! {
+                Key::wire("pageStart")=>7, Key::wire("footnotePr.numFmt")=>"lowerLetter",
+                Key::wire("marginTop")=>"1in", Key::wire("lineNumberDistance")=>300
+            },
+        )
+        .unwrap(),
+    );
+    let xml = doc_xml(&f);
+    assert!(xml.contains(r#"q:start="old""#) && xml.contains("<q:numFmt/>"));
+    assert!(xml.find("w:numFmt").unwrap() < xml.find("w:numStart").unwrap());
+    let layout = values(&f, section);
+    assert_eq!(layout["pageStart"], "7");
+    assert_eq!(layout["footnotePr.numStart"], "4");
+    assert!(!layout.contains_key("lineNumbers"));
+    for (k, v) in [
+        ("paperSrc.first", "65536"),
+        ("lineNumberCountBy", "0"),
+        ("pageStart", "-1"),
+        ("headerRef", "foo"),
+        ("pgBorders.bottom", "single;999"),
+        ("endnotePr.pos", "pageBottom"),
+    ] {
+        assert!(f.set(section, props! {Key::wire(k)=>v}).is_err(), "{k}");
+    }
+}
+
+#[test]
+fn section_aliases_and_strict_text_flow() {
+    let strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    let xml = format!(
+        r#"<s:document xmlns:s="{strict}"><s:body><s:p/><s:sectPr><s:titlePg/><s:bidi s:val="off"/></s:sectPr></s:body></s:document>"#
+    );
+    let f = crate::open_bytes(package(&xml, None)).unwrap();
+    let file = put(&f, "/section[1]", "textDirection", "tbRl");
+    assert!(doc_xml(&file).contains(r#"w:val="rl""#));
+    let f = reopened(
+        &file
+            .add(
+                "/body",
+                crate::NewNode::wire("section")
+                    .prop(Key::wire("break"), "even")
+                    .prop(Key::wire("columns"), "2,1in"),
+            )
+            .unwrap(),
+    );
+    let layout = values(&f, "/section[1]");
+    assert_eq!(layout["type"], "evenPage");
+    assert_eq!(layout["columns"], "2");
+    assert_eq!(layout["columnSpace"], "2.54cm");
+    let layout = values(&f, "/section[2]");
+    assert_eq!(layout["textDirection"], "tbRl");
+    assert_eq!(layout["titlePage"], "true");
+    assert_eq!(layout["direction"], "ltr");
 }

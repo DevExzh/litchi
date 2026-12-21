@@ -961,7 +961,7 @@ impl Setter {
 /// or the CSS-like `SIZE STYLE COLOR`. A bare size is eighths of a point,
 /// `pt`, `cm` and `in` are converted; a missing size is 4 (12 for `thick`,
 /// none for `nil`).
-fn parse_border(value: &str) -> Result<direct::Border> {
+pub(super) fn parse_border(value: &str) -> Result<direct::Border> {
     let value = value.trim();
     let (style, size, color, space) = if value.contains(';') {
         let mut parts = value.split(';').map(str::trim);
