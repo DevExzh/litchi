@@ -157,7 +157,7 @@ impl std::ops::BitOr for FeatureSet {
 }
 
 impl Package {
-    /// Read pane and protection settings at a zero-based workbook tab position.
+    /// Read view and protection settings at a zero-based workbook tab position.
     ///
     /// # Errors
     ///
@@ -171,10 +171,10 @@ impl Package {
                 .and_then(|tab| tab.parsed_worksheet_index())
                 .ok_or_else(|| crate::Error::WorksheetNotFound(sheet.to_string()))?;
             let worksheet = self.reader_ref()?.xls_worksheet(index)?;
-            return Ok(SheetSettings {
-                frozen_panes: worksheet.frozen_panes(),
-                protected: worksheet.protection().is_protected(),
-            });
+            return Ok(SheetSettings::from_view(
+                worksheet.worksheet_view(),
+                worksheet.protection().is_protected(),
+            ));
         }
         Ok(read::settings(&self.workbook_stream()?, sheet)?)
     }

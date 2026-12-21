@@ -708,6 +708,7 @@ impl Edit {
         let chart =
             litchi_drawingml::chart::edit::Package::from_xml(self.staged.blob(&target)?.to_vec())?;
         let mut edit = chart.edit();
+        edit.use_worksheet_spelling();
         change(&mut edit)?;
         let commit = edit.commit()?;
         if !commit.diagnostics().changed() {

@@ -182,7 +182,8 @@ pub mod style {
         DocumentStyleListFilter as ListFilter, DocumentStyleSortMethod as SortMethod,
     };
     pub use crate::stylesheet::{
-        Style, StyleType as Kind, TableStyleConditionalFormatting as TableConditional,
+        Style, StyleProperty as Property, StyleType as Kind,
+        TableStyleConditionalFormatting as TableConditional,
     };
 }
 
