@@ -1451,6 +1451,29 @@ fn section_break_keeps_the_layout_of_the_content_it_closes() {
 }
 
 #[test]
+fn section_break_completes_partial_margins_only_on_the_copy() {
+    let source = open(
+        r#"<w:p/><w:sectPr><w:pgMar w:top="1440" w:right="567" w:bottom="568" w:left="569"/></w:sectPr>"#,
+        false,
+    );
+    let original = values(&source, "/section[1]");
+    for node in [
+        crate::NewNode::wire("section"),
+        crate::NewNode::wire("section").prop(Key::wire("marginTop"), "1in"),
+    ] {
+        let file = reopened(&source.add("/body", node).unwrap());
+        let copy = values(&file, "/section[1]");
+        for (key, value) in &original {
+            assert_eq!(&copy[key], value);
+        }
+        assert_eq!(copy["marginHeader"], "1.27cm");
+        assert_eq!(copy["marginFooter"], "1.27cm");
+        assert_eq!(copy["marginGutter"], "0cm");
+        assert_eq!(values(&file, "/section[2]"), original);
+    }
+}
+
+#[test]
 fn section_break_keeps_the_last_header_and_page_size() {
     let source = super::open("ooxml/docx/Headers.docx");
     let mut expected = values(&source, "/section[3]");

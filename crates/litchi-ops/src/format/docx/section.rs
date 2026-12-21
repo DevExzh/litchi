@@ -775,7 +775,9 @@ pub(super) fn rewrite_sections(
                 page.height = oriented.height;
             }
         }
-        if margins != section.margins()
+        // A new CT_PageMar needs all seven distances, even when the
+        // source omitted some and no margin override changed a value.
+        if (adding || margins != section.margins())
             && let Some(local) = margins.as_mut()
         {
             complete_margins(local, preceding);
