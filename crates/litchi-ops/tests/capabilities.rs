@@ -141,14 +141,15 @@ fn xls_capabilities_expose_write_surface() {
         .element(litchi_ops::ElementKind::Cell)
         .expect("XLS cell capability");
     assert!(cell.operations().set);
+    assert!(cell.operations().add);
     assert!(cell.operations().remove);
-    for key in ["value", "clear"] {
+    for key in ["value", "clear", "locked"] {
         let property = cell
             .property(litchi_ops::Key::wire(key))
             .unwrap_or_else(|| panic!("{key}"));
         assert!(!property.get(), "XLS {key} is write-only");
         assert!(property.set(), "XLS {key} is settable");
-        assert!(!property.add(), "XLS {key} is not an add payload");
+        assert!(property.add(), "XLS {key} is an add payload");
     }
     let sheet = caps
         .element(litchi_ops::ElementKind::Sheet)
@@ -232,8 +233,9 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Pictures and SmartArt are added, set and removed, as are
             // SmartArt nodes.
             "comment" | "picture" | "smartart" | "node" => (true, true, true),
-            // Chart series and axes are set.
-            "series" | "axis" => (true, false, false),
+            // Chart series can also be appended.
+            "series" => (true, true, false),
+            "axis" => (true, false, false),
             // Charts are added, set and removed.
             "chart" => (true, true, true),
             // Equations are added, set and removed.

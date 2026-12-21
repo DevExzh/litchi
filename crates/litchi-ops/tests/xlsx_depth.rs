@@ -1310,7 +1310,7 @@ fn worksheet_edits_check_bindings_and_alternate_rules() {
 }
 
 #[test]
-fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
+fn smoothing_one_of_three_lines_keeps_the_other_two() {
     for format in EXCEL {
         let chart = chart_book(format);
         let smoothed = change_xml(&chart, "/xl/charts/chart1.xml", |xml| {
@@ -1321,20 +1321,19 @@ fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
                 let book = reopen(source, mode);
                 let before = book.to_bytes().unwrap();
                 let second = "/Line_013/chart[1]/series[2]";
-                assert!(
-                    book.set(second, props! {Key::wire("smooth")=>!old})
-                        .is_err()
-                );
-                assert!(
-                    book.set(
+                let changed = book
+                    .set(
                         second,
-                        props! {Key::wire("marker")=>"diamond",Key::wire("smooth")=>!old}
+                        props! {Key::wire("marker")=>"diamond",Key::wire("smooth")=>!old},
                     )
-                    .is_err()
-                );
+                    .unwrap();
+                let changed = reopen(&changed, mode);
                 for i in 1..=3 {
                     let path = format!("/Line_013/chart[1]/series[{i}]");
-                    assert_eq!(property(&book, &path, "smooth"), Some(old.to_string()));
+                    assert_eq!(
+                        property(&changed, &path, "smooth"),
+                        Some((if i == 2 { !old } else { old }).to_string())
+                    );
                 }
                 assert_eq!(book.to_bytes().unwrap(), before);
             }
@@ -1770,6 +1769,7 @@ fn chart_relationship_case_aliases_are_shared_for_series_and_axis_edits() {
                     );
                     for (child, key, value) in [
                         ("series[1]", "marker", "diamond"),
+                        ("series[1]", "smooth", "true"),
                         ("axis[@role=value]", "format", "0%"),
                     ] {
                         let path = format!("{chart}/{child}");
@@ -2281,5 +2281,32 @@ fn unrelated_edits_preserve_invalid_paragraph_and_underline_values() {
                 assert_eq!(book.to_bytes().unwrap(), bytes);
             }
         }
+    }
+}
+
+#[test]
+fn real_excel_series_accept_individual_marker_properties() {
+    for format in EXCEL {
+        let file = chart_book(format);
+        for (key, input, expected) in [
+            ("markerSize", "9", "9"),
+            ("markerColor", "22CC33", "#22CC33"),
+            ("marker", "triangle", "triangle"),
+            ("lineWidth", "3", "3"),
+            ("lineDash", "lgDash", "lgDash"),
+        ] {
+            let changed = file.set(LINE, props! {Key::wire(key)=>input}).unwrap();
+            assert_eq!(
+                property(&reopen(&changed, SourceMode::Auto), LINE, key).as_deref(),
+                Some(expected),
+                "{format:?} {key}"
+            );
+        }
+        assert_eq!(
+            file.set(LINE, props! {Key::wire("markerSize")=>2.7})
+                .unwrap_err()
+                .code(),
+            litchi_ops::Code::InvalidValue
+        );
     }
 }
