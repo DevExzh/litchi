@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use litchi_xls::{
-    BorderStyle, Color as XlsColor, FillPattern, Font, FontUnderline, Formatting,
+    BorderStyle, Color as XlsColor, FillPattern, Font, FontEscapement, FontUnderline, Formatting,
     HorizontalAlignment, Palette, StyleTables, VerticalAlignment,
 };
 
@@ -129,6 +129,12 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
     match key {
         CellKey::Bold => font?.is_bold().then_some(Value::Bool(true)),
         CellKey::Italic => font?.is_italic().then_some(Value::Bool(true)),
+        CellKey::Subscript => {
+            (font?.escapement() == FontEscapement::Subscript).then_some(Value::Bool(true))
+        },
+        CellKey::Superscript => {
+            (font?.escapement() == FontEscapement::Superscript).then_some(Value::Bool(true))
+        },
         CellKey::Strike => font?.is_struck_out().then_some(Value::Bool(true)),
         CellKey::Underline => match font?.underline() {
             FontUnderline::None => None,

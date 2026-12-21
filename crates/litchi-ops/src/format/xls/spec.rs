@@ -39,6 +39,8 @@ pub(crate) enum CellKey {
     Bold,
     Italic,
     Strike,
+    Subscript,
+    Superscript,
     Underline,
     FontColor,
     FontSize,
@@ -65,7 +67,7 @@ pub(crate) enum CellKey {
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-const CELL_KEYS: [(CellKey, &str); 30] = [
+static CELL_KEYS: [(CellKey, &str); 32] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
@@ -73,6 +75,8 @@ const CELL_KEYS: [(CellKey, &str); 30] = [
     (CellKey::Bold, "font.bold"),
     (CellKey::Italic, "font.italic"),
     (CellKey::Strike, "strike"),
+    (CellKey::Subscript, "subscript"),
+    (CellKey::Superscript, "superscript"),
     (CellKey::Underline, "underline"),
     (CellKey::FontColor, "font.color"),
     (CellKey::FontSize, "font.size"),
@@ -164,6 +168,8 @@ pub(crate) enum CellSetter {
     Bold,
     Italic,
     Strike,
+    Subscript,
+    Superscript,
     Underline,
     FontName,
     FontSize,
@@ -209,7 +215,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 27, 2> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 29, 2> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -244,6 +250,8 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 27, 2> = Table::new(
         format_entry("font.bold", CellSetter::Bold, false),
         format_entry("font.italic", CellSetter::Italic, false),
         format_entry("strike", CellSetter::Strike, false),
+        format_entry("subscript", CellSetter::Subscript, false),
+        format_entry("superscript", CellSetter::Superscript, false),
         format_entry("underline", CellSetter::Underline, true),
         format_entry("font.name", CellSetter::FontName, false),
         Entry {

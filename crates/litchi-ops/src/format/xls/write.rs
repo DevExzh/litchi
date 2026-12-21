@@ -631,6 +631,8 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 CellSetter::Bold
                 | CellSetter::Italic
                 | CellSetter::Strike
+                | CellSetter::Subscript
+                | CellSetter::Superscript
                 | CellSetter::Underline
                 | CellSetter::FontName
                 | CellSetter::FontSize
@@ -723,7 +725,7 @@ pub(super) fn stage_format(
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
     use super::style;
-    use litchi_xls::FontUnderline;
+    use litchi_xls::{FontEscapement, FontUnderline};
     let change = &mut appearance.format;
     let font = &mut appearance.font;
     let invalid = |property: &'static str| {
@@ -761,6 +763,18 @@ pub(super) fn stage_format(
     match setter {
         CellSetter::Bold => assign!(font.bold, "font.bold", flag(&value)),
         CellSetter::Italic => assign!(font.italic, "font.italic", flag(&value)),
+        CellSetter::Subscript | CellSetter::Superscript => {
+            let (key, script) = if setter == CellSetter::Subscript {
+                ("subscript", FontEscapement::Subscript)
+            } else {
+                ("superscript", FontEscapement::Superscript)
+            };
+            let on = flag(&value).ok_or_else(|| invalid(key))?;
+            if font.escapement.is_some() {
+                return Err(duplicate(key));
+            }
+            font.escapement = Some(if on { script } else { FontEscapement::Normal });
+        },
         CellSetter::Strike => assign!(font.strike, "strike", flag(&value)),
         CellSetter::Underline => assign!(
             font.underline,

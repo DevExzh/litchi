@@ -1068,6 +1068,7 @@ fn add_styled_cells_round_trips_as_one_edit() {
                     "/Data/D3",
                     NewNode::wire("cell")
                         .prop(Key::wire("value"), "hello")
+                        .prop(Key::wire("superscript"), true)
                         .prop(Key::wire("font.name"), "Arial")
                         .prop(Key::wire("font.size"), "14pt"),
                 )?;
@@ -1078,6 +1079,20 @@ fn add_styled_cells_round_trips_as_one_edit() {
         let reopened = open_owner(&saved, !eager);
         assert_eq!(text(&reopened, "/Data/B1"), "42");
         assert_eq!(text(&reopened, "/Data/D3"), "hello");
+        let at = "/Data/D3";
+        assert_eq!(
+            property(&reopened, at, "superscript").as_deref(),
+            Some("true")
+        );
+        let sub = reopened
+            .set(at, props! { Key::wire("subscript") => true })
+            .unwrap();
+        assert_eq!(property(&sub, at, "superscript"), None);
+        assert_eq!(property(&sub, at, "subscript").as_deref(), Some("true"));
+        let normal = sub
+            .set(at, props! { Key::wire("subscript") => false })
+            .unwrap();
+        assert_eq!(property(&normal, at, "subscript"), None);
         for (key, expected) in [
             ("font.bold", "true"),
             ("numberformat", "0.0000"),
@@ -1145,6 +1160,12 @@ fn cell_add_rejects_collisions_and_invalid_formatting_atomically() {
         ("/Data", cell().at(Placement::Start)),
         ("/Data", cell().prop(Key::wire("formula"), "1+2")),
         ("/Data", cell().prop(Key::wire("clear"), false)),
+        (
+            "/Data",
+            cell()
+                .prop(Key::wire("subscript"), true)
+                .prop(Key::wire("superscript"), true),
+        ),
         ("/Data", cell().prop(Key::wire("fill"), "#123456")),
         (
             "/Data",
