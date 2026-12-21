@@ -276,17 +276,22 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         },
         Value::DiagramNode(value) => Props::DiagramNode(Arc::clone(value)),
         Value::Part(value) => Props::Part(super::parts::props(node.docx, *value)?),
-        Value::Mark(mark) => Props::Mark(Arc::clone(mark)),
+        Value::Mark(mark) => match mark.as_ref() {
+            super::marks::MarkValue::Section(sections, index) => Props::Section(
+                node.docx,
+                sections
+                    .section(*index)
+                    .ok_or_else(|| super::element::refusal("section is missing"))?,
+            ),
+            _ => Props::Mark(Arc::clone(mark)),
+        },
         Value::Column(block, column) => Props::Column(super::column::width(block, *column)?),
         Value::Section(_) => {
             let sections = super::section::inventory(node.docx)?;
             let final_section = sections
                 .section(litchi_docx::section::Selector::body_final())
                 .ok_or_else(|| super::element::refusal("the body-final section is missing"))?;
-            Props::Mark(Arc::new(super::marks::MarkValue::Section(
-                sections.clone(),
-                final_section.position().get(),
-            )))
+            Props::Section(node.docx, final_section)
         },
         Value::Body(_) | Value::Comments => Props::None,
     };
@@ -419,6 +424,7 @@ pub(crate) enum Props<'a> {
     /// A tab stop, break, bookmark, field, table of contents, watermark or
     /// text box.
     Mark(Arc<super::marks::MarkValue>),
+    Section(&'a super::Docx, &'a litchi_docx::section::Descriptor),
     /// A table grid column's width in twips.
     Column(Option<u32>),
 }
@@ -454,6 +460,7 @@ impl<'a> Props<'a> {
             },
             Self::DiagramNode(node) => super::smartart::node_value(node, index),
             Self::Part(part) => part.get(index),
+            Self::Section(docx, section) => super::section::value(docx, section, index),
             Self::Mark(mark) => super::marks::value(mark, index),
             Self::Column(width) => super::column::column_value(*width, index),
         }
@@ -481,6 +488,7 @@ impl std::fmt::Debug for Props<'_> {
             Self::DiagramNode(_) => "Props::DiagramNode",
             Self::Part(_) => "Props::Part",
             Self::Mark(_) => "Props::Mark",
+            Self::Section(..) => "Props::Section",
             Self::Column(_) => "Props::Column",
         })
     }

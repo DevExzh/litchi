@@ -1,0 +1,281 @@
+//! XLSX report settings for existing worksheet pivots.
+
+use super::{
+    Code, Commit, Props, Result, SemanticLimits, Xlsx, authored, error, invalid, part_edit_options,
+};
+use crate::node::{Value, spec::PropSpec};
+
+use crate::value::{
+    Scalar, Tokens,
+    ValueType::{self, Bool, Int, Text, Token},
+};
+use litchi_xlsx::pivot::{
+    Layout, PivotFieldRole, PivotValueFunction as Function, Report, Settings, SortType,
+};
+
+static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular"], &[]);
+static SUBTOTALS: Tokens = Tokens::new(
+    "subtotals",
+    &["on", "off"],
+    &[
+        ("0", 1),
+        ("1", 0),
+        ("false", 1),
+        ("hide", 1),
+        ("no", 1),
+        ("show", 0),
+        ("true", 0),
+        ("yes", 0),
+    ],
+);
+static TOTALS: Tokens = Tokens::new(
+    "grandTotals",
+    &["both", "none", "rows", "cols"],
+    &[
+        ("0", 1),
+        ("1", 0),
+        ("col", 3),
+        ("columns", 3),
+        ("false", 1),
+        ("no", 1),
+        ("off", 1),
+        ("on", 0),
+        ("row", 2),
+        ("true", 0),
+        ("yes", 0),
+    ],
+);
+
+const fn set(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut spec = PropSpec::new(name, ty);
+    spec.access.set = true;
+    spec
+}
+
+// The same index selects both the read projection and the scalar setter.
+pub(crate) static PROPS: &[PropSpec] = &[
+    set("name", Text),
+    set("style", Text),
+    set("showRowHeaders", Bool),
+    set("showColHeaders", Bool),
+    set("showRowStripes", Bool),
+    set("showColStripes", Bool),
+    set("showLastColumn", Bool),
+    set("rowGrandTotals", Bool),
+    set("colGrandTotals", Bool),
+    set("grandTotalCaption", Text),
+    set("layout", Token(&LAYOUT)),
+    set("subtotals", Token(&SUBTOTALS)),
+    set("blankRows", Bool),
+    set("grandTotals", Token(&TOTALS)),
+    PropSpec::new("cacheId", Int),
+    PropSpec::new("ref", Text),
+    PropSpec::new("location", Text),
+    PropSpec::new("source", Text),
+    PropSpec::new("rows", Text),
+    PropSpec::new("cols", Text),
+    PropSpec::new("filters", Text),
+    PropSpec::new("values", Text),
+    PropSpec::new("fieldCount", Int),
+    PropSpec::new("dataFieldCount", Int),
+    PropSpec::new("refreshOnLoad", Bool),
+    PropSpec::new("dataOnRows", Bool),
+    PropSpec::new("dataCaption", Text),
+    PropSpec::new("repeatLabels", Bool),
+    PropSpec::new("axisAsDataField", Bool),
+    PropSpec::new("sortByField", Text),
+    PropSpec::new("collapsedFields", Text),
+    PropSpec::new("dataFieldNumberFormats", Text),
+];
+
+fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
+    let mut joined = String::new();
+    for i in 0..len {
+        if i > 0 {
+            joined.push(',');
+        }
+        item(&mut joined, i);
+    }
+    Value::Text(joined.into())
+}
+
+fn axis(fields: &[PivotFieldRole]) -> Value<'static> {
+    list(fields.len(), &mut |s, i| s.push_str(&fields[i].field_name))
+}
+
+fn aggregate(f: Function) -> &'static str {
+    match f {
+        Function::Sum => "sum",
+        Function::Count => "count",
+        Function::Average => "avg",
+        Function::Min => "min",
+        Function::Max => "max",
+        Function::CountNums => "countNums",
+        Function::Product => "product",
+        Function::StdDev => "stdev",
+        Function::StdDevP => "stdevp",
+        Function::Var => "var",
+        Function::VarP => "varp",
+        Function::Custom => "custom",
+    }
+}
+
+pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
+    let t = &r.table;
+    let s = &r.settings;
+    let style = &s.style;
+    let rows = s.row_grand_totals.unwrap_or(true);
+    let cols = s.col_grand_totals.unwrap_or(true);
+    Some(match index {
+        0 => Value::Text(t.name.as_str().into()),
+        1 => Value::Text(style.name.as_deref()?.into()),
+        2 => Value::Bool(style.show_row_headers.unwrap_or(true)),
+        3 => Value::Bool(style.show_col_headers.unwrap_or(true)),
+        4 => Value::Bool(style.show_row_stripes.unwrap_or(false)),
+        5 => Value::Bool(style.show_col_stripes.unwrap_or(false)),
+        6 => Value::Bool(style.show_last_column.unwrap_or(false)),
+        7 => Value::Bool(rows),
+        8 => Value::Bool(cols),
+        9 => Value::Text(
+            s.grand_total_caption
+                .as_deref()
+                .unwrap_or("Grand Total")
+                .into(),
+        ),
+        10 => Value::Token(match s.layout? {
+            Layout::Compact => "compact",
+            Layout::Tabular => "tabular",
+            Layout::Outline => "outline",
+        }),
+        11 => Value::Token(if s.subtotals? { "on" } else { "off" }),
+        12 => Value::Bool(s.blank_rows.unwrap_or(false)),
+        13 => Value::Token(match (rows, cols) {
+            (true, true) => "both",
+            (true, false) => "rows",
+            (false, true) => "cols",
+            _ => "none",
+        }),
+        14 => Value::Int(t.cache_id.into()),
+        15 | 16 => Value::Text(t.location_ref.as_str().into()),
+        17 => Value::Text(if let Some(name) = &t.source_name {
+            name.as_str().into()
+        } else {
+            let sheet = t.source_sheet.as_deref()?;
+            let range = t.source_ref.as_deref()?;
+            if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                format!("{sheet}!{range}").into()
+            } else {
+                format!("'{}'!{range}", sheet.replace('\'', "''")).into()
+            }
+        }),
+        18 => axis(&t.row_fields),
+        19 => axis(&t.column_fields),
+        20 => axis(&t.filter_fields),
+        21 => list(t.data_fields.len(), &mut |s, i| {
+            let f = &t.data_fields[i];
+            s.push_str(&f.field_name);
+            s.push(':');
+            s.push_str(aggregate(f.function));
+        }),
+        22 => Value::Int(t.field_names.len() as i64),
+        23 => Value::Int(t.data_fields.len() as i64),
+        24 => Value::Bool(r.refresh_on_load?),
+        25 => Value::Bool(r.data_on_rows),
+        26 => Value::Text(r.data_caption.as_str().into()),
+        27 => Value::Bool(r.repeat_labels),
+        28 => Value::Bool(r.axis_as_data_field),
+        29 => list(r.sorted_fields.len(), &mut |s, i| {
+            let (name, sort) = &r.sorted_fields[i];
+            s.push_str(name);
+            s.push_str(if *sort == SortType::Ascending {
+                ":asc"
+            } else {
+                ":desc"
+            });
+        }),
+        30 => Value::Text(r.collapsed_fields.join(",").into()),
+        31 if r.number_formats.iter().any(Option::is_some) => {
+            list(r.number_formats.len(), &mut |s, i| {
+                if let Some(fmt) = r.number_formats[i] {
+                    s.push_str(&fmt.to_string());
+                }
+            })
+        },
+        _ => return None,
+    })
+}
+
+impl Xlsx {
+    pub(super) fn set_pivot(
+        &self,
+        sheet: usize,
+        index: usize,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        let mut change = Settings::default();
+        let mut seen = [false; PROPS.len()];
+        for (key, prop) in props.iter() {
+            let (i, spec) = PROPS
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(key.as_str()))
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedProperty,
+                        "unknown or read-only pivot property",
+                    )
+                    .with_property_wire(key.as_str())
+                })?;
+            if std::mem::replace(&mut seen[i], true) {
+                return Err(error(Code::InvalidArgument, "duplicate pivot property")
+                    .with_property_wire(spec.name));
+            }
+            prop.with_coerced(spec.ty, |v| {
+                use Scalar::{Bool, Text, Token};
+                match (i, v) {
+                    (0, Some(Text(v))) => change.name = Some(v.to_owned()),
+                    (1, Some(Text(v))) => change.style.name = Some(v.to_owned()),
+                    (2, Some(Bool(v))) => change.style.show_row_headers = Some(v),
+                    (3, Some(Bool(v))) => change.style.show_col_headers = Some(v),
+                    (4, Some(Bool(v))) => change.style.show_row_stripes = Some(v),
+                    (5, Some(Bool(v))) => change.style.show_col_stripes = Some(v),
+                    (6, Some(Bool(v))) => change.style.show_last_column = Some(v),
+                    (7, Some(Bool(v))) => change.row_grand_totals = Some(v),
+                    (8, Some(Bool(v))) => change.col_grand_totals = Some(v),
+                    (9, Some(Text(v))) => change.grand_total_caption = Some(v.to_owned()),
+                    (10, Some(Token(v))) => {
+                        change.layout = Some(match v {
+                            "outline" => Layout::Outline,
+                            "tabular" => Layout::Tabular,
+                            _ => Layout::Compact,
+                        })
+                    },
+                    (11, Some(Token(v))) => change.subtotals = Some(v == "on"),
+                    (12, Some(Bool(v))) => change.blank_rows = Some(v),
+                    (13, Some(Token(v))) => {
+                        change.row_grand_totals = Some(matches!(v, "both" | "rows"));
+                        change.col_grand_totals = Some(matches!(v, "both" | "cols"));
+                    },
+                    _ => return Err(invalid(spec.name, "the property cannot be cleared")),
+                }
+                Ok(())
+            })
+            .map_err(|e| e.with_property_wire(spec.name))?;
+        }
+        if seen[13] && (seen[7] || seen[8]) {
+            return Err(invalid(
+                "grandTotals",
+                "use grandTotals or the individual axis flags",
+            ));
+        }
+        let maximum = limits.max_snapshot_bytes();
+        let base = self.editor_for_write_with_snapshot_limit(maximum)?;
+        let commit = base
+            .set_pivot_settings(sheet, index, &change, part_edit_options(&base, maximum))
+            .map_err(authored)?;
+        let changed = commit.diagnostics().changed();
+        let bytes = commit.patch().retained_bytes();
+        self.publish_with_limit(base, commit.into_package(), changed, bytes, maximum)
+    }
+}

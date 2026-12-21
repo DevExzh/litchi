@@ -125,6 +125,8 @@ pub(crate) enum Item<'f> {
     },
     /// A paragraph of a table cell or a story.
     Paragraph(Arc<litchi_doc::Paragraph>),
+    /// A projected cell paragraph, indexed in the cell's complete content.
+    CellParagraph(Arc<litchi_doc::Cell>, usize),
     /// A run. `span` is its UTF-16 range in a main-story paragraph's text,
     /// the leaf edit target; runs of other paragraphs have none.
     Run {
@@ -335,6 +337,9 @@ impl<'f> Node<'f> {
                 )))
             },
             Item::Paragraph(paragraph) => Ok(Some(visible(paragraph.text()?))),
+            Item::CellParagraph(cell, index) => Ok(Some(visible(
+                cell.paragraphs_including_nested()[*index].text()?,
+            ))),
             _ => Ok(None),
         }
     }
@@ -364,6 +369,7 @@ impl<'f> Node<'f> {
                 Ok(built.get().map(AsRef::as_ref))
             },
             Item::Paragraph(paragraph) => Ok(Some(paragraph)),
+            Item::CellParagraph(cell, index) => Ok(cell.paragraphs_including_nested().get(*index)),
             _ => Ok(None),
         }
     }
@@ -375,7 +381,9 @@ impl<'f> Node<'f> {
     /// Returns a typed DOC error when the text's story cannot be read.
     pub fn text(&self) -> Result<Option<Cow<'_, str>>> {
         match &self.item {
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => self.paragraph_text(),
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
+                self.paragraph_text()
+            },
             Item::Run { run, .. } => Ok(Some(visible(run.text()?))),
             Item::Cell(cell, _) => Ok(Some(visible(cell.text()?))),
             Item::Story { story, .. } => {
@@ -487,14 +495,20 @@ impl<'f> Node<'f> {
     pub(super) fn format_props(&self) -> Result<Format<'_>> {
         let doc = self.doc;
         let (props, source) = match &self.item {
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => match self.native_paragraph()? {
-                Some(paragraph) => (
-                    spec::PARAGRAPH_PROPS,
-                    NodeProps::Paragraph { paragraph, doc },
-                ),
-                None => return Ok(Format::empty()),
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
+                match self.native_paragraph()? {
+                    Some(paragraph) => (
+                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
+                        NodeProps::Paragraph {
+                            paragraph,
+                            doc,
+                            flags: None,
+                        },
+                    ),
+                    None => return Ok(Format::empty()),
+                }
             },
-            Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
+            Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
@@ -629,6 +643,32 @@ const fn kind_step(kind: Kind) -> &'static str {
     }
 }
 
+/// Most runs carry only font, size, emphasis, color and underline. Stop
+/// iteration there when the remaining optional CHPX properties are absent.
+/// Indexed lookups past the slice also return None.
+fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::PropSpec] {
+    let p = run.properties();
+    if p.is_strikethrough.is_none()
+        && p.is_all_caps.is_none()
+        && p.is_small_caps.is_none()
+        && p.vertical_position.is_normal()
+        && p.style_index.is_none()
+        && p.highlight.is_none()
+        && p.is_vanish.is_none()
+        && p.is_hidden.is_none()
+        && p.is_double_strikethrough.is_none()
+        && p.is_outline.is_none()
+        && p.is_shadow.is_none()
+        && p.is_emboss.is_none()
+        && p.is_imprint.is_none()
+        && p.char_spacing.is_none()
+    {
+        &spec::RUN_PROPS[..7]
+    } else {
+        spec::RUN_PROPS
+    }
+}
+
 /// The values of a DOC node's `format` member, in its kind's property-table
 /// order.
 #[derive(Debug, Clone, Copy)]
@@ -638,6 +678,7 @@ pub(crate) enum NodeProps<'a> {
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
+        flags: Option<litchi_doc::parts::pap::ParagraphFlags>,
         doc: &'a Doc,
     },
     Run {
@@ -695,9 +736,13 @@ pub(crate) enum NodeProps<'a> {
 impl<'a> NodeProps<'a> {
     /// The value at `index` of the kind's property table, if the node has
     /// it. Text entries are node members and are read through `text`.
-    pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
+    pub(crate) fn get(&mut self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Paragraph { paragraph, doc } => {
+            Self::Paragraph {
+                paragraph,
+                doc,
+                ref mut flags,
+            } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
@@ -727,6 +772,15 @@ impl<'a> NodeProps<'a> {
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
                     23..=33 => super::parts::paragraph_layout(properties, index),
+                    34 => properties
+                        .indent_first_line
+                        .filter(|&n| n < 0)
+                        .map(|n| Value::Length(Length::from_twips(-n))),
+                    35 => properties.outline_level.map(|n| Value::Int(i64::from(n))),
+                    spec::FLAG_START.. => flags
+                        .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
+                        .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
+                        .map(Value::Bool),
                     _ => None,
                 }
             },
@@ -770,6 +824,10 @@ impl<'a> NodeProps<'a> {
                 18 => run.properties().is_shadow.map(Value::Bool),
                 19 => run.properties().is_emboss.map(Value::Bool),
                 20 => run.properties().is_imprint.map(Value::Bool),
+                21 => run
+                    .properties()
+                    .char_spacing
+                    .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                 _ => None,
             },
             Self::Table(table) => match index {
@@ -932,9 +990,9 @@ impl<'f> Project<'f> for Node<'f> {
                 Kind::Comments => self.doc.reader()?.comment_count(),
                 _ => Children::of(self).count(),
             },
-            Item::BodyParagraph { .. } | Item::Paragraph(_) => self
+            Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => self
                 .native_paragraph()?
-                .map_or(Ok(0), |paragraph| paragraph.runs().map(|runs| runs.len()))?,
+                .map_or(0, |paragraph| paragraph.iter_runs().len()),
             Item::Run { .. } => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,

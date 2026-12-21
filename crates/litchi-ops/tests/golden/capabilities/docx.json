@@ -2642,7 +2642,7 @@
         "sectpr"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2664,19 +2664,19 @@
             "evenPage",
             "oddPage"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageWidth": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageHeight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2686,74 +2686,678 @@
             "portrait",
             "landscape"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginTop": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginBottom": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginHeader": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginFooter": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginGutter": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columnSpace": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns.separator": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns.equalWidth": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "titlePage": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pageNumFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting",
+            "bahtText",
+            "dollarText",
+            "custom",
+            "japaneseDigitalTen"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rtlGutter": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pageStart": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineNumbers": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "restartPage",
+            "restartSection"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineNumberCountBy": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineNumberDistance": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders": {
+          "type": "enum",
+          "values": [
+            "box",
+            "none"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "pgBorders.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.offsetFrom": {
+          "type": "enum",
+          "values": [
+            "page",
+            "text"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.zOrder": {
+          "type": "enum",
+          "values": [
+            "front",
+            "back"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.display": {
+          "type": "enum",
+          "values": [
+            "allPages",
+            "firstPage",
+            "notFirstPage"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.first": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.other": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "formProt": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "vAlign": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "both",
+            "bottom"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "lrTb",
+            "tbRl",
+            "btLr",
+            "lrTbV",
+            "tbRlV",
+            "tbLrV"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting",
+            "bahtText",
+            "dollarText",
+            "custom"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numRestart": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "eachSect",
+            "eachPage"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numStart": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.pos": {
+          "type": "enum",
+          "values": [
+            "pageBottom",
+            "beneath",
+            "sectEnd"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting",
+            "bahtText",
+            "dollarText",
+            "custom"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numRestart": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "eachSect",
+            "eachPage"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numStart": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.pos": {
+          "type": "enum",
+          "values": [
+            "sectEnd",
+            "docEnd"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "noEndnote": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "docGrid.type": {
+          "type": "enum",
+          "values": [
+            "default",
+            "lines",
+            "linesAndChars",
+            "snapToChars"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "docGrid.linePitch": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "docGrid.charSpace": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pageNumChapterStyle": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pageNumChapterSeparator": {
+          "type": "enum",
+          "values": [
+            "hyphen",
+            "period",
+            "colon",
+            "emDash",
+            "enDash"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headerRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headerRef.default": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headerRef.first": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headerRef.even": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "footerRef": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "footerRef.default": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "footerRef.first": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "footerRef.even": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colSpaces": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.top.sz": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.top.color": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.top.space": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.left.sz": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.left.color": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.left.space": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.bottom.sz": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.bottom.color": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.bottom.space": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.right.sz": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.right.color": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "pgBorders.right.space": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

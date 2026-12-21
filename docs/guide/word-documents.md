@@ -123,6 +123,13 @@ one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
 Setting `underline` to `single` replaces an inherited double underline.
 
+In a binary DOC, setting `bold`, `italic`, `underline`, `size`, `color` or
+`font` on a paragraph formats its existing text runs. The paragraph mark
+keeps its own formatting, so later insertions can inherit different values.
+OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
+When adding a DOC paragraph, supply non-empty `text` for character formatting.
+Layout settings alone also work on an empty paragraph.
+
 Batch dumps group paragraphs with the same layout, including nonadjacent
 paragraphs. They can also group repeated character formatting on single-run
 paragraphs. Atomic replay shares an edit across consecutive paragraph
@@ -153,6 +160,18 @@ Check its warnings for omitted style definitions, read-only formatting or
 separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
+
+## DOCX section breaks
+
+Adding a `section` under `/body` or `/` appends a break after the existing
+content. The new break copies the final section’s layout, headers and footers.
+Properties supplied with the break apply to the content **before** it.
+The final section keeps its original settings for content added later.
+
+The default `nextPage` break can leave a blank last page until you add more
+content. Use `type=continuous` to continue on the same page when the layout
+allows it. To change the existing layout without adding a break, set properties
+on `/section[N]`, where `N` is the one-based section number.
 
 ## Section settings in binary Word documents
 
