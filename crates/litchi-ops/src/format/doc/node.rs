@@ -490,7 +490,11 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) => match self.native_paragraph()? {
                 Some(paragraph) => (
                     spec::PARAGRAPH_PROPS,
-                    NodeProps::Paragraph { paragraph, doc },
+                    NodeProps::Paragraph {
+                        paragraph,
+                        doc,
+                        flags: doc.parsed().paragraph_flags(paragraph),
+                    },
                 ),
                 None => return Ok(Format::empty()),
             },
@@ -638,6 +642,7 @@ pub(crate) enum NodeProps<'a> {
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
+        flags: litchi_doc::parts::pap::ParagraphFlags,
         doc: &'a Doc,
     },
     Run {
@@ -697,7 +702,11 @@ impl<'a> NodeProps<'a> {
     /// it. Text entries are node members and are read through `text`.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Paragraph { paragraph, doc } => {
+            Self::Paragraph {
+                paragraph,
+                doc,
+                flags,
+            } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
@@ -727,6 +736,14 @@ impl<'a> NodeProps<'a> {
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
                     23..=33 => super::parts::paragraph_layout(properties, index),
+                    34 => properties
+                        .indent_first_line
+                        .filter(|&n| n < 0)
+                        .map(|n| Value::Length(Length::from_twips(-n))),
+                    35 => properties.outline_level.map(|n| Value::Int(i64::from(n))),
+                    spec::FLAG_START.. => flags
+                        .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
+                        .map(Value::Bool),
                     _ => None,
                 }
             },
@@ -770,6 +787,10 @@ impl<'a> NodeProps<'a> {
                 18 => run.properties().is_shadow.map(Value::Bool),
                 19 => run.properties().is_emboss.map(Value::Bool),
                 20 => run.properties().is_imprint.map(Value::Bool),
+                21 => run
+                    .properties()
+                    .char_spacing
+                    .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                 _ => None,
             },
             Self::Table(table) => match index {

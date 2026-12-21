@@ -233,7 +233,7 @@ pub(crate) static ALIGNMENT: Tokens = Tokens::new(
 );
 
 /// Every DOC underline style the native reader distinguishes, under the
-/// OOXML `ST_Underline` spelling. Writes accept `none` and `single`.
+/// OOXML `ST_Underline` spelling. Writes cover KUL values 0 through 4.
 pub(crate) static UNDERLINE: Tokens = Tokens::new(
     "underline",
     &[
@@ -311,31 +311,39 @@ const fn prop(name: &'static str, ty: ValueType, access: Access) -> PropSpec {
 /// Paragraph properties, in [`super::node::NodeProps`] index order. The run
 /// formatting keys are write-only here: a paragraph-level assignment formats
 /// every character of the paragraph.
-pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET_ADD),
-    prop("align", ValueType::Token(&ALIGNMENT), READ_SET),
-    prop("spaceBefore", ValueType::Length(SPACING), READ_SET),
-    prop("spaceAfter", ValueType::Length(SPACING), READ_SET),
-    prop("indent", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("rightIndent", ValueType::Length(SIGNED_POINTS), READ_SET),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("spaceBefore", ValueType::Length(SPACING), READ_SET_ADD),
+    prop("spaceAfter", ValueType::Length(SPACING), READ_SET_ADD),
+    prop("indent", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
+    prop(
+        "rightIndent",
+        ValueType::Length(SIGNED_POINTS),
+        READ_SET_ADD,
+    ),
     prop(
         "firstLineIndent",
         ValueType::Length(SIGNED_POINTS),
-        READ_SET,
+        READ_SET_ADD,
     ),
-    prop("keepNext", ValueType::Bool, READ_SET),
-    prop("keepLines", ValueType::Bool, READ_SET),
-    prop("pageBreakBefore", ValueType::Bool, READ_SET),
-    prop("bold", ValueType::Bool, SET_ONLY),
-    prop("italic", ValueType::Bool, SET_ONLY),
-    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), SET_ONLY),
-    prop("color", ValueType::Color(ColorContext::Word), SET_ONLY),
-    prop("font", ValueType::Text, SET_ONLY),
+    prop("keepNext", ValueType::Bool, READ_SET_ADD),
+    prop("keepLines", ValueType::Bool, READ_SET_ADD),
+    prop("pageBreakBefore", ValueType::Bool, READ_SET_ADD),
+    prop("bold", ValueType::Bool, SET_ADD_ONLY),
+    prop("italic", ValueType::Bool, SET_ADD_ONLY),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ADD_ONLY),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        SET_ADD_ONLY,
+    ),
+    prop("color", ValueType::Color(ColorContext::Word), SET_ADD_ONLY),
+    prop("font", ValueType::Text, SET_ADD_ONLY),
     // The paragraph style (`istd`) and its list binding.
-    prop("style", ValueType::Text, READ_SET),
-    prop("styleId", ValueType::Text, READ_SET),
-    prop("styleName", ValueType::Text, READ_SET),
+    prop("style", ValueType::Text, READ_SET_ADD),
+    prop("styleId", ValueType::Text, READ_SET_ADD),
+    prop("styleName", ValueType::Text, READ_SET_ADD),
     prop("numFmt", ValueType::Text, Access::READ),
     prop("listStyle", ValueType::Token(&LIST_STYLE), Access::READ),
     prop("start", ValueType::Int, Access::READ),
@@ -351,14 +359,72 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
     read("shading", ValueType::Color(ColorContext::Word)),
     read("shading.foreground", ValueType::Color(ColorContext::Word)),
     read("shading.pattern", ValueType::Int),
+    prop("hangingIndent", ValueType::Length(SPACING), READ_SET_ADD),
+    prop("outlineLvl", ValueType::Int, READ_SET_ADD),
+    prop("widowControl", ValueType::Bool, READ_SET_ADD),
+    prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
+    prop("spaceBeforeAuto", ValueType::Bool, READ_SET_ADD),
+    prop("spaceAfterAuto", ValueType::Bool, READ_SET_ADD),
+    prop("suppressLineNumbers", ValueType::Bool, READ_SET_ADD),
+    prop("suppressAutoHyphens", ValueType::Bool, READ_SET_ADD),
+    prop("kinsoku", ValueType::Bool, READ_SET_ADD),
+    prop("wordWrap", ValueType::Bool, READ_SET_ADD),
+    prop("overflowPunct", ValueType::Bool, READ_SET_ADD),
+    prop("topLinePunct", ValueType::Bool, READ_SET_ADD),
+    prop("autoSpaceDE", ValueType::Bool, READ_SET_ADD),
+    prop("autoSpaceDN", ValueType::Bool, READ_SET_ADD),
+    prop("mirrorIndents", ValueType::Bool, READ_SET_ADD),
+    prop("suppressOverlap", ValueType::Bool, READ_SET_ADD),
+    prop("charSpacing", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
+    prop("superscript", ValueType::Bool, ADD_ONLY),
+    prop("subscript", ValueType::Bool, ADD_ONLY),
+    prop("vertAlign", ValueType::Token(&VERT_ALIGN), ADD_ONLY),
+    prop("highlight", ValueType::Token(&HIGHLIGHT), ADD_ONLY),
+    prop("strike", ValueType::Bool, ADD_ONLY),
+    prop("caps", ValueType::Bool, ADD_ONLY),
+    prop("smallcaps", ValueType::Bool, ADD_ONLY),
+    prop("dstrike", ValueType::Bool, ADD_ONLY),
+    prop("vanish", ValueType::Bool, ADD_ONLY),
+    prop("outline", ValueType::Bool, ADD_ONLY),
+    prop("shadow", ValueType::Bool, ADD_ONLY),
+    prop("emboss", ValueType::Bool, ADD_ONLY),
+    prop("imprint", ValueType::Bool, ADD_ONLY),
 ];
+
+/// Same order as the Boolean options following outlineLvl in PARAGRAPH_PROPS.
+pub(super) const FLAG_START: usize = 36;
+pub(super) static FLAGS: &[litchi_doc::parts::pap::ParagraphFlag] = {
+    use litchi_doc::parts::pap::ParagraphFlag as F;
+    &[
+        F::WidowControl,
+        F::ContextualSpacing,
+        F::SpaceBeforeAuto,
+        F::SpaceAfterAuto,
+        F::SuppressLineNumbers,
+        F::SuppressAutoHyphens,
+        F::Kinsoku,
+        F::WordWrap,
+        F::OverflowPunct,
+        F::TopLinePunct,
+        F::AutoSpaceDE,
+        F::AutoSpaceDN,
+        F::MirrorIndents,
+        F::SuppressOverlap,
+    ]
+};
 
 /// A paragraph's list kind, as DOCX reports it.
 pub(crate) static LIST_STYLE: Tokens = Tokens::new("list style", &["bullet", "ordered"], &[]);
 
+pub(super) static VERT_ALIGN: Tokens = Tokens::new(
+    "vertical alignment",
+    &["baseline", "superscript", "subscript"],
+    &[("sub", 2), ("super", 1)],
+);
+
 /// Run properties, in [`super::node::NodeProps`] index order. Values are the
 /// reader's resolved run properties (direct formatting over the style chain).
-pub(crate) const RUN_PROPS: &[PropSpec] = &[
+pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET),
     prop("font", ValueType::Text, READ_SET),
     prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
@@ -369,8 +435,8 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     prop("strike", ValueType::Bool, READ_SET),
     prop("caps", ValueType::Bool, READ_SET),
     prop("smallcaps", ValueType::Bool, READ_SET),
-    prop("superscript", ValueType::Bool, Access::READ),
-    prop("subscript", ValueType::Bool, Access::READ),
+    prop("superscript", ValueType::Bool, READ_SET),
+    prop("subscript", ValueType::Bool, READ_SET),
     // The run's character style (`sprmCIstd`).
     prop("rStyle", ValueType::Text, READ_SET),
     prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET),
@@ -381,6 +447,8 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     prop("shadow", ValueType::Bool, READ_SET),
     prop("emboss", ValueType::Bool, READ_SET),
     prop("imprint", ValueType::Bool, READ_SET),
+    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
+    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ONLY),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.
@@ -557,7 +625,7 @@ pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 /// then the style's own character properties, then its own paragraph
 /// properties. Values are the style's direct `UPX` properties, never the
 /// inherited chain.
-pub(crate) const STYLE_PROPS: &[PropSpec] = &[
+pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     read("id", ValueType::Text),
     read("name", ValueType::Text),
     read("type", ValueType::Token(&STYLE_TYPE)),
@@ -603,8 +671,19 @@ pub(crate) const STYLE_PROPS: &[PropSpec] = &[
     read("keepNext", ValueType::Bool),
     read("keepLines", ValueType::Bool),
     read("pageBreakBefore", ValueType::Bool),
+    read("basedOn.path", ValueType::Text),
     read("widowControl", ValueType::Bool),
     read("contextualSpacing", ValueType::Bool),
+    read("spaceBeforeAuto", ValueType::Bool),
+    read("spaceAfterAuto", ValueType::Bool),
+    read("suppressLineNumbers", ValueType::Bool),
+    read("suppressAutoHyphens", ValueType::Bool),
+    read("kinsoku", ValueType::Bool),
+    read("wordWrap", ValueType::Bool),
+    read("overflowPunct", ValueType::Bool),
+    read("topLinePunct", ValueType::Bool),
+    read("autoSpaceDE", ValueType::Bool),
+    read("autoSpaceDN", ValueType::Bool),
 ];
 
 /// `/numbering`: the numbers of list definitions and instances.

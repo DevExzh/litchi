@@ -111,6 +111,7 @@ pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
 /// read.
 #[derive(Debug)]
 pub(crate) struct StyleView {
+    flags: litchi_doc::parts::pap::ParagraphFlags,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
 }
@@ -125,6 +126,11 @@ impl StyleView {
             .character_properties()
             .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
         Self {
+            flags: style
+                .paragraph_properties()
+                .and_then(|p| p.get(2..))
+                .map(litchi_doc::parts::pap::ParagraphFlags::from_sprm)
+                .unwrap_or_default(),
             paragraph,
             character,
         }
@@ -202,7 +208,7 @@ keys! { spec::STYLE_PROPS;
     S_LEFT = "leftIndent", S_RIGHT = "rightIndent", S_OUTLINE = "outlineLvl",
     S_KEEP_NEXT = "keepNext", S_KEEP_LINES = "keepLines",
     S_PAGE_BREAK = "pageBreakBefore", S_WIDOW = "widowControl",
-    S_CONTEXTUAL = "contextualSpacing",
+    S_BASE_PATH = "basedOn.path",
 }
 
 keys! { spec::LEVEL_PROPS;
@@ -420,13 +426,14 @@ pub(super) fn style_value<'a>(
         S_PAGE_BREAK => paragraph
             .filter(|paragraph| paragraph.page_break_before)
             .map(|_| Value::Bool(true)),
-        S_WIDOW => paragraph
-            .filter(|paragraph| paragraph.widow_control)
-            .map(|_| Value::Bool(true)),
-        S_CONTEXTUAL => paragraph
-            .filter(|paragraph| paragraph.contextual_spacing)
-            .map(|_| Value::Bool(true)),
-        _ => None,
+        S_BASE_PATH => Some(Value::Text(Cow::Owned(format!(
+            "/styles/{}",
+            doc.style_id(style.base_style?)?
+        )))),
+        S_WIDOW.. => view
+            .flags
+            .get(*spec::FLAGS.get(index - S_WIDOW)?, paragraph?)
+            .map(Value::Bool),
     }
 }
 
