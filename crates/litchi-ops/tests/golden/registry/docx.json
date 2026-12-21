@@ -1279,7 +1279,7 @@
           "type": "int",
           "constraint": {
             "min": 0,
-            "max": 9223372036854775807
+            "max": 1638
           },
           "clearable": true,
           "add": true,

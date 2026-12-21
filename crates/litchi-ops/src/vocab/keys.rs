@@ -5168,6 +5168,9 @@ pub mod mark_rpr {
     /// `markRPr.color` (color): paragraph in docx.
     pub const COLOR: PropKey<Color> = PropKey::new("markRPr.color");
 
+    /// `markRPr.highlight` (enum): paragraph in docx.
+    pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("markRPr.highlight");
+
     /// `markRPr.italic` (bool): paragraph in docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("markRPr.italic");
 
@@ -5185,6 +5188,9 @@ pub mod mark_rpr {
 
     /// `markRPr.strike` (bool): paragraph in docx.
     pub const STRIKE: PropKey<bool> = PropKey::new("markRPr.strike");
+
+    /// `markRPr.underline` (enum): paragraph in docx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("markRPr.underline");
 
     /// The `markRPr.bold.*` properties.
     pub mod bold {

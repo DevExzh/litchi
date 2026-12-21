@@ -2405,7 +2405,7 @@ fn paragraph_dump_replays_an_empty_tab_list_as_removal() {
 
 #[test]
 fn paragraph_dump_replays_tab_descriptors_and_mark_fonts() {
-    use litchi_ops::Key;
+    use litchi_ops::{Key, keys::mark_rpr, tokens};
     let source = open(false)
         .set(
             "/body/p[1]",
@@ -2413,6 +2413,8 @@ fn paragraph_dump_replays_tab_descriptors_and_mark_fonts() {
                 Key::wire("tabs") => "720:left,1440:end:dot",
                 Key::wire("markRPr.font.latin") => "Georgia",
                 Key::wire("markRPr.lang.ea") => "ja-JP",
+                mark_rpr::HIGHLIGHT => tokens::Highlight::Yellow,
+                mark_rpr::UNDERLINE => tokens::Underline::Double,
             },
         )
         .unwrap();
@@ -2427,6 +2429,14 @@ fn paragraph_dump_replays_tab_descriptors_and_mark_fonts() {
         .unwrap()
         .into_file();
     assert_eq!(copy.dump().unwrap().items(), dump.items());
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "markRPr.highlight").as_deref(),
+        Some("yellow")
+    );
+    assert_eq!(
+        layout_value(&copy, "/body/p[1]", "markRPr.underline").as_deref(),
+        Some("double")
+    );
     assert_eq!(
         layout_value(&copy, "/body/p[1]", "tabs").as_deref(),
         Some("720:left, 1440:end:dot")
