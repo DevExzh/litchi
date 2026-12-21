@@ -399,6 +399,28 @@ fn fields_drawn_from_their_instruction_are_refused() {
 }
 
 #[test]
+fn note_mark_spacing_is_removed_only_at_the_start_of_the_body() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+    );
+    for separator in ["<w:tab/>", r#"<w:t xml:space="preserve">    </w:t>"#] {
+        let footnotes = format!(
+            r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:footnote w:id="1">
+                <w:p><w:r><w:footnoteRef/></w:r><w:r>{separator}<w:t>first</w:t></w:r></w:p>
+                <w:p><w:r><w:tab/><w:t>second</w:t></w:r></w:p>
+              </w:footnote>
+            </w:footnotes>"#
+        );
+        let file = litchi::open_bytes(docx_with_footnotes(&document_xml, &footnotes)).unwrap();
+        assert_eq!(
+            file.to_markdown().unwrap(),
+            "Body[^fn-1]\n\n[^fn-1]: first\n    \n    &#9;second\n"
+        );
+    }
+}
+
+#[test]
 fn notes_show_wrappers_and_fields_like_the_body() {
     let footnotes = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:proofErr w:type="spellStart"/><w:smartTag w:element="place"><w:r><w:t xml:space="preserve">tagged </w:t></w:r></w:smartTag>{}</w:p></w:footnote></w:footnotes>"#,
