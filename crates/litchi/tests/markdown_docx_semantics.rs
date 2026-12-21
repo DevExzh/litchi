@@ -407,14 +407,16 @@ fn a_hyperlink_cannot_leak_into_another_story() {
 
 #[test]
 fn bare_hyperlink_shows_cached_error_but_a_malformed_target_is_refused() {
-    let field = complex_field(
-        " HYPERLINK ",
-        Some("<w:r><w:t>Error! Hyperlink reference not valid.</w:t></w:r>"),
-    );
-    assert_markdown(
-        &body_document(&format!("<w:p>{field}</w:p>")),
-        "Error\\! Hyperlink reference not valid.\n\n",
-    );
+    for instruction in [" HYPERLINK ", r" HYPERLINK \* MERGEFORMAT "] {
+        let field = complex_field(
+            instruction,
+            Some("<w:r><w:t>Error! Hyperlink reference not valid.</w:t></w:r>"),
+        );
+        assert_markdown(
+            &body_document(&format!("<w:p>{field}</w:p>")),
+            "Error\\! Hyperlink reference not valid.\n\n",
+        );
+    }
     let field = complex_field(
         r#"HYPERLINK \l "broken"#,
         Some("<w:r><w:t>link</w:t></w:r>"),

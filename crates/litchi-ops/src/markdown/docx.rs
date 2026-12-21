@@ -1319,9 +1319,17 @@ fn is_hyperlink(instruction: &str) -> bool {
 /// for another field: its target, then `#` and its bookmark, with its
 /// screen tip as the title.
 fn field_link(instruction: &str) -> Result<Option<(String, Option<String>)>> {
-    // Word caches its visible error text for a bare HYPERLINK. There
-    // is no destination to attach to that result.
-    if !is_hyperlink(instruction) || instruction.trim().eq_ignore_ascii_case("HYPERLINK") {
+    if !is_hyperlink(instruction) {
+        return Ok(None);
+    }
+    // Word caches its visible error text for a bare HYPERLINK. A lone
+    // MERGEFORMAT switch affects formatting and supplies no destination.
+    let arguments = instruction.trim_start()["HYPERLINK".len()..].trim();
+    if arguments.is_empty()
+        || arguments
+            .strip_prefix(r"\*")
+            .is_some_and(|value| value.trim_start().eq_ignore_ascii_case("MERGEFORMAT"))
+    {
         return Ok(None);
     }
     let field = litchi_docx::Field::new(instruction.to_owned(), None, false);
