@@ -578,6 +578,37 @@ mod tests {
     }
 
     #[test]
+    fn tracking_policy_and_projection_require_qualified_values() {
+        for (attrs, active) in [
+            (r#"val="false""#, true),
+            (r#"x:val="false""#, false),
+            (r#"val="false" x:val="true""#, true),
+        ] {
+            let xml = format!(
+                r#"<settings xmlns="{W}" xmlns:x="{W}"><trackRevisions {attrs}/></settings>"#
+            );
+            let mut edit = crate::Package::new().unwrap().edit().unwrap();
+            let (name, _) = edit.related_part(rt::SETTINGS).unwrap().unwrap();
+            edit.replace_part(&name, xml.into_bytes()).unwrap();
+            let package = edit.commit().unwrap().into_package();
+            assert_eq!(
+                package.preferences().unwrap().flag("trackRevisions"),
+                Some(active)
+            );
+            assert_eq!(package.check_document_edit_policy().is_err(), active);
+            let source = crate::source_backed::Package::from_reader(std::io::Cursor::new(
+                package.to_bytes().unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(
+                source.preferences().unwrap().flag("trackRevisions"),
+                Some(active)
+            );
+            assert_eq!(source.check_document_edit_policy().is_err(), active);
+        }
+    }
+
+    #[test]
     fn bare_protection_marker_matches_edit_admission() {
         let mut edit = crate::Package::new().unwrap().edit().unwrap();
         let (name, _) = edit.related_part(rt::SETTINGS).unwrap().unwrap();
