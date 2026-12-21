@@ -2406,7 +2406,7 @@
       "context": "flat-odf",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "flat single-XML spreadsheets (.fods) are edited through the leaf's packaged projection and republished element by element; an edit that adds a package member or changes a part's root has no flat form and is refused, as is a projection the packaged reader refuses"
+      "reason": "flat spreadsheets (.fods) use a packaged projection. Changes that add package members, replace part roots or cannot preserve source XML, including calculation settings in indented content, are refused"
     },
     {
       "subject": "operation",

@@ -1078,9 +1078,8 @@ fn named_styles_are_preserved_as_parents() {
             .style_name
             .as_deref()
             .unwrap();
-        assert_eq!(
-            package.effective_cell_style(name).unwrap().lineage[0],
-            expected
-        );
+        let lineage = package.effective_cell_style(name).unwrap().lineage;
+        assert_eq!(lineage.last().unwrap(), name);
+        assert_eq!(lineage[lineage.len() - 2], expected);
     }
 }

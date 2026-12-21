@@ -62,7 +62,7 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &[
 
 /// Direct sheet name and Calc view settings.
 pub(crate) static SHEET_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
+    SHEET_WRITE_PROPS[0],
     PropSpec::new("zoom", ValueType::Int),
     PropSpec::new("gridlines", ValueType::Bool),
     PropSpec::new("headings", ValueType::Bool),
@@ -105,16 +105,21 @@ impl CellKey {
 /// verbatim, `of:=SUM([.A1:.A3])`), the formula's cached display, the blank
 /// fact, its merge span and its first hyperlink. The direct cell style name
 /// is the node view's `style` member.
-pub(crate) static CELL_PROPS: &[PropSpec] = &[
+pub(crate) static CELL_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS
+    .split_at(CELL_CAPABILITY_PROPS.len() - 3)
+    .0;
+
+// Keep the readable prefix and the three write-only keys in one allocation.
+static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     PropSpec::new("type", ValueType::Token(&CELL_TYPE)),
-    PropSpec::new("formula", ValueType::Text),
+    CELL_WRITE_PROPS[2],
     PropSpec::new("cachedValue", ValueType::Text),
     PropSpec::new("empty", ValueType::Bool),
     PropSpec::new("merge", ValueType::Text),
     PropSpec::new("mergeAnchor", ValueType::Bool),
     PropSpec::new("link", ValueType::Text),
     PropSpec::new("display", ValueType::Text),
-    PropSpec::new("value", ValueType::Scalar),
+    CELL_WRITE_PROPS[0],
     CELL_WRITE_PROPS[4],
     CELL_WRITE_PROPS[5],
     CELL_WRITE_PROPS[6],
@@ -122,6 +127,15 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     CELL_WRITE_PROPS[8],
     CELL_WRITE_PROPS[9],
     CELL_WRITE_PROPS[10],
+    Entry {
+        spec: write_only("ref", ValueType::Text),
+        access: Access::Add(()),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    }
+    .readable(),
+    CELL_WRITE_PROPS[1],
+    CELL_WRITE_PROPS[3],
 ];
 
 /// A range: whether it is exactly one merged span.
@@ -443,30 +457,6 @@ const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropS
     props
 }
 
-/// The cell capability projection: readable keys with their write flags,
-/// then the write-only `ref`, `clear` and `style`.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 3] {
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 3];
-    let read: [PropSpec; CELL_PROPS.len()] = merged(CELL_PROPS, CELL_WRITE_PROPS);
-    let mut index = 0;
-    while index < read.len() {
-        props[index] = read[index];
-        index += 1;
-    }
-    props[CELL_PROPS.len()] = Entry {
-        spec: write_only("ref", ValueType::Text),
-        access: Access::Add(()),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    }
-    .readable();
-    props[CELL_PROPS.len() + 1] = CELL_WRITE_PROPS[1];
-    props[CELL_PROPS.len() + 2] = CELL_WRITE_PROPS[3];
-    props
-}
-
-static CELL_CAPABILITY_PROPS: [PropSpec; CELL_PROPS.len() + 3] = cell_capability_array();
-
 /// The range capability projection: `merge`, then the cell setters a range
 /// broadcasts.
 const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] {
@@ -487,8 +477,6 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
 
 static RANGE_CAPABILITY_PROPS: [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] =
     range_capability_array();
-static SHEET_CAPABILITY_PROPS: [PropSpec; SHEET_PROPS.len()] =
-    merged(SHEET_PROPS, SHEET_WRITE_PROPS);
 static NAME_CAPABILITY_PROPS: [PropSpec; 3] = merged(NAMED_RANGE_PROPS, NAME_WRITE_PROPS);
 static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_WRITE_PROPS);
 
@@ -496,9 +484,9 @@ static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_W
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
-        "cell" => Some(&CELL_CAPABILITY_PROPS),
+        "cell" => Some(CELL_CAPABILITY_PROPS),
         "range" => Some(&RANGE_CAPABILITY_PROPS),
-        "sheet" => Some(&SHEET_CAPABILITY_PROPS),
+        "sheet" => Some(SHEET_PROPS),
         "namedrange" => Some(&NAME_CAPABILITY_PROPS),
         "comment" => Some(&COMMENT_CAPABILITY_PROPS),
         _ => None,
@@ -878,7 +866,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "workbook",
         "flat-odf",
-        "flat single-XML spreadsheets (.fods) are edited through the leaf's packaged projection and republished element by element; an edit that adds a package member or changes a part's root has no flat form and is refused, as is a projection the packaged reader refuses",
+        "flat spreadsheets (.fods) use a packaged projection. Changes that add package members, replace part roots or cannot preserve source XML, including calculation settings in indented content, are refused",
     ),
     operation_gap(
         "batch",
