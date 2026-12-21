@@ -721,11 +721,30 @@ macro_rules! mark {
     }};
 }
 
+const fn paragraph_registry<const N: usize>(
+    entries: [crate::registry::Entry<Setter>; N],
+) -> crate::registry::Table<Setter, N, 1> {
+    let mut entry = 0;
+    while !matches!(
+        entries[entry].access,
+        crate::registry::Access::SetAndAdd(Setter::ParagraphTabs)
+    ) {
+        entry += 1;
+    }
+    crate::registry::Table::new(
+        entries,
+        [crate::registry::Alias {
+            name: "tabstops",
+            entry,
+        }],
+    )
+}
+
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
 pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
-    crate::registry::Table::new([
+    paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
     // `styleId` writes the id; `styleName` reads the style's
@@ -801,7 +820,7 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
     writable("textAlignment", ValueType::Token(&TEXT_ALIGNMENT), Setter::ParagraphTextAlignment, Constraint::None, true),
     writable("textboxTightWrap", ValueType::Token(&TEXTBOX_TIGHT_WRAP), Setter::ParagraphTextboxTightWrap, Constraint::None, true),
     writable("markRPr.rtl", ValueType::Bool, Setter::ParagraphMarkRtl, Constraint::None, true),
-    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: i64::MAX }, true),
+    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: super::setters::MAX_MARK_KERN }, true),
     mark!("bold"),
     mark!("italic"),
     mark!("strike"),
@@ -870,7 +889,7 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
     add_only_run("position", ValueType::Length(SIGNED_POINTS), Setter::RunPosition, Constraint::None),
     add_only_run("charSpacing", ValueType::Length(SIGNED_POINTS), Setter::RunCharacterSpacing, Constraint::None),
     add_only_run("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty),
-    ], [crate::registry::Alias { name: "tabstops", entry: 53 }]);
+    ]);
 
 pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
 

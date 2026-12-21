@@ -202,8 +202,9 @@ pub(crate) fn replayable_property(
             "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" | "font.hint",
         ) => replayable_tag(prior, key, value),
         (Paragraph, "rStyle") => value.as_text().is_some_and(|s| !s.is_empty()) && attribute(),
+        (Paragraph, "kern") => matches!(value, crate::PropValue::Int(0..=MAX_MARK_KERN)),
         (Paragraph, "tabs") => {
-            matches!(value, crate::PropValue::List(items) if items.iter().all(|s| tab_stop(s).is_ok()))
+            matches!(value, crate::PropValue::List(items) if tab_stops(Some(Scalar::List(items))).is_ok())
         },
         (Hyperlink, "tooltip") => attribute(),
         // Table alternative text also has an independent physical write limit.
@@ -690,7 +691,7 @@ impl Setter {
                 Ok(())
             },
             Self::ParagraphTabs => {
-                paragraph.tabs = value.map(tab_stops).transpose()?;
+                paragraph.tabs = tab_stops(value)?;
                 Ok(())
             },
             Self::ParagraphSuppressLineNumbers => {
@@ -744,8 +745,8 @@ impl Setter {
                 if value.is_none() && paragraph.mark.is_none() {
                     return Ok(());
                 }
-                // Keep the container when clearing a field. It can also hold
-                // revision markers that are not direct run properties.
+                // The native editor can see any revision markers and
+                // prunes the container only when it really is empty.
                 let mark = paragraph.mark.get_or_insert_default();
                 if let Self::ParagraphMark(index) = self {
                     let Some(crate::registry::Access::SetAndAdd(setter)) =
@@ -944,6 +945,9 @@ impl Setter {
     }
 }
 
+// The largest Word font size is 819 points. The kerning threshold uses half-points.
+pub(super) const MAX_MARK_KERN: i64 = 1638;
+
 // ECMA-376 §17.3.1.37 and §17.3.1.38. Bare positions are signed twips.
 // The optional kind and leader preserve existing stops in dump and replay.
 fn tab_stop(text: &str) -> Result<direct::TabStop> {
@@ -969,12 +973,25 @@ fn tab_stop(text: &str) -> Result<direct::TabStop> {
     Ok(tab)
 }
 
-fn tab_stops(value: Scalar<'_>) -> Result<Vec<direct::TabStop>> {
-    match value {
-        Scalar::Text(text) => text.split(',').map(tab_stop).collect(),
-        Scalar::List(items) => items.iter().map(|s| tab_stop(s)).collect(),
-        _ => Err(invalid("expected a list of tab stops")),
+fn tab_stops(value: Option<Scalar<'_>>) -> Result<Option<Vec<direct::TabStop>>> {
+    let mut stops = match value {
+        // CT_Tabs requires at least one child (ECMA-376 §17.3.1.38).
+        None | Some(Scalar::List([])) => return Ok(None),
+        Some(Scalar::Text(text)) => text.split(',').map(tab_stop).collect::<Result<Vec<_>>>()?,
+        Some(Scalar::List(items)) => items
+            .iter()
+            .map(|s| tab_stop(s))
+            .collect::<Result<Vec<_>>>()?,
+        _ => return Err(invalid("expected a list of tab stops")),
+    };
+    stops.sort_unstable_by_key(|stop| stop.position.0);
+    if stops
+        .windows(2)
+        .any(|pair| pair[0].position == pair[1].position)
+    {
+        return Err(invalid("tab positions must be distinct"));
     }
+    Ok(Some(stops))
 }
 
 /// A direct paragraph border in `w:pBdr`.
