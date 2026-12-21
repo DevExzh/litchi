@@ -1779,6 +1779,7 @@ CellProps = TypedDict(
         "border.top": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
         "border.top.color": Union[str, RGBColor],
         "border.top.style": Literal["dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin"],
+        "clear": bool,
         "color": Union[str, RGBColor],
         "dir": Literal["0", "1", "2", "context", "contextdependent", "lefttoright", "ltr", "righttoleft", "rtl"],
         "direction": Literal["0", "1", "2", "context", "contextdependent", "lefttoright", "ltr", "righttoleft", "rtl"],
