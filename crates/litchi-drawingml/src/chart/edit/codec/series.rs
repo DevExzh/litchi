@@ -28,6 +28,7 @@ struct Update<'a> {
     doc: &'a Document,
     chart: Vec<u8>,
     drawing: Vec<u8>,
+    worksheet: bool,
 }
 
 impl Update<'_> {
@@ -115,11 +116,13 @@ impl Update<'_> {
         let c = |name: &str, v: &str| element(&self.chart, name, &format!(r#" val="{v}""#), "");
         let a = |name: &str, attr: &str, body: &str| element(&self.drawing, name, attr, body);
         let color = |rgb: crate::color::Rgb| {
-            a(
-                "solidFill",
-                "",
-                &a("srgbClr", &format!(r#" val="{rgb}""#), ""),
-            )
+            let clr = qname(&self.drawing, "srgbClr");
+            let value = if self.worksheet {
+                format!(r#"<{clr} val="{rgb}"></{clr}>"#)
+            } else {
+                format!(r#"<{clr} val="{rgb}"/>"#)
+            };
+            a("solidFill", "", &value)
         };
         let mut body = String::new();
         let mut attr = "val";
@@ -332,6 +335,20 @@ impl Update<'_> {
                         {
                             return Ok(Some((0..0, String::new())));
                         }
+                        // Preserve Excel's explicit end tags for changed leaves.
+                        if self.worksheet
+                            && node.is_empty()
+                            && matches!(name, "symbol" | "size" | "prstDash")
+                        {
+                            let tail =
+                                std::str::from_utf8(&self.xml[old.value_range.end..node.end - 2])
+                                    .map_err(|_| invalid())?;
+                            let qname = String::from_utf8_lossy(&node.qname);
+                            return Ok(Some((
+                                old.value_range.start..node.end,
+                                format!("{value}{tail}></{qname}>"),
+                            )));
+                        }
                         return Ok(Some((old.value_range, value)));
                     }
                     let end = node.open_end - if node.is_empty() { 2 } else { 1 };
@@ -393,7 +410,15 @@ impl Update<'_> {
                 } else {
                     &self.drawing
                 };
-                body = element(prefix, tag, &attributes, &body);
+                if self.worksheet
+                    && body.is_empty()
+                    && matches!(tag, "prstDash" | "symbol" | "size")
+                {
+                    let name = qname(prefix, tag);
+                    body = format!("<{name}{attributes}></{name}>");
+                } else {
+                    body = element(prefix, tag, &attributes, &body);
+                }
             }
             if p.is_empty() {
                 let n = String::from_utf8_lossy(&p.qname);
@@ -423,6 +448,45 @@ fn invalid() -> Error {
 }
 
 pub(crate) fn apply(xml: &[u8], index: Option<u32>, change: SeriesFormat) -> Result<Vec<u8>> {
+    apply_one(xml, index, change, false)
+}
+
+/// Format a series on a worksheet chart identified by its stable index.
+/// The host checks exclusive ownership. Validate the combined result once
+/// so a compound marker or line edit does not repeatedly parse the model.
+///
+/// # Errors
+/// Returns an error if a requested change is invalid or ambiguous, or
+/// the updated chart cannot be read.
+pub fn format_worksheet_series(
+    xml: &[u8],
+    index: u32,
+    changes: &[SeriesFormat],
+) -> Result<Option<Vec<u8>>> {
+    let mut result = None;
+    for &change in changes {
+        result = Some(apply_one(
+            result.as_deref().unwrap_or(xml),
+            Some(index),
+            change,
+            true,
+        )?);
+    }
+    if let Some(updated) = result.as_deref() {
+        if updated == xml {
+            return Ok(None);
+        }
+        read(updated)?;
+    }
+    Ok(result)
+}
+
+fn apply_one(
+    xml: &[u8],
+    index: Option<u32>,
+    change: SeriesFormat,
+    worksheet: bool,
+) -> Result<Vec<u8>> {
     let doc = Document::parse(xml)?;
     let Some(drawing) = doc.namespace_prefix(Drawing) else {
         if doc.namespaces.iter().any(|(p, _)| p == b"a") {
@@ -433,12 +497,18 @@ pub(crate) fn apply(xml: &[u8], index: Option<u32>, change: SeriesFormat) -> Res
         } else {
             DRAWING_TRANSITIONAL
         };
-        return apply(&ensure_namespace(xml, &doc, b"a", uri)?, index, change);
+        return apply_one(
+            &ensure_namespace(xml, &doc, b"a", uri)?,
+            index,
+            change,
+            worksheet,
+        );
     };
     let u = Update {
         xml,
         doc: &doc,
         chart: doc.prefix(doc.root),
+        worksheet,
         drawing,
     };
     let plot = doc.plot_area()?;

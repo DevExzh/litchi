@@ -506,6 +506,35 @@ impl Edit {
         Ok(chart)
     }
 
+    /// Format a worksheet series by its stable chart index.
+    ///
+    /// # Errors
+    /// Rejects ambiguous or shared chart targets, invalid series changes,
+    /// and charts outside the worksheet drawing limits.
+    pub fn format_series(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        index: u32,
+        changes: &[litchi_drawingml::chart::edit::SeriesFormat],
+    ) -> Result<bool> {
+        let target = self.matching_chart(sheet, digest)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let xml = self.staged.blob(&target)?;
+        drawing_layout(xml, &limits, false)?
+            .check_edit()
+            .map_err(|_| unsupported_drawing())?;
+        let Some(updated) =
+            litchi_drawingml::chart::edit::format_worksheet_series(xml, index, changes)?
+        else {
+            return Ok(false);
+        };
+        if updated.len() > limits.max_drawing_bytes {
+            return Err(unsupported_drawing());
+        }
+        self.staged.replace_blob(&target, updated)
+    }
+
     /// Apply a partial edit to a unique chart in the selected worksheet.
     /// The digest is the SHA-256 of the original chart-space XML. Matching
     /// several frames, a shared chart or a stale source is refused.

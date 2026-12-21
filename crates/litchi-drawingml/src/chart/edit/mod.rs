@@ -14,5 +14,6 @@ mod validation;
 mod tests;
 
 pub use crate::Error;
+pub use codec::series::format_worksheet_series;
 pub use model::{DataLabelFlag, SeriesData, SeriesFormat};
 pub use transaction::{Commit, Diagnostics, Edit, LimitKind, Package, Patch};

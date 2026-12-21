@@ -1460,6 +1460,22 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        if let Some((index, formats)) = edit.worksheet_formats() {
+            let mut drawing = source.edit_drawings_with_options(
+                super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
+            )?;
+            drawing.format_series(sheet, item.part.digest, index, &formats)?;
+            let commit = drawing.commit()?;
+            let changed = commit.diagnostics().changed();
+            let charge = commit.patch().retained_bytes();
+            return self.publish_with_limit(
+                source,
+                commit.into_package(),
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;

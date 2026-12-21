@@ -2173,6 +2173,22 @@ impl ChartEdit {
         }))
     }
 
+    /// A worksheet can publish a formatting-only series edit through its
+    /// existing drawing transaction, without a second package editor.
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn worksheet_formats(&self) -> Option<(u32, Vec<SeriesFormat>)> {
+        let index = self.formats.first()?.0?;
+        if !self.series_names.is_empty()
+            || !self.series_colors.is_empty()
+            || !self.series_values.is_empty()
+            || !self.sources.is_empty()
+            || self.formats.iter().any(|(i, _, _)| *i != Some(index))
+        {
+            return None;
+        }
+        Some((index, self.formats.iter().map(|(_, _, f)| *f).collect()))
+    }
+
     pub(crate) fn apply_series(
         &mut self,
         edit: &mut litchi_drawingml::chart::Edit,
