@@ -14,7 +14,7 @@
 //! - [`ChartEdit`], the admitted values of a chart, series or axis `set`,
 //!   applied through the source-preserving chart editor.
 //!
-//! XLSB reads worksheet charts through [`Summary`] only.
+//! XLSB shares the chart summary and formatting assignments.
 #![cfg_attr(
     not(any(feature = "pptx", feature = "xlsx", feature = "docx")),
     allow(
@@ -23,11 +23,13 @@
     )
 )]
 
+pub(crate) mod formatting;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
+use litchi_drawingml::chart::edit::formatting::{Font, Formatting};
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
@@ -279,6 +281,7 @@ pub(crate) fn parse_data(text: &str) -> Result<Vec<Series>> {
 /// the spec carries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatKey {
+    Formatting(&'static str),
     Colors,
     DataLabels,
     LabelPos,
@@ -328,7 +331,7 @@ const fn read_write(name: &'static str, ty: ValueType) -> PropSpec {
 }
 
 /// The formatting keys with their value types, OfficeCLI's spellings.
-pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
+const BASE_FORMAT: [(FormatKey, PropSpec); 36] = [
     (FormatKey::Colors, read_write("colors", ValueType::Text)),
     (
         FormatKey::DataLabels,
@@ -438,6 +441,23 @@ pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
         read_write("parentLabelLayout", ValueType::Text),
     ),
 ];
+pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec);
+    BASE_FORMAT.len() + formatting::PROPS.len()] = {
+    let base = BASE_FORMAT;
+    let mut all = [base[0]; BASE_FORMAT.len() + formatting::PROPS.len()];
+    let mut i = 0;
+    while i < base.len() {
+        all[i] = base[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < formatting::PROPS.len() {
+        let spec = formatting::PROPS[j];
+        all[i + j] = (FormatKey::Formatting(spec.name), spec);
+        j += 1;
+    }
+    all
+};
 
 /// A set of property-table indices, for duplicate-assignment checks on
 /// tables of up to 256 entries without allocating.
@@ -725,6 +745,7 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
 /// placement stay with the host adapter.
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
+    pub(crate) formatting: Option<Box<Formatting>>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<Option<LegendPosition>>,
@@ -827,6 +848,9 @@ impl AddProps {
         };
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Formatting(name) => {
+                return formatting::assign(self.formatting.get_or_insert_default(), name, value);
+            },
             FormatKey::Colors => {
                 appearance.colors = text()
                     .split(',')
@@ -1127,6 +1151,9 @@ impl AddProps {
             spec = spec.with_value_axis_title(title);
         }
         spec = spec.with_appearance(self.appearance);
+        if let Some(formatting) = self.formatting {
+            spec.set_formatting(*formatting);
+        }
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1236,6 +1263,7 @@ pub(crate) struct AxisSummary {
 /// The read projection of one chart part.
 #[derive(Debug, Clone)]
 pub(crate) struct Summary {
+    rich_title: Option<Box<Font>>,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
     pub(crate) legend: Option<LegendPosition>,
@@ -1298,7 +1326,13 @@ impl Summary {
         let chart =
             litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
                 .map_err(|error| parsed(error, "chart part"))?;
-        Ok(Self::of(chart))
+        let mut summary = Self::of(chart);
+        if summary.title.is_some() {
+            summary.rich_title = Font::rich_title(xml)
+                .filter(|f| f != &Font::default())
+                .map(Box::new);
+        }
+        Ok(summary)
     }
 
     /// The projection of an extended chart's spec: its series by position,
@@ -1353,6 +1387,7 @@ impl Summary {
             axes,
             spec: std::sync::OnceLock::from(Some(spec)),
             chart: None,
+            rich_title: None,
             extended: true,
         }
     }
@@ -1417,6 +1452,7 @@ impl Summary {
             axes,
             spec: std::sync::OnceLock::new(),
             chart: Some(std::sync::Arc::new(chart)),
+            rich_title: None,
             extended: false,
         }
     }
@@ -1449,6 +1485,25 @@ impl Summary {
     /// The value of a formatting key, read from the chart's spec; `None`
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
+        if let FormatKey::Formatting(name) = key {
+            use crate::node::Value;
+            let chart = self.chart.as_ref()?;
+            if name.starts_with("title.")
+                && let Some(font) = self.rich_title.as_ref()
+                && let Some(value) = formatting::title(font, name)
+            {
+                return Some(value);
+            }
+            return Some(match name {
+                "style" => text_value(chart.style?.to_string()),
+                "roundedCorners" => Value::Bool(chart.rounded_corners),
+                "title.overlay" if chart.title.is_some() => Value::Bool(chart.title_overlay),
+                "view3d.rotateX" => Value::Int(chart.view_3d.as_ref()?.elevation()?),
+                "view3d.rotateY" => Value::Int(i64::from(chart.view_3d.as_ref()?.rot_y?)),
+                "view3d.perspective" => Value::Int(i64::from(chart.view_3d.as_ref()?.perspective?)),
+                _ => formatting::value(self.spec()?.formatting()?, name)?,
+            });
+        }
         format_value(self.spec()?, key)
     }
 }
@@ -1500,6 +1555,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
     let int = |value: u32| Value::Int(i64::from(value));
     let number = |value: f64| Value::number(value);
     Some(match key {
+        FormatKey::Formatting(_) => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
@@ -1695,6 +1751,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
+    pub(crate) formatting: Option<Box<Formatting>>,
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
@@ -1805,6 +1862,16 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        if let FormatKey::Formatting(name) = key {
+            if summary.extended {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "chart-space formatting requires a classic chart",
+                )
+                .with_property_wire(name));
+            }
+            return formatting::assign(self.formatting.get_or_insert_default(), name, value);
+        }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
             appearance: spec.appearance().clone(),
@@ -1942,6 +2009,10 @@ impl ChartEdit {
             edit.set_axis_range(id, min, max)
                 .map_err(|error| native(error, "min"))?;
         }
+        if let Some(change) = self.formatting {
+            edit.format(&change)
+                .map_err(|error| native(error, "chart"))?;
+        }
         let commit = edit.commit().map_err(|error| native(error, "chart"))?;
         if !commit.diagnostics().changed() {
             return Ok(None);
@@ -1964,6 +2035,7 @@ impl ChartEdit {
             && self.series_colors.is_empty()
             && self.axis_titles.is_empty()
             && self.axis_ranges.is_empty()
+            && self.formatting.is_none()
             && self.rebuild.is_none()
     }
 
@@ -2049,11 +2121,23 @@ impl ChartEdit {
         if self.data_replaced && !embedded {
             spec = spec.with_binding(litchi_drawingml::chart::authoring::Binding::Literal);
         }
-        let rebuilt = spec
+        let mut rebuilt = spec
             .to_xml(parsed.external_data.as_deref())
             .map_err(|error| {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("chart")
             })?;
+        if let Some(change) = self.formatting {
+            let package = litchi_drawingml::chart::edit::Package::from_xml(rebuilt)
+                .map_err(|e| native(e, "chart"))?;
+            let mut edit = package.edit();
+            edit.format(&change).map_err(|e| native(e, "chart"))?;
+            rebuilt = edit
+                .commit()
+                .map_err(|e| native(e, "chart"))?
+                .into_package()
+                .xml_bytes()
+                .to_vec();
+        }
         if rebuilt == xml {
             return Ok(None);
         }

@@ -423,3 +423,116 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
         }
     }
 }
+
+#[test]
+fn chart_text_and_fills_round_trip_on_each_host() {
+    use litchi_ops::Key;
+    for (file, parent, path) in [
+        (deck(), "/slide[1]", "/slide[1]/chart[1]"),
+        (workbook(), "/Sheet1", "/Sheet1/chart[1]"),
+        (document(), "/body/p[2]", "/chart[1]"),
+    ] {
+        let node = column()
+            .prop(Key::wire("title.bold"), true)
+            .prop(Key::wire("title.size"), "16pt")
+            .prop(Key::wire("title.font"), "A & B")
+            .prop(Key::wire("title.color"), "red")
+            .prop(Key::wire("title.overlay"), true)
+            .prop(Key::wire("legendFont"), "12:333333:Arial")
+            .prop(Key::wire("dataLabels"), "value")
+            .prop(Key::wire("labelfont"), "9:112233:true:Calibri")
+            .prop(Key::wire("chartareafill"), "EEEEFF")
+            .prop(Key::wire("plotFill"), "none")
+            .prop(Key::wire("roundedCorners"), true)
+            .prop(Key::wire("style"), "2")
+            .prop(Key::wire("gradient"), "112233-ABCDEF:90");
+        let added = ok(file.add(parent, node)).file;
+        let added = reopen(&added, false);
+        for (key, value) in [
+            ("title.bold", "true"),
+            ("title.size", "16pt"),
+            ("title.color", "#FF0000"),
+            ("title.font", "A & B"),
+            ("title.overlay", "true"),
+            ("legendFont", "12:#333333:Arial"),
+            ("labelFont.size", "9"),
+            ("labelFont.color", "#112233"),
+            ("labelFont.bold", "true"),
+            ("labelFont.name", "Calibri"),
+            ("chartFill", "#EEEEFF"),
+            ("plotFill", "none"),
+            ("roundedCorners", "true"),
+            ("style", "2"),
+            ("gradient", "112233-ABCDEF:90"),
+        ] {
+            assert_eq!(
+                prop(&added, path, key).as_deref(),
+                Some(value),
+                "{path} {key}"
+            );
+        }
+        let edited=ok(added.set(path,props!{
+            Key::wire("title.color")=>"accent2", Key::wire("labelFont.bold")=>false, Key::wire("labelFont.size")=>10.5,
+            Key::wire("chartFill")=>"FAFAFA", Key::wire("plotFill")=>"FF0000-00FF00:45", Key::wire("transparency")=>30,
+            Key::wire("plotborder")=>"000000:0.5:dash", Key::wire("chartborder")=>"none",
+            Key::wire("gradients")=>"111111-222222:90;333333-444444:45",Key::wire("style")=>"none"
+        }));
+        let file = reopen(&edited, true);
+        for (key, value) in [
+            ("title.color", "accent2"),
+            ("title.font", "A & B"),
+            ("labelFont.bold", "false"),
+            ("labelFont.size", "10.5"),
+            ("labelFont.name", "Calibri"),
+            ("plotFill", "FF0000-00FF00:45"),
+            ("gradient", "111111-222222:90"),
+        ] {
+            assert_eq!(
+                prop(&file, path, key).as_deref(),
+                Some(value),
+                "{path} {key}"
+            );
+        }
+        assert_eq!(prop(&file, path, "style"), None);
+        for (key, value) in [
+            ("view3d.rotateX", "10"),
+            ("style", "49"),
+            ("gradient", "red"),
+            ("transparency", "101"),
+            ("title.size", "0pt"),
+        ] {
+            assert!(
+                file.set(path, props! {Key::wire(key)=>value}).is_err(),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn partial_3d_edits_keep_the_other_angles() {
+    use litchi_ops::Key;
+    let path = "/Sheet1/chart[1]";
+    let node = NewNode::Key::wire("chart")
+        .prop(Key::wire("chartType"), "column3d")
+        .prop(Key::wire("data"), "Sales:1,2")
+        .prop(Key::wire("view3d.rotateX"), -20)
+        .prop(Key::wire("view3d.rotateY"), 350)
+        .prop(Key::wire("view3d.perspective"), 40);
+    let added = ok(workbook().add("/Sheet1", node)).file;
+    let file = reopen(
+        &ok(added.set(path, props! {Key::wire("view3d.rotateY")=>70})),
+        false,
+    );
+    for (key, value) in [
+        ("view3d.rotateX", "-20"),
+        ("view3d.rotateY", "70"),
+        ("view3d.perspective", "40"),
+    ] {
+        assert_eq!(prop(&file, path, key).as_deref(), Some(value));
+    }
+    assert!(
+        file.set(path, props! {Key::wire("view3d.rotateX")=>91})
+            .is_err()
+    );
+}

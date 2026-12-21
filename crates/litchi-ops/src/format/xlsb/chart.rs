@@ -7,7 +7,7 @@
 //! vocabulary: `chartType`, `title`, `legend`, `categories`,
 //! `catTitle`, `seriesCount` and the anchor's cell geometry; a series'
 //! `name`, `values`, `categories` and `color`; an axis' `role`, `title`,
-//! `min` and `max`. Chart writes stay a gap.
+//! `min` and `max`. Text and fill edits share the classic chart editor.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -71,7 +71,7 @@ const fn writable(name: &'static str, ty: ValueType) -> PropSpec {
     p
 }
 
-pub(crate) const CHART_PROPS: &[PropSpec] = &[
+const BASE: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
     writable("title", ValueType::Text),
     writable("legend", ValueType::Text),
@@ -92,7 +92,23 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
     },
 ];
 
-const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
+const _: () = assert!(CHART_KEYS.len() == BASE.len());
+pub(crate) const CHART_PROPS: &[PropSpec] = &{
+    let extra = shared::formatting::PROPS;
+    let mut all = [BASE[0]; BASE.len() + shared::formatting::PROPS.len()];
+    let mut i = 0;
+    while i < BASE.len() {
+        all[i] = BASE[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < extra.len() {
+        all[i + j] = extra[j];
+        all[i + j].access.set = true;
+        j += 1;
+    }
+    all
+};
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
@@ -160,6 +176,9 @@ impl ChartItem {
     pub(super) fn value(&self, kind: Kind, index: usize) -> Option<Value<'_>> {
         let summary = self.summary().ok()?;
         match kind {
+            Kind::Chart if index >= BASE.len() => {
+                summary.format(shared::FormatKey::Formatting(CHART_PROPS.get(index)?.name))
+            },
             Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => {
                 let series = summary.series.get(self.child as usize)?;

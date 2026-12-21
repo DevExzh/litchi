@@ -1,0 +1,253 @@
+//! OfficeCLI chart text and fill tokens, shared by all chart hosts.
+use super::{gridline, invalid, read_write, text_value, write_only};
+use crate::error::Result;
+use crate::node::{Value, spec::PropSpec};
+use crate::value::{Base, Color, ColorContext, Length, LengthSpec, Scalar, ValueType};
+use litchi_drawingml::chart::edit::formatting::{Color as Paint, Fill, Font, Formatting};
+use litchi_drawingml::color::{Rgb, Scheme};
+use litchi_drawingml::text::TextSize;
+
+pub(crate) const PROPS: [PropSpec; 25] = [
+    read_write("title.bold", ValueType::Bool),
+    read_write("title.color", ValueType::Color(ColorContext::Drawing)),
+    read_write("title.font", ValueType::Text),
+    read_write("title.size", ValueType::Length(LengthSpec::FONT_SIZE)),
+    read_write("title.overlay", ValueType::Bool),
+    read_write("legendFont", ValueType::Text),
+    write_only("labelfont", ValueType::Text),
+    read_write("labelFont.size", ValueType::Number),
+    read_write("labelFont.color", ValueType::Text),
+    read_write("labelFont.bold", ValueType::Bool),
+    read_write("labelFont.name", ValueType::Text),
+    read_write("chartFill", ValueType::Text),
+    read_write("plotFill", ValueType::Text),
+    write_only("chartareafill", ValueType::Text),
+    write_only("areafill", ValueType::Text),
+    read_write("gradient", ValueType::Text),
+    write_only("gradients", ValueType::Text),
+    write_only("chartborder", ValueType::Text),
+    write_only("plotborder", ValueType::Text),
+    read_write("roundedCorners", ValueType::Bool),
+    read_write("style", ValueType::Text),
+    read_write("view3d.perspective", ValueType::Int),
+    read_write("view3d.rotateX", ValueType::Int),
+    read_write("view3d.rotateY", ValueType::Int),
+    write_only("transparency", ValueType::Number),
+];
+
+fn paint(c: Color) -> Option<Paint> {
+    if !c.transforms().is_empty() {
+        return None;
+    }
+    match c.base() {
+        Base::Rgb(v) if v.is_opaque() => Some(Paint::Rgb(Rgb::new(v.red(), v.green(), v.blue()))),
+        Base::Scheme(s) => Scheme::from_token(s.drawing_token()).map(Paint::Scheme),
+        _ => None,
+    }
+}
+
+fn color(text: &str) -> Option<Paint> {
+    paint(Color::parse(text.trim(), ColorContext::Drawing).ok()?)
+}
+
+fn size(points: f64) -> Option<TextSize> {
+    TextSize::new((points * 100.0).round() as u32).ok()
+}
+
+fn font_name(name: &str) -> Option<String> {
+    (!name.is_empty() && name.len() <= 255 && !name.chars().any(char::is_control))
+        .then(|| name.to_owned())
+}
+
+fn font(text: &str) -> Option<Font> {
+    let mut font = Font::default();
+    let mut parts = text.split(':').map(str::trim);
+    let first = parts.next()?;
+    if !first.is_empty() {
+        let points = if let Some((name, size)) = first.rsplit_once('-') {
+            font.name = Some(font_name(name)?);
+            size
+        } else {
+            first
+        };
+        font.size = Some(size(points.trim_end_matches("pt").parse().ok()?)?);
+    }
+    if let Some(rgb) = parts.next().filter(|s| !s.is_empty()) {
+        font.color = Some(color(rgb)?);
+    }
+    if let Some(slot) = parts.next().filter(|s| !s.is_empty()) {
+        if let Ok(b) = crate::value::parse_bool(slot) {
+            font.bold = Some(b)
+        } else {
+            font.name = Some(font_name(slot)?)
+        }
+    }
+    if let Some(name) = parts.next() {
+        font.name = Some(font_name(name)?);
+    }
+    (font != Font::default() && parts.next().is_none()).then_some(font)
+}
+
+fn fill(text: &str, gradient: bool) -> Option<Fill> {
+    if !gradient {
+        if text.eq_ignore_ascii_case("none") {
+            return Some(Fill::None);
+        }
+        if let Some(c) = color(text) {
+            return Some(Fill::Solid(c));
+        }
+    }
+    let (stops, angle) = text.rsplit_once(':').unwrap_or((text, "0"));
+    let angle = angle.parse::<i32>().ok()?.rem_euclid(360) as u16;
+    let colors = stops
+        .split('-')
+        .take(257)
+        .map(color)
+        .collect::<Option<Vec<_>>>()?;
+    (2..=256)
+        .contains(&colors.len())
+        .then_some(Fill::Linear(colors, angle))
+}
+
+pub(crate) fn assign(
+    f: &mut Formatting,
+    key: &'static str,
+    value: Option<Scalar<'_>>,
+) -> Result<()> {
+    let bad = || invalid("invalid chart formatting value", key);
+    let text = match value {
+        Some(Scalar::Text(s)) => super::bounded(s, key)?.trim(),
+        _ => "",
+    };
+    let flag = matches!(value, Some(Scalar::Bool(true)));
+    let number = match value {
+        Some(Scalar::Number(n)) => n,
+        Some(Scalar::Int(n)) => n as f64,
+        _ => 0.0,
+    };
+    match key {
+        "title.bold" => f.title.bold = Some(flag),
+        "title.color" => {
+            if let Some(Scalar::Color(c)) = value {
+                f.title.color = Some(paint(c).ok_or_else(bad)?);
+            }
+        },
+        "title.font" => f.title.name = Some(font_name(text).ok_or_else(bad)?),
+        "title.size" => {
+            if let Some(Scalar::Length(n)) = value {
+                f.title.size = Some(size(n.points()).ok_or_else(bad)?);
+            }
+        },
+        "title.overlay" => f.overlay = Some(flag),
+        "legendFont" => f.legend = font(text).ok_or_else(bad)?,
+        "labelfont" => f.labels = font(text).ok_or_else(bad)?,
+        "labelFont.size" => f.labels.size = Some(size(number).ok_or_else(bad)?),
+        "labelFont.color" => f.labels.color = Some(color(text).ok_or_else(bad)?),
+        "labelFont.bold" => f.labels.bold = Some(flag),
+        "labelFont.name" => f.labels.name = Some(font_name(text).ok_or_else(bad)?),
+        "chartFill" | "chartareafill" => f.chart.fill = Some(fill(text, false).ok_or_else(bad)?),
+        "plotFill" => f.plot.fill = Some(fill(text, false).ok_or_else(bad)?),
+        "gradient" | "areafill" => f.series = vec![fill(text, key == "gradient").ok_or_else(bad)?],
+        "gradients" => {
+            f.series = text
+                .split(';')
+                .map(|v| fill(v.trim(), true).ok_or_else(bad))
+                .collect::<Result<_>>()?
+        },
+        "plotborder" | "chartborder" => {
+            let border = if text.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                Some(gridline(text, key)?.flatten().ok_or_else(bad)?)
+            };
+            if key == "plotborder" {
+                f.plot.border = Some(border)
+            } else {
+                f.chart.border = Some(border)
+            }
+        },
+        "roundedCorners" => f.rounded = Some(flag),
+        "style" => {
+            f.style = Some(if text.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                Some(
+                    text.parse()
+                        .ok()
+                        .filter(|n| (1..=48).contains(n))
+                        .ok_or_else(bad)?,
+                )
+            })
+        },
+        "view3d.perspective" if (0.0..=240.).contains(&number) => {
+            f.perspective = Some(number as u8)
+        },
+        "view3d.rotateX" if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
+        "view3d.rotateY" if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
+        "transparency" if (0.0..=100.).contains(&number) => {
+            f.opacity = Some(((100. - number) * 1000.).round() as u32)
+        },
+        _ => return Err(bad()),
+    }
+    Ok(())
+}
+
+fn color_name(c: Paint) -> String {
+    match c {
+        Paint::Rgb(c) => format!("#{c}"),
+        Paint::Scheme(s) => s.token().to_owned(),
+    }
+}
+
+fn fill_name(fill: &Fill) -> String {
+    match fill {
+        Fill::None => "none".into(),
+        Fill::Solid(c) => color_name(*c),
+        Fill::Linear(colors, angle) => {
+            let colors = colors
+                .iter()
+                .map(|c| color_name(*c).trim_start_matches('#').to_owned())
+                .collect::<Vec<_>>()
+                .join("-");
+            format!("{colors}:{angle}")
+        },
+    }
+}
+
+pub(super) fn title(f: &Font, key: &str) -> Option<Value<'static>> {
+    Some(match key {
+        "title.bold" => Value::Bool(f.bold?),
+        "title.color" => {
+            Value::Color(Color::parse(&color_name(f.color?), ColorContext::Drawing).ok()?)
+        },
+        "title.font" => text_value(f.name.as_ref()?),
+        "title.size" => Value::Length(Length::from_centipoints(i32::try_from(f.size?.get()).ok()?)),
+        _ => return None,
+    })
+}
+
+pub(super) fn value(f: &Formatting, key: &str) -> Option<Value<'static>> {
+    Some(match key {
+        _ if key.starts_with("title.") => return title(&f.title, key),
+        "legendFont" if f.legend != Font::default() => {
+            let size = f
+                .legend
+                .size
+                .map(|n| (f64::from(n.get()) / 100.).to_string())
+                .unwrap_or_default();
+            let color = f.legend.color.map(color_name).unwrap_or_default();
+            let name = f.legend.name.as_deref().unwrap_or_default();
+            text_value(format!("{size}:{color}:{name}").trim_end_matches(':'))
+        },
+        "labelFont.size" => Value::number(f64::from(f.labels.size?.get()) / 100.)?,
+        "labelFont.color" => text_value(color_name(f.labels.color?)),
+        "labelFont.bold" => Value::Bool(f.labels.bold?),
+        "labelFont.name" => text_value(f.labels.name.as_ref()?),
+        "chartFill" => text_value(fill_name(f.chart.fill.as_ref()?)),
+        "plotFill" => text_value(fill_name(f.plot.fill.as_ref()?)),
+        "gradient" => text_value(fill_name(
+            f.series.iter().find(|s| matches!(s, Fill::Linear(..)))?,
+        )),
+        _ => return None,
+    })
+}

@@ -641,6 +641,9 @@ impl Xlsb {
                 .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
                 .map(Some);
         }
+        use crate::format::chart::{Assigned, formatting};
+        let mut assigned = Assigned::default();
+        let mut formatting = None;
         let mut title = None;
         let mut legend = None;
         let mut min = None;
@@ -671,6 +674,26 @@ impl Xlsb {
                     {
                         return Err(invalid("legend", "duplicate position"));
                     }
+                },
+                (Kind::Chart, key) => {
+                    let (i, spec) = formatting::PROPS
+                        .iter()
+                        .enumerate()
+                        .find(|(_, p)| p.name.eq_ignore_ascii_case(key))
+                        .ok_or_else(|| {
+                            error(Code::UnsupportedProperty, "unsupported chart property")
+                                .with_property_wire(key.to_owned())
+                        })?;
+                    if !assigned.insert(i) {
+                        return Err(invalid(spec.name, "duplicate chart property"));
+                    }
+                    v.with_coerced(spec.ty, |value| {
+                        if value.is_none() {
+                            return Err(invalid(spec.name, "a chart format needs a value"));
+                        }
+                        formatting::assign(formatting.get_or_insert_default(), spec.name, value)
+                    })
+                    .map_err(|e| e.with_property_wire(spec.name))?;
                 },
                 (Kind::Axis, "min" | "max") => {
                     let value = if v.is_null() {
@@ -726,6 +749,9 @@ impl Xlsb {
             }
             if let Some(legend) = legend {
                 edit.set_legend(legend)?;
+            }
+            if let Some(change) = formatting {
+                edit.format(&change)?;
             }
             if (min.is_some() || max.is_some())
                 && let Some(a) = axis
