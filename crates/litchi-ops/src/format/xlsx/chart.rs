@@ -1312,18 +1312,12 @@ impl Xlsx {
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                    let (_, entry) = shared::axis::TABLE
-                        .resolve(key.as_str())
-                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                    let entry = shared::axis::resolve(key.as_str())?;
                     let name = entry.spec.name;
-                    shared::axis::input(entry).prepare(
-                        Operation::Set,
-                        value,
-                        |setter, scalar| {
-                            staged.add(scalar_text_bytes(scalar), name)?;
-                            edit.set_axis(axis, setter, scalar)
-                        },
-                    )?;
+                    entry.prepare(Operation::Set, value, |setter, scalar| {
+                        staged.add(scalar_text_bytes(scalar), name)?;
+                        edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
+                    })?;
                 },
             }
         }

@@ -404,7 +404,7 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 }
 
-const fn sorted<const N: usize>(names: [&str; N]) -> [usize; N] {
+pub(crate) const fn sorted<const N: usize>(names: [&str; N]) -> [usize; N] {
     let mut order = [0; N];
     let mut i = 0;
     while i < N {
@@ -436,7 +436,7 @@ const fn sorted<const N: usize>(names: [&str; N]) -> [usize; N] {
     order
 }
 
-const fn compare(a: &str, b: &str) -> i8 {
+pub(crate) const fn compare(a: &str, b: &str) -> i8 {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut i = 0;
     while i < a.len() && i < b.len() {

@@ -107,6 +107,22 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &{
     props
 };
 
+/// Legacy axis shortcuts precede the additional classic axis fields.
+pub(super) fn axis_key(name: &str) -> Option<(usize, &'static PropSpec)> {
+    const ORDER: [usize; CHART_PROPS.len()] = shared::axis::order(CHART_PROPS);
+    let index = shared::axis::lookup(CHART_PROPS, &ORDER, name)?;
+    let slot = match CHART_KEYS.get(index) {
+        Some(ChartKey::CatTitle) => 0,
+        Some(ChartKey::AxisTitle) => 1,
+        Some(ChartKey::AxisMin) => 2,
+        Some(ChartKey::AxisMax) => 3,
+        Some(ChartKey::MajorUnit) => 4,
+        Some(_) => return None,
+        None => 5 + index - CHART_KEYS.len(),
+    };
+    Some((slot, &CHART_PROPS[index]))
+}
+
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
     &[

@@ -4,49 +4,76 @@ use super::{
     ValueType, gridline, invalid, rgb, text_value,
 };
 use crate::node::Value;
-use crate::registry::{Access, Constraint, Entry, Table};
+use crate::registry::{self, Access, Entry};
 use litchi_drawingml::chart::{
     axis::{AxisCrossBetween, AxisCrossMode, BuiltInUnit},
     edit::AxisChange as Change,
     types::{AxisOrientation, AxisPosition, TickLabelPosition, TickMark},
 };
 
-const fn property(name: &'static str, ty: ValueType) -> Entry<&'static str> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::Set(name),
-        constraint: Constraint::None,
-        clear: matches!(name.as_bytes(), b"title" | b"min" | b"max"),
-    }
+const fn property(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut spec = PropSpec::new(name, ty);
+    spec.access.set = true;
+    spec.admission.clear = matches!(name.as_bytes(), b"title" | b"min" | b"max");
+    spec
 }
 
-pub(crate) const TABLE: Table<&str, 21, 0> = Table::new(
-    [
-        Entry::read(PropSpec::new("role", ValueType::Text)),
-        property("title", ValueType::Text),
-        property("min", ValueType::Number),
-        property("max", ValueType::Number),
-        property("visible", ValueType::Bool),
-        property("majorGridlines", ValueType::Bool),
-        property("minorGridlines", ValueType::Bool),
-        property("majorUnit", ValueType::Number),
-        property("minorUnit", ValueType::Number),
-        property("format", ValueType::Text),
-        property("logBase", ValueType::Number),
-        property("labelRotation", ValueType::Number),
-        property("dispUnits", ValueType::Text),
-        Entry::read(PropSpec::new("axisMin", ValueType::Number)),
-        Entry::read(PropSpec::new("axisMax", ValueType::Number)),
-        Entry::read(PropSpec::new("axisNumFmt", ValueType::Text)),
-        Entry::read(PropSpec::new("axisOrientation", ValueType::Text)),
-        Entry::read(PropSpec::new("axisTitle", ValueType::Text)),
-        Entry::read(PropSpec::new("axisFont", ValueType::Text)),
-        Entry::read(PropSpec::new("labelOffset", ValueType::Number)),
-        Entry::read(PropSpec::new("tickLabelSkip", ValueType::Number)),
-    ],
-    [],
-);
-pub(crate) const PROPS: &[PropSpec] = &TABLE.readable();
+pub(crate) const PROPS: &[PropSpec] = &[
+    PropSpec::new("role", ValueType::Text),
+    property("title", ValueType::Text),
+    property("min", ValueType::Number),
+    property("max", ValueType::Number),
+    property("visible", ValueType::Bool),
+    property("majorGridlines", ValueType::Bool),
+    property("minorGridlines", ValueType::Bool),
+    property("majorUnit", ValueType::Number),
+    property("minorUnit", ValueType::Number),
+    property("format", ValueType::Text),
+    property("logBase", ValueType::Number),
+    property("labelRotation", ValueType::Number),
+    property("dispUnits", ValueType::Text),
+    PropSpec::new("axisMin", ValueType::Number),
+    PropSpec::new("axisMax", ValueType::Number),
+    PropSpec::new("axisNumFmt", ValueType::Text),
+    PropSpec::new("axisOrientation", ValueType::Text),
+    PropSpec::new("axisTitle", ValueType::Text),
+    PropSpec::new("axisFont", ValueType::Text),
+    PropSpec::new("labelOffset", ValueType::Number),
+    PropSpec::new("tickLabelSkip", ValueType::Number),
+];
+
+/// Use the registry's case-insensitive order over the existing read table.
+pub(crate) const fn order<const N: usize>(props: &[PropSpec]) -> [usize; N] {
+    let mut names = [""; N];
+    let mut i = 0;
+    while i < N {
+        names[i] = props[i].name;
+        i += 1;
+    }
+    registry::sorted(names)
+}
+
+pub(crate) fn lookup(props: &[PropSpec], order: &[usize], name: &str) -> Option<usize> {
+    let k = order
+        .binary_search_by(|&i| registry::compare(props[i].name, name).cmp(&0))
+        .ok()?;
+    Some(order[k])
+}
+
+pub(crate) fn resolve(name: &str) -> Result<Entry<usize>> {
+    const ORDER: [usize; PROPS.len()] = order(PROPS);
+    let i = lookup(PROPS, &ORDER, name).ok_or_else(|| {
+        Error::new(Code::UnsupportedProperty, "the axis has no such property")
+            .with_property_wire(name.to_owned())
+    })?;
+    let spec = PROPS[i];
+    let mut entry = Entry::read(spec);
+    if spec.access.set {
+        entry.access = Access::Set(i);
+    }
+    entry.clear = spec.admission.clear;
+    Ok(input(&entry))
+}
 
 pub(crate) const CHART: &[PropSpec] = &[
     PropSpec::new("catAxisVisible", ValueType::Bool),

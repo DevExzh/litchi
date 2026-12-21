@@ -465,8 +465,8 @@ impl Xlsb {
         let mut max = None;
         let mut interval = None;
         let mut changes = Vec::new();
-        let mut seen = [false; 5];
-        // majorUnit is admitted and charged by the axis edit below.
+        let mut seen = crate::format::chart::Assigned::default();
+        // The single majorUnit path accounts for staged bytes in the plot editor.
         if props.len() != 1
             || !props
                 .iter()
@@ -475,11 +475,19 @@ impl Xlsb {
             appearance::check_staged(props, size_of_val(&titles), limits, FileFormat::Xlsb)?;
         }
         for (key, value) in props.iter() {
-            let name = key.as_str();
-            if let Some(spec) = crate::format::chart::axis::CHART
-                .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(name))
-            {
+            let (slot, spec) = super::chart::axis_key(key.as_str()).ok_or_else(|| {
+                error(
+                    Code::InvalidArgument,
+                    "set chart axis properties separately from other chart options",
+                )
+            })?;
+            if !seen.insert(slot) {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "duplicate chart axis property",
+                ));
+            }
+            if slot >= 5 || (slot == 4 && props.len() != 1) {
                 value.with_coerced(crate::format::chart::axis::input_type(*spec), |scalar| {
                     crate::format::chart::axis::chart_changes(
                         &mut changes,
@@ -489,21 +497,6 @@ impl Xlsb {
                     )
                 })?;
                 continue;
-            }
-            let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
-                .iter()
-                .position(|v| v.eq_ignore_ascii_case(name))
-            else {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "set chart axis properties separately from other chart options",
-                ));
-            };
-            if std::mem::replace(&mut seen[slot], true) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "duplicate chart axis property",
-                ));
             }
             if slot < 2 {
                 let current = axis(if slot == 0 {
@@ -541,17 +534,6 @@ impl Xlsb {
                     ));
                 }
                 if slot == 4 {
-                    if props.len() != 1 {
-                        value.with_coerced(crate::value::ValueType::Number, |scalar| {
-                            crate::format::chart::axis::chart_changes(
-                                &mut changes,
-                                Some(summary),
-                                "majorUnit",
-                                scalar,
-                            )
-                        })?;
-                        continue;
-                    }
                     let at = summary
                         .axes
                         .iter()
@@ -647,14 +629,9 @@ impl Xlsb {
             _ => return Ok(None),
         };
         if kind == Kind::Chart
-            && props.iter().any(|(key, _)| {
-                ["axisTitle", "catTitle", "axisMin", "axisMax", "majorUnit"]
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(key.as_str()))
-                    || crate::format::chart::axis::CHART
-                        .iter()
-                        .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
-            })
+            && props
+                .iter()
+                .any(|(key, _)| super::chart::axis_key(key.as_str()).is_some())
         {
             return self
                 .set_chart_axes(node.sheet_position(), item, props, limits)
@@ -703,16 +680,14 @@ impl Xlsb {
             };
             match (kind, k.as_str()) {
                 (Kind::Axis, name) if !matches!(name, "title" | "min" | "max") => {
-                    let (_, entry) = crate::format::chart::axis::TABLE.resolve(name)?;
+                    let entry = crate::format::chart::axis::resolve(name)?;
                     let a = summary
                         .axes
                         .get(item.child as usize)
                         .ok_or_else(|| invalid("axis", "missing axis"))?;
-                    crate::format::chart::axis::input(entry).prepare(
-                        Operation::Set,
-                        v,
-                        |key, scalar| extra.set_axis(a, key, scalar),
-                    )?;
+                    entry.prepare(Operation::Set, v, |key, scalar| {
+                        extra.set_axis(a, crate::format::chart::axis::PROPS[key].name, scalar)
+                    })?;
                 },
                 (Kind::Chart | Kind::Axis, "title") => {
                     if title.replace(text()?).is_some() {

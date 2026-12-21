@@ -819,11 +819,9 @@ impl Docx {
                     .axes
                     .get(child as usize)
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
-                let (_, entry) = shared::axis::TABLE
-                    .resolve(key.as_str())
-                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-                shared::axis::input(entry).prepare(Operation::Set, value, |setter, scalar| {
-                    edit.set_axis(axis, setter, scalar)
+                let entry = shared::axis::resolve(key.as_str())?;
+                entry.prepare(Operation::Set, value, |setter, scalar| {
+                    edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                 })?;
             }
         }
