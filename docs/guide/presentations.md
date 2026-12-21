@@ -120,8 +120,11 @@ column. Opening **Edit Data** can therefore show different labels.
 Pie and doughnut charts can have a separate fill or outline for each slice.
 Those point styles override series transparency and outline settings.
 
-Appending a series or assigning `secondaryAxis` requires a
-chart that can be rebuilt without losing formatting.
+Appending a series or assigning `secondaryAxis` requires a chart that can be
+rebuilt without losing formatting. Set `secondaryAxis=2,4` to move the
+second and fourth series to the secondary scale. Use `series2` for just the
+second series, `true` for the last series or `none` to move every series
+back to the primary scale.
 
 ## Photo albums in binary PowerPoint files
 

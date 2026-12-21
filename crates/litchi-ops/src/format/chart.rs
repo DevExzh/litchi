@@ -2340,44 +2340,12 @@ pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
     let chart =
         litchi_drawingml::chart::reader::read(xml, &litchi_drawingml::chart::Limits::DEFAULT)
             .ok()?;
-    let summary = Summary::of(chart.clone());
-    let variant = summary.variant?;
-    let mut spec = Spec::new(variant).with_binding(Binding::sheet("Sheet1"));
-    if let Some(title) = &summary.title {
-        spec = spec.with_title(title.clone());
-    }
-    if let Some(categories) = summary.categories() {
-        spec = spec.with_categories(categories.iter().cloned());
-    }
-    for series in &summary.series {
-        spec = spec.with_series(Series::new(
-            series.name.clone().unwrap_or_default(),
-            series.values.clone(),
-        ));
-    }
-    for (i, s) in chart
-        .plot_area
-        .type_groups
-        .iter()
-        .flat_map(|g| &g.common().series)
-        .enumerate()
-    {
-        if let Some(sizes) = &s.bubble_sizes {
-            spec = spec.with_bubble_sizes(i, sizes.values.clone(), None);
-        }
-    }
-    if summary
-        .axes
-        .iter()
-        .filter(|a| a.role == Role::Value)
-        .count()
-        > 1
-    {
-        spec = summary
-            .spec()?
-            .clone()
-            .with_binding(Binding::sheet("Sheet1"));
-    }
+    // Recover series order and axis membership exactly as for a rebuild.
+    // Only the data and worksheet layout are needed for the embedded file.
+    let spec = Spec::of(&chart)
+        .ok()?
+        .with_appearance(Appearance::default())
+        .with_binding(Binding::sheet("Sheet1"));
     let rebuilt = spec.to_chart().ok()?;
     if !same_references(&chart, &rebuilt) {
         return None;
