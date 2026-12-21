@@ -7,6 +7,9 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+#[path = "build/native.rs"]
+mod native;
+
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
 
@@ -290,8 +293,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_pages_section_projection_provenance(proto_directory, buffa_projection_directory)?;
     enforce_table_info_projection_provenance(proto_directory, buffa_projection_directory)?;
 
+    println!("cargo:rerun-if-changed=build/native.rs");
+    native::generate(proto_directory, &proto_files)?;
     prost_build::Config::new()
-        .include_file("iwa_protos.rs")
+        .include_file("legacy_iwa_protos.rs")
         .compile_protos(&proto_files, &[proto_directory])?;
 
     // Keep the archive-header sidecar isolated from format projections. Prost

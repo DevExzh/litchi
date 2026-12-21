@@ -33,14 +33,60 @@ const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
 /// Generated source is kept behind one audited boundary so workspace lints
 /// continue to apply to every hand-written item in this crate.
 #[doc(hidden)]
-mod generated {
+mod legacy_generated {
     #![allow(
         dead_code,
         unreachable_pub,
         reason = "prost-build output is generated from the native IWA schemas."
     )]
 
+    include!(concat!(env!("OUT_DIR"), "/legacy_iwa_protos.rs"));
+}
+
+/// A numeric enum value without a corresponding native schema variant.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct UnknownEnumValue(pub i32);
+
+impl std::fmt::Display for UnknownEnumValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown enumeration value {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownEnumValue {}
+
+#[cfg(test)]
+mod generated {
+    #![allow(
+        dead_code,
+        deprecated,
+        unused_qualifications,
+        unused_variables,
+        unused_mut,
+        unused_imports,
+        unreachable_pub,
+        clippy::all,
+        reason = "Generated implementations share a uniform message template."
+    )]
     include!(concat!(env!("OUT_DIR"), "/iwa_protos.rs"));
+}
+
+#[doc(hidden)]
+pub use prost::DecodeError;
+
+#[doc(hidden)]
+pub trait Message: Sized {
+    fn decode_from_slice(bytes: &[u8]) -> Result<Self, DecodeError>;
+    fn encode_to_vec(&self) -> Vec<u8>;
+}
+
+impl<M: prost::Message + Default> Message for M {
+    fn decode_from_slice(bytes: &[u8]) -> Result<Self, DecodeError> {
+        M::decode(bytes)
+    }
+    fn encode_to_vec(&self) -> Vec<u8> {
+        prost::Message::encode_to_vec(self)
+    }
 }
 
 /// Private Buffa eager/lazy view projection for the archive-header adapter.
@@ -1918,7 +1964,7 @@ pub mod keynote_slide_background_codec;
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain
 // available to the private include above for wire-schema completeness, but do
 // not form part of the supported raw-protobuf surface.
-pub use generated::{kn, tn, tp, tsa, tsce, tsch, tsd, tsk, tsp, tss, tst, tswp};
+pub use legacy_generated::{kn, tn, tp, tsa, tsce, tsch, tsd, tsk, tsp, tss, tst, tswp};
 
 #[cfg(test)]
 mod tests {
@@ -1933,6 +1979,8 @@ mod tests {
             should_merge: Some(true),
         };
         let encoded = input.encode_to_vec();
+        let native = super::generated::tsp::ArchiveInfo::decode_from_slice(&encoded).unwrap();
+        assert_eq!(native.encode_to_vec(), encoded);
         let decoded = super::tsp::ArchiveInfo::decode(encoded.as_slice())?;
         assert_eq!(decoded, input);
         Ok(())
