@@ -121,6 +121,22 @@ fn read_registry() -> Registry {
             }
         }
     }
+    // PPT contributes subsets before PPTX. Keep the published PPTX order
+    // when combining their tokens into a single property vocabulary.
+    if let Some(pptx) = format_element_properties.get("pptx") {
+        for name in ["autoFit", "slideSize"] {
+            if let Some(domain) = pptx.values().find_map(|props| props.get(name)) {
+                let property = properties.get_mut(name).expect("registered PPTX property");
+                property.tokens.sort_by_key(|t| {
+                    domain
+                        .tokens
+                        .iter()
+                        .position(|v| v == t)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
+    }
     for (name, formats) in NODE_TYPES {
         let kind = kinds.entry((*name).to_owned()).or_default();
         kind.formats
@@ -461,21 +477,10 @@ fn token_enums(registry: &Registry) -> (BTreeMap<String, Vec<String>>, BTreeMap<
     let mut by_tokens = BTreeMap::<Vec<String>, Vec<String>>::new();
     for (name, property) in &registry.properties {
         if has_tokens(property) {
-            // The PPT subsets must preserve the published PPTX enum order.
-            let mut tokens = property.tokens.clone();
-            if matches!(name.as_str(), "autoFit" | "slideSize")
-                && let Some(pptx) = registry.format_element_properties.get("pptx")
-                && let Some(domain) = pptx.values().find_map(|props| props.get(name))
-            {
-                tokens.sort_by_key(|t| {
-                    domain
-                        .tokens
-                        .iter()
-                        .position(|v| v == t)
-                        .unwrap_or(usize::MAX)
-                });
-            }
-            by_tokens.entry(tokens).or_default().push(name.clone());
+            by_tokens
+                .entry(property.tokens.clone())
+                .or_default()
+                .push(name.clone());
         }
     }
     let mut enums = BTreeMap::<String, Vec<String>>::new();
