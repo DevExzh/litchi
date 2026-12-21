@@ -42,8 +42,8 @@ pub(crate) struct ListItemInfo {
     content_start: usize,
     /// Whether owner metadata or literal text identified the list.
     origin: ListOrigin,
-    /// Spaces before the marker when the owner computed them; otherwise
-    /// `level` times the configured list indent.
+    /// Explicit marker column for DOC and ODT. DOCX uses rendered parents
+    /// and textual fallback uses the configured indentation.
     indent: Option<usize>,
 }
 
@@ -66,11 +66,15 @@ enum ListType {
 }
 
 /// Block semantics that CommonMark can represent without inferring content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum ParagraphBlock {
     Normal,
     Quote,
-    Code,
+    #[cfg_attr(
+        not(feature = "docx"),
+        expect(dead_code, reason = "only DOCX exposes code paragraph styles")
+    )]
+    Code(String),
 }
 
 impl ListItemInfo {
@@ -221,6 +225,14 @@ struct RunFormatting {
     vertical_pos: Option<litchi_core::VerticalPosition>,
 }
 
+#[cfg(feature = "docx")]
+struct DocxLevel {
+    level: usize,
+    column: usize,
+    number: Option<u32>,
+    parenthesis: bool,
+}
+
 /// Low-level writer for efficient Markdown generation.
 ///
 /// This struct provides optimized methods for writing Markdown elements
@@ -228,6 +240,12 @@ struct RunFormatting {
 pub(super) struct MarkdownWriter {
     /// The output buffer
     buffer: String,
+    /// First byte of prose after any structural indentation and marker.
+    text_start: usize,
+    /// Normalized style and opening fence offset of the current code run.
+    code_run: Option<(String, usize)>,
+    #[cfg(feature = "docx")]
+    docx_levels: Vec<DocxLevel>,
     /// Current options
     options: MarkdownOptions,
     /// Whether the current physical block is an ATX heading.
@@ -635,6 +653,10 @@ impl MarkdownWriter {
         Self {
             buffer: String::with_capacity(4096), // Pre-allocate reasonable size
             options,
+            text_start: 0,
+            code_run: None,
+            #[cfg(feature = "docx")]
+            docx_levels: Vec::new(),
             in_heading: false,
             has_inline_content: false,
             previous_text_ended_in_cr: false,
@@ -683,7 +705,7 @@ impl MarkdownWriter {
             // These built-in and common producer style IDs denote verbatim
             // source.  No language is exposed by the semantic model, so emit
             // an unannotated fenced block.
-            "code" | "codeblock" | "preformatted" => ParagraphBlock::Code,
+            "code" | "codeblock" | "preformatted" | "wbcode" => ParagraphBlock::Code(normalized),
             _ => ParagraphBlock::Normal,
         }
     }
@@ -707,15 +729,31 @@ impl MarkdownWriter {
         }
     }
 
-    fn write_code_block(&mut self, text: &str) {
+    fn write_code_block(&mut self, style: String, text: &str) {
+        if self.code_run.as_ref().is_some_and(|(id, _)| id != &style) {
+            self.finish_code_block();
+        }
+        if self.code_run.is_none() {
+            self.code_run = Some((style, self.buffer.len()));
+            self.buffer.push_str("~~~\n");
+        }
         let text = self.normalize_line_endings(text);
-        let text = text.as_ref();
-        let required = code_delimiter_len(text, b'~').max(3);
-        self.buffer.extend(std::iter::repeat_n('~', required));
-        self.buffer.push('\n');
-        self.buffer.push_str(text);
+        self.buffer.push_str(&text);
         if !text.ends_with('\n') {
             self.buffer.push('\n');
+        }
+        self.previous_text_ended_in_cr = false;
+    }
+
+    fn finish_code_block(&mut self) {
+        let Some((_, start)) = self.code_run.take() else {
+            return;
+        };
+        // Widen the opening fence at most once, even for a long sequence
+        // with successively longer runs of tildes.
+        let required = code_delimiter_len(&self.buffer[start + 4..], b'~').max(3);
+        if required > 3 {
+            self.buffer.insert_str(start, &"~".repeat(required - 3));
         }
         self.buffer.extend(std::iter::repeat_n('~', required));
         self.end_block();
@@ -723,7 +761,9 @@ impl MarkdownWriter {
 
     #[cfg(feature = "docx")]
     fn write_code_list_item(&mut self, list: &ListItemInfo, text: &str) -> Result<()> {
+        let start = self.buffer.len();
         self.write_list_prefix(list)?;
+        let content_start = self.buffer.len();
         let text = self.normalize_line_endings(text);
         // CommonMark folds line endings inside a code span to spaces.
         for (index, line) in text.split(MANUAL_LINE_BREAKS).enumerate() {
@@ -751,14 +791,40 @@ impl MarkdownWriter {
             }
             self.buffer.extend(std::iter::repeat_n('`', width));
         }
-        self.end_block();
+        self.end_docx_item(list, start, content_start);
         Ok(())
     }
 
-    fn paragraph_style(
-        para: &Paragraph,
-        #[cfg(feature = "docx")] list: Option<&ListItemInfo>,
-    ) -> Result<(ParagraphBlock, Option<u8>)> {
+    #[cfg(feature = "docx")]
+    fn end_docx_item(&mut self, list: &ListItemInfo, start: usize, content_start: usize) {
+        // Decide after projecting images, links, notes and deleted runs.
+        let empty =
+            list.list_type != ListType::Label && self.buffer[content_start..].trim().is_empty();
+        // The provisional marker sits above the previous path. Dropping
+        // it restores the enclosing items and their ordered delimiters.
+        let current = self.docx_levels.pop();
+        if empty && list.list_type == ListType::Unordered {
+            self.buffer.truncate(start);
+        } else {
+            if let Some(current) = current {
+                self.docx_levels
+                    .retain(|parent| parent.level < current.level);
+                self.docx_levels.push(current);
+            }
+            if !empty {
+                self.end_block();
+                return;
+            }
+            // Keep the number. A blank line after an empty marker
+            // would detach its first child in CommonMark.
+            self.buffer.truncate(content_start - 1);
+            self.buffer.push('\n');
+        }
+        self.reset_block();
+        self.text_start = self.buffer.len();
+    }
+
+    fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
         let (block, level) = match para {
             #[cfg(feature = "doc")]
             Paragraph::Doc(paragraph) => (
@@ -772,13 +838,7 @@ impl MarkdownWriter {
             Paragraph::Docx(paragraph) => {
                 let style = paragraph.style_id()?;
                 let id = style.as_deref();
-                let block = if id == Some("WBCode")
-                    && list.is_some_and(|item| item.list_type == ListType::Label)
-                {
-                    ParagraphBlock::Code
-                } else {
-                    id.map_or(ParagraphBlock::Normal, Self::block_from_style_id)
-                };
+                let block = id.map_or(ParagraphBlock::Normal, Self::block_from_style_id);
                 (block, id.and_then(Self::heading_level_from_style_id))
             },
             #[cfg(feature = "rtf")]
@@ -835,12 +895,43 @@ impl MarkdownWriter {
         }
     }
 
-    fn end_block(&mut self) {
+    fn protect_indentation(&mut self) {
+        // Check the assembled prose once, so whitespace split across runs
+        // cannot become indented code or widen a list marker's padding.
+        if let Some(text) = self.buffer.get(self.text_start..)
+            && text.starts_with([' ', '\t'])
+        {
+            let rest = text.trim_start_matches([' ', '\t']);
+            if rest.is_empty() {
+                return;
+            }
+            if (self.text_start > 0 && self.buffer.as_bytes()[self.text_start - 1] == b' ')
+                || text.len() - rest.len() >= 4
+                || text[..text.len() - rest.len()].contains('\t')
+            {
+                let entity = if text.starts_with('\t') {
+                    "&#9;"
+                } else {
+                    "&#32;"
+                };
+                self.buffer
+                    .replace_range(self.text_start..self.text_start + 1, entity);
+            }
+        }
+    }
+
+    fn reset_block(&mut self) {
         self.previous_text_ended_in_cr = false;
         self.pending_breaks.clear();
         self.has_inline_content = false;
         self.in_heading = false;
+    }
+
+    fn end_block(&mut self) {
+        self.protect_indentation();
+        self.reset_block();
         self.buffer.push_str("\n\n");
+        self.text_start = self.buffer.len();
     }
 
     #[cfg(feature = "doc")]
@@ -856,7 +947,25 @@ impl MarkdownWriter {
     }
 
     fn flush_breaks(&mut self) {
-        self.buffer.push_str(&self.pending_breaks);
+        if self.pending_breaks.is_empty() {
+            return;
+        }
+        // Two manual breaks start another Markdown paragraph. Its content
+        // still belongs to the same list item in Word.
+        if let Some(last) = self.pending_breaks.rfind('\n')
+            && self.pending_breaks[..last].contains('\n')
+        {
+            self.protect_indentation();
+            self.buffer.push_str(&self.pending_breaks[..=last]);
+            #[cfg(feature = "docx")]
+            if let Some(item) = self.docx_levels.last() {
+                self.buffer.extend(std::iter::repeat_n(' ', item.column));
+            }
+            self.text_start = self.buffer.len();
+            self.buffer.push_str(&self.pending_breaks[last + 1..]);
+        } else {
+            self.buffer.push_str(&self.pending_breaks);
+        }
         self.pending_breaks.clear();
     }
 
@@ -1009,6 +1118,48 @@ impl MarkdownWriter {
         self.write_normalized_literal(&text[start..]);
     }
 
+    #[cfg(feature = "docx")]
+    fn write_docx_prefix(&mut self, item: &ListItemInfo) -> Result<()> {
+        let depth = self
+            .docx_levels
+            .partition_point(|parent| parent.level < item.level);
+        let (parents, displaced) = self.docx_levels.split_at(depth);
+        let indent = parents.last().map_or(0, |parent| parent.column);
+        let column = indent + item.marker.len() + 1;
+        let number = item
+            .marker
+            .strip_suffix('.')
+            .and_then(|n| n.parse::<u32>().ok());
+        // CommonMark ignores the numbers after the first item. Switch
+        // delimiters on a restart so the new list has its own start value.
+        let parenthesis = displaced
+            .first()
+            .is_some_and(|prev| match (prev.number, number) {
+                (Some(before), Some(next)) => prev.parenthesis ^ (before + 1 != next),
+                _ => false,
+            });
+        if !self.in_heading {
+            self.docx_levels.push(DocxLevel {
+                level: item.level,
+                column,
+                number,
+                parenthesis,
+            });
+        }
+        self.buffer
+            .try_reserve(column)
+            .map_err(|source| super::allocation("Markdown list output", source))?;
+        self.buffer.extend(std::iter::repeat_n(' ', indent));
+        self.buffer.push_str(&item.marker);
+        if parenthesis {
+            self.buffer.pop();
+            self.buffer.push(')');
+        }
+        self.buffer.push(' ');
+        self.text_start = self.buffer.len();
+        Ok(())
+    }
+
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
         #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
         if list_info.list_type == ListType::Label {
@@ -1018,13 +1169,16 @@ impl MarkdownWriter {
                     .map_err(|source| super::allocation("Markdown list output", source))?;
                 self.buffer.extend(std::iter::repeat_n(' ', spaces));
             }
+            self.text_start = self.buffer.len();
             self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
         }
         let spaces = match list_info.indent {
             Some(spaces) => spaces,
-            // Word's deepest numbered headings share Markdown's sixth rank.
-            None if self.in_heading && list_info.level >= 6 => 0,
+            #[cfg(feature = "docx")]
+            None if list_info.origin == ListOrigin::Semantic => {
+                return self.write_docx_prefix(list_info);
+            },
             None => list_info
                 .level
                 .checked_mul(self.options.list_indent)
@@ -1057,6 +1211,7 @@ impl MarkdownWriter {
         self.buffer.extend(std::iter::repeat_n(' ', spaces));
         self.buffer.push_str(&marker);
         self.buffer.push(' ');
+        self.text_start = self.buffer.len();
         Ok(())
     }
 
@@ -1133,27 +1288,29 @@ impl MarkdownWriter {
         if resolved_list.is_none() {
             self.reject_unresolved_list(para)?;
         }
-        #[cfg(feature = "doc")]
-        let paragraph_start = self.buffer.len();
-        let (block, heading_level) = Self::paragraph_style(
-            para,
-            #[cfg(feature = "docx")]
-            resolved_list,
-        )?;
+        let (block, heading_level) = Self::paragraph_style(para)?;
         #[cfg(feature = "docx")]
-        let resolved_list = if block == ParagraphBlock::Code
-            && let Some(label) = resolved_list.filter(|item| item.list_type == ListType::Label)
+        if resolved_list.is_none_or(|list| list.list_type == ListType::Label)
+            || heading_level.is_some()
+            || block == ParagraphBlock::Quote
         {
-            // A literal prefix belongs outside the verbatim source.
-            if !label.marker.is_empty() {
-                self.write_literal(label.marker.trim_end());
-                self.end_block();
-            }
-            None
-        } else {
-            resolved_list
-        };
-        if block == ParagraphBlock::Code {
+            self.docx_levels.clear();
+        }
+        if let ParagraphBlock::Code(style) = block {
+            #[cfg(feature = "docx")]
+            let resolved_list = if let Some(label) =
+                resolved_list.filter(|item| item.list_type == ListType::Label)
+            {
+                // A visible literal label separates two runs of code.
+                if !label.marker.trim().is_empty() {
+                    self.finish_code_block();
+                    self.write_literal(label.marker.trim_end());
+                    self.end_block();
+                }
+                None
+            } else {
+                resolved_list
+            };
             #[cfg(feature = "docx")]
             if let Paragraph::Docx(paragraph) = para
                 && (resolved_list.is_some()
@@ -1161,9 +1318,10 @@ impl MarkdownWriter {
             {
                 let text = docx_code_text(paragraph, projection)?;
                 if let Some(list) = resolved_list {
+                    self.finish_code_block();
                     return self.write_code_list_item(list, &text);
                 }
-                self.write_code_block(&text);
+                self.write_code_block(style, &text);
                 return Ok(());
             }
             #[cfg(feature = "doc")]
@@ -1171,7 +1329,7 @@ impl MarkdownWriter {
                 && let Paragraph::Doc(paragraph) = para
             {
                 let text = doc_code_text(doc, paragraph)?;
-                self.write_code_block(&text);
+                self.write_code_block(style, &text);
                 return Ok(());
             }
             let text = displayed_paragraph_text(para)?;
@@ -1181,11 +1339,15 @@ impl MarkdownWriter {
             } else {
                 text
             };
-            self.write_code_block(&text);
+            self.write_code_block(style, &text);
             return Ok(());
         }
+        self.finish_code_block();
+        #[cfg(any(feature = "doc", feature = "docx"))]
+        let paragraph_start = self.buffer.len();
         if block == ParagraphBlock::Quote {
             self.buffer.push_str("> ");
+            self.text_start = self.buffer.len();
         }
         if let Some(level) = explicit_heading_level.or(heading_level) {
             self.in_heading = true;
@@ -1316,9 +1478,17 @@ impl MarkdownWriter {
             if let Some(list_info) = resolved_list {
                 self.write_list_prefix(list_info)?;
             }
+            let content_start = self.buffer.len();
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
-            self.end_block();
+            if let Some(list) = resolved_list {
+                self.end_docx_item(list, paragraph_start, content_start);
+                if block == ParagraphBlock::Quote {
+                    self.docx_levels.clear();
+                }
+            } else {
+                self.end_block();
+            }
             return Ok(());
         }
 
@@ -1741,25 +1911,31 @@ impl MarkdownWriter {
     /// Close any currently open formatting.
     /// This should be called at paragraph boundaries to ensure clean output.
     fn close_formatting(&mut self) {
-        if !(self.current_bold || self.current_italic || self.current_strikethrough) {
-            return;
-        }
-        // Spaces between equally styled runs stay inside the span. Only at
-        // its end do we know which whitespace must follow the delimiters.
-        // Inserting at the same position closes the innermost marker first.
+        // Close the innermost marker first. Spaces between equally styled
+        // runs stay inside the span, trailing whitespace follows the markers.
+        let markers = match (
+            self.current_bold,
+            self.current_italic,
+            self.current_strikethrough,
+        ) {
+            (false, false, false) => return,
+            (true, false, false) => "**",
+            (false, true, false) => "*",
+            (true, true, false) => "***",
+            (false, false, true) => "~~",
+            (true, false, true) => "~~**",
+            (false, true, true) => "~~*",
+            (true, true, true) => "~~***",
+        };
         let end = self.buffer.trim_end().len();
-        if self.current_bold {
-            self.buffer.insert_str(end, "**");
-            self.current_bold = false;
+        if end == self.buffer.len() {
+            self.buffer.push_str(markers);
+        } else {
+            self.buffer.insert_str(end, markers);
         }
-        if self.current_italic {
-            self.buffer.insert(end, '*');
-            self.current_italic = false;
-        }
-        if self.current_strikethrough {
-            self.buffer.insert_str(end, "~~");
-            self.current_strikethrough = false;
-        }
+        self.current_bold = false;
+        self.current_italic = false;
+        self.current_strikethrough = false;
     }
 
     /// Apply formatting changes by closing/opening markers as needed.
@@ -1991,30 +2167,6 @@ impl MarkdownWriter {
         }
     }
 
-    // A tab or four spaces before the opening marker would start an
-    // indented code block. Count leading spaces split across runs too.
-    fn write_emphasis_whitespace(&mut self, mut whitespace: &str, at_line_start: bool) {
-        if at_line_start && whitespace.starts_with([' ', '\t']) {
-            let previous = self
-                .buffer
-                .bytes()
-                .rev()
-                .take(3)
-                .take_while(|&b| b == b' ')
-                .count();
-            let rest = whitespace.trim_start_matches(' ');
-            if previous + (whitespace.len() - rest.len()) >= 4 || rest.starts_with('\t') {
-                self.buffer.push_str(if whitespace.starts_with('\t') {
-                    "&#9;"
-                } else {
-                    "&#32;"
-                });
-                whitespace = &whitespace[1..];
-            }
-        }
-        self.write_normalized_literal(whitespace);
-    }
-
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
         let changes_style = (
             self.current_bold,
@@ -2050,8 +2202,6 @@ impl MarkdownWriter {
         } else {
             text
         };
-        let at_line_start =
-            !self.in_heading && (!self.has_inline_content || !self.pending_breaks.is_empty());
         if !self.begin_text(text) {
             return;
         }
@@ -2175,7 +2325,7 @@ impl MarkdownWriter {
             if content.len() != text.len() {
                 self.close_formatting();
                 let leading = &text[..text.len() - content.len()];
-                self.write_emphasis_whitespace(leading, at_line_start);
+                self.write_normalized_literal(leading);
                 if content.is_empty() {
                     return;
                 }
@@ -2251,6 +2401,9 @@ impl MarkdownWriter {
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
         #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
+        self.finish_code_block();
+        #[cfg(feature = "docx")]
+        self.docx_levels.clear();
         #[cfg(feature = "odt")]
         #[allow(irrefutable_let_patterns, reason = "ODT can be the only word format")]
         if let Table::Odt(source) = table {
@@ -2646,6 +2799,7 @@ impl MarkdownWriter {
 
     /// Get the final markdown output.
     pub(super) fn finish(mut self) -> String {
+        self.finish_code_block();
         self.close_formatting();
         self.buffer
     }
