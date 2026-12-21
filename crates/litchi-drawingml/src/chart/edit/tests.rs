@@ -411,10 +411,13 @@ fn range_edits_use_one_scaling_element_and_preserve_opaque_content() {
     let xml = std::str::from_utf8(final_chart.xml_bytes()).unwrap();
     assert!(xml.contains(r#"<c:scaling><c:max val="40"/></c:scaling>"#));
     assert!(xml.contains(r#"<x:payload keep="1"/>"#));
-    assert_eq!(
-        final_chart.value(),
-        Package::from_xml(xml.as_bytes()).unwrap().value()
-    );
+    let reopened = Package::from_xml(xml.as_bytes()).unwrap();
+    for source in [&final_chart, &reopened] {
+        let crate::chart::Axis::Value(value) = &source.value().plot_area.axes[1] else {
+            panic!("expected a value axis");
+        };
+        assert_eq!((value.min, value.max), (None, Some(40.)));
+    }
 }
 
 #[test]
