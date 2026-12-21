@@ -118,17 +118,13 @@ pub(crate) struct StyleView {
 
 impl StyleView {
     pub(super) fn of(style: &StyleDefinition) -> Self {
-        let paragraph = style
-            .paragraph_properties()
-            .and_then(|upx| upx.get(2..))
-            .and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
+        let group = style.paragraph_sprms();
+        let paragraph = group.and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
         let character = style
             .character_properties()
             .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
         Self {
-            flags: style
-                .paragraph_properties()
-                .and_then(|p| p.get(2..))
+            flags: group
                 .map(litchi_doc::parts::pap::ParagraphFlags::from_sprm)
                 .unwrap_or_default(),
             paragraph,

@@ -1559,3 +1559,49 @@ fn successive_replay_items_preserve_both_members_of_exclusive_pairs() {
         }
     }
 }
+
+#[test]
+fn style_flags_distinguish_explicit_off_from_inheritance() {
+    let mut builder = Builder::new();
+    // [MS-DOC] 2.6.2, sprmPFWidowControl (0x2431), sprmPFAutoSpaceDN (0x2438).
+    let parent = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Parent")
+                .with_base_style(0)
+                .with_property_sets(vec![vec![0x31, 0x24, 0, 0x38, 0x24, 1], vec![]]),
+        )
+        .unwrap();
+    builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Child")
+                .with_base_style(parent)
+                .with_property_sets(vec![vec![16, 0, 0x38, 0x24, 0], vec![]]),
+        )
+        .unwrap();
+    builder.add_paragraph("Before").unwrap();
+    let file = built(builder);
+    assert_eq!(
+        prop(&file, "/styles/Parent", "widowControl").as_deref(),
+        Some("false")
+    );
+    assert_eq!(prop(&file, "/styles/Child", "widowControl"), None);
+    assert_eq!(
+        prop(&file, "/styles/Child", "autoSpaceDN").as_deref(),
+        Some("false")
+    );
+    let added = file
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("p")
+                .prop(Key::wire("text"), "Child text")
+                .prop(Key::wire("style"), "Child"),
+        )
+        .unwrap();
+    let p = added.path.to_string();
+    let file = reopen(&added.file);
+    assert_eq!(prop(&file, &p, "widowControl").as_deref(), Some("false"));
+    let same = file
+        .set(p.as_str(), props! {Key::wire("widowControl")=>false})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}

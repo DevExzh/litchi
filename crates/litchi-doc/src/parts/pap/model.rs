@@ -93,7 +93,7 @@ impl ParagraphFlags {
     ) -> Self {
         // The stylesheet has already resolved invalid and circular links.
         while let Some(style) = index.and_then(|i| sheet.get(i)) {
-            if let Some(group) = style.paragraph_properties().and_then(|p| p.get(2..)) {
+            if let Some(group) = style.paragraph_sprms() {
                 self.0 |= Self::from_sprm(group).0;
             }
             index = style.base_style;
