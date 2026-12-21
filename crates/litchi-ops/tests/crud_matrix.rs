@@ -1189,6 +1189,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "ods",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
         element: "namedrange",
         fixture: "odf/corpus/calc-two-sheets.ods",
         parent: "/",
