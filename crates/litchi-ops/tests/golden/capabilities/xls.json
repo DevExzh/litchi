@@ -326,6 +326,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "detectedtable",
+          "pathSegment": "<A1>:<A1>"
         }
       ],
       "properties": {
@@ -2551,6 +2555,74 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "xls",
+      "element": "detectedtable",
+      "parent": "sheet",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": false,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/sheet[N]/<A1>:<A1>"
+        ]
+      },
+      "properties": {
+        "source": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "stable": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columns": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataRange": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rowCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columnCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -2574,13 +2646,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "legacy XLS OLE objects are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "detectedtable",
-      "code": "unsupported_capability",
-      "followUp": "header-row table detection in queries",
-      "reason": "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only"
     },
     {
       "subject": "operation",

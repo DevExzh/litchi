@@ -929,7 +929,7 @@ const fn with_gap(
 // `Kind` is shared with the workbook resolver and its discriminants are the
 // indices of the common table.  Rebuild the array in that order so the XLSB
 // resolver can use the local `SPEC` without duplicating the vocabulary.
-static ELEMENTS: [ElementSpec<Kind>; 27] = [
+static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS, None),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS, None),
     with_props(&workbook::SPEC.elements[2], CELL_CAPABILITY_PROPS, None),
@@ -1019,18 +1019,15 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
     ElementSpec {
         ..workbook::SPEC.elements[26]
     },
+    ElementSpec {
+        ..workbook::SPEC.elements[27]
+    },
 ];
 
 // These are the workbook properties whose shared baseline deliberately does
 // not claim a read.  The values are the same gaps as XLSX's table, but the
 // reasons describe the XLSB leaf and its deferred binary parts.
 static GAPS: &[GapSpec] = &[
-    // OfficeCLI's heuristic table node.
-    element_gap(
-        "detectedtable",
-        "header-row table detection in queries",
-        "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
-    ),
     GapSpec {
         subject: Subject::OperationWire {
             verb: "remove",

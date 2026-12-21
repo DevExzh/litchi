@@ -307,7 +307,7 @@ pub(super) fn resolve_sheet_targets(
     let mut seen = HashSet::new();
     let mut matched = false;
     let mut saw_sheet = false;
-    for node in walk {
+    for node in walk.write_targets(Code::UnsupportedElement) {
         let node = node?;
         matched = true;
         match node.element() {
