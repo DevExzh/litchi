@@ -43,7 +43,9 @@ features = [
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
+default = ["odf-encryption", "odf-sign"]
+odf-encryption = ["litchi-odf-common?/encryption"]
+odf-sign = ["litchi-odf-common?/sign"]
 conversion = [
     "doc",
     "docx",
@@ -95,7 +97,7 @@ doc     = [
     "dep:litchi-sign",
     "dep:litchi-vba",
 ]
-sign    = ["dep:litchi-sign", "litchi-ppt?/sign"]
+sign    = ["odf-sign", "dep:litchi-sign", "litchi-ppt?/sign"]
 docx    = [
     "dep:base64",
     "dep:litchi-docx",
@@ -172,6 +174,7 @@ numbers = ["iwork-adapter", "dep:litchi-numbers"]
 iwork-adapter = ["dep:litchi-iwa-archive", "dep:litchi-iwa-detect", "dep:soapberry-zip"]
 
 encryption = [
+    "odf-encryption",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
     "litchi-crypto/ooxml",

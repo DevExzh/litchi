@@ -46,7 +46,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
+default = ["odf-encryption", "odf-sign"]
+odf-encryption = ["litchi-odf-common?/encryption", "litchi-ops?/odf-encryption"]
+odf-sign = ["litchi-odf-common?/sign", "litchi-ops?/odf-sign"]
 conversion = [
     "doc",
     "docx",
@@ -139,6 +141,7 @@ sheet = ["dep:litchi-sheet"]
 # Delimited (CSV/TSV/PRN), SYLK, DIF and fixed-width text workbooks.
 sheet-text = ["sheet", "dep:litchi-sheet-text"]
 sign = [
+    "odf-sign",
     "dep:litchi-sign",
     "litchi-ops?/sign",
     "litchi-opc?/sign",
@@ -147,6 +150,7 @@ sign = [
     "litchi-xlsb?/sign",
 ]
 encryption = [
+    "odf-encryption",
     "dep:litchi-crypto",
     "litchi-docx?/encryption",
     "litchi-ooxml-common?/encryption",

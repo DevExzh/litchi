@@ -29,7 +29,7 @@ Read and write coverage varies by format. See the
 
 ## Installation
 
-Litchi has no default features; enable the formats you need.
+Enable the formats you need. No formats are enabled by default.
 
 ```toml
 [dependencies]
