@@ -2392,6 +2392,37 @@ pub(crate) fn splice_paragraph(
     Ok(Some(output))
 }
 
+/// Remove the mark's rPr only if clearing its last field actually left
+/// it empty. A typed Run cannot represent tracked or extension children.
+/// Return the range of pPr if that container is now empty too.
+pub(crate) fn prune_empty_mark(
+    current: &Paragraph,
+    target: &Paragraph,
+    xml: &mut Vec<u8>,
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+) -> Result<Option<std::ops::Range<usize>>, SpliceError> {
+    let (Some(old), Some(new)) = (&current.mark, &target.mark) else {
+        return Ok(None);
+    };
+    if old == new || **new != Run::default() {
+        return Ok(None);
+    }
+    let fragment = scan(xml, b"p", b"pPr", &[b"rPr"], inherited)?;
+    let Some(parent) = child(&fragment.tree, "pPr")? else {
+        return Ok(None);
+    };
+    let Some(mark) = child(parent, "rPr")? else {
+        return Ok(None);
+    };
+    let plain = |node: &Node| !xml[node.start..node.tag_end].contains(&b'=');
+    if !plain(mark) || removable(mark, Some(&[])).is_err() {
+        return Ok(None);
+    }
+    let empty_parent = plain(parent) && !parent.opaque_content && parent.children.len() == 1;
+    xml.drain(mark.start..mark.end);
+    Ok(empty_parent.then_some(parent.start..parent.end - (mark.end - mark.start)))
+}
+
 /// Whether two table property values state the same typed properties,
 /// ignoring which properties each reports as invalid.
 pub(crate) fn same_table(left: &Table, right: &Table) -> bool {
