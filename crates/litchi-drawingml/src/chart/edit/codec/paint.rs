@@ -2,9 +2,9 @@
 
 use super::NamespaceKind::{Chart as C, Drawing as A};
 use super::{
-    CHART_STRICT, DRAWING_STRICT, DRAWING_TRANSITIONAL, Document, NamespaceKind, append_to_parent,
-    element, ensure_namespace, fill_child, insert_at, parse_namespace_attributes, remove_node,
-    replace_attribute_if_changed, set_style,
+    Document, element, fill_child,
+    order::{Patch, Update},
+    parse_namespace_attributes, remove_node, replace_attribute_if_changed, set_style,
 };
 use crate::chart::edit::formatting::{Area, Color, Fill, Font, Formatting};
 use crate::color::{Rgb, Scheme};
@@ -29,16 +29,6 @@ impl Document {
             };
             index = parent;
         }
-    }
-
-    // Ordinal indices remain valid for earlier siblings when editing in reverse.
-    fn direct(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
-        self.nodes
-            .iter()
-            .enumerate()
-            .skip(parent + 1)
-            .take_while(move |(_, n)| n.start < self.node(parent).end)
-            .filter_map(move |(i, n)| (n.parent == Some(parent)).then_some(i))
     }
 
     fn chart_color(&self, xml: &[u8], parent: usize) -> Option<Color> {
@@ -132,252 +122,140 @@ pub(super) fn alternate_style(
     Ok(None)
 }
 
-fn color_xml(a: &[u8], color: Color) -> String {
-    let (name, value) = match color {
-        Color::Rgb(v) => ("srgbClr", v.to_string()),
-        Color::Scheme(v) => ("schemeClr", v.token().to_owned()),
-    };
-    element(a, name, &format!(r#" val="{value}""#), "")
-}
+impl Update<'_> {
+    fn color_xml(&self, a: &[u8], color: Color) -> String {
+        let (name, value) = match color {
+            Color::Rgb(v) => ("srgbClr", v.to_string()),
+            Color::Scheme(v) => ("schemeClr", v.token().to_owned()),
+        };
+        self.leaf(a, name, &format!(r#" val="{value}""#))
+    }
 
-fn fill_xml(a: &[u8], fill: &Fill) -> Result<String> {
-    Ok(match fill {
-        Fill::None => element(a, "noFill", "", ""),
-        Fill::Solid(c) => element(a, "solidFill", "", &color_xml(a, *c)),
-        Fill::Linear(colors, degrees) => {
-            if !(2..=256).contains(&colors.len()) || *degrees >= 360 {
-                return Err(Error::Invalid("invalid chart gradient".into()));
-            }
-            let mut stops = String::new();
-            for (i, c) in colors.iter().enumerate() {
-                let pos = i * 100_000 / (colors.len() - 1);
-                stops.push_str(&element(
+    fn fill_xml(&self, a: &[u8], fill: &Fill) -> Result<String> {
+        Ok(match fill {
+            Fill::None => self.leaf(a, "noFill", ""),
+            Fill::Solid(Color::Rgb(c)) => self.solid_fill(a, (*c).into()),
+            Fill::Solid(c) => element(a, "solidFill", "", &self.color_xml(a, *c)),
+            Fill::Linear(colors, degrees) => {
+                if !(2..=256).contains(&colors.len()) || *degrees >= 360 {
+                    return Err(Error::Invalid("invalid chart gradient".into()));
+                }
+                let mut stops = String::new();
+                for (i, c) in colors.iter().enumerate() {
+                    let pos = i * 100_000 / (colors.len() - 1);
+                    stops.push_str(&element(
+                        a,
+                        "gs",
+                        &format!(r#" pos="{pos}""#),
+                        &self.color_xml(a, *c),
+                    ));
+                }
+                let mut body = element(a, "gsLst", "", &stops);
+                let angle = u32::from(*degrees) * 60_000;
+                body.push_str(&element(
                     a,
-                    "gs",
-                    &format!(r#" pos="{pos}""#),
-                    &color_xml(a, *c),
+                    "lin",
+                    &format!(r#" ang="{angle}" scaled="1""#),
+                    "",
                 ));
-            }
-            let mut body = element(a, "gsLst", "", &stops);
-            let angle = u32::from(*degrees) * 60_000;
-            body.push_str(&element(
-                a,
-                "lin",
-                &format!(r#" ang="{angle}" scaled="1""#),
-                "",
-            ));
-            element(a, "gradFill", "", &body)
-        },
-    })
+                element(a, "gradFill", "", &body)
+            },
+        })
+    }
 }
 
-// Only the following siblings of a new element matter. Leave other markup,
-// including extension lists and cached values, in the original byte stream.
-const SHAPE_TAIL: &[&[u8]] = &[
-    b"ln",
-    b"effectLst",
-    b"effectDag",
-    b"scene3d",
-    b"sp3d",
-    b"extLst",
-];
-const LINE_TAIL: &[&[u8]] = &[
-    b"prstDash",
-    b"custDash",
-    b"round",
-    b"bevel",
-    b"miter",
-    b"headEnd",
-    b"tailEnd",
-    b"extLst",
-];
-const RUN_TAIL: &[&[u8]] = &[
-    b"effectLst",
-    b"effectDag",
-    b"highlight",
-    b"uLnTx",
-    b"uLn",
-    b"uFillTx",
-    b"uFill",
-    b"latin",
-    b"ea",
-    b"cs",
-    b"sym",
-    b"hlinkClick",
-    b"hlinkMouseOver",
-    b"rtl",
-    b"extLst",
-];
-const AFTER_TEXT: &str = "dLblPos showLegendKey showVal showCatName showSerName showPercent showBubbleSize separator showLeaderLines leaderLines extLst";
-const AFTER_LABELS: &str = "dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents axId shape extLst";
-const AFTER_SERIES_SHAPE: &str = "invertIfNegative pictureOptions explosion marker dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D smooth shape extLst";
-
-struct Update {
-    xml: Vec<u8>,
-    doc: Document,
-    chart: Vec<u8>,
-    drawing: Vec<u8>,
-}
-
-impl Update {
-    fn replace(&mut self, xml: Vec<u8>) -> Result<()> {
-        if self.xml != xml {
-            self.doc = Document::parse(&xml)?;
-            self.xml = xml;
-        }
-        Ok(())
-    }
-
-    fn attr(&mut self, i: usize, key: &[u8], value: &str) -> Result<()> {
-        self.replace(replace_attribute_if_changed(
-            &self.xml, &self.doc, i, key, value,
-        )?)
-    }
-
-    fn ensure(
-        &mut self,
-        parent: usize,
-        kind: NamespaceKind,
-        name: &str,
-        before: &str,
-        body: &str,
-    ) -> Result<usize> {
-        if let Some(i) = self.doc.child(parent, name.as_bytes(), kind)? {
-            return Ok(i);
-        }
-        let prefix = if kind == C {
-            &self.chart
-        } else {
-            &self.drawing
-        };
-        let fragment = element(prefix, name, "", body);
-        let anchor = self.doc.direct(parent).find(|&i| {
-            let n = self.doc.node(i);
-            (self.doc.matches_namespace(n, kind) || n.local == b"AlternateContent")
-                && before
-                    .split_ascii_whitespace()
-                    .any(|s| s.as_bytes() == n.local)
-        });
-        let xml = match anchor {
-            Some(i) => insert_at(&self.xml, self.doc.node(i).start, fragment.as_bytes())?,
-            None => append_to_parent(&self.xml, &self.doc, parent, &fragment)?,
-        };
-        self.replace(xml)?;
-        self.doc
-            .child(parent, name.as_bytes(), kind)?
-            .ok_or_else(|| Error::Invalid("missing inserted chart child".into()))
-    }
-
-    fn val(&mut self, parent: usize, name: &str, before: &str, value: i32) -> Result<()> {
-        let i = self.ensure(parent, C, name, before, "")?;
-        self.attr(i, b"val", &value.to_string())
-    }
-
-    fn fill(&mut self, i: usize, fill: &Fill, before: &[&[u8]]) -> Result<()> {
-        let xml = fill_xml(&self.drawing, fill)?;
-        let _ = before;
-        self.replace(
-            super::Update {
-                xml: &self.xml,
-                doc: &self.doc,
-                worksheet: false,
-            }
-            .fill(i, Some(xml))?,
-        )
+impl Patch {
+    fn fill(&mut self, i: usize, fill: &Fill) -> Result<()> {
+        let drawing = self.drawing()?;
+        let update = self.update();
+        let xml = update.fill_xml(&drawing, fill)?;
+        self.replace(update.fill(i, Some(xml))?)
     }
 
     fn area(&mut self, parent: usize, area: &Area) -> Result<()> {
         if area.fill.is_none() && area.border.is_none() {
             return Ok(());
         }
-        let sp = self.ensure(
-            parent,
-            C,
-            "spPr",
-            "txPr externalData printSettings userShapes extLst",
-            "",
-        )?;
+        self.drawing()?;
+        let sp = self.child(parent, "spPr")?;
         if let Some(fill) = &area.fill {
-            self.fill(sp, fill, SHAPE_TAIL)?;
+            self.fill(sp, fill)?;
         }
         if let Some(border) = area.border {
-            let ln = self.ensure(sp, A, "ln", "effectLst effectDag scene3d sp3d extLst", "")?;
             if let Some(b) = border {
-                if b.width > 20_116_800 {
-                    return Err(Error::Invalid("invalid chart border width".into()));
-                }
-                self.attr(ln, b"w", &b.width.to_string())?;
-                self.fill(ln, &Fill::Solid(b.color), LINE_TAIL)?;
-                if let Some(dash) = b.dash {
-                    if let Some(i) = self.doc.child(ln, b"custDash", A)? {
-                        self.replace(remove_node(&self.xml, &self.doc, i)?)?;
-                    }
-                    let i = self.ensure(
-                        ln,
-                        A,
-                        "prstDash",
-                        "round bevel miter headEnd tailEnd extLst",
-                        "",
-                    )?;
-                    self.attr(i, b"val", dash.as_str())?;
-                }
+                self.line(sp, Fill::Solid(b.color), Some(b.width), b.dash)?;
             } else {
-                self.fill(ln, &Fill::None, LINE_TAIL)?;
+                self.line(sp, Fill::None, None, None)?;
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn line(
+        &mut self,
+        sp: usize,
+        fill: Fill,
+        width: Option<u32>,
+        dash: Option<crate::line::PresetDash>,
+    ) -> Result<()> {
+        let ln = self.child(sp, "ln")?;
+        self.fill(ln, &fill)?;
+        if let Some(width) = width {
+            if width > 20_116_800 {
+                return Err(Error::Invalid("invalid chart border width".into()));
+            }
+            self.attr(ln, "w", &width.to_string())?;
+        }
+        if let Some(dash) = dash {
+            self.remove(ln, "custDash")?;
+            self.val(ln, "prstDash", dash.as_str())?;
         }
         Ok(())
     }
 
     fn run(&mut self, i: usize, font: &Font, title: bool) -> Result<()> {
         if let Some(size) = font.size {
-            self.attr(i, b"sz", &size.to_string())?;
+            self.attr(i, "sz", &size.to_string())?;
         }
         if let Some(b) = font.bold {
-            self.attr(i, b"b", if b { "1" } else { "0" })?;
+            self.attr(i, "b", if b { "1" } else { "0" })?;
         }
         if let Some(c) = font.color {
-            self.fill(i, &Fill::Solid(c), RUN_TAIL)?;
+            self.fill(i, &Fill::Solid(c))?;
         }
         if let Some(name) = &font.name {
-            let latin = self.ensure(
-                i,
-                A,
-                "latin",
-                "ea cs sym hlinkClick hlinkMouseOver rtl extLst",
-                "",
-            )?;
-            self.attr(latin, b"typeface", name)?;
+            let latin = self.child(i, "latin")?;
+            self.attr(latin, "typeface", name)?;
             if title {
-                let ea = self.ensure(
-                    i,
-                    A,
-                    "ea",
-                    "cs sym hlinkClick hlinkMouseOver rtl extLst",
-                    "",
-                )?;
-                self.attr(ea, b"typeface", name)?;
+                let ea = self.child(i, "ea")?;
+                self.attr(ea, "typeface", name)?;
             }
         }
         Ok(())
     }
 
-    fn font(&mut self, parent: usize, font: &Font, title: bool) -> Result<()> {
-        let rich = self
-            .doc
-            .child(parent, b"tx", C)?
-            .map(|tx| self.doc.child(tx, b"rich", C))
-            .transpose()?
-            .flatten();
-        let body = if let Some(rich) = rich {
-            rich
+    pub(super) fn text_body(&mut self, parent: usize) -> Result<(usize, usize)> {
+        self.drawing()?;
+        let rich = if self.doc.node(parent).local == b"title"
+            && let Some(tx) = self.doc.child(parent, b"tx", C)?
+        {
+            self.doc.child(tx, b"rich", C)?
         } else {
-            self.ensure(parent, C, "txPr", AFTER_TEXT, "")?
+            None
         };
-        self.ensure(body, A, "bodyPr", "lstStyle p", "")?;
-        let mut paragraphs = self.doc.children(body, b"p", A);
-        if paragraphs.is_empty() {
-            paragraphs.push(self.ensure(body, A, "p", "", "")?)
-        }
+        let body = match rich {
+            Some(i) => i,
+            None => self.child(parent, "txPr")?,
+        };
+        let props = self.child(body, "bodyPr")?;
+        self.child(body, "p")?;
+        Ok((props, body))
+    }
+
+    pub(super) fn font(&mut self, parent: usize, font: &Font) -> Result<()> {
+        let title = self.doc.node(parent).local == b"title";
+        let (_, body) = self.text_body(parent)?;
+        let paragraphs = self.doc.children(body, b"p", A);
         for p in paragraphs.into_iter().rev() {
             let runs: Vec<_> = self
                 .doc
@@ -392,8 +270,8 @@ impl Update {
                     self.run(i, font, title)?;
                 }
             }
-            let pp = self.ensure(p, A, "pPr", "r br fld endParaRPr", "")?;
-            let i = self.ensure(pp, A, "defRPr", "extLst", "")?;
+            let pp = self.child(p, "pPr")?;
+            let i = self.child(pp, "defRPr")?;
             self.run(i, font, title)?;
         }
         Ok(())
@@ -432,11 +310,11 @@ impl Update {
                 && let Some(i) = self.doc.child(ser, b"dLbls", C)?
                 && self.doc.child(i, b"delete", C)?.is_none()
             {
-                self.font(i, &change.labels, false)?;
+                self.font(i, &change.labels)?;
             }
             if let Some(fill) = change.series.get(index).or(change.all_series.as_ref()) {
-                let sp = self.ensure(ser, C, "spPr", AFTER_SERIES_SHAPE, "")?;
-                self.fill(sp, fill, SHAPE_TAIL)?;
+                let sp = self.child(ser, "spPr")?;
+                self.fill(sp, fill)?;
             }
         }
         if labels {
@@ -448,6 +326,7 @@ impl Update {
                         && self.doc.node(i).local.ends_with(b"Chart")
                 })
                 .collect();
+            let prefix = self.doc.prefix(self.doc.root);
             let mut hidden = String::new();
             for name in [
                 "showLegendKey",
@@ -457,14 +336,14 @@ impl Update {
                 "showPercent",
                 "showBubbleSize",
             ] {
-                hidden.push_str(&element(&self.chart, name, r#" val="0""#, ""));
+                hidden.push_str(&element(&prefix, name, r#" val="0""#, ""));
             }
             for group in groups.into_iter().rev() {
-                let d = self.ensure(group, C, "dLbls", AFTER_LABELS, &hidden)?;
+                let d = self.child_with_body(group, "dLbls", &hidden)?;
                 if self.doc.child(d, b"delete", C)?.is_some() {
                     return Err(Error::Invalid("data labels are deleted".into()));
                 }
-                self.font(d, &change.labels, false)?;
+                self.font(d, &change.labels)?;
             }
         }
         Ok(())
@@ -553,39 +432,13 @@ impl Formatting {
             xml.to_vec()
         };
         let doc = Document::parse(&xml)?;
-        let chart = doc.prefix(doc.root);
-        let mut u = Update {
-            drawing: doc.namespace_prefix(A).unwrap_or_default(),
-            chart,
-            xml,
+        let mut u = Patch {
             doc,
+            xml,
+            worksheet: false,
         };
-        let needs_drawing = [&self.title, &self.legend, &self.labels]
-            .iter()
-            .any(|f| **f != Font::default())
-            || self.all_series.is_some()
-            || !self.series.is_empty()
-            || self.chart != Area::default()
-            || self.plot != Area::default();
-        if needs_drawing && u.doc.namespace_prefix(A).is_none() {
-            let uri = if u.doc.namespace_uri(&u.doc.node(u.doc.root).qname) == Some(CHART_STRICT) {
-                DRAWING_STRICT
-            } else {
-                DRAWING_TRANSITIONAL
-            };
-            u.drawing = b"a".to_vec();
-            while u.doc.namespaces.iter().any(|(p, _)| p == &u.drawing) {
-                u.drawing.push(b'a');
-            }
-            u.replace(ensure_namespace(&u.xml, &u.doc, &u.drawing, uri)?)?;
-        }
         if let Some(v) = self.rounded {
-            u.val(
-                u.doc.root,
-                "roundedCorners",
-                "style AlternateContent clrMapOvr pivotSource protection chart",
-                i32::from(v),
-            )?;
+            u.val(u.doc.root, "roundedCorners", if v { "1" } else { "0" })?;
         }
         u.area(u.doc.root, &self.chart)?;
         let chart = u.doc.chart()?;
@@ -595,10 +448,10 @@ impl Formatting {
                 .child(chart, b"title", C)?
                 .ok_or_else(|| Error::Invalid("chart has no title".into()))?;
             if let Some(v) = self.overlay {
-                u.val(title, "overlay", "spPr txPr extLst", i32::from(v))?;
+                u.val(title, "overlay", if v { "1" } else { "0" })?;
             }
             if self.title != Font::default() {
-                u.font(title, &self.title, true)?;
+                u.font(title, &self.title)?;
             }
         }
         if self.legend != Font::default() {
@@ -606,32 +459,21 @@ impl Formatting {
                 .doc
                 .child(chart, b"legend", C)?
                 .ok_or_else(|| Error::Invalid("chart has no legend".into()))?;
-            u.font(legend, &self.legend, false)?;
+            u.font(legend, &self.legend)?;
         }
         let plot = u.doc.plot_area()?;
         u.area(plot, &self.plot)?;
         u.groups(plot, self)?;
         if self.rotate_x.is_some() || self.rotate_y.is_some() || self.perspective.is_some() {
-            let before = "floor sideWall backWall plotArea legend plotVisOnly dispBlanksAs showDLblsOverMax extLst";
-            let view = u.ensure(chart, C, "view3D", before, "")?;
+            let view = u.child(chart, "view3D")?;
             if let Some(x) = self.rotate_x {
-                u.val(
-                    view,
-                    "rotX",
-                    "hPercent rotY depthPercent rAngAx perspective extLst",
-                    x.into(),
-                )?;
+                u.val(view, "rotX", &x.to_string())?;
             }
             if let Some(y) = self.rotate_y {
-                u.val(
-                    view,
-                    "rotY",
-                    "depthPercent rAngAx perspective extLst",
-                    y.into(),
-                )?;
+                u.val(view, "rotY", &y.to_string())?;
             }
             if let Some(p) = self.perspective {
-                u.val(view, "perspective", "extLst", p.into())?;
+                u.val(view, "perspective", &p.to_string())?;
             }
         }
         Ok(u.xml)

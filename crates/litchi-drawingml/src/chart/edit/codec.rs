@@ -436,12 +436,12 @@ pub(crate) fn set_style(xml: &[u8], style: Option<u32>) -> Result<Vec<u8>> {
         (None, Some(style)) => {
             let prefix = document.prefix(document.root());
             let fragment = element(&prefix, "style", &format!(r#" val="{style}""#), "");
-            for child in [b"clrMapOvr".as_slice(), b"pivotSource", b"protection"] {
-                if let Some(i) = document.child(document.root(), child, NamespaceKind::Chart)? {
-                    return insert_at(xml, document.node(i).start, fragment.as_bytes());
-                }
+            Update {
+                xml,
+                doc: &document,
+                worksheet: false,
             }
-            insert_before_child(xml, &document, document.root(), b"chart", &fragment)
+            .insert(document.root(), "style", NamespaceKind::Chart, fragment)
         },
         (None, None) => Ok(xml.to_vec()),
     }
