@@ -92,6 +92,32 @@ impl CellAppearance {
     }
 }
 
+impl crate::Commit {
+    /// Apply formatting to cells in the published workbook, returning one
+    /// exact patch from the original workbook to the formatted result.
+    ///
+    /// This lets an insertion supply its own cells to the appearance writer.
+    /// The resulting worksheet-feature patch retains only the two endpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Edit::set_cell_appearance`] and [`Edit::commit`].
+    pub fn with_cell_appearance(
+        self,
+        targets: &[(usize, Reference)],
+        change: &CellAppearance,
+    ) -> Result<super::Commit> {
+        let (package, original) = self.into_parts();
+        let mut edit = package.edit_sheet_features()?;
+        edit.set_cell_appearance(targets, change)?;
+        let mut result = edit.commit()?;
+        result.patch.before = original.before().into();
+        result.diagnostics.changed = !result.patch.is_noop();
+        result.diagnostics.operations += original.operation_count();
+        Ok(result)
+    }
+}
+
 impl Edit {
     /// Change the appearance of stored cells, identified by zero-based tab
     /// positions and references. Reuse identical fonts and XFs, appending
