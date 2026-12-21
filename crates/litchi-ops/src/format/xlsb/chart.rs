@@ -177,7 +177,9 @@ impl ChartItem {
         let summary = self.summary().ok()?;
         match kind {
             Kind::Chart if index >= BASE.len() => {
-                summary.format(shared::FormatKey::Formatting(CHART_PROPS.get(index)?.name))
+                let extra = index - BASE.len();
+                shared::formatting::PROPS.get(extra)?;
+                summary.format(shared::FormatKey::Formatting(extra as u8))
             },
             Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => {

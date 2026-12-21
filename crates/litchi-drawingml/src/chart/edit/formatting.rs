@@ -1,6 +1,5 @@
 //! Chart formatting shared by chart authoring and edits of existing parts.
 
-use crate::chart::authoring::Line;
 use crate::color::{Rgb, Scheme};
 
 /// A chart color, either fixed or selected from the document theme.
@@ -36,17 +35,28 @@ pub struct Font {
     pub name: Option<String>,
 }
 
+/// A chart or plot area outline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Border {
+    /// Stroke color.
+    pub color: Color,
+    /// Width in English metric units.
+    pub width: u32,
+    /// Optional line pattern.
+    pub dash: Option<crate::line::PresetDash>,
+}
+
 /// Optional chart and plot area formatting.
-#[derive(Default, Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Area {
     /// Interior paint.
     pub fill: Option<Fill>,
     /// Outline, or `Some(None)` to remove it.
-    pub border: Option<Option<Line>>,
+    pub border: Option<Option<Border>>,
 }
 
 /// Formatting changes to a classic chart. Omitted values stay unchanged.
-#[derive(Default, Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Formatting {
     /// Chart title text.
     pub title: Font,

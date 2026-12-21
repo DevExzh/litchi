@@ -281,7 +281,7 @@ pub(crate) fn parse_data(text: &str) -> Result<Vec<Series>> {
 /// the spec carries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatKey {
-    Formatting(&'static str),
+    Formatting(u8),
     Colors,
     DataLabels,
     LabelPos,
@@ -453,7 +453,7 @@ pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec);
     let mut j = 0;
     while j < formatting::PROPS.len() {
         let spec = formatting::PROPS[j];
-        all[i + j] = (FormatKey::Formatting(spec.name), spec);
+        all[i + j] = (FormatKey::Formatting(j as u8), spec);
         j += 1;
     }
     all
@@ -848,7 +848,8 @@ impl AddProps {
         };
         let appearance = &mut self.appearance;
         match key {
-            FormatKey::Formatting(name) => {
+            FormatKey::Formatting(index) => {
+                let name = formatting::PROPS[usize::from(index)].name;
                 return formatting::assign(self.formatting.get_or_insert_default(), name, value);
             },
             FormatKey::Colors => {
@@ -1485,7 +1486,8 @@ impl Summary {
     /// The value of a formatting key, read from the chart's spec; `None`
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
-        if let FormatKey::Formatting(name) = key {
+        if let FormatKey::Formatting(index) = key {
+            let name = formatting::PROPS[usize::from(index)].name;
             use crate::node::Value;
             let chart = self.chart.as_ref()?;
             if name.starts_with("title.")
@@ -1862,7 +1864,8 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
-        if let FormatKey::Formatting(name) = key {
+        if let FormatKey::Formatting(index) = key {
+            let name = formatting::PROPS[usize::from(index)].name;
             if summary.extended {
                 return Err(Error::new(
                     Code::UnsupportedCapability,

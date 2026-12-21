@@ -4,8 +4,7 @@ use super::{
     CHART_STRICT, CHART_TRANSITIONAL, DRAWING_STRICT, DRAWING_TRANSITIONAL, Document,
     NamespaceKind, parse_attributes,
 };
-use crate::chart::authoring::Line;
-use crate::chart::edit::formatting::{Area, Color, Fill, Font, Formatting};
+use crate::chart::edit::formatting::{Area, Border, Color, Fill, Font, Formatting};
 use crate::color::{Rgb, Scheme};
 use crate::{Error, Result};
 use std::borrow::Cow;
@@ -27,7 +26,7 @@ impl<'a> Element<'a> {
         }
     }
 
-    fn read(doc: &Document, xml: &'a str, index: usize, depth: usize) -> Result<Self> {
+    fn read(doc: &Document, xml: &'a str, index: usize, depth: usize) -> Self {
         let n = doc.node(index);
         let name = &xml[n.start + 1..n.start + 1 + n.qname.len()];
         let local = &name[name.len() - n.local.len()..];
@@ -43,29 +42,15 @@ impl<'a> Element<'a> {
             ..Self::raw(&xml[n.start..n.open_end])
         };
         let Some(end) = n.close_start else {
-            return Ok(node);
+            return node;
         };
         node.close = xml[end..n.end].into();
-        if depth > 20
-            || matches!(
-                tag,
-                "extLst"
-                    | "cat"
-                    | "val"
-                    | "xVal"
-                    | "yVal"
-                    | "bubbleSize"
-                    | "strRef"
-                    | "dPt"
-                    | "dLbl"
-                    | "valAx"
-                    | "catAx"
-                    | "serAx"
-                    | "dateAx"
-            )
-        {
+        // Never descend into data caches, extension content or unrelated branches.
+        const OPAQUE: &str =
+            "extLst cat val xVal yVal bubbleSize strRef dPt dLbl valAx catAx serAx dateAx";
+        if depth > 20 || OPAQUE.split_ascii_whitespace().any(|t| t == tag) {
             node.children.push(Self::raw(&xml[n.open_end..end]));
-            return Ok(node);
+            return node;
         }
         let mut pos = n.open_end;
         let mut i = index + 1;
@@ -73,14 +58,14 @@ impl<'a> Element<'a> {
             if pos < child.start {
                 node.children.push(Self::raw(&xml[pos..child.start]));
             }
-            node.children.push(Self::read(doc, xml, i, depth + 1)?);
+            node.children.push(Self::read(doc, xml, i, depth + 1));
             pos = child.end;
             i += 1 + doc.nodes[i + 1..].partition_point(|n| n.start < pos);
         }
         if pos < end {
             node.children.push(Self::raw(&xml[pos..end]));
         }
-        Ok(node)
+        node
     }
 
     fn emit(&self, out: &mut String, limit: usize) -> Result<()> {
@@ -101,6 +86,13 @@ impl<'a> Element<'a> {
 
     fn get(&self, tag: &str) -> Option<&Self> {
         self.children.iter().find(|n| n.tag == tag)
+    }
+
+    fn required(&mut self, tag: &str) -> Result<&mut Self> {
+        self.children
+            .iter_mut()
+            .find(|n| n.tag == tag)
+            .ok_or_else(|| Error::Invalid(format!("formatting requires a chart {tag} element")))
     }
 
     fn attr(&self, name: &str) -> Option<String> {
@@ -241,15 +233,9 @@ impl<'a> Element<'a> {
             if ln.get("noFill").is_some() {
                 return Some(None);
             }
-            let Color::Rgb(color) = ln.get("solidFill")?.color()? else {
-                return None;
-            };
-            Some(Some(Line {
-                color,
-                width: ln
-                    .attr("w")
-                    .and_then(|w| w.parse::<u32>().ok())
-                    .map(|w| f64::from(w) / 12700.0),
+            Some(Some(Border {
+                color: ln.get("solidFill")?.color()?,
+                width: ln.attr("w")?.parse().ok()?,
                 dash: ln.get("prstDash").and_then(|d| d.attr("val")?.parse().ok()),
             }))
         });
@@ -300,13 +286,11 @@ impl<'a> Element<'a> {
         if let Some(border) = &area.border {
             let line = shape.ensure("a:ln", "effectLst effectDag scene3d sp3d extLst");
             if let Some(b) = border {
-                if let Some(w) = b.width {
-                    if !(0.0..=1584.0).contains(&w) {
-                        return Err(Error::Invalid("invalid chart border width".into()));
-                    }
-                    line.set("w", &((w * 12700.).round() as u32).to_string())?;
+                if b.width > 20_116_800 {
+                    return Err(Error::Invalid("invalid chart border width".into()));
                 }
-                line.paint(&Fill::Solid(Color::Rgb(b.color)), None)?;
+                line.set("w", &b.width.to_string())?;
+                line.paint(&Fill::Solid(b.color), None)?;
                 if let Some(dash) = b.dash {
                     line.children.retain(|n| n.tag != "custDash");
                     line.ensure("a:prstDash", "round bevel miter headEnd tailEnd extLst")
@@ -412,7 +396,12 @@ impl Formatting {
         fn shape(sp: &crate::chart::ShapeProperties) -> Option<Element<'_>> {
             let xml = sp.as_xml();
             let doc = Document::parse_root(xml, b"spPr").ok()?;
-            Element::read(&doc, std::str::from_utf8(xml).ok()?, doc.root, 0).ok()
+            Some(Element::read(
+                &doc,
+                std::str::from_utf8(xml).ok()?,
+                doc.root,
+                0,
+            ))
         }
         fn font(tx: Option<&crate::chart::TextProperties>) -> Font {
             tx.and_then(|p| Font::read(p.as_xml(), Default::default()))
@@ -422,6 +411,11 @@ impl Formatting {
         let mut values = Self {
             rounded: chart.rounded_corners.then_some(true),
             style: chart.style.map(Some),
+            perspective: chart
+                .view_3d
+                .as_ref()
+                .filter(|v| !v.right_angle_axes)
+                .and_then(|v| u8::try_from(v.perspective?).ok()),
             overlay: chart.title_overlay.then_some(true),
             title: font(chart.title_text_properties.as_ref()),
             legend: font(
@@ -493,24 +487,16 @@ impl Formatting {
         let xml =
             std::str::from_utf8(xml).map_err(|_| Error::Invalid("invalid chart UTF-8".into()))?;
         let n = doc.node(doc.root);
-        let mut root = Element::read(&doc, xml, doc.root, 0)?;
+        let mut root = Element::read(&doc, xml, doc.root, 0);
         self.chart_space(&mut root, &doc)?;
         if self.opacity.is_some_and(|v| v > 100000) {
             return Err(Error::Invalid("invalid chart opacity".into()));
         }
         root.set_area(&self.chart, self.opacity)?;
-        let chart = root
-            .children
-            .iter_mut()
-            .find(|n| n.tag == "chart")
-            .ok_or_else(|| Error::Invalid("missing chart".into()))?;
+        let chart = root.required("chart")?;
         self.text(chart)?;
         self.view(chart)?;
-        let plot = chart
-            .children
-            .iter_mut()
-            .find(|n| n.tag == "plotArea")
-            .ok_or_else(|| Error::Invalid("missing chart plot".into()))?;
+        let plot = chart.required("plotArea")?;
         plot.set_area(&self.plot, self.opacity)?;
         self.groups(plot)?;
         let mut out = xml[..n.start].to_owned();
@@ -527,34 +513,17 @@ impl Formatting {
     }
 
     fn chart_space(&self, root: &mut Element<'_>, doc: &Document) -> Result<()> {
-        let strict = doc.namespace_uri(&doc.node(doc.root).qname) == Some(CHART_STRICT);
-        for (prefix, uri) in [
-            (
-                "c",
-                if strict {
-                    CHART_STRICT
-                } else {
-                    CHART_TRANSITIONAL
-                },
-            ),
-            (
-                "a",
-                if strict {
-                    DRAWING_STRICT
-                } else {
-                    DRAWING_TRANSITIONAL
-                },
-            ),
-        ] {
-            if !doc
-                .namespaces
-                .iter()
-                .any(|(p, u)| p == prefix.as_bytes() && u == uri)
-            {
-                if doc.namespaces.iter().any(|(p, _)| p == prefix.as_bytes()) {
-                    return Err(Error::Invalid("conflicting chart namespace".into()));
-                }
-                root.set(&format!("xmlns:{prefix}"), &String::from_utf8_lossy(uri))?;
+        let (chart, drawing) = if doc.namespace_uri(&doc.node(doc.root).qname) == Some(CHART_STRICT)
+        {
+            (CHART_STRICT, DRAWING_STRICT)
+        } else {
+            (CHART_TRANSITIONAL, DRAWING_TRANSITIONAL)
+        };
+        for (prefix, uri) in [("c", chart), ("a", drawing)] {
+            match doc.namespaces.iter().find(|(p, _)| p == prefix.as_bytes()) {
+                Some((_, u)) if u == uri => {},
+                Some(_) => return Err(Error::Invalid("conflicting chart namespace".into())),
+                None => root.set(&format!("xmlns:{prefix}"), &String::from_utf8_lossy(uri))?,
             }
         }
         if let Some(rounded) = self.rounded {
@@ -567,6 +536,7 @@ impl Formatting {
         if let Some(style) = self.style {
             super::validation::validate_style(style)?;
             let mut found = false;
+            // Excel stores the classic ID in the fallback and ID + 100 in the c14 choice.
             for alt in root
                 .children
                 .iter_mut()
@@ -606,11 +576,7 @@ impl Formatting {
 
     fn text(&self, chart: &mut Element<'_>) -> Result<()> {
         if self.title != Font::default() || self.overlay.is_some() {
-            let title = chart
-                .children
-                .iter_mut()
-                .find(|c| c.tag == "title")
-                .ok_or_else(|| Error::Invalid("title formatting requires a chart title".into()))?;
+            let title = chart.required("title")?;
             if let Some(overlay) = self.overlay {
                 title.flag("c:overlay", overlay, "spPr txPr extLst")?;
             }
@@ -619,11 +585,7 @@ impl Formatting {
             }
         }
         if self.legend != Font::default() {
-            let legend = chart
-                .children
-                .iter_mut()
-                .find(|c| c.tag == "legend")
-                .ok_or_else(|| Error::Invalid("legend formatting requires a legend".into()))?;
+            let legend = chart.required("legend")?;
             legend.font(&self.legend)?;
         }
         Ok(())

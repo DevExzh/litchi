@@ -1,9 +1,9 @@
 //! OfficeCLI chart text and fill tokens, shared by all chart hosts.
-use super::{gridline, invalid, read_write, text_value, write_only};
+use super::{invalid, read_write, text_value, write_only};
 use crate::error::Result;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{Base, Color, ColorContext, Length, LengthSpec, Scalar, ValueType};
-use litchi_drawingml::chart::edit::formatting::{Color as Paint, Fill, Font, Formatting};
+use litchi_drawingml::chart::edit::formatting::{Border, Color as Paint, Fill, Font, Formatting};
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
@@ -109,6 +109,40 @@ fn fill(text: &str, gradient: bool) -> Option<Fill> {
         .then_some(Fill::Linear(colors, angle))
 }
 
+fn border(text: &str) -> Option<Border> {
+    use litchi_drawingml::line::PresetDash;
+    let mut parts = text.split(':');
+    let color = color(parts.next()?)?;
+    let width = parts
+        .next()
+        .unwrap_or("0.75")
+        .trim()
+        .trim_end_matches("pt")
+        .parse::<f64>()
+        .ok()?;
+    let dash = match parts
+        .next()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        None => None,
+        Some("dot") => Some(PresetDash::SystemDot),
+        Some("dash") => Some(PresetDash::SystemDash),
+        Some("dashdot") => Some(PresetDash::SystemDashDot),
+        Some("dashdotdot") => Some(PresetDash::SystemDashDotDot),
+        Some("longdash") => Some(PresetDash::LargeDash),
+        Some("longdashdot") => Some(PresetDash::LargeDashDot),
+        Some("longdashdotdot") => Some(PresetDash::LargeDashDotDot),
+        Some(token) => Some(PresetDash::from_token_ignore_case(token)?),
+    };
+    (parts.next().is_none() && (0.0..=1584.0).contains(&width)).then_some(Border {
+        color,
+        width: (width * 12_700.).round() as u32,
+        dash,
+    })
+}
+
 pub(crate) fn assign(
     f: &mut Formatting,
     key: &'static str,
@@ -158,7 +192,7 @@ pub(crate) fn assign(
             let border = if text.eq_ignore_ascii_case("none") {
                 None
             } else {
-                Some(gridline(text, key)?.flatten().ok_or_else(bad)?)
+                Some(border(text).ok_or_else(bad)?)
             };
             if key == "plotborder" {
                 f.plot.border = Some(border)
