@@ -3,7 +3,6 @@
   "packages": {
     "litchi": [
       "litchi-cfb",
-      "litchi-convert",
       "litchi-core",
       "litchi-crypto",
       "litchi-doc",
@@ -78,7 +77,6 @@
       "litchi-pptx",
       "litchi-rtf",
       "litchi-sheet",
-      "litchi-slide",
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx",
@@ -492,6 +490,22 @@
     "xml-minifier-macros": []
   },
   "dev_only_edges": [
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-core"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-docx"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "litchi-simd"
+    },
+    {
+      "dependent": "litchi-bench",
+      "dependency": "xml-minifier"
+    },
     {
       "dependent": "litchi-convert",
       "dependency": "litchi-eval"
