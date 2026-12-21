@@ -257,7 +257,7 @@ fn resolve_layout_targets(
                 "the mutation selector contains an unsupported predicate",
             ));
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             let node = node?;
             if nodes.len() >= limits.max_expanded_targets() {
                 return Err(Error::from(TransactionError::Limit {

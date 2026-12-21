@@ -337,7 +337,7 @@ fn resolve_targets<'a>(
             .with_format(FileFormat::Xlsx));
         }
         let mut matched = false;
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             matched = true;
             resolved.consume(node?)?;
         }
