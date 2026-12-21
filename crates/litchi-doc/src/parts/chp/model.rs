@@ -331,7 +331,7 @@ pub struct DisplayFieldRevisionProperties {
 }
 
 /// Underline styles supported in DOC format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum UnderlineStyle {
     /// No underline
     #[default]
