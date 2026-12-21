@@ -3217,6 +3217,52 @@ pub mod database {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 }
 
+/// The `docDefaults.*` properties.
+pub mod doc_defaults {
+    use super::*;
+
+    /// `docDefaults.bold` (bool): document in docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
+
+    /// `docDefaults.color` (color): document in docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
+
+    /// `docDefaults.font` (string): document in docx.
+    pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
+
+    /// `docDefaults.fontSize` (font-size): document in docx.
+    pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
+
+    /// `docDefaults.italic` (bool): document in docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
+
+    /// `docDefaults.lineSpacing` (string): document in docx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
+
+    /// `docDefaults.rtl` (bool): document in docx.
+    pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
+
+    /// `docDefaults.spaceAfter` (length): document in docx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
+
+    /// `docDefaults.spaceBefore` (length): document in docx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
+
+    /// The `docDefaults.font.*` properties.
+    pub mod font {
+        use super::*;
+
+        /// `docDefaults.font.complexScript` (string): document in docx.
+        pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
+
+        /// `docDefaults.font.eastAsia` (string): document in docx.
+        pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
+
+        /// `docDefaults.font.hAnsi` (string): document in docx.
+        pub const H_ANSI: PropKey<Text> = PropKey::new("docDefaults.font.hAnsi");
+    }
+}
+
 /// The `document.*` properties.
 pub mod document {
     use super::*;
@@ -3272,6 +3318,58 @@ pub mod document {
     /// `title` (string), scoped to the `document` element.
     /// Declared by docx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `docDefaults.alignment` (enum), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ALIGNMENT: PropKey<tokens::document::Alignment> = PropKey::new("docDefaults.alignment");
+
+    /// `docDefaults.bold` (bool), scoped to the `document` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
+
+    /// `docDefaults.color` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
+
+    /// `docDefaults.font` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
+
+    /// `docDefaults.font.complexScript` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
+
+    /// `docDefaults.font.eastAsia` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
+
+    /// `docDefaults.font.hAnsi` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const H_ANSI: PropKey<Text> = PropKey::new("docDefaults.font.hAnsi");
+
+    /// `docDefaults.fontSize` (font-size), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
+
+    /// `docDefaults.italic` (bool), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
+
+    /// `docDefaults.lineSpacing` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
+
+    /// `docDefaults.rtl` (bool), scoped to the `document` element.
+    /// Declared by docx.
+    pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
+
+    /// `docDefaults.spaceAfter` (length), scoped to the `document` element.
+    /// Declared by docx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
+
+    /// `docDefaults.spaceBefore` (length), scoped to the `document` element.
+    /// Declared by docx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// `extended.application` (string, read only), scoped to the `document` element.
     /// Declared by docx.

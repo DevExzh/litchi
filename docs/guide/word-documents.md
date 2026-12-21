@@ -178,6 +178,34 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## DOCX document defaults
+
+Set `docDefaults.*` on `/` to change the formatting inherited by unstyled
+text. Named styles such as Normal and direct formatting can override these
+values. Reading `/` returns the explicit defaults, including false flags.
+
+```rust
+use litchi::{FileFormat, keys::doc_defaults, props, value::Length};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?.set("/", props! {
+        doc_defaults::FONT => "Georgia",
+        doc_defaults::FONT_SIZE => Length::from_points(12),
+        doc_defaults::SPACE_AFTER => Length::from_points(8),
+        doc_defaults::LINE_SPACING => "1.15x",
+    })?;
+    let root = file.get("/")?;
+    let mut format = root.view().format()?;
+    assert!(format.any(|p| p.key() == "docDefaults.spaceAfter" && p.to_string() == "8pt"));
+    Ok(())
+}
+```
+
+`docDefaults.font` writes the ASCII font name. Set `docDefaults.font.hAnsi`,
+`docDefaults.font.eastAsia` and `docDefaults.font.complexScript` separately.
+An existing theme reference such as `w:asciiTheme` stays in place and takes
+precedence over the explicit name when Word renders that script.
+
 ## Legacy DOCX form fields
 
 Use `formfield` to query legacy text inputs, checkboxes and dropdowns in the main

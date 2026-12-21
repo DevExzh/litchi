@@ -46,6 +46,7 @@
     {"id": "spreadsheet-p2-families", "keys": ["delta:xls:slicer", "delta:xls:sparkline", "delta:xls:ole", "delta:ods:pivottable", "delta:ods:slicer", "delta:ods:sparkline", "delta:ods:ole"], "disposition": "deferred", "reason": "priority P2 families (pivot tables, slicers, sparklines, OLE) stay out of XLS and ODS parity"},
     {"id": "xls-breadth", "keys": ["delta:xls:*.*"], "disposition": "deferred", "reason": "XLS property breadth of supported elements; XLS is outside the v1 boundary"},
     {"id": "ods-breadth", "keys": ["delta:ods:*.*"], "disposition": "deferred", "reason": "ODS property breadth of supported elements; ODS is outside the v1 boundary"},
+    {"id": "docx-document-grid", "keys": ["delta:docx:document.docGrid.*"], "disposition": "deferred", "reason": "Document grid type, line pitch and character spacing belong to section layout and need root-level mapping to the section grid"},
     {"id": "docx-breadth", "keys": ["delta:docx:*"], "disposition": "deferred", "reason": "DOCX properties beyond the modeled elements, including layout and formatting options that need additional read and write support"},
     {"id": "xlsx-breadth", "keys": ["delta:xlsx:*"], "disposition": "deferred", "reason": "XLSX P1/P2 surface and formatting breadth beyond priority P0"},
     {"id": "pptx-breadth", "keys": ["delta:pptx:*"], "disposition": "deferred", "reason": "PPTX P1/P2 surface and formatting breadth beyond priority P0"},
