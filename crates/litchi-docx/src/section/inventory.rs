@@ -247,9 +247,20 @@ pub struct Descriptor {
     columns: Option<Columns>,
     headers: Box<[Reference]>,
     footers: Box<[Reference]>,
+    settings: Box<[(super::layout::raw::Field, Box<str>)]>,
 }
 
 impl Descriptor {
+    /// A locally authored section attribute in its OOXML spelling. An on/off
+    /// element with no explicit value reads as `1`.
+    #[must_use]
+    pub fn attribute(&self, field: super::layout::raw::Field) -> Option<&str> {
+        self.settings
+            .iter()
+            .find(|v| v.0 == field)
+            .map(|v| v.1.as_ref())
+    }
+
     /// Zero-based source-order position.
     #[must_use]
     pub const fn position(&self) -> Position {
@@ -447,6 +458,10 @@ impl Inventory {
                     columns.columns.capacity(),
                     size_of::<super::Column>(),
                 )?;
+            }
+            bytes = bytes.checked_add(std::mem::size_of_val(&*descriptor.settings))?;
+            for (_, value) in &descriptor.settings {
+                bytes = bytes.checked_add(value.len())?;
             }
             bytes = add_box_slice_bytes(bytes, descriptor.headers.len(), size_of::<Reference>())?;
             bytes = add_box_slice_bytes(bytes, descriptor.footers.len(), size_of::<Reference>())?;
@@ -651,6 +666,7 @@ struct Capture {
     start: usize,
     depth: usize,
     ownership: Ownership,
+    settings: super::layout::fields::Settings,
     reference_count: usize,
     reference_bytes: usize,
     relationship_bindings: Vec<RelationshipBinding>,
@@ -856,7 +872,7 @@ fn scan_visible_document(xml: &[u8], limits: &Limits) -> Result<Inventory> {
                 } else {
                     Vec::new()
                 };
-                inspect_reference(
+                inspect_section_child(
                     &element,
                     &namespace,
                     resolver,
@@ -916,7 +932,7 @@ fn scan_visible_document(xml: &[u8], limits: &Limits) -> Result<Inventory> {
                 } else {
                     Vec::new()
                 };
-                inspect_reference(
+                inspect_section_child(
                     &element,
                     &namespace,
                     resolver,
@@ -1204,6 +1220,7 @@ fn inspect_element(
                             start: event_start,
                             depth: child_depth,
                             ownership,
+                            settings: Default::default(),
                             reference_count: 0,
                             reference_bytes: 0,
                             relationship_bindings: Vec::new(),
@@ -1217,6 +1234,7 @@ fn inspect_element(
                         start: event_start,
                         depth: child_depth,
                         ownership,
+                        settings: Default::default(),
                         reference_count: 0,
                         reference_bytes: 0,
                         relationship_bindings: Vec::new(),
@@ -1249,6 +1267,7 @@ fn inspect_element(
                         start: event_start,
                         depth: child_depth,
                         ownership: Ownership::BodyFinal,
+                        settings: Default::default(),
                         reference_count: 0,
                         reference_bytes: 0,
                         relationship_bindings: Vec::new(),
@@ -1262,6 +1281,7 @@ fn inspect_element(
                     start: event_start,
                     depth: child_depth,
                     ownership: Ownership::BodyFinal,
+                    settings: Default::default(),
                     reference_count: 0,
                     reference_bytes: 0,
                     relationship_bindings: Vec::new(),
@@ -1375,6 +1395,7 @@ fn append_section(
         columns: semantic.columns,
         headers: semantic.headers.into_boxed_slice(),
         footers: semantic.footers.into_boxed_slice(),
+        settings: capture.settings.values.into_boxed_slice(),
     });
     state.sources.push(Some(SourceSpan {
         start: capture.start,
@@ -1430,7 +1451,7 @@ fn validate_namespace_bindings(
     Ok(())
 }
 
-fn inspect_reference(
+fn inspect_section_child(
     element: &BytesStart<'_>,
     namespace: &ResolveResult<'_>,
     resolver: &NamespaceResolver,
@@ -1443,6 +1464,13 @@ fn inspect_reference(
     let Some(capture) = capture else {
         return Ok(());
     };
+    capture.settings.observe(
+        depth.saturating_sub(capture.depth),
+        is_wordprocessing_namespace(namespace),
+        element,
+        resolver,
+        decoder,
+    );
     if depth != capture.depth + 1
         || !is_wordprocessing_namespace(namespace)
         || !matches!(
@@ -1741,6 +1769,7 @@ fn append_implicit(state: &mut ScanState, limits: &Limits) -> Result<()> {
         columns: None,
         headers: Box::default(),
         footers: Box::default(),
+        settings: Box::default(),
     });
     state.sources.push(None);
     Ok(())
@@ -1783,6 +1812,7 @@ mod tests {
             columns: Some(columns),
             headers,
             footers: Box::default(),
+            settings: Box::default(),
         }
     }
 
