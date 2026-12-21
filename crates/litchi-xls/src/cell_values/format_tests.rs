@@ -461,8 +461,12 @@ fn fill_keeps_the_cells_theme_extension_and_replays_it() {
             Some(Color::new(255, 0, 0))
         );
     }
-    let replay = patch.semantic().apply(&source).unwrap().into_parts().0;
+    let json = patch.semantic().to_deterministic_json().unwrap();
+    let semantic = SemanticPatch::from_deterministic_json(&json).unwrap();
+    let replay = semantic.apply(&source).unwrap().into_parts().0;
     assert_eq!(replay.bytes(), target.bytes());
+    let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+    assert_eq!(reader(&restored).formatting().xf_extensions(), extensions);
     assert_eq!(patch.inverse().apply(&target).unwrap().bytes(), bytes);
 }
 
