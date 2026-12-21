@@ -41,7 +41,11 @@ On the document root `/`, read or set `theme.color.accent1` through
 `theme.color.accent6`, `theme.color.dk1`, `theme.color.dk2`, `theme.color.lt1`,
 `theme.color.lt2`, `theme.color.hlink` and `theme.color.folHlink`.
 A system colour reads as its last recorded RGB value (`lastClr`) when
-available. Setting a colour stores an opaque `srgbClr` in the theme part.
+available. A slot with a colour transform or an unsupported colour type is
+omitted. Other slots, fonts and names remain readable. Colour edits require
+a complete palette that can be written without losing information.
+
+Setting a colour stores an opaque `srgbClr` in the theme part.
 Word resolves references against the updated theme. Cached `w:val` colours
 remain as written in the document, styles and other parts. Readers that
 display these cached values, including LibreOffice Writer, may still show

@@ -228,15 +228,21 @@ pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
 /// # Errors
 /// Rejects missing schemes, invalid namespace declarations and exceeded limits.
 pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
-    read_with_format_scheme(xml, limits).map(|(theme, _)| theme)
+    producer_theme(xml, limits, ReadMode::Edit).map(|(theme, _)| theme)
 }
 
-/// Read a producer theme and the name of its formatting scheme.
+/// Read the available theme properties and formatting scheme name.
+/// Unsupported and transformed colours are absent from the returned palette.
+/// Use [`read_for_edit`] to require a complete palette before editing.
 ///
 /// # Errors
 /// Returns an error for an invalid theme or an exceeded input limit.
 pub fn read_with_format_scheme(xml: &[u8], limits: Limits) -> Result<(Theme, Option<String>)> {
-    let parsed = parse_part(xml, "theme", limits, true)?;
+    producer_theme(xml, limits, ReadMode::Properties)
+}
+
+fn producer_theme(xml: &[u8], limits: Limits, mode: ReadMode) -> Result<(Theme, Option<String>)> {
+    let parsed = parse_part(xml, "theme", limits, mode)?;
     Ok((
         Theme {
             name: parsed.name.unwrap_or_default(),
@@ -382,7 +388,7 @@ pub fn read_override(xml: &[u8], limits: Limits) -> Result<Override> {
 /// # Errors
 /// Rejects malformed theme markup, invalid bindings and exceeded limits.
 pub fn validate_retained_override(xml: &[u8], limits: Limits) -> Result<()> {
-    parse_part(xml, "themeOverride", limits, true).map(|_| ())
+    parse_part(xml, "themeOverride", limits, ReadMode::Edit).map(|_| ())
 }
 
 /// Replace a direct `clrScheme` or `fontScheme` child of `themeElements`.
@@ -900,9 +906,17 @@ fn output_string(length: usize, limits: Limits) -> Result<String> {
     Ok(output)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReadMode {
+    #[default]
+    Document,
+    Edit,
+    Properties,
+}
+
 #[derive(Default)]
 struct Parsed {
-    editing: bool,
+    mode: ReadMode,
     format_scheme: Option<String>,
     name: Option<String>,
     colors: Option<Palette>,
@@ -967,10 +981,10 @@ fn is_font_face_parent(stack: &[Frame]) -> bool {
 }
 
 fn parse(xml: &[u8], root_name: &str, limits: Limits) -> Result<Parsed> {
-    parse_part(xml, root_name, limits, false)
+    parse_part(xml, root_name, limits, ReadMode::Document)
 }
 
-fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Result<Parsed> {
+fn parse_part(xml: &[u8], root_name: &str, limits: Limits, mode: ReadMode) -> Result<Parsed> {
     let limits = limits.validate()?;
     if xml.len() > limits.max_xml_bytes {
         return Err(limit(LimitKind::XmlBytes, xml.len(), limits.max_xml_bytes));
@@ -983,7 +997,7 @@ fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Res
             limits.max_xml_bytes,
         ));
     }
-    let mut reader = if editing {
+    let mut reader = if mode != ReadMode::Document {
         NsReader::strict(processed.as_ref())
     } else {
         NsReader::from_reader(processed.as_ref())
@@ -994,7 +1008,7 @@ fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Res
         .set_max_declarations_per_element(limits.max_namespace_declarations);
     let mut stack: Vec<Frame> = Vec::new();
     let mut parsed = Parsed {
-        editing,
+        mode,
         ..Parsed::default()
     };
     let mut palette_name = String::new();
@@ -1184,7 +1198,7 @@ fn open(
         }
         palette_name.clear();
         let name = attr(element, b"name", decoder, limits)?;
-        if parsed.editing && name.is_none() {
+        if parsed.mode == ReadMode::Edit && name.is_none() {
             return Err(invalid("color scheme lacks its name attribute"));
         }
         palette_name.push_str(name.as_deref().unwrap_or_default());
@@ -1202,7 +1216,7 @@ fn open(
             minor: None,
             target: None,
         });
-    } else if parsed.editing
+    } else if parsed.mode == ReadMode::Properties
         && drawingml
         && depth == scheme_depth
         && local == b"fmtScheme"
@@ -1229,29 +1243,39 @@ fn open(
     {
         let color_attr = |key: &[u8]| -> Result<Option<String>> {
             let value = attr(element, key, decoder, limits)?;
-            // Only the native edit model accepts token whitespace. The
-            // public document model keeps the original validation rules.
-            Ok(if parsed.editing {
+            // Producer tokens may carry XML Schema whitespace.
+            Ok(if parsed.mode != ReadMode::Document {
                 value.map(|v| v.trim_matches([' ', '\t', '\n', '\r']).to_owned())
             } else {
                 value
             })
         };
         let color = match local {
-            b"srgbClr" => {
-                Color::rgb(&color_attr(b"val")?.ok_or_else(|| invalid("srgbClr lacks val"))?)?
-            },
-            b"sysClr" => {
-                let value = color_attr(b"val")?.ok_or_else(|| invalid("sysClr lacks val"))?;
-                Color::system_token(&value, color_attr(b"lastClr")?.as_deref())?
-            },
+            b"srgbClr" => color_attr(b"val")?
+                .ok_or_else(|| invalid("srgbClr lacks val"))
+                .and_then(|v| Color::rgb(&v)),
+            b"sysClr" => color_attr(b"val")?
+                .ok_or_else(|| invalid("sysClr lacks val"))
+                .and_then(|v| Color::system_token(&v, color_attr(b"lastClr")?.as_deref())),
             _ => return Ok(()),
+        };
+        let color = match color {
+            Err(Error::Invalid(_)) if parsed.mode == ReadMode::Properties => return Ok(()),
+            result => result?,
         };
         let slot = current_slot.ok_or_else(|| invalid("theme color slot is missing"))?;
         if palette_values.iter().any(|(existing, _)| *existing == slot) {
             return Err(invalid("theme contains a duplicate color slot"));
         }
         palette_values.push((slot, color));
+    } else if parsed.mode == ReadMode::Properties
+        && drawingml
+        && depth == scheme_depth + 3
+        && let Some(slot) = *current_slot
+    {
+        // ECMA-376 Part 1 §20.1.2.3. A child transform changes the
+        // effective colour. Do not expose the untransformed base as RGB.
+        palette_values.retain(|(key, _)| *key != slot);
     } else if drawingml && let Some(fonts) = fonts.as_mut() {
         if depth == scheme_depth + 1 && local == b"majorFont" && is_parent(stack, b"fontScheme") {
             if fonts.major.is_some() {
@@ -1294,7 +1318,7 @@ fn open(
                 b"font" => face.scripts.push(super::model::Script {
                     code: {
                         let code = attr(element, b"script", decoder, limits)?.unwrap_or_default();
-                        if parsed.editing {
+                        if parsed.mode != ReadMode::Document {
                             ScriptCode::from_source(code)?
                         } else {
                             ScriptCode::new(code)?
@@ -1332,10 +1356,10 @@ fn close(
         let palette = palette_values
             .drain(..)
             .fold(palette, |palette, (slot, color)| palette.with(slot, color));
-        if parsed.editing {
-            super::model::retained_palette(&palette)?;
-        } else {
-            validate_palette(&palette)?;
+        match parsed.mode {
+            ReadMode::Edit => super::model::retained_palette(&palette)?,
+            ReadMode::Document => validate_palette(&palette)?,
+            ReadMode::Properties => super::model::validate_label("color palette", palette.name())?,
         }
         parsed.colors = Some(palette);
     } else if drawingml
@@ -1353,7 +1377,7 @@ fn close(
             .minor
             .ok_or_else(|| invalid("font set lacks a minor face"))?;
         let value = FontSet::new(fonts.name, major, minor);
-        if parsed.editing {
+        if parsed.mode != ReadMode::Document {
             super::model::retained_fonts(&value)?;
         } else {
             validate_fonts(&value)?;

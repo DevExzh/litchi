@@ -173,3 +173,33 @@ fn typeface_edits_remove_only_obsolete_font_attributes() {
     );
     assert!(codec::replace_typefaces(xml.as_bytes(), &larger, Limits::new(xml.len())).is_err());
 }
+
+#[test]
+fn theme_properties_do_not_depend_on_every_slot_being_rgb() {
+    use theme::codec::{self, Limits};
+    let fonts = FontSet::new("Office", Face::new("Heading"), Face::new("Body"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            r#"<a:accent2><a:srgbClr val="4F81BD"/>"#,
+            r#"<a:accent2><a:srgbClr val="4F81BD"><a:lumMod val="75000"/></a:srgbClr>"#,
+        )
+        .replace(
+            r#"<a:accent4><a:srgbClr val="4F81BD"/>"#,
+            r#"<a:accent4><a:prstClr val="red"/>"#,
+        );
+    let (theme, format) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    assert_eq!(theme.name, "Brand");
+    assert_eq!(format.as_deref(), Some("Office"));
+    assert_eq!(theme.fonts, fonts);
+    let colors = palette();
+    for slot in Slot::ALL {
+        let expected = match slot {
+            Slot::Accent2 | Slot::Accent4 => None,
+            _ => colors.color(slot),
+        };
+        assert_eq!(theme.colors.color(slot), expected);
+    }
+    assert!(codec::read_for_edit(xml.as_bytes(), Limits::DEFAULT).is_err());
+}
