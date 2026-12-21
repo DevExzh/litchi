@@ -138,6 +138,26 @@ fn same_content_ignores_zip_framing_when_native_graph_matches() {
 }
 
 #[test]
+fn same_content_leaves_shared_deferred_parts_unread() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/xlsx/SimpleNormal.xlsx");
+    let source = Package::from_bytes(bytes).unwrap();
+    let mut package = source.opc().clone();
+    let sheet = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = package.get_part_mut(&sheet).unwrap();
+    part.set_blob(part.blob().to_vec());
+    let target = Package::from_opc(package).unwrap();
+
+    // An independently allocated but equal worksheet forces a full comparison.
+    let theme = PackURI::new("/xl/theme/theme1.xml").unwrap();
+    let metadata = source.opc().part_metadata(&theme).unwrap();
+    assert!(!metadata.payload_is_decoded());
+    let charge = source.retained_bytes();
+    assert!(source.same_content(&target).unwrap());
+    assert!(!metadata.payload_is_decoded());
+    assert_eq!(source.retained_bytes(), charge);
+}
+
+#[test]
 fn same_content_uses_shared_source_proof_for_opaque_members() {
     let source =
         Package::from_bytes(&workbook_with_opaque_member()).expect("workbook with opaque member");
