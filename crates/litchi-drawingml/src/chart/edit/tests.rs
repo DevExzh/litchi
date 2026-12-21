@@ -253,3 +253,18 @@ fn axis_edits_keep_extensions_and_schema_order() {
             .1;
     }
 }
+
+#[test]
+fn axis_rotation_decodes_integer_spellings_and_skips_automatic_rotation() {
+    for (rot, expected) in [(" -00&#50;700000 ", Some(-2_700_000)), ("-60000000", None)] {
+        let xml = std::str::from_utf8(CHART).unwrap().replace(
+            r#"<c:crossAx val="1"/>"#,
+            &format!(r#"<c:txPr><a:bodyPr rot="{rot}"/><a:p/></c:txPr><c:crossAx val="1"/>"#),
+        );
+        let chart = Package::from_xml(xml.into_bytes()).unwrap();
+        assert_eq!(
+            chart.value().plot_area.axes[1].common().label_rotation(),
+            expected
+        );
+    }
+}

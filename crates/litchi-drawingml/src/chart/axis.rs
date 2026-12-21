@@ -570,7 +570,10 @@ impl AxisCommon {
     /// Tick-label rotation in units of 1/60000 degree.
     #[must_use]
     pub fn label_rotation(&self) -> Option<i32> {
-        self.label_attr(&[b"bodyPr"], b"rot")?.parse().ok()
+        let value = self.label_attr(&[b"bodyPr"], b"rot")?;
+        let angle: i32 = crate::lexical::integer(&value).ok()?;
+        // Producers also write -60000000 for automatic rotation.
+        (-5_400_000..=5_400_000).contains(&angle).then_some(angle)
     }
 
     /// Latin typeface of the default tick-label run.
@@ -592,14 +595,7 @@ impl AxisCommon {
                         && path.get(matched).copied() == Some(e.local_name().as_ref())
                     {
                         if matched + 1 == path.len() {
-                            let attr = litchi_ooxml_common::xml::attributes::first_wins(e)
-                                .flatten()
-                                .find(|a| a.key.as_ref() == key)?;
-                            return Some(
-                                crate::lexical::string(&attr, reader.decoder())
-                                    .ok()?
-                                    .into_owned(),
-                            );
+                            return crate::lexical::attribute(e, key, reader.decoder()).ok()?;
                         }
                         if matches!(event, Event::Start(_)) {
                             matched += 1;
