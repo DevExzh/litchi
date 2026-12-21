@@ -418,8 +418,9 @@ A start override restarts its level on first use. When the next number
 breaks the sequence, the marker switches between `.` and `)` so CommonMark
 starts a new list at the right number. Nested items align with
 the text of the nearest enclosing item, even when the source skips levels.
-Markdown omits empty bullets and keeps empty ordered items so that the
-following items retain their numbers.
+Markdown omits empty bullets. Their children nest under the previous
+visible item at that level, if one exists. Empty ordered items keep
+their numbers so that following items retain theirs.
 
 Binary Word documents export list labels in body paragraphs and table cells.
 A missing list override leaves the paragraph's existing numbering in effect.

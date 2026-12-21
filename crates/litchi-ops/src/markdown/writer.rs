@@ -798,21 +798,30 @@ impl MarkdownWriter {
     #[cfg(feature = "docx")]
     fn end_docx_item(&mut self, list: &ListItemInfo, start: usize, content_start: usize) {
         // Decide after projecting images, links, notes and deleted runs.
-        if list.list_type != ListType::Label && self.buffer[content_start..].trim().is_empty() {
-            if list.list_type == ListType::Unordered {
-                self.buffer.truncate(start);
-                self.docx_levels.pop();
-            } else {
-                // Keep the number. A blank line after an empty marker
-                // would detach its first child in CommonMark.
-                self.buffer.truncate(content_start - 1);
-                self.buffer.push('\n');
+        let empty =
+            list.list_type != ListType::Label && self.buffer[content_start..].trim().is_empty();
+        // The provisional marker sits above the previous path. Dropping
+        // it restores the enclosing items and their ordered delimiters.
+        let current = self.docx_levels.pop();
+        if empty && list.list_type == ListType::Unordered {
+            self.buffer.truncate(start);
+        } else {
+            if let Some(current) = current {
+                self.docx_levels
+                    .retain(|parent| parent.level < current.level);
+                self.docx_levels.push(current);
             }
-            self.reset_block();
-            self.text_start = self.buffer.len();
-            return;
+            if !empty {
+                self.end_block();
+                return;
+            }
+            // Keep the number. A blank line after an empty marker
+            // would detach its first child in CommonMark.
+            self.buffer.truncate(content_start - 1);
+            self.buffer.push('\n');
         }
-        self.end_block();
+        self.reset_block();
+        self.text_start = self.buffer.len();
     }
 
     fn paragraph_style(para: &Paragraph) -> Result<(ParagraphBlock, Option<u8>)> {
@@ -1111,15 +1120,11 @@ impl MarkdownWriter {
 
     #[cfg(feature = "docx")]
     fn write_docx_prefix(&mut self, item: &ListItemInfo) -> Result<()> {
-        let mut sibling = None;
-        while self
+        let depth = self
             .docx_levels
-            .last()
-            .is_some_and(|parent| parent.level >= item.level)
-        {
-            sibling = self.docx_levels.pop();
-        }
-        let indent = self.docx_levels.last().map_or(0, |parent| parent.column);
+            .partition_point(|parent| parent.level < item.level);
+        let (parents, displaced) = self.docx_levels.split_at(depth);
+        let indent = parents.last().map_or(0, |parent| parent.column);
         let column = indent + item.marker.len() + 1;
         let number = item
             .marker
@@ -1127,10 +1132,12 @@ impl MarkdownWriter {
             .and_then(|n| n.parse::<u32>().ok());
         // CommonMark ignores the numbers after the first item. Switch
         // delimiters on a restart so the new list has its own start value.
-        let parenthesis = sibling.is_some_and(|prev| match (prev.number, number) {
-            (Some(before), Some(next)) => prev.parenthesis ^ (before + 1 != next),
-            _ => false,
-        });
+        let parenthesis = displaced
+            .first()
+            .is_some_and(|prev| match (prev.number, number) {
+                (Some(before), Some(next)) => prev.parenthesis ^ (before + 1 != next),
+                _ => false,
+            });
         if !self.in_heading {
             self.docx_levels.push(DocxLevel {
                 level: item.level,

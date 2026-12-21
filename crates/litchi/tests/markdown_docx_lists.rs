@@ -168,6 +168,64 @@ fn list_children_follow_rendered_marker_columns() {
 }
 
 #[test]
+fn dropped_bullet_keeps_ordered_restarts_separate() {
+    let markdown = render_mixed_list(&[
+        (1, 0, "one"),
+        (1, 0, "two"),
+        (2, 0, ""),
+        (3, 0, "restart"),
+        (3, 0, "next"),
+    ]);
+    assert_eq!(markdown, "1. one\n\n2. two\n\n1) restart\n\n2) next\n\n");
+    let html = litchi_markdown::reader::Snapshot::read(&markdown)
+        .unwrap()
+        .to_html()
+        .unwrap();
+    assert_eq!(html.matches("<ol>").count(), 2, "{html}");
+}
+
+#[test]
+fn dropped_bullet_keeps_children_under_the_previous_item() {
+    let markdown = render_mixed_list(&[
+        (2, 0, "A"),
+        (2, 0, ""),
+        (2, 1, "child of empty"),
+        (2, 0, "B"),
+    ]);
+    assert_eq!(markdown, "- A\n\n  1. child of empty\n\n- B\n\n");
+}
+
+fn render_mixed_list(items: &[(u8, u8, &str)]) -> String {
+    let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let mut body = String::new();
+    for (num, level, text) in items {
+        body.push_str(&format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        ));
+    }
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{namespace}">
+        <w:abstractNum w:abstractNumId="1">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        </w:abstractNum>
+        <w:abstractNum w:abstractNumId="2">
+          <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+        <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+        <w:num w:numId="3"><w:abstractNumId w:val="1"/>
+          <w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>
+        </w:num></w:numbering>"#
+    );
+    let xml = format!(r#"<w:document xmlns:w="{namespace}"><w:body>{body}</w:body></w:document>"#);
+    litchi::open_bytes(docx(&xml, &numbering))
+        .unwrap()
+        .to_markdown()
+        .unwrap()
+}
+
+#[test]
 fn consecutive_code_uses_one_fence_per_style_and_keeps_blank_lines() {
     let body = r#"
         <w:p><w:pPr><w:pStyle w:val="wBCode"/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>
