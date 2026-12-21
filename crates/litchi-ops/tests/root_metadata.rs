@@ -494,3 +494,79 @@ fn docx_restoring_a_theme_rgb_is_a_byte_noop() {
         restored.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn docx_root_groups_share_one_commit_and_roll_back_together() {
+    use litchi_ops::{OpenOptions, SourceMode};
+    let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+    let keys = ["title", "docDefaults.bold", "theme.color.accent1"];
+    let values = [PropValue::from("Hello"), true.into(), "112233".into()];
+    let mixed = |items| Props::from_wire(keys.into_iter().zip(items));
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let commit = file
+            .edit(|edit| edit.set("/", mixed(values.clone())))
+            .unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        assert_eq!(commit.diagnostics().leaf_operations(), 2);
+        let edited = commit.patch().apply(&file).unwrap();
+        let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+        for (key, expected) in keys.into_iter().zip(["Hello", "true", "#112233"]) {
+            assert_eq!(
+                root_value(&reopened, key).as_deref(),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&edited)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let noop = edited
+            .edit(|edit| edit.set("/", mixed(values.clone())))
+            .unwrap();
+        assert!(noop.patch().is_noop());
+        assert_eq!(noop.diagnostics().leaf_operations(), 0);
+
+        for (i, replacement) in [PropValue::from("Updated"), false.into(), "445566".into()]
+            .into_iter()
+            .enumerate()
+        {
+            let mut items = values.clone();
+            items[i] = replacement.clone();
+            let one = edited
+                .edit(|edit| edit.set("/", Props::from_wire([(keys[i], replacement)])))
+                .unwrap();
+            let combined = edited.edit(|edit| edit.set("/", mixed(items))).unwrap();
+            assert!(combined.diagnostics().changed(), "{}", keys[i]);
+            assert_eq!(combined.diagnostics().commits(), 1);
+            assert_eq!(
+                combined.diagnostics().leaf_operations(),
+                one.diagnostics().leaf_operations()
+            );
+            assert_eq!(
+                combined.file().to_bytes().unwrap(),
+                one.file().to_bytes().unwrap()
+            );
+        }
+        for (i, bad) in [PropValue::Bool(false), "sideways".into(), "auto".into()]
+            .into_iter()
+            .enumerate()
+        {
+            let mut items = values.clone();
+            items[i] = bad;
+            let error = file.edit(|edit| edit.set("/", mixed(items))).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(keys[i]));
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}

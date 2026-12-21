@@ -933,3 +933,21 @@ fn theme_element_name_keeps_its_wire_spelling() {
     assert_eq!(keys::theme::NAME.name(), "name");
     assert_eq!(keys::document::NAME.name(), "theme.name");
 }
+
+#[test]
+fn document_defaults_and_theme_typefaces_have_distinct_wire_keys() {
+    use litchi_ops::keys::{doc_defaults, document, theme};
+    assert_eq!(document::EAST_ASIA.name(), "docDefaults.font.eastAsia");
+    assert_eq!(
+        doc_defaults::font::EAST_ASIA.name(),
+        document::EAST_ASIA.name()
+    );
+    assert_eq!(
+        theme::font::major::EAST_ASIA.name(),
+        "theme.font.major.eastAsia"
+    );
+    assert_eq!(
+        theme::font::minor::EAST_ASIA.name(),
+        "theme.font.minor.eastAsia"
+    );
+}
