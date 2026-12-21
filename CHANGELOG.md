@@ -403,6 +403,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.
 - **Breaking:** `litchi_imgconv::convert` and `litchi::images::convert` now enable only BMP, GIF, JPEG, PNG, TIFF and WebP for bitmap conversions by default. AVIF output and decoding of ICO, PNM, QOI, HDR, OpenEXR and the other dropped formats are no longer available unless you enable the `extra-formats` feature, for example `litchi-imgconv = { version = "0.1", features = ["extra-formats"] }` next to `litchi`.
 - The release `litchi` CLI strips symbols. `cargo build-cli-small` builds for the host by default and drops unwind tables on x86-64 and AArch64 Linux with glibc or musl and a compatible linker. The `profiling` profile keeps symbols and debug information for the CLI and Python extension.
