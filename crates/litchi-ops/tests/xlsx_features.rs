@@ -1217,7 +1217,7 @@ fn excel_table_totals_append_a_free_row_and_hiding_headers_removes_its_filter() 
         .join("../../test-data/microsoft-office/excel");
     let occupied = litchi_ops::open(base.join("excel-values-formulas-chart.xlsx")).unwrap();
     let path = occupied
-        .query("table")
+        .query("listobject")
         .unwrap()
         .next()
         .unwrap()
@@ -1235,7 +1235,7 @@ fn excel_table_totals_append_a_free_row_and_hiding_headers_removes_its_filter() 
     assert_eq!(prop(&occupied, &path, "ref").as_deref(), Some("A1:E5"));
     let file = litchi_ops::open(base.join("excel-visual-analytics.xlsx")).unwrap();
     let table = file
-        .query("table")
+        .query("listobject")
         .unwrap()
         .next()
         .unwrap()

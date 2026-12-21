@@ -147,7 +147,8 @@ fn element_queries_reach_every_kind() {
         ("col[width>10]", &["/sheet[1]/col[A]"]),
         ("col[C]", &["/sheet[1]/col[C]"]),
         ("column", &["/sheet[1]/col[A]", "/sheet[1]/col[C]"]),
-        ("table", &["/sheet[1]/table[1]"]),
+        ("table", &["/sheet[1]/table[1]", "/sheet[2]/B2:C4"]),
+        ("detectedtable", &["/sheet[2]/B2:C4"]),
         ("listobject[name=sales]", &["/sheet[1]/table[1]"]),
         ("table[columns~=Status]", &["/sheet[1]/table[1]"]),
         (
@@ -169,7 +170,7 @@ fn element_queries_reach_every_kind() {
             "cell[type=Boolean], row[3]",
             &["/sheet[1]/row[3]", "/sheet[1]/D3", "/sheet[2]/row[3]"],
         ),
-        ("sheet > table", &["/sheet[1]/table[1]"]),
+        ("sheet > table", &["/sheet[1]/table[1]", "/sheet[2]/B2:C4"]),
         ("sheet[hidden=true] cell[value>80]", &["/sheet[2]/C3"]),
     ];
     for file in both(&kitchen()) {

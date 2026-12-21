@@ -952,7 +952,7 @@ fn resolve_sheet_targets(
         if !walk.plan().diagnostics().is_empty() {
             return Err(invalid_query());
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             append_sheet(&mut positions, &mut seen, node?, limits)?;
         }
     } else {
@@ -1012,7 +1012,7 @@ fn resolve_cell_targets(
         if !walk.plan().diagnostics().is_empty() {
             return Err(invalid_query());
         }
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             append_cell_node(&mut targets, &mut seen, &mut non_cell, node?, limits)?;
         }
     } else {

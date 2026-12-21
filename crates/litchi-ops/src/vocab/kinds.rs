@@ -42,6 +42,8 @@ element_kinds! {
     DataValidation => "dataValidation",
     /// The `database` element (odb).
     Database => "database",
+    /// The `detectedtable` element (ods, xls, xlsb, xlsx).
+    DetectedTable => "detectedtable",
     /// The `document` element (doc, docx, odm, odt, oth, pages, rtf).
     Document => "document",
     /// The `drawing` element (odg, pages).

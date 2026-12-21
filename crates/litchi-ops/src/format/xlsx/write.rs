@@ -580,7 +580,7 @@ fn admit_targets(
         // Consume matches as they arrive; only compact sheet/address pairs
         // survive. Deduplication is performed before the caller-selected
         // expansion limit, so a selector union cannot count one cell twice.
-        for node in walk {
+        for node in walk.write_targets(Code::UnsupportedElement) {
             matched = true;
             append_node(&mut targets, &mut seen, node?, per_target_charge, limits)?;
         }

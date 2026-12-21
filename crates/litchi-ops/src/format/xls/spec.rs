@@ -635,7 +635,7 @@ const fn with_gap(element: &'static ElementSpec<Kind>, gap: &'static GapSpec) ->
     }
 }
 
-static ELEMENTS: [ElementSpec<Kind>; 27] = [
+static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
     with_props(&workbook::SPEC.elements[2], CELL_PROPS),
@@ -684,18 +684,15 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         &workbook::SPEC.elements[26],
         super::features::EQUATION_PROPS,
     ),
+    ElementSpec {
+        ..workbook::SPEC.elements[27]
+    },
 ];
 
 pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     root: workbook::SPEC.root,
     elements: &ELEMENTS,
     gaps: &[
-        // OfficeCLI's heuristic table node.
-        gap(
-            "detectedtable",
-            "header-row table detection in queries",
-            "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
-        ),
         GapSpec {
             subject: Subject::OperationWire {
                 verb: "query",
