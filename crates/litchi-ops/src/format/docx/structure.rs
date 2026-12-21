@@ -130,6 +130,9 @@ impl Docx {
         // admission failure below.
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let parent = resolve_path(self, &parent)?;
+        if crate::format::chart::series_kind(node.kind_name()) {
+            return self.add_series(editor, &parent, &node);
+        }
         // Header, footer and note paragraphs and runs.
         let editor = match self.try_add_story(editor, &parent, &node)? {
             Ok(added) => return Ok(added),

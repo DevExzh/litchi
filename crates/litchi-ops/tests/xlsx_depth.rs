@@ -1310,7 +1310,7 @@ fn worksheet_edits_check_bindings_and_alternate_rules() {
 }
 
 #[test]
-fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
+fn smoothing_one_of_three_lines_keeps_the_other_two() {
     for format in EXCEL {
         let chart = chart_book(format);
         let smoothed = change_xml(&chart, "/xl/charts/chart1.xml", |xml| {
@@ -1321,20 +1321,19 @@ fn smoothing_one_of_three_lines_is_read_only_even_for_a_uniform_plot() {
                 let book = reopen(source, mode);
                 let before = book.to_bytes().unwrap();
                 let second = "/Line_013/chart[1]/series[2]";
-                assert!(
-                    book.set(second, props! {Key::wire("smooth")=>!old})
-                        .is_err()
-                );
-                assert!(
-                    book.set(
+                let changed = book
+                    .set(
                         second,
-                        props! {Key::wire("marker")=>"diamond",Key::wire("smooth")=>!old}
+                        props! {Key::wire("marker")=>"diamond",Key::wire("smooth")=>!old},
                     )
-                    .is_err()
-                );
+                    .unwrap();
+                let changed = reopen(&changed, mode);
                 for i in 1..=3 {
                     let path = format!("/Line_013/chart[1]/series[{i}]");
-                    assert_eq!(property(&book, &path, "smooth"), Some(old.to_string()));
+                    assert_eq!(
+                        property(&changed, &path, "smooth"),
+                        Some((if i == 2 { !old } else { old }).to_string())
+                    );
                 }
                 assert_eq!(book.to_bytes().unwrap(), before);
             }

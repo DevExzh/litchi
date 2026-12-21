@@ -1,0 +1,194 @@
+//! Chart series properties use one vocabulary across XML hosts.
+#![cfg(all(feature = "docx", feature = "xlsx", feature = "pptx"))]
+use litchi_core::FileFormat;
+use litchi_ops::{File, Key, NewNode, create, open_bytes, props};
+
+fn hosts() -> [(File, &'static str); 3] {
+    [
+        (
+            create(FileFormat::Docx)
+                .unwrap()
+                .add(
+                    "/body",
+                    NewNode::wire("paragraph").prop(Key::wire("text"), "Chart"),
+                )
+                .unwrap()
+                .file,
+            "/body/p[1]",
+        ),
+        (
+            create(FileFormat::Pptx)
+                .unwrap()
+                .add(
+                    "/",
+                    NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+                )
+                .unwrap()
+                .file,
+            "/slide[1]",
+        ),
+        (create(FileFormat::Xlsx).unwrap(), "/Sheet1"),
+    ]
+}
+fn chart(kind: &'static str) -> NewNode<'static> {
+    NewNode::wire("chart")
+        .prop(Key::wire("chartType"), kind)
+        .prop(Key::wire("categories"), "1,2,3")
+        .prop(Key::wire("data"), "Sales:3,8,5;Cost:2,4,1")
+}
+fn check(file: &File, path: &str, key: &str, expected: &str) {
+    let v = file
+        .get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string());
+    assert_eq!(v.as_deref(), Some(expected), "{path} {key}");
+}
+#[test]
+fn chart_and_series_formatting_round_trip() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let first = format!("{path}/series[1]");
+        let second = format!("{path}/series[2]");
+        let added = file
+            .add(
+                parent,
+                chart("line")
+                    .prop(Key::wire("lineDash"), "longDash")
+                    .prop(Key::wire("trendline"), "poly:2"),
+            )
+            .unwrap()
+            .file;
+        let changed=added.set(path.as_str(),props!{Key::wire("series2")=>"Costs:4,5,6",Key::wire("marker")=>"circle:7:DD0044",Key::wire("errBars")=>"percent:10"}).unwrap()
+            .set(second.as_str(),props!{Key::wire("markerColor")=>"#20AFFF",Key::wire("lineWidth")=>1.5,Key::wire("smooth")=>true}).unwrap();
+        let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        for (key, value) in [
+            ("marker", "circle"),
+            ("markerSize", "7"),
+            ("markerColor", "#20AFFF"),
+            ("lineWidth", "1.5"),
+            ("lineDash", "lgDash"),
+            ("smooth", "true"),
+            ("errBars", "percentage"),
+            ("trendline.dispEq", "false"),
+            ("values", "4,5,6"),
+            ("name", "Costs"),
+        ] {
+            check(&read, &second, key, value);
+        }
+        check(&read, &first, "markerColor", "#DD0044");
+        check(&read, &path, "showMarker", "true");
+        check(&read, &path, "trendline", "poly");
+        assert!(
+            read.set(first.as_str(), props! {Key::wire("invertIfNeg")=>true})
+                .is_err()
+        );
+        assert!(
+            read.set(first.as_str(), props! {Key::wire("markerSize")=>73})
+                .is_err()
+        );
+    }
+}
+#[test]
+fn series_append_and_secondary_axis() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let third = format!("{path}/series[3]");
+        let added = file.add(parent, chart("column")).unwrap().file;
+        let appended = added
+            .add(
+                path.as_str(),
+                NewNode::wire("chart-series")
+                    .prop(Key::wire("name"), "Net")
+                    .prop(Key::wire("values"), "1,-2,3")
+                    .prop(Key::wire("color"), "445566"),
+            )
+            .unwrap()
+            .file;
+        let changed=appended.set(path.as_str(),props!{Key::wire("secondaryAxis")=>"3",Key::wire("seriesOutline")=>"002244:0.5:dot",Key::wire("seriesShadow")=>"000000-5-45-3-50",Key::wire("transparency")=>30,Key::wire("invertIfNeg")=>true}).unwrap();
+        let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        for (key, value) in [
+            ("name", "Net"),
+            ("values", "1,-2,3"),
+            ("secondaryAxis", "true"),
+            ("invertIfNeg", "true"),
+            ("alpha", "70000"),
+            ("outlineColor", "#002244"),
+        ] {
+            check(&read, &third, key, value);
+        }
+        assert!(
+            read.set(third.as_str(), props! {Key::wire("marker")=>"diamond"})
+                .is_err()
+        );
+    }
+}
+#[test]
+fn bubble_sizes_survive_reopen() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let third = format!("{path}/series[3]");
+        let added = file.add(parent, chart("bubble")).unwrap().file;
+        let changed = added
+            .add(
+                path.as_str(),
+                NewNode::wire("series")
+                    .prop(Key::wire("name"), "Net")
+                    .prop(Key::wire("values"), "5,4,8")
+                    .prop(Key::wire("bubbleSize"), "2,4,7"),
+            )
+            .unwrap()
+            .file;
+        let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        check(&read, &third, "bubbleSize", "2,4,7");
+        check(&read, &third, "x", "1,2,3");
+        if parent != "/Sheet1" {
+            check(&read, &third, "bubbleSizeRef", "Sheet1!$I$2:$I$4");
+        }
+        assert!(
+            read.set(
+                third.as_str(),
+                props! {Key::wire("valuesRef")=>"Other!B2:B4"}
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn worksheet_references_carry_matching_caches() {
+    let mut file = create(FileFormat::Xlsx).unwrap();
+    for (row, n) in [7, 9, 5].into_iter().enumerate() {
+        file = file
+            .set(
+                format!("/Sheet1/A{}", row + 1).as_str(),
+                props! {Key::wire("value")=>n},
+            )
+            .unwrap();
+    }
+    let path = "/Sheet1/chart[1]/series[1]";
+    let bubbles = |sizes| {
+        chart("bubble")
+            .prop(Key::wire("series1.bubbleSize"), sizes)
+            .prop(Key::wire("series1.bubbleSizeRef"), "Sheet1!A1:A3")
+    };
+    assert!(file.add("/Sheet1", bubbles("7,9,3")).is_err());
+    let added = file.add("/Sheet1", bubbles("7,9,5")).unwrap().file;
+    check(&added, path, "bubbleSize", "7,9,5");
+    check(&added, path, "bubbleSizeRef", "Sheet1!$A$1:$A$3");
+    let changed = added
+        .set(
+            path,
+            props! {Key::wire("values")=>"Sheet1!A1:A3", Key::wire("categories")=>"Sheet1!A1:A3"},
+        )
+        .unwrap();
+    let read = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    for key in ["valuesRef", "categoriesRef"] {
+        check(&read, path, key, "Sheet1!$A$1:$A$3");
+    }
+    check(&read, path, "values", "7,9,5");
+    check(&read, path, "x", "7,9,5");
+}

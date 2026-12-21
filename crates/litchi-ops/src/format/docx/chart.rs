@@ -194,7 +194,7 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     while number < shared::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = entry(
             shared::NUMBERED_SERIES_PROPS[number],
-            Access::Add(ChartSetter::Numbered(number as u8)),
+            Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             Constraint::NotEmpty,
             false,
         );
@@ -202,10 +202,15 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     }
     let mut dotted = 0;
     while dotted < shared::DOTTED_SERIES_PROPS.len() {
-        let field = shared::SERIES_FIELDS[dotted % 3];
+        let field = shared::SERIES_FIELDS[dotted % 6];
+        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
         entries[CHART_DOTTED_START + dotted] = entry(
             shared::DOTTED_SERIES_PROPS[dotted],
-            Access::SetAndAdd(ChartSetter::Dotted((dotted / 3) as u8, field)),
+            if field.add_only() {
+                Access::Add(setter)
+            } else {
+                Access::SetAndAdd(setter)
+            },
             Constraint::NotEmpty,
             false,
         );
@@ -240,42 +245,7 @@ pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 4> = T
 /// is set.
 pub(crate) const CHART_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-#[derive(Clone, Copy)]
-pub(crate) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
-
-/// A chart series (`/body/p[N]/chart[M]/series[K]`): the
-/// PPTX and XLSX series vocabulary.
-pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
-    [
-        entry(
-            PropSpec::new("name", ValueType::Text),
-            Access::Set(SeriesSetter::Name),
-            Constraint::None,
-            false,
-        ),
-        entry(
-            PropSpec::new("values", ValueType::Text),
-            Access::Set(SeriesSetter::Values),
-            Constraint::NotEmpty,
-            false,
-        ),
-        Entry::read(PropSpec::new("categories", ValueType::Text)),
-        entry(
-            PropSpec::new("color", ValueType::Text),
-            Access::Set(SeriesSetter::Color),
-            Constraint::NotEmpty,
-            true,
-        ),
-    ],
-    [],
-);
-
-/// The series element's properties.
-pub(crate) const SERIES_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
+pub(crate) use shared::{SERIES_PROPS, SERIES_WRITE_TABLE};
 
 #[derive(Clone, Copy)]
 pub(crate) enum AxisSetter {
@@ -529,15 +499,7 @@ pub(super) fn series_value(
     index: usize,
 ) -> Option<NodeValue<'static>> {
     let summary = chart.summary(docx).ok()??;
-    let series = summary.series.get(child as usize)?;
-    let text = |text: &str| NodeValue::Text(Cow::Owned(text.to_owned()));
-    match index {
-        0 => series.name.as_deref().map(text),
-        1 => Some(text(&shared::join_values(&series.values))),
-        2 => (!series.categories.is_empty()).then(|| text(&series.categories.join(","))),
-        3 => series.color.as_deref().map(text),
-        _ => None,
-    }
+    summary.series_value(child as usize, SERIES_PROPS.get(index)?.name)
 }
 
 /// The value of an axis node's entry at `index` (`role`, `title`, `min`,
@@ -729,6 +691,32 @@ impl Docx {
         Ok((commit, path_with(parent, Some((Kind::Chart, ordinal)))))
     }
 
+    pub(super) fn add_series(
+        &self,
+        editor: DocxEditor,
+        parent: &Node<'_>,
+        node: &NewNode<'_>,
+    ) -> Result<(Commit, Path<'static>)> {
+        let Value::Chart(chart) = &parent.value else {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        };
+        let summary = chart
+            .summary(self)?
+            .ok_or_else(|| error(Code::CorruptFile, "chart part missing"))?;
+        let edit = ChartEdit::append(&summary, node, None)?;
+        let commit = self.commit_chart_edit(editor, chart, edit, (None, None))?;
+        Ok((
+            commit,
+            path_with(
+                parent,
+                Some((Kind::Series, Position::new(summary.series.len()))),
+            ),
+        ))
+    }
+
     /// A `set` whose targets are charts; `None` for other targets.
     pub(super) fn try_set_chart(
         &self,
@@ -798,6 +786,9 @@ impl Docx {
                         })?;
                         edit.axis_titles.push((axis.id, text(scalar)));
                     },
+                    ChartSetter::Numbered(n) => {
+                        edit.numbered_set(&*summary()?, n, text(scalar).unwrap_or_default())?
+                    },
                     ChartSetter::Dotted(number, field) => edit.dotted_series(
                         &*summary()?,
                         usize::from(number) + 1,
@@ -813,7 +804,7 @@ impl Docx {
                     ChartSetter::Format(key) => edit.format(&*summary()?, key, name, scalar)?,
                     ChartSetter::Width => size.0 = emu(scalar),
                     ChartSetter::Height => size.1 = emu(scalar),
-                    ChartSetter::Name | ChartSetter::Alt | ChartSetter::Numbered(_) => {
+                    ChartSetter::Name | ChartSetter::Alt => {
                         unreachable!("chart set admission")
                     },
                 }
@@ -846,20 +837,7 @@ impl Docx {
                     .resolve(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
-                    match setter {
-                        SeriesSetter::Name => edit.series_names.push((index, text(scalar))),
-                        SeriesSetter::Values => edit.series_values.push((
-                            index,
-                            shared::parse_values(&text(scalar).unwrap_or_default(), "values")?,
-                        )),
-                        SeriesSetter::Color => edit.series_colors.push((
-                            index,
-                            text(scalar)
-                                .map(|color| shared::parse_color(&color, "color"))
-                                .transpose()?,
-                        )),
-                    }
-                    Ok(())
+                    edit.series(index, setter, scalar)
                 })?;
             } else {
                 let axis = summary

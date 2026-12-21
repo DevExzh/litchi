@@ -761,16 +761,7 @@ props! {
     }
 }
 
-props! {
-    /// A chart series (`chart-series`): its name, values, categories and
-    /// fill color.
-    SERIES_PROPS, SeriesKey {
-        Name = "name": ValueType::Text,
-        Values = "values": ValueType::Text,
-        Categories = "categories": ValueType::Text,
-        Color = "color": ValueType::Text,
-    }
-}
+pub(super) use crate::format::chart::{SERIES_PROPS, SERIES_WRITE_TABLE};
 
 props! {
     /// A chart axis (`chart-axis`): its role, title and the range of a
@@ -3213,7 +3204,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     while number < crate::format::chart::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = Entry {
             spec: crate::format::chart::NUMBERED_SERIES_PROPS[number],
-            access: Access::Add(ChartSetter::Numbered(number as u8)),
+            access: Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             constraint: Constraint::NotEmpty,
             clear: false,
         };
@@ -3221,13 +3212,17 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
     }
     let mut dotted = 0;
     while dotted < crate::format::chart::DOTTED_SERIES_PROPS.len() {
-        let field = crate::format::chart::SERIES_FIELDS[dotted % 3];
-        let setter = ChartSetter::Dotted((dotted / 3) as u8, field);
+        let field = crate::format::chart::SERIES_FIELDS[dotted % 6];
+        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
         entries[CHART_DOTTED_START + dotted] = Entry {
             spec: crate::format::chart::DOTTED_SERIES_PROPS[dotted],
             // A series' name, values and color are also settable on the
             // chart (OfficeCLI's chart-level `set`).
-            access: Access::SetAndAdd(setter),
+            access: if field.add_only() {
+                Access::Add(setter)
+            } else {
+                Access::SetAndAdd(setter)
+            },
             constraint: Constraint::NotEmpty,
             clear: false,
         };
@@ -3261,43 +3256,6 @@ pub(super) const CHART_WRITE_TABLE: crate::registry::Table<ChartSetter, CHART_WR
     );
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-/// Chart-series assignments.
-#[derive(Clone, Copy)]
-pub(super) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
-const fn series_write_entries() -> [crate::registry::Entry<SeriesSetter>; SERIES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(SERIES_PROPS[0]); SERIES_PROPS.len()];
-    entries[SeriesKey::Name as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Name as usize],
-        access: Access::Set(SeriesSetter::Name),
-        constraint: Constraint::None,
-        clear: false,
-    };
-    entries[SeriesKey::Values as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Values as usize],
-        access: Access::Set(SeriesSetter::Values),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    };
-    entries[SeriesKey::Categories as usize] =
-        Entry::read(SERIES_PROPS[SeriesKey::Categories as usize]);
-    entries[SeriesKey::Color as usize] = Entry {
-        spec: SERIES_PROPS[SeriesKey::Color as usize],
-        access: Access::Set(SeriesSetter::Color),
-        constraint: Constraint::NotEmpty,
-        clear: true,
-    };
-    entries
-}
-pub(super) const SERIES_WRITE_TABLE: crate::registry::Table<
-    SeriesSetter,
-    { SERIES_PROPS.len() },
-    0,
-> = crate::registry::Table::new(series_write_entries(), []);
 pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = &SERIES_WRITE_TABLE.readable();
 
 /// Chart-axis assignments.

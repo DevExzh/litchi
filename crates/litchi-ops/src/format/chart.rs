@@ -23,17 +23,20 @@
     )
 )]
 
+mod series;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
     Variant,
 };
 use litchi_drawingml::chart::data::TitleText;
+use litchi_drawingml::chart::edit::SeriesFormat;
 use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
 use litchi_drawingml::line::PresetDash;
+pub(crate) use series::{SERIES_PROPS, SERIES_WRITE_TABLE, series_kind};
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
@@ -315,6 +318,8 @@ pub(crate) enum FormatKey {
     UnderflowBin,
     QuartileMethod,
     ParentLabelLayout,
+    Series(u8),
+    SecondaryAxis,
 }
 
 const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
@@ -327,8 +332,57 @@ const fn read_write(name: &'static str, ty: ValueType) -> PropSpec {
     PropSpec::new(name, ty)
 }
 
+pub(crate) const SERIES_CHART_PROPS: [(FormatKey, PropSpec); 9] = [
+    (
+        FormatKey::Series(0),
+        read_write("markerColor", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(1),
+        read_write("showMarker", ValueType::Bool),
+    ),
+    (
+        FormatKey::Series(2),
+        write_only("lineDash", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(3),
+        write_only("invertIfNeg", ValueType::Bool),
+    ),
+    (FormatKey::Series(4), write_only("errBars", ValueType::Text)),
+    (
+        FormatKey::Series(5),
+        read_write("trendline", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(6),
+        write_only("seriesOutline", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(7),
+        write_only("seriesShadow", ValueType::Text),
+    ),
+    (
+        FormatKey::Series(8),
+        write_only("transparency", ValueType::Number),
+    ),
+];
+
 /// The formatting keys with their value types, OfficeCLI's spellings.
-pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 36] = [
+pub(crate) const FORMAT_PROPS: [(FormatKey, PropSpec); 46] = [
+    SERIES_CHART_PROPS[0],
+    SERIES_CHART_PROPS[1],
+    SERIES_CHART_PROPS[2],
+    SERIES_CHART_PROPS[3],
+    SERIES_CHART_PROPS[4],
+    SERIES_CHART_PROPS[5],
+    SERIES_CHART_PROPS[6],
+    SERIES_CHART_PROPS[7],
+    SERIES_CHART_PROPS[8],
+    (
+        FormatKey::SecondaryAxis,
+        write_only("secondaryAxis", ValueType::Text),
+    ),
     (FormatKey::Colors, read_write("colors", ValueType::Text)),
     (
         FormatKey::DataLabels,
@@ -490,11 +544,28 @@ pub(crate) enum SeriesField {
     Values,
     /// `series{N}.color`: the series fill, `RRGGBB` or `AARRGGBB`.
     Color,
+    Categories,
+    BubbleSize,
+    BubbleSizeRef,
+}
+impl SeriesField {
+    pub(crate) const fn add_only(self) -> bool {
+        matches!(
+            self,
+            Self::Categories | Self::BubbleSize | Self::BubbleSizeRef
+        )
+    }
 }
 
 /// The fields in the order [`DOTTED_SERIES`] lists them for each number.
-pub(crate) const SERIES_FIELDS: [SeriesField; 3] =
-    [SeriesField::Name, SeriesField::Values, SeriesField::Color];
+pub(crate) const SERIES_FIELDS: [SeriesField; 6] = [
+    SeriesField::Name,
+    SeriesField::Values,
+    SeriesField::Color,
+    SeriesField::Categories,
+    SeriesField::BubbleSize,
+    SeriesField::BubbleSizeRef,
+];
 
 macro_rules! dotted_series {
     ($($number:literal),*) => {
@@ -502,22 +573,25 @@ macro_rules! dotted_series {
             concat!("series", $number, ".name"),
             concat!("series", $number, ".values"),
             concat!("series", $number, ".color"),
+            concat!("series", $number, ".categories"),
+            concat!("series", $number, ".bubbleSize"),
+            concat!("series", $number, ".bubbleSizeRef"),
         )*]
     };
 }
 
 /// The dotted numbered series keys, `series1.name`, `series1.values`,
-/// `series1.color`, `series2.name`, ... `series20.color`: entry
-/// `(N - 1) * 3 + field`, fields in [`SERIES_FIELDS`] order.
-pub(crate) const DOTTED_SERIES: [&str; 60] = dotted_series!(
+/// `series1.color`, ... `series20.bubbleSizeRef`: entry
+/// `(N - 1) * 6 + field`, fields in [`SERIES_FIELDS`] order.
+pub(crate) const DOTTED_SERIES: [&str; 120] = dotted_series!(
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
 );
 
 /// The dotted numbered series keys as write-only properties.
-pub(crate) const DOTTED_SERIES_PROPS: [PropSpec; 60] = {
-    let mut props = [PropSpec::new("series1.name", ValueType::Text); 60];
+pub(crate) const DOTTED_SERIES_PROPS: [PropSpec; 120] = {
+    let mut props = [PropSpec::new("series1.name", ValueType::Text); 120];
     let mut index = 0;
-    while index < 60 {
+    while index < 120 {
         props[index] = write_only(DOTTED_SERIES[index], ValueType::Text);
         index += 1;
     }
@@ -530,8 +604,11 @@ fn dotted_key(number: usize, field: SeriesField) -> &'static str {
         SeriesField::Name => 0,
         SeriesField::Values => 1,
         SeriesField::Color => 2,
+        SeriesField::Categories => 3,
+        SeriesField::BubbleSize => 4,
+        SeriesField::BubbleSizeRef => 5,
     };
-    DOTTED_SERIES[(number - 1) * 3 + offset]
+    DOTTED_SERIES[(number - 1) * SERIES_FIELDS.len() + offset]
 }
 
 /// Whether a series value is a cell range (`Sheet1!B2:B13`, `B2:B13`),
@@ -565,6 +642,7 @@ pub(crate) struct Numbered {
     name: Option<String>,
     values: Option<Vec<f64>>,
     color: Option<Argb>,
+    extra: series::Extra,
 }
 
 impl Numbered {
@@ -733,6 +811,8 @@ pub(crate) struct AddProps {
     pub(crate) category_axis_title: Option<String>,
     pub(crate) value_axis_title: Option<String>,
     pub(crate) appearance: Appearance,
+    pub(crate) formats: Vec<SeriesFormat>,
+    pub(crate) secondary: Vec<usize>,
     /// The `series{N}` and `series{N}.*` keys, one entry per number in
     /// first-assignment order.
     pub(crate) numbered: Vec<Numbered>,
@@ -787,6 +867,17 @@ impl AddProps {
     ) -> Result<()> {
         let property = dotted_key(number, field);
         match field {
+            SeriesField::Categories => {
+                self.numbered_entry(number).extra.categories =
+                    Some(bounded(text, property)?.to_owned())
+            },
+            SeriesField::BubbleSizeRef => {
+                self.numbered_entry(number).extra.reference =
+                    Some(bounded(text, property)?.to_owned())
+            },
+            SeriesField::BubbleSize => {
+                self.numbered_entry(number).extra.sizes = Some(bounded(text, property)?.to_owned())
+            },
             SeriesField::Name => {
                 let name = bounded(text, property)?.to_owned();
                 self.numbered_entry(number).name = Some(name);
@@ -827,6 +918,24 @@ impl AddProps {
         };
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Series(i) => self.formats.extend(series::formats(
+                SERIES_CHART_PROPS[usize::from(i)].1.name,
+                value,
+            )?),
+            FormatKey::SecondaryAxis => {
+                self.secondary = text()
+                    .split(',')
+                    .map(|n| {
+                        n.trim()
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| i.checked_sub(1))
+                            .ok_or_else(|| {
+                                invalid("expected one-based series numbers", "secondaryAxis")
+                            })
+                    })
+                    .collect::<Result<_>>()?;
+            },
             FormatKey::Colors => {
                 appearance.colors = text()
                     .split(',')
@@ -884,10 +993,10 @@ impl AddProps {
             FormatKey::ScatterStyle => {
                 appearance.scatter_style =
                     Some(match text().trim().to_ascii_lowercase().as_str() {
-                        "line" => ScatterStyle::Line,
+                        "line" | "lineonly" => ScatterStyle::Line,
                         "linemarker" => ScatterStyle::LineMarker,
-                        "marker" => ScatterStyle::Marker,
-                        "smooth" => ScatterStyle::Smooth,
+                        "marker" | "markeronly" => ScatterStyle::Marker,
+                        "smooth" | "smoothline" => ScatterStyle::Smooth,
                         "smoothmarker" => ScatterStyle::SmoothMarker,
                         "none" => ScatterStyle::None,
                         _ => return Err(invalid("unknown scatter style", "scatterStyle")),
@@ -1052,9 +1161,24 @@ impl AddProps {
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
-    pub(crate) fn into_spec(mut self) -> Result<Spec> {
+    pub(crate) fn into_spec(self) -> Result<Spec> {
+        self.into_spec_with_ranges(None)
+    }
+    pub(crate) fn into_spec_with_ranges(
+        mut self,
+        mut ranges: Option<&mut series::RangeReader<'_>>,
+    ) -> Result<Spec> {
         self.numbered.sort_by_key(|entry| entry.number);
         let defined = self.numbered.iter().any(Numbered::defines);
+        let mut extras = Vec::new();
+        for (i, entry) in self.numbered.iter_mut().enumerate() {
+            if !entry.extra.is_empty() {
+                extras.push((
+                    if defined { i } else { entry.number - 1 },
+                    std::mem::take(&mut entry.extra),
+                ));
+            }
+        }
         if defined {
             if self.data.is_some() {
                 return Err(Error::new(
@@ -1107,6 +1231,12 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
+        if self.appearance.scatter_style.is_some() && variant.kind != Kind::Scatter {
+            return Err(invalid(
+                "scatterStyle requires a scatter chart",
+                "scatterStyle",
+            ));
+        }
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
             spec = spec.with_title(title);
@@ -1117,6 +1247,9 @@ impl AddProps {
         for series in data {
             spec = spec.with_series(series);
         }
+        for (index, extra) in extras {
+            spec = extra.apply(spec, index, &mut ranges)?;
+        }
         if let Some(legend) = self.legend {
             spec = spec.with_legend(legend);
         }
@@ -1126,7 +1259,10 @@ impl AddProps {
         if let Some(title) = self.value_axis_title {
             spec = spec.with_value_axis_title(title);
         }
-        spec = spec.with_appearance(self.appearance);
+        spec = spec
+            .with_appearance(self.appearance)
+            .with_series_formats(self.formats)
+            .with_secondary_axis(self.secondary);
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1449,7 +1585,15 @@ impl Summary {
     /// The value of a formatting key, read from the chart's spec; `None`
     /// when the chart does not set it (the application default applies).
     pub(crate) fn format(&self, key: FormatKey) -> Option<crate::node::Value<'static>> {
-        format_value(self.spec()?, key)
+        match key {
+            FormatKey::Series(i) => match SERIES_CHART_PROPS[usize::from(i)].1.name {
+                "showMarker" => self
+                    .series_value(0, "marker")
+                    .map(|v| crate::node::Value::Bool(v.as_str() != Some("none"))),
+                name => self.series_value(0, name),
+            },
+            _ => format_value(self.spec()?, key),
+        }
     }
 }
 
@@ -1583,7 +1727,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
                     .join(","),
             )
         },
-        FormatKey::ComboSplit => return None,
+        FormatKey::Series(_) | FormatKey::SecondaryAxis | FormatKey::ComboSplit => return None,
         FormatKey::Marker => text_value(marker_name(appearance.marker?)),
         FormatKey::MarkerSize => int(appearance.marker_size?),
         FormatKey::ShowMarkers => {
@@ -1698,6 +1842,8 @@ pub(crate) struct ChartEdit {
     pub(crate) title: Option<Option<String>>,
     pub(crate) legend: Option<Option<LegendPosition>>,
     pub(crate) categories: Option<Vec<String>>,
+    pub(crate) formats: Vec<(Option<u32>, &'static str, SeriesFormat)>,
+    pub(crate) sources: Vec<series::Source>,
     pub(crate) series_names: Vec<(u32, Option<String>)>,
     pub(crate) series_values: Vec<(u32, Vec<f64>)>,
     pub(crate) series_colors: Vec<(u32, Option<Argb>)>,
@@ -1805,6 +1951,25 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        if matches!(
+            key,
+            FormatKey::Series(_)
+                | FormatKey::Marker
+                | FormatKey::MarkerSize
+                | FormatKey::LineWidth
+                | FormatKey::Smooth
+        ) {
+            self.formats.extend(
+                series::formats(property, value)?
+                    .into_iter()
+                    .map(|f| (None, property, f)),
+            );
+            return Ok(());
+        }
+        if key == FormatKey::ScatterStyle && summary.variant.is_none_or(|v| v.kind != Kind::Scatter)
+        {
+            return Err(invalid("scatterStyle requires a scatter chart", property));
+        }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
             appearance: spec.appearance().clone(),
@@ -1813,6 +1978,9 @@ impl ChartEdit {
         props.format(key, value)?;
         if let Some(kinds) = props.combo_types {
             *spec = spec.clone().with_series_kinds(kinds);
+        }
+        if key == FormatKey::SecondaryAxis {
+            *spec = spec.clone().with_secondary_axis(props.secondary);
         }
         *spec.appearance_mut() = props.appearance;
         Ok(())
@@ -1837,6 +2005,9 @@ impl ChartEdit {
                     .with_property_wire(property)
             })?;
         match field {
+            SeriesField::Categories | SeriesField::BubbleSize | SeriesField::BubbleSizeRef => {
+                return Err(not_authored(property));
+            },
             SeriesField::Name => self.series_names.push((index, text)),
             SeriesField::Values => {
                 let text = text.unwrap_or_default();
@@ -1903,16 +2074,36 @@ impl ChartEdit {
             self.rebuild(&summary, "chart")?;
         }
         if self.rebuild.is_some() {
-            return self.apply_rebuild(&xml, embedded);
+            if extended && (!self.formats.is_empty() || !self.sources.is_empty()) {
+                return Err(not_authored("series"));
+            }
+            let rest = Self {
+                formats: std::mem::take(&mut self.formats),
+                sources: std::mem::take(&mut self.sources),
+                ..Self::default()
+            };
+            let Some(mut result) = self.apply_rebuild(&xml, embedded)? else {
+                return if rest.is_empty() {
+                    Ok(None)
+                } else {
+                    rest.apply(xml, embedded)
+                };
+            };
+            if !rest.is_empty()
+                && let Some(formatted) = rest.apply(result.xml.clone(), embedded)?
+            {
+                result.xml = formatted.xml;
+            }
+            return Ok(Some(result));
         }
         let snapshot = litchi_drawingml::chart::edit::Package::from_xml(xml)
             .map_err(|error| native(error, "chart"))?;
         let mut edit = snapshot.edit();
-        if let Some(title) = self.title {
+        if let Some(title) = self.title.take() {
             edit.set_title(title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
         }
-        if let Some(legend) = self.legend {
+        if let Some(legend) = self.legend.take() {
             edit.set_legend(legend)
                 .map_err(|error| native(error, "legend"))?;
         }
@@ -1922,18 +2113,8 @@ impl ChartEdit {
             edit.set_categories(categories)
                 .map_err(|error| native(error, "categories"))?;
         }
-        for (index, name) in self.series_names {
-            edit.set_series_title(index, name.map(TitleText::from_string))
-                .map_err(|error| native(error, "name"))?;
-        }
-        for (index, values) in &self.series_values {
-            edit.set_series_values(*index, values)
-                .map_err(|error| native(error, "values"))?;
-        }
-        for (index, color) in &self.series_colors {
-            edit.set_series_color(*index, color.as_ref().copied())
-                .map_err(|error| native(error, "color"))?;
-        }
+        self.apply_series(&mut edit)
+            .map_err(|(key, e)| native(e, key))?;
         for (id, title) in self.axis_titles {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
@@ -1955,10 +2136,43 @@ impl ChartEdit {
         }))
     }
 
+    pub(crate) fn apply_series(
+        &mut self,
+        edit: &mut litchi_drawingml::chart::Edit,
+    ) -> std::result::Result<(), (&'static str, litchi_drawingml::Error)> {
+        for (index, name) in self.series_names.drain(..) {
+            edit.set_series_title(index, name.map(TitleText::from_string))
+                .map_err(|e| ("name", e))?;
+        }
+        for (index, values) in &self.series_values {
+            edit.set_series_values(*index, values)
+                .map_err(|e| ("values", e))?;
+        }
+        for (index, color) in &self.series_colors {
+            edit.set_series_color(*index, *color)
+                .map_err(|e| ("color", e))?;
+        }
+        for source in &self.sources {
+            edit.set_series_data(
+                source.index,
+                source.target,
+                &source.points,
+                source.formula.as_deref(),
+            )
+            .map_err(|e| (source.key, e))?;
+        }
+        for &(index, key, change) in &self.formats {
+            edit.format_series(index, change).map_err(|e| (key, e))?;
+        }
+        Ok(())
+    }
+
     fn is_empty(&self) -> bool {
         self.title.is_none()
             && self.legend.is_none()
             && self.categories.is_none()
+            && self.formats.is_empty()
+            && self.sources.is_empty()
             && self.series_names.is_empty()
             && self.series_values.is_empty()
             && self.series_colors.is_empty()
@@ -2099,6 +2313,17 @@ pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
             series.values.clone(),
         ));
     }
+    for (i, s) in chart
+        .plot_area
+        .type_groups
+        .iter()
+        .flat_map(|g| &g.common().series)
+        .enumerate()
+    {
+        if let Some(sizes) = &s.bubble_sizes {
+            spec = spec.with_bubble_sizes(i, sizes.values.clone(), None);
+        }
+    }
     let rebuilt = spec.to_chart().ok()?;
     if !same_references(&chart, &rebuilt) {
         return None;
@@ -2120,6 +2345,7 @@ fn same_references(left: &Chart, right: &Chart) -> bool {
                     series.values.as_ref(),
                     series.y_values.as_ref(),
                     series.x_values.as_ref(),
+                    series.bubble_sizes.as_ref(),
                 ]
                 .into_iter()
                 .map(|data| {
@@ -2278,7 +2504,11 @@ mod tests {
                     .iter()
                     .position(|name| name == key)
                     .expect("a series key");
-                props.dotted_series(index / 3 + 1, SERIES_FIELDS[index % 3], value)?;
+                props.dotted_series(
+                    index / SERIES_FIELDS.len() + 1,
+                    SERIES_FIELDS[index % SERIES_FIELDS.len()],
+                    value,
+                )?;
             }
         }
         props.into_spec()
@@ -2300,7 +2530,7 @@ mod tests {
     #[test]
     fn dotted_series_keys_follow_officecli() {
         assert_eq!(DOTTED_SERIES[0], "series1.name");
-        assert_eq!(DOTTED_SERIES[59], "series20.color");
+        assert_eq!(DOTTED_SERIES[116], "series20.color");
         assert_eq!(dotted_key(7, SeriesField::Values), "series7.values");
         // The corpus form: names, values and colors, in number order
         // whatever the key order.

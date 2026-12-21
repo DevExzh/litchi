@@ -624,7 +624,73 @@ impl Xlsb {
                 .set_chart_axes(node.sheet_position(), item, props, limits)
                 .map(Some);
         }
-        if kind != Kind::Chart
+        use crate::format::chart as shared;
+        let group_key = |key: &str| {
+            shared::SERIES_CHART_PROPS
+                .iter()
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(key))
+        };
+        if kind == Kind::Series
+            || kind == Kind::Chart && props.iter().any(|(k, _)| group_key(k.as_str()).is_some())
+        {
+            let summary = item.summary()?;
+            let mut changes = shared::ChartEdit::default();
+            let mut bytes = 0usize;
+            for (key, value) in props.iter() {
+                bytes = bytes.saturating_add(
+                    value
+                        .as_text()
+                        .map_or_else(|| value.to_string().len(), str::len),
+                );
+                if bytes > limits.max_staged_bytes() {
+                    return Err(Error::from(crate::transaction::Error::Limit {
+                        kind: crate::transaction::LimitKind::StagedBytes,
+                        observed: bytes,
+                        maximum: limits.max_staged_bytes(),
+                    }));
+                }
+                if kind == Kind::Series {
+                    let index = summary
+                        .series
+                        .get(item.child as usize)
+                        .ok_or_else(|| error(Code::PathNotFound, "series missing"))?
+                        .index;
+                    let (_, entry) = shared::SERIES_WRITE_TABLE.resolve(key.as_str())?;
+                    entry.prepare(Operation::Set, value, |name, v| {
+                        changes.series(index, name, v)
+                    })?;
+                } else {
+                    let &(format, spec) = group_key(key.as_str()).ok_or_else(|| {
+                        error(
+                            Code::UnsupportedProperty,
+                            "set series formatting separately",
+                        )
+                    })?;
+                    let entry = crate::registry::Entry {
+                        spec,
+                        access: crate::registry::Access::Set(format),
+                        constraint: crate::registry::Constraint::None,
+                        clear: false,
+                    };
+                    entry.prepare(Operation::Set, value, |f, v| {
+                        changes.format(summary, f, spec.name, v)
+                    })?;
+                }
+            }
+            let base = self.editor_for_write()?;
+            let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+                drawing,
+                limits.max_snapshot_bytes()
+            ))?;
+            edit.update_matching_chart(node.sheet_position(), item.part.digest, |editor| {
+                changes.apply_series(editor).map_err(|(_, e)| e)
+            })
+            .map_err(authored)?;
+            return self
+                .publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+                .map(Some);
+        }
+        if kind == Kind::Axis
             && let Some(change) = item
                 .part
                 .change(kind == Kind::Axis, item.child, props, limits)

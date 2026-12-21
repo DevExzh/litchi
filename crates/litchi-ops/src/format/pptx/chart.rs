@@ -26,7 +26,6 @@ use litchi_core::selector::{Path, Predicate, Step};
 use super::node::{ChartItem, Item, TreeItem};
 use super::spec::{
     AXIS_WRITE_TABLE, AxisSetter, CHART_WRITE_TABLE, ChartSetter, Kind, SERIES_WRITE_TABLE,
-    SeriesSetter,
 };
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
@@ -256,6 +255,45 @@ impl Pptx {
             },
             _ => return Ok(None),
         };
+        let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
+        self.publish_chart(&tree, edit, geometry, limits).map(Some)
+    }
+
+    pub(super) fn add_series(
+        &self,
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let selected = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Tree(tree) = selected.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        };
+        if tree.kind != Kind::Chart {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        }
+        super::write::request::Request::for_add(Kind::Series, node.props(), limits)?;
+        let summary = chart_summary(self, tree)?;
+        let edit = ChartEdit::append(&summary, &node, None)?;
+        let mut path = parent.path().clone().into_owned();
+        path.push(Step::new("series").with(Predicate::Index(Position::new(summary.series.len()))))
+            .map_err(|_| error(Code::OutOfRange, "series path is too deep"))?;
+        Ok((self.publish_chart(tree, edit, [None; 4], limits)?, path))
+    }
+
+    fn publish_chart(
+        &self,
+        tree: &TreeItem,
+        edit: ChartEdit,
+        geometry: [Option<i64>; 4],
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
         let Some(slide) = tree.container.slide() else {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -269,7 +307,7 @@ impl Pptx {
             ));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
+
         let position = tree.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let base = eager(&source, self.0.ooxml_limits)?;
@@ -338,13 +376,13 @@ impl Pptx {
         } else {
             self.adopt_eager(Arc::clone(&target))
         };
-        Ok(Some(Commit::new(
+        Ok(Commit::new(
             after,
             source,
             Editable::Eager(target),
             Proof::Eager(patch),
             1,
-        )))
+        ))
     }
 }
 
@@ -422,6 +460,11 @@ fn admit_set(
                             })?;
                             edit.axis_titles.push((axis.id, text(scalar)));
                         },
+                        ChartSetter::Numbered(n) => edit.numbered_set(
+                            &*chart(&mut summary)?,
+                            n,
+                            text(scalar).unwrap_or_default(),
+                        )?,
                         ChartSetter::Dotted(number, field) => {
                             let summary = chart(&mut summary)?;
                             edit.dotted_series(
@@ -458,7 +501,7 @@ fn admit_set(
                             };
                             geometry[slot] = Some(length.emu());
                         },
-                        ChartSetter::Name | ChartSetter::Numbered(_) => {
+                        ChartSetter::Name => {
                             unreachable!("chart set admission")
                         },
                     }
@@ -472,20 +515,7 @@ fn admit_set(
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
-                    match setter {
-                        SeriesSetter::Name => edit.series_names.push((*index, text(scalar))),
-                        SeriesSetter::Values => edit.series_values.push((
-                            *index,
-                            shared::parse_values(&text(scalar).unwrap_or_default(), "values")?,
-                        )),
-                        SeriesSetter::Color => edit.series_colors.push((
-                            *index,
-                            text(scalar)
-                                .map(|color| shared::parse_color(&color, "color"))
-                                .transpose()?,
-                        )),
-                    }
-                    Ok(())
+                    edit.series(*index, setter, scalar)
                 })?;
             },
             SetTarget::Axis(id) => {

@@ -170,25 +170,7 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
 
 const _: () = assert!(ChartKey::ALL.len() == CHART_PROPS.len());
 
-/// A chart series' keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SeriesKey {
-    Name,
-    Values,
-    Categories,
-    Color,
-}
-
-/// A chart series (`/Sheet1/chart[N]/series[K]`).
-pub(crate) const SERIES_PROPS: &[PropSpec] = &plot::extend(
-    &[
-        PropSpec::new("name", ValueType::Text),
-        PropSpec::new("values", ValueType::Text),
-        PropSpec::new("categories", ValueType::Text),
-        PropSpec::new("color", ValueType::Text),
-    ],
-    false,
-);
+pub(crate) use shared::{SERIES_PROPS, SERIES_WRITE_TABLE};
 
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
 pub(crate) const AXIS_PROPS: &[PropSpec] = &plot::extend(
@@ -364,7 +346,7 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     while number < shared::NUMBERED_SERIES_PROPS.len() {
         entries[CHART_NUMBERED_START + number] = entry(
             shared::NUMBERED_SERIES_PROPS[number],
-            Access::Add(ChartSetter::Numbered(number as u8)),
+            Access::SetAndAdd(ChartSetter::Numbered(number as u8)),
             Constraint::NotEmpty,
             false,
         );
@@ -372,13 +354,17 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     }
     let mut dotted = 0;
     while dotted < shared::DOTTED_SERIES_PROPS.len() {
-        let field = shared::SERIES_FIELDS[dotted % 3];
-        let setter = ChartSetter::Dotted((dotted / 3) as u8, field);
+        let field = shared::SERIES_FIELDS[dotted % 6];
+        let setter = ChartSetter::Dotted((dotted / 6) as u8, field);
         entries[CHART_DOTTED_START + dotted] = entry(
             shared::DOTTED_SERIES_PROPS[dotted],
             // A series' name, values and color are also settable on the
             // chart (OfficeCLI's chart-level `set`).
-            Access::SetAndAdd(setter),
+            if field.add_only() {
+                Access::Add(setter)
+            } else {
+                Access::SetAndAdd(setter)
+            },
             Constraint::NotEmpty,
             false,
         );
@@ -407,38 +393,7 @@ pub(crate) const CHART_WRITE_TABLE: Table<ChartSetter, CHART_WRITE_COUNT, 3> = T
 
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.readable();
 
-#[derive(Clone, Copy)]
-pub(crate) enum SeriesSetter {
-    Name,
-    Values,
-    Color,
-}
-pub(crate) const SERIES_WRITE_TABLE: Table<SeriesSetter, 4, 0> = Table::new(
-    [
-        Entry {
-            spec: SERIES_PROPS[0],
-            access: Access::Set(SeriesSetter::Name),
-            constraint: Constraint::None,
-            clear: false,
-        },
-        Entry {
-            spec: SERIES_PROPS[1],
-            access: Access::Set(SeriesSetter::Values),
-            constraint: Constraint::NotEmpty,
-            clear: false,
-        },
-        Entry::read(SERIES_PROPS[2]),
-        Entry {
-            spec: SERIES_PROPS[3],
-            access: Access::Set(SeriesSetter::Color),
-            constraint: Constraint::NotEmpty,
-            clear: true,
-        },
-    ],
-    [],
-);
-pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] =
-    &plot::extend(&SERIES_WRITE_TABLE.readable(), false);
+pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AxisSetter {
@@ -546,30 +501,13 @@ pub(crate) fn chart_value(summary: &Summary, key: ChartKey) -> Option<Value<'sta
 
 /// The value of a series node's key (`name`, `values`, `categories`).
 pub(crate) fn series_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
-    let series = item.summary().ok()?.series.get(item.child as usize)?;
-    if index >= 4 {
-        return item.part.series(series.index, index);
-    }
-    let key = [
-        SeriesKey::Name,
-        SeriesKey::Values,
-        SeriesKey::Categories,
-        SeriesKey::Color,
-    ]
-    .get(index)?;
-    match key {
-        SeriesKey::Name => series
-            .name
-            .as_deref()
-            .map(|name| Value::Text(Cow::Borrowed(name))),
-        SeriesKey::Values => Some(Value::Text(Cow::Owned(shared::join_values(&series.values)))),
-        SeriesKey::Categories => (!series.categories.is_empty())
-            .then(|| Value::Text(Cow::Owned(series.categories.join(",")))),
-        SeriesKey::Color => series
-            .color
-            .as_deref()
-            .map(|color| Value::Text(Cow::Borrowed(color))),
-    }
+    let summary = item.summary().ok()?;
+    summary
+        .series_value(item.child as usize, SERIES_PROPS.get(index)?.name)
+        .or_else(|| {
+            item.part
+                .series(summary.series.get(item.child as usize)?.index, index)
+        })
 }
 
 /// The value of an axis node's key (`role`, `title`).
@@ -783,7 +721,7 @@ impl Xlsx {
                         let number = usize::from(number) + 1;
                         let value = text(scalar).unwrap_or_default();
                         staged.add(value.len(), entry.spec.name)?;
-                        if field != shared::SeriesField::Color {
+                        if field != shared::SeriesField::Color && !field.add_only() {
                             numbers.push(number);
                         }
                         if field == shared::SeriesField::Values && is_range(&value) {
@@ -864,7 +802,11 @@ impl Xlsx {
         }
         numbers.sort_unstable();
         numbers.dedup();
-        let mut spec = props.into_spec()?;
+        let mut spec = props.into_spec_with_ranges(Some(&mut |range, key| {
+            Self::admit_series_range(range, key, &mut expanded, &staged)?;
+            let package = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            self.series_range(&package, sheet, range, key, &mut staged)
+        }))?;
         for (number, reference, _) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             spec = spec.with_series_reference(index, reference, None);
@@ -1058,14 +1000,31 @@ impl Xlsx {
             for column in first_column..=last_column {
                 let address = xlsx::Address::at(row, column)
                     .map_err(|_| invalid("the series range is outside the worksheet"))?;
-                let number = match worksheet.cell(address)?.stored() {
-                    Some(xlsx::Cell::Value(value)) => cell_number(value),
-                    Some(xlsx::Cell::Formula(formula)) => formula
-                        .cached()
-                        .and_then(|cache| cell_number(cache.value())),
+                let cell = worksheet.cell(address)?;
+                let stored = match cell.stored() {
+                    Some(xlsx::Cell::Value(v)) => Some(v),
+                    Some(xlsx::Cell::Formula(f)) => f.cached().map(|c| c.value()),
                     _ => None,
                 };
-                let value = number.unwrap_or(0.0).to_string();
+                let value = if key == "categories" {
+                    let (label, n) = cell_value(
+                        stored.ok_or_else(|| invalid("missing category cache"))?,
+                        staged,
+                    )?;
+                    let label = label
+                        .or_else(|| n.map(|v| v.to_string()))
+                        .ok_or_else(|| invalid("missing category cache"))?;
+                    if label.contains(',') || label.trim() != label {
+                        return Err(invalid("category cannot be represented by a comma list"));
+                    }
+                    label
+                } else {
+                    let n = stored.and_then(cell_number);
+                    if matches!(key, "bubbleSizeRef" | "values") && n.is_none() {
+                        return Err(invalid("missing numeric series value"));
+                    }
+                    n.unwrap_or(0.0).to_string()
+                };
                 staged.add(
                     value.len().saturating_add(usize::from(!values.is_empty())),
                     key,
@@ -1229,7 +1188,19 @@ impl Xlsx {
         let (Item::Chart(item) | Item::Series(item) | Item::Axis(item)) = node.item() else {
             return Ok(None);
         };
-        if !matches!(node.item(), Item::Chart(_))
+        // Keep the worksheet editor's existing admission and relationship checks
+        // for standalone Excel line properties. Compound markers and mixed
+        // assignments are handled atomically by the shared chart editor.
+        let excel_style = matches!(node.item(), Item::Series(_))
+            && props.iter().all(|(k, v)| match k.as_str() {
+                "marker" => v.as_text().is_some_and(|s| !s.contains(':') && s != "auto"),
+                "markerSize" | "markerColor" | "lineWidth" => true,
+                "lineDash" => v
+                    .as_text()
+                    .is_some_and(|s| litchi_drawingml::line::PresetDash::from_token(s).is_some()),
+                _ => false,
+            });
+        if (matches!(node.item(), Item::Axis(_)) || excel_style)
             && let Some(change) = item
                 .part
                 .change(
@@ -1298,6 +1269,9 @@ impl Xlsx {
                                 })?;
                                 edit.axis_titles.push((axis.id, text(scalar)));
                             },
+                            ChartSetter::Numbered(n) => {
+                                edit.numbered_set(summary()?, n, text(scalar).unwrap_or_default())?
+                            },
                             ChartSetter::Dotted(number, field) => edit.dotted_series(
                                 summary()?,
                                 usize::from(number) + 1,
@@ -1317,9 +1291,7 @@ impl Xlsx {
                             ChartSetter::Y => geometry[1] = Some(int(scalar)),
                             ChartSetter::Width => geometry[2] = Some(int(scalar)),
                             ChartSetter::Height => geometry[3] = Some(int(scalar)),
-                            ChartSetter::DataRange
-                            | ChartSetter::Name
-                            | ChartSetter::Numbered(_) => {
+                            ChartSetter::DataRange | ChartSetter::Name => {
                                 unreachable!("chart set admission")
                             },
                         }
@@ -1339,20 +1311,24 @@ impl Xlsx {
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
-                        match setter {
-                            SeriesSetter::Name => edit.series_names.push((index, text(scalar))),
-                            SeriesSetter::Values => edit.series_values.push((
-                                index,
-                                shared::parse_values(&text(scalar).unwrap_or_default(), "values")?,
-                            )),
-                            SeriesSetter::Color => edit.series_colors.push((
-                                index,
-                                text(scalar)
-                                    .map(|color| shared::parse_color(&color, "color"))
-                                    .transpose()?,
-                            )),
+                        if matches!(setter, "categories" | "values")
+                            && let Some(Scalar::Text(range)) = scalar
+                            && is_range(range)
+                        {
+                            Self::admit_series_range(range, name, &mut expanded, &staged)?;
+                            let source = self.editor_for_write_with_snapshot_limit(
+                                limits.max_snapshot_bytes(),
+                            )?;
+                            let (text, formula) = self.series_range(
+                                &source,
+                                node.sheet_position(),
+                                range,
+                                name,
+                                &mut staged,
+                            )?;
+                            return edit.source(index, name, &text, Some(formula));
                         }
-                        Ok(())
+                        edit.series(index, setter, scalar)
                     })?;
                 },
                 _ => {
@@ -1380,7 +1356,58 @@ impl Xlsx {
                 },
             }
         }
-        let sheet = node.sheet_position();
+        self.publish_chart(node.sheet_position(), item, edit, geometry, limits)
+            .map(Some)
+    }
+
+    pub(super) fn add_series(
+        &self,
+        parent: &Node<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let Item::Chart(item) = parent.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "series require a chart parent",
+            ));
+        };
+        let sheet = parent.sheet_position();
+        let summary = item.summary()?;
+        let mut expanded = ExpansionLedger::new(limits.max_expanded_targets());
+        expanded.add(1, "series")?;
+        let mut staged = StageLedger::new(limits.max_staged_bytes());
+        for (_, value) in node.props().iter() {
+            staged.add(value.as_text().map_or(0, str::len), "series")?;
+        }
+        let package = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let edit = ChartEdit::append(
+            summary,
+            &node,
+            Some(&mut |range, key| {
+                Self::admit_series_range(range, key, &mut expanded, &staged)?;
+                self.series_range(&package, sheet, range, key, &mut staged)
+            }),
+        )?;
+        let path = Path::from_steps([
+            Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
+            Step::new("chart").with(Predicate::Index(Position::new(item.chart as usize))),
+            Step::new("series").with(Predicate::Index(Position::new(summary.series.len()))),
+        ]);
+        Ok((
+            self.publish_chart(sheet, item, edit, [None; 4], limits)?,
+            path,
+        ))
+    }
+
+    fn publish_chart(
+        &self,
+        sheet: usize,
+        item: &ChartItem,
+        edit: ChartEdit,
+        geometry: [Option<u32>; 4],
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut native = source.edit_charts_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
@@ -1423,7 +1450,7 @@ impl Xlsx {
         } else {
             self.clone()
         };
-        Ok(Some(Commit::from_metadata(
+        Commit::from_metadata(
             self,
             after,
             source,
@@ -1432,7 +1459,7 @@ impl Xlsx {
             1,
             native_patch_bytes,
             limits.max_snapshot_bytes(),
-        )?))
+        )
     }
 
     /// Remove a chart selected by its path; `None` for other targets.
