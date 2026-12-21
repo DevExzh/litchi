@@ -7,7 +7,7 @@ use litchi_drawingml::chart::edit::formatting::{Border, Color as Paint, Fill, Fo
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
-pub(crate) const PROPS: [PropSpec; 25] = [
+pub(crate) const PROPS: [PropSpec; 24] = [
     read_write("title.bold", ValueType::Bool),
     read_write("title.color", ValueType::Color(ColorContext::Drawing)),
     read_write("title.font", ValueType::Text),
@@ -32,7 +32,6 @@ pub(crate) const PROPS: [PropSpec; 25] = [
     read_write("view3d.perspective", ValueType::Int),
     read_write("view3d.rotateX", ValueType::Int),
     read_write("view3d.rotateY", ValueType::Int),
-    write_only("transparency", ValueType::Number),
 ];
 
 fn paint(c: Color) -> Option<Paint> {
@@ -218,9 +217,6 @@ pub(crate) fn assign(
         },
         "view3d.rotateX" if (-90.0..=90.).contains(&number) => f.rotate_x = Some(number as i16),
         "view3d.rotateY" if (0.0..=359.).contains(&number) => f.rotate_y = Some(number as u16),
-        "transparency" if (0.0..=100.).contains(&number) => {
-            f.opacity = Some(((100. - number) * 1000.).round() as u32)
-        },
         _ => return Err(bad()),
     }
     Ok(())

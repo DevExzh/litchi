@@ -473,7 +473,7 @@ fn chart_text_and_fills_round_trip_on_each_host() {
         }
         let edited=ok(added.set(path,props!{
             Key::wire("title.color")=>"accent2", Key::wire("labelFont.bold")=>false, Key::wire("labelFont.size")=>10.5,
-            Key::wire("chartFill")=>"FAFAFA", Key::wire("plotFill")=>"FF0000-00FF00:45", Key::wire("transparency")=>30,
+            Key::wire("chartFill")=>"FAFAFA", Key::wire("plotFill")=>"FF0000-00FF00:45",
             Key::wire("plotborder")=>"000000:0.5:dash", Key::wire("chartborder")=>"none",
             Key::wire("gradients")=>"111111-222222:90;333333-444444:45",Key::wire("style")=>"none"
         }));
@@ -498,7 +498,6 @@ fn chart_text_and_fills_round_trip_on_each_host() {
             ("view3d.rotateX", "10"),
             ("style", "49"),
             ("gradient", "red"),
-            ("transparency", "101"),
             ("title.size", "0pt"),
         ] {
             assert!(

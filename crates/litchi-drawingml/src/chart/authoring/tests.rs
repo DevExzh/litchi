@@ -577,7 +577,6 @@ fn chart_formatting_survives_a_spec_rebuild() {
         rounded: Some(true),
         style: Some(Some(2)),
         overlay: Some(true),
-        opacity: Some(70000),
         ..Formatting::default()
     };
     change.chart.fill = Some(Fill::Solid(color));

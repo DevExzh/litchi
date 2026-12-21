@@ -154,10 +154,6 @@ impl<'a> Element<'a> {
             .set("val", if value { "1" } else { "0" })
     }
 
-    fn val(&self, tag: &str) -> Option<String> {
-        self.get(tag)?.attr("val")
-    }
-
     fn color(&self) -> Option<Color> {
         if let Some(v) = self.get("schemeClr") {
             return Some(Color::Scheme(Scheme::from_token(&v.attr("val")?)?));
@@ -186,7 +182,7 @@ impl<'a> Element<'a> {
         Some(Fill::Linear(colors, (angle % 360) as u16))
     }
 
-    fn paint(&mut self, fill: &Fill, opacity: Option<u32>) -> Result<()> {
+    fn paint(&mut self, fill: &Fill) -> Result<()> {
         self.children
             .retain(|e| !super::FILLS.contains(&e.tag.as_bytes()));
         let name = match fill {
@@ -205,7 +201,7 @@ impl<'a> Element<'a> {
         let mut xml = String::new();
         match fill {
             Fill::None => return Ok(()),
-            Fill::Solid(color) => color.write(&mut xml, opacity),
+            Fill::Solid(color) => color.write(&mut xml),
             Fill::Linear(colors, angle) => {
                 if !(2..=256).contains(&colors.len()) || *angle >= 360 {
                     return Err(Error::Invalid("invalid linear chart gradient".into()));
@@ -214,7 +210,7 @@ impl<'a> Element<'a> {
                 for (i, color) in colors.iter().enumerate() {
                     let pos = i * 100000 / (colors.len() - 1);
                     let _ = write!(xml, "<a:gs pos=\"{pos}\">");
-                    color.write(&mut xml, opacity);
+                    color.write(&mut xml);
                     xml.push_str("</a:gs>");
                 }
                 let _ = write!(
@@ -245,8 +241,8 @@ impl<'a> Element<'a> {
         }
     }
 
-    fn set_area(&mut self, area: &Area, opacity: Option<u32>) -> Result<()> {
-        if area == &Area::default() && opacity.is_none() {
+    fn set_area(&mut self, area: &Area) -> Result<()> {
+        if area == &Area::default() {
             return Ok(());
         }
         let shape = self.ensure(
@@ -254,34 +250,7 @@ impl<'a> Element<'a> {
             "txPr externalData printSettings userShapes extLst",
         );
         if let Some(fill) = &area.fill {
-            shape.paint(fill, opacity)?;
-        } else if let Some(alpha) = opacity {
-            if shape.get("solidFill").is_none() && shape.get("gradFill").is_none() {
-                if shape
-                    .children
-                    .iter()
-                    .any(|e| super::FILLS.contains(&e.tag.as_bytes()))
-                {
-                    return Err(Error::Invalid(
-                        "transparency needs a solid or gradient area fill".into(),
-                    ));
-                }
-                shape.paint(&Fill::Solid(Color::Scheme(Scheme::Background)), Some(alpha))?;
-            } else {
-                for fill in &mut shape.children {
-                    match fill.tag {
-                        "solidFill" => fill.alpha(alpha)?,
-                        "gradFill" => {
-                            for stop in &mut fill.ensure("a:gsLst", "lin path tileRect").children {
-                                if stop.tag == "gs" {
-                                    stop.alpha(alpha)?
-                                }
-                            }
-                        },
-                        _ => {},
-                    }
-                }
-            }
+            shape.paint(fill)?;
         }
         if let Some(border) = &area.border {
             let line = shape.ensure("a:ln", "effectLst effectDag scene3d sp3d extLst");
@@ -290,31 +259,17 @@ impl<'a> Element<'a> {
                     return Err(Error::Invalid("invalid chart border width".into()));
                 }
                 line.set("w", &b.width.to_string())?;
-                line.paint(&Fill::Solid(b.color), None)?;
+                line.paint(&Fill::Solid(b.color))?;
                 if let Some(dash) = b.dash {
                     line.children.retain(|n| n.tag != "custDash");
                     line.ensure("a:prstDash", "round bevel miter headEnd tailEnd extLst")
                         .set("val", dash.as_str())?;
                 }
             } else {
-                line.paint(&Fill::None, None)?;
+                line.paint(&Fill::None)?;
             }
         }
         Ok(())
-    }
-
-    fn alpha(&mut self, alpha: u32) -> Result<()> {
-        let color = self
-            .children
-            .iter_mut()
-            .find(|e| {
-                matches!(
-                    e.tag,
-                    "srgbClr" | "schemeClr" | "prstClr" | "sysClr" | "scrgbClr" | "hslClr"
-                )
-            })
-            .ok_or_else(|| Error::Invalid("missing area fill color".into()))?;
-        color.ensure("a:alpha", "").set("val", &alpha.to_string())
     }
 
     fn run(&mut self, font: &Font) -> Result<()> {
@@ -325,7 +280,7 @@ impl<'a> Element<'a> {
             self.set("b", if b { "1" } else { "0" })?;
         }
         if let Some(c) = font.color {
-            self.paint(&Fill::Solid(c), None)?;
+            self.paint(&Fill::Solid(c))?;
         }
         if let Some(name) = &font.name {
             self.ensure("a:latin", "ea cs sym hlinkClick hlinkMouseOver rtl extLst")
@@ -367,17 +322,13 @@ impl<'a> Element<'a> {
 }
 
 impl Color {
-    fn write(self, xml: &mut String, opacity: Option<u32>) {
+    fn write(self, xml: &mut String) {
         let (tag, value) = match self {
             Self::Rgb(c) => ("srgbClr", c.to_string()),
             Self::Scheme(c) => ("schemeClr", c.token().to_owned()),
         };
         let _ = write!(xml, "<a:{tag} val=\"{value}\"");
-        if let Some(alpha) = opacity {
-            let _ = write!(xml, "><a:alpha val=\"{alpha}\"/></a:{tag}>");
-        } else {
-            xml.push_str("/>");
-        }
+        xml.push_str("/>");
     }
 }
 
@@ -434,15 +385,6 @@ impl Formatting {
                 .unwrap_or_default(),
             ..Self::default()
         };
-        values.opacity = root.and_then(|sp| {
-            let color = sp
-                .get("solidFill")
-                .or_else(|| sp.get("gradFill")?.get("gsLst")?.get("gs"))?;
-            color
-                .children
-                .iter()
-                .find_map(|node| node.val("alpha")?.parse().ok())
-        });
         for group in &chart.plot_area.type_groups {
             let common = group.common();
             if let Some(labels) = &common.data_labels {
@@ -489,15 +431,12 @@ impl Formatting {
         let n = doc.node(doc.root);
         let mut root = Element::read(&doc, xml, doc.root, 0);
         self.chart_space(&mut root, &doc)?;
-        if self.opacity.is_some_and(|v| v > 100000) {
-            return Err(Error::Invalid("invalid chart opacity".into()));
-        }
-        root.set_area(&self.chart, self.opacity)?;
+        root.set_area(&self.chart)?;
         let chart = root.required("chart")?;
         self.text(chart)?;
         self.view(chart)?;
         let plot = chart.required("plotArea")?;
-        plot.set_area(&self.plot, self.opacity)?;
+        plot.set_area(&self.plot)?;
         self.groups(plot)?;
         let mut out = xml[..n.start].to_owned();
         root.emit(&mut out, limit)?;
@@ -666,7 +605,7 @@ impl Formatting {
                 }
                 if let Some(fill) = self.series.get(if self.series.len() == 1 { 0 } else { i }) {
                     let shape = series.ensure("c:spPr", SERIES_AFTER_SHAPE);
-                    shape.paint(fill, None)?;
+                    shape.paint(fill)?;
                 }
                 i += 1;
             }

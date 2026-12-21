@@ -213,7 +213,6 @@ fn formatting_preserves_source_and_updates_both_style_choices() {
             fill: Some(fill),
             ..Area::default()
         },
-        opacity: Some(70000),
         ..Formatting::default()
     };
     edit.format(&changes).unwrap();
@@ -222,7 +221,6 @@ fn formatting_preserves_source_and_updates_both_style_choices() {
     assert!(xml.contains(r#"<c:roundedCorners val="1"/><mc:AlternateContent"#));
     assert!(xml.contains(r#"<c14:style val="112"/>"#));
     assert!(xml.contains(r#"<c:style val="12"/>"#));
-    assert!(xml.contains(r#"<a:alpha val="70000"/>"#));
     assert!(xml.contains(r#"<c:extLst><c:ext uri="opaque"><x:future/></c:ext></c:extLst>"#));
     assert!(xml.contains(r#"<c:ext uri="future"><x:payload keep="1"/></c:ext>"#));
     assert!(xml.contains("</c:spPr><c:cat>"));

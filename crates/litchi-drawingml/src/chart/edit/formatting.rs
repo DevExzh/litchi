@@ -72,8 +72,6 @@ pub struct Formatting {
     pub plot: Area,
     /// One fill for all series or one per series in document order.
     pub series: Vec<Fill>,
-    /// Area fill opacity in thousandths of a percent.
-    pub opacity: Option<u32>,
     /// Chart-space corner rounding.
     pub rounded: Option<bool>,
     /// Built-in chart style, or `Some(None)` to clear it.
