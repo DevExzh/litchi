@@ -123,3 +123,29 @@ fn scheme_replacement_of_a_byte_order_marked_theme_matches_the_unmarked_one() {
         );
     }
 }
+
+#[test]
+fn typeface_edits_preserve_word_attributes_and_script_bindings() {
+    use theme::codec::{self, Limits};
+    let major = Face::new("Aptos").script("Jpan", "Yu Gothic").unwrap();
+    let fonts = FontSet::new("Headings", major.clone(), Face::new("Calibri"));
+    let source = codec::encode_part("Brand", &palette(), &fonts, Limits::DEFAULT).unwrap();
+    let xml = String::from_utf8(source)
+        .unwrap()
+        .replace(
+            "typeface=\"Aptos\"",
+            "typeface='Aptos' panose='02110004020202020204'",
+        )
+        .replace("a:", "d:")
+        .replace("xmlns:a=", "xmlns:d=")
+        .replace("fmtScheme name=\"Office\"", "fmtScheme name=\"Effects\"");
+    let (theme, format) = codec::read_with_format_scheme(xml.as_bytes(), Limits::DEFAULT).unwrap();
+    assert_eq!(format.as_deref(), Some("Effects"));
+    assert_eq!(theme.fonts, fonts);
+    let mut next = major;
+    next.latin = "A & B".into();
+    let fonts = FontSet::new("Headings", next, Face::new("Calibri"));
+    let updated = codec::replace_typefaces(xml.as_bytes(), &fonts, Limits::DEFAULT).unwrap();
+    assert_eq!(updated, xml.replace("'Aptos'", "'A &amp; B'").as_bytes());
+    assert!(codec::replace_typefaces(xml.as_bytes(), &fonts, Limits::new(xml.len())).is_err());
+}

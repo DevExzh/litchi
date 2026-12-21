@@ -228,16 +228,117 @@ pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
 /// # Errors
 /// Rejects missing schemes, invalid namespace declarations and exceeded limits.
 pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
+    read_with_format_scheme(xml, limits).map(|(theme, _)| theme)
+}
+
+/// Read a producer theme and the name of its formatting scheme.
+///
+/// # Errors
+/// Returns an error for an invalid theme or an exceeded input limit.
+pub fn read_with_format_scheme(xml: &[u8], limits: Limits) -> Result<(Theme, Option<String>)> {
     let parsed = parse_part(xml, "theme", limits, true)?;
-    Ok(Theme {
-        name: parsed.name.unwrap_or_default(),
-        colors: parsed
-            .colors
-            .ok_or_else(|| invalid("theme has no color palette"))?,
-        fonts: parsed
-            .fonts
-            .ok_or_else(|| invalid("theme has no font set"))?,
-    })
+    Ok((
+        Theme {
+            name: parsed.name.unwrap_or_default(),
+            colors: parsed
+                .colors
+                .ok_or_else(|| invalid("theme has no color palette"))?,
+            fonts: parsed
+                .fonts
+                .ok_or_else(|| invalid("theme has no font set"))?,
+        },
+        parsed.format_scheme,
+    ))
+}
+
+/// Replace the four Latin and East Asian typefaces in a producer theme.
+/// Only the changed attribute values are spliced. Word often includes
+/// `panose` and other attributes that a whole-scheme rewrite would lose.
+///
+/// # Errors
+/// Rejects invalid themes, ambiguous or missing targets, changes outside
+/// these four attributes and input or output exceeding the supplied limits.
+pub fn replace_typefaces(xml: &[u8], fonts: &FontSet, limits: Limits) -> Result<Vec<u8>> {
+    super::model::retained_fonts(fonts)?;
+    let source = read_for_edit(xml, limits)?;
+    let mut reader = NsReader::strict(xml);
+    reader
+        .resolver_mut()
+        .set_max_declarations_per_element(limits.max_namespace_declarations);
+    let origin = ReaderOrigin::of(xml);
+    let mut path: Vec<&[u8]> = Vec::new();
+    let mut seen = [false; 4];
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let start = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("invalid theme offset"))?;
+        let event = reader.read_event().map_err(|e| Error::Xml(e.to_string()))?;
+        let end = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("invalid theme offset"))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        let push = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                let local = element.local_name();
+                let tag = if is_drawingml_namespace(&namespace) {
+                    local.as_ref()
+                } else {
+                    b""
+                };
+                if let [b"theme", b"themeElements", b"fontScheme", face] = path.as_slice()
+                    && matches!(*face, b"majorFont" | b"minorFont")
+                    && matches!(tag, b"latin" | b"ea")
+                {
+                    let minor = *face == b"minorFont";
+                    let east = tag == b"ea";
+                    let index = 2 * usize::from(minor) + usize::from(east);
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(invalid("ambiguous theme typeface"));
+                    }
+                    let old = typeface(&source.fonts, minor, east);
+                    let new = typeface(fonts, minor, east);
+                    if new != old {
+                        let range = optional_attribute_value_range(&xml[start..end], b"typeface")?
+                            .ok_or_else(|| invalid("theme typeface is missing"))?;
+                        out.extend_from_slice(&xml[cursor..start + range.start]);
+                        out.extend_from_slice(crate::lexical::escape_attribute(new).as_bytes());
+                        cursor = start + range.end;
+                    }
+                }
+                if push {
+                    if path.len() >= limits.max_depth {
+                        return Err(limit(LimitKind::XmlDepth, path.len() + 1, limits.max_depth));
+                    }
+                    path.push(match tag {
+                        b"theme" => b"theme".as_slice(),
+                        b"themeElements" => b"themeElements",
+                        b"fontScheme" => b"fontScheme",
+                        b"majorFont" => b"majorFont",
+                        b"minorFont" => b"minorFont",
+                        _ => b"",
+                    });
+                }
+            },
+            Event::End(_) => {
+                path.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    out.extend_from_slice(&xml[cursor..]);
+    if read_for_edit(&out, limits)?.fonts != *fonts {
+        return Err(invalid("the requested typefaces could not be applied"));
+    }
+    Ok(out)
+}
+
+fn typeface(fonts: &FontSet, minor: bool, east: bool) -> &str {
+    let face = if minor { fonts.minor() } else { fonts.major() };
+    if east { &face.east_asian } else { &face.latin }
 }
 
 /// Parse a theme override, retaining only its typed color and font schemes.
@@ -780,6 +881,7 @@ fn output_string(length: usize, limits: Limits) -> Result<String> {
 #[derive(Default)]
 struct Parsed {
     editing: bool,
+    format_scheme: Option<String>,
     name: Option<String>,
     colors: Option<Palette>,
     fonts: Option<FontSet>,
@@ -1078,6 +1180,15 @@ fn open(
             minor: None,
             target: None,
         });
+    } else if parsed.editing
+        && drawingml
+        && depth == scheme_depth
+        && local == b"fmtScheme"
+        && is_parent(stack, scheme_parent)
+    {
+        // The label is optional. An unreadable label must not prevent
+        // edits to a different scheme.
+        parsed.format_scheme = attr(element, b"name", decoder, limits).ok().flatten();
     } else if drawingml
         && parsed.colors.is_none()
         && depth == scheme_depth + 1
