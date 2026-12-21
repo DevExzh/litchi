@@ -149,6 +149,12 @@ impl StyleDefinition {
         }
     }
 
+    /// Direct paragraph modifiers without the optional `UpxPapx.istd` prefix.
+    #[must_use]
+    pub fn paragraph_sprms(&self) -> Option<&[u8]> {
+        super::semantic::strip_paragraph_style_index(self.paragraph_properties()?, self.index).ok()
+    }
+
     /// The current character-property UPX for a paragraph, character, or table style.
     pub fn character_properties(&self) -> Option<&[u8]> {
         match self.kind {

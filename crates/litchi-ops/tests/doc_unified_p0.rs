@@ -171,6 +171,18 @@ fn reads_reach_runs_tables_headers_notes_and_comments() {
         .collect::<Vec<_>>();
     assert_eq!(bold_runs, ["/body/p[2]/r[2]"]);
     assert_eq!(file.query("tc").unwrap().count(), 4);
+    // A retained paragraph match still owns its cell after the walk finishes.
+    let cells = file
+        .query("tc > p[align=left]")
+        .unwrap()
+        .collect::<litchi_ops::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(cells.len(), 4);
+    for node in cells {
+        let path = node.positional_path().to_string();
+        assert_eq!(node.view().text().unwrap().unwrap(), text(&file, &path));
+        assert_eq!(node.view().children().count(), 1);
+    }
     assert_eq!(
         file.get("/body/tbl[2]").unwrap_err().code(),
         Code::PathNotFound
@@ -361,7 +373,7 @@ fn refusals_are_typed() {
     let cases = [
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("underline") => "double" },
+            props! { litchi_ops::Key::wire("underline") => "wave" },
         )
         .unwrap_err(),
         file.set(
@@ -383,7 +395,7 @@ fn refusals_are_typed() {
             .unwrap_err(),
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("superscript") => true },
+            props! { litchi_ops::Key::wire("kern") => 20 },
         )
         .unwrap_err(),
         file.add(
@@ -1194,4 +1206,177 @@ fn effects_on_ansi_unicode_and_complex_pieces_leave_text_intact() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(source.to_bytes().unwrap(), legacy);
+}
+
+#[test]
+fn formatted_insert_is_one_reversible_edit() {
+    use litchi_ops::Key;
+    let base = open_bytes(rich_doc()).unwrap();
+    let paragraph = NewNode::wire("paragraph")
+        .at(Placement::Start)
+        .prop(Key::wire("text"), "New 🌳 text")
+        .prop(Key::wire("style"), "Normal")
+        .prop(Key::wire("align"), "right")
+        .prop(Key::wire("hangingIndent"), "12pt")
+        .prop(Key::wire("spaceAfter"), "3pt")
+        .prop(Key::wire("keepNext"), true)
+        .prop(Key::wire("widowControl"), false)
+        .prop(Key::wire("outlineLvl"), 3)
+        .prop(Key::wire("font"), "Arial")
+        .prop(Key::wire("size"), "18pt")
+        .prop(Key::wire("bold"), true)
+        .prop(Key::wire("italic"), true)
+        .prop(Key::wire("color"), "123456")
+        .prop(Key::wire("underline"), "double")
+        .prop(Key::wire("highlight"), "yellow")
+        .prop(Key::wire("caps"), true)
+        .prop(Key::wire("charSpacing"), "-0.5pt")
+        .prop(Key::wire("vertAlign"), "super");
+    let edit = base
+        .edit(|tx| {
+            tx.add("/body", paragraph)?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let saved = reopen(edit.file());
+    let p = "/body/p[1]";
+    assert_eq!(text(&saved, p), "New 🌳 text");
+    assert_eq!(&body_texts(&saved)[1..], body_texts(&base));
+    for (key, value) in [
+        ("align", "right"),
+        ("firstLineIndent", "-12pt"),
+        ("hangingIndent", "12pt"),
+        ("spaceAfter", "3pt"),
+        ("keepNext", "true"),
+        ("widowControl", "false"),
+        ("outlineLvl", "3"),
+    ] {
+        assert_eq!(prop(&saved, p, key).as_deref(), Some(value), "{key}");
+        assert_eq!(prop(&saved, "/body/p[2]", key), prop(&base, p, key));
+    }
+    for (key, value) in [
+        ("font", "Arial"),
+        ("size", "18pt"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("color", "#123456"),
+        ("underline", "double"),
+        ("highlight", "yellow"),
+        ("caps", "true"),
+        ("charSpacing", "-0.5pt"),
+        ("superscript", "true"),
+    ] {
+        assert_eq!(
+            prop(&saved, "/body/p[1]/r[1]", key).as_deref(),
+            Some(value),
+            "{key}"
+        );
+    }
+    let restored = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), base.to_bytes().unwrap());
+}
+
+#[test]
+fn paragraph_flags_keep_explicit_off_and_layout_limits() {
+    use litchi_ops::{Key, Props};
+    let mut file = layout_doc(1, ParagraphFormatting::default());
+    let source = body_texts(&file);
+    let p = "/body/p[2]";
+    for enabled in [false, true, false] {
+        let mut settings = Props::new();
+        let keys = [
+            "widowControl",
+            "contextualSpacing",
+            "spaceBeforeAuto",
+            "spaceAfterAuto",
+            "kinsoku",
+            "wordWrap",
+            "overflowPunct",
+            "topLinePunct",
+            "autoSpaceDE",
+            "autoSpaceDN",
+            "suppressLineNumbers",
+            "suppressAutoHyphens",
+            "suppressOverlap",
+            "mirrorIndents",
+        ];
+        for key in keys {
+            settings.push(Key::wire(key), enabled);
+        }
+        file = reopen(&file.set(p, settings.clone()).unwrap());
+        for key in keys {
+            assert_eq!(prop(&file, p, key), Some(enabled.to_string()), "{key}");
+        }
+        assert_eq!(
+            file.set(p, settings).unwrap().to_bytes().unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+    for (key, bad) in [
+        ("outlineLvl", "10"),
+        ("outlineLvl", "-1"),
+        ("widowControl", "maybe"),
+        ("hangingIndent", "-2pt"),
+    ] {
+        assert_eq!(
+            file.set(p, props! {Key::wire(key)=>bad})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+    assert!(
+        file.add(
+            "/body",
+            NewNode::wire("p")
+                .prop(Key::wire("text"), "ignored")
+                .prop(Key::wire("firstLineIndent"), "5pt")
+                .prop(Key::wire("hangingIndent"), "1pt")
+        )
+        .is_err()
+    );
+    assert_eq!(body_texts(&file), source);
+}
+
+#[test]
+fn script_and_underline_use_the_run_span() {
+    use litchi_ops::Key;
+    let mut file = open_bytes(rich_doc()).unwrap();
+    let original = body_texts(&file);
+    let r = "/body/p[2]/r[2]";
+    for style in ["words", "dotted", "double", "single"] {
+        file = reopen(&file.set(r, props! {Key::wire("underline")=>style}).unwrap());
+        assert_eq!(prop(&file, r, "underline").as_deref(), Some(style));
+    }
+    for key in ["superscript", "subscript"] {
+        file = reopen(&file.set(r, props! {Key::wire(key)=>true}).unwrap());
+        assert_eq!(prop(&file, r, key).as_deref(), Some("true"));
+        assert_eq!(prop(&file, "/body/p[2]/r[1]", key), None);
+    }
+    file = reopen(
+        &file
+            .set(r, props! {Key::wire("vertAlign")=>"baseline"})
+            .unwrap(),
+    );
+    assert_eq!(prop(&file, r, "subscript"), None);
+    assert_eq!(prop(&file, r, "superscript"), None);
+    assert_eq!(body_texts(&file), original);
+}
+
+#[test]
+fn underline_readback_tracks_replaced_utf16_ranges() {
+    use litchi_ops::Key;
+    let original = open_bytes(rich_doc()).unwrap();
+    let edited = original
+        .set(
+            "/body/p[2] > r",
+            props! { Key::wire("text") => "Ω🌳", Key::wire("underline") => "double" },
+        )
+        .unwrap();
+    let saved = reopen(&edited);
+    assert_eq!(text(&saved, "/body/p[2]"), "Ω🌳Ω🌳Ω🌳");
+    for index in 1..=3 {
+        let run = format!("/body/p[2]/r[{index}]");
+        assert_eq!(prop(&saved, &run, "underline").as_deref(), Some("double"));
+    }
 }

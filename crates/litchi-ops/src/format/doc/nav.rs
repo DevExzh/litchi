@@ -252,7 +252,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 let Some(paragraph) = parent.native_paragraph()? else {
                     return Ok(Lookup::Missing);
                 };
-                let runs = run_nodes(parent, paragraph)?;
+                let runs = run_nodes(parent, paragraph);
                 let Some(index) = pick(select, runs.len()) else {
                     return Ok(Lookup::NotApplicable);
                 };
@@ -583,12 +583,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
             (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),
-            (Item::BodyParagraph { .. } | Item::Paragraph(_), _) => out.kind(
-                "r",
-                parent
-                    .native_paragraph()?
-                    .map_or(Ok(0), |paragraph| paragraph.runs().map(|runs| runs.len()))?,
-            ),
+            (Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..), _) => out
+                .kind(
+                    "r",
+                    parent
+                        .native_paragraph()?
+                        .map_or(0, |paragraph| paragraph.iter_runs().len()),
+                ),
             _ => {},
         }
         Ok(())

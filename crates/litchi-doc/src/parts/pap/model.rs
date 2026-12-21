@@ -13,6 +13,99 @@ use crate::parts::numbering::NumberFormat;
 pub use crate::parts::tap::{CellShading as Shading, ShadingPattern};
 use crate::parts::tap::{TableProperties, TableStyleCondition};
 
+// Keep the operand, presence bit and decoded field paired in both directions.
+macro_rules! paragraph_flags {
+    ($($flag:ident => $opcode:ident, $field:ident;)+) => {
+        /// Boolean paragraph modifiers from [MS-DOC] 2.6.2.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[non_exhaustive]
+        pub enum ParagraphFlag { $($flag,)+ }
+
+        impl ParagraphFlag {
+            pub(crate) fn opcodes(self) -> &'static [u16] {
+                match self { $(Self::$flag => &[crate::sprm_operations::$opcode],)+ }
+            }
+
+            fn from_opcode(opcode: u16) -> Option<Self> {
+                match opcode {
+                    $(crate::sprm_operations::$opcode => Some(Self::$flag),)+
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn value(self, p: &ParagraphProperties) -> bool {
+                match self { $(Self::$flag => p.$field,)+ }
+            }
+        }
+    };
+}
+
+paragraph_flags! {
+    WidowControl => SPRM_P_F_WIDOW_CONTROL, widow_control;
+    ContextualSpacing => SPRM_P_F_CONTEXTUAL_SPACING, contextual_spacing;
+    SpaceBeforeAuto => SPRM_P_F_DYA_BEFORE_AUTO, space_before_auto;
+    SpaceAfterAuto => SPRM_P_F_DYA_AFTER_AUTO, space_after_auto;
+    SuppressLineNumbers => SPRM_P_F_NO_LINE_NUMB, no_line_numbering;
+    SuppressAutoHyphens => SPRM_P_F_NO_AUTO_HYPH, no_auto_hyph;
+    Kinsoku => SPRM_P_F_KINSOKU, kinsoku;
+    WordWrap => SPRM_P_F_WORD_WRAP, word_wrap;
+    OverflowPunct => SPRM_P_F_OVERFLOW_PUNCT, overflow_punct;
+    TopLinePunct => SPRM_P_F_TOP_LINE_PUNCT, top_line_punct;
+    AutoSpaceDE => SPRM_P_F_AUTO_SPACE_DE, auto_space_de;
+    AutoSpaceDN => SPRM_P_F_AUTO_SPACE_DN, auto_space_dn;
+    MirrorIndents => SPRM_P_F_MIRROR_INDENTS, mirror_indents;
+    SuppressOverlap => SPRM_P_F_NO_ALLOW_OVERLAP, no_allow_overlap;
+}
+
+/// Boolean properties supplied by the selected paragraph style or PAPX.
+/// An omitted flag can have a nonzero default, e.g. sprmPFWidowControl.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParagraphFlags(u16);
+
+impl ParagraphFlags {
+    /// Obtain the supplied value, keeping an explicit off distinct from absence.
+    #[must_use]
+    pub fn get(self, flag: ParagraphFlag, properties: &ParagraphProperties) -> Option<bool> {
+        (self.0 & (1 << flag as u8) != 0).then(|| flag.value(properties))
+    }
+
+    /// Flags specified in one paragraph property group, excluding the style index.
+    #[must_use]
+    pub fn from_sprm(group: &[u8]) -> Self {
+        use crate::sprm_operations as op;
+        let mut flags = Self::default();
+        if let Ok(group) = crate::sprm::Grpprl::parse(group) {
+            for sprm in group.iter() {
+                if sprm.opcode == op::SPRM_P_ISTD {
+                    flags = Self::default();
+                } else if let Some(flag) = ParagraphFlag::from_opcode(sprm.opcode) {
+                    flags.0 |= 1 << flag as u8;
+                }
+            }
+        }
+        flags
+    }
+
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub(crate) fn with_style(
+        mut self,
+        sheet: &crate::parts::styles::StyleSheet,
+        mut index: Option<u16>,
+    ) -> Self {
+        // The stylesheet has already resolved invalid and circular links.
+        while let Some(style) = index.and_then(|i| sheet.get(i)) {
+            if let Some(group) = style.paragraph_sprms() {
+                self.0 |= Self::from_sprm(group).0;
+            }
+            index = style.base_style;
+        }
+        self
+    }
+}
+
 /// Paragraph Properties structure.
 ///
 /// Contains formatting information for a paragraph.
@@ -299,6 +392,17 @@ impl TryFrom<u8> for PhysicalJustification {
 }
 
 impl PhysicalJustification {
+    /// Compatible sprmPJc80 operand for a logical sprmPJc value ([MS-DOC] 2.6.2).
+    pub(crate) fn compatibility_code(logical: u8) -> Option<u8> {
+        match logical {
+            0..=3 => Some(logical),
+            4 | 5 => Some(4),
+            7 | 8 => Some(5),
+            9 => Some(3),
+            _ => None,
+        }
+    }
+
     pub(super) fn normalized(self) -> Justification {
         match self {
             Self::Left => Justification::Left,
