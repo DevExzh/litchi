@@ -175,6 +175,11 @@ fn markdown_converts_metafiles_and_deduplicates_loose_images() {
         ("images/wmf/santa.wmf", "svg"),
         ("images/emf/vector_image.emf", "svg"),
         ("metafiles/emf/govdocs1-664223-ppt-ae7ff4da1e.emf", "png"),
+        ("metafiles/emf/govdocs1-367803-ppt-d10e285e8d.emf", "png"),
+        (
+            "libreoffice-core/emfio/qa/cppunit/emf/data/TestDrawImagePointsTypeBitmap.emf",
+            "svg",
+        ),
         ("metafiles/pict/govdocs1-002680-doc-b2e139a62a.pict", "svg"),
         (
             "libreoffice-core/emfio/qa/cppunit/emf/data/TestEmfPlusDrawBeziers.emf",
