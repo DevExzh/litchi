@@ -656,6 +656,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
+    Recipe {
+        format: "docx",
+        element: "series",
+        fixture: "seed + add chart",
+        parent: "/body/p[1]/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
     // Notes are anchored on a paragraph and need their text; a
     // level is added to a definition by its ilvl.
     Recipe {
@@ -764,6 +772,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/Sheet1",
         props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "series",
+        fixture: "create() + add chart",
+        parent: "/Sheet1/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
         start: false,
     },
     // Worksheet features need their anchor (a cell, a range, a
@@ -1042,6 +1058,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create() + add slide",
         parent: "/slide[1]",
         props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
+        element: "series",
+        fixture: "create() + add slide + add chart",
+        parent: "/slide[1]/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
         start: false,
     },
     Recipe {
