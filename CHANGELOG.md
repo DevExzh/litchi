@@ -1185,6 +1185,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
+- Updated `serde_json` and the Calamine benchmark reader to fix vulnerabilities in JSON and spreadsheet parsing, and reduced unused dependency features.
 - Passwords never pass through `OpenOptions`: an encrypted file stays
   `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.
