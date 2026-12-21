@@ -1652,6 +1652,15 @@ impl Worksheet {
         worksheet::views(self)
     }
 
+    /// PivotTable reports with layout, style and cache field names, in relationship order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a package, XML or limit error if a report cannot be read.
+    pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
+        crate::pivot::reader::reports::eager(&self.owner.package, &self.data.part_uri, self.name())
+    }
+
     /// PivotTable definitions belonging to this worksheet, in relationship order.
     pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
