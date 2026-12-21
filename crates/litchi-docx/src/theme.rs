@@ -3,6 +3,7 @@
     reason = "items remain grouped by OOXML schema family and package lifecycle"
 )]
 use crate::error::{Error, Result};
+use litchi_drawingml::theme::{Color, Palette, Slot};
 /// Theme support for Word documents.
 ///
 /// Themes define the color scheme, fonts, and effects used in a document.
@@ -185,6 +186,179 @@ impl Default for Theme {
     }
 }
 
+// ECMA-376 Part 1 §20.1.6. Follow the main document's Theme relationship,
+// including Strict packages and producers using a different part name.
+pub(crate) fn target(rels: &litchi_opc::Relationships) -> Result<Option<litchi_opc::PackURI>> {
+    use litchi_opc::constants::relationship_type::THEME;
+    const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/theme";
+    let mut themes = rels
+        .iter()
+        .filter(|r| matches!(r.reltype(), THEME | STRICT));
+    let Some(rel) = themes.next() else {
+        return Ok(None);
+    };
+    if rel.is_external() || themes.next().is_some() {
+        return Err(Error::InvalidRelationship(
+            "expected one internal theme".into(),
+        ));
+    }
+    Ok(Some(rel.target_partname()?))
+}
+
+// ECMA-376 Part 1 §17.3.2.6. A theme colour takes precedence over val,
+// but some readers (including Writer) render the cached RGB. Refresh only
+// direct run colours that still match the old slot, leaving other caches,
+// tint/shade transforms and historical run properties intact.
+fn refresh_run_colors(xml: &[u8], old: &Palette, new: &Palette) -> Result<Option<Vec<u8>>> {
+    use crate::namespace::is_wordprocessing_namespace as word;
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    let mut reader = litchi_ooxml_common::xml::namespace::NsReader::strict(xml);
+    let mut stack = Vec::new();
+    let mut output = None;
+    loop {
+        let event = reader.read_event()?;
+        let push = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let resolver = reader.resolver();
+                let (ns, local) = resolver.resolve_element(tag.name());
+                let name = if word(&ns) { local.as_ref() } else { b"" };
+                let direct = name == b"color" && stack.ends_with(&[b"r".as_slice(), b"rPr"]);
+                if push {
+                    stack.push(match name {
+                        b"r" => b"r".as_slice(),
+                        b"rPr" => b"rPr",
+                        _ => b"",
+                    });
+                }
+                if !direct {
+                    continue;
+                }
+                let mut val = None;
+                let mut slot = None;
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|e| Error::Xml(e.to_string()))?;
+                    let (uri, key) = resolver.resolve_attribute(attr.key);
+                    if !word(&uri) {
+                        continue;
+                    }
+                    match key.as_ref() {
+                        b"themeTint" | b"themeShade" => {
+                            slot = None;
+                            break;
+                        },
+                        b"themeColor" => {
+                            slot = match attr.value.as_ref() {
+                                b"dark1" => Some(Slot::Dark1),
+                                b"dark2" => Some(Slot::Dark2),
+                                b"light1" => Some(Slot::Light1),
+                                b"light2" => Some(Slot::Light2),
+                                b"hyperlink" => Some(Slot::Hyperlink),
+                                b"followedHyperlink" => Some(Slot::FollowedHyperlink),
+                                token if token.starts_with(b"accent") => {
+                                    std::str::from_utf8(token).ok().and_then(Slot::from_token)
+                                },
+                                _ => None,
+                            }
+                        },
+                        b"val" => val = Some(attr.value),
+                        _ => {},
+                    }
+                }
+                let (Some(slot), Some(value)) = (slot, val) else {
+                    continue;
+                };
+                let (Some(previous), Some(rgb)) = (
+                    old.color(slot).and_then(Color::effective_rgb),
+                    new.color(slot).and_then(Color::effective_rgb),
+                ) else {
+                    continue;
+                };
+                if previous == rgb || !value.eq_ignore_ascii_case(previous.to_hex().as_bytes()) {
+                    continue;
+                }
+                let start = value
+                    .as_ptr()
+                    .addr()
+                    .checked_sub(xml.as_ptr().addr())
+                    .filter(|&i| xml.get(i..i.saturating_add(6)) == Some(value.as_ref()))
+                    .ok_or_else(|| Error::InvalidFormat("unavailable theme colour span".into()))?;
+                output.get_or_insert_with(|| xml.to_vec())[start..start + 6]
+                    .copy_from_slice(rgb.to_hex().as_bytes());
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => return Ok(output),
+            _ => {},
+        }
+    }
+}
+
+impl crate::Package {
+    /// The existing main-document theme part, if present.
+    ///
+    /// # Errors
+    /// Returns an error for an ambiguous or unreadable theme relationship.
+    pub fn theme_xml(&self) -> Result<Option<std::sync::Arc<Vec<u8>>>> {
+        let opc = self.opc_package();
+        let Some(uri) = target(opc.main_document_part()?.rels())? else {
+            return Ok(None);
+        };
+        Ok(Some(opc.get_part(&uri)?.blob_arc()))
+    }
+
+    /// Update the existing theme's palette and Latin and East Asian typefaces.
+    /// Refresh matching untransformed RGB fallbacks on main-document runs.
+    ///
+    /// # Errors
+    /// Refuses a missing theme, protected documents, or a lossy scheme edit.
+    pub fn with_theme_schemes(
+        &self,
+        colors: &Palette,
+        fonts: &litchi_drawingml::theme::FontSet,
+    ) -> Result<Self> {
+        use litchi_drawingml::theme::codec::{self, Limits};
+        use litchi_opc::constants::content_type::OFC_THEME;
+        self.check_document_edit_policy()?;
+        let mut next = self.clone();
+        next.edit_semantic_opc("update document theme", |opc| {
+            let uri = target(opc.main_document_part()?.rels())?
+                .ok_or_else(|| Error::PartNotFound("document theme".into()))?;
+            let part = opc.get_part_mut(&uri)?;
+            if !part.content_type().eq_ignore_ascii_case(OFC_THEME) {
+                return Err(Error::ContentType {
+                    expected: OFC_THEME.into(),
+                    actual: part.content_type().into(),
+                });
+            }
+            let limits = Limits::DEFAULT;
+            let current = codec::read_for_edit(part.blob(), limits)?;
+            if current.colors != *colors {
+                let fragment = codec::encode_palette_fragment(colors, limits)?;
+                part.set_blob(codec::replace_scheme(
+                    part.blob(),
+                    b"clrScheme",
+                    &fragment,
+                    limits,
+                )?);
+            }
+            if current.fonts != *fonts {
+                part.set_blob(codec::replace_typefaces(part.blob(), fonts, limits)?);
+            }
+            if current.colors != *colors {
+                let main = opc.main_document_part()?;
+                if let Some(xml) = refresh_run_colors(main.blob(), &current.colors, colors)? {
+                    let name = main.partname().clone();
+                    opc.get_part_mut(&name)?.set_blob(xml);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +372,22 @@ mod tests {
             xml.to_vec(),
         );
         Theme::extract_from_part(&part)
+    }
+
+    #[test]
+    fn direct_untransformed_theme_fallbacks_follow_slot_changes() {
+        let xml = br#"<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><x:r><x:rPr><x:color x:themeColor="accent1" x:val='aabbcc'/><x:color x:themeColor="accent1" x:themeTint="40" x:val="AABBCC"/><x:color x:val="AABBCC"/><x:rPrChange><x:rPr><x:color x:themeColor="accent1" x:val="AABBCC"/></x:rPr></x:rPrChange></x:rPr></x:r></x:document>"#;
+        let palette = |rgb| Palette::new("Office").with(Slot::Accent1, Color::rgb(rgb).unwrap());
+        let updated = refresh_run_colors(xml, &palette("AABBCC"), &palette("123456"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            updated,
+            std::str::from_utf8(xml)
+                .unwrap()
+                .replace("aabbcc", "123456")
+                .as_bytes()
+        );
     }
 
     #[test]

@@ -1128,6 +1128,17 @@ impl Package {
         }
     }
 
+    /// The existing main-document theme part, if present.
+    ///
+    /// # Errors
+    /// Returns an error when the source changed or the relationship is ambiguous.
+    pub fn theme_xml(&self) -> Result<Option<Arc<Vec<u8>>>> {
+        match self.with_main_relationships(crate::theme::target)? {
+            Some(target) => self.effective_part_xml(&target),
+            None => Ok(None),
+        }
+    }
+
     /// The payload of the first internal part the main part relates by a
     /// relationship type ending in `suffix`.
     fn related_xml(&self, suffix: &str) -> Result<Option<Arc<Vec<u8>>>> {
