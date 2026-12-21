@@ -373,6 +373,12 @@ class Comparison(unittest.TestCase):
         self.assertEqual(status[("cell", "hidden")], ("litchi-only", "-sg", "litchi-only"))
         self.assertEqual(status[("gadget", "size")], ("write-only", "", "gap"))
 
+    def test_numbered_chart_series_keys(self) -> None:
+        schemas = self.schemas(self.oc("chart", {"series{N}": {"type": "string", "set": True}}))
+        for key, expected in [("series1", "supported"), ("series20", "supported"), ("series1.name", "gap")]:
+            litchi = report([element("chart", {key: {"type": "string", "set": True}})])
+            self.assertEqual(delta.compare("xlsx", schemas, litchi).properties[0][7], expected)
+
     def test_a_litchi_write_only_property_is_not_read(self) -> None:
         officecli = self.schemas(self.oc("cell", {"style": {"type": "string", "set": True, "get": True}}))
         litchi = report([element("cell", {"style": {"type": "string", "set": True}})])

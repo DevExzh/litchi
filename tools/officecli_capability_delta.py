@@ -880,11 +880,11 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 names.append(emitted[key])
             names = [normalize(name) for name in names]
             hit = next((litchi_keys[name] for name in names if name in litchi_keys), None)
-            # A `<N>` key (`level<N>.format`, `startOverride.<N>`) matches the
+            # A numbered key (`level<N>.format`, `series{N}`) matches the
             # registry's numbered spellings (`level0.format`, ...).
             numbered = [
                 litchi_keys[key]
-                for name in names
+                for name in (n.replace("{n}", "<n>") for n in names)
                 if "<n>" in name
                 for key in sorted(litchi_keys)
                 if re.fullmatch(re.escape(name).replace("<n>", r"\d+"), key)
