@@ -6,6 +6,14 @@ mod crypto;
 #[cfg(feature = "encryption")]
 pub(crate) use crypto::{decrypt_entry, encrypt_entry, validate_plaintext_size};
 
+pub(super) fn require_support() -> Result<()> {
+    if cfg!(feature = "encryption") {
+        Ok(())
+    } else {
+        Err(unavailable())
+    }
+}
+
 pub(super) fn unavailable() -> Error {
     Error::Refused(litchi_core::edit::Refusal::new(
         litchi_core::edit::RefusalKind::UnsupportedOperation,

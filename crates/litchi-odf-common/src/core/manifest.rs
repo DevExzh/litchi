@@ -209,8 +209,14 @@ impl TypedManifestObserver {
     fn enter_encryption_data(&mut self) -> Result<(String, Option<u64>)> {
         match std::mem::take(&mut self.entry) {
             EntryState::Entry { path, size } | EntryState::Encrypted { path, size, .. } => {
+                // An encrypted attachment does not prevent reading clear content.
                 #[cfg(not(feature = "encryption"))]
-                if self.opening_package {
+                if self.opening_package
+                    && matches!(
+                        path.as_str(),
+                        crate::constants::ODF_CONTENT | "encrypted-package"
+                    )
+                {
                     return Err(super::encryption::unavailable());
                 }
                 Ok((path, size))

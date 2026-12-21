@@ -942,6 +942,7 @@ impl SourceBackedPackage {
             let manifest_entry =
                 manifest_entry_for_path(&self.manifest, path).map_err(source_member_core_error)?;
             if manifest_entry.is_some_and(|entry| entry.encryption.is_some()) {
+                super::encryption::require_support().map_err(source_member_core_error)?;
                 return Err(source_member_core_error(Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' cannot be streamed without decryption"
                 ))));
@@ -1011,6 +1012,7 @@ impl SourceBackedPackage {
             let Some(encryption) = &entry.encryption else {
                 return self.read_entry(path);
             };
+            super::encryption::require_support()?;
             if !self.is_stored(path)? {
                 return Err(Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' must use ZIP Store"
@@ -2313,6 +2315,7 @@ impl<'data> Package<'data> {
                 error => Error::InvalidFormat(format!("File not found: {path}: {error}")),
             });
         };
+        super::encryption::require_support()?;
         if !self.archive.is_stored(path).map_err(|error| match error {
             limit @ Error::ResourceLimit(_) => limit,
             error => Error::InvalidFormat(format!(
@@ -2761,12 +2764,12 @@ mod tests {
         assert_eq!(source.read_count(), after_open);
     }
 
-    fn oversized_encrypted_package() -> Vec<u8> {
+    fn oversized_encrypted_package(path: &str) -> Vec<u8> {
         use std::io::Write;
 
         let oversized = 512_u64 * 1024 * 1024 + 1;
         let manifest = format!(
-            r#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.text"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml" m:size="{oversized}"><m:encryption-data><m:algorithm m:algorithm-name="http://www.w3.org/2009/xmlenc11#aes256-gcm" m:initialisation-vector="AAAAAAAAAAAAAAAA"/><m:start-key-generation m:start-key-generation-name="http://www.w3.org/2001/04/xmlenc#sha256" m:key-size="32"/><m:key-derivation m:key-derivation-name="PBKDF2" m:salt="AQ==" m:iteration-count="1000" m:key-size="32"/></m:encryption-data></m:file-entry></m:manifest>"#
+            r#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.text"/><m:file-entry m:full-path="{path}" m:media-type="text/xml" m:size="{oversized}"><m:encryption-data><m:algorithm m:algorithm-name="http://www.w3.org/2009/xmlenc11#aes256-gcm" m:initialisation-vector="AAAAAAAAAAAAAAAA"/><m:start-key-generation m:start-key-generation-name="http://www.w3.org/2001/04/xmlenc#sha256" m:key-size="32"/><m:key-derivation m:key-derivation-name="PBKDF2" m:salt="AQ==" m:iteration-count="1000" m:key-size="32"/></m:encryption-data></m:file-entry></m:manifest>"#
         );
         let mut data = Vec::new();
         {
@@ -2778,7 +2781,7 @@ mod tests {
                 .unwrap();
             zip.start_file("META-INF/manifest.xml", options).unwrap();
             zip.write_all(manifest.as_bytes()).unwrap();
-            zip.start_file("content.xml", options).unwrap();
+            zip.start_file(path, options).unwrap();
             zip.write_all(b"ciphertext").unwrap();
             zip.finish().unwrap();
         }
@@ -2789,8 +2792,13 @@ mod tests {
     #[cfg(not(feature = "encryption"))]
     #[test]
     fn encrypted_packages_report_the_missing_feature_before_payload_access() {
-        let data = oversized_encrypted_package();
+        let data = oversized_encrypted_package("content.xml");
+        let partial = oversized_encrypted_package("attachment.bin");
+        let owned = OwnedPackage::from_bytes(partial.clone()).unwrap();
+        let source = SourceBackedPackage::from_read_at(CountingSource::new(partial)).unwrap();
         for error in [
+            owned.get_file("attachment.bin").err(),
+            source.get_file("attachment.bin").err(),
             Package::new(&data).err(),
             OwnedPackage::from_bytes(data.clone()).err(),
             OwnedPackage::from_bytes_with_password(data.clone(), "pw").err(),
@@ -2812,7 +2820,7 @@ mod tests {
     #[cfg(feature = "encryption")]
     #[test]
     fn source_backed_encrypted_plaintext_ceiling_is_checked_before_payload_read() {
-        let data = oversized_encrypted_package();
+        let data = oversized_encrypted_package("content.xml");
         let source = CountingSource::new(data);
         let package =
             SourceBackedPackage::from_read_at_with_password(source.clone(), "source-password")
