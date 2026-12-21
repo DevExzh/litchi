@@ -126,6 +126,38 @@ second and fourth series to the secondary scale. Use `series2` for just the
 second series, `true` for the last series or `none` to move every series
 back to the primary scale.
 
+## Page sizes and shapes in binary PowerPoint files
+
+For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
+`16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize
+leaves shape positions and sizes unchanged. Use `slideWidth` and `slideHeight`
+instead of a preset for custom dimensions. Setting `slideSize=custom` alone
+keeps the current dimensions. Notes and handouts share `notesWidth` and
+`notesHeight`. Each slide or notes dimension must be between 1 and 56 inches.
+
+```rust
+use litchi::{keys::presentation as deck, props, tokens::SlideSize, value::Length};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ole/ppt/text_shapes.ppt")?;
+    let resized = file.set("/", props! {
+        deck::SLIDE_SIZE => SlideSize::Widescreen,
+        deck::NOTES_WIDTH => Length::from_points(612),
+        deck::NOTES_HEIGHT => Length::from_points(792),
+    })?;
+    assert_eq!(resized.presentation()?.slide_count()?, 1);
+    Ok(())
+}
+```
+
+On an existing text shape, `autoFit=shape` resizes the shape to fit the text
+and `autoFit=none` turns that off. These are the two supported modes.
+Set an offset shadow on a shape, line or picture with
+`shadow=#336699-0-30-5-40` for zero blur, a 30-degree angle, a distance of
+5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
+to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
+name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This

@@ -3490,9 +3490,10 @@ impl Edit {
                 )
             })?
             .to_vec();
-        if assigned.is_none() && payload.get(4).is_some_and(|flags| flags & 4 != 0) {
-            // Materialize a cell XF inheriting Normal. Its stored protection
-            // bits must agree with Normal even when XF 15 is a custom format.
+        if payload.get(4).is_some_and(|flags| flags & 4 != 0) {
+            // Scalar and formula inserts can reference Normal directly. A
+            // cell XF must inherit from that style, retaining its protection
+            // bits even if XF 15 is customized ([MS-XLS] 2.4.353).
             let flags = (base.get() << 4) | u16::from(payload[4] & 3);
             payload[4..6].copy_from_slice(&flags.to_le_bytes());
             *payload
@@ -3574,8 +3575,8 @@ impl Edit {
 
     /// Authors one validated BIFF8 XF payload as the next workbook resource.
     ///
-    /// The payload is the exact 20-byte body of an XF record. Its font, number format, XF kind, quote prefix and parent style
-    /// must match an effective XF.
+    /// The payload is the exact 20-byte body of an XF record. Its resources
+    /// must match an effective XF or come directly from its parent style.
     ///
     /// # Errors
     ///
@@ -3823,6 +3824,17 @@ impl Edit {
         let Some(expected) = dependencies(payload) else {
             return false;
         };
+        // A new cell XF can be the first to use its parent style's font
+        // and number format together. Check that pair against the style
+        // itself, leaving quote-prefixed XFs to the exact match below.
+        let flags = u16::from_le_bytes([expected[4], expected[5]]);
+        if flags & 0xf == 0
+            && let Some(parent) = self.effective_xf_payload(StyleIndex(flags >> 4))
+            && parent.get(4).is_some_and(|f| f & 4 != 0)
+            && parent[..4] == expected[..4]
+        {
+            return true;
+        }
         self.source
             .inner
             .xf_records

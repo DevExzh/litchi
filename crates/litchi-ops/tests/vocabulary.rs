@@ -121,6 +121,22 @@ fn read_registry() -> Registry {
             }
         }
     }
+    // PPT contributes subsets before PPTX. Keep the published PPTX order
+    // when combining their tokens into a single property vocabulary.
+    if let Some(pptx) = format_element_properties.get("pptx") {
+        for name in ["autoFit", "slideSize"] {
+            if let Some(domain) = pptx.values().find_map(|props| props.get(name)) {
+                let property = properties.get_mut(name).expect("registered PPTX property");
+                property.tokens.sort_by_key(|t| {
+                    domain
+                        .tokens
+                        .iter()
+                        .position(|v| v == t)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
+    }
     for (name, formats) in NODE_TYPES {
         let kind = kinds.entry((*name).to_owned()).or_default();
         kind.formats
@@ -695,6 +711,9 @@ fn render_keys(registry: &Registry) -> String {
             // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
             let ident = if element == "tc" && name.starts_with("border.") {
                 format!("BORDER_{}", screaming(last))
+            } else if element == "shape" && name.starts_with("effective.") {
+                // Keep EA and LATIN bound to the writable font properties.
+                format!("EFFECTIVE_{}", screaming(last))
             } else if element == "section" && name.contains('.') && !name.starts_with("columns.") {
                 // Keep the section's type, note types, page sides and story
                 // references distinct when several paths end in the same key.
@@ -937,4 +956,6 @@ fn presentation_keys_keep_their_existing_types() {
     ];
     let _: [PropKey<Length>; 2] = [keys::pptx::tc::SPACE_AFTER, keys::pptx::tc::SPACE_BEFORE];
     assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
+    assert_eq!(keys::shape::EA.name(), "font.ea");
+    assert_eq!(keys::shape::LATIN.name(), "font.latin");
 }

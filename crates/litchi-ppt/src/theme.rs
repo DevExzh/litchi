@@ -10,12 +10,31 @@ use litchi_opc::OpcPackage;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use crate::ColorIndexKind;
 use crate::package::{Error, Result};
 
 /// The twelve DrawingML color-scheme slots, in `a:clrScheme` order.
 pub const COLOR_SLOTS: [&str; 12] = [
     "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
     "hlink", "folHlink",
+];
+
+/// The eight-color slide scheme ([MS-PPT] 2.5.14) projected into the
+/// DrawingML roles in [`COLOR_SLOTS`] order. The fill supplies the first
+/// theme accent. The last two accents repeat the first two.
+pub static SLIDE_SCHEME_SLOTS: [ColorIndexKind; COLOR_SLOTS.len()] = [
+    ColorIndexKind::Text,
+    ColorIndexKind::Background,
+    ColorIndexKind::TitleText,
+    ColorIndexKind::Shadow,
+    ColorIndexKind::Fill,
+    ColorIndexKind::Accent1,
+    ColorIndexKind::Accent2,
+    ColorIndexKind::Accent3,
+    ColorIndexKind::Fill,
+    ColorIndexKind::Accent1,
+    ColorIndexKind::Accent2,
+    ColorIndexKind::Accent3,
 ];
 
 /// A theme's typefaces for one script family.

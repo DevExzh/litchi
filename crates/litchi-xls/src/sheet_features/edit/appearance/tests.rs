@@ -39,6 +39,16 @@ fn refused_unchanged(edit: &mut Edit) {
 }
 
 #[test]
+fn built_in_codes_reuse_their_id_without_growing_the_format_table() {
+    let edit = fixture(false);
+    let mut styles = Styles::read(&edit.stream, &globals(&edit.stream).unwrap()).unwrap();
+    for (code, id) in [("0.00", 2), ("0%", 9), ("@", 49)] {
+        assert_eq!(styles.number_format(code).unwrap(), id);
+    }
+    assert!(styles.new_formats.is_empty());
+}
+
+#[test]
 fn repeated_or_continued_targets_and_shared_tabs_are_not_rewritten() {
     for kind in [stream::CONTINUE, stream::CONTINUE_FRT12, 0x0203] {
         let mut edit = fixture(false);
