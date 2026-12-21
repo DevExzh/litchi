@@ -30,7 +30,7 @@ use litchi_drawingml::chart::authoring::{
 };
 use litchi_drawingml::chart::data::TitleText;
 use litchi_drawingml::chart::plot_area::TypeGroup;
-use litchi_drawingml::chart::types::LegendPosition;
+use litchi_drawingml::chart::types::{AxisType, LegendPosition};
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
@@ -1062,9 +1062,9 @@ impl AddProps {
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
     /// and the legend to `bottom`.
     pub(crate) fn into_chart(mut self) -> Result<(Spec, axis::Changes)> {
-        let changes = std::mem::take(&mut self.axis_changes);
+        let mut changes = std::mem::take(&mut self.axis_changes);
         let spec = self.into_spec()?;
-        axis::validate_spec(&spec, &changes)?;
+        axis::validate_spec(&spec, &mut changes)?;
         Ok((spec, changes))
     }
 
@@ -1260,8 +1260,8 @@ pub(crate) struct AxisSummary {
     pub(crate) min: Option<f64>,
     /// The scaling maximum of a value axis.
     pub(crate) max: Option<f64>,
-    /// Whether the axis is a value axis (it has a numeric range).
-    pub(crate) numeric: bool,
+    /// The concrete kind, absent on extended charts.
+    pub(crate) kind: Option<AxisType>,
 }
 
 /// The read projection of one chart part.
@@ -1355,7 +1355,7 @@ impl Summary {
                 title: None,
                 min: None,
                 max: None,
-                numeric: false,
+                kind: None,
             }],
             _ => vec![
                 AxisSummary {
@@ -1364,7 +1364,7 @@ impl Summary {
                     title: spec.category_axis_title().map(str::to_owned),
                     min: None,
                     max: None,
-                    numeric: false,
+                    kind: None,
                 },
                 AxisSummary {
                     id: 1,
@@ -1372,7 +1372,7 @@ impl Summary {
                     title: spec.value_axis_title().map(str::to_owned),
                     min: spec.appearance().axis_min,
                     max: spec.appearance().axis_max,
-                    numeric: true,
+                    kind: None,
                 },
             ],
         };
@@ -1428,7 +1428,7 @@ impl Summary {
                     title: title_text(common.title.as_ref()),
                     min: range.0,
                     max: range.1,
-                    numeric: matches!(axis, Axis::Value(_)),
+                    kind: Some(axis.axis_type()),
                 }
             })
             .collect::<Vec<_>>();
@@ -1952,13 +1952,7 @@ impl ChartEdit {
         maximum: bool,
         value: Option<f64>,
     ) -> Result<()> {
-        if !axis.numeric {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "only a value axis has a numeric range",
-            )
-            .with_property_wire(if maximum { "max" } else { "min" }));
-        }
+        axis.require_numeric(if maximum { "max" } else { "min" })?;
         let entry = match self
             .axis_ranges
             .iter_mut()
@@ -2063,7 +2057,7 @@ impl ChartEdit {
 
     /// Rebuild the part from the edited spec, after checking that the part
     /// is exactly what its spec writes (so the rebuild loses nothing).
-    fn apply_rebuild(self, xml: &[u8], embedded: bool) -> Result<Option<Edited>> {
+    fn apply_rebuild(mut self, xml: &[u8], embedded: bool) -> Result<Option<Edited>> {
         let parsed = litchi_drawingml::chart::authoring::read(
             xml,
             &litchi_drawingml::chart::Limits::DEFAULT,
@@ -2148,7 +2142,7 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
-        axis::validate_spec(&spec, &self.axis_changes)?;
+        axis::validate_spec(&spec, &mut self.axis_changes)?;
         if self.data_replaced && !embedded {
             spec = spec.with_binding(litchi_drawingml::chart::authoring::Binding::Literal);
         }

@@ -1,7 +1,7 @@
 //! Shared chart-axis registry, OfficeCLI shorthand and readback.
 use super::{
-    Axis, AxisSummary, ChartEdit, Code, Error, FormatKey, PropSpec, Result, Role, Scalar, Summary,
-    ValueType, gridline, invalid, rgb, text_value,
+    Axis, AxisSummary, AxisType, ChartEdit, Code, Error, FormatKey, PropSpec, Result, Role, Scalar,
+    Summary, ValueType, gridline, invalid, rgb, text_value,
 };
 use crate::node::Value;
 use crate::registry::{self, Access, Entry};
@@ -333,11 +333,44 @@ fn unsupported(key: &'static str) -> Error {
     .with_property_wire(key)
 }
 
+fn inapplicable(key: &'static str, kind: AxisType) -> Error {
+    let name = match kind {
+        AxisType::Category => "category",
+        AxisType::Date => "date",
+        AxisType::Series => "series",
+        AxisType::Value => "value",
+    };
+    Error::new(
+        Code::UnsupportedCapability,
+        format!("{key} does not apply to a {name} axis"),
+    )
+    .with_property_wire(key)
+}
+
+impl AxisSummary {
+    pub(crate) fn require_numeric(&self, key: &'static str) -> Result<()> {
+        match self.kind {
+            Some(AxisType::Value) => Ok(()),
+            Some(kind) => Err(inapplicable(key, kind)),
+            None if self.role == Role::Value => Ok(()),
+            None => Err(unsupported(key)),
+        }
+    }
+
+    fn check(&self, key: &'static str, change: &Change) -> Result<()> {
+        let kind = self.kind.ok_or_else(|| unsupported(key))?;
+        if !change.applies_to(kind) {
+            return Err(inapplicable(key, kind));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) type Changes = Vec<(u32, Change)>;
-pub(super) fn validate_spec(spec: &super::Spec, changes: &Changes) -> Result<()> {
+pub(super) fn validate_spec(spec: &super::Spec, changes: &mut Changes) -> Result<()> {
     use super::Kind;
     let kind = spec.variant().kind;
-    for (_, change) in changes {
+    for (_, change) in changes.iter() {
         if matches!(change, Change::LogBase(Some(_)))
             && spec.appearance().axis_min.is_some_and(|min| min <= 0.0)
         {
@@ -346,15 +379,43 @@ pub(super) fn validate_spec(spec: &super::Spec, changes: &Changes) -> Result<()>
                 "axisMin",
             ));
         }
-        if kind.is_extended()
-            || matches!(kind, Kind::Pie | Kind::Doughnut)
-            || (matches!(kind, Kind::Scatter | Kind::Bubble)
-                && matches!(change, Change::LabelOffset(_) | Change::TickLabelSkip(_)))
-        {
+        if kind.is_extended() || matches!(kind, Kind::Pie | Kind::Doughnut) {
             return Err(unsupported("axis"));
+        }
+        if matches!(kind, Kind::Scatter | Kind::Bubble) && !change.applies_to(AxisType::Value) {
+            let key = if matches!(change, Change::LabelOffset(_)) {
+                "labelOffset"
+            } else {
+                "tickLabelSkip"
+            };
+            return Err(inapplicable(key, AxisType::Value));
+        }
+    }
+    // A newly authored classic chart starts with two visible plot axes.
+    for id in [super::CATEGORY_AXIS_ID, super::CATEGORY_AXIS_ID + 1] {
+        let visibility = changes
+            .iter()
+            .rev()
+            .find_map(|(axis, change)| match change {
+                Change::Visible(v) if *axis == id => Some(*v),
+                _ => None,
+            });
+        if visibility == Some(false) {
+            changes.retain(|(axis, change)| *axis != id || !tick(change));
         }
     }
     Ok(())
+}
+
+fn tick(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::MajorTick(_) | Change::MinorTick(_) | Change::TickLabels(_)
+    )
+}
+
+fn plot_axis(axis: &Axis) -> bool {
+    matches!(axis, Axis::Category(_) | Axis::Value(_))
 }
 
 pub(crate) fn chart_changes(
@@ -372,15 +433,25 @@ pub(crate) fn chart_changes(
     }) {
         return Err(invalid("choose crosses or crossesAt", key));
     }
+    if tick(&change)
+        && let Some(summary) = summary
+    {
+        let chart = summary.chart.as_ref().ok_or_else(|| unsupported(key))?;
+        let start = changes.len();
+        for axis in &chart.plot_area.axes {
+            if plot_axis(axis) {
+                changes.push((axis.axis_id(), change.clone()));
+            }
+        }
+        if changes.len() == start {
+            return Err(unsupported(key));
+        }
+        return Ok(());
+    }
     for &role in roles(key, &change) {
         let id = if let Some(s) = summary {
             let axis = s.axis(role).ok_or_else(|| unsupported(key))?;
-            if s.extended
-                || (axis.numeric
-                    && matches!(change, Change::LabelOffset(_) | Change::TickLabelSkip(_)))
-            {
-                return Err(unsupported(key));
-            }
+            axis.check(key, &change)?;
             axis.id
         } else {
             super::CATEGORY_AXIS_ID + u32::from(role == Role::Value)
@@ -398,7 +469,7 @@ pub(crate) fn apply(
     changes: &[(u32, Change)],
 ) -> litchi_drawingml::Result<()> {
     for (id, change) in changes {
-        if matches!(change, Change::LogBase(None)) {
+        if matches!(change, Change::LogBase(None) | Change::Visible(_)) {
             edit.set_axis_property(*id, change)?;
         }
     }
@@ -406,9 +477,20 @@ pub(crate) fn apply(
         edit.set_axis_range(id, min, max)?;
     }
     for (id, change) in changes {
-        if !matches!(change, Change::LogBase(None)) {
-            edit.set_axis_property(*id, change)?;
+        if matches!(change, Change::LogBase(None) | Change::Visible(_)) {
+            continue;
         }
+        if tick(change)
+            && edit
+                .value()
+                .plot_area
+                .axes
+                .iter()
+                .any(|axis| axis.axis_id() == *id && axis.common().deleted)
+        {
+            continue;
+        }
+        edit.set_axis_property(*id, change)?;
     }
     Ok(())
 }
@@ -438,17 +520,7 @@ impl ChartEdit {
             )?,
             _ => {
                 let change = parse(key, value)?;
-                if !axis.numeric
-                    && matches!(
-                        change,
-                        Change::MajorUnit(_)
-                            | Change::MinorUnit(_)
-                            | Change::LogBase(_)
-                            | Change::DisplayUnits(_)
-                    )
-                {
-                    return Err(unsupported(key));
-                }
+                axis.check(key, &change)?;
                 self.axis_changes.push((axis.id, change));
             },
         }
@@ -458,6 +530,26 @@ impl ChartEdit {
 
 impl Summary {
     pub(crate) fn chart_axis_value(&self, key: &str) -> Option<Value<'static>> {
+        if matches!(key, "majorTickMark" | "minorTickMark" | "tickLabelPos") {
+            let mut values = self
+                .chart
+                .as_ref()?
+                .plot_area
+                .axes
+                .iter()
+                .filter(|a| plot_axis(a) && !a.common().deleted)
+                .map(|a| match key {
+                    "majorTickMark" => a.common().major_tick_mark.xml_value(),
+                    "minorTickMark" => a.common().minor_tick_mark.xml_value(),
+                    _ => a.common().tick_label_position.xml_value(),
+                });
+            let value = values.next()?;
+            return values.all(|v| v == value).then(|| text_value(value));
+        }
+        if matches!(key, "axisFont" | "labelRotation") {
+            let value = self.axis_field(self.axis(Role::Value)?, key)?;
+            return (value == self.axis_field(self.axis(Role::Category)?, key)?).then_some(value);
+        }
         let role = match key {
             "catAxisVisible" | "labelOffset" | "tickLabelSkip" => Role::Category,
             _ => Role::Value,
@@ -491,9 +583,6 @@ impl Summary {
             "minorGridlines" => Value::Bool(c.show_minor_gridlines),
             "format" | "axisNumFmt" => text_value(&c.number_format.as_ref()?.format_code),
             "axisOrientation" => text_value(c.orientation.xml_value()),
-            "majorTickMark" => text_value(c.major_tick_mark.xml_value()),
-            "minorTickMark" => text_value(c.minor_tick_mark.xml_value()),
-            "tickLabelPos" => text_value(c.tick_label_position.xml_value()),
             "crosses" if c.crosses_at.is_none() => text_value(c.cross_mode.xml_value()),
             "crossesAt" => Value::number(c.crosses_at?)?,
             "axisFont" => text_value(c.label_font()?),
@@ -515,5 +604,38 @@ impl Summary {
                 _ => return None,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Axis, AxisPosition, Code, Scalar, Summary, chart_changes};
+    use litchi_drawingml::chart::{Chart, DateAxis};
+
+    #[test]
+    fn date_axes_accept_label_offset_but_not_label_skip() {
+        let mut chart = Chart::new();
+        chart
+            .plot_area
+            .axes
+            .push(Axis::Date(DateAxis::new(1, AxisPosition::Bottom, 2)));
+        let summary = Summary::of(chart);
+        let mut changes = Vec::new();
+        chart_changes(
+            &mut changes,
+            Some(&summary),
+            "labelOffset",
+            Some(Scalar::Int(30)),
+        )
+        .unwrap();
+        let error = chart_changes(
+            &mut changes,
+            Some(&summary),
+            "tickLabelSkip",
+            Some(Scalar::Int(2)),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.to_string().contains("date axis"));
     }
 }

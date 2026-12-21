@@ -222,13 +222,25 @@ impl Edit {
     /// Returns an error for an absent or ambiguous axis, an inapplicable
     /// property, or an invalid value or resulting chart.
     pub fn set_axis_property(&mut self, id: u32, change: &super::AxisChange) -> Result<&mut Self> {
-        if matches!(change, super::AxisChange::LogBase(Some(_)))
-            && self
-                .value_axis(id)
-                .and_then(|a| a.min)
-                .is_some_and(|min| min <= 0.0)
+        if let Some(axis) = self
+            .working
+            .plot_area
+            .axes
+            .iter()
+            .find(|a| a.axis_id() == id)
         {
-            return Err(Error::Invalid(LOG_MINIMUM.into()));
+            if !change.applies_to(axis.axis_type()) {
+                return Err(Error::Invalid(format!(
+                    "property does not apply to {}",
+                    axis.axis_type().xml_element_name()
+                )));
+            }
+            if matches!(change, super::AxisChange::LogBase(Some(_)))
+                && let crate::chart::Axis::Value(a) = axis
+                && a.min.is_some_and(|min| min <= 0.0)
+            {
+                return Err(Error::Invalid(LOG_MINIMUM.into()));
+            }
         }
         self.apply(super::set_axis_change(&self.working_xml, id, change)?)
     }

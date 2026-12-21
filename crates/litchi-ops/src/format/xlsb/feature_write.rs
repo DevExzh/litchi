@@ -527,12 +527,7 @@ impl Xlsb {
                 }
             } else {
                 let current = axis(Role::Value)?;
-                if !current.numeric {
-                    return Err(error(
-                        Code::UnsupportedCapability,
-                        "the chart requires a numeric axis",
-                    ));
-                }
+                current.require_numeric(spec.name)?;
                 if slot == 4 {
                     let at = summary
                         .axes
@@ -690,7 +685,9 @@ impl Xlsb {
                     })?;
                 },
                 (Kind::Chart | Kind::Axis, "title") => {
-                    if title.replace(text()?).is_some() {
+                    let next = text()?
+                        .filter(|value| kind != Kind::Axis || !value.eq_ignore_ascii_case("none"));
+                    if title.replace(next).is_some() {
                         return Err(invalid("title", "duplicate label"));
                     }
                 },
@@ -705,6 +702,11 @@ impl Xlsb {
                     }
                 },
                 (Kind::Axis, "min" | "max") => {
+                    let a = summary
+                        .axes
+                        .get(item.child as usize)
+                        .ok_or_else(|| invalid("axis", "missing axis"))?;
+                    a.require_numeric(if k.as_str() == "min" { "min" } else { "max" })?;
                     let value = if v.is_null() {
                         None
                     } else {

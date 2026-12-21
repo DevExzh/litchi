@@ -735,3 +735,67 @@ fn chart_axis_tokens_and_limits_are_property_specific() {
     assert_eq!(err.code(), Code::InvalidValue);
     assert!(err.to_string().contains("255"));
 }
+
+#[test]
+fn tick_shortcuts_include_secondary_axes_and_skip_deleted_axes() {
+    use litchi_ops::Key;
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsx");
+    let f = ok(litchi_ops::open_bytes(bytes.to_vec()));
+    let chart = "/sheet[18]/chart[1]";
+    assert_eq!(prop(&f, chart, "majorTickMark"), None);
+    let edited = ok(f.set(
+        chart,
+        props! {
+            Key::wire("majorTickMark")=>"cross",
+            Key::wire("minorTickMark")=>"in",
+            Key::wire("tickLabelPos")=>"high"
+        },
+    ));
+    assert_eq!(
+        prop(&edited, chart, "majorTickMark").as_deref(),
+        Some("cross")
+    );
+    assert_eq!(
+        prop(&edited, "/sheet[18]/chart[1]/axis[@role=value2]", "role").as_deref(),
+        Some("value2")
+    );
+    let pkg = litchi_opc::OpcPackage::from_bytes(&edited.to_bytes().unwrap(), Default::default())
+        .unwrap();
+    let part = pkg
+        .get_part(&litchi_opc::PackURI::new("/xl/charts/chart17.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    for wire in [
+        r#"majorTickMark val="cross""#,
+        r#"minorTickMark val="in""#,
+        r#"tickLblPos val="high""#,
+    ] {
+        assert_eq!(xml.matches(wire).count(), 3, "{wire}");
+    }
+    assert_eq!(xml.matches(r#"majorTickMark val="out""#).count(), 1);
+}
+
+#[test]
+fn axis_title_removal_and_mixed_rotation_readback() {
+    use litchi_ops::Key;
+    let f = ok(workbook().add("/Sheet1", column().prop(Key::wire("labelRotation"), 15))).file;
+    let chart = "/Sheet1/chart[1]";
+    let axis = "/Sheet1/chart[1]/axis[@role=value]";
+    assert_eq!(prop(&f, chart, "labelRotation").as_deref(), Some("15"));
+    let f = ok(f.set(
+        axis,
+        props! { Key::wire("labelRotation")=>30, Key::wire("title")=>"None" },
+    ));
+    assert_eq!(prop(&f, axis, "title"), None);
+    assert_eq!(prop(&f, chart, "labelRotation"), None);
+    assert_eq!(prop(&f, axis, "labelRotation").as_deref(), Some("30"));
+    let e = f
+        .set(
+            "/Sheet1/chart[1]/axis[@role=category]",
+            props! {Key::wire("dispUnits")=>"millions"},
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), Code::UnsupportedCapability);
+    assert!(e.to_string().contains("category axis"));
+}

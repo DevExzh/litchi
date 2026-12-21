@@ -1,7 +1,7 @@
 //! Formatting for an individual classic chart axis.
 use crate::chart::authoring::Line;
 use crate::chart::axis::{AxisCrossBetween, AxisCrossMode, BuiltInUnit};
-use crate::chart::types::{AxisOrientation, AxisPosition, TickLabelPosition, TickMark};
+use crate::chart::types::{AxisOrientation, AxisPosition, AxisType, TickLabelPosition, TickMark};
 use crate::color::Rgb;
 
 /// A local change to a chart axis, identified separately by its axis ID.
@@ -50,4 +50,21 @@ pub enum AxisChange {
     Font(Option<u32>, Option<Rgb>, Option<String>),
     /// Axis stroke, or no stroke.
     Line(Option<Line>),
+}
+
+impl AxisChange {
+    /// Whether the selected axis kind supports this property, independent of its value.
+    #[must_use]
+    pub const fn applies_to(&self, kind: AxisType) -> bool {
+        match self {
+            Self::MajorUnit(_)
+            | Self::MinorUnit(_)
+            | Self::LogBase(_)
+            | Self::CrossBetween(_)
+            | Self::DisplayUnits(_) => matches!(kind, AxisType::Value),
+            Self::LabelOffset(_) => matches!(kind, AxisType::Category | AxisType::Date),
+            Self::TickLabelSkip(_) => matches!(kind, AxisType::Category | AxisType::Series),
+            _ => true,
+        }
+    }
 }

@@ -191,6 +191,13 @@ impl Part {
                 )
                 .with_property_wire(key.as_str().to_owned()));
             };
+            if let Access::Set(Field::MajorUnit | Field::MinorUnit) = e.access {
+                summary
+                    .axes
+                    .get(child as usize)
+                    .ok_or_else(unavailable)?
+                    .require_numeric(e.spec.name)?;
+            }
             if std::mem::replace(&mut seen[i], true) {
                 return Err(
                     Error::new(Code::InvalidArgument, "duplicate chart property")
