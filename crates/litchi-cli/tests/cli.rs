@@ -86,6 +86,187 @@ fn markdown_writes_the_selected_break_style_to_stdout() {
     );
 }
 
+fn markdown_docx(dir: &Path, body: &str, ext: &str, bytes: &[u8]) -> PathBuf {
+    let file = dir.join("source.docx");
+    let mut zip = soapberry_zip::ZipArchiveWriter::new(std::fs::File::create(&file).unwrap());
+    let types = format!(
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="{ext}" ContentType="image/x-{ext}"/>
+    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#
+    );
+    let rels = |kind: &str, target: &str| {
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#
+        )
+    };
+    let document = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+    xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    xmlns:v="urn:schemas-microsoft-com:vml"><w:body>{body}</w:body></w:document>"#
+    );
+    let media = format!("media/picture.{ext}");
+    for (name, text) in [
+        ("[Content_Types].xml", types),
+        ("_rels/.rels", rels("officeDocument", "word/document.xml")),
+        ("word/_rels/document.xml.rels", rels("image", &media)),
+        ("word/document.xml", document),
+    ] {
+        zip.write_stored_file(name, text.as_bytes()).unwrap();
+    }
+    zip.write_stored_file(&format!("word/{media}"), bytes)
+        .unwrap();
+    zip.finish().unwrap();
+    file
+}
+
+const PICTURE: &str = r#"<w:p><w:r><w:pict><v:shape alt="logo"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p>"#;
+
+#[test]
+fn markdown_selects_the_extension_and_refuses_existing_destinations() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = fixture("ooxml/docx/documentProperties.docx");
+    let md = dir.path().join("out.md");
+    let zip = md.with_extension("zip");
+    let args = ["markdown", arg(&plain), "-o", arg(&zip), "--json"];
+    assert_eq!(
+        expect(0, args).json(),
+        json!({"path":md,"format":"md","assets":0})
+    );
+    expect(6, args);
+    assert_eq!(std::fs::read_to_string(&md).unwrap(), "Hello World\\!\n\n");
+    let image = fixture("ole/doc/PngPicture.doc");
+    let args = ["markdown", arg(&image), "--output", arg(&md), "--json"];
+    assert_eq!(
+        expect(0, args).json(),
+        json!({"path":zip,"format":"zip","assets":1})
+    );
+    let first = std::fs::read(&zip).unwrap();
+    expect(6, args);
+    std::fs::remove_file(&zip).unwrap();
+    expect(0, args);
+    assert_eq!(first, std::fs::read(&zip).unwrap());
+    let archive = soapberry_zip::ZipArchive::from_slice(first).unwrap();
+    let mut entries = archive.entries();
+    for name in ["out.md", "assets/image1.png"] {
+        let header = entries.next_entry().unwrap().unwrap();
+        assert_eq!(header.file_path().as_ref(), name.as_bytes());
+        let entry = archive.get_entry(header.wayfinder()).unwrap();
+        if name.ends_with(".md") {
+            assert!(
+                std::str::from_utf8(entry.data())
+                    .unwrap()
+                    .contains("(<assets/image1.png>")
+            );
+        } else {
+            assert!(entry.data().starts_with(b"\x89PNG"));
+        }
+    }
+    assert!(entries.next_entry().unwrap().is_none());
+}
+
+#[test]
+fn markdown_converts_metafiles_and_deduplicates_loose_images() {
+    for (source, extension) in [
+        ("images/wmf/santa.wmf", "svg"),
+        ("images/emf/vector_image.emf", "svg"),
+        (
+            "libreoffice-core/emfio/qa/cppunit/emf/data/TestEmfPlusDrawBeziers.emf",
+            "svg",
+        ),
+        ("metafiles/pict/govdocs1-850704-ppt-47badcdfca.pict", "png"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read(fixture(source)).unwrap();
+        let ext = source.rsplit_once('.').unwrap().1;
+        let path = markdown_docx(dir.path(), &PICTURE.repeat(2), ext, &bytes);
+        let media = if extension == "png" {
+            "image/png"
+        } else {
+            "image/svg+xml"
+        };
+        let stdout = expect(0, ["markdown", arg(&path)]).stdout;
+        assert!(
+            stdout.contains(&format!("data:{media};base64,")),
+            "{source} {:?}",
+            stdout.get(..80)
+        );
+        assert!(
+            expect(0, ["markdown", arg(&path), "--no-convert-images"])
+                .stdout
+                .contains(&format!("data:image/x-{ext};base64,"))
+        );
+        let out = dir.path().join("report.zip");
+        let args = ["markdown", arg(&path), "--no-pack", "-o", arg(&out)];
+        let md = out.with_extension("md");
+        assert!(expect(0, args).stdout.contains(arg(&md)));
+        let link = format!("assets/image1.{extension}");
+        assert_eq!(
+            std::fs::read_to_string(&md).unwrap().matches(&link).count(),
+            2
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("assets"))
+                .unwrap()
+                .count(),
+            1
+        );
+        std::fs::remove_file(&md).unwrap();
+        expect(6, args);
+        assert!(!md.exists());
+        let data = std::fs::read(dir.path().join(link)).unwrap();
+        if extension == "png" {
+            assert!(data.starts_with(b"\x89PNG"));
+        } else {
+            assert!(std::str::from_utf8(&data).unwrap().contains("<svg"));
+        }
+    }
+}
+
+#[test]
+fn markdown_keeps_failed_conversions_and_omits_empty_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = markdown_docx(dir.path(), PICTURE, "wmf", b"broken");
+    let out = dir.path().join("result");
+    expect(0, ["markdown", arg(&path), "-o", arg(&out), "--no-pack"]);
+    assert_eq!(
+        std::fs::read(dir.path().join("assets/image1.wmf")).unwrap(),
+        b"broken"
+    );
+    let body = format!(
+        r#"<w:p><w:hyperlink><w:r><w:t>label</w:t></w:r></w:hyperlink></w:p>{PICTURE}<w:p><w:hyperlink w:anchor="unused"><w:r/></w:hyperlink></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+    );
+    let path = markdown_docx(dir.path(), &body, "wmf", b"");
+    assert_eq!(
+        expect(0, ["markdown", arg(&path)]).stdout,
+        "label\n\nend\n\n"
+    );
+    let kept = expect(0, ["markdown", arg(&path), "--keep-empty"]).stdout;
+    assert!(
+        kept.contains("[label](<>)") && kept.contains("![logo]") && kept.contains("[](<#unused>)"),
+        "{kept}"
+    );
+}
+
+#[test]
+fn markdown_math_preserves_literal_dollars_and_separates_display_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let math = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    let body = format!(
+        "<w:p><w:r><w:t>$5</w:t></w:r>{math}</w:p><w:p><w:r><w:t>$6</w:t></w:r><m:oMathPara>{math}</m:oMathPara></w:p>"
+    );
+    let path = markdown_docx(dir.path(), &body, "wmf", b"");
+    let dollar = expect(0, ["markdown", arg(&path)]).stdout;
+    assert_eq!(dollar, "\\$5$x$\n\n\\$6\n\n$$\nx\n$$\n\n");
+    assert_eq!(
+        expect(0, ["markdown", arg(&path), "--math", "dollar"]).stdout,
+        dollar
+    );
+    let latex = expect(0, ["markdown", arg(&path), "--math", "latex"]).stdout;
+    assert!(latex.contains(r"\(x\)") && latex.contains(r"\[x\]"));
+}
+
 #[test]
 fn convert_publishes_a_reported_target() {
     let directory = tempfile::tempdir().expect("temporary directory");
