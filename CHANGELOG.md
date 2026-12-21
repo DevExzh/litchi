@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Binary PowerPoint users can set slide presets and notes dimensions, adjust text box insets and autofit, inspect inherited text formatting and edit offset shadows on shapes and pictures.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
