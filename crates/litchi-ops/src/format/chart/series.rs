@@ -145,7 +145,7 @@ impl Summary {
         let (group, s) = groups
             .iter()
             .flat_map(|g| g.common().series.iter().map(move |s| (g, s)))
-            .nth(position)?;
+            .find(|(_, s)| s.index == summary.index)?;
         let shape = s.shape_properties.as_ref();
         let hex = |v: String| text_value(format!("#{}", v.to_ascii_uppercase()));
         let labels = || {
@@ -702,4 +702,43 @@ fn bubble(
         Error::new(Code::InvalidValue, e.to_string()).with_property_wire("bubbleSize")
     })?;
     Ok(spec)
+}
+
+/// Series numbers in input are one-based. A plain switch selects the last
+/// series when there is another series to keep on the primary axis.
+pub(super) fn axis_indices(text: &str, count: usize) -> Result<Vec<usize>> {
+    let text = text.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("false") {
+        return Ok(Vec::new());
+    }
+    if text.eq_ignore_ascii_case("true") {
+        return Ok(if count > 1 {
+            vec![count - 1]
+        } else {
+            Vec::new()
+        });
+    }
+    let mut result = Vec::new();
+    for token in text.split(',') {
+        let token = token.trim();
+        let n = token
+            .strip_prefix("series")
+            .or_else(|| token.strip_prefix("Series"))
+            .unwrap_or(token);
+        let index = n
+            .parse::<usize>()
+            .ok()
+            .filter(|&i| (1..=count).contains(&i))
+            .ok_or_else(|| {
+                invalid(
+                    "expected a one-based series number in this chart",
+                    "secondaryAxis",
+                )
+            })?
+            - 1;
+        if !result.contains(&index) {
+            result.push(index);
+        }
+    }
+    Ok(result)
 }

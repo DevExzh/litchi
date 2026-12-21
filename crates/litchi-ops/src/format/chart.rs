@@ -849,7 +849,7 @@ pub(crate) struct AddProps {
     pub(crate) value_axis_title: Option<String>,
     pub(crate) appearance: Appearance,
     pub(crate) formats: Vec<SeriesFormat>,
-    pub(crate) secondary: Vec<usize>,
+    pub(crate) secondary: Option<String>,
     /// The `series{N}` and `series{N}.*` keys, one entry per number in
     /// first-assignment order.
     pub(crate) numbered: Vec<Numbered>,
@@ -960,20 +960,7 @@ impl AddProps {
                 SERIES_CHART_PROPS[usize::from(i)].1.name,
                 value,
             )?),
-            FormatKey::SecondaryAxis => {
-                self.secondary = text()
-                    .split(',')
-                    .map(|n| {
-                        n.trim()
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|i| i.checked_sub(1))
-                            .ok_or_else(|| {
-                                invalid("expected one-based series numbers", "secondaryAxis")
-                            })
-                    })
-                    .collect::<Result<_>>()?;
-            },
+            FormatKey::SecondaryAxis => self.secondary = Some(text()),
             FormatKey::Colors => {
                 appearance.colors = text()
                     .split(',')
@@ -1273,10 +1260,14 @@ impl AddProps {
         if let Some(title) = self.value_axis_title {
             spec = spec.with_value_axis_title(title);
         }
+        let secondary = series::axis_indices(
+            self.secondary.as_deref().unwrap_or_default(),
+            spec.series().len(),
+        )?;
         spec = spec
             .with_appearance(self.appearance)
             .with_series_formats(self.formats)
-            .with_secondary_axis(self.secondary);
+            .with_secondary_axis(secondary);
         if spec.variant().kind == Kind::Combo {
             let kinds = match (self.combo_types, self.combo_split) {
                 (Some(kinds), _) => kinds,
@@ -1509,7 +1500,7 @@ impl Summary {
     }
 
     pub(crate) fn of(chart: Chart) -> Self {
-        let series = chart
+        let mut series: Vec<_> = chart
             .plot_area
             .type_groups
             .iter()
@@ -1559,6 +1550,9 @@ impl Summary {
             && let Some(first) = axes.iter_mut().find(|axis| axis.role == Role::Value)
         {
             first.role = Role::Category;
+        }
+        if axes.iter().filter(|axis| axis.role == Role::Value).count() > 1 {
+            series.sort_by_key(|s| s.index);
         }
         Self {
             variant: Variant::of(&chart),
@@ -2020,7 +2014,11 @@ impl ChartEdit {
             *spec = spec.clone().with_series_kinds(kinds);
         }
         if key == FormatKey::SecondaryAxis {
-            *spec = spec.clone().with_secondary_axis(props.secondary);
+            let indices = series::axis_indices(
+                props.secondary.as_deref().unwrap_or_default(),
+                spec.series().len(),
+            )?;
+            *spec = spec.clone().with_secondary_axis(indices);
         }
         *spec.appearance_mut() = props.appearance;
         Ok(())
@@ -2360,6 +2358,18 @@ pub(crate) fn embedded_spec(xml: &[u8]) -> Option<Spec> {
         if let Some(sizes) = &s.bubble_sizes {
             spec = spec.with_bubble_sizes(i, sizes.values.clone(), None);
         }
+    }
+    if summary
+        .axes
+        .iter()
+        .filter(|a| a.role == Role::Value)
+        .count()
+        > 1
+    {
+        spec = summary
+            .spec()?
+            .clone()
+            .with_binding(Binding::sheet("Sheet1"));
     }
     let rebuilt = spec.to_chart().ok()?;
     if !same_references(&chart, &rebuilt) {

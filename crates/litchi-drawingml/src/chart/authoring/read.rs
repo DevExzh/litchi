@@ -199,6 +199,15 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
         appearance.legend_overlay = Some(true);
     }
     // Every series with its family, in index order.
+    let secondary = chart
+        .plot_area
+        .axes
+        .iter()
+        .filter_map(|a| match a {
+            Axis::Value(v) => Some(v.common.axis_id),
+            _ => None,
+        })
+        .nth(1);
     let mut series_list = Vec::new();
     for group in &chart.plot_area.type_groups {
         let family = match group {
@@ -207,6 +216,14 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             _ => Kind::Column,
         };
         for series in &group.common().series {
+            if secondary.is_some_and(|id| group.common().axis_ids.get(1) == Some(&id))
+                && matches!(
+                    variant.kind,
+                    Kind::Combo | Kind::Column | Kind::Bar | Kind::Line | Kind::Area
+                )
+            {
+                spec.secondary.push(series.index as usize);
+            }
             series_list.push((series, family));
         }
     }
@@ -342,6 +359,9 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             },
             Axis::Value(axis) => {
                 value_axes += 1;
+                if value_axes > 1 && !xy {
+                    continue;
+                }
                 // A scatter chart's first value axis is its horizontal one.
                 if xy && value_axes == 1 {
                     if let Some(title) = title_text(axis.common.title.as_ref()) {

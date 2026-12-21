@@ -285,3 +285,71 @@ fn implicit_colors_follow_the_host_theme() {
             .contains(r#"<a:srgbClr val="ED7D31"><a:alpha val="50000"/>"#)
     );
 }
+
+#[test]
+fn secondary_series_share_one_axis_pair_and_can_move_back() {
+    for (file, parent) in hosts() {
+        let path = format!("{parent}/chart[1]");
+        let source = file
+            .add(
+                parent,
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "column")
+                    .prop(Key::wire("data"), "A:1,2;B:3,4;C:5,6;D:7,8"),
+            )
+            .unwrap()
+            .file;
+        let mut changed = source;
+        for (input, selected) in [
+            ("2,series4", &[2, 4][..]),
+            ("series2", &[2]),
+            ("none", &[]),
+            ("true", &[4]),
+            ("false", &[]),
+            ("1", &[1]),
+            ("", &[]),
+        ] {
+            changed = changed
+                .set(path.as_str(), props! {Key::wire("secondaryAxis")=>input})
+                .unwrap();
+            changed = open_bytes(changed.to_bytes().unwrap()).unwrap();
+            check(&changed, &path, "chartType", "column");
+            for (i, name) in ["A", "B", "C", "D"].iter().enumerate() {
+                let child = format!("{path}/series[{}]", i + 1);
+                check(&changed, &child, "name", name);
+                check(
+                    &changed,
+                    &child,
+                    "secondaryAxis",
+                    if selected.contains(&(i + 1)) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                );
+            }
+            let part = xml(
+                &changed,
+                match parent {
+                    "/Sheet1" => "/xl/charts/chart1.xml",
+                    "/slide[1]" => "/ppt/charts/chart1.xml",
+                    _ => "/word/charts/chart1.xml",
+                },
+            );
+            let pairs = if selected.is_empty() { 1 } else { 2 };
+            for tag in ["<c:barChart>", "<c:catAx>", "<c:valAx>"] {
+                assert_eq!(part.matches(tag).count(), pairs, "{input} {tag}");
+            }
+            if pairs == 2 {
+                let axis = part
+                    .split("<c:catAx>")
+                    .nth(2)
+                    .unwrap()
+                    .split("</c:catAx>")
+                    .next()
+                    .unwrap();
+                assert!(axis.contains(r#"<c:delete val="1"/>"#));
+            }
+        }
+    }
+}

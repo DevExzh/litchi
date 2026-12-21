@@ -212,10 +212,24 @@ impl Variant {
     /// spec can produce.
     #[must_use]
     pub fn of(chart: &Chart) -> Option<Self> {
-        if chart.plot_area.type_groups.len() > 1 {
+        let groups = &chart.plot_area.type_groups;
+        let group = groups.first()?;
+        // A secondary axis is a second plot of the same family, not a combo.
+        if groups.len() > 1
+            && !groups[1..].iter().all(|other| {
+                other.common().axis_ids != group.common().axis_ids
+                    && match (group, other) {
+                        (TypeGroup::Bar(a), TypeGroup::Bar(b)) => {
+                            a.direction == b.direction && a.grouping == b.grouping
+                        },
+                        (TypeGroup::Line(a), TypeGroup::Line(b)) => a.grouping == b.grouping,
+                        (TypeGroup::Area(a), TypeGroup::Area(b)) => a.grouping == b.grouping,
+                        _ => false,
+                    }
+            })
+        {
             return Some(Self::new(Kind::Combo));
         }
-        let group = chart.plot_area.type_groups.first()?;
         let grouping = |value: BarGrouping| match value {
             BarGrouping::Stacked => Grouping::Stacked,
             BarGrouping::PercentStacked => Grouping::PercentStacked,
@@ -1752,24 +1766,30 @@ impl Spec {
             plot_area
                 .axes
                 .extend([Axis::Category(category), Axis::Value(value)]);
+            // type_groups orders the families by drawing order. Coalesce
+            // non-contiguous runs within each axis pair, retaining idx and order.
+            let mut plots: [Vec<TypeGroup>; 2] = Default::default();
             for mut group in groups {
-                // Keep positional series selectors stable across the split.
-                let mut previous = None;
                 for series in std::mem::take(&mut group.common_mut().series) {
                     let secondary = self.secondary.contains(&(series.index as usize));
-                    if previous != Some(secondary) {
-                        let mut run = group.clone();
+                    let target = &mut plots[usize::from(secondary)];
+                    if target.last().is_none_or(|last| {
+                        std::mem::discriminant(last) != std::mem::discriminant(&group)
+                    }) {
+                        let mut next = group.clone();
                         if secondary {
-                            run.common_mut().axis_ids = vec![x, y];
+                            next.common_mut().axis_ids = vec![x, y];
                         }
-                        plot_area.type_groups.push(run);
-                        previous = Some(secondary);
+                        target.push(next);
                     }
-                    if let Some(run) = plot_area.type_groups.last_mut() {
-                        run.common_mut().series.push(series);
+                    if let Some(last) = target.last_mut() {
+                        last.common_mut().series.push(series);
                     }
                 }
             }
+            let [mut primary, secondary] = plots;
+            primary.extend(secondary);
+            plot_area.type_groups = primary;
         }
         let mut chart = Chart::new().with_plot_area(plot_area);
         chart.title = self.title.as_ref().map(TitleText::from_string);
