@@ -567,7 +567,13 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         let tag = StartTag::parse(raw)?;
         let rewritten = tag.write(&attributes, raw.ends_with("/>"), false);
         if rewritten != raw {
-            edits.push((range, Fragment::StartTag(rewritten)));
+            // Self-closing shapes and presentation settings are complete elements.
+            let fragment = if raw.ends_with("/>") {
+                Fragment::Markup(rewritten)
+            } else {
+                Fragment::StartTag(rewritten)
+            };
+            edits.push((range, fragment));
         }
     }
     // Insertions at one position keep their call order; a stable sort on
