@@ -8,6 +8,7 @@
 //! the publication splice retains opaque attributes on edited known nodes and
 //! all unrelated section markup.
 
+pub(in crate::section) mod fields;
 use super::codec::section_child_rank;
 use super::inventory::{Inventory, RelationshipBinding, SourceSpan};
 use super::{Columns, Limits, Margins, PageSize, Section, Selector, Start};
@@ -764,13 +765,14 @@ impl Patch {
 /// retains the complete source document so unknown XML remains byte-exact;
 /// `to_xml` and `patch` validate the rewritten document before returning it.
 pub mod raw {
+    pub use super::fields::Field;
     use super::{Columns, Margins, PageSize, Start};
     use super::{Edit, Limits, Patch as RecordPatch, Position, Result, Selector, Snapshot};
 
     /// A mutable raw section-layout tree selected from one document snapshot.
     #[derive(Clone)]
     pub struct Tree {
-        inner: Edit,
+        pub(super) inner: Edit,
     }
 
     impl Tree {
@@ -1000,6 +1002,10 @@ impl FragmentContext {
         let section = source.get(start..end).ok_or_else(|| {
             Error::InvalidFormat("section source span is outside document XML".into())
         })?;
+        Self::from_fragment(section, span, limits)
+    }
+
+    fn from_fragment(section: &[u8], span: &SourceSpan, limits: &Limits) -> Result<Self> {
         let opening_end = opening_tag_end(section)?;
         let root_attributes = lexical_attributes(&section[..opening_end])?;
         let mut wrapper_prefix = b"__litchi_section_layout".to_vec();
@@ -1526,7 +1532,7 @@ fn rewrite_known_children(
                     fragment,
                     source.start,
                     &original[source.start..source.end],
-                    field,
+                    field.attributes(),
                 )?;
                 replacements.push((source.start, source.end, Vec::new()));
             },
@@ -1561,12 +1567,12 @@ fn ensure_clear_is_lossless(
     fragment: &FragmentContext,
     target_start: usize,
     original: &[u8],
-    field: KnownChild,
+    known: &[&[u8]],
 ) -> Result<()> {
     let opening_end = opening_tag_end(original)?;
     let attributes = lexical_attributes(&original[..opening_end])?;
     let info = word_attribute_info(fragment, target_start)?;
-    if field.attributes().iter().any(|local| {
+    if known.iter().any(|local| {
         attributes
             .iter()
             .filter(|attribute| attribute.local.as_slice() == *local)
@@ -1582,7 +1588,7 @@ fn ensure_clear_is_lossless(
     if attributes.iter().any(|attribute| {
         attribute.prefix == b"xmlns"
             || (attribute.prefix.is_empty() && attribute.local.as_slice() == b"xmlns")
-            || !field.attributes().contains(&attribute.local.as_slice())
+            || !known.contains(&attribute.local.as_slice())
             || !info.prefixes.iter().any(|(local, prefix)| {
                 local.as_slice() == attribute.local.as_slice() && prefix == &attribute.prefix
             })

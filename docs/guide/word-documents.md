@@ -161,6 +161,18 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## DOCX section breaks
+
+Adding a `section` under `/body` or `/` appends a break after the existing
+content. The new break copies the final section’s layout, headers and footers.
+Properties supplied with the break apply to the content **before** it.
+The final section keeps its original settings for content added later.
+
+The default `nextPage` break can leave a blank last page until you add more
+content. Use `type=continuous` to continue on the same page when the layout
+allows it. To change the existing layout without adding a break, set properties
+on `/section[N]`, where `N` is the one-based section number.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
