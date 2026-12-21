@@ -513,7 +513,7 @@ fn chart_text_and_fills_round_trip_on_each_host() {
 fn partial_3d_edits_keep_the_other_angles() {
     use litchi_ops::Key;
     let path = "/Sheet1/chart[1]";
-    let node = NewNode::Key::wire("chart")
+    let node = NewNode::wire("chart")
         .prop(Key::wire("chartType"), "column3d")
         .prop(Key::wire("data"), "Sales:1,2")
         .prop(Key::wire("view3d.rotateX"), -20)
