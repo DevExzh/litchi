@@ -6,6 +6,16 @@ use jiff::{Timestamp, tz::Offset};
 
 use super::helpers::datetime_to_excel_serial;
 
+fn utc_now() -> Option<jiff::civil::DateTime> {
+    // Browser builds must use Jiff's JavaScript clock. On native platforms
+    // handle a system clock outside the supported instant range explicitly.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let now = Timestamp::now();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let now = Timestamp::try_from(std::time::SystemTime::now()).ok()?;
+    Some(Offset::UTC.to_datetime(now))
+}
+
 pub(crate) fn eval_today(
     ctx: EvalCtx<'_>,
     _current_sheet: &str,
@@ -15,7 +25,9 @@ pub(crate) fn eval_today(
         return Ok(CellValue::Error("TODAY expects 0 arguments".to_string()));
     }
 
-    let now = Offset::UTC.to_datetime(Timestamp::now()).date();
+    let Some(now) = utc_now().map(|dt| dt.date()) else {
+        return Ok(CellValue::Error("#NUM!".into()));
+    };
     let serial = datetime_to_excel_serial(now.at(0, 0, 0, 0), ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))
 }
@@ -25,7 +37,9 @@ pub(crate) fn eval_now(ctx: EvalCtx<'_>, _current_sheet: &str, args: &[Expr]) ->
         return Ok(CellValue::Error("NOW expects 0 arguments".to_string()));
     }
 
-    let now = Offset::UTC.to_datetime(Timestamp::now());
+    let Some(now) = utc_now() else {
+        return Ok(CellValue::Error("#NUM!".into()));
+    };
     let serial = datetime_to_excel_serial(now, ctx.is_1904_date_system());
     Ok(CellValue::DateTime(serial))
 }

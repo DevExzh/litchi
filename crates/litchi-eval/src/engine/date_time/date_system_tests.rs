@@ -170,3 +170,20 @@ fn month_ends_and_weekday_conventions() {
         assert_eq!(value(&engine, formula), expected, "{formula}");
     }
 }
+
+#[test]
+fn date_text_and_serial_arithmetic_keep_their_original_ranges() {
+    let engine = TestEngine::new();
+    for (formula, expected) in [
+        ("DATEVALUE(\"29-fEb-2024\")", 45351.0),
+        ("DATEVALUE(\"29 FEB 2024\")", 45351.0),
+        ("DATEVALUE(\"2/29/2024\")", 45351.0),
+        ("TIMEVALUE(\"3:4pm\")", 54240.0 / 86400.0),
+        ("TIMEVALUE(\"23:59:60\")", 86399.0 / 86400.0),
+        ("DATEVALUE(\"+10000-01-01\")", 2958466.0),
+        ("EDATE(2958465,1)", 2958496.0),
+        ("DATE(9999,13,0)", 2958465.0),
+    ] {
+        assert_eq!(value(&engine, formula), expected, "{formula}");
+    }
+}

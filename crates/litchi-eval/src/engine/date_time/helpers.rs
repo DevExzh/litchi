@@ -173,20 +173,102 @@ pub(super) fn seconds_from_midnight(time: Time) -> i64 {
     time.duration_since(Time::MIN).as_secs()
 }
 
-pub(super) fn parse_date_string(s: &str) -> Option<Date> {
-    if let Some(date) = litchi_core::metadata::WallTime::date(s) {
-        return Date::new(date.year, date.month, date.day);
+// Numeric fields in workbook text accept one or two digits. A year
+// wider than four digits needs an explicit sign.
+fn digits(text: &mut &str, width: usize) -> Option<i32> {
+    let s = text.trim_start();
+    let n = s.bytes().take(width).take_while(u8::is_ascii_digit).count();
+    let (value, tail) = s.split_at(n);
+    *text = tail;
+    value.parse().ok()
+}
+
+fn year(text: &mut &str) -> Option<i32> {
+    *text = text.trim_start();
+    if let Some(rest) = text.strip_prefix(['+', '-']) {
+        let negative = text.starts_with('-');
+        *text = rest;
+        if !rest.as_bytes().first()?.is_ascii_digit() {
+            return None;
+        }
+        let y = digits(text, usize::MAX)?;
+        Some(if negative { -y } else { y })
+    } else {
+        digits(text, 4)
     }
-    ["%m/%d/%Y", "%d-%b-%Y", "%d %b %Y"]
-        .iter()
-        .find_map(|fmt| civil::Date::strptime(fmt, s).ok())
-        .and_then(|dt| Date::new(dt.year().into(), dt.month(), dt.day()))
+}
+
+fn numeric_date(text: &mut &str) -> Option<Date> {
+    if text.contains('/') {
+        let month = digits(text, 2)? as i8;
+        *text = text.strip_prefix('/')?;
+        let day = digits(text, 2)? as i8;
+        *text = text.strip_prefix('/')?;
+        Date::new(year(text)?, month, day)
+    } else {
+        let y = year(text)?;
+        *text = text.strip_prefix('-')?;
+        let month = digits(text, 2)? as i8;
+        *text = text.strip_prefix('-')?;
+        Date::new(y, month, digits(text, 2)? as i8)
+    }
+}
+
+pub(super) fn parse_date_string(mut s: &str) -> Option<Date> {
+    let mut rest = s;
+    if let Some(date) = numeric_date(&mut rest)
+        && rest.is_empty()
+    {
+        return Some(date);
+    }
+    let day = digits(&mut s, 2)? as i8;
+    let dashed = s.starts_with('-');
+    s = if dashed { &s[1..] } else { s.trim_start() };
+    let (abbr, tail) = s.split_at_checked(3)?;
+    let month = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+    .iter()
+    .position(|m| abbr.eq_ignore_ascii_case(m))? as i8
+        + 1;
+    let mut rest = if dashed {
+        tail.strip_prefix('-')?
+    } else {
+        tail
+    };
+    let date = Date::new(year(&mut rest)?, month, day)?;
+    rest.is_empty().then_some(date)
+}
+
+fn clock(mut text: &str, allow_meridiem: bool) -> Option<Time> {
+    let mut hour = digits(&mut text, 2)? as i8;
+    text = text.strip_prefix(':')?;
+    let minute = digits(&mut text, 2)? as i8;
+    let second = if let Some(rest) = text.strip_prefix(':') {
+        text = rest;
+        digits(&mut text, 2)? as i8
+    } else {
+        0
+    };
+    if !text.is_empty() {
+        if !allow_meridiem || !(1..=12).contains(&hour) {
+            return None;
+        }
+        let marker = text.trim_start();
+        hour %= 12;
+        if marker.eq_ignore_ascii_case("pm") {
+            hour += 12;
+        } else if !marker.eq_ignore_ascii_case("am") {
+            return None;
+        }
+    }
+    // TIMEVALUE counts whole seconds from midnight. A leap second
+    // has the same whole-second index as the preceding second.
+    Time::new(hour, minute, if second == 60 { 59 } else { second }, 0).ok()
 }
 
 pub(super) fn parse_time_string(s: &str) -> Option<Time> {
-    ["%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p"]
-        .iter()
-        .find_map(|fmt| Time::strptime(fmt, s).ok())
+    clock(s, true)
 }
 
 /// A time or a date produced by TEXT can feed another calculation.
@@ -205,19 +287,9 @@ pub(crate) fn serial_from_text(text: &str, date1904: bool) -> Option<f64> {
     valid_serial(serial, date1904).then_some(serial)
 }
 
-pub(super) fn parse_datetime_string(s: &str) -> Option<DateTime> {
-    const FORMATS: &[&str] = &[
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%m/%d/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-    ];
-    for fmt in FORMATS {
-        if let Ok(dt) = DateTime::strptime(fmt, s) {
-            return Some(dt);
-        }
-    }
-    None
+fn parse_datetime_string(mut s: &str) -> Option<(Date, Time)> {
+    let date = numeric_date(&mut s)?;
+    Some((date, clock(s, false)?))
 }
 
 pub(super) fn coerce_date_value(value: &CellValue, date1904: bool) -> Option<Date> {
@@ -228,8 +300,8 @@ pub(super) fn coerce_date_value(value: &CellValue, date1904: bool) -> Option<Dat
     }
     if let CellValue::String(s) = value {
         let trimmed = s.trim();
-        if let Some(dt) = parse_datetime_string(trimmed) {
-            return Date::new(dt.year().into(), dt.month(), dt.day());
+        if let Some((date, _)) = parse_datetime_string(trimmed) {
+            return Some(date);
         }
         if let Some(d) = parse_date_string(trimmed) {
             return Some(d);
@@ -245,8 +317,8 @@ pub(super) fn coerce_time_fraction(value: &CellValue) -> Option<f64> {
     }
     if let CellValue::String(s) = value {
         let trimmed = s.trim();
-        if let Some(dt) = parse_datetime_string(trimmed) {
-            return Some(seconds_from_midnight(dt.time()) as f64 / SECONDS_PER_DAY);
+        if let Some((_, time)) = parse_datetime_string(trimmed) {
+            return Some(seconds_from_midnight(time) as f64 / SECONDS_PER_DAY);
         }
         if let Some(t) = parse_time_string(trimmed) {
             return Some(seconds_from_midnight(t) as f64 / SECONDS_PER_DAY);
