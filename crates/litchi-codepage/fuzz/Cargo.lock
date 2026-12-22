@@ -139,3 +139,15 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[patch.unused]]
+name = "allsorts"
+version = "0.17.0"
+
+[[patch.unused]]
+name = "flate2"
+version = "1.1.10"
+
+[[patch.unused]]
+name = "zlib-rs"
+version = "0.6.8"
