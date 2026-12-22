@@ -516,6 +516,9 @@ pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
+/// `defaultSubtotal` (bool): pivottable in xlsx.
+pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
+
 /// `defaultTabStop` (string): document in docx.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
@@ -1404,7 +1407,7 @@ pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo
 /// `removePersonalInformation` (bool): document in docx.
 pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePersonalInformation");
 
-/// `repeatLabels` (bool, read only): pivottable in xlsx.
+/// `repeatLabels` (bool): pivottable in xlsx.
 pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
 /// `resolved` (bool): modernComment in pptx.
@@ -7309,6 +7312,10 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
+    /// `defaultSubtotal` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
+
     /// `fieldCount` (int, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsx.
     pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
@@ -7345,7 +7352,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 
-    /// `repeatLabels` (bool, read only), scoped to the `pivottable` element.
+    /// `repeatLabels` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
@@ -10985,16 +10992,16 @@ pub mod textbox {
 pub mod theme {
     use super::*;
 
-    /// `theme.colorScheme` (string, read only): document in docx.
+    /// `theme.colorScheme` (string, read only): document, workbook in docx, xlsx.
     pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
 
-    /// `theme.fontScheme` (string, read only): document in docx.
+    /// `theme.fontScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
 
-    /// `theme.formatScheme` (string, read only): document in docx.
+    /// `theme.formatScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
 
-    /// `theme.name` (string, read only): document in docx.
+    /// `theme.name` (string, read only): document, workbook in docx, xlsx.
     pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `accent1` (color), scoped to the `theme` element.
@@ -11087,10 +11094,10 @@ pub mod theme {
         /// `theme.color.accent6` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
-        /// `theme.color.dk1` (color): document, presentation in docx, pptx.
+        /// `theme.color.dk1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
 
-        /// `theme.color.dk2` (color): document, presentation in docx, pptx.
+        /// `theme.color.dk2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
 
         /// `theme.color.folHlink` (color): document, presentation, workbook in docx, pptx, xlsx.
@@ -11099,10 +11106,10 @@ pub mod theme {
         /// `theme.color.hlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 
-        /// `theme.color.lt1` (color): document, presentation in docx, pptx.
+        /// `theme.color.lt1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
 
-        /// `theme.color.lt2` (color): document, presentation in docx, pptx.
+        /// `theme.color.lt2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
     }
 
@@ -11114,10 +11121,10 @@ pub mod theme {
         pub mod major {
             use super::*;
 
-            /// `theme.font.major.eastAsia` (string): document, presentation in docx, pptx.
+            /// `theme.font.major.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
 
-            /// `theme.font.major.latin` (string): document, presentation in docx, pptx.
+            /// `theme.font.major.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
         }
 
@@ -11125,10 +11132,10 @@ pub mod theme {
         pub mod minor {
             use super::*;
 
-            /// `theme.font.minor.eastAsia` (string): document, presentation in docx, pptx.
+            /// `theme.font.minor.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.minor.eastAsia");
 
-            /// `theme.font.minor.latin` (string): document, presentation in docx, pptx.
+            /// `theme.font.minor.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.minor.latin");
         }
     }
@@ -11588,6 +11595,14 @@ pub mod workbook {
     /// Declared by xlsx.
     pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
+    /// `theme.color.dk1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
+
+    /// `theme.color.dk2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
+
     /// `theme.color.folHlink` (color), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
@@ -11595,6 +11610,38 @@ pub mod workbook {
     /// `theme.color.hlink` (color), scoped to the `workbook` element.
     /// Declared by xlsx.
     pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+
+    /// `theme.color.lt1` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
+
+    /// `theme.color.lt2` (color), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
+
+    /// `theme.colorScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
+    /// `theme.font.major.eastAsia` (string), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
+
+    /// `theme.font.major.latin` (string), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
+
+    /// `theme.fontScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `workbook.showObjects` (enum), scoped to the `workbook` element.
     /// Declared by xlsx.
