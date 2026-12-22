@@ -1,0 +1,247 @@
+//! The two views of a Word row mark ([MS-DOC] 2.4.3, 2.6.2 and 2.9.210).
+
+use super::{
+    COMPLEX, CellProperties, Error, INVALID, Refusal, Result, Storage, StyleSheet, TableValue,
+    format_copy, op, overlaps, papx_body_without, put, records_of,
+};
+use crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY;
+
+const EXTERNAL: Error = Error::Refused(Refusal::ExternalTableProperties);
+const PRC_SIZE: std::ops::RangeInclusive<usize> = 10..=crate::writer::fkp::MAX_PRC_DATA_GRPPRL;
+
+fn referenced(data: &[u8], offset: Option<u32>) -> Result<Vec<u8>> {
+    let bytes = data
+        .get(offset.ok_or(EXTERNAL)? as usize..)
+        .ok_or(EXTERNAL)?;
+    let [lo, hi, rest @ ..] = bytes else {
+        return Err(EXTERNAL);
+    };
+    let size = usize::from(u16::from_le_bytes([*lo, *hi]));
+    if !PRC_SIZE.contains(&size) {
+        return Err(EXTERNAL);
+    }
+    Ok(rest.get(..size).ok_or(EXTERNAL)?.to_vec())
+}
+
+// Never edit a referenced list in place. Other row marks, including marks
+// outside this story, can still point at the original bytes.
+pub(super) struct Data<'a> {
+    pub(super) source: &'a [u8],
+    pub(super) appended: Vec<u8>,
+}
+
+impl Data<'_> {
+    fn append(&mut self, body: &[u8]) -> Result<[u8; 4]> {
+        let offset = self
+            .source
+            .len()
+            .checked_add(self.appended.len())
+            .ok_or(EXTERNAL)?;
+        if !PRC_SIZE.contains(&body.len()) || offset > u32::MAX as usize - 2 - body.len() {
+            return Err(EXTERNAL);
+        }
+        self.appended.extend((body.len() as u16).to_le_bytes());
+        self.appended.extend_from_slice(body);
+        Ok((offset as u32).to_le_bytes())
+    }
+}
+
+pub(super) struct RowProperties {
+    primary: Vec<u8>,
+    // Original list and position of the sprmPTableProps operand.
+    compatibility: Option<(Vec<u8>, usize)>,
+    huge: bool,
+}
+
+fn check_mark(prefix: &[u8], body: &[u8]) -> Result<()> {
+    let (mut table, mut end) = (false, false);
+    for s in records_of(prefix)?.iter().chain(records_of(body)?.iter()) {
+        match s.opcode {
+            op::SPRM_P_F_IN_TABLE => table = s.operand_byte() == Some(1),
+            op::SPRM_P_F_TTP => end = s.operand_byte() == Some(1),
+            _ => {},
+        }
+    }
+    if !table || !end {
+        return Err(EXTERNAL);
+    }
+    Ok(())
+}
+
+impl RowProperties {
+    pub(super) fn read(before: &[u8], data: &[u8]) -> Result<Self> {
+        let mut body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+        let huge = body.starts_with(&op::SPRM_P_HUGE_PAPX.to_le_bytes());
+        if huge {
+            if before[..2] != [0, 0] || body.len() != 6 {
+                return Err(EXTERNAL);
+            }
+            let pointer = records_of(&body)?.iter().next().ok_or(EXTERNAL)?;
+            body = referenced(data, pointer.operand_dword())?;
+            check_mark(&[], &body)?;
+        }
+        let mut compatibility = None;
+        let records = records_of(&body)?;
+        let pointer = records
+            .iter()
+            .find(|s| matches!(s.opcode, op::SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY));
+        if let Some(pointer) = pointer {
+            // Anything before the pointer applies to both views. Keep the
+            // shared paragraph prefix untouched and require independent TAPs.
+            let prefix = &body[..pointer.offset];
+            if records_of(prefix)?
+                .iter()
+                .any(|s| (s.opcode >> 10) & 7 == 5)
+                || records.iter().any(|s| {
+                    s.offset != pointer.offset
+                        && matches!(s.opcode, op::SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY)
+                })
+            {
+                return Err(EXTERNAL);
+            }
+            let primary = referenced(data, pointer.operand_dword())?;
+            if records_of(&primary)?.iter().any(|s| {
+                matches!(
+                    s.opcode,
+                    op::SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY | op::SPRM_P_HUGE_PAPX
+                )
+            }) {
+                return Err(EXTERNAL);
+            }
+            check_mark(prefix, &primary)?;
+            let at = pointer.offset + 2;
+            compatibility = Some((body, at));
+            body = primary;
+        }
+        Ok(Self {
+            primary: body,
+            compatibility,
+            huge,
+        })
+    }
+
+    pub(super) fn uses_style(&self) -> Result<bool> {
+        let styled = |body: &[u8]| -> Result<bool> {
+            Ok(records_of(body)?
+                .iter()
+                .any(|s| s.opcode == op::SPRM_T_ISTD))
+        };
+        Ok(styled(&self.primary)?
+            || match &self.compatibility {
+                Some((body, _)) => styled(body)?,
+                None => false,
+            })
+    }
+
+    pub(super) fn format(
+        self,
+        data: &mut Data<'_>,
+        column: Option<u8>,
+        values: &[TableValue],
+        expected: usize,
+        sheet: Option<&StyleSheet>,
+        resolved: Option<&CellProperties>,
+    ) -> Result<Vec<u8>> {
+        let indirect = self.huge || self.compatibility.is_some();
+        if indirect
+            && values
+                .iter()
+                .enumerate()
+                .any(|(i, v)| values[..i].iter().any(|w| overlaps(v, w)))
+        {
+            return Err(INVALID);
+        }
+        // The modern view is the one reported by get. A no-op must not
+        // normalize a different representation of the same value in Word 97.
+        let mut formatted = format_copy(
+            self.primary,
+            column,
+            values,
+            expected,
+            sheet,
+            resolved,
+            if indirect {
+                Storage::Data
+            } else {
+                Storage::Inline
+            },
+        )?;
+        if formatted.is_empty() {
+            return Ok(formatted);
+        }
+        if let Some((inline, at)) = self.compatibility {
+            let mut inline = format_copy(
+                inline,
+                column,
+                values,
+                expected,
+                sheet,
+                None,
+                Storage::Compatibility,
+            )?;
+            inline[at..at + 4].copy_from_slice(&data.append(&formatted)?);
+            formatted = inline;
+        }
+        if self.huge {
+            let mut pointer = op::SPRM_P_HUGE_PAPX.to_le_bytes().to_vec();
+            pointer.extend(data.append(&formatted)?);
+            formatted = pointer;
+        }
+        Ok(formatted)
+    }
+}
+
+// A sprmTInsert row has no TC80s. Set both the grid and the preferred
+// width, retaining wider ranges that still govern neighbouring cells.
+pub(super) fn widths(body: &mut Vec<u8>, first: u8, widths: &[i16]) -> Result<()> {
+    for (i, &w) in widths.iter().enumerate() {
+        if !(1..=31680).contains(&w) {
+            return Err(INVALID);
+        }
+        let cell = first + i as u8;
+        let range = [cell, cell + 1];
+        let [lo, hi] = w.to_le_bytes();
+        put(body, op::SPRM_T_DXA_COL, &range, &[lo, hi])?;
+        put(body, op::SPRM_T_CELL_WIDTH, &range, &[3, lo, hi])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_row_keeps_both_unknown_records_and_repoints_each_list() -> Result<()> {
+        let flags = [0x16, 0x24, 1, 0x17, 0x24, 1];
+        let mut data = Data {
+            source: &[],
+            appended: Vec::new(),
+        };
+        let mut modern = flags.to_vec();
+        modern.extend([0xff, 0x25, 7, 0x21, 0x76, 0, 1, 100, 0, 0xfe, 0x25, 9]);
+        let mut old = op::SPRM_P_TABLE_PROPS.to_le_bytes().to_vec();
+        old.extend(data.append(&modern)?);
+        old.extend(flags);
+        old.extend([0x08, 0xd6, 6, 0, 1, 0, 0, 100, 0]);
+        let mut papx = vec![0, 0, 0x46, 0x66];
+        papx.extend(data.append(&old)?);
+        let before = data.appended;
+        let mut data = Data {
+            source: &before,
+            appended: Vec::new(),
+        };
+        let row = RowProperties::read(&papx, &before)?;
+        let edited = row.format(&mut data, None, &[TableValue::Header(true)], 1, None, None)?;
+        let mut after = before.clone();
+        after.extend(data.appended);
+        papx[2..].copy_from_slice(&edited);
+        let updated = RowProperties::read(&papx, &after)?;
+        assert_eq!(updated.primary, [modern.as_slice(), &[4, 0x34, 1]].concat());
+        let (inline, at) = updated.compatibility.unwrap();
+        assert_eq!(&inline[at..at + 4], &(before.len() as u32).to_le_bytes());
+        assert_eq!(&inline[at + 4..], [&old[at + 4..], &[4, 0x34, 1]].concat());
+        assert!(RowProperties::read(&papx, &before).is_err());
+        Ok(())
+    }
+}

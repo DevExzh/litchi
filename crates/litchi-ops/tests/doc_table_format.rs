@@ -170,11 +170,6 @@ fn invalid_and_complex_edits_leave_the_original_bytes() {
         (document(2), "width", "41000"),
         (document(2), "padding.top", "-10"),
         (document(2), "border.bottom", "unknown"),
-        (
-            include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec(),
-            "fill",
-            "222222",
-        ),
     ] {
         let file = open_bytes(source.clone()).unwrap();
         file.get(CELL).unwrap();
@@ -353,13 +348,23 @@ fn mixed_row_values_are_not_reported_as_table_properties() {
 
 #[test]
 fn table_refusals_explain_the_storage_and_limits() {
-    let modern =
-        open_bytes(include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec())
-            .unwrap();
+    // A second pointer in the compatibility copy is ambiguous.
+    let mut source = include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec();
+    let at = source
+        .windows(14)
+        .position(|p| {
+            p == [
+                0x6b, 0x64, 0, 0, 0, 0, 0x16, 0x24, 1, 0x17, 0x24, 1, 0x49, 0x66,
+            ]
+        })
+        .unwrap();
+    source[at + 12..at + 18].copy_from_slice(&[0x6b, 0x64, 0, 0, 0, 0]);
+    let modern = open_bytes(source.clone()).unwrap();
     let err = modern
         .set(CELL, Props::from_wire([("fill", "112233")]))
         .unwrap_err();
     assert!(err.message().contains("Data stream"), "{err}");
+    assert_eq!(modern.to_bytes().unwrap(), source);
     assert!(err.suggestion().is_some_and(|s| s.contains("LibreOffice")));
     let file = open_bytes(document(2)).unwrap();
     for (key, value, limit) in [
@@ -668,4 +673,184 @@ fn column_and_table_widths_must_match_across_every_row() {
         }
         assert!(saved.set(table, set).unwrap().to_bytes().unwrap() == bytes);
     }
+}
+
+fn data_stream(bytes: &[u8]) -> Vec<u8> {
+    OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+        .unwrap()
+        .open_stream(&["Data"])
+        .unwrap()
+}
+
+// Hide the new pointer to exercise the compatibility definition alone.
+fn inline_copy(mut bytes: Vec<u8>, offset: usize) -> litchi_ops::File {
+    let mut pointer = vec![0x6b, 0x64];
+    pointer.extend((offset as u32).to_le_bytes());
+    pointer.extend([0x16, 0x24, 1, 0x17, 0x24, 1]);
+    let at = bytes
+        .windows(pointer.len())
+        .position(|p| p == pointer)
+        .unwrap();
+    bytes[at..at + 2].copy_from_slice(&[0xff, 0x65]);
+    open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn a_shared_list_is_copied_only_for_the_edited_row() {
+    let mut source =
+        include_bytes!("../../../test-data/microsoft-office/word/word-layout-extensions.doc")
+            .to_vec();
+    // The two rows have identical PrcData records at offsets 0 and 117.
+    let at = source
+        .windows(9)
+        .position(|p| p == [0x6b, 0x64, 117, 0, 0, 0, 0x16, 0x24, 1])
+        .unwrap();
+    source[at + 2] = 0;
+    let data = data_stream(&source);
+    let file = open_bytes(source.clone()).unwrap();
+    let first = "/body/tbl[1]/tr[1]";
+    let second = "/body/tbl[1]/tr[2]";
+    let result = file
+        .edit(|tx| {
+            tx.set(
+                first,
+                Props::from_wire([("height.exact", "36pt"), ("header", "true")]),
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let edited = result.file().to_bytes().unwrap();
+    assert!(data_stream(&edited).starts_with(&data));
+    let inline = inline_copy(edited.clone(), data.len());
+    for view in [result.file(), &inline] {
+        assert_eq!(read(view, first, "header").as_deref(), Some("true"));
+        assert_eq!(read(view, first, "height.rule").as_deref(), Some("exact"));
+        assert_eq!(read(view, second, "header").as_deref(), Some("false"));
+        assert_eq!(read(view, second, "height"), None);
+    }
+    assert_eq!(
+        result
+            .file()
+            .set(
+                first,
+                Props::from_wire([("height", "36pt"), ("header", "true")])
+            )
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited
+    );
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}
+
+#[test]
+fn external_cell_edits_keep_both_views_and_support_later_edits() {
+    let source = include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec();
+    let file = open_bytes(source.clone()).unwrap();
+    let offset = data_stream(&source).len();
+    let keys = [
+        ("fill", "112233"),
+        ("valign", "bottom"),
+        ("width", "2222"),
+        ("nowrap", "true"),
+    ];
+    for props in [
+        Props::from_wire(keys),
+        Props::from_wire(keys.into_iter().rev()),
+    ] {
+        let cell = file.set(CELL, props).unwrap();
+        let bytes = cell.to_bytes().unwrap();
+        let inline = inline_copy(bytes.clone(), offset);
+        for view in [&cell, &inline] {
+            for (key, value) in [
+                ("fill", "#112233"),
+                ("valign", "bottom"),
+                ("width", "2222dxa"),
+                ("nowrap", "true"),
+            ] {
+                assert_eq!(read(view, CELL, key).as_deref(), Some(value));
+            }
+        }
+        assert_eq!(
+            cell.set(CELL, Props::from_wire(keys))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let edited = file
+        .edit(|tx| {
+            tx.set(CELL, Props::from_wire([("fill", "112233")]))?;
+            tx.set(
+                "/body/tbl[1]",
+                Props::from_wire([("align", "right"), ("colWidths", "3000,4000")]),
+            )?;
+            tx.set(
+                "/body/tbl[1]/tr[1]",
+                Props::from_wire([("cantSplit", "true")]),
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let reopened = open_bytes(edited.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(read(&reopened, CELL, "fill").as_deref(), Some("#112233"));
+    assert_eq!(read(&reopened, CELL, "width").as_deref(), Some("4000dxa"));
+    assert_eq!(
+        read(&reopened, "/body/tbl[1]", "align").as_deref(),
+        Some("right")
+    );
+    assert_eq!(
+        read(&reopened, "/body/tbl[1]/tr[1]", "cantSplit").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        edited
+            .patch()
+            .inverse()
+            .apply(edited.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+}
+
+#[test]
+fn huge_row_marks_reopen_with_their_full_compatibility_lists() {
+    let source =
+        include_bytes!("../../../test-data/microsoft-office/word/word-mailmerge-source.doc");
+    let file = open_bytes(source.to_vec()).unwrap();
+    let path = "/body/tbl[1]/tr[2]/tc[8]";
+    let a = ("fitText", "true");
+    let b = ("tcFitText", "false");
+    for conflict in [[a, b], [b, a]] {
+        assert!(file.set(path, Props::from_wire(conflict)).is_err());
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let table = "/body/tbl[1]";
+    let edited = file
+        .set(table, Props::from_wire([("align", "center")]))
+        .unwrap();
+    let bytes = edited
+        .set(path, Props::from_wire([a]))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let reopened = open_bytes(bytes).unwrap();
+    assert_eq!(read(&reopened, table, "align").as_deref(), Some("center"));
+    assert_eq!(read(&reopened, path, "tcFitText").as_deref(), Some("true"));
+    assert_eq!(
+        read(&reopened, "/body/tbl[1]/tr[3]/tc[8]", "tcFitText").as_deref(),
+        Some("false")
+    );
 }
