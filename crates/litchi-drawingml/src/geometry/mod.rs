@@ -26,7 +26,7 @@ pub use model::{
     PathFillMode, Point, PolarAdjustHandle, Rectangle, XyAdjustHandle,
 };
 pub use validation::{
-    GeometryError, GeometryLimit, GuideNameDefect, validate_custom_geometry,
+    GeometryError, GeometryLimit, GuideNameDefect, validate_adjustments, validate_custom_geometry,
     validate_parsed_custom_geometry,
 };
 
