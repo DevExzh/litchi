@@ -4570,7 +4570,7 @@ IWA_NUMBERS_WIRE_CELL_VALUE_IMPORT_STATEMENT = re.compile(
     r"(?ms)^[ \t]*(?:pub(?:\([^()]*\))?[ \t]+)?use\b.*?;"
 )
 IWA_NUMBERS_WIRE_CELL_VALUE_FORBIDDEN_IMPORT = re.compile(
-    r"(?<![A-Za-z0-9_])(?:litchi_iwa_protos|prost|buffa|litchi_numbers|"
+    r"(?<![A-Za-z0-9_])(?:litchi_iwa_codecs|litchi_iwa_protos|prost|buffa|litchi_numbers|"
     r"litchi_pages|litchi_keynote)(?![A-Za-z0-9_])"
 )
 IWA_NUMBERS_WIRE_CELL_VALUE_OWNED_RESULT_TYPES = re.compile(
@@ -4719,7 +4719,7 @@ IWA_NUMBERS_WIRE_TABLE_DATA_LIST_IMPORT_STATEMENT = re.compile(
     r"(?:use|extern[ \t]+crate)\b.*?;"
 )
 IWA_NUMBERS_WIRE_TABLE_DATA_LIST_FORBIDDEN_IMPORT = re.compile(
-    r"(?<![A-Za-z0-9_])(?:litchi_iwa_protos|prost|buffa|"
+    r"(?<![A-Za-z0-9_])(?:litchi_iwa_codecs|litchi_iwa_protos|prost|buffa|"
     r"litchi_numbers|litchi_pages|litchi_keynote|"
     r"litchi_iwa_core)(?![A-Za-z0-9_])"
 )

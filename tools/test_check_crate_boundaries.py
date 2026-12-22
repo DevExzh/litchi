@@ -21,6 +21,7 @@ from tools.crate_boundary_fixtures import (
     add_iwa_numbers_wire_formula_names_scaffold,
     add_iwa_numbers_wire_formula_render_scaffold,
     add_iwa_table_cell_read_scaffold,
+    add_iwa_view_import,
     add_keynote_audio_position_canonical_scaffold,
     add_keynote_chart_axis_title_canonical_scaffold,
     add_keynote_family_module,
@@ -895,6 +896,16 @@ class BoundaryPolicyTests(unittest.TestCase):
             violations,
         )
 
+
+    def test_only_codecs_import_generated_views(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            add_iwa_view_import(root, "litchi-iwa-codecs")
+            self.assertEqual(boundaries.audit_iwa_generated_view_imports(root), [])
+            add_iwa_view_import(root, "litchi-iwa-text-wire")
+            violations = boundaries.audit_iwa_generated_view_imports(root)
+            self.assertEqual(len(violations), 1)
+            self.assertIn("litchi-iwa-text-wire", violations[0])
 
     def test_iwa_protos_retired_root_aliases_stay_private(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -10427,6 +10438,7 @@ fn rewrite_movie_title_operation(
         self,
     ) -> None:
         for import_path in (
+            "litchi_iwa_codecs::text::hyperlink",
             "litchi_iwa_protos::tsce::FormulaArchive",
             "litchi_iwa_core::archive::Archive",
             "litchi_iwa_archive::package::Catalog",

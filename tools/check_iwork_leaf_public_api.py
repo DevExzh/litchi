@@ -85,6 +85,7 @@ FORBIDDEN_CRATES = frozenset(
     {
         "buffa",
         "litchi_iwa_archive",
+        "litchi_iwa_codecs",
         "litchi_iwa_common",
         "litchi_iwa_core",
         "litchi_iwa_detect",

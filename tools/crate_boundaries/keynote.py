@@ -266,6 +266,7 @@ KEYNOTE_CHART_ARRANGEMENT_PROTO_ORIGINS = frozenset(
         "tsch",
         "tsp",
         "tsd",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
     }
 )
@@ -438,7 +439,7 @@ KEYNOTE_CHART_CAPTION_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_CHART_CAPTION_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_CHART_CAPTION_OWNER_SOURCE = (
     KEYNOTE_SOURCE_ROOT / "package" / "slide_chart_caption.rs"
@@ -575,6 +576,7 @@ KEYNOTE_CHART_AXIS_TITLE_PROTO_ORIGINS = frozenset(
         "tsp",
         "tsd",
         "tswp",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
     }
 )
@@ -795,7 +797,7 @@ KEYNOTE_MOVIE_CAPTION_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_CAPTION_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_MOVIE_CAPTION_RAW_ID_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|"
@@ -873,6 +875,7 @@ KEYNOTE_MOVIE_CAPTION_GRAPH_MARKERS = frozenset(
         "next_object_identifier",
         "keynote_movie_caption_codec",
         "pages_movie_caption_codec",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
         "prost",
         "prost_types",
@@ -993,7 +996,7 @@ KEYNOTE_MOVIE_TITLE_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_TITLE_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsa", "tsp", "tsd", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsa", "tsp", "tsd", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_MOVIE_TITLE_RAW_ID_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|"
@@ -1226,7 +1229,7 @@ KEYNOTE_MOVIE_PLAYBACK_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_PLAYBACK_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_MOVIE_PLAYBACK_RAW_ID_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|"
@@ -1417,7 +1420,7 @@ KEYNOTE_MOVIE_GEOMETRY_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_GEOMETRY_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_MOVIE_GEOMETRY_RAW_ID_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|"
@@ -1940,7 +1943,7 @@ KEYNOTE_MEDIA_PROPERTIES_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_MEDIA_PROPERTIES_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_MEDIA_PROPERTIES_RAW_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|"
@@ -2113,6 +2116,7 @@ KEYNOTE_SLIDE_MEDIA_DATA_PROTO_ORIGINS = frozenset(
         "tsa",
         "tsd",
         "tsp",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
     }
 )
@@ -2185,7 +2189,7 @@ KEYNOTE_SLIDE_MEDIA_DATA_CORE_CLONE_METHODS = (
     "clone_with_identity_remap",
 )
 KEYNOTE_SLIDE_MEDIA_DATA_CORE_CLONE_FORBIDDEN_IMPORTS = re.compile(
-    r"(?<![A-Za-z0-9_])(?:buffa|prost|prost_types|litchi_iwa_protos|"
+    r"(?<![A-Za-z0-9_])(?:buffa|prost|prost_types|litchi_iwa_codecs|litchi_iwa_protos|"
     r"(?:kn|tsa|tsd|tsp|tn|tp|tswp)(?:sos)?)[ \t\r\n]*::"
 )
 KEYNOTE_SLIDE_MEDIA_DATA_METADATA_MAP_APIS = (
@@ -3125,7 +3129,7 @@ KEYNOTE_SLIDE_TABLE_TITLE_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_SLIDE_TABLE_TITLE_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "tst", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tsp", "tsd", "tst", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_TITLE_PACKAGE_MARKER_GROUPS = {
     "aggregate transaction budget": ("TitleBudget",),
@@ -3477,6 +3481,7 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_PROTO_ORIGINS = frozenset(
         "tst",
         "tsp",
         "tsd",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
     }
 )
@@ -4139,7 +4144,7 @@ KEYNOTE_SLIDE_TABLE_NAME_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_SLIDE_TABLE_NAME_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tst", "tsp", "tsd", "tswp", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tst", "tsp", "tsd", "tswp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_NAME_PUBLIC_RAW_ID_PARAMETER = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?(?:id|identifier|native_id|object_id|model_id|"
@@ -4365,7 +4370,7 @@ KEYNOTE_SLIDE_TABLE_HEADERS_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/numbers_table_header_settings_codec.rs"
@@ -4641,7 +4646,7 @@ KEYNOTE_SLIDE_TABLE_APPEARANCE_WIRE_TYPES = frozenset(
     }
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/table_appearance_codec.rs"
@@ -5255,6 +5260,7 @@ IWA_KEYNOTE_SLIDE_BACKGROUND_ADAPTER_GENERATED_MARKERS = frozenset(
         "tswp",
         "prost",
         "prost_types",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
         "Message",
         "ArchiveObject",
@@ -9385,6 +9391,7 @@ KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PROTO_ORIGINS = frozenset(
         "tsch",
         "tsp",
         "tsd",
+        "litchi_iwa_codecs",
         "litchi_iwa_protos",
     }
 )
