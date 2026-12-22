@@ -286,7 +286,7 @@ pub(crate) struct BodyEdits {
     field_ranges: Option<Vec<Range<usize>>>,
     rubies: Option<Box<ruby::Rubies>>,
     ruby_edits: Vec<Splice>,
-    /// Header and footer text replacements: splices of `styles.xml`.
+    /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -373,6 +373,12 @@ fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
 }
 
 impl BodyEdits {
+    pub(crate) fn flat_projection() -> Self {
+        let mut edits = Self::default();
+        edits.styles.shared = true;
+        edits
+    }
+
     fn check_claim(&self, body: Body<'_>, id: NodeId, range: &Range<usize>) -> Result<()> {
         if self
             .nodes
@@ -1613,11 +1619,54 @@ enum StyleFamily {
 struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
     table_bytes: usize,
+    shared: bool,
     definitions: Vec<String>,
     counter: usize,
 }
 
 impl StyleAllocator {
+    // The declaration has an empty style:name until the name is reserved.
+    // On a flat projection, repeated commits can reuse a prior generated
+    // declaration only if every byte except the name matches.
+    fn register(
+        &mut self,
+        body: Body<'_>,
+        key: String,
+        prefix: &str,
+        mut definition: String,
+    ) -> Result<String> {
+        let attr = format!("{}:name", body.prefixes().prefix(Ns::Style));
+        let (_, slot) = xml::attribute_span(&definition, &attr)
+            .ok_or_else(|| invalid("missing ODT style name"))?;
+        let name = loop {
+            self.counter += 1;
+            let name = format!("litchi_{prefix}{}", self.counter);
+            if let Some(style) = body.automatic_style(&name) {
+                if self.shared
+                    && style
+                        .xml()
+                        .strip_prefix(&definition[..slot.start])
+                        .and_then(|tail| tail.strip_prefix(&name))
+                        == Some(&definition[slot.end..])
+                {
+                    break name;
+                }
+            } else if body.common_style(&name).is_none() {
+                definition.replace_range(slot, &name);
+                if prefix == table::STYLE_PREFIX {
+                    self.table_bytes = self.table_bytes.saturating_add(definition.len());
+                    if self.table_bytes > MAX_PACKAGE_BYTES {
+                        return Err(table::invalid("ODT table styles exceed package size"));
+                    }
+                }
+                self.definitions.push(definition);
+                break name;
+            }
+        };
+        self.keys.insert(key, name.clone());
+        Ok(name)
+    }
+
     fn derive(
         &mut self,
         body: Body<'_>,
@@ -1626,38 +1675,35 @@ impl StyleAllocator {
         text: Option<&TextPropertyUpdate>,
         paragraph: Option<&ParagraphPropertyUpdate>,
     ) -> Result<String> {
-        let key = format!("{family:?}|{base:?}|{text:?}|{paragraph:?}");
-        if let Some(name) = self.keys.get(&key) {
-            return Ok(name.clone());
-        }
         let prefixes = body.prefixes();
-        let name = loop {
-            self.counter += 1;
-            let candidate = match family {
-                StyleFamily::Text => format!("litchi_T{}", self.counter),
-                StyleFamily::Paragraph => format!("litchi_P{}", self.counter),
-            };
-            if body.automatic_style(&candidate).is_none() && body.common_style(&candidate).is_none()
-            {
-                break candidate;
-            }
-        };
         let text_changes = text.map(TextPropertyUpdate::attributes).unwrap_or_default();
         let paragraph_changes = paragraph
             .map(ParagraphPropertyUpdate::attributes)
             .unwrap_or_default();
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
-        let family_name = match family {
-            StyleFamily::Text => "text",
-            StyleFamily::Paragraph => "paragraph",
+        let (family_name, prefix) = match family {
+            StyleFamily::Text => ("text", "T"),
+            StyleFamily::Paragraph => ("paragraph", "P"),
         };
+        // Key the edit by the exact property markup, also used verbatim
+        // below when the base is a common style or absent.
+        let mut key = format!("{family_name}|{base:?}|");
+        let start = key.len();
+        if !paragraph_changes.is_empty() || tabs.is_some() {
+            push_paragraph_properties(&mut key, prefixes, &paragraph_changes, tabs.as_deref());
+        }
+        if !text_changes.is_empty() {
+            push_property(&mut key, prefixes, "text-properties", &text_changes);
+        }
+        if let Some(name) = self.keys.get(&key) {
+            return Ok(name.clone());
+        }
         let automatic = base
             .and_then(|name| body.family_style(&body.tree().automatic_names, name, family_name));
         let definition = match automatic {
             Some(style) => clone_style(
                 style,
                 prefixes,
-                &name,
                 &text_changes,
                 &paragraph_changes,
                 tabs.as_deref(),
@@ -1665,7 +1711,7 @@ impl StyleAllocator {
             None => {
                 let mut out = String::from("<");
                 prefixes.push_name(&mut out, Ns::Style, "style");
-                push_attribute(&mut out, prefixes, Ns::Style, "name", &name);
+                push_attribute(&mut out, prefixes, Ns::Style, "name", "");
                 push_attribute(&mut out, prefixes, Ns::Style, "family", family_name);
                 if let Some(base) = base {
                     if body
@@ -1676,26 +1722,14 @@ impl StyleAllocator {
                     }
                 }
                 out.push('>');
-                if !paragraph_changes.is_empty() || tabs.is_some() {
-                    push_paragraph_properties(
-                        &mut out,
-                        prefixes,
-                        &paragraph_changes,
-                        tabs.as_deref(),
-                    );
-                }
-                if !text_changes.is_empty() {
-                    push_property(&mut out, prefixes, "text-properties", &text_changes);
-                }
+                out.push_str(&key[start..]);
                 out.push_str("</");
                 prefixes.push_name(&mut out, Ns::Style, "style");
                 out.push('>');
                 out
             },
         };
-        self.keys.insert(key, name.clone());
-        self.definitions.push(definition);
-        Ok(name)
+        self.register(body, key, prefix, definition)
     }
 }
 
@@ -1737,14 +1771,14 @@ fn push_paragraph_properties(
     out.push('>');
 }
 
-/// Copy an automatic style under a new name with changed properties. The
+/// Copy an automatic style with changed properties, leaving the name
+/// empty for [`StyleAllocator::register`]. The
 /// copy is rebuilt from its tags, so it is compact whatever the source
 /// formatting. `tabs`, when given, replaces the paragraph properties'
 /// `style:tab-stops`.
 fn clone_style(
     style: Style<'_>,
     prefixes: &Prefixes,
-    name: &str,
     text: &[(Ns, &'static str, String)],
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
@@ -1805,7 +1839,7 @@ fn clone_style(
                 }
                 let tag = if depth == 0 {
                     let renamed =
-                        rewrite_tag(raw, prefixes, &[(Ns::Style, "name", Some(name.to_owned()))]);
+                        rewrite_tag(raw, prefixes, &[(Ns::Style, "name", Some(String::new()))]);
                     if empty && (!text.is_empty() || paragraph_wanted) {
                         // Grow the empty declaration to hold properties.
                         out.push_str(&open_form(&renamed));
@@ -1984,6 +2018,16 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 start_tag: false,
             },
         };
+        // Both source tags came from the same flat element. Apply the same
+        // insertion (or expansion of an empty tag) before indexing the commit.
+        if edits.styles.shared
+            && let Some(range) = &body.tree().shared_automatic
+        {
+            edits.regions.push((
+                range.start as usize..range.end as usize,
+                splice.bytes.clone(),
+            ));
+        }
         splices.push(splice);
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);

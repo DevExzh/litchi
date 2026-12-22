@@ -84,9 +84,10 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     let mut styles_out = builder.styles;
     let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
     let mut common_names = Vec::new();
+    let mut shared_automatic = None;
     if let Some(styles_xml) = styles {
         let first = styles_out.len();
-        common_styles(styles_xml, &style_prefixes, &mut styles_out)?;
+        shared_automatic = common_styles(styles_xml, &style_prefixes, &mut styles_out)?;
         for (index, style) in styles_out.iter().enumerate().skip(first) {
             let tag = &styles_xml[style.start as usize..style.open_end as usize];
             if let Some(name) = attribute(tag, &style_prefixes, Ns::Style, "name") {
@@ -104,6 +105,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         common_names,
         column_defaults: Default::default(),
         automatic_insert,
+        shared_automatic,
     })
 }
 
@@ -465,7 +467,12 @@ fn excluded(ns: Ns, local: &[u8]) -> bool {
 }
 
 /// Index the `style:style` declarations of `office:styles` in `styles.xml`.
-fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Result<()> {
+fn common_styles(
+    xml: &str,
+    prefixes: &Prefixes,
+    out: &mut Vec<StyleData>,
+) -> Result<Option<std::ops::Range<u32>>> {
+    let mut automatic = None;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
@@ -484,6 +491,9 @@ fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Re
                 let name = tag.name();
                 let resolved = prefixes.resolve(name.as_ref());
                 match resolved {
+                    Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
+                        automatic = Some(start..end)
+                    },
                     Some((Ns::Office, b"styles")) if depth == 1 && !empty => in_styles = true,
                     Some((Ns::Style, b"style")) if in_styles && depth == 2 => {
                         out.push(StyleData {
@@ -517,8 +527,11 @@ fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Re
                     depth += 1;
                 }
             },
-            Event::End(_) => {
+            Event::End(tag) => {
                 depth = depth.saturating_sub(1);
+                if depth == 1 && prefixes.is(tag.name().as_ref(), Ns::Office, "automatic-styles") {
+                    automatic = Some(start..start);
+                }
                 if depth == 2 {
                     if let Some(index) = current.take() {
                         out[index].end = end;
@@ -532,5 +545,5 @@ fn common_styles(xml: &str, prefixes: &Prefixes, out: &mut Vec<StyleData>) -> Re
             _ => {},
         }
     }
-    Ok(())
+    Ok(automatic)
 }

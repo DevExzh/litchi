@@ -63,7 +63,9 @@ pub enum TableProperty {
     ColumnWidths,
 }
 
-fn invalid(reason: &'static str) -> litchi_core::Error {
+pub(super) const STYLE_PREFIX: &str = "Tab";
+
+pub(super) fn invalid(reason: &'static str) -> litchi_core::Error {
     use litchi_core::edit::{Refusal, RefusalKind};
     litchi_core::Error::Refused(Refusal::new(RefusalKind::InvalidValue, "odt.table", reason))
 }
@@ -634,23 +636,16 @@ impl StyleAllocator {
         if let Some(name) = self.keys.get(&key) {
             return Ok(name.clone());
         }
-        let name = loop {
-            self.counter += 1;
-            let name = format!("litchi_Tab{}", self.counter);
-            if body.automatic_style(&name).is_none() && body.common_style(&name).is_none() {
-                break name;
-            }
-        };
         let p = body.prefixes();
         let local = format!("{family}-properties");
         let mut out = if let Some(style) =
             base.and_then(|name| body.family_style(&body.tree().automatic_names, name, family))
         {
-            super::clone_style(style, p, &name, &[], &[], None)?
+            super::clone_style(style, p, &[], &[], None)?
         } else {
             let mut tag = String::from("<");
             p.push_name(&mut tag, Ns::Style, "style");
-            push_attribute(&mut tag, p, Ns::Style, "name", &name);
+            push_attribute(&mut tag, p, Ns::Style, "name", "");
             push_attribute(&mut tag, p, Ns::Style, "family", family);
             if let Some(base) = base {
                 if body
@@ -680,13 +675,7 @@ impl StyleAllocator {
                 out.insert_str(open, &tag);
             }
         }
-        self.table_bytes = self.table_bytes.saturating_add(out.len());
-        if self.table_bytes > super::MAX_PACKAGE_BYTES {
-            return Err(invalid("ODT table styles exceed package size"));
-        }
-        self.definitions.push(out);
-        self.keys.insert(key, name.clone());
-        Ok(name)
+        self.register(body, key, STYLE_PREFIX, out)
     }
 }
 

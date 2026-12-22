@@ -499,6 +499,15 @@ impl Package {
         }
     }
 
+    /// Starts a body edit on the package returned by [`crate::flat::Document::to_package`].
+    /// Automatic styles in a flat document are shared by the two projected XML parts.
+    #[must_use]
+    pub fn edit_flat_projection(&self) -> Edit {
+        let mut edit = self.edit();
+        edit.body = Some(Box::new(crate::body::BodyEdits::flat_projection()));
+        edit
+    }
+
     /// Starts a detached edit of the document properties in `meta.xml`.
     #[must_use]
     pub fn edit_metadata(&self) -> crate::metadata::Edit {

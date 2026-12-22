@@ -197,6 +197,8 @@ pub struct Tree {
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
+    /// Matching insertion or expansion in the styles part of a flat projection.
+    shared_automatic: Option<Range<u32>>,
 }
 
 /// How a new automatic style reaches `content.xml`.
