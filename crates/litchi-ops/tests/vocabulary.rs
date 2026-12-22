@@ -709,8 +709,10 @@ fn render_keys(registry: &Registry) -> String {
             );
             let last = name.rsplit('.').next().unwrap();
             // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
-            let ident = if element == "tc" && name.starts_with("border.") {
-                format!("BORDER_{}", screaming(last))
+            let ident = if element == "tc"
+                && (name.starts_with("border.") || name.starts_with("merge."))
+            {
+                name.split('.').map(screaming).collect::<Vec<_>>().join("_")
             } else if element == "shape" && name.starts_with("effective.") {
                 // Keep EA and LATIN bound to the writable font properties.
                 format!("EFFECTIVE_{}", screaming(last))

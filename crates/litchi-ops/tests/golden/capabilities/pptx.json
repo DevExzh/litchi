@@ -1979,37 +1979,37 @@
         },
         "firstRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2051,30 +2051,42 @@
         },
         "colWidths": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rowHeight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.horizontal": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "border.vertical": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "data": {
           "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "headerFill": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "bodyFill": {
+          "type": "color",
           "add": true,
           "set": false,
           "get": false
@@ -2325,13 +2337,13 @@
         "colspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rowspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hmerge": {
@@ -2359,7 +2371,7 @@
         "wrap": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineSpacing": {
@@ -2413,13 +2425,13 @@
         "border.tl2br": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "border.tr2bl": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "textDirection": {
@@ -2533,6 +2545,18 @@
         },
         "padding": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge.right": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge.down": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": false
@@ -3929,6 +3953,30 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "to": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
