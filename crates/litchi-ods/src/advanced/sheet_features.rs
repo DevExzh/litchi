@@ -737,7 +737,8 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-pub(super) fn length_cm(value: &str) -> Option<f64> {
+/// Convert an ODF length with a unit suffix to centimetres.
+pub fn length_cm(value: &str) -> Option<f64> {
     let value = value.trim();
     let split = value.find(|char: char| char.is_ascii_alphabetic())?;
     let (number, unit) = value.split_at(split);

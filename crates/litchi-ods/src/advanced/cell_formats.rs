@@ -101,6 +101,8 @@ pub(super) fn markup(
 struct Style {
     node: CellStyleNode,
     attrs: Vec<(A, String)>,
+    parent: Option<usize>,
+    other_underline: bool,
     padding: String,
     range: Range<usize>,
 }
@@ -183,6 +185,64 @@ pub struct CellFormats {
     numbers: BTreeMap<String, Option<&'static str>>,
 }
 
+/// A cell style and its indexed inheritance chain.
+#[derive(Clone, Copy, Debug)]
+pub struct CellFormatRef<'a> {
+    formats: &'a CellFormats,
+    first: &'a Style,
+}
+
+impl<'a> CellFormatRef<'a> {
+    fn styles(self) -> impl Iterator<Item = &'a Style> {
+        let styles = &self.formats.styles;
+        // Bound malformed cycles by the size of the catalog.
+        std::iter::successors(Some(self.first), move |s| Some(&styles[s.parent?]))
+            .take(styles.len())
+    }
+
+    /// The selected style and its parents, nearest first.
+    pub fn lineage(self) -> impl Iterator<Item = &'a CellStyleNode> {
+        self.styles().map(|s| &s.node)
+    }
+
+    /// The effective value, including a border shorthand for individual edges.
+    pub fn attribute(self, key: CellAttribute) -> Option<&'a str> {
+        self.styles().find_map(|style| {
+            lookup(&style.attrs, key).or(match key {
+                A::Top | A::Bottom | A::Left | A::Right => style.node.cell.border.as_deref(),
+                _ => None,
+            })
+        })
+    }
+
+    /// Spreadsheet format code for a recognized generated ODF data style.
+    pub fn number_format(self) -> Option<&'static str> {
+        let data = self.lineage().find_map(|s| s.data_style.as_ref())?;
+        *self.formats.numbers.get(data)?
+    }
+
+    /// Whether the style declares properties beyond basic font, fill and wrapping.
+    pub fn has_extended_properties(self) -> bool {
+        self.styles().any(|s| {
+            !s.attrs.is_empty()
+                || s.other_underline
+                || s.node.text.underline.is_some()
+                || s.node.cell.border.is_some()
+                || s.node.cell.vertical_align.is_some()
+                || s.node.data_style.is_some()
+        })
+    }
+
+    /// An explicit non-solid pattern masks any inherited solid underline.
+    pub fn solid_underline(self) -> Option<bool> {
+        self.styles()
+            .find(|s| s.other_underline || s.node.text.underline.is_some())?
+            .node
+            .text
+            .underline
+    }
+}
+
 impl CellFormats {
     /// Read the style header of one content part.
     ///
@@ -202,6 +262,7 @@ impl CellFormats {
             formats.collect_package_cell_styles(common, limits, None)?;
         }
         formats.collect_package_cell_styles(xml, limits, None)?;
+        formats.link_parents();
         Ok(formats)
     }
 
@@ -243,6 +304,7 @@ impl CellFormats {
         }) {
             return None;
         }
+        styles.link_parents();
         Some(styles)
     }
 
@@ -415,6 +477,8 @@ impl CellFormats {
                         self.styles.push(Style {
                             node,
                             attrs: Vec::new(),
+                            parent: None,
+                            other_underline: false,
                             padding: String::new(),
                             range: offset(at)?..offset(after)?,
                         });
@@ -496,7 +560,8 @@ impl CellFormats {
                                         },
                                         b"text-underline-style" if style => {
                                             text.underline =
-                                                parse_style_switch(Some(&value), "solid", "none")
+                                                parse_style_switch(Some(&value), "solid", "none");
+                                            entry.other_underline = text.underline.is_none();
                                         },
                                         b"color" if fo => text.color = Some(value.into_owned()),
                                         b"font-family" if fo => {
@@ -552,47 +617,47 @@ impl CellFormats {
         Ok(())
     }
 
+    fn link_parents(&mut self) {
+        for style in &mut self.styles {
+            if let Some(name) = &style.node.parent {
+                style.parent = self
+                    .common
+                    .get(name)
+                    .or_else(|| self.automatic.get(name))
+                    .copied();
+            }
+        }
+    }
+
+    /// Resolve a style once for a sequence of property reads.
+    pub fn resolve(&self, name: &str) -> Option<CellFormatRef<'_>> {
+        let i = self.automatic.get(name).or_else(|| self.common.get(name))?;
+        Some(CellFormatRef {
+            formats: self,
+            first: &self.styles[*i],
+        })
+    }
+
     /// Spreadsheet format code for a recognized generated ODF data style.
     pub fn number_format(&self, name: &str) -> Option<&'static str> {
-        let data = self
-            .lineage(name)
-            .find_map(|style| style.data_style.as_ref())?;
-        *self.numbers.get(data)?
+        self.resolve(name)?.number_format()
     }
 
     /// Direct cell style, with automatic styles taking precedence.
     pub fn get(&self, name: &str) -> Option<&CellStyleNode> {
-        let i = self.automatic.get(name).or_else(|| self.common.get(name))?;
-        Some(&self.styles[*i].node)
+        Some(&self.resolve(name)?.first.node)
     }
 
-    /// The selected style and its parents, nearest first. A malformed
-    /// cycle cannot extend the search beyond the number of declarations.
+    /// The selected style and its parents, nearest first.
     pub fn lineage(&self, name: &str) -> impl Iterator<Item = &CellStyleNode> {
-        self.styles_for(name).map(|style| &style.node)
+        self.resolve(name)
+            .into_iter()
+            .flat_map(CellFormatRef::lineage)
     }
 
     /// Effective native attribute, with a border shorthand applying to each edge.
     pub fn attribute(&self, name: &str, key: CellAttribute) -> Option<&str> {
-        self.styles_for(name).find_map(|style| {
-            lookup(&style.attrs, key).or(match key {
-                A::Top | A::Bottom | A::Left | A::Right => style.node.cell.border.as_deref(),
-                _ => None,
-            })
-        })
-    }
-
-    fn styles_for(&self, name: &str) -> impl Iterator<Item = &Style> {
-        let first = self.automatic.get(name).or_else(|| self.common.get(name));
-        std::iter::successors(first.map(|i| &self.styles[*i]), |style| {
-            let parent = style.node.parent.as_ref()?;
-            let index = self
-                .common
-                .get(parent)
-                .or_else(|| self.automatic.get(parent))?;
-            Some(&self.styles[*index])
-        })
-        .take(self.styles.len())
+        self.resolve(name)?.attribute(key)
     }
 
     // An explicit style assignment must resolve every reference. Keep the

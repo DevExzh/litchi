@@ -24,7 +24,7 @@ use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
 mod cell_formats;
 pub mod sheet_features;
-pub use cell_formats::{CellAttribute, CellFormats};
+pub use cell_formats::{CellAttribute, CellFormatRef, CellFormats};
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
