@@ -6740,12 +6740,20 @@ fn content_spans(source: &[u8]) -> Result<(String, Vec<Span>)> {
 }
 
 fn scan(xml: &str) -> Result<Vec<Span>> {
+    scan_part(xml, false)
+}
+
+fn scan_part(xml: &str, header_only: bool) -> Result<Vec<Span>> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
     buffer
-        .try_reserve_exact(xml.len())
+        .try_reserve_exact(if header_only {
+            xml.len().min(8192)
+        } else {
+            xml.len()
+        })
         .map_err(|_error| invalid_error("ODS content XML buffer allocation failed"))?;
     let mut spans = Vec::new();
     let mut open = Vec::<usize>::new();
@@ -6754,6 +6762,14 @@ fn scan(xml: &str) -> Result<Vec<Span>> {
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid_error(format!("invalid ODS content XML: {error}")))?;
         match event {
+            Event::Start(element)
+                if header_only
+                    && open.len() == 1
+                    && namespace == ResolveResult::Bound(Namespace(OFFICE.as_bytes()))
+                    && element.local_name().as_ref() == b"body" =>
+            {
+                return Ok(spans);
+            },
             Event::Start(element) => {
                 if spans.len() >= MAX_ELEMENTS {
                     return invalid("ODS content element limit exceeded");

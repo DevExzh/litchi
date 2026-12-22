@@ -1,0 +1,413 @@
+//! Automatic table styles and direct row, column and table attributes.
+
+use super::{
+    Group, MAX_COLUMNS, MAX_ROWS, OFFICE, Rect, Result, STYLE, Span, address,
+    append_automatic_styles, attribute, automatic_styles, bind, children, column_runs, content,
+    invalid, invalid_error, is_element, length_cm, row_runs, run_markup, select_sheet, set_attr,
+    splice_part,
+};
+
+/// A worksheet or one logical, zero-based line in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The table itself.
+    Sheet,
+    /// A single logical row.
+    Row(u32),
+    /// A single logical column.
+    Column(u32),
+}
+
+impl Target {
+    fn index(self) -> usize {
+        match self {
+            Self::Sheet => 0,
+            Self::Row(_) => 1,
+            Self::Column(_) => 2,
+        }
+    }
+
+    fn family(self) -> &'static str {
+        match self {
+            Self::Sheet => "table",
+            Self::Row(_) => "table-row",
+            Self::Column(_) => "table-column",
+        }
+    }
+
+    fn dimensions(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Row(_) => ("style:row-height", "style:use-optimal-row-height"),
+            _ => ("style:column-width", "style:use-optimal-column-width"),
+        }
+    }
+}
+
+/// Changes to one table or line. Absent fields preserve the source.
+#[derive(Default, Debug, PartialEq)]
+pub struct Layout {
+    /// Tab colour as #RRGGBB.
+    pub tab_color: Option<String>,
+    /// Right-to-left table layout.
+    pub rtl: Option<bool>,
+    /// Hide the sheet or line.
+    pub hidden: Option<bool>,
+    /// Sheet protection flag.
+    pub protected: Option<bool>,
+    /// Zero-based print rectangles. An empty list removes the print area.
+    pub print: Option<Vec<Rect>>,
+    /// Row height or column width in centimetres.
+    pub size_cm: Option<f64>,
+    /// Use the optimal height or width.
+    pub optimal: Option<bool>,
+    /// Default table-cell style. An empty name clears the default.
+    pub default_style: Option<String>,
+}
+
+/// Table, row and column styles from the automatic style prelude.
+#[derive(Debug, Default)]
+pub struct Styles {
+    names: [std::collections::BTreeMap<String, usize>; 3],
+    styles: Vec<Layout>,
+}
+
+impl Styles {
+    /// Read the automatic styles without traversing the spreadsheet body.
+    ///
+    /// # Errors
+    /// Returns an error for malformed markup.
+    pub fn read(xml: &str) -> Result<Self> {
+        let mut styles = Self::default();
+        let spans = super::super::scan_part(xml, true)?;
+        for span in &spans {
+            let target = match span.local.as_str() {
+                "table-properties" => Target::Sheet,
+                "table-row-properties" => Target::Row(0),
+                "table-column-properties" => Target::Column(0),
+                _ => continue,
+            };
+            let Some(parent) = span.parent.map(|p| &spans[p]) else {
+                continue;
+            };
+            if span.namespace.as_deref() != Some(STYLE)
+                || !is_element(parent, STYLE, "style")
+                || !parent
+                    .parent
+                    .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
+            {
+                continue;
+            }
+            let Some(name) = attribute(xml, parent, b"style:name")? else {
+                continue;
+            };
+            let flag = |key| match attribute(xml, span, key).ok()??.as_str() {
+                "true" | "1" => Some(true),
+                "false" | "0" => Some(false),
+                _ => None,
+            };
+            let mut style = Layout::default();
+            if target == Target::Sheet {
+                style.tab_color = attribute(xml, span, b"table:tab-color")?;
+                style.hidden = flag(b"table:display").map(|v| !v);
+                style.rtl =
+                    attribute(xml, span, b"style:writing-mode")?.map(|v| v.starts_with("rl"));
+            } else {
+                let (size, optimal) = target.dimensions();
+                style.size_cm = attribute(xml, span, size.as_bytes())?
+                    .as_deref()
+                    .and_then(length_cm);
+                style.optimal = flag(optimal.as_bytes());
+            }
+            styles.names[target.index()].insert(name, styles.styles.len());
+            styles.styles.push(style);
+        }
+        Ok(styles)
+    }
+
+    /// Look up the automatic style selected by the worksheet.
+    pub fn get(&self, target: Target, name: &str) -> Option<&Layout> {
+        self.styles.get(*self.names[target.index()].get(name)?)
+    }
+}
+
+// Clone the source declaration, including e.g. its master page and page
+// breaks. Never change the style shared by the other members of a run.
+fn derive(
+    xml: &str,
+    spans: &[Span],
+    target: Target,
+    base: Option<&str>,
+    changes: &Layout,
+) -> Result<(String, Option<super::Splice>)> {
+    let family = target.family();
+    let property = format!("{family}-properties");
+    let (container, names) = automatic_styles(xml, spans);
+    let mut candidates = Vec::new();
+    let mut source = None;
+    if let Some(container) = container {
+        for i in children(spans, container, STYLE, "style") {
+            let span = &spans[i];
+            if attribute(xml, span, b"style:family")?.as_deref() != Some(family) {
+                continue;
+            }
+            let Some(name) = attribute(xml, span, b"style:name")? else {
+                continue;
+            };
+            if Some(name.as_str()) == base && source.replace(i).is_some() {
+                return invalid("ambiguous ODS layout style");
+            }
+            candidates.push((name, i));
+        }
+    }
+    let mut head = format!("<style:style style:family=\"{family}\">");
+    let mut body = String::new();
+    let mut slot = 0..0;
+    if let Some(i) = source {
+        let style = &spans[i];
+        head = xml[style.start..style.tag_end].to_owned();
+        if !head.starts_with("<style:style ") {
+            return invalid("unsupported ODS layout style prefix");
+        }
+        if head.ends_with("/>") {
+            head.replace_range(head.len() - 2.., ">");
+        } else {
+            body.push_str(&xml[style.tag_end..style.close_start]);
+        }
+        match children(spans, i, STYLE, &property).as_slice() {
+            [child] => {
+                let c = &spans[*child];
+                slot = c.start - style.tag_end..c.tag_end - style.tag_end;
+            },
+            [] => {},
+            _ => return invalid("ambiguous ODS layout properties"),
+        }
+    } else if base.is_some() {
+        return invalid("ODS layout needs a local automatic style");
+    } else {
+        head = bind(head, xml, "style", STYLE);
+    }
+    let mut props = if slot.is_empty() {
+        format!("<style:{property}/>")
+    } else {
+        body[slot.clone()].to_owned()
+    };
+    let (size, optimal) = target.dimensions();
+    let flag = |v| if v { "true" } else { "false" };
+    if let Some(color) = &changes.tab_color {
+        props = set_attr(&props, "table:tab-color", Some(color))?;
+    }
+    if let Some(rtl) = changes.rtl {
+        props = set_attr(
+            &props,
+            "style:writing-mode",
+            Some(if rtl { "rl-tb" } else { "lr-tb" }),
+        )?;
+    }
+    if target == Target::Sheet
+        && let Some(hidden) = changes.hidden
+    {
+        props = set_attr(&props, "table:display", Some(flag(!hidden)))?;
+    }
+    if let Some(cm) = changes.size_cm {
+        if !cm.is_finite() || cm <= 0. {
+            return invalid("invalid ODS dimension");
+        }
+        props = set_attr(&props, size, Some(&format!("{cm}cm")))?;
+        if matches!(target, Target::Column(_)) {
+            props = set_attr(&props, "style:rel-column-width", None)?;
+        }
+    }
+    if let Some(auto) = changes.optimal.or(changes.size_cm.map(|_| false)) {
+        props = set_attr(&props, optimal, Some(flag(auto)))?;
+    }
+    body.replace_range(slot, &props);
+    body.push_str("</style:style>");
+    for (name, i) in candidates {
+        let span = &spans[i];
+        if xml[span.tag_end..span.end] == body
+            && xml[span.start..span.tag_end] == set_attr(&head, "style:name", Some(&name))?
+        {
+            return Ok((name, None));
+        }
+    }
+    let last = names
+        .iter()
+        .filter_map(|name| name.strip_prefix("LitchiLayout")?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    let next = last
+        .checked_add(1)
+        .ok_or_else(|| invalid_error("ODS layout style names exhausted"))?;
+    let name = format!("LitchiLayout{next}");
+    let splice = append_automatic_styles(
+        xml,
+        spans,
+        set_attr(&head, "style:name", Some(&name))? + &body,
+    )?;
+    Ok((name, Some(splice)))
+}
+
+pub(crate) fn set(
+    source: &[u8],
+    sheet: &str,
+    target: Target,
+    changes: &Layout,
+    max: usize,
+) -> Result<Vec<u8>> {
+    if target == Target::Sheet {
+        super::super::validate_color(changes.tab_color.as_deref())?;
+        if changes.size_cm.is_some() || changes.optimal.is_some() || changes.default_style.is_some()
+        {
+            return invalid("row or column layout on an ODS sheet");
+        }
+    } else if changes.print.is_some()
+        || changes.protected.is_some()
+        || changes.tab_color.is_some()
+        || changes.rtl.is_some()
+    {
+        return invalid("sheet layout on an ODS row or column");
+    }
+    if let Some(rects) = &changes.print
+        && rects
+            .iter()
+            .any(|&(r, c, y, x)| r > y || c > x || y >= MAX_ROWS || x >= MAX_COLUMNS)
+    {
+        return invalid("ODS print range outside the grid");
+    }
+    let (xml, spans) = content(source)?;
+    let table = select_sheet(&xml, &spans, sheet)?;
+    let mut edits = Vec::new();
+    let mut retag = |mut tag: String| -> Result<String> {
+        if changes.size_cm.is_some()
+            || changes.optimal.is_some()
+            || changes.tab_color.is_some()
+            || changes.rtl.is_some()
+            || (target == Target::Sheet && changes.hidden.is_some())
+        {
+            let (_, attrs, _) = super::tag_parts(&tag)?;
+            let base = attrs
+                .iter()
+                .find(|(k, _)| k == "table:style-name")
+                .map(|(_, v)| v.as_str());
+            let (name, splice) = derive(&xml, &spans, target, base, changes)?;
+            edits.extend(splice);
+            tag = set_attr(&tag, "table:style-name", Some(&name))?;
+        }
+        if let Some(hidden) = changes.hidden
+            && target != Target::Sheet
+        {
+            tag = set_attr(
+                &tag,
+                "table:visibility",
+                Some(if hidden { "collapse" } else { "visible" }),
+            )?;
+        }
+        if let Some(style) = &changes.default_style {
+            tag = set_attr(
+                &tag,
+                "table:default-cell-style-name",
+                (!style.is_empty()).then_some(style),
+            )?;
+        }
+        if let Some(on) = changes.protected {
+            tag = set_attr(
+                &tag,
+                "table:protected",
+                Some(if on { "true" } else { "false" }),
+            )?;
+        }
+        if let Some(rects) = &changes.print {
+            if !rects.is_empty() {
+                tag = set_attr(&tag, "table:print", Some("true"))?;
+            }
+            let ranges = rects
+                .iter()
+                .map(|&r| address(sheet, r))
+                .collect::<Vec<_>>()
+                .join(" ");
+            tag = set_attr(
+                &tag,
+                "table:print-ranges",
+                (!ranges.is_empty()).then_some(&ranges),
+            )?;
+        }
+        Ok(tag)
+    };
+    let (at, runs, repeat) = match target {
+        Target::Sheet => {
+            let span = &spans[table];
+            let tag = retag(xml[span.start..span.tag_end].to_owned())?;
+            edits.push((span.start..span.tag_end, tag.into_bytes()));
+            return splice_part(source, "content.xml", edits, max);
+        },
+        Target::Row(i) if i < MAX_ROWS => (
+            i,
+            row_runs(&xml, &spans, table)?,
+            "table:number-rows-repeated",
+        ),
+        Target::Column(i) if i < MAX_COLUMNS => (
+            i,
+            column_runs(&xml, &spans, table)?,
+            "table:number-columns-repeated",
+        ),
+        _ => return invalid("ODS line is outside the grid"),
+    };
+    let item = if let Some(run) = runs
+        .iter()
+        .find(|r| at >= r.first && at - r.first < r.repeat)
+    {
+        let span = &spans[run.span];
+        let tag = retag(xml[span.start..span.tag_end].to_owned())?;
+        if run.repeat == 1 {
+            (span.start..span.tag_end, tag.into_bytes())
+        } else {
+            let group = Group {
+                first: at,
+                length: 1,
+                tag,
+                body: xml[span.tag_end..span.end].to_owned(),
+            };
+            let markup = run_markup(&xml, span, run.first, run.repeat, repeat, &[group])?;
+            (span.start..span.end, markup.into_bytes())
+        }
+    } else {
+        let (pos, end) = if let Some(last) = runs.last() {
+            (spans[last.span].end, last.first.saturating_add(last.repeat))
+        } else {
+            let first = row_runs(&xml, &spans, table)?
+                .first()
+                .ok_or_else(|| invalid_error("ODS table has no rows"))?
+                .span;
+            let mut i = first;
+            while let Some(parent) = spans[i].parent
+                && parent != table
+            {
+                i = parent;
+            }
+            (spans[i].start, 0)
+        };
+        let (tag, tail) = match target {
+            Target::Row(_) => ("<table:table-row>", "<table:table-cell/></table:table-row>"),
+            _ => ("<table:table-column/>", ""),
+        };
+        let mut markup = String::new();
+        if at > end {
+            markup.push_str(&set_attr(tag, repeat, Some(&(at - end).to_string()))?);
+            markup.push_str(tail);
+        }
+        markup.push_str(&retag(tag.to_owned())?);
+        markup.push_str(tail);
+        (pos..pos, markup.into_bytes())
+    };
+    edits.push(item);
+    splice_part(source, "content.xml", edits, max)
+}
+
+/// Decode sheet print ranges, including quoted table names.
+pub fn print_ranges(value: &str) -> Option<Vec<Rect>> {
+    crate::model::structure::split_cell_range_addresses(value)
+        .ok()?
+        .iter()
+        .map(|r| super::parse_address(r).map(|(_, rect)| rect))
+        .collect()
+}

@@ -2388,6 +2388,55 @@ impl Edit {
         self.stage_spliced_family("database-range.auto-filter", sheet, bytes)
     }
 
+    /// Apply layout changes to a worksheet, row or column.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid style, missing sheet or failed splice.
+    pub fn set_layout(
+        &mut self,
+        sheet: &str,
+        target: crate::advanced::sheet_features::layout::Target,
+        layout: &crate::advanced::sheet_features::layout::Layout,
+    ) -> FamilyResult<()> {
+        if let Some(name) = layout.default_style.as_deref().filter(|s| !s.is_empty()) {
+            crate::advanced::CellFormats::read(
+                self.package.content_xml(),
+                self.package.styles_xml(),
+                self.before.xml_limits,
+            )?
+            .checked_lineage(name)?;
+        }
+        let bytes = crate::advanced::sheet_features::layout::set(
+            &self.candidate,
+            sheet,
+            target,
+            layout,
+            self.before.limits.package_bytes,
+        )?;
+        self.stage_spliced_family("sheet.layout", sheet, bytes)
+    }
+
+    /// Update a sheet in the first Calc view.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid view or failed publication.
+    pub fn set_sheet_view(
+        &mut self,
+        sheet: &str,
+        view: &crate::advanced::sheet_features::ViewChange,
+    ) -> FamilyResult<()> {
+        let bytes = crate::advanced::sheet_features::view::set(
+            &self.candidate,
+            sheet,
+            view,
+            self.before.limits.package_bytes,
+        )?;
+        if self.stage("sheet.view", sheet, bytes)? {
+            self.spliced_parts.insert("settings.xml".to_owned());
+        }
+        Ok(())
+    }
+
     /// Replace the manual page breaks of a sheet's rows (`rows`) or columns:
     /// the zero-based indexes a break precedes.
     ///
