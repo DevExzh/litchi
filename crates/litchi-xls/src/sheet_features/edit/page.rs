@@ -255,7 +255,13 @@ fn tab_color(
     Ok(())
 }
 
-fn write_name(bytes: &mut Vec<u8>, sheet: usize, code: u8, change: &PageChange) -> Result<()> {
+fn write_name(
+    package: &crate::Package,
+    bytes: &mut Vec<u8>,
+    sheet: usize,
+    code: u8,
+    change: &PageChange,
+) -> Result<()> {
     let g = globals(bytes)?;
     let itab = u16::try_from(sheet + 1).map_err(|_| invalid("invalid worksheet index"))?;
     if unique(&g.records, PROTECT_TYPE)?.is_some_and(|r| u16_at(r.payload(bytes), 0) != 0) {
@@ -283,11 +289,13 @@ fn write_name(bytes: &mut Vec<u8>, sheet: usize, code: u8, change: &PageChange) 
         {
             return Err(unsupported("ambiguous or extended print name"));
         }
-        old = Some((i, *r));
+        old = Some((count, *r));
         if code == PRINT_TITLES {
             bands = decode(p, bytes, &g, sheet)
                 .and_then(|a| titles(&a))
-                .ok_or_else(|| unsupported("unsupported print title formula"))?;
+                .ok_or_else(|| {
+                    unsupported("cannot edit print titles with an unrecognized formula")
+                })?;
         }
     }
     let mut repeat = Vec::new();
@@ -318,14 +326,26 @@ fn write_name(bytes: &mut Vec<u8>, sheet: usize, code: u8, change: &PageChange) 
         &repeat
     };
     if areas.is_empty() {
-        if let Some((i, r)) = old {
-            // PtgName addresses user names by their one-based Lbl ordinal.
-            if g.records[i + 1..]
-                .iter()
-                .any(|r| r.kind == LBL && print_code(r.payload(bytes)).is_none())
-            {
+        if let Some((ordinal, r)) = old {
+            if code == PRINT_AREA && decode(r.payload(bytes), bytes, &g, sheet).is_none() {
                 return Err(unsupported(
-                    "removing this print name would renumber other defined names",
+                    "cannot clear a print area with an unrecognized formula",
+                ));
+            }
+            // Revision formulas can refer to historical Lbl slots. Their
+            // ordinal space cannot be certified from the Workbook stream.
+            if package.package_entry_exists(&[crate::REVISION_LOG_STREAM_NAME])? {
+                return Err(unsupported(
+                    "cannot verify name references in the revision log",
+                ));
+            }
+            if crate::cell_values::references_name_from(bytes, ordinal).map_err(|_| {
+                unsupported(
+                    "cannot clear the print name because a workbook formula could not be scanned",
+                )
+            })? {
+                return Err(unsupported(
+                    "clearing this print name would break a formula referencing it or a later name",
                 ));
             }
             stream::splice(bytes, r.start, r.end, &[])?;
@@ -491,13 +511,122 @@ impl Edit {
             stream::splice(&mut bytes, start, end, &record)?;
         }
         if change.areas.is_some() {
-            write_name(&mut bytes, sheet, PRINT_AREA, change)?;
+            write_name(&self.base, &mut bytes, sheet, PRINT_AREA, change)?;
         }
         if change.rows.is_some() || change.columns.is_some() {
-            write_name(&mut bytes, sheet, PRINT_TITLES, change)?;
+            write_name(&self.base, &mut bytes, sheet, PRINT_TITLES, change)?;
         }
         self.stream = bytes;
         self.operations = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn book() -> Edit {
+        let mut builder = crate::Builder::new();
+        builder.add_worksheet("A").unwrap();
+        let other = builder.add_worksheet("O'Brien x").unwrap();
+        builder.write_formula(other, 0, 7, "A1").unwrap();
+        let mut edit = builder.build().unwrap().edit_sheet_features().unwrap();
+        let mut change = PageChange {
+            areas: Some(vec![Area::new(0, 0, 1, 1)]),
+            ..Default::default()
+        };
+        edit.set_sheet_page(0, &change).unwrap();
+        change.areas = Some(vec![Area::new(0, 0, 2, 2)]);
+        edit.set_sheet_page(1, &change).unwrap();
+        edit
+    }
+
+    fn formula(edit: &mut Edit, tokens: [u8; 5]) {
+        let (_, layout) = edit.sheet(1).unwrap();
+        let record = layout.records.iter().find(|r| r.kind == 6).unwrap();
+        assert_eq!(u16_at(record.payload(&edit.stream), 20), 5);
+        edit.stream[record.start + 26..record.end].copy_from_slice(&tokens);
+    }
+
+    #[test]
+    fn removing_a_referenced_or_earlier_print_name_is_atomic() {
+        let mut edit = book();
+        formula(&mut edit, [0x43, 2, 0, 0, 0]);
+        let clear = PageChange {
+            areas: Some(vec![]),
+            header: Some("Changed".into()),
+            ..Default::default()
+        };
+        for sheet in [0, 1] {
+            let original = edit.stream.clone();
+            let operations = edit.operations;
+            assert!(matches!(
+                edit.set_sheet_page(sheet, &clear),
+                Err(Error::Refused(_))
+            ));
+            assert_eq!(edit.stream, original);
+            assert_eq!(edit.operations, operations);
+        }
+        formula(&mut edit, [0xff, 0, 0, 0, 0]);
+        assert!(matches!(
+            edit.set_sheet_page(0, &clear),
+            Err(Error::Refused(_))
+        ));
+        // An earlier reference is unaffected, as is an unreferenced later user name.
+        formula(&mut edit, [0x43, 1, 0, 0, 0]);
+        edit.add_defined_name("Unused", "2", None).unwrap();
+        edit.set_sheet_page(1, &clear).unwrap();
+        let saved = edit.commit().unwrap().into_package();
+        assert!(saved.reader_ref().unwrap().print_area(1).is_none());
+        assert!(
+            saved
+                .reader_ref()
+                .unwrap()
+                .defined_name("Unused", None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn only_removing_the_last_title_band_can_shift_a_name() {
+        let mut edit = book();
+        let mut change = PageChange {
+            columns: Some(Some((0, 1))),
+            rows: Some(Some((0, 3))),
+            ..Default::default()
+        };
+        edit.set_sheet_page(0, &change).unwrap();
+        formula(&mut edit, [0x23, 3, 0, 0, 0]);
+        change.columns = Some(None);
+        edit.set_sheet_page(0, &change).unwrap();
+        change.rows = Some(None);
+        assert!(matches!(
+            edit.set_sheet_page(0, &change),
+            Err(Error::Refused(_))
+        ));
+        assert!(
+            edit.commit()
+                .unwrap()
+                .package()
+                .reader_ref()
+                .unwrap()
+                .print_titles(0)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn opaque_print_area_cannot_be_cleared() {
+        let mut edit = book();
+        let g = globals(&edit.stream).unwrap();
+        let label = g.records[g.first(LBL).unwrap()];
+        edit.stream[label.start + 20] = 0x3d; // PtgAreaErr3d
+        let change = PageChange {
+            areas: Some(vec![]),
+            ..Default::default()
+        };
+        let err = edit.set_sheet_page(0, &change).unwrap_err();
+        assert!(matches!(err,Error::Refused(r) if r.reason().contains("unrecognized formula")));
     }
 }

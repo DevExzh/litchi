@@ -21,5 +21,6 @@ pub use shared::{Cell, Owner, Range};
 pub(crate) use codec::{measure_record, parse_record, parse_record_reporting};
 pub(crate) use extra::{
     FormulaExtraKind, formula_payload_parts, scan_list_extra_kinds, validate_formula_extra,
+    visit_formula_names,
 };
 pub(crate) use validation::{FlagDefect, encode_flags, validate_for_write};
