@@ -34,7 +34,7 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"ln" => {
             "noFill solidFill gradFill pattFill prstDash custDash round bevel miter headEnd tailEnd extLst"
         },
-        b"effectLst" => "blur fillOverlay glow innerShdw outerShdw prstShdw reflection softEdge",
+        b"effectLst" => crate::fill::EFFECT_ORDER,
         b"valAx" | b"catAx" | b"dateAx" | b"serAx" => {
             "axId scaling delete axPos majorGridlines minorGridlines title numFmt majorTickMark minorTickMark tickLblPos spPr txPr crossAx crosses crossesAt auto lblAlgn lblOffset tickLblSkip tickMarkSkip noMultiLvlLbl crossBetween baseTimeUnit majorUnit majorTimeUnit minorUnit minorTimeUnit dispUnits extLst"
         },
