@@ -13,7 +13,7 @@ use litchi_xlsx::pivot::{
     Layout, PivotFieldRole, PivotValueFunction as Function, Report, Settings, SortType,
 };
 
-static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular"], &[]);
+static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular", "classic"], &[]);
 static SUBTOTALS: Tokens = Tokens::new(
     "subtotals",
     &["on", "off"],
@@ -81,11 +81,16 @@ pub(crate) static PROPS: &[PropSpec] = &[
     PropSpec::new("refreshOnLoad", Bool),
     PropSpec::new("dataOnRows", Bool),
     PropSpec::new("dataCaption", Text),
-    PropSpec::new("repeatLabels", Bool),
+    set("repeatLabels", Bool),
     PropSpec::new("axisAsDataField", Bool),
     PropSpec::new("sortByField", Text),
     PropSpec::new("collapsedFields", Text),
     PropSpec::new("dataFieldNumberFormats", Text),
+    {
+        let mut spec = set("defaultSubtotal", Bool);
+        spec.access.get = false;
+        spec
+    },
 ];
 
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
@@ -143,6 +148,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
                 .into(),
         ),
         10 => Value::Token(match s.layout? {
+            Layout::Classic => "classic",
             Layout::Compact => "compact",
             Layout::Tabular => "tabular",
             Layout::Outline => "outline",
@@ -246,6 +252,7 @@ impl Xlsx {
                     (9, Some(Text(v))) => change.grand_total_caption = Some(v.to_owned()),
                     (10, Some(Token(v))) => {
                         change.layout = Some(match v {
+                            "classic" => Layout::Classic,
                             "outline" => Layout::Outline,
                             "tabular" => Layout::Tabular,
                             _ => Layout::Compact,
@@ -257,6 +264,8 @@ impl Xlsx {
                         change.row_grand_totals = Some(matches!(v, "both" | "rows"));
                         change.col_grand_totals = Some(matches!(v, "both" | "cols"));
                     },
+                    (27, Some(Bool(v))) => change.repeat_labels = Some(v),
+                    (32, Some(Bool(v))) => change.default_subtotal = Some(v),
                     _ => return Err(invalid(spec.name, "the property cannot be cleared")),
                 }
                 Ok(())
@@ -268,6 +277,9 @@ impl Xlsx {
                 "grandTotals",
                 "use grandTotals or the individual axis flags",
             ));
+        }
+        if seen[11] && seen[32] {
+            return Err(invalid("subtotals", "use subtotals or defaultSubtotal"));
         }
         let maximum = limits.max_snapshot_bytes();
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;

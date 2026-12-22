@@ -781,6 +781,17 @@ impl<'part> PartMetadata<'part> {
         self.part.target_ref(r_id)
     }
 
+    /// Whether both parts share payload storage. This compares allocations
+    /// without decoding deferred parts, so independent copies compare unequal.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shares_payload_with(&self, other: &PartMetadata<'_>) -> bool {
+        self.part
+            .payload_handle()
+            .payload()
+            .same_allocation(other.part.payload_handle().payload())
+    }
+
     /// Whether this part's payload is already available, without decoding it.
     ///
     /// `false` means the part still holds the payload its source member

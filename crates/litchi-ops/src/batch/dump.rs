@@ -139,7 +139,7 @@ impl File {
     ///
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
-    /// sheets, cells and row layout; PPTX slides (by layout name),
+    /// sheets and cells, with row layout except in ODS. PPTX slides (by layout name),
     /// placeholders, shapes and notes.
     ///
     /// # Errors
@@ -1471,6 +1471,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
+    if format == FileFormat::Ods && sheets > 0 && hidden.len() == sheets {
+        hidden.pop();
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump left one ODS sheet visible for replay",
+            )
+            .with_property_wire("hidden"),
+        );
+    }
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
     }
@@ -1591,13 +1601,26 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
+    // A source style name need not exist on a fresh workbook. A set per
+    // row would also split the consecutive cell writes into separate edits.
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_layout()?
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped ODS row and column layout on /sheet[{index}]"),
+        ));
+    }
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
             ElementKind::Row => {
-                let row_path = format!("/sheet[{index}]/{}", last_step(&child));
-                let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                out.set(&row_path, props);
+                if out.format != FileFormat::Ods {
+                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
+                    let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
+                    out.set(&row_path, props);
+                }
                 for cell in children(&child) {
                     let cell = cell?;
                     if cell.kind() == ElementKind::Cell {

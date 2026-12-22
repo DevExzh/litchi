@@ -1258,22 +1258,22 @@ impl<'f> Node<'f> {
                 } else {
                     Properties::default()
                 };
-                let colors =
-                    if include_theme && requested.is_none_or(|k| k.starts_with("theme.color.")) {
-                        // A damaged optional theme must not hide independent
-                        // workbook properties. The enclosing source fence still
-                        // reports a changed source. Writers load the part strictly.
-                        match &file.0.owner {
-                            XlsxOwner::Source(w) => w.theme_colors(),
-                            XlsxOwner::Eager(p) => p.theme_colors(),
-                        }
-                        .unwrap_or_default()
-                    } else {
-                        theme::Colors::default()
-                    };
+                let theme = if include_theme && requested.is_none_or(|k| k.starts_with("theme.")) {
+                    // A damaged optional theme must not hide independent
+                    // workbook properties. The enclosing source fence still
+                    // reports a changed source. Writers load the part strictly.
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.theme_fields(),
+                        XlsxOwner::Eager(p) => p.theme_fields(),
+                    }
+                    .ok()
+                    .map(Box::new)
+                } else {
+                    None
+                };
                 (
                     WORKBOOK_PROPS,
-                    Props::Workbook(file, first, mode, calculation, colors, properties),
+                    Props::Workbook(file, first, mode, calculation, theme, properties),
                 )
             },
             Item::Sheet(sheet) => (
@@ -1735,7 +1735,7 @@ pub(crate) enum Props<'a> {
         Option<u32>,
         Option<&'static str>,
         Calculation,
-        theme::Colors,
+        Option<Box<theme::Fields>>,
         Properties,
     ),
     Sheet {
@@ -1800,7 +1800,7 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file, first, mode, calc, ref colors, ref properties) => {
+            Self::Workbook(file, first, mode, calc, ref theme, ref properties) => {
                 if let Some(slot) = index.checked_sub(super::spec::DIRECT_PROPERTIES) {
                     let flags = properties.flags;
                     return match slot {
@@ -1826,10 +1826,21 @@ impl<'a> Props<'a> {
                     "calc.iterateCount" => calc.count.map(|n| Value::Int(n.into())),
                     "calc.iterateDelta" => calc.delta.and_then(Value::number),
                     "calc.fullPrecision" => calc.full_precision.map(Value::Bool),
-                    key if key.starts_with("theme.color.") => {
-                        let name = key.strip_prefix("theme.color.")?;
-                        let i = theme::SLOTS.iter().position(|&k| k == name)?;
-                        colors[i].map(|[r, g, b]| Value::Color(Color::rgb(r, g, b)))
+                    _ if index >= super::spec::THEME_START => {
+                        let theme = theme.as_ref()?;
+                        let slot = index - super::spec::THEME_START;
+                        match slot {
+                            0..12 => theme.colors[slot]
+                                .map(|[r, g, b]| Value::Color(Color::rgb(r, g, b))),
+                            12..16 => theme.fonts[slot - 12]
+                                .clone()
+                                .map(|s| Value::Text(s.into())),
+                            _ => theme
+                                .names
+                                .get(slot - 16)?
+                                .clone()
+                                .map(|s| Value::Text(s.into())),
+                        }
                     },
                     _ => workbook_value(file, WorkbookKey::at(index)?),
                 }

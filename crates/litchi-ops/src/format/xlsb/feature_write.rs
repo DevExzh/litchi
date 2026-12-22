@@ -640,6 +640,21 @@ impl Xlsb {
             .map(Some)
     }
 
+    pub(super) fn set_direction(
+        &self,
+        positions: &[super::write::SheetTarget],
+        direction: xlsb::sheet::settings::Direction,
+        maximum: usize,
+    ) -> Result<Commit> {
+        let base = self.editor_for_write()?;
+        let mut edit =
+            base.edit_worksheet_settings_with_options(feature_edit_options!(settings, maximum))?;
+        for pos in positions {
+            edit.set_direction(pos.tab, direction).map_err(authored)?;
+        }
+        self.publish(edit.commit().map_err(native)?, 1, maximum)
+    }
+
     pub(super) fn try_set_settings(
         &self,
         target: &TargetArg<'_>,

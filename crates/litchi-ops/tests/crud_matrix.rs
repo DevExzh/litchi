@@ -505,6 +505,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("ref", "H8"), ("value", "added")],
         start: false,
     },
+    Recipe {
+        format: "xlsb",
+        element: "cell",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",
@@ -541,6 +549,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "poi/test-data/slideshow/bug58144-headers-footers-2003.ppt",
         parent: "/slide[1]",
         props: &[("text", "Speaker notes")],
+        start: false,
+    },
+    Recipe {
+        format: "ppt",
+        element: "shape",
+        fixture: "ole/ppt/ppt_with_png.ppt",
+        parent: "/slide[1]",
+        props: &[("width", "2in"), ("height", "1in"), ("text", "Caption")],
         start: false,
     },
     // A PPT comment needs its author; a hyperlink its target.

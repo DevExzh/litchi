@@ -2187,3 +2187,101 @@ fn inherited_text_values_disappear_on_direct_formatting() {
         assert!(!read.contains_key(key));
     }
 }
+
+fn drawing(kind: &'static str) -> litchi_ops::NewNode<'static> {
+    use litchi_ops::{Key, NewNode};
+    NewNode::wire(kind)
+        .prop(Key::wire("width"), "2in")
+        .prop(Key::wire("height"), "1in")
+}
+
+#[test]
+fn new_drawings_have_independent_text_and_reversible_positions() {
+    use litchi_ops::{Key, NewNode};
+    let before = litchi_ops::create(FileFormat::Ppt).unwrap();
+    let bytes = before.to_bytes().unwrap();
+    let commit = before
+        .edit(|edit| {
+            let slide = edit.add("/", NewNode::wire("slide"))?;
+            let shape = edit.add(
+                &slide,
+                drawing("shape")
+                    .prop(Key::wire("geometry"), "ellipse")
+                    .prop(Key::wire("name"), "Oval")
+                    .prop(Key::wire("x"), "-12pt")
+                    .prop(Key::wire("flipH"), true)
+                    .prop(Key::wire("fill"), "#112233")
+                    .prop(Key::wire("text"), "One"),
+            )?;
+            assert_eq!(shape.to_string(), "/slide[1]/shape[1]");
+            edit.set(&shape, wire_entries(&["text=Edited"]))?;
+            let first = edit.add(
+                &slide,
+                drawing("textbox")
+                    .prop(Key::wire("zorder"), 1)
+                    .prop(Key::wire("text"), "Hello 🌐\nSecond")
+                    .prop(Key::wire("size"), "16pt")
+                    .prop(Key::wire("bold"), true)
+                    .prop(Key::wire("align"), "center"),
+            )?;
+            assert_eq!(first, shape);
+            Ok(())
+        })
+        .unwrap();
+    let output = commit.file().to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(output.clone()).unwrap();
+    let path = "/slide[1]/shape[1]";
+    assert_eq!(text(&reopened, "/slide[1]/shape[1]/paragraph[2]"), "Second");
+    same(&reopened, path, &["bold=true", "size=16pt", "align=center"]);
+    assert_eq!(text(&reopened, "/slide[1]/shape[2]"), "Edited");
+    same(
+        &reopened,
+        "/slide[1]/shape[2]",
+        &[
+            "x=-12pt",
+            "name=Oval",
+            "fill=#112233",
+            "geometry=ellipse",
+            "flipH=true",
+        ],
+    );
+    assert!(commit.patch().apply(&before).unwrap().to_bytes().unwrap() == output);
+    assert!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&reopened)
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+}
+
+#[test]
+fn drawing_paths_skip_pictures_and_rejections_leave_the_source_intact() {
+    use litchi_ops::Key;
+    let file = open(PNG);
+    let bytes = file.to_bytes().unwrap();
+    for node in [
+        drawing("textbox").prop(Key::wire("x"), "90in"),
+        drawing("shape").prop(Key::wire("id"), 1),
+        drawing("shape").prop(Key::wire("text"), "bad\0text"),
+        drawing("shape").prop(Key::wire("zorder"), 2000),
+    ] {
+        assert!(file.add("/slide[1]", node).is_err());
+    }
+    assert!(file.to_bytes().unwrap() == bytes);
+    let added = file
+        .add(
+            "/slide[1]",
+            drawing("textbox").prop(Key::wire("text"), "Caption"),
+        )
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, &added.path.to_string()), "Caption");
+    assert_eq!(
+        props(&file, "/slide[1]/picture[1]"),
+        props(&reopened, "/slide[1]/picture[1]")
+    );
+}

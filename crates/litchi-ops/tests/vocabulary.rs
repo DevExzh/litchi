@@ -638,8 +638,8 @@ impl Namespace {
 fn scoped_ident(element: &str, name: &str) -> String {
     let last = name.rsplit('.').next().unwrap();
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
-    if element == "tc" && name.starts_with("border.") {
-        format!("BORDER_{}", screaming(last))
+    if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
+        name.split('.').map(screaming).collect::<Vec<_>>().join("_")
     } else if element == "chart"
         && let Some((group @ ("title" | "labelFont" | "view3d"), _)) = name.split_once('.')
     {
@@ -999,6 +999,7 @@ fn theme_element_name_keeps_its_wire_spelling() {
     use litchi_ops::keys;
     assert_eq!(keys::theme::NAME.name(), "name");
     assert_eq!(keys::document::NAME.name(), "theme.name");
+    assert_eq!(keys::workbook::NAME.name(), "theme.name");
 }
 
 #[test]
