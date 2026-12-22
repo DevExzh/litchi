@@ -18,9 +18,9 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position, VerticalPosition};
 use litchi_doc::body_text::{
-    CharacterEffect, CharacterProperty, CharacterValue, ParagraphValue, TextTarget,
+    CharacterEffect, CharacterProperty, CharacterValue, ParagraphValue, ScriptFont, TextTarget,
 };
-use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
+use litchi_doc::parts::chp::{CharacterPosition, HighlightColor, UnderlineStyle};
 
 use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
@@ -42,6 +42,14 @@ enum Format {
     Italic(bool),
     Underline(UnderlineStyle),
     Script(VerticalPosition, bool),
+    RightToLeft(bool),
+    ComplexBold(bool),
+    ComplexItalic(bool),
+    NoProof(bool),
+    ComplexSize(u16),
+    Kerning(u16),
+    Position(CharacterPosition),
+    ScriptFont(ScriptFont, String),
     Spacing(i16),
     Size(u16),
     Color(Option<[u8; 3]>),
@@ -54,6 +62,20 @@ enum Format {
 impl Format {
     const fn is_effect(&self) -> bool {
         matches!(self, Self::Effect(..) | Self::Highlight(_))
+    }
+
+    fn run_only(&self) -> bool {
+        !matches!(
+            self,
+            Self::Bold(_)
+                | Self::Italic(_)
+                | Self::Underline(_)
+                | Self::Size(_)
+                | Self::Color(_)
+                | Self::Font(_)
+                | Self::FontSlots(_)
+                | Self::Style(_)
+        )
     }
 
     fn font_names(&self) -> impl Iterator<Item = &str> {
@@ -89,6 +111,14 @@ impl Format {
             Self::Script(position, enabled) => {
                 (run.properties().vertical_position == *position) == *enabled
             },
+            Self::RightToLeft(value) => run.properties().is_bidi == Some(*value),
+            Self::ComplexBold(value) => run.properties().is_bold_bidi == Some(*value),
+            Self::ComplexItalic(value) => run.properties().is_italic_bidi == Some(*value),
+            Self::NoProof(value) => run.properties().is_no_proof == Some(*value),
+            Self::ComplexSize(value) => run.properties().font_size_bidi == Some(*value),
+            Self::Kerning(value) => run.properties().kerning == Some(*value),
+            Self::Position(value) => run.properties().position == *value,
+            Self::ScriptFont(..) => false,
             Self::Spacing(value) => run.properties().char_spacing == Some(*value),
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
@@ -110,6 +140,12 @@ impl Format {
     /// An effective font alone cannot prove that the replay preserved the
     /// stored modifiers. Check every slot, including those left inherited.
     fn matches_saved(&self, doc: &litchi_doc::Document, run: &litchi_doc::Run) -> Result<bool> {
+        if let Self::ScriptFont(slot, name) = self {
+            return Ok(match slot.index(run.properties()) {
+                Some(index) => doc.font_name(index)? == Some(name.as_str()),
+                None => false,
+            });
+        }
         if let Self::FontSlots(expected) = self {
             let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
                 return Ok(false);
@@ -145,6 +181,14 @@ impl Format {
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
             },
+            Self::RightToLeft(v) => set_value(CharacterValue::RightToLeft(*v)),
+            Self::ComplexBold(v) => set_value(CharacterValue::ComplexBold(*v)),
+            Self::ComplexItalic(v) => set_value(CharacterValue::ComplexItalic(*v)),
+            Self::NoProof(v) => set_value(CharacterValue::NoProof(*v)),
+            Self::ComplexSize(v) => set_value(CharacterValue::ComplexSize(*v)),
+            Self::Kerning(v) => set_value(CharacterValue::Kerning(*v)),
+            Self::Position(v) => set_value(CharacterValue::Position(*v)),
+            Self::ScriptFont(slot, name) => set_value(CharacterValue::ScriptFont(*slot, name)),
             Self::Spacing(value) => set_value(CharacterValue::Spacing(*value)),
             Self::Underline(value) => {
                 // Retain the Boolean path for existing assignments. A non-Boolean
@@ -267,6 +311,8 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
+            } else if let Some(format) = run_script(name, value)? {
+                assignment.formats.push(format);
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
@@ -315,6 +361,22 @@ impl Assignment {
                 .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
         }
         Ok(assignment)
+    }
+
+    // Both scopes accept rtl and direction. A paragraph owns its layout,
+    // independently of the direction of its runs.
+    fn paragraph_direction(&mut self) {
+        self.formats.retain(|format| {
+            if let Format::RightToLeft(rtl) = format {
+                self.layout.push(ParagraphValue::Flag(
+                    litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                    *rtl,
+                ));
+                false
+            } else {
+                true
+            }
+        });
     }
 
     const fn len(&self) -> usize {
@@ -418,6 +480,28 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             .find(|&j| super::spec::alignment_name(j) == token)
             .ok_or_else(|| invalid("unknown DOC paragraph alignment", "align"))?;
         ParagraphValue::Alignment(alignment)
+    } else if name.eq_ignore_ascii_case("direction") {
+        ParagraphValue::Flag(
+            litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+            super::marks_write::token(
+                value,
+                ValueType::Token(&super::spec::DIRECTION),
+                "direction",
+            )? == "rtl",
+        )
+    } else if name.eq_ignore_ascii_case("lineRule") {
+        use litchi_doc::parts::pap::LineSpacingType;
+        ParagraphValue::LineRule(match value.as_text() {
+            Some("auto") => LineSpacingType::Multiple,
+            Some("exact") => LineSpacingType::Exactly,
+            Some("atLeast") => LineSpacingType::AtLeast,
+            _ => {
+                return Err(invalid(
+                    "DOC line rule must be auto, exact or atLeast",
+                    "lineRule",
+                ));
+            },
+        })
     } else if name.eq_ignore_ascii_case("keepNext") {
         ParagraphValue::KeepNext(boolean(value, "keepNext")?)
     } else if name.eq_ignore_ascii_case("keepLines") {
@@ -784,6 +868,58 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
             _ => Err(invalid("DOC formatting requires a boolean", key)),
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
+}
+
+fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
+    use super::spec::{RUN_PROPS, RUN_SCRIPT};
+    let Some((index, spec)) = RUN_PROPS[RUN_SCRIPT..]
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
+    else {
+        return Ok(None);
+    };
+    let key = spec.name;
+    Ok(Some(match index {
+        0 => Format::RightToLeft(boolean(value, key)?),
+        1 => Format::ComplexBold(boolean(value, key)?),
+        2 => Format::ComplexItalic(boolean(value, key)?),
+        3 => Format::NoProof(boolean(value, key)?),
+        4 => Format::ComplexSize(size(value).map_err(|e| e.with_property_wire(key))?),
+        5 => Format::Kerning(
+            u16::try_from(super::marks_write::int(value, key)?)
+                .ok()
+                .filter(|&n| n <= 3276)
+                .ok_or_else(|| invalid("DOC kerning requires 0 through 3276 half-points", key))?,
+        ),
+        6 => {
+            let twips = layout_twips(value, key, true)?;
+            let bad = || {
+                invalid(
+                    "DOC position requires whole half-points within ±1584 points",
+                    key,
+                )
+            };
+            if twips % 10 != 0 {
+                return Err(bad());
+            }
+            Format::Position(CharacterPosition::new(twips / 10).map_err(|_| bad())?)
+        },
+        7..=9 => {
+            let slot = [
+                ScriptFont::Latin,
+                ScriptFont::EastAsian,
+                ScriptFont::Complex,
+            ][index - 7];
+            let name = value
+                .as_text()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| invalid("DOC requires a registered font name", key))?;
+            Format::ScriptFont(slot, name.to_owned())
+        },
+        10 => Format::RightToLeft(super::marks_write::token(value, spec.ty, key)? == "rtl"),
+        _ => return Ok(None),
+    }))
 }
 
 fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
@@ -1320,14 +1456,20 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
-            let effects = assignment
-                .formats
-                .iter()
-                .any(|f| f.is_effect() || matches!(f, Format::Script(..) | Format::Spacing(_)));
+            let paragraph_style = assignment.resolve_styles(self)?;
+            let mut targets = resolve_targets(
+                self,
+                &target,
+                limits.max_expanded_targets(),
+                !assignment.formats.is_empty() && paragraph_style.is_none(),
+            )?;
+            if matches!(targets.first(), Some(Target::Paragraph { .. })) {
+                assignment.paragraph_direction();
+            }
+            let effects = assignment.formats.iter().any(Format::run_only);
             if effects && assignment.text.is_some() {
                 return Err(effect_target_error());
             }
-            let paragraph_style = assignment.resolve_styles(self)?;
             // Identical direct sprmCKul bytes can be masked by a later
             // sprmCIstd or reset. Check effective formatting even on a no-op.
             let underline = assignment
@@ -1336,12 +1478,6 @@ impl Doc {
                 .find(|f| matches!(f, Format::Underline(_)))
                 .map(std::slice::from_ref);
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
-            let mut targets = resolve_targets(
-                self,
-                &target,
-                limits.max_expanded_targets(),
-                !assignment.formats.is_empty() && mixed_style.is_none(),
-            )?;
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
             let mut view_positions = Vec::new();
@@ -1435,6 +1571,11 @@ impl Doc {
                         let before = edit.changes()?.len();
                         format.stage(&mut edit, leaf, replay)?;
                         operations += usize::from(edit.changes()?.len() != before);
+                        continue;
+                    }
+                    if let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
+                        && format.matches_saved(self.reader()?, run)?
+                    {
                         continue;
                     }
                     if target.holds(format, replay)
@@ -1725,6 +1866,7 @@ impl Doc {
             }
         }
         let mut assignment = Assignment::parse(props, false)?;
+        assignment.paragraph_direction();
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
         if text.is_empty() && !assignment.formats.is_empty() {

@@ -1478,3 +1478,143 @@ fn underline_readback_tracks_replaced_utf16_ranges() {
         assert_eq!(prop(&saved, &run, "underline").as_deref(), Some("double"));
     }
 }
+
+#[test]
+fn script_slots_and_offsets_are_local_reversible_and_validated() {
+    use litchi_ops::Key;
+    let source = rich_doc();
+    let file = open_bytes(source.clone()).unwrap();
+    let run = "/body/p[2]/r[2]";
+    let settings = [
+        ("rtl", "true"),
+        ("bold.cs", "false"),
+        ("italic.cs", "true"),
+        ("size.cs", "15.5pt"),
+        ("font.latin", "Arial"),
+        ("font.ea", "Courier New"),
+        ("font.cs", "Arial"),
+        ("position", "-1.5pt"),
+        ("kern", "24"),
+        ("noproof", "true"),
+    ];
+    let props = || {
+        settings
+            .into_iter()
+            .map(|(key, value)| (Key::wire(key), value))
+            .collect::<litchi_ops::Props<'_>>()
+    };
+    let commit = file
+        .edit(|tx| {
+            tx.set(run, props())?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let edited = reopen(commit.file());
+    assert_eq!(body_texts(&file), body_texts(&edited));
+    assert_eq!(prop(&edited, run, "direction").as_deref(), Some("rtl"));
+    for (key, value) in settings {
+        assert_eq!(prop(&edited, run, key).as_deref(), Some(value), "{key}");
+        for other in ["/body/p[2]/r[1]", "/body/p[2]/r[3]"] {
+            assert_eq!(prop(&edited, other, key), prop(&file, other, key));
+        }
+    }
+    assert_eq!(
+        edited.set(run, props()).unwrap().to_bytes().unwrap(),
+        edited.to_bytes().unwrap()
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source
+    );
+    for (key, bad) in [
+        ("kern", "3277"),
+        ("size.cs", "12.25pt"),
+        ("position", "0.1pt"),
+        ("direction", "vertical"),
+        ("font.cs", "Missing font"),
+        ("font.asciiTheme", "minorAscii"),
+        ("w14glow", "true"),
+        ("specVanish", "true"),
+    ] {
+        assert!(
+            file.set(run, props! {Key::wire(key)=>bad}).is_err(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn paragraph_direction_and_line_rule_are_independent_of_run_formatting() {
+    use litchi_doc::writer::LineSpacing;
+    use litchi_ops::{BatchMode, Key, create};
+    let file = layout_doc(
+        2,
+        ParagraphFormatting {
+            line_spacing: Some(LineSpacing::one_and_half()),
+            ..Default::default()
+        },
+    );
+    let path = "/body/p[2]";
+    let run = "/body/p[2]/r[1]";
+    let a = file
+        .set(
+            path,
+            props! {Key::wire("direction")=>"rtl",Key::wire("lineRule")=>"exact"},
+        )
+        .unwrap();
+    let edited = reopen(
+        &a.set(
+            run,
+            props! {
+                Key::wire("direction") => "ltr",
+                Key::wire("size.cs") => "14pt",
+                Key::wire("noproof") => true,
+            },
+        )
+        .unwrap(),
+    );
+    assert_eq!(prop(&edited, path, "lineSpacing").as_deref(), Some("18pt"));
+    assert_eq!(prop(&edited, path, "rtl").as_deref(), Some("true"));
+    assert_eq!(prop(&edited, run, "rtl").as_deref(), Some("false"));
+    assert_eq!(
+        prop(&edited, "/body/p[3]", "direction"),
+        prop(&file, "/body/p[3]", "direction")
+    );
+    assert_eq!(
+        edited
+            .set(
+                path,
+                props! {Key::wire("rtl")=>true,Key::wire("lineRule")=>"exact"}
+            )
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited.to_bytes().unwrap()
+    );
+    let dump = edited.dump().unwrap();
+    let rebuilt = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let copy = reopen(&rebuilt);
+    for (target, key) in [
+        (path, "direction"),
+        (path, "lineRule"),
+        (run, "direction"),
+        (run, "size.cs"),
+        (run, "noproof"),
+    ] {
+        assert_eq!(
+            prop(&copy, target, key),
+            prop(&edited, target, key),
+            "{target} {key}"
+        );
+    }
+}

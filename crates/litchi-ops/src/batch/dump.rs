@@ -826,6 +826,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
             "listStyle",
             "start",
             "hangingIndent",
+            "rtl",
         ];
     }
     if has_id {
@@ -877,6 +878,8 @@ fn doc_layout(key: &str) -> bool {
             | "autoSpaceDN"
             | "mirrorIndents"
             | "suppressOverlap"
+            | "direction"
+            | "lineRule"
     )
 }
 
@@ -1250,7 +1253,13 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
             out.skip(&child);
             continue;
         }
-        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        // DOC's font assignment already preserves all script slots.
+        let excluded: &[&str] = if out.format == FileFormat::Doc {
+            &["text", "direction", "font.latin", "font.ea", "font.cs"]
+        } else {
+            &["text"]
+        };
+        let props = out.props(&child, ElementKind::Run, Command::Set, excluded)?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {

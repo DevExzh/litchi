@@ -349,7 +349,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("start", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
     read("lineSpacing", ValueType::Text),
-    read("lineRule", ValueType::Text),
+    prop("lineRule", ValueType::Text, READ_SET_ADD),
     read("border.top", ValueType::Text),
     read("border.left", ValueType::Text),
     read("border.bottom", ValueType::Text),
@@ -375,6 +375,8 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("autoSpaceDN", ValueType::Bool, READ_SET_ADD),
     prop("mirrorIndents", ValueType::Bool, READ_SET_ADD),
     prop("suppressOverlap", ValueType::Bool, READ_SET_ADD),
+    prop("rtl", ValueType::Bool, READ_SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
     prop("charSpacing", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
     prop("superscript", ValueType::Bool, ADD_ONLY),
     prop("subscript", ValueType::Bool, ADD_ONLY),
@@ -410,6 +412,7 @@ pub(super) static FLAGS: &[litchi_doc::parts::pap::ParagraphFlag] = {
         F::AutoSpaceDN,
         F::MirrorIndents,
         F::SuppressOverlap,
+        F::RightToLeft,
     ]
 };
 
@@ -421,6 +424,8 @@ pub(super) static VERT_ALIGN: Tokens = Tokens::new(
     &["baseline", "superscript", "subscript"],
     &[("sub", 2), ("super", 1)],
 );
+
+pub(super) const RUN_SCRIPT: usize = 23;
 
 /// Run properties, in [`super::node::NodeProps`] index order. Values are the
 /// reader's resolved run properties (direct formatting over the style chain).
@@ -457,6 +462,21 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
         READ_SET_ADD,
     ),
     prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ADD_ONLY),
+    prop("rtl", ValueType::Bool, READ_SET_ADD),
+    prop("bold.cs", ValueType::Bool, READ_SET_ADD),
+    prop("italic.cs", ValueType::Bool, READ_SET_ADD),
+    prop("noproof", ValueType::Bool, READ_SET_ADD),
+    prop(
+        "size.cs",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("kern", ValueType::Int, READ_SET_ADD),
+    prop("position", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
+    prop("font.latin", ValueType::Text, READ_SET_ADD),
+    prop("font.ea", ValueType::Text, READ_SET_ADD),
+    prop("font.cs", ValueType::Text, READ_SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.

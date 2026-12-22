@@ -498,7 +498,7 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 match self.native_paragraph()? {
                     Some(paragraph) => (
-                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
+                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 1],
                         NodeProps::Paragraph {
                             paragraph,
                             doc,
@@ -662,6 +662,16 @@ fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::PropSpec] {
         && p.is_emboss.is_none()
         && p.is_imprint.is_none()
         && p.char_spacing.is_none()
+        && p.is_bidi.is_none()
+        && p.is_bold_bidi.is_none()
+        && p.is_italic_bidi.is_none()
+        && p.is_no_proof.is_none()
+        && p.font_size_bidi.is_none()
+        && p.kerning.is_none()
+        && p.position.half_points() == 0
+        && p.font_index_other.is_none()
+        && p.font_index_fe.is_none()
+        && p.font_index_bidi.is_none()
     {
         &spec::RUN_PROPS[..7]
     } else {
@@ -777,6 +787,13 @@ impl<'a> NodeProps<'a> {
                         .filter(|&n| n < 0)
                         .map(|n| Value::Length(Length::from_twips(-n))),
                     35 => properties.outline_level.map(|n| Value::Int(i64::from(n))),
+                    i if i == spec::FLAG_START + spec::FLAGS.len() => flags
+                        .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
+                        .get(
+                            litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                            properties,
+                        )
+                        .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
                     spec::FLAG_START.. => flags
                         .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
                         .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
@@ -785,6 +802,42 @@ impl<'a> NodeProps<'a> {
                 }
             },
             Self::Run { run, doc } => match index {
+                spec::RUN_SCRIPT.. => {
+                    use litchi_doc::body_text::ScriptFont;
+                    let p = run.properties();
+                    match index - spec::RUN_SCRIPT {
+                        0 => p.is_bidi.map(Value::Bool),
+                        1 => p.is_bold_bidi.map(Value::Bool),
+                        2 => p.is_italic_bidi.map(Value::Bool),
+                        3 => p.is_no_proof.map(Value::Bool),
+                        4 => p
+                            .font_size_bidi
+                            .filter(|n| (2..=3276).contains(n))
+                            .map(|n| Value::Length(Length::from_half_points(i32::from(n)))),
+                        5 => p
+                            .kerning
+                            .filter(|&n| n <= 3276)
+                            .map(|n| Value::Int(i64::from(n))),
+                        6 => (p.position.half_points() != 0).then(|| {
+                            Value::Length(Length::from_half_points(i32::from(
+                                p.position.half_points(),
+                            )))
+                        }),
+                        i @ 7..=9 => {
+                            let slot = [
+                                ScriptFont::Latin,
+                                ScriptFont::EastAsian,
+                                ScriptFont::Complex,
+                            ][i - 7];
+                            let name = doc.reader().ok()?.font_name(slot.index(p)?).ok()??;
+                            Some(Value::Text(Cow::Borrowed(name)))
+                        },
+                        10 => p
+                            .is_bidi
+                            .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
+                        _ => None,
+                    }
+                },
                 1 => run.font_index().and_then(|ftc| {
                     doc.reader()
                         .ok()?
