@@ -153,43 +153,57 @@ fn wrapper(node: &Node) -> bool {
     node.word && WRAPPERS.contains(&node.local.as_slice())
 }
 
-fn blocked(node: &Node) -> Option<&'static str> {
-    if node.local.as_slice() == b"AlternateContent" {
-        Some("resolve AlternateContent before formatting the cell text")
-    } else if node.is("sdt") {
-        Some("edit the cell's content control (sdt) separately")
-    } else if node.is("fldSimple") {
-        Some("unlink the cell's simple field (fldSimple) before formatting its text")
-    } else if node.is("customXml") {
-        Some("edit the cell's customXml block or nested wrapper separately")
-    } else if node.is("smartTag") {
-        Some("edit the cell's nested smartTag separately")
-    } else if node.is("ins") || node.is("del") || node.is("moveFrom") || node.is("moveTo") {
-        Some("resolve the cell's nested revisions before formatting its text")
-    } else if node.is("hyperlink") {
-        Some("edit the cell's nested hyperlink separately")
-    } else {
-        None
+fn marker(node: &Node) -> bool {
+    node.word
+        && !node.opaque_content
+        && (node.local.as_slice() == b"proofErr"
+            || crate::document::is_revision_range_marker(&node.local))
+}
+
+fn unsupported(node: &Node) -> &'static str {
+    match node.local.as_slice() {
+        b"AlternateContent" => "resolve AlternateContent before formatting the cell text",
+        b"oMath" | b"oMathPara" => "format the cell's text runs separately from its equation",
+        b"sdt" => "edit the cell's content control (sdt) separately",
+        b"fldSimple" => "unlink the cell's simple field (fldSimple) before formatting its text",
+        b"customXml" => "edit the cell's customXml block or nested wrapper separately",
+        b"smartTag" => "edit the cell's nested smartTag separately",
+        b"ins" | b"del" | b"moveFrom" | b"moveTo" => {
+            "resolve the cell's nested revisions before formatting its text"
+        },
+        b"hyperlink" => "edit the cell's nested hyperlink separately",
+        b"bdo" | b"dir" => "edit the cell's bidirectional text wrapper (bdo or dir) separately",
+        _ => "edit the cell's unsupported text wrapper separately",
     }
 }
 
-// Prove coverage before visiting any properties. An unsupported wrapper
-// invalidates the entire text projection, even when other runs are direct.
+// Prove coverage before visiting any properties. A nested table owns its
+// own cells. Every other text container must be covered by the walk below.
 fn coverage(tree: &Node) -> Result<bool, &'static str> {
     let mut has_runs = false;
     for p in &tree.children {
-        if !p.is("p") {
-            if let Some(reason) = blocked(p) {
-                return Err(reason);
-            }
+        if p.is("tcPr") || p.is("tbl") || marker(p) {
             continue;
         }
+        if !p.is("p") {
+            return Err(unsupported(p));
+        }
         for item in &p.children {
+            if item.is("pPr") {
+                continue;
+            }
             for node in inline_children(item) {
-                if let Some(reason) = blocked(node) {
-                    return Err(reason);
+                if node.is("r") {
+                    if node.has_ruby {
+                        return Err("edit the cell's ruby text and phonetic guides separately");
+                    }
+                    has_runs = true;
+                } else if !(marker(node)
+                    || (item.is("smartTag") && node.is("smartTagPr"))
+                    || (item.is("customXml") && node.is("customXmlPr")))
+                {
+                    return Err(unsupported(node));
                 }
-                has_runs |= node.is("r");
             }
         }
     }

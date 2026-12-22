@@ -1389,6 +1389,8 @@ struct Node {
     /// nested property containers.
     children: Vec<Node>,
     opaque_content: bool,
+    /// A run with phonetic guides owns inner runs with independent formatting.
+    has_ruby: bool,
 }
 
 impl Node {
@@ -1489,6 +1491,12 @@ fn scan(
         let word = written
             .as_ref()
             .is_some_and(|root| root.is_word(prefix, resolution));
+        if word
+            && local == b"ruby"
+            && let Some((parent, _)) = stack.last_mut()
+        {
+            parent.has_ruby = true;
+        }
         let parent_records = stack.last().is_some_and(|(_, record)| *record);
         let record = match level {
             1 => true,
@@ -1508,6 +1516,7 @@ fn scan(
             prefix: SmallVec::from_slice(prefix.unwrap_or_default()),
             children: Vec::new(),
             opaque_content: false,
+            has_ruby: false,
         };
         if empty {
             match stack.last_mut() {
@@ -1881,7 +1890,12 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
-                removable(node, change.holds)?;
+                if let Err(error) = removable(node, change.holds) {
+                    if container.is("tcBorders") {
+                        return Err(cell_refusal("remove the nested markup from the cell border before clearing or replacing it").into());
+                    }
+                    return Err(error);
+                }
                 edits.push(Edit {
                     start: node.start,
                     end: node.end,
