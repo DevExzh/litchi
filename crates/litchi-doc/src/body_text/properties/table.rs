@@ -80,7 +80,7 @@ fn put(body: &mut Vec<u8>, code: u16, key: &[u8], value: &[u8]) -> Result<()> {
     let start = next.len();
     next.extend(code.to_le_bytes());
     if code >> 13 == 6 {
-        next.push(u8::try_from(key.len() + value.len()).map_err(|_| INVALID)?);
+        next.push(u8::try_from(key.len() + value.len()).map_err(|_error| INVALID)?);
     }
     next.extend_from_slice(key);
     next.extend_from_slice(value);
@@ -322,7 +322,7 @@ fn format_row(
             (_, &V::Border(mask, border)) if (1..=63).contains(&mask) => {
                 let mut bytes = Vec::new();
                 if column.is_some() {
-                    append_full_border(&mut bytes, Some(border), true).map_err(|_| INVALID)?;
+                    append_full_border(&mut bytes, Some(border), true).map_err(|_error| INVALID)?;
                     put(
                         &mut body,
                         op::SPRM_T_SET_BRC,
@@ -334,7 +334,7 @@ fn format_row(
                         if mask & (1 << i) != 0 {
                             *b = Some(border);
                         }
-                        append_full_border(&mut bytes, *b, false).map_err(|_| INVALID)?;
+                        append_full_border(&mut bytes, *b, false).map_err(|_error| INVALID)?;
                     }
                     put(&mut body, op::SPRM_T_TABLE_BORDERS, &[], &bytes)?;
                 }
@@ -370,7 +370,7 @@ fn format_row(
             _ => return Err(INVALID),
         }
     }
-    parser.parse_tap(&body).map_err(|_| INVALID)?;
+    parser.parse_tap(&body).map_err(|_error| INVALID)?;
     Ok(body)
 }
 
@@ -452,7 +452,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn range_override_keeps_unknown_records_and_the_neighbour() {
+    fn range_override_keeps_unknown_records_and_the_neighbour() -> Result<()> {
         let mut body = vec![
             0xff, 0x25, 0x37, // unknown paragraph property
             0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0, // two cells without TC80s
@@ -460,14 +460,15 @@ mod tests {
             0xfe, 0x25, 0x43,
         ];
         let values = [TableValue::NoWrap(false)];
-        let edited = format_row(body.clone(), Some(1), &values, 2).unwrap();
+        let edited = format_row(body.clone(), Some(1), &values, 2)?;
         body.extend([0x39, 0xd6, 3, 1, 2, 0]);
         assert_eq!(edited, body);
         let tap = TapParser::new(&bumpalo::Bump::new())
             .parse_tap(&edited)
-            .unwrap();
+            .map_err(Error::Invalid)?;
         assert!(tap.cell_properties[0].no_wrap);
         assert!(!tap.cell_properties[1].no_wrap);
-        assert_eq!(format_row(edited, Some(1), &values, 2).unwrap(), body);
+        assert_eq!(format_row(edited, Some(1), &values, 2)?, body);
+        Ok(())
     }
 }
