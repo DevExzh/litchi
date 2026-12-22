@@ -528,11 +528,10 @@ fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
         formula: None,
     });
     sheet.rows = (1..=11000).map(|r| (r, RowInfo::default())).collect();
-    for custom in [false, true] {
-        if custom {
-            for row in sheet.rows.values_mut() {
-                row.height = Some(400);
-            }
+    // The middle case fits on its own but would displace the other items.
+    for custom_rows in [0, 9999, 11000] {
+        for row in sheet.rows.values_mut().take(custom_rows) {
+            row.height = Some(400);
         }
         sheet.rows.get_mut(&1).unwrap().hidden = true;
         sheet.rows.get_mut(&1).unwrap().outline = 2;
@@ -546,11 +545,11 @@ fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
         let dump = file.dump().unwrap();
         assert_eq!(
             dump.warnings().len(),
-            usize::from(custom),
+            usize::from(custom_rows != 0),
             "{:?}",
             dump.warnings()
         );
-        if custom {
+        if custom_rows != 0 {
             assert!(dump.warnings()[0].to_string().contains("/sheet[1]"));
         }
         assert_eq!(dump.items().len(), 6);
