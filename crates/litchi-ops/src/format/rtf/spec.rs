@@ -396,8 +396,16 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("style", ValueType::Text, Access::READ),
     prop("numId", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
-    prop("outlineLvl", ValueType::Int, Access::READ),
-    prop("widowControl", ValueType::Bool, Access::READ),
+    prop("outlineLvl", ValueType::Int, READ_SET_ADD),
+    prop("widowControl", ValueType::Bool, READ_SET_ADD),
+    prop(
+        "hangingIndent",
+        ValueType::Length(SIGNED_POINTS),
+        READ_SET_ADD,
+    ),
+    prop("spaceBeforeAuto", ValueType::Bool, READ_SET_ADD),
+    prop("spaceAfterAuto", ValueType::Bool, READ_SET_ADD),
+    prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
     // Character properties apply to the initial run of an added paragraph.
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
@@ -416,12 +424,21 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("subscript", ValueType::Bool, ADD_ONLY),
     prop("vertAlign", ValueType::Token(&SCRIPT), ADD_ONLY),
     prop("charSpacing", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
+    prop(
+        "underline.color",
+        ValueType::Color(ColorContext::Word),
+        ADD_ONLY,
+    ),
+    prop("shadow", ValueType::Bool, ADD_ONLY),
+    prop("emboss", ValueType::Bool, ADD_ONLY),
+    prop("imprint", ValueType::Bool, ADD_ONLY),
+    prop("noproof", ValueType::Bool, ADD_ONLY),
 ];
 
 /// Local character properties for a native RTF run.  The scalar types follow
 /// the common word-processing run registry, while the native RTF projection
 /// keeps its own exact underline token vocabulary.  The format facets are
-/// writable through the native run patch using existing fonts and colors.
+/// writable through the native run patch with source-bound fonts and colors.
 pub(crate) static RUN_PROPS: &[PropSpec] = &[
     PropSpec {
         name: "text",
@@ -572,6 +589,17 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
         ValueType::Color(ColorContext::Word),
         READ_SET_ADD,
     ),
+    prop(
+        "underline.color",
+        ValueType::Color(ColorContext::Word),
+        READ_SET_ADD,
+    ),
+    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("shadow", ValueType::Bool, READ_SET_ADD),
+    prop("emboss", ValueType::Bool, READ_SET_ADD),
+    prop("imprint", ValueType::Bool, READ_SET_ADD),
+    prop("noproof", ValueType::Bool, READ_SET_ADD),
+    prop("rtl", ValueType::Bool, READ_SET_ADD),
 ];
 
 pub(crate) const fn alignment_name(alignment: litchi_rtf::Alignment) -> &'static str {

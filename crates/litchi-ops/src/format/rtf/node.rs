@@ -612,6 +612,14 @@ impl<'a> Props<'a> {
                         .outline_level()
                         .map(|level| Value::Int(i64::from(level))),
                     14 => Some(Value::Bool(format.widow_control())),
+                    15 => layout
+                        .first_line_indent()
+                        .checked_neg()
+                        .filter(|n| *n > 0)
+                        .map(|n| Value::Length(Length::from_twips(n))),
+                    16 => Some(Value::Bool(layout.automatic_before())),
+                    17 => Some(Value::Bool(layout.automatic_after())),
+                    18 => Some(Value::Bool(layout.contextual_spacing())),
                     _ => None,
                 }
             },
@@ -648,6 +656,18 @@ impl<'a> Props<'a> {
                     16 => Some(script(format)),
                     17 => Some(spacing(format)),
                     18 => paint(format.highlight()?),
+                    19 => paint(format.underline_paint()?),
+                    20..=25 => {
+                        let patch = litchi_rtf::edit::RunFormatPatch::from_run(run);
+                        Some(Value::Bool(match index {
+                            20 => return paint(patch.fill(&doc.0.package)?),
+                            21 => patch.shadow()?,
+                            22 => patch.emboss()?,
+                            23 => patch.imprint()?,
+                            24 => patch.no_proof()?,
+                            _ => patch.rtl()?,
+                        }))
+                    },
                     _ => None,
                 }
             },

@@ -11,7 +11,7 @@ use litchi_rtf::Alignment;
 use litchi_rtf::UnderlineStyle;
 use litchi_rtf::edit::{
     EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
-    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables, RunTextInsertion,
+    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables,
     RunTextReplacement, SemanticLimits as NativeLimits,
 };
 use std::num::NonZeroU16;
@@ -33,6 +33,14 @@ mod find;
 mod marks;
 mod metadata;
 pub(crate) mod removal;
+
+// Staging charges describe semantic work. Keep the existing charges when
+// more optional fields fit on the same operation. Table bytes are charged once.
+const RUN_PATCH_BYTES: usize = 16;
+const RUN_UPDATE_BYTES: usize = RUN_PATCH_BYTES + 2 * size_of::<Position>();
+const RUN_TEXT_BYTES: usize = RUN_UPDATE_BYTES + size_of::<String>();
+const LAYOUT_UPDATE_BYTES: usize =
+    (108 + size_of::<Position>()).next_multiple_of(align_of::<Position>());
 
 /// The native proof and immutable endpoints of one RTF write.
 pub(crate) struct Commit {
@@ -223,7 +231,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes,
+        staged_bytes.saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
 
@@ -311,11 +319,11 @@ fn add_run_with_limits<'n>(
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let staged_bytes = text
         .len()
-        .checked_add(size_of::<RunTextInsertion>())
+        .checked_add(RUN_TEXT_BYTES)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes,
+        staged_bytes.saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
 
@@ -509,7 +517,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         bound(LimitKind::Operations, 1, limits.max_operations())?;
         bound(
             LimitKind::StagedBytes,
-            size_of::<RunFormatPatch>(),
+            RUN_PATCH_BYTES,
             limits.max_staged_bytes(),
         )?;
         let mut matches = file
@@ -538,7 +546,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .and_then(|f| f.font())
                 .map(|f| f.name()),
             color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
-            highlight: None,
+            ..Resources::default()
         };
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
@@ -571,7 +579,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return publish_format(file, native, limits);
     }
     let compare_resources = props.iter().any(|(key, _)| {
-        ["font", "color", "highlight"]
+        ["font", "color", "highlight", "underline.color", "fill"]
             .iter()
             .any(|name| key.eq_ignore_ascii_case(name))
     });
@@ -670,7 +678,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let layout_action_bytes = layout.map_or(Ok(0), |_| {
         positions
             .len()
-            .checked_mul(size_of::<ParagraphLayoutUpdate>())
+            .checked_mul(LAYOUT_UPDATE_BYTES)
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))
     })?;
     let action_bytes = text_action_bytes
@@ -996,13 +1004,14 @@ fn publish_run_updates(
             .into());
         }
         let per_target = if let Some(text) = text {
-            size_of::<RunTextReplacement>().checked_add(text.len())
+            RUN_TEXT_BYTES.checked_add(text.len())
         } else {
-            Some(size_of::<RunFormatUpdate>())
+            Some(RUN_UPDATE_BYTES)
         }
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         let staged_bytes = operations
             .checked_mul(per_target)
+            .and_then(|bytes| bytes.checked_add(tables.staged_bytes()))
             .and_then(|bytes| bytes.checked_add(if text.is_some() { before_text_bytes } else { 0 }))
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         if staged_bytes > limits.max_staged_bytes() {
@@ -1124,6 +1133,8 @@ struct Resources<'a> {
     font: Option<&'a str>,
     color: Option<litchi_rtf::color::Value>,
     highlight: Option<litchi_rtf::color::Value>,
+    underline: Option<litchi_rtf::color::Value>,
+    fill: Option<litchi_rtf::color::Value>,
 }
 
 impl<'a> Resources<'a> {
@@ -1133,6 +1144,8 @@ impl<'a> Resources<'a> {
             font: current.font_name(source),
             color: current.foreground(source),
             highlight: current.highlight(source),
+            underline: current.underline_paint(source),
+            fill: current.fill(source),
         }
     }
 
@@ -1141,6 +1154,8 @@ impl<'a> Resources<'a> {
             font: self.font.filter(|_| self.font == other.font),
             color: self.color.filter(|_| self.color == other.color),
             highlight: self.highlight.filter(|_| self.highlight == other.highlight),
+            underline: self.underline.filter(|_| self.underline == other.underline),
+            fill: self.fill.filter(|_| self.fill == other.fill),
         }
     }
 }
@@ -1182,12 +1197,21 @@ fn run_property(
         .with_property_wire(name.to_owned())
         .with_format(FileFormat::Rtf)
     };
-    let spec = super::spec::RUN_PROPS
+    let (index, spec) = super::spec::RUN_PROPS
         .iter()
-        .find(|p| p.access.add && p.name.eq_ignore_ascii_case(name))
+        .enumerate()
+        .find(|(_, p)| p.access.add && p.name.eq_ignore_ascii_case(name))
         .ok_or_else(unsupported)?;
     let flag = || run_bool(value, spec.name);
     let source = &file.0.package;
+    match index {
+        21 => return Ok(patch.with_shadow(flag()?)),
+        22 => return Ok(patch.with_emboss(flag()?)),
+        23 => return Ok(patch.with_imprint(flag()?)),
+        24 => return Ok(patch.with_no_proof(flag()?)),
+        25 => return Ok(patch.with_rtl(flag()?)),
+        _ => {},
+    }
     Ok(match spec.name {
         "font" => {
             let name = value.as_text().ok_or_else(|| {
@@ -1213,7 +1237,7 @@ fn run_property(
                 .with_format(FileFormat::Rtf)
             })?
         },
-        "color" | "highlight" => value
+        "color" | "highlight" | "underline.color" | "fill" => value
             .with_coerced(spec.ty, |v| {
                 use crate::value::{Base, Color};
                 use litchi_rtf::color::{Color as Rgb, Value};
@@ -1232,6 +1256,19 @@ fn run_property(
                         ));
                     },
                 };
+                if index == 19 || index == 20 {
+                    let tables = tables.ok_or_else(unsupported)?;
+                    if index == 19 {
+                        if current.underline == Some(paint) {
+                            return Ok(patch);
+                        }
+                        return tables.underline(patch, paint).map_err(Error::from);
+                    }
+                    if current.fill == Some(paint) {
+                        return Ok(patch);
+                    }
+                    return tables.fill(patch, paint).map_err(Error::from);
+                }
                 if spec.name == "color" {
                     if current.color == Some(paint) && patch.foreground(source).is_none() {
                         return Ok(patch);
@@ -1905,6 +1942,45 @@ fn paragraph_fields<'a>(
     }
     if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
         layout = layout.with_first_line_indent(paragraph_twips(value, "firstLineIndent", false)?);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("hangingIndent")) {
+        if props.get(crate::Key::wire("firstLineIndent")).is_some() {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "firstLineIndent and hangingIndent set the same RTF indent",
+            )
+            .with_property_wire("hangingIndent"));
+        }
+        layout = layout.with_first_line_indent(-paragraph_twips(value, "hangingIndent", true)?);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("outlineLvl")) {
+        let level = marks::integer(super::spec::PARAGRAPH_PROPS, "outlineLvl", value)?;
+        if !(0..=9).contains(&level) {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "RTF outline levels range from 0 through 9",
+            )
+            .with_property_wire("outlineLvl"));
+        }
+        layout = layout.with_outline_level(level as u8);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("widowControl")) {
+        layout = layout.with_widow_control(paragraph_bool(value, "widowControl")?);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("spaceBeforeAuto")) {
+        layout = layout.with_automatic_before(paragraph_bool(value, "spaceBeforeAuto")?);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("spaceAfterAuto")) {
+        layout = layout.with_automatic_after(paragraph_bool(value, "spaceAfterAuto")?);
+        has_layout = true;
+    }
+    if let Some(value) = props.get(crate::Key::wire("contextualSpacing")) {
+        layout = layout.with_contextual_spacing(paragraph_bool(value, "contextualSpacing")?);
         has_layout = true;
     }
     if let Some(value) = props.get(crate::Key::wire("keepNext")) {

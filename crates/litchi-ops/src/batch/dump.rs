@@ -781,7 +781,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
-    if out.format == FileFormat::Doc {
+    if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
             "text",

@@ -3,10 +3,11 @@
 
 use super::{
     Commit, EditOptions, NativeLimits, NewNode, ParagraphLayoutPatch, Path, PathArg, Position,
-    Result, Rtf, RunTables, RunTextInsertion, SemanticLimits, coalesce,
+    Result, Rtf, RunTables, SemanticLimits, coalesce,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
+use litchi_rtf::edit::RunTextInsertion;
 
 pub(crate) struct Appends {
     pub(crate) first: usize,
@@ -97,7 +98,7 @@ impl Appends {
         super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         super::bound(
             LimitKind::StagedBytes,
-            self.bytes,
+            self.bytes.saturating_add(self.tables.staged_bytes()),
             limits.max_staged_bytes(),
         )?;
         Ok(Some(path))

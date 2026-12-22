@@ -65,46 +65,6 @@ impl Target {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct LayoutIntent {
-    space_before: Option<i32>,
-    space_after: Option<i32>,
-    left_indent: Option<i32>,
-    right_indent: Option<i32>,
-    first_line_indent: Option<i32>,
-    keep_together: Option<bool>,
-    keep_with_next: Option<bool>,
-    page_break_before: Option<bool>,
-}
-
-impl LayoutIntent {
-    fn changed(self, current: ParagraphLayout) -> bool {
-        self.space_before
-            .is_some_and(|value| value != current.space_before())
-            || self
-                .space_after
-                .is_some_and(|value| value != current.space_after())
-            || self
-                .left_indent
-                .is_some_and(|value| value != current.left_indent())
-            || self
-                .right_indent
-                .is_some_and(|value| value != current.right_indent())
-            || self
-                .first_line_indent
-                .is_some_and(|value| value != current.first_line_indent())
-            || self
-                .keep_together
-                .is_some_and(|value| value != current.keep_together())
-            || self
-                .keep_with_next
-                .is_some_and(|value| value != current.keep_with_next())
-            || self
-                .page_break_before
-                .is_some_and(|value| value != current.page_break_before())
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
     target: Target,
@@ -768,14 +728,13 @@ fn make_plan(
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
             let current_text = source_text(file, &meta.text);
-            let layout_intent = layout_intent(props)?;
             let text_changed = properties.text.is_some_and(|text| current_text != text);
             let alignment_changed = properties
                 .alignment
                 .is_some_and(|alignment| alignment != meta.alignment);
             let layout_changed = properties
                 .layout
-                .is_some_and(|_| layout_intent.changed(meta.layout));
+                .is_some_and(|patch| patch.changes(meta.layout));
             let action_count = usize::from(properties.text.is_some())
                 .saturating_add(usize::from(properties.alignment.is_some()))
                 .saturating_add(usize::from(properties.layout.is_some()));
@@ -798,8 +757,7 @@ fn make_plan(
                 )
                 .and_then(|bytes| {
                     bytes.checked_add(
-                        usize::from(properties.layout.is_some())
-                            * size_of::<ParagraphLayoutUpdate>(),
+                        usize::from(properties.layout.is_some()) * super::LAYOUT_UPDATE_BYTES,
                     )
                 })
                 .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
@@ -837,13 +795,13 @@ fn make_plan(
                 Family::RunFormat
             };
             let per_target = if text.is_some() {
-                size_of::<RunTextReplacement>()
+                super::RUN_TEXT_BYTES
                     .checked_add(text.map_or(0, str::len))
                     .and_then(|bytes| bytes.checked_add(current_text.len()))
             } else if format.is_empty() {
                 Some(0)
             } else {
-                Some(size_of::<RunFormatUpdate>())
+                Some(super::RUN_UPDATE_BYTES)
             }
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
             admit_staged(staged_base, per_target, limits)?;
@@ -883,35 +841,6 @@ fn stable_run_text(text: &str) -> bool {
         && text.bytes().all(|byte| {
             (byte.is_ascii_graphic() && !matches!(byte, b'\\' | b'{' | b'}')) || byte == b' '
         })
-}
-
-fn layout_intent(props: &Props<'_>) -> Result<LayoutIntent> {
-    let mut intent = LayoutIntent::default();
-    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
-        intent.space_before = Some(super::paragraph_twips(value, "spaceBefore", true)?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
-        intent.space_after = Some(super::paragraph_twips(value, "spaceAfter", true)?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("indent")) {
-        intent.left_indent = Some(super::paragraph_twips(value, "indent", false)?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
-        intent.right_indent = Some(super::paragraph_twips(value, "rightIndent", false)?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
-        intent.first_line_indent = Some(super::paragraph_twips(value, "firstLineIndent", false)?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
-        intent.keep_with_next = Some(super::paragraph_bool(value, "keepNext")?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
-        intent.keep_together = Some(super::paragraph_bool(value, "keepLines")?);
-    }
-    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
-        intent.page_break_before = Some(super::paragraph_bool(value, "pageBreakBefore")?);
-    }
-    Ok(intent)
 }
 
 fn stage_native(edit: &mut litchi_rtf::edit::Edit, base: &Rtf, items: &[Item]) -> Result<()> {
