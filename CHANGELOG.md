@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
@@ -416,6 +417,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - The release CLI is smaller because property setters share value checks and spelling suggestions across formats.
 - Metafile text rendering on Linux finds fonts the way fontconfig does: directory includes load only `.conf` files whose names start with a digit, and relative includes resolve against `FONTCONFIG_PATH`. This follows fontconfig-parser 0.5.9, which also drops a duplicate roxmltree from the dependency tree.
 - **Breaking:** Numbers cell comments and replies expose registered author identities and RGB colors alongside creation timestamps. Author equality now includes color and ignores document-local author keys.

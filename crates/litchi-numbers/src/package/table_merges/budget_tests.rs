@@ -7,8 +7,8 @@
 
 use super::*;
 
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp, tst};
-use prost::Message as _;
 
 const NATIVE_SOURCE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),

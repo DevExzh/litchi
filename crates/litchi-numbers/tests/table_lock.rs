@@ -5,6 +5,7 @@ use std::sync::Arc;
 use litchi_iwa_archive::{Limits, package::Catalog, package::EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, encode_varint_into, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsp, tst};
 use litchi_numbers::table::lock::Commit as TableLockCommit;
 use litchi_numbers::table::lock::Diagnostics as TableLockDiagnostics;
@@ -14,7 +15,6 @@ use litchi_numbers::table::lock::LimitKind as TableLockLimitKind;
 use litchi_numbers::table::lock::Patch as TableLockPatch;
 use litchi_numbers::table::lock::State as LockState;
 use litchi_numbers::{Package, SheetSelector, TableSelector};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const TABLES_MEMBER: &str = "Index/Tables.iwa";
@@ -436,7 +436,8 @@ fn with_dense_tables(package: &[u8], count: usize) -> TestResult<Vec<u8>> {
             .iter()
             .position(|message| message.type_ == SHEET_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing sheet message"))?;
-        let mut sheet = tn::SheetArchive::decode(object.messages[message_index].data.as_slice())?;
+        let mut sheet =
+            tn::SheetArchive::decode_from_slice(object.messages[message_index].data.as_slice())?;
         for index in 0..count {
             let identifier = 1_000 + u64::try_from(index)?;
             sheet.drawable_infos.push(reference(identifier));
@@ -466,7 +467,8 @@ fn with_form_based_first_sheet(package: &[u8]) -> TestResult<Vec<u8>> {
             .iter()
             .position(|message| message.type_ == SHEET_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing sheet message"))?;
-        let sheet = tn::SheetArchive::decode(object.messages[message_index].data.as_slice())?;
+        let sheet =
+            tn::SheetArchive::decode_from_slice(object.messages[message_index].data.as_slice())?;
         object.replace_message_preserving_header(
             message_index,
             RawMessage {
@@ -1046,7 +1048,8 @@ fn malformed_selected_and_rooted_aliases_fail_closed_while_detached_refs_are_pre
             .iter()
             .position(|message| message.type_ == SHEET_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing sheet message"))?;
-        let mut value = tn::SheetArchive::decode(object.messages[index].data.as_slice())?;
+        let mut value =
+            tn::SheetArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         value.drawable_infos.push(reference(ABSENT_INFO));
         object.replace_message_preserving_header(
             index,

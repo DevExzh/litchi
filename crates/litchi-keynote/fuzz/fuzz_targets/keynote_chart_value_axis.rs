@@ -17,6 +17,11 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
+use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
+use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
+use litchi_iwa_protos::{kn, tsa, tsch, tsd, tsk, tsp, tss};
 use litchi_keynote::{
     ChartSelector, OpenOptions, Package, ReadError, SemanticLimits, SlideSelector, SourceLimits,
     chart::axis::{
@@ -24,11 +29,6 @@ use litchi_keynote::{
     },
     chart::value_axis::Commit as ChartValueAxisCommit,
 };
-use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
-use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
-use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::{kn, tsa, tsch, tsd, tsk, tsp, tss};
-use prost::Message as _;
 
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 const OVERSIZED_INPUT_BYTES: usize = MAX_INPUT_BYTES as usize + 1;
@@ -619,8 +619,10 @@ fn exercise_limit_guards() {
 }
 
 fn assert_locality(before: &[u8], after: &[u8], selected_axis: u64) {
-    let source = Catalog::from_bytes(before, Default::default()).expect("source value-axis catalog must parse");
-    let target = Catalog::from_bytes(after, Default::default()).expect("target value-axis catalog must parse");
+    let source = Catalog::from_bytes(before, Default::default())
+        .expect("source value-axis catalog must parse");
+    let target = Catalog::from_bytes(after, Default::default())
+        .expect("target value-axis catalog must parse");
     for name in ["Data/sentinel.bin", METADATA_MEMBER, FOREIGN_MEMBER] {
         let source_entry = source.iter().find(|entry| entry.name() == name);
         let target_entry = target.iter().find(|entry| entry.name() == name);
@@ -631,12 +633,16 @@ fn assert_locality(before: &[u8], after: &[u8], selected_axis: u64) {
         );
     }
 
-    let source_archive =
-        Archive::parse(&document_stream(before).expect("source document stream must parse"), Default::default())
-            .expect("source archive must parse");
-    let target_archive =
-        Archive::parse(&document_stream(after).expect("target document stream must parse"), Default::default())
-            .expect("target archive must parse");
+    let source_archive = Archive::parse(
+        &document_stream(before).expect("source document stream must parse"),
+        Default::default(),
+    )
+    .expect("source archive must parse");
+    let target_archive = Archive::parse(
+        &document_stream(after).expect("target document stream must parse"),
+        Default::default(),
+    )
+    .expect("target archive must parse");
     for identifier in all_document_object_ids() {
         if identifier == selected_axis {
             continue;
@@ -648,8 +654,10 @@ fn assert_locality(before: &[u8], after: &[u8], selected_axis: u64) {
             .object(identifier)
             .expect("target fixture object missing");
         // The edited object's size can shift later objects within the stream.
-        assert!(source_object.same_content_ignoring_offsets(target_object),
-            "unselected document object changed: {identifier}");
+        assert!(
+            source_object.same_content_ignoring_offsets(target_object),
+            "unselected document object changed: {identifier}"
+        );
     }
 }
 
@@ -736,7 +744,8 @@ fn object(
     Ok(ArchiveObject::new(
         identifier,
         vec![RawMessage { type_, data }],
-     Default::default(),)?)
+        Default::default(),
+    )?)
 }
 
 fn object_with_references(
@@ -936,7 +945,10 @@ fn chart_non_style_payload(title: &str) -> Result<Vec<u8>, Box<dyn std::error::E
 }
 
 fn component(objects: Vec<ArchiveObject>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    Ok(SnappyStream::compress(&Archive { objects }.to_bytes(Default::default())?, Default::default())?)
+    Ok(SnappyStream::compress(
+        &Archive { objects }.to_bytes(Default::default())?,
+        Default::default(),
+    )?)
 }
 
 fn chart_object_references(chart: usize) -> Vec<u64> {

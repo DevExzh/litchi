@@ -1582,7 +1582,7 @@ impl<'source> AnnotationAuthorStorageWrite<'source> {
     }
 }
 
-/// Finite output policy for Buffa-generated author/storage writes.
+/// Finite output policy for generated author/storage writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncodeOptions {
     max_output_bytes: usize,
@@ -2827,7 +2827,7 @@ fn push_varint(output: &mut Vec<u8>, mut value: u64) {
 mod tests {
     use super::*;
     use crate::{tsk, tsp};
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn color() -> AuthorColorWrite {
         AuthorColorWrite::new(
@@ -2969,7 +2969,7 @@ mod tests {
     }
 
     #[test]
-    fn buffa_author_view_matches_prost_for_every_native_color_model() {
+    fn buffa_author_view_matches_native_for_every_native_color_model() {
         let colors = [
             tsp::Color {
                 model: 1,
@@ -3005,8 +3005,9 @@ mod tests {
                 public_ids: vec![format!("native-public-{index}"), "shared".to_owned()],
             };
             let source = author.encode_to_vec();
-            let prost_author = tsk::AnnotationAuthorArchive::decode(source.as_slice()).unwrap();
-            assert_eq!(prost_author, author);
+            let native_author =
+                tsk::AnnotationAuthorArchive::decode_from_slice(source.as_slice()).unwrap();
+            assert_eq!(native_author, author);
             let public_id = author.public_id.as_deref();
             let public_ids = [author.public_ids[0].as_str(), author.public_ids[1].as_str()];
             let write = AnnotationAuthorWrite::new(

@@ -4,9 +4,9 @@
 mod fixture;
 
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst;
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -86,7 +86,7 @@ fn format_list(source: &[u8]) -> TestResult<tst::TableDataList> {
         .object(fixture::SIDECAR_ID)
         .ok_or("format sidecar is missing")?;
     for message in &sidecar.messages {
-        let list = tst::TableDataList::decode(message.data.as_slice())?;
+        let list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::Format as i32 {
             return Ok(list);
         }
@@ -101,7 +101,7 @@ fn tile_cells(source: &[u8]) -> TestResult<Vec<Vec<u8>>> {
         fixture::TILE_ID,
         fixture::TILE_TYPE,
     )?;
-    let tile = tst::Tile::decode(payload.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(payload.as_slice())?;
     let row = tile.row_infos.first().ok_or("format row is missing")?;
     let storage = row
         .cell_storage_buffer

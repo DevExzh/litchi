@@ -11,11 +11,11 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::table::merge::Region;
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsce, tst};
 use litchi_pages::{
     BodyTableSelector, Package, table::merge::transaction::Error as BodyTableMergesError,
 };
-use prost::Message as _;
 
 const NATIVE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -49,9 +49,9 @@ fn rewrite_first_table_model(
         for object in &mut archive.objects {
             for message_index in 0..object.messages.len() {
                 let message_type = object.messages[message_index].type_;
-                let Ok(mut model) =
-                    tst::TableModelArchive::decode(object.messages[message_index].data.as_slice())
-                else {
+                let Ok(mut model) = tst::TableModelArchive::decode_from_slice(
+                    object.messages[message_index].data.as_slice(),
+                ) else {
                     continue;
                 };
                 if model.merge_owner.is_none() {
@@ -505,8 +505,9 @@ fn shared_body_tables(owners: u32) -> TestResult<Vec<u8>> {
     };
     let mut doc = parse(DOC)?;
     let mut engine = parse(ENGINE)?;
-    let mut body =
-        tswp::StorageArchive::decode(doc.object(BODY).unwrap().messages[0].data.as_slice())?;
+    let mut body = tswp::StorageArchive::decode_from_slice(
+        doc.object(BODY).unwrap().messages[0].data.as_slice(),
+    )?;
     let text = &mut body.text[0];
     let attachments = body.table_attachment.as_mut().unwrap();
     for n in 1..owners {
@@ -597,7 +598,7 @@ fn shared_segments_leave_only_their_owners_as_body_markers() -> TestResult {
         let data = SnappyStream::decompress(component.data(), Default::default())?;
         let mut lists = Archive::parse(data.as_bytes(), Default::default())?;
         let root = lists.object_mut(1_734_577).unwrap();
-        let mut list = tst::TableDataList::decode(root.messages[0].data.as_slice())?;
+        let mut list = tst::TableDataList::decode_from_slice(root.messages[0].data.as_slice())?;
         let segment = tst::TableDataListSegment {
             list_type: list.list_type,
             key_range: tsp::Range {

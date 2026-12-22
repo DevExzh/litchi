@@ -13,12 +13,12 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsp, tswp};
 use litchi_pages::footnote::body::Position;
 #[cfg(test)]
 use litchi_pages::footnote::body::{Footnote, Selector};
 use litchi_pages::{Package, footnote::body::transaction::Error as BodyFootnoteError};
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -396,7 +396,7 @@ fn metadata_payload_from_bytes(bytes: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 fn metadata(bytes: &[u8]) -> TestResult<tsp::PackageMetadata> {
-    Ok(tsp::PackageMetadata::decode(
+    Ok(tsp::PackageMetadata::decode_from_slice(
         metadata_payload_from_bytes(bytes)?.as_slice(),
     )?)
 }
@@ -520,7 +520,7 @@ fn append_versioned_external_reference(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn add_metadata_uuid_alias(source: &[u8], identifier: u64) -> TestResult<Vec<u8>> {
     let mut decoded =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(source)?.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_payload_from_bytes(source)?.as_slice())?;
     let document = decoded
         .components
         .iter_mut()
@@ -540,7 +540,7 @@ fn add_metadata_uuid_alias(source: &[u8], identifier: u64) -> TestResult<Vec<u8>
 
 fn remove_metadata_uuid_registration(source: &[u8], identifier: u64) -> TestResult<Vec<u8>> {
     let mut decoded =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(source)?.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_payload_from_bytes(source)?.as_slice())?;
     let document = decoded
         .components
         .iter_mut()
@@ -560,7 +560,7 @@ fn remove_metadata_uuid_registration(source: &[u8], identifier: u64) -> TestResu
 
 fn duplicate_body_table(source: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_object_payload(source, DOCUMENT_MEMBER, BODY_IDENTIFIER, |_type_, data| {
-        let body = tswp::StorageArchive::decode(data.as_slice())?;
+        let body = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
         let table = body
             .table_footnote
             .clone()
@@ -594,7 +594,7 @@ fn add_ambiguous_document_component(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn remove_document_metadata_component(source: &[u8]) -> TestResult<Vec<u8>> {
     let mut decoded =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(source)?.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_payload_from_bytes(source)?.as_slice())?;
     decoded
         .components
         .retain(|component| component.identifier != DOCUMENT_IDENTIFIER);
@@ -609,7 +609,7 @@ fn remove_document_metadata_component(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn missing_body_reference(source: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_object_payload(source, DOCUMENT_MEMBER, BODY_IDENTIFIER, |_type_, data| {
-        let mut body = tswp::StorageArchive::decode(data.as_slice())?;
+        let mut body = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
         body.table_footnote
             .as_mut()
             .ok_or_else(|| io::Error::other("body footnote table is missing"))?
@@ -621,7 +621,7 @@ fn missing_body_reference(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn deprecated_body_reference(source: &[u8]) -> TestResult<Vec<u8>> {
     rewrite_object_payload(source, DOCUMENT_MEMBER, BODY_IDENTIFIER, |_type_, data| {
-        let mut body = tswp::StorageArchive::decode(data.as_slice())?;
+        let mut body = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
         body.table_footnote
             .as_mut()
             .ok_or_else(|| io::Error::other("body footnote table is missing"))?
@@ -640,7 +640,8 @@ fn first_storage_reference(source: &[u8], identifier: u64) -> TestResult<Vec<u8>
         DOCUMENT_MEMBER,
         FIRST_REFERENCE_IDENTIFIER,
         |_type_, data| {
-            let mut attachment = tswp::FootnoteReferenceAttachmentArchive::decode(data.as_slice())?;
+            let mut attachment =
+                tswp::FootnoteReferenceAttachmentArchive::decode_from_slice(data.as_slice())?;
             attachment.contained_storage = Some(reference(identifier));
             Ok((FOOTNOTE_REFERENCE_MESSAGE_TYPE, attachment.encode_to_vec()))
         },
@@ -653,7 +654,7 @@ fn shared_marker_attachment(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         FIRST_STORAGE_IDENTIFIER,
         |_type_, data| {
-            let mut storage = tswp::StorageArchive::decode(data.as_slice())?;
+            let mut storage = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
             storage
                 .table_attachment
                 .as_mut()
@@ -671,7 +672,7 @@ fn extra_marker_attachment(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         FIRST_STORAGE_IDENTIFIER,
         |_type_, data| {
-            let mut storage = tswp::StorageArchive::decode(data.as_slice())?;
+            let mut storage = tswp::StorageArchive::decode_from_slice(data.as_slice())?;
             storage
                 .table_attachment
                 .as_mut()
@@ -739,7 +740,7 @@ fn duplicate_body_data_reference(source: &[u8]) -> TestResult<Vec<u8>> {
 
 fn duplicate_current_external_reference(source: &[u8]) -> TestResult<Vec<u8>> {
     let mut decoded =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(source)?.as_slice())?;
+        tsp::PackageMetadata::decode_from_slice(metadata_payload_from_bytes(source)?.as_slice())?;
     let view_state = decoded
         .components
         .iter_mut()
@@ -780,13 +781,14 @@ fn without_view_state(source: &[u8]) -> TestResult<Vec<u8>> {
         DOCUMENT_MEMBER,
         DOCUMENT_IDENTIFIER,
         |_type_, data| {
-            let mut root = tp::DocumentArchive::decode(data.as_slice())?;
+            let mut root = tp::DocumentArchive::decode_from_slice(data.as_slice())?;
             root.super_.view_state = None;
             Ok((DOCUMENT_MESSAGE_TYPE, root.encode_to_vec()))
         },
     )?;
-    let mut decoded =
-        tsp::PackageMetadata::decode(metadata_payload_from_bytes(&rootless)?.as_slice())?;
+    let mut decoded = tsp::PackageMetadata::decode_from_slice(
+        metadata_payload_from_bytes(&rootless)?.as_slice(),
+    )?;
     decoded
         .components
         .retain(|component| component.identifier != 2);

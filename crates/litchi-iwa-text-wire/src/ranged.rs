@@ -588,8 +588,8 @@ pub fn rewrite(
 
 #[cfg(test)]
 mod tests {
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::tswp;
-    use prost::Message;
 
     use super::*;
 
@@ -624,7 +624,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(added.added(), Some(7));
-        let decoded = tswp::StorageArchive::decode(added.payload()).unwrap();
+        let decoded = tswp::StorageArchive::decode_from_slice(added.payload()).unwrap();
         let entries = &decoded.table_smartfield.unwrap().entries;
         assert_eq!(entries.len(), 2);
         assert_eq!(

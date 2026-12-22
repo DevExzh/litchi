@@ -3485,11 +3485,11 @@ mod tests {
 
     use super::*;
     use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::tswp::{
         self, ObjectAttributeTable, object_attribute_table::ObjectAttribute,
     };
     use litchi_iwa_protos::{tp, tsp::Reference};
-    use prost::Message;
 
     struct InterruptedOnce<R> {
         inner: R,

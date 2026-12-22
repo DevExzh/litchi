@@ -2173,11 +2173,11 @@ mod tests {
         Acceleration, Direction, Effect, MosaicType, TextDelivery, TimingCurveSlot,
     };
     use litchi_iwa_common::WireLimits;
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::{
         keynote_slide_transition_codec::{AnimationSnapshot, TransitionSettingsSnapshot},
         kn, tsd, tsp,
     };
-    use prost::Message as _;
 
     fn length_delimited(number: u8, payload: &[u8]) -> Vec<u8> {
         assert!(number < 16 && payload.len() < 128);

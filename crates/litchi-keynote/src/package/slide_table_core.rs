@@ -8162,8 +8162,8 @@ fn charge_archive_inventory(archive: &Archive, budget: &mut Budget) -> Result<()
 #[cfg(test)]
 mod tests {
     use litchi_iwa_core::RawMessage;
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::tsp;
-    use prost::Message as _;
 
     use super::*;
 

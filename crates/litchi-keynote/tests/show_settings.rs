@@ -8,6 +8,7 @@ use litchi_iwa_common::{
     wire::{WireView, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveInfo, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
 use litchi_keynote::{
     OpenOptions, Package, ReadError, Seconds, SemanticLimits, SourceLimits,
@@ -17,7 +18,6 @@ use litchi_keynote::{
         Mode, Patch as ShowSettingsPatch, Settings, Size,
     },
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const SLIDE_NODE_MEMBER: &str = "Index/SlideNodes.iwa";
@@ -1587,7 +1587,8 @@ fn patch_debug_redacts_physical_identity_and_exact_bytes() -> TestResult<()> {
 fn root_reference_and_ownership_metadata_fail_closed() -> TestResult<()> {
     let bytes = package_bytes(NativeSettings::absent(), Malformation::None, 152)?;
     let external = rewrite_root(&bytes, |root, index| {
-        let mut document = kn::DocumentArchive::decode(root.messages[index].data.as_slice())?;
+        let mut document =
+            kn::DocumentArchive::decode_from_slice(root.messages[index].data.as_slice())?;
         document.show.deprecated_is_external = Some(true);
         root.replace_message_preserving_header(
             index,

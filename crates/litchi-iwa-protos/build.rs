@@ -7,11 +7,14 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+#[path = "build/native.rs"]
+mod native;
+
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
 
 use production_codec_guard::{
-    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_PROST_CODEC_MARKERS, has_forbidden_codec_marker,
+    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
     production_codec_source,
 };
 
@@ -290,13 +293,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     enforce_pages_section_projection_provenance(proto_directory, buffa_projection_directory)?;
     enforce_table_info_projection_provenance(proto_directory, buffa_projection_directory)?;
 
-    prost_build::Config::new()
-        .include_file("iwa_protos.rs")
-        .compile_protos(&proto_files, &[proto_directory])?;
+    println!("cargo:rerun-if-changed=build/native.rs");
+    native::generate(proto_directory, &proto_files)?;
 
-    // Keep the archive-header sidecar isolated from format projections. Prost
-    // remains the full-corpus compatibility generator for the public schema
-    // API; Buffa receives only the bounded private header closure here.
+    // Keep the bounded archive-header views independent of the native schema.
     let buffa_archive_header_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-archive-header");
     buffa_build::Config::new()
@@ -1539,7 +1539,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Pages media discovery needs only the audio-only discriminator from the
     // shared MovieArchive. Keep the complete media graph and every unrelated
-    // field on the caller-owned raw/prost compatibility path.
+    // field on the caller-owned raw compatibility path.
     let buffa_pages_media_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-pages-media");
     buffa_build::Config::new()
@@ -2198,9 +2198,8 @@ fn enforce_projection_schema_ratchets(projection_directory: &Path) -> Result<(),
 
 fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // Keep every production Buffa ingress tied to one private generated
-    // module.  Prost remains the compatibility type generator, but no
-    // production codec may decode untrusted bytes through a Prost-owned
-    // message or expose a generated view boundary to downstream crates.
+    // module. Production codecs must not decode untrusted bytes through
+    // owned messages or expose the generated views downstream.
     const CODECS: &[(&str, &str, &str)] = &[
         (
             "src/archive_codec.rs",
@@ -2670,7 +2669,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         if !view_decode_ok
             || !production.contains(generated_marker)
             || !has_exact_private_module_declaration(&lib, private_module_marker)
-            || FORBIDDEN_PROST_CODEC_MARKERS
+            || FORBIDDEN_MESSAGE_MARKERS
                 .iter()
                 .any(|fragment| production.contains(fragment))
             || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -2692,7 +2691,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             || !has_exact_private_module_declaration(&lib, private_module_marker)
             || !production.contains("try_encoded_len")
             || !production.contains("try_encode_bounded")
-            || FORBIDDEN_PROST_CODEC_MARKERS
+            || FORBIDDEN_MESSAGE_MARKERS
                 .iter()
                 .any(|fragment| production.contains(fragment))
             || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -2712,7 +2711,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         if production.contains("decode_lazy_view")
             || production.contains("buffa::")
             || production.contains("buffa_generated")
-            || FORBIDDEN_PROST_CODEC_MARKERS
+            || FORBIDDEN_MESSAGE_MARKERS
                 .iter()
                 .any(|fragment| production.contains(fragment))
             || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -3872,7 +3871,7 @@ optional int32 loop_option = 24;\n\
             .all(|declaration| production_codec.matches(declaration).count() == 1)
         || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
         || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_PROST_CODEC_MARKERS
+        || FORBIDDEN_MESSAGE_MARKERS
             .iter()
             .any(|fragment| production_codec.contains(fragment))
         || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -3961,7 +3960,7 @@ optional ImageAdjustmentsArchive image_adjustments = 14;\n\
             .all(|declaration| production_codec.matches(declaration).count() == 1)
         || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
         || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_PROST_CODEC_MARKERS
+        || FORBIDDEN_MESSAGE_MARKERS
             .iter()
             .any(|fragment| production_codec.contains(fragment))
         || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -4886,7 +4885,7 @@ required string table_name = 8;\n\
         || !discovery_production.contains(
             "crate::buffa_numbers_names_generated::LitchiIwaProjection as names_projection;",
         )
-        || FORBIDDEN_PROST_CODEC_MARKERS
+        || FORBIDDEN_MESSAGE_MARKERS
             .iter()
             .any(|marker| discovery_production.contains(marker))
         || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -8361,7 +8360,7 @@ optional bool pivot_hidden = 4;\n\
             < LAZY_VIEW_DECLARATIONS.len() + DEPENDENCY_LAZY_VIEW_DECLARATIONS.len()
         || rust_code_marker_count(&codec, "decode_view(") != 0
         || has_forbidden_codec_marker(&codec)
-        || FORBIDDEN_PROST_CODEC_MARKERS
+        || FORBIDDEN_MESSAGE_MARKERS
             .iter()
             .any(|fragment| rust_code_marker_count(&codec, fragment) != 0)
         || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
@@ -8418,7 +8417,7 @@ fn enforce_pages_media_projection_provenance(
         || !CODEC_MARKERS
             .iter()
             .all(|marker| production_codec.matches(marker).count() == 1)
-        || FORBIDDEN_PROST_CODEC_MARKERS
+        || FORBIDDEN_MESSAGE_MARKERS
             .iter()
             .any(|fragment| production_codec.contains(fragment))
     {
