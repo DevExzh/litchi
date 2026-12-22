@@ -11,6 +11,20 @@ use litchi_rtf::text::Direction;
 use litchi_rtf::text::{ParagraphFormat, Shading};
 use std::borrow::Cow;
 
+pub(super) fn style(file: &Rtf, id: u16) -> Cow<'_, str> {
+    let styles = file.0.package.styles();
+    if let Some(name) = super::stories::style_name(file, litchi_rtf::style::Kind::Paragraph, id)
+        && !name.is_empty()
+        && name.parse::<u16>().is_err()
+        && !styles
+            .iter()
+            .any(|s| s.is_paragraph_style() && s.id != id && s.name.eq_ignore_ascii_case(name))
+    {
+        return Cow::Borrowed(name);
+    }
+    Cow::Owned(id.to_string())
+}
+
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid RTF paragraph formatting")
 }

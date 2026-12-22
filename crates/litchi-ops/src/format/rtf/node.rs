@@ -611,7 +611,7 @@ impl<'a> Props<'a> {
                     9 => Some(Value::Bool(layout.page_break_before())),
                     10 => format
                         .style()
-                        .map(|id| Value::Text(paragraph_style(doc, id))),
+                        .map(|id| Value::Text(super::paragraph::style(doc, id))),
                     11 => format.list_override().map(|id| Value::Int(i64::from(id))),
                     12 => format
                         .list_level()
@@ -960,20 +960,6 @@ fn cell_spacing(row: &Row<'_>) -> Option<crate::node::Value<'static>> {
         .then_some(crate::node::Value::Int(d.top.value?.into()))
 }
 
-fn paragraph_style(file: &Rtf, id: u16) -> Cow<'_, str> {
-    let styles = file.0.package.styles();
-    if let Some(name) = super::stories::style_name(file, litchi_rtf::style::Kind::Paragraph, id)
-        && !name.is_empty()
-        && name.parse::<u16>().is_err()
-        && !styles
-            .iter()
-            .any(|s| s.is_paragraph_style() && s.id != id && s.name.eq_ignore_ascii_case(name))
-    {
-        return Cow::Borrowed(name);
-    }
-    Cow::Owned(id.to_string())
-}
-
 pub(super) fn paint(value: litchi_rtf::color::Value) -> Option<crate::node::Value<'static>> {
     use crate::value::Color;
     Some(crate::node::Value::Color(match value {
@@ -1084,7 +1070,7 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(self
             .body_paragraph()
             .and_then(|paragraph| paragraph.format().style())
-            .map(|id| paragraph_style(self.doc, id)))
+            .map(|id| super::paragraph::style(self.doc, id)))
     }
 
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
