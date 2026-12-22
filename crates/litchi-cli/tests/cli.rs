@@ -408,7 +408,7 @@ fn markdown_keeps_runless_links_between_cell_runs_on_request() {
 }
 
 #[test]
-fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
+fn markdown_keeps_charts_and_resolves_sheet_pictures() {
     let chart = fixture("microsoft-office/excel/excel-values-formulas-chart.xlsx");
     assert!(
         expect(0, ["markdown", arg(&chart)])
@@ -418,8 +418,110 @@ fn markdown_omits_sheet_placeholders_without_adding_blank_lines() {
     let book = fixture("iwork/numbers/table-relocation-native-resaved.numbers");
     let text = expect(0, ["markdown", arg(&book), "--json"]).json();
     let kept = expect(0, ["markdown", arg(&book), "--keep-empty"]).stdout;
-    assert!(kept.contains("![Image]"));
-    assert_eq!(text, kept.replace("![Image]\n\n", ""));
+    assert!(kept.contains("data:image/jpeg;base64,"));
+    assert_eq!(text, kept);
+}
+
+#[test]
+fn markdown_exports_pictures_with_their_owning_content() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions, ToMarkdown};
+    let options = MarkdownOptions::new();
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_empty = true;
+    for path in [
+        "ooxml/pptx/shapes.pptx",
+        "ole/ppt/ppt_with_png.ppt",
+        "microsoft-office/excel/excel-conditional-drawings.xlsx",
+        "microsoft-office/excel/excel-conditional-drawings.xlsb",
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+        "odf/corpus/writer-images-frames.odt",
+        "odf/odp/text-in-image.odp",
+        "iwork/pages/image-adjustments-native.pages",
+        "iwork/keynote/image-adjustments-native.key",
+        "iwork/numbers/image-adjustments-native.numbers",
+    ] {
+        let file = fixture(path);
+        let input = litchi_ops::open(&file).unwrap();
+        let default = input.to_markdown().ok();
+        assert!(
+            !default
+                .as_deref()
+                .is_some_and(|md| md.contains("data:image/")),
+            "{path}"
+        );
+        let output = input.export_markdown(&options, &export).unwrap();
+        assert!(!output.assets.is_empty(), "{path}: {}", output.text);
+        for (name, data) in &output.assets {
+            assert!(
+                !data.is_empty() && output.text.contains(&format!("(<{name}>")),
+                "{path}"
+            );
+        }
+        assert_eq!(default, input.to_markdown().ok(), "{path}");
+        let memory = litchi_ops::open_bytes(std::fs::read(file).unwrap()).unwrap();
+        let other = memory.export_markdown(&options, &export).unwrap();
+        assert_eq!(output.text, other.text, "{path}");
+        assert!(output.assets == other.assets, "{path}");
+    }
+}
+
+#[test]
+fn markdown_exports_sheet_images_and_skips_unresolved_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("picture.fods");
+    std::fs::write(&file, br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="First"><table:shapes>
+    <draw:frame><draw:image><office:binary-data>iVBORw0KGgo=</office:binary-data></draw:image></draw:frame>
+    <draw:frame><draw:image xlink:href="https://example.org/logo.png"/></draw:frame>
+    </table:shapes></table:table><table:table table:name="Second"/></office:spreadsheet></office:body></office:document>"#).unwrap();
+    let shown = expect(0, ["markdown", arg(&file)]).stdout;
+    assert!(
+        shown.contains("data:image/png;base64,iVBORw0KGgo="),
+        "{shown}"
+    );
+    assert!(shown.find("data:").unwrap() < shown.find("Second").unwrap());
+    assert!(!shown.contains("![Image]"));
+    assert!(
+        expect(0, ["markdown", arg(&file), "--keep-empty"])
+            .stdout
+            .contains("![Image]")
+    );
+}
+
+#[test]
+fn markdown_exports_rtf_metafiles_inline_and_packed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("picture.rtf");
+    let wmf = std::fs::read(fixture("images/wmf/santa.wmf")).unwrap();
+    let hex = wmf.iter().fold(String::new(), |mut text, byte| {
+        use std::fmt::Write;
+        write!(text, "{byte:02x}").unwrap();
+        text
+    });
+    std::fs::write(
+        &file,
+        format!(r"{{\rtf1 A{{\pict\wmetafile8 {hex}}}B{{\*\shppict{{\pict\wmetafile8 {hex}}}}}{{\nonshppict{{\pict\pngblip 89504e470d0a1a0a}}}}C}}"),
+    )
+    .unwrap();
+    let raw = expect(0, ["markdown", arg(&file), "--no-convert-images"]).stdout;
+    assert!(raw.starts_with("A![](<data:image/x-wmf;base64,") && raw.ends_with(">)C\n\n"));
+    let out = dir.path().join("report.zip");
+    let result = expect(0, ["markdown", arg(&file), "-o", arg(&out), "--json"]).json();
+    assert_eq!(result["assets"], 1);
+    let zip = soapberry_zip::ZipArchive::from_slice(std::fs::read(out).unwrap()).unwrap();
+    let mut entries = zip.entries();
+    let header = entries.next_entry().unwrap().unwrap();
+    let entry = zip.get_entry(header.wayfinder()).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::DeflateDecoder::new(entry.data()),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(
+        text,
+        "A![](<assets/image1.svg>)B![](<assets/image1.svg>)C\n\n"
+    );
 }
 
 #[test]

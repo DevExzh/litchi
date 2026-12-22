@@ -101,7 +101,10 @@ directory already exists. By default, an existing output file or loose
 output file and only the images it writes in `assets/`. It refuses symbolic
 links at the directory or file destinations.
 
-- DOC and DOCX supply image bytes. The CLI converts PICT, WMF and EMF
+- Embedded pictures are included from DOC, DOCX, RTF, ODT and Pages bodies,
+  PPT, PPTX, ODP and Keynote slides, and XLS, XLSX, XLSB, ODS and Numbers
+  sheets. The CLI never fetches linked image files.
+- The CLI converts PICT, WMF and EMF
   (including EMF+) to SVG for vector drawings or PNG for bitmap-only images.
   Failed conversions keep the original image. Use `--no-convert-images`
   to keep all original formats. Exported DOC WMF files include their
