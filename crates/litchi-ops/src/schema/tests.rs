@@ -22,12 +22,16 @@ fn aliased_tables_are_exported() {
     // Every aliased registry table, with an element that writes through it.
     // A table declared with aliases must add its arm to `prop_aliases` and
     // its row here.
-    let tables: [(&str, &[PropAlias]); 5] = [
+    let tables: [(&str, &[PropAlias]); 6] = [
         ("workbook", &WORKBOOK_WRITE_TABLE.prop_aliases()),
         ("cell", &CELL_WRITE_TABLE.prop_aliases()),
         ("range", &CELL_WRITE_TABLE.prop_aliases()),
         ("row", &ROW_WRITE_TABLE.prop_aliases()),
         ("col", &COLUMN_WRITE_TABLE.prop_aliases()),
+        (
+            "sparkline",
+            &crate::format::xlsx::SPARKLINE_TABLE.prop_aliases(),
+        ),
     ];
     let xlsx = schema(FileFormat::Xlsx);
     for (element, aliases) in tables {

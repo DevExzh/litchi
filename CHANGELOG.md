@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
+- XLSX users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - XLSB users can add formatted cells without overwriting values or formulas, set worksheet direction, and edit document properties at the workbook root.
 - XLSB users can resize, hide and group individual rows and columns, fit columns to text, set column number formats and change workbook calculation settings and the date system.
@@ -795,6 +796,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX Markdown preserves nesting and numbering across empty bullets, removes note separator tabs, protects indented prose and groups consecutive paragraphs of the same code style in one fence.
 - Markdown export keeps visible DOCX code and list markers, and places spaces outside bold, italic and strikethrough delimiters.
 - Exact MATCH, VLOOKUP and HLOOKUP searches and wildcard mode in XMATCH and XLOOKUP now honor Excel text wildcards and tilde escapes. COUNTIF and SUMIF criteria also recognize `~~` as a literal tilde.
+- XLSX cell edits preserve sparkline date ranges on the same worksheet.
 - XLSX `Edit::put_hyperlink` and `Edit::remove_hyperlink` can target worksheets created in the same edit. `Edit::sheet` selects only source worksheets. Hyperlink patches reflect sheet renames.
 - When several styles of the same type are marked as default in a DOCX `stylesWithEffects` part, `get_default` now returns the last one in document order.
 - PPTX edits and slide copies avoid case-insensitive part name collisions for pictures, sounds, themes, charts and embedded objects. XLSX charts and numbered OPC parts, including signatures, follow the same rule.
