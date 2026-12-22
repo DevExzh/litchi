@@ -2486,6 +2486,10 @@ fn slide_size(width: i64, height: i64) -> Option<&'static str> {
 }
 
 impl<'a> Props<'a> {
+    pub(crate) fn omitted_paint(&self) -> bool {
+        matches!(&self.kind,PropKind::Shape(props) if props.visual.omitted_paint)
+    }
+
     /// The value of the property at `index` of the node's table, if set.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {

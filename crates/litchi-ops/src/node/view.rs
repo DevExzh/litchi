@@ -464,6 +464,11 @@ impl<'a> Source<'a> {
     allow(dead_code, reason = "constructed by the format adapters")
 )]
 impl<'a> Format<'a> {
+    #[cfg(feature = "pptx")]
+    pub(crate) fn omitted_pptx_paint(&self) -> bool {
+        matches!(&self.source,Source::Pptx(props) if props.omitted_paint())
+    }
+
     /// The entries of `source` for a kind whose property table is `props`.
     pub(crate) const fn new(props: &'static [PropSpec], source: Source<'a>) -> Self {
         Self {
