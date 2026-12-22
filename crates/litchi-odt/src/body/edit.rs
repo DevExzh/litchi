@@ -227,6 +227,7 @@ struct NodeEdit {
     paragraph_properties: Option<ParagraphPropertyUpdate>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
+    update_headers: bool,
     /// Raw replacement of the whole element (move source, swap).
     replacement: Option<Replacement>,
 }
@@ -1885,9 +1886,11 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     let node_edits = std::mem::take(&mut edits.nodes);
-    table::headers(body, &node_edits, &mut splices)?;
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
+        if edit.update_headers {
+            table::headers(target, &node_edits, &mut splices)?;
+        }
         let expansion = edits.expansions.remove(id);
         node_splices(
             body,

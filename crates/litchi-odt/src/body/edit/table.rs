@@ -327,6 +327,13 @@ impl BodyEdits {
             }
         }
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
+        if updates.iter().any(|(k, _)| *k == TableProperty::Header) {
+            let parent = target
+                .parent()
+                .filter(|n| n.kind() == Kind::Table)
+                .ok_or_else(|| invalid("missing ODT table"))?;
+            self.edit_mut(parent.id()).update_headers = true;
+        }
         let staged = &mut self.edit_mut(id).table;
         for (key, value) in updates {
             staged.retain(|(k, _)| k != key);
@@ -349,6 +356,7 @@ static PADDING: [TableProperty; 4] = [
     TableProperty::PaddingRight,
 ];
 
+#[inline(never)]
 pub(super) fn format(
     target: Node<'_>,
     updates: &[(TableProperty, String)],
@@ -452,6 +460,7 @@ pub(super) fn format(
 }
 
 impl StyleAllocator {
+    #[inline(never)]
     fn table_style(
         &mut self,
         body: Body<'_>,
@@ -463,7 +472,7 @@ impl StyleAllocator {
         let mut key = format!("{family}\0{}", base.unwrap_or_default());
         for (ns, local, value) in changes {
             key.push('\0');
-            key.push(*ns as u8 as char);
+            key.push(char::from(*ns as u8));
             key.push_str(local);
             if let Some(value) = value {
                 key.push('=');
@@ -530,6 +539,7 @@ impl StyleAllocator {
 
 // Split a repeated declaration into individual columns. Keep unrelated attributes,
 // including default cell styles, and remove obsolete proportional widths.
+#[cold]
 fn columns(
     table: Node<'_>,
     widths: &str,
@@ -610,94 +620,81 @@ fn columns(
 }
 
 // Move only the wrapper tags, leaving row contents and concurrent cell edits alone.
+#[cold]
 pub(super) fn headers(
-    body: Body<'_>,
+    table: Node<'_>,
     nodes: &super::BTreeMap<u32, super::NodeEdit>,
     out: &mut Vec<Splice>,
 ) -> Result<()> {
-    let mut tables = Vec::new();
-    for (&id, edit) in nodes {
-        if edit.table.iter().any(|(k, _)| *k == TableProperty::Header) {
-            let parent = node(body, NodeId(id))?
-                .parent()
-                .ok_or_else(|| invalid("missing ODT table"))?;
-            tables.push(parent.id().0);
+    let body = table.body();
+    let p = body.prefixes();
+    let content = &body.content()[table.content_range()];
+    let start = table.content_range().start;
+    let mut last = None;
+    let mut ended = false;
+    for row in table.children().filter(|c| c.kind() == Kind::Row) {
+        let header = nodes
+            .get(&row.id().0)
+            .and_then(|e| e.table.iter().find(|(k, _)| *k == TableProperty::Header))
+            .map_or(body.data(row.id()).header_row, |(_, v)| v == "true");
+        if header {
+            if ended {
+                return Err(invalid("ODT header rows must form a leading group"));
+            }
+            last = Some(row.range().end);
+        } else {
+            ended = true;
         }
     }
-    let p = body.prefixes();
-    tables.sort_unstable();
-    tables.dedup();
-    for id in tables {
-        let table = node(body, NodeId(id))?;
-        let content = &body.content()[table.content_range()];
-        let start = table.content_range().start;
-        let mut last = None;
-        let mut ended = false;
-        for row in table.children().filter(|c| c.kind() == Kind::Row) {
-            let header = nodes
-                .get(&row.id().0)
-                .and_then(|e| e.table.iter().find(|(k, _)| *k == TableProperty::Header))
-                .map_or(body.data(row.id()).header_row, |(_, v)| v == "true");
-            if header {
-                if ended {
-                    return Err(invalid("ODT header rows must form a leading group"));
-                }
-                last = Some(row.range().end);
-            } else {
-                ended = true;
+    let mut wrapper = None;
+    let mut first = None;
+    for (name, range) in direct_children(content)? {
+        if p.is(name.as_bytes(), Ns::Table, "table-header-rows") {
+            if wrapper.is_some() || first.is_some() {
+                return Err(invalid("expected one leading ODT header group"));
             }
+            wrapper = Some(range);
+        } else if p.is(name.as_bytes(), Ns::Table, "table-row") {
+            first.get_or_insert(start + range.start);
+        } else if p.is(name.as_bytes(), Ns::Table, "table-row-group")
+            || p.is(name.as_bytes(), Ns::Table, "table-rows")
+        {
+            return Err(invalid("grouped ODT rows cannot change header membership"));
         }
-        let mut wrapper = None;
-        let mut first = None;
-        for (name, range) in direct_children(content)? {
-            if p.is(name.as_bytes(), Ns::Table, "table-header-rows") {
-                if wrapper.is_some() || first.is_some() {
-                    return Err(invalid("expected one leading ODT header group"));
-                }
-                wrapper = Some(range);
-            } else if p.is(name.as_bytes(), Ns::Table, "table-row") {
-                first.get_or_insert(start + range.start);
-            } else if p.is(name.as_bytes(), Ns::Table, "table-row-group")
-                || p.is(name.as_bytes(), Ns::Table, "table-rows")
-            {
-                return Err(invalid("grouped ODT rows cannot change header membership"));
-            }
-        }
-        let tag = format!("<{}:table-header-rows>", p.prefix(Ns::Table));
-        if let Some(range) = wrapper {
-            let raw = &content[range.clone()];
-            let open =
-                xml::tag_end(raw.as_bytes(), 0).ok_or_else(|| invalid("invalid ODT header"))?;
-            let close = raw
-                .rfind("</")
-                .ok_or_else(|| invalid("invalid ODT header"))?;
-            if last.is_none() {
-                out.push(Splice {
-                    range: start + range.start..start + range.start + open,
-                    bytes: String::new(),
-                    start_tag: false,
-                });
-            }
+    }
+    let tag = format!("<{}:table-header-rows>", p.prefix(Ns::Table));
+    if let Some(range) = wrapper {
+        let raw = &content[range.clone()];
+        let open = xml::tag_end(raw.as_bytes(), 0).ok_or_else(|| invalid("invalid ODT header"))?;
+        let close = raw
+            .rfind("</")
+            .ok_or_else(|| invalid("invalid ODT header"))?;
+        if last.is_none() {
             out.push(Splice {
-                range: start + range.start + close..start + range.end,
+                range: start + range.start..start + range.start + open,
                 bytes: String::new(),
                 start_tag: false,
             });
-        } else if last.is_some() {
-            let at = first.ok_or_else(|| invalid("expected an ODT row"))?;
-            out.push(Splice {
-                range: at..at,
-                bytes: tag.clone(),
-                start_tag: true,
-            });
         }
-        if let Some(at) = last {
-            out.push(Splice {
-                range: at..at,
-                bytes: end_tag(&tag),
-                start_tag: false,
-            });
-        }
+        out.push(Splice {
+            range: start + range.start + close..start + range.end,
+            bytes: String::new(),
+            start_tag: false,
+        });
+    } else if last.is_some() {
+        let at = first.ok_or_else(|| invalid("expected an ODT row"))?;
+        out.push(Splice {
+            range: at..at,
+            bytes: tag.clone(),
+            start_tag: true,
+        });
+    }
+    if let Some(at) = last {
+        out.push(Splice {
+            range: at..at,
+            bytes: end_tag(&tag),
+            start_tag: false,
+        });
     }
     Ok(())
 }

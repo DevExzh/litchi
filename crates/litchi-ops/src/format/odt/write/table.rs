@@ -54,6 +54,7 @@ pub(super) struct Update {
 }
 
 impl Update {
+    #[inline(never)]
     pub(super) fn push(
         &mut self,
         kind: Kind,
@@ -149,6 +150,7 @@ impl Update {
 
     // ODF has no table-wide padding or border. Apply each edge to the
     // adjacent cell styles, stopping at the outer table's own rows.
+    #[cold]
     pub(super) fn cells(
         &self,
         table: LeafNode<'_>,
