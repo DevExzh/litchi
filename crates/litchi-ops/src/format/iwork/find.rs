@@ -203,14 +203,13 @@ impl Search<'_> {
     #[cfg(any(feature = "pages", feature = "keynote"))]
     pub(super) fn cell(&mut self, node: &super::Node<'_>) -> Result<Option<String>> {
         let value = node.item().text().unwrap_or_default();
-        match node
+        if node
             .item()
             .value("type")
             .and_then(crate::node::Value::as_str)
+            == Some("text")
         {
-            Some("text") => return Ok(self.rewrite(value)?.map(|change| change.text)),
-            Some("formula") => self.fixed(value)?,
-            _ => {},
+            return Ok(self.rewrite(value)?.map(|change| change.text));
         }
         Ok(None)
     }

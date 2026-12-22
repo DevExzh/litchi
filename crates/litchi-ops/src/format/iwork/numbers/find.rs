@@ -1,7 +1,7 @@
 use super::super::find::{Scope, Search, record};
 use super::{
-    CellValue, Chain, Change, Commit, FormulaCachedValue, Input, Iwork, Kind, Owner, Package,
-    Result, TargetArg, Targets, commit::commit_table, targets,
+    CellValue, Chain, Change, Commit, Input, Iwork, Kind, Owner, Package, Result, TargetArg,
+    Targets, commit::commit_table, targets,
 };
 
 /// Walk the sparse cell stores once, even for a selector naming many cells.
@@ -42,8 +42,6 @@ pub(in crate::format::iwork) fn find(
                         changes.push(Change::set(at, input));
                         matches.push((at, change.spans));
                     }
-                } else if let Some(FormulaCachedValue::Text(text)) = cell.formula_cache() {
-                    search.fixed(text)?;
                 }
             }
             if !changes.is_empty() {

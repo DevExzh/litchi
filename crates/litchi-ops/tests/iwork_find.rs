@@ -174,18 +174,28 @@ fn title_body_and_notes_share_one_patch() {
 
 #[cfg(feature = "numbers")]
 #[test]
-fn cached_formula_match_refuses_the_whole_edit() {
+fn cached_formula_matches_are_skipped() {
     let file = read("numbers/formula-events-native.numbers");
     let before = file.to_bytes().unwrap();
     assert_eq!(
-        file.replace("/", "北京", "final").unwrap_err().code(),
-        Code::UnsupportedCapability
+        file.replace("/", "北京", "final")
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
     );
     assert_eq!(file.to_bytes().unwrap(), before);
     assert_eq!(
         file.replace("/", "Sheet", "X").unwrap().to_bytes().unwrap(),
         before
     );
+    let file = read("numbers/literal-if.numbers");
+    let result = file.replace("/", "e", "X").unwrap();
+    assert_eq!(
+        text(&file, "/sheet[1]/table[1]/C2"),
+        text(&result, "/sheet[1]/table[1]/C2")
+    );
+    assert_eq!(text(&result, "/sheet[1]/table[1]/F2"), "rXady");
 }
 
 #[cfg(feature = "pages")]
