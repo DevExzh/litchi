@@ -668,3 +668,21 @@ fn title_writes_cover_all_scripts_in_a_single_style() {
         .must();
     assert_eq!(title_size(&same_size), "14pt");
 }
+
+#[test]
+fn title_replacement_keeps_equal_font_keys_in_the_same_script_a_noop() {
+    let file = with_part(XML, false);
+    let text_only = file.set(ROOT, props! {Key::wire("title")=>"Other"}).must();
+    let mixed = file
+        .set(
+            ROOT,
+            props! {
+                Key::wire("title.color")=>"#595959",
+                Key::wire("title.font")=>"Calibri",
+                Key::wire("title.size")=>"14pt",
+                Key::wire("title")=>"Other"
+            },
+        )
+        .must();
+    assert!(mixed.to_bytes().must() == text_only.to_bytes().must());
+}

@@ -212,7 +212,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
 // Leave non-terminating fractions and very small intervals at full precision.
 fn decimal_step(step: f64) -> f64 {
     let mut scale = 1.;
-    for _ in 0..=15 {
+    while scale <= 1e15 {
         let scaled = step * scale;
         let nearest = scaled.round();
         if scaled.abs() >= 1e15 {
@@ -237,7 +237,6 @@ fn keys(axis: Option<usize>) -> (&'static [PropSpec], &'static [Key]) {
 pub(crate) struct Model {
     root: Element,
     axes: Vec<&'static str>,
-    initial_span: bool,
 }
 
 impl Model {
@@ -260,22 +259,7 @@ impl Model {
                 );
             }
         }
-        let initial_span = if let Some(p) = root
-            .children_of_kind(Kind::Title)
-            .next()
-            .and_then(|t| t.children().first())
-        {
-            !p.children().is_empty()
-                && (p.text().trim().is_empty()
-                    || Document::parse(xml.as_bytes())?.starts_with_span())
-        } else {
-            false
-        };
-        Ok(Self {
-            root,
-            axes,
-            initial_span,
-        })
+        Ok(Self { root, axes })
     }
 
     pub(crate) fn axes(&self) -> &[&'static str] {
@@ -331,7 +315,7 @@ impl Model {
             el.children_of_kind(Kind::Grid)
                 .any(|g| g.attribute(Some(ns::CHARTNS), "class").unwrap_or("major") == name)
         };
-        let attr = |key| style_value(doc, el, key, self.initial_span);
+        let attr = |key| style_value(doc, el, key);
         let flag = |key| attr(key).is_some_and(|s| s == "true" || s == "1");
         Some(match k {
             Role => self.axes[axis?].into(),
@@ -349,12 +333,8 @@ impl Model {
             Log if flag(k) => Value::number(10.)?,
             Log | Legend => return None,
             Visible => {
-                let visible = |e| {
-                    !matches!(
-                        style_value(doc, e, Visible, false).as_deref(),
-                        Some("false" | "0")
-                    )
-                };
+                let visible =
+                    |e| !matches!(style_value(doc, e, Visible).as_deref(), Some("false" | "0"));
                 let value = visible(el);
                 if axis.is_none() && visible(self.element(None, CatTitle)?) != value {
                     return None;
@@ -460,10 +440,12 @@ fn admit(
     let mut changes = vec![None; table.len()];
     for (name, value) in props.iter() {
         let name = name.as_str();
-        let name = match name.to_ascii_lowercase().as_str() {
-            "htitle" => "catTitle",
-            "vtitle" => "axisTitle",
-            _ => name,
+        let name = if name.eq_ignore_ascii_case("htitle") {
+            "catTitle"
+        } else if name.eq_ignore_ascii_case("vtitle") {
+            "axisTitle"
+        } else {
+            name
         };
         let i = table
             .iter()
@@ -493,6 +475,7 @@ fn admit(
     // Compare the whole request against the immutable read projection.
     // Duplicate detection has already run, including for aliases.
     let mut replacing = false;
+    let mut new_script = false;
     for (i, slot) in changes.iter_mut().enumerate() {
         if slot.is_none() {
             continue;
@@ -500,10 +483,11 @@ fn admit(
         if matches!(fields[i], Font | Size | Bold | Color) {
             // A new title can change scripts. An explicitly requested font
             // must then apply to the new text even if the old font matched.
-            if replacing {
+            if !replacing {
+                style::check_runs(title).map_err(|e| e.with_property_wire(table[i].name))?;
+            } else if new_script && fields[i] != Color {
                 continue;
             }
-            style::check_runs(title).map_err(|e| e.with_property_wire(table[i].name))?;
         }
         if let (Some(next), Some(old)) = (slot.as_ref(), values[i].as_ref())
             && encode(fields[i], Some(old.as_scalar())).as_ref().ok() == Some(next)
@@ -511,6 +495,11 @@ fn admit(
             *slot = None;
         } else if fields[i] == Title {
             replacing = true;
+            new_script = slot.as_deref().map(style::script)
+                != values[i]
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(style::script);
         }
     }
     let [min, max, major, minor, log] = [Min, Max, Major, Minor, Log].map(|key| {
@@ -626,6 +615,7 @@ impl Model {
             .map_err(|_| invalid())
     }
 
+    #[inline(never)]
     fn apply(&self, draft: &mut Draft<'_>, axis: Option<usize>, k: Key, v: &str) -> Result<()> {
         let elem = self.element(axis, k);
         let title = matches!(k, Font | Size | Bold | Color);
@@ -697,13 +687,7 @@ impl Model {
                     Some(style) => style,
                     None => {
                         let resolved = if title {
-                            writable_title_style(
-                                &mut draft.xml,
-                                elem,
-                                draft.title,
-                                self.initial_span,
-                                k,
-                            )
+                            writable_title_style(&mut draft.xml, elem, draft.title, k)
                         } else {
                             writable_style(&mut draft.xml, &path()?, elem, k, 1)
                         };

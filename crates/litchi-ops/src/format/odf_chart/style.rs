@@ -43,7 +43,8 @@ pub(super) fn script_attributes(key: Key) -> Option<&'static [&'static str; 3]> 
     )
 }
 
-fn script(text: &str) -> usize {
+#[inline(never)]
+pub(super) fn script(text: &str) -> usize {
     match text.chars().find(|c| c.is_alphabetic()).map(u32::from) {
         Some(
             0x1100..=0x11ff
@@ -73,6 +74,7 @@ fn style_ref(el: &Element) -> Option<&str> {
     el.attribute(Some(namespace), "style-name")
 }
 
+#[inline(never)]
 fn style(doc: &Document<'_>, el: &Element) -> Option<(usize, usize)> {
     let name = style_ref(el)?;
     let family = if el.namespace_uri() == Some(ns::TEXTNS) {
@@ -98,14 +100,9 @@ fn group(key: Key) -> &'static str {
 }
 
 #[inline(never)]
-pub(super) fn style_value(
-    doc: &Document<'_>,
-    el: &Element,
-    key: Key,
-    initial_span: bool,
-) -> Option<String> {
-    let run = if initial_span && el.kind() == litchi_odf_common::chart::Kind::Title {
-        span(el)
+pub(super) fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
+    let run = if matches!(key, Font | Size | Bold | Color) {
+        span(el).filter(|_| el.children()[0].text().trim().is_empty() || doc.starts_with_span())
     } else {
         None
     };
@@ -136,6 +133,7 @@ pub(super) fn style_value(
     None
 }
 
+#[inline(never)]
 pub(super) fn set_title(
     xml: &mut Vec<u8>,
     parent: &str,
@@ -215,6 +213,7 @@ fn style_path(ordinal: usize) -> String {
 }
 
 // Prefer the current style's ordinal. Producer names are data, never XPath.
+#[inline(never)]
 pub(super) fn writable_style(
     xml: &mut Vec<u8>,
     owner: &str,
@@ -318,7 +317,6 @@ pub(super) fn writable_title_style(
     xml: &mut Vec<u8>,
     title: Option<&Element>,
     replacement: Option<&str>,
-    initial_span: bool,
     key: Key,
 ) -> Result<String> {
     if replacement.map_or(title.is_none(), str::is_empty) {
@@ -328,7 +326,10 @@ pub(super) fn writable_title_style(
         if t.children().len() > 1 {
             return Err(unsupported("a chart title must have a single paragraph"));
         }
-        if initial_span && let Some(first) = span(t).filter(|e| style_ref(e).is_some()) {
+        if let Some(first) = span(t).filter(|e| style_ref(e).is_some())
+            && (t.children()[0].text().trim().is_empty()
+                || Document::parse(xml)?.starts_with_span())
+        {
             let count = if replacement.is_some() {
                 1
             } else {
