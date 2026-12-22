@@ -20,6 +20,11 @@ litchi-docx = { workspace = true }
 litchi-simd = { workspace = true }
 xml-minifier = { workspace = true }
 
+[[bin]]
+name = "matched_xlsb"
+path = "src/bin/matched_xlsb.rs"
+test = false
+
 [[bench]]
 name = "matched_docx"
 harness = false

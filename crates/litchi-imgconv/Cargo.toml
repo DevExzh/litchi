@@ -30,7 +30,7 @@ tempfile = { workspace = true }
 
 # The Linux font discovery test compares include resolution with fontdb.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-fontconfig-parser = { version = "=0.5.9", default-features = false }
+fontconfig-parser = { version = "0.5", default-features = false }
 
 [lints]
 workspace = true

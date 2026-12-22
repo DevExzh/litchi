@@ -73,10 +73,7 @@ runtime_detection = [
     "zlib-rs?/std",
     "crc32fast?/std",
 ]
-rust_backend = [
-    "miniz_oxide",
-    "any_impl",
-]
+rust_backend = ["zlib-rs"]
 zlib = [
     "any_c_zlib",
     "libz-sys",
