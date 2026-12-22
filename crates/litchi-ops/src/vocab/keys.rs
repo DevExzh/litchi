@@ -159,7 +159,7 @@ pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
 /// `behindDoc` (bool, read only): shape in doc, docx, rtf.
 pub const BEHIND_DOC: PropKey<bool> = PropKey::new("behindDoc");
 
-/// `behindText` (bool, read only): picture, shape in docx.
+/// `behindText` (bool): picture, shape in docx.
 pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
 /// `binCount` (int): chart in docx, pptx, xlsx.
@@ -288,7 +288,7 @@ pub const CACHE_SAVED: PropKey<bool> = PropKey::new("cacheSaved");
 /// `cantSplit` (bool): row in docx, rtf.
 pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
 
-/// `caps` (bool): paragraph, run, style in doc, docx, odm, odt, oth, rtf.
+/// `caps` (bool): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
 /// `caption` (string): slicer, table in docx, xlsb, xlsx.
@@ -447,16 +447,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number): picture in ppt, pptx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number): picture in ppt, pptx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number): picture in ppt, pptx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number): picture in ppt, pptx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -777,10 +777,10 @@ pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 /// `gutterAtTop` (bool): document in docx.
 pub const GUTTER_AT_TOP: PropKey<bool> = PropKey::new("gutterAtTop");
 
-/// `hAlign` (string, read only): picture, shape in docx.
+/// `hAlign` (string): picture, shape in docx.
 pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
-/// `hPosition` (length, read only): picture, shape in docx.
+/// `hPosition` (length): picture, shape in docx.
 pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
 /// `hanging` (int): level in doc, docx, odm, odt, oth.
@@ -870,7 +870,7 @@ pub const ITEMS: PropKey<List> = PropKey::new("items");
 /// `keepAspect` (bool): group in ppt.
 pub const KEEP_ASPECT: PropKey<bool> = PropKey::new("keepAspect");
 
-/// `keepLines` (bool): paragraph, style in doc, docx, rtf.
+/// `keepLines` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -1386,7 +1386,7 @@ pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 /// `relId` (string, read only): ole, picture in docx.
 pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
-/// `relativeHeight` (int, read only): picture, shape in docx.
+/// `relativeHeight` (int): picture, shape in docx.
 pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
 /// `removeDateAndTime` (bool): document in docx.
@@ -1647,7 +1647,7 @@ pub const SLOT: PropKey<i64> = PropKey::new("slot");
 /// `smallCaps` (bool): style in doc, docx, rtf.
 pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
 
-/// `smallcaps` (bool): paragraph, run in doc, docx, odm, odt, oth, rtf.
+/// `smallcaps` (bool): heading, paragraph, run in doc, docx, odm, odt, oth, rtf.
 pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
 /// `smooth` (bool): chart, series in docx, pptx, xlsb, xlsx.
@@ -1740,13 +1740,13 @@ pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 /// `subject` (string): document, drawing, metadata, presentation, workbook in docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
-/// `subscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `subscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
 /// `subtitle` (string): chart in odc.
 pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
 
-/// `superscript` (bool): cell, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `superscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
 /// `suppressAutoHyphens` (bool): paragraph, style in doc, docx.
@@ -1857,7 +1857,7 @@ pub const UPDATE_FIELDS: PropKey<bool> = PropKey::new("updateFields");
 /// `url` (string): hyperlink in doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
 pub const URL: PropKey<Text> = PropKey::new("url");
 
-/// `vPosition` (length, read only): picture, shape in docx.
+/// `vPosition` (length): picture, shape in docx.
 pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
 /// `valAxisLine` (string): chart in docx, pptx, xlsb, xlsx.
@@ -1902,7 +1902,7 @@ pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 /// `wBefore` (string, read only): row in docx.
 pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
-/// `widowControl` (bool): paragraph, style in doc, docx, rtf.
+/// `widowControl` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
 /// `wordWrap` (bool): paragraph, style in doc, docx.
@@ -4233,6 +4233,74 @@ pub mod document {
     /// `extended.words` (int, read only), scoped to the `document` element.
     /// Declared by docx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `theme.color.accent1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
+
+    /// `theme.color.accent2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
+
+    /// `theme.color.accent3` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
+
+    /// `theme.color.accent4` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
+
+    /// `theme.color.accent5` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
+
+    /// `theme.color.accent6` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
+
+    /// `theme.color.dk1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
+
+    /// `theme.color.dk2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
+
+    /// `theme.color.folHlink` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
+
+    /// `theme.color.hlink` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+
+    /// `theme.color.lt1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
+
+    /// `theme.color.lt2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
+
+    /// `theme.colorScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
+    /// `theme.font.major.latin` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
+
+    /// `theme.fontScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 }
 
 /// The `drawing.*` properties.
@@ -5035,6 +5103,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
+    /// `caps` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const CAPS: PropKey<bool> = PropKey::new("caps");
+
     /// `color` (color), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
@@ -5058,6 +5130,10 @@ pub mod heading {
     /// `italic` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `keepLines` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
     /// `keepNext` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
@@ -5087,6 +5163,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
+    /// `smallcaps` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
+
     /// `spaceAfter` (length), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
@@ -5103,6 +5183,14 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
+    /// `subscript` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
     /// `text` (string), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
@@ -5110,6 +5198,10 @@ pub mod heading {
     /// `underline` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+
+    /// `widowControl` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 }
 
 /// The `headingFont.*` properties.
@@ -6365,7 +6457,7 @@ pub mod paragraph {
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `caps` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `paragraph` element.
@@ -6433,7 +6525,7 @@ pub mod paragraph {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `keepLines` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 
     /// `keepNext` (bool), scoped to the `paragraph` element.
@@ -6553,7 +6645,7 @@ pub mod paragraph {
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `smallcaps` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
     /// `snapToGrid` (bool), scoped to the `paragraph` element.
@@ -6605,11 +6697,11 @@ pub mod paragraph {
     pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
     /// `subscript` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `suppressAutoHyphens` (bool), scoped to the `paragraph` element.
@@ -6661,7 +6753,7 @@ pub mod paragraph {
     pub const VERT_ALIGN: PropKey<tokens::paragraph::VertAlign> = PropKey::new("vertAlign");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
 
     /// `wordWrap` (bool), scoped to the `paragraph` element.
@@ -6909,15 +7001,15 @@ pub mod picture {
     /// Declared by doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
-    /// `anchor` (string), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// `anchor` (bool | string), scoped to the `picture` element.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `anchorMode` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 
-    /// `behindText` (bool, read only), scoped to the `picture` element.
+    /// `behindText` (bool), scoped to the `picture` element.
     /// Declared by docx.
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
@@ -6941,20 +7033,20 @@ pub mod picture {
     /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-    /// `cropBottom` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropBottom` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-    /// `cropLeft` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropLeft` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-    /// `cropRight` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropRight` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-    /// `cropTop` (number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// `cropTop` (number | string), scoped to the `picture` element.
+    /// Declared by docx, ppt, pptx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool, read only), scoped to the `picture` element.
@@ -6997,15 +7089,15 @@ pub mod picture {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-    /// `hAlign` (string, read only), scoped to the `picture` element.
+    /// `hAlign` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
-    /// `hPosition` (length, read only), scoped to the `picture` element.
+    /// `hPosition` (length), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
-    /// `hRelative` (string, read only), scoped to the `picture` element.
+    /// `hRelative` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const H_RELATIVE: PropKey<Text> = PropKey::new("hRelative");
 
@@ -7045,7 +7137,7 @@ pub mod picture {
     /// Declared by docx.
     pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
-    /// `relativeHeight` (int, read only), scoped to the `picture` element.
+    /// `relativeHeight` (int), scoped to the `picture` element.
     /// Declared by docx.
     pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
@@ -7085,15 +7177,15 @@ pub mod picture {
     /// Declared by rtf.
     pub const TYPE: PropKey<tokens::picture::Type> = PropKey::new("type");
 
-    /// `vAlign` (string, read only), scoped to the `picture` element.
+    /// `vAlign` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_ALIGN: PropKey<Text> = PropKey::new("vAlign");
 
-    /// `vPosition` (length, read only), scoped to the `picture` element.
+    /// `vPosition` (length), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
-    /// `vRelative` (string, read only), scoped to the `picture` element.
+    /// `vRelative` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const V_RELATIVE: PropKey<Text> = PropKey::new("vRelative");
 
@@ -7101,7 +7193,7 @@ pub mod picture {
     /// Declared by doc, docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
-    /// `wrap` (string, read only), scoped to the `picture` element.
+    /// `wrap` (string), scoped to the `picture` element.
     /// Declared by docx.
     pub const WRAP: PropKey<Text> = PropKey::new("wrap");
 
@@ -8402,7 +8494,7 @@ pub mod run {
     /// Declared by doc, docx, odm, odt, oth, pptx, rtf, xlsb, xlsx.
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
-    /// `style` (string, read only), scoped to the `run` element.
+    /// `style` (string), scoped to the `run` element.
     /// Declared by odm, odp, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
@@ -10842,16 +10934,16 @@ pub mod textbox {
 pub mod theme {
     use super::*;
 
-    /// `theme.colorScheme` (string, read only): workbook in xlsx.
+    /// `theme.colorScheme` (string, read only): document, workbook in docx, xlsx.
     pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
 
-    /// `theme.fontScheme` (string, read only): workbook in xlsx.
+    /// `theme.fontScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
 
-    /// `theme.formatScheme` (string, read only): workbook in xlsx.
+    /// `theme.formatScheme` (string, read only): document, workbook in docx, xlsx.
     pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
 
-    /// `theme.name` (string, read only): workbook in xlsx.
+    /// `theme.name` (string, read only): document, workbook in docx, xlsx.
     pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `accent1` (color), scoped to the `theme` element.
@@ -10926,40 +11018,40 @@ pub mod theme {
     pub mod color {
         use super::*;
 
-        /// `theme.color.accent1` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
 
-        /// `theme.color.accent2` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
 
-        /// `theme.color.accent3` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent3` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
 
-        /// `theme.color.accent4` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent4` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
 
-        /// `theme.color.accent5` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent5` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
 
-        /// `theme.color.accent6` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent6` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
-        /// `theme.color.dk1` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.dk1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
 
-        /// `theme.color.dk2` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.dk2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
 
-        /// `theme.color.folHlink` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.folHlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
 
-        /// `theme.color.hlink` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.hlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 
-        /// `theme.color.lt1` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.lt1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
 
-        /// `theme.color.lt2` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.lt2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
     }
 
@@ -10971,10 +11063,10 @@ pub mod theme {
         pub mod major {
             use super::*;
 
-            /// `theme.font.major.eastAsia` (string): presentation, workbook in pptx, xlsx.
+            /// `theme.font.major.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
 
-            /// `theme.font.major.latin` (string): presentation, workbook in pptx, xlsx.
+            /// `theme.font.major.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
         }
 
@@ -10982,10 +11074,10 @@ pub mod theme {
         pub mod minor {
             use super::*;
 
-            /// `theme.font.minor.eastAsia` (string): presentation, workbook in pptx, xlsx.
+            /// `theme.font.minor.eastAsia` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.minor.eastAsia");
 
-            /// `theme.font.minor.latin` (string): presentation, workbook in pptx, xlsx.
+            /// `theme.font.minor.latin` (string): document, presentation, workbook in docx, pptx, xlsx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.minor.latin");
         }
     }
@@ -11585,6 +11677,24 @@ pub mod docx {
         /// `strike` in `docx`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `anchor` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+        /// `cropBottom` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
+        /// `cropLeft` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
+        /// `cropRight` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
+        /// `cropTop` in `docx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
     }
     pub mod row {
         use super::super::*;

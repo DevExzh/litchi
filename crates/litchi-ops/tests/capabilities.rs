@@ -374,20 +374,19 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
-            } else if element.name() == "picture"
-                && matches!(property.name(), "src" | "name" | "alt" | "width" | "height")
-            {
-                // The extent, name and alternative text seed a
-                // new picture; `src` is write-only. Each is
-                // also set.
-                assert_eq!(
-                    property.get(),
-                    property.name() != "src",
-                    "picture {}",
-                    property.name()
+            } else if element.name() == "picture" {
+                let name = property.name();
+                let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
+                let set = add && !matches!(name, "anchor" | "hAlign" | "vAlign" | "relativeHeight");
+                let get = !matches!(
+                    name,
+                    "src" | "cropLeft" | "cropTop" | "cropRight" | "cropBottom"
                 );
-                assert!(property.set(), "picture {}", property.name());
-                assert!(property.add(), "picture {}", property.name());
+                assert_eq!(
+                    (property.add(), property.set(), property.get()),
+                    (add, set, get),
+                    "picture {name}"
+                );
             } else if element.name() == "comment" && property.name() != "id" {
                 // Author, initials, date and text seed a new
                 // comment; `set` writes them too.
@@ -470,7 +469,11 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "document" {
                 let name = property.name();
                 let (get, set) = match name {
-                    "protection"
+                    "theme.name"
+                    | "theme.colorScheme"
+                    | "theme.fontScheme"
+                    | "theme.formatScheme"
+                    | "protection"
                     | "protectionEnforced"
                     | "bookFoldPrintingSheets"
                     | "bookFoldReversePrinting"

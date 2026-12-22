@@ -199,6 +199,10 @@ class BoundaryPolicyTests(unittest.TestCase):
             self.policy.dev_only_edges,
             frozenset(
                 {
+                    boundaries.Edge("litchi-bench", "litchi-core"),
+                    boundaries.Edge("litchi-bench", "litchi-docx"),
+                    boundaries.Edge("litchi-bench", "litchi-simd"),
+                    boundaries.Edge("litchi-bench", "xml-minifier"),
                     boundaries.Edge("litchi-convert", "litchi-eval"),
                     boundaries.Edge("litchi-docx", "litchi-cfb"),
                     boundaries.Edge("litchi-docx", "soapberry-zip"),

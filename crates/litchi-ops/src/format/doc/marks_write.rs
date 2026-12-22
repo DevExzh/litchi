@@ -302,7 +302,7 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
 
 /// The path of the `index`th child of `kind` under body paragraph
 /// `paragraph`.
-fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -> Path<'static> {
+pub(super) fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -> Path<'static> {
     Path::from_steps([
         Step::new("body"),
         Step::new("p").with(Predicate::Index(Position::new(paragraph))),

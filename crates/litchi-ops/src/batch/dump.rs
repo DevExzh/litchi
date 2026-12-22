@@ -671,10 +671,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Err(_) => 0,
     };
     let mut doc = Doc {
-        runs: out
-            .capabilities
-            .element(ElementKind::Run)
-            .is_some_and(|run| run.operations().add),
+        // DOC replay needs whole paragraphs before layout. Adding runs
+        // individually splits the text pieces and inherits adjacent formatting.
+        runs: format != FileFormat::Doc
+            && out
+                .capabilities
+                .element(ElementKind::Run)
+                .is_some_and(|run| run.operations().add),
         existing,
         styles: Vec::new(),
         paragraph_sets: format != FileFormat::Rtf,
@@ -1420,6 +1423,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
+        if format == FileFormat::Xls
+            && let Some(anchor) = child.view().format()?.find(|prop| prop.key() == "freeze")
+        {
+            out.set(
+                &format!("/sheet[{sheets}]"),
+                Props::new().with(crate::Key::wire("freeze"), anchor.to_string()),
+            );
+        }
     }
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
@@ -1437,9 +1448,36 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
+    #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
-        let settings = out.props(root, ElementKind::Workbook, Command::Set, &[])?;
-        out.set("/", settings);
+        // The date system and OLE document properties use separate transactions.
+        let mut metadata = Props::new();
+        // Stage each property as replay would. The reader tolerates values
+        // outside the writer's limits, and earlier text can change the code page.
+        let mut target = litchi_ole_common::property_set::SummaryProperties::new();
+        for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
+            if key.as_str() == "workbook.date1904" {
+                out.set("/", Props::new().with(key, value));
+                continue;
+            }
+            let assignment = Props::new().with(key.clone(), value);
+            if crate::format::ole_metadata::apply(&mut target, &assignment, format).is_ok() {
+                metadata.extend(assignment);
+            } else {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "dump skipped {} at / because the XLS writer cannot store its value",
+                            key.as_str()
+                        ),
+                    )
+                    .with_property_wire(key.as_str())
+                    .with_format(format),
+                );
+            }
+        }
+        out.set("/", metadata);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

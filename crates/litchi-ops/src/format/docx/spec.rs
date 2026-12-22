@@ -650,7 +650,15 @@ const fn default_property(
     entry
 }
 
-// `GetRootNode`: the core document properties and explicit document defaults.
+const fn theme_property(name: &'static str, ty: ValueType) -> crate::registry::Entry<Setter> {
+    let constraint = match ty {
+        ValueType::Text => Constraint::Chars { max: 256 },
+        _ => Constraint::None,
+    };
+    read_set(name, ty, Setter::Theme, constraint)
+}
+
+// `GetRootNode`: document properties, defaults and theme.
 crate::registry::registry! {
     pub(crate) DOCUMENT_PROPS, DOCUMENT_REGISTRY: Setter {
     crate::registry::Entry::read(PropSpec::new("title", ValueType::Text)),
@@ -690,6 +698,26 @@ crate::registry::registry! {
     default_property("docDefaults.spaceBefore", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceBefore")], Setter::ParagraphSpaceBefore),
     default_property("docDefaults.spaceAfter", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "spaceAfter")], Setter::ParagraphSpaceAfter),
     default_property("docDefaults.lineSpacing", PARAGRAPH_PROPS[index_of(PARAGRAPH_PROPS, "lineSpacing")], Setter::ParagraphLineSpacing),
+    theme_property("theme.color.dk1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.lt1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.dk2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.lt2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent1", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent2", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent3", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent4", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent5", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.accent6", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.hlink", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.color.folHlink", ValueType::Color(ColorContext::Word)),
+    theme_property("theme.font.major.latin", ValueType::Text),
+    theme_property("theme.font.major.eastAsia", ValueType::Text),
+    theme_property("theme.font.minor.latin", ValueType::Text),
+    theme_property("theme.font.minor.eastAsia", ValueType::Text),
+    crate::registry::Entry::read(PropSpec::new("theme.name", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.colorScheme", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.fontScheme", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("theme.formatScheme", ValueType::Text)),
     }
 }
 
@@ -1067,11 +1095,15 @@ crate::registry::registry! {
     }
 }
 
-/// A picture of a paragraph: its extent, name,
-/// alternative text and image relationship; `src` (a `data:` URI or a file
-/// path) seeds a new one. Each but `relId` is also set; a
-/// `src` set replaces the image. Aliases follow OfficeCLI's picture schema.
-pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
+const fn crop_side(name: &'static str, index: u8) -> crate::registry::Entry<Setter> {
+    let mut entry = write_only(name, ValueType::Text, Setter::PictureCrop(Some(index)));
+    entry.clear = false;
+    entry
+}
+
+/// Inline and anchored pictures share extent, crop and image properties.
+#[rustfmt::skip]
+pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 24, 5> =
     crate::registry::Table::new(
         [
             writable(
@@ -1114,30 +1146,23 @@ pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
                 }
             },
             crate::registry::Entry::read(PropSpec::new("floating", ValueType::Bool)),
-            crate::registry::Entry::read(PropSpec::new("wrap", ValueType::Text)),
-            crate::registry::Entry::read(PropSpec::new(
-                "hPosition",
-                ValueType::Length(SIGNED_POINTS),
-            )),
-            crate::registry::Entry::read(PropSpec::new(
-                "vPosition",
-                ValueType::Length(SIGNED_POINTS),
-            )),
-            crate::registry::Entry::read(PropSpec::new(
-                "anchor.x",
-                ValueType::Length(SIGNED_POINTS),
-            )),
-            crate::registry::Entry::read(PropSpec::new(
-                "anchor.y",
-                ValueType::Length(SIGNED_POINTS),
-            )),
-            crate::registry::Entry::read(PropSpec::new("hRelative", ValueType::Text)),
-            crate::registry::Entry::read(PropSpec::new("vRelative", ValueType::Text)),
-            crate::registry::Entry::read(PropSpec::new("hAlign", ValueType::Text)),
-            crate::registry::Entry::read(PropSpec::new("vAlign", ValueType::Text)),
-            crate::registry::Entry::read(PropSpec::new("behindText", ValueType::Bool)),
-            crate::registry::Entry::read(PropSpec::new("relativeHeight", ValueType::Int)),
-            crate::registry::Entry::read(PropSpec::new("crop", ValueType::Text)),
+            read_set_add("wrap", ValueType::Text, Setter::PictureWrap, Constraint::None),
+            read_set_add("hPosition", ValueType::Length(SIGNED_POINTS), Setter::PictureOffset(true), Constraint::None),
+            read_set_add("vPosition", ValueType::Length(SIGNED_POINTS), Setter::PictureOffset(false), Constraint::None),
+            crate::registry::Entry::read(PropSpec::new("anchor.x", ValueType::Length(SIGNED_POINTS))),
+            crate::registry::Entry::read(PropSpec::new("anchor.y", ValueType::Length(SIGNED_POINTS))),
+            read_set_add("hRelative", ValueType::Text, Setter::PictureRelative(true), Constraint::None),
+            read_set_add("vRelative", ValueType::Text, Setter::PictureRelative(false), Constraint::None),
+            read_add("hAlign", ValueType::Text, Setter::PictureAlign(true), Constraint::None),
+            read_add("vAlign", ValueType::Text, Setter::PictureAlign(false), Constraint::None),
+            read_set_add("behindText", ValueType::Bool, Setter::PictureBehind, Constraint::None),
+            read_add("relativeHeight", ValueType::Int, Setter::PictureStack, Constraint::Int { min: 0, max: u32::MAX as i64 }),
+            read_set_add("crop", ValueType::Text, Setter::PictureCrop(None), Constraint::None),
+            read_add("anchor", ValueType::Bool, Setter::PictureAnchor, Constraint::None),
+            crop_side("cropLeft", 0),
+            crop_side("cropTop", 1),
+            crop_side("cropRight", 2),
+            crop_side("cropBottom", 3),
         ],
         [
             crate::registry::Alias {
@@ -1164,7 +1189,7 @@ pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
     );
 
 /// The picture element's properties.
-pub(crate) const PICTURE_PROPS: &[PropSpec] = &PICTURE_REGISTRY.readable();
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &PICTURE_REGISTRY.readable();
 
 // A comment of the comments part: its identity, author and
 // text; `text` and the author's details seed a new comment and are set.
