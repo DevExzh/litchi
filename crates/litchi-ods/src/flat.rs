@@ -563,7 +563,11 @@ impl Edit {
         let after: Arc<str> = Arc::from(xml);
         let snapshot = Workbook::from_source(after.clone(), self.limits)?;
         for (index, expected) in &self.staged {
-            if snapshot.sheets().get(*index) != Some(expected) {
+            if !snapshot
+                .sheets()
+                .get(*index)
+                .is_some_and(|sheet| crate::worksheet::codec::matches_staged_sheet(sheet, expected))
+            {
                 return Err(invalid(
                     "flat ODS typed readback does not match the staged edit",
                 ));
@@ -828,9 +832,8 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
                 return Err(invalid("flat ODS XML document types are not accepted"));
             },
             Event::GeneralRef(reference) => {
-                let reference: &[u8] = reference.as_ref();
                 if phase != RootPhase::Open
-                    || !matches!(reference, b"amp" | b"lt" | b"gt" | b"apos" | b"quot")
+                    || crate::xml_reference::decode(reference.as_ref()).is_err()
                 {
                     return Err(invalid("flat ODS XML contains an unsupported entity"));
                 }

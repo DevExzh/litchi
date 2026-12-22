@@ -212,8 +212,10 @@ pub struct Options {
     /// The ceilings used when a family converter reopens a generated package.
     pub reopen_limits: ReopenLimits,
     /// The ceilings for decoding and rendering one picture.
+    #[cfg(feature = "images")]
     pub image_limits: litchi_imgconv::Limits,
     /// The ceilings for translating one equation.
+    #[cfg(feature = "equations")]
     pub equation_limits: litchi_equation::Limits,
     /// A shared budget the conversion charges its input and output bytes to,
     /// in addition to [`Self::limits`].
@@ -235,7 +237,9 @@ impl Default for Options {
             images: ImagePolicy::default(),
             limits: Limits::default(),
             reopen_limits: ReopenLimits::default(),
+            #[cfg(feature = "images")]
             image_limits: litchi_imgconv::Limits::default(),
+            #[cfg(feature = "equations")]
             equation_limits: litchi_equation::Limits::default(),
             budget: None,
             #[cfg(feature = "sheet")]
@@ -305,6 +309,7 @@ impl Options {
     }
 
     /// Sets [`Self::image_limits`].
+    #[cfg(feature = "images")]
     #[must_use]
     pub fn image_limits(mut self, limits: litchi_imgconv::Limits) -> Self {
         self.image_limits = limits;
@@ -312,6 +317,7 @@ impl Options {
     }
 
     /// Sets [`Self::equation_limits`].
+    #[cfg(feature = "equations")]
     #[must_use]
     pub fn equation_limits(mut self, limits: litchi_equation::Limits) -> Self {
         self.equation_limits = limits;
