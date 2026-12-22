@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Numbers formula cells expose the typed saved result through `cachedValue`. Selectors that match `text` keep using the stored expression or numeric seconds.
 - Insert or remove rows and columns in unrotated binary PowerPoint tables while retaining compatible merges, borders and gradient fills. New cells accept initial text and custom dimensions.
 - In binary PowerPoint (PPT) files, the `name` property now renames top-level slide placeholders, tables and media frames. LibreOffice may drop or replace these names on import.
+- ODP and FODP users can format table cells, resize rows and columns, set table alt text and toggle header and banding styles.
 - In OpenDocument presentations, you can style text boxes, change fills and outline colors, move rotated shapes, read connector endpoints, and edit slide-show settings.
 - OpenDocument Text supports editing body ruby at `/ruby[N]`, including pronunciation, inherited styles, position and alignment. Base replacements preserve embedded content by refusing edits that would remove it.
 - XLSX worksheets support layout direction, gridline and heading visibility, page margins, repeating print rows and columns, and individual sheet protection restrictions.
