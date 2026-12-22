@@ -25,7 +25,7 @@ quick-xml = { workspace = true }
 serde_json = { workspace = true }
 soapberry-zip = { workspace = true }
 tempfile = { workspace = true }
-xml-minifier = { workspace = true, default-features = false }
+xml-minifier = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
