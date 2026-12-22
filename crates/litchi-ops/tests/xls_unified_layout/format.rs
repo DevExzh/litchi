@@ -174,3 +174,49 @@ fn bulk_fill_on_stored_cells_uses_one_format_assignment() {
         Some("#FF0000")
     );
 }
+
+#[test]
+fn a_format_and_width_preserve_each_other_in_both_orders() {
+    let base = create(FileFormat::Xls).unwrap();
+    let path = "/sheet[1]/col[E]";
+    for props in [
+        props! {Key::wire("width")=>17,Key::wire("numberformat")=>"0.00000"},
+        props! {Key::wire("format")=>"0.00000",Key::wire("width")=>17},
+    ] {
+        let file = base.set(path, props.clone()).unwrap();
+        assert_eq!(property(&file, path, "width").as_deref(), Some("17"));
+        assert_eq!(
+            property(&file, path, "numberformat").as_deref(),
+            Some("0.00000")
+        );
+        assert_eq!(
+            file.set(path, props).unwrap().to_bytes().unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn prefix_can_create_a_formatted_blank_and_be_repeated() {
+    let file = create(FileFormat::Xls).unwrap();
+    let props = props! {Key::wire("quotePrefix")=>true};
+    let path = "/sheet[1]/C1";
+    let styled = file
+        .set(path, props.clone())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        property(&styled, path, "quotePrefix").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        styled.to_bytes().unwrap(),
+        styled.set(path, props).unwrap().to_bytes().unwrap()
+    );
+    let replay = file
+        .batch(styled.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(replay.file(), path, "quotePrefix").as_deref(),
+        Some("true")
+    );
+}

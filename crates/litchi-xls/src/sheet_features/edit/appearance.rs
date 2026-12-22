@@ -142,7 +142,12 @@ impl Edit {
         let next = self.next_operation()?;
         self.ensure_ready()?;
         let globals = globals(&self.stream)?;
-        if change.format.quote_prefix.is_some() {
+        if change.format.quote_prefix.is_some()
+            || (targets.len() > 4096
+                && change.format.fill_foreground.is_some()
+                && change.number_format.is_none()
+                && change.font == FontChange::default())
+        {
             let mut checked = HashSet::new();
             for &(sheet, _) in targets {
                 if checked.insert(sheet) {

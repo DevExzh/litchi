@@ -3872,10 +3872,14 @@ impl Edit {
     }
 
     fn has_xf_dependency(&self, payload: &[u8]) -> bool {
-        // fLocked and fHidden are values, not references to workbook resources.
+        // Cell protection and f123Prefix are local XF values. Only fStyle,
+        // the parent, the font and the number format identify dependencies.
         fn dependencies(payload: &[u8]) -> Option<[u8; 6]> {
             let mut fields = <[u8; 6]>::try_from(payload.get(..6)?).ok()?;
             fields[4] &= !3;
+            if fields[4] & 4 == 0 {
+                fields[4] &= !8;
+            }
             Some(fields)
         }
         let Some(expected) = dependencies(payload) else {
@@ -3883,7 +3887,7 @@ impl Edit {
         };
         // A new cell XF can be the first to use its parent style's font
         // and number format together. Check that pair against the style
-        // itself, leaving quote-prefixed XFs to the exact match below.
+        // itself before searching existing cell formats.
         let flags = u16::from_le_bytes([expected[4], expected[5]]);
         if flags & 0xf == 0
             && let Some(parent) = self.effective_xf_payload(StyleIndex(flags >> 4))
