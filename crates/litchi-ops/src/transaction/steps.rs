@@ -46,17 +46,33 @@ pub(super) enum Leaf {
 
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
 impl Leaf {
-    fn images(&self) -> (&[u8], &[u8]) {
+    fn before(&self) -> &[u8] {
         match self {
             #[cfg(feature = "doc")]
-            Self::Doc(patch) => (patch.before(), patch.after()),
+            Self::Doc(patch) => patch.before(),
             #[cfg(feature = "xlsb")]
-            Self::Xlsb(patch) => (patch.before(), patch.after()),
+            Self::Xlsb(patch) => patch.before(),
             #[cfg(feature = "xls")]
-            Self::Xls(patch) => (patch.before(), patch.after()),
+            Self::Xls(patch) => patch.before(),
             #[cfg(feature = "ppt")]
-            Self::Ppt(patch) => (patch.before(), patch.after()),
-            Self::Ends(ends) => (ends.0.images().0, ends.1.images().1),
+            Self::Ppt(patch) => patch.before(),
+            Self::Ends(ends) => ends.0.before(),
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("a byte-image edit has a native patch"),
+        }
+    }
+
+    fn after(&self) -> &[u8] {
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(patch) => patch.after(),
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(patch) => patch.after(),
+            #[cfg(feature = "xls")]
+            Self::Xls(patch) => patch.after(),
+            #[cfg(feature = "ppt")]
+            Self::Ppt(patch) => patch.after(),
+            Self::Ends(ends) => ends.1.after(),
             #[allow(unreachable_patterns)]
             _ => unreachable!("a byte-image edit has a native patch"),
         }
@@ -197,10 +213,7 @@ impl Steps {
             #[cfg(feature = "xlsx")]
             Leaf::Xlsx(pair) => Ok(!pair.source.same_content(&pair.target)?),
             #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
-            leaf => {
-                let (before, after) = leaf.images();
-                Ok(before != after)
-            },
+            leaf => Ok(leaf.before() != leaf.after()),
             #[allow(unreachable_patterns)]
             _ => Err(Error::PatchConflict.into()),
         }
@@ -244,13 +257,20 @@ mod tests {
     use super::{Leaf, Steps};
     use crate::{File, Key, NewNode, Props};
 
-    fn unbuilt(steps: &Steps) -> bool {
+    /// Whether the first and the latest patch hold a serialized package
+    /// from before and after their commit.
+    fn built(steps: &Steps) -> [(bool, bool); 2] {
         let Some(Leaf::Ends(ends)) = steps.last.as_ref().map(|step| &step.leaf) else {
             panic!("several commits keep their first and latest patch")
         };
-        [&ends.0, &ends.1]
-            .into_iter()
-            .all(|leaf| matches!(leaf, Leaf::Xlsb(patch) if !patch.has_images()))
+        [&ends.0, &ends.1].map(|leaf| match leaf {
+            Leaf::Xlsb(patch) => patch.built_images(),
+            _ => panic!("an XLSB edit has XLSB patches"),
+        })
+    }
+
+    fn unbuilt(steps: &Steps) -> bool {
+        built(steps) == [(false, false); 2]
     }
 
     fn workbook() -> File {
@@ -273,6 +293,8 @@ mod tests {
                     assert_eq!(edit.steps.count, row);
                     assert!(row == 1 || unbuilt(&edit.steps));
                 }
+                assert!(edit.steps.changed()?);
+                assert_eq!(built(&edit.steps), [(true, false), (false, true)]);
                 Ok(())
             })
             .unwrap();

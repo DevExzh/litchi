@@ -82,13 +82,14 @@ impl Patch {
         }
     }
 
-    /// Whether the patch already holds serialized packages.
+    /// Whether the patch already holds the serialized package from before
+    /// and after its commit.
     #[cfg(test)]
-    pub(crate) fn has_images(&self) -> bool {
+    pub(crate) fn built_images(&self) -> (bool, bool) {
         match self {
-            Self::Structure { .. } | Self::Cells(_) => true,
-            Self::Metadata(images) => images.is_built(),
-            Self::Feature(images) => images.is_built(),
+            Self::Structure { .. } | Self::Cells(_) => (true, true),
+            Self::Metadata(images) => images.built(),
+            Self::Feature(images) => images.built(),
         }
     }
 
