@@ -637,6 +637,10 @@ impl Namespace {
 
 fn scoped_ident(element: &str, name: &str) -> String {
     let last = name.rsplit('.').next().unwrap();
+    // paragraph::RTL already selects the paragraph mark's character direction.
+    if element == "paragraph" && name == "rtl" {
+        return "LAYOUT_RTL".to_owned();
+    }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")
@@ -1018,4 +1022,12 @@ fn document_defaults_and_theme_typefaces_have_distinct_wire_keys() {
         theme::font::minor::EAST_ASIA.name(),
         "theme.font.minor.eastAsia"
     );
+}
+
+#[test]
+fn paragraph_and_mark_direction_have_distinct_keys() {
+    use litchi_ops::keys::paragraph;
+
+    assert_eq!(paragraph::RTL.name(), "markRPr.rtl");
+    assert_eq!(paragraph::LAYOUT_RTL.name(), "rtl");
 }
