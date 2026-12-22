@@ -832,6 +832,25 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Format one top-level main-story row or one zero-based cell in it.
+    /// Use the row read from the current document. The row's end position
+    /// identifies its mark in the staged text. Undo uses exact snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Refuses indirect, shared, oversized, tracked or complex row marks,
+    /// invalid properties and columns outside the row.
+    pub fn set_row_values(
+        &mut self,
+        row: &crate::Row,
+        column: Option<u8>,
+        values: &[body_text::TableValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_row_values(row, column, values)
+            .map_err(Error::from)
+    }
+
     /// Set a paragraph style and direct layout in one PAPX update.
     /// Layout is resolved against the proposed style.
     ///

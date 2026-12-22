@@ -1,0 +1,473 @@
+//! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
+
+use super::{
+    Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without, text_revision_intersects,
+};
+use crate::parts::tap::{
+    BorderStyle, CellShading, TableJustification, TextDirection, VerticalAlignment,
+    VerticalMergeStatus,
+};
+use crate::parts::tap_parser::TapParser;
+use crate::sprm::Grpprl;
+use crate::sprm_operations as op;
+use crate::writer::tap::{append_full_border, append_shading};
+
+/// Direct properties on one row mark. Distances are in twips. Side masks
+/// use top, left, bottom and right in the four low bits. For borders the
+/// next two bits select the down and up diagonals of a cell or the inside
+/// horizontal and vertical borders of a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableValue {
+    /// Cell background RGB.
+    Fill([u8; 3]),
+    /// Cell vertical alignment.
+    Vertical(VerticalAlignment),
+    /// Cell text flow.
+    Direction(TextDirection),
+    /// Stretch or compress the text into the cell.
+    FitText(bool),
+    /// Prefer a single line.
+    NoWrap(bool),
+    /// Cell width or preferred table width.
+    Width(i16),
+    /// Cell margins or row defaults.
+    Padding(u8, i16),
+    /// Cell or table borders.
+    Border(u8, BorderStyle),
+    /// Positive minimum height, negative exact height, or zero for automatic.
+    Height(i16),
+    /// Repeat this row as a header.
+    Header(bool),
+    /// Prevent a page break inside the row.
+    CantSplit(bool),
+    /// Logical table alignment.
+    Align(TableJustification),
+    /// Preferred table indent.
+    Indent(i16),
+    /// Cell spacing.
+    CellSpacing(i16),
+    /// Existing table style slot.
+    Style(u16),
+    /// One width per column in this row.
+    Columns(Vec<i16>),
+}
+
+const COMPLEX: Error = Error::Refused(Refusal::ComplexTableCell);
+const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
+
+fn records_of(body: &[u8]) -> Result<Grpprl<'_>> {
+    Grpprl::parse(body).map_err(|error| Error::Invalid(error.into()))
+}
+
+// Only supersede records addressed to exactly this range (and side mask).
+// A wider range still controls its other cells. Keep unknown bytes in order.
+fn put(body: &mut Vec<u8>, code: u16, key: &[u8], value: &[u8]) -> Result<()> {
+    let mut insert = None;
+    let records = records_of(body)?;
+    let mut next = Vec::with_capacity(body.len() + 3 + key.len() + value.len());
+    for s in records.iter() {
+        if s.opcode == code && s.operand_bytes().starts_with(key) {
+            continue;
+        }
+        if (code == op::SPRM_T_ISTD && (s.opcode >> 10) & 7 == 5)
+            || (code == op::SPRM_T_CELL_PADDING_DEFAULT && s.opcode == op::SPRM_T_CELL_PADDING)
+        {
+            insert.get_or_insert(next.len());
+        }
+        next.extend_from_slice(&body[s.offset..s.offset + s.size]);
+    }
+    let start = next.len();
+    next.extend(code.to_le_bytes());
+    if code >> 13 == 6 {
+        next.push(u8::try_from(key.len() + value.len()).map_err(|_| INVALID)?);
+    }
+    next.extend_from_slice(key);
+    next.extend_from_slice(value);
+    if let Some(at) = insert {
+        let n = next.len() - start;
+        next[at..].rotate_right(n);
+    }
+    *body = next;
+    Ok(())
+}
+
+// TC80 records are optional. Keep them current for readers that do not
+// apply the later range SPRMs. Override an existing range for this cell
+// alone so that a shared range keeps its original effect elsewhere.
+fn cell_flag(body: &mut Vec<u8>, cell: u8, code: u16, value: u8) -> Result<()> {
+    let (mask, shift) = match code {
+        op::SPRM_T_VERT_ALIGN => (3, 7),
+        op::SPRM_T_FIT_TEXT => (1, 12),
+        op::SPRM_T_F_CELL_NO_WRAP => (1, 13),
+        _ => (7, 2),
+    };
+    let records = records_of(body)?;
+    let ranged = records.iter().any(|s| s.opcode == code);
+    let def = records
+        .iter()
+        .find(|s| s.opcode == op::SPRM_T_DEF_TABLE)
+        .ok_or(COMPLEX)?;
+    let offset = def.offset
+        + 4
+        + 3
+        + 2 * usize::from(def.operand_byte().ok_or(COMPLEX)?)
+        + 20 * usize::from(cell);
+    if offset + 2 <= def.offset + def.size {
+        let flags = u16::from_le_bytes([body[offset], body[offset + 1]]);
+        let flags = (flags & !(mask << shift)) | (u16::from(value) << shift);
+        body[offset..offset + 2].copy_from_slice(&flags.to_le_bytes());
+        if !ranged {
+            return Ok(());
+        }
+    }
+    let bytes = [value, 0];
+    let len = if code == op::SPRM_T_TEXT_FLOW { 2 } else { 1 };
+    put(body, code, &[cell, cell + 1], &bytes[..len])
+}
+
+// Recompute the centers in one pass. Only requested cells get a new
+// preferred width. Cells to their right move but retain their widths.
+fn widths(body: &mut [u8], first: usize, widths: &[i16]) -> Result<()> {
+    let records = records_of(body)?;
+    if records
+        .iter()
+        .any(|s| matches!(s.opcode, op::SPRM_T_DXA_COL | op::SPRM_T_CELL_WIDTH))
+    {
+        return Err(COMPLEX);
+    }
+    let def = records
+        .iter()
+        .find(|s| s.opcode == op::SPRM_T_DEF_TABLE)
+        .ok_or(COMPLEX)?;
+    let span = def.offset + 4..def.offset + def.size;
+    let data = &mut body[span];
+    let tc = 3 + usize::from(data[0]) * 2;
+    let (grid, cells) = data.split_at_mut(tc);
+    let mut old = i16::from_le_bytes([grid[1], grid[2]]);
+    let mut pos = i32::from(old);
+    for (i, edge) in grid[3..].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let end = i16::from_le_bytes(*edge);
+        if let Some(&width) = i.checked_sub(first).and_then(|j| widths.get(j)) {
+            if !(1..=31680).contains(&width) {
+                return Err(INVALID);
+            }
+            if let Some(cell) = cells.get_mut(20 * i..20 * i + 4) {
+                cell[1] = (cell[1] & !0x0e) | 6; // ftsDxa in TC80
+                cell[2..].copy_from_slice(&width.to_le_bytes());
+            }
+            pos += i32::from(width);
+        } else {
+            pos += i32::from(end) - i32::from(old)
+        }
+        old = end;
+        *edge = i16::try_from(pos)
+            .ok()
+            .filter(|p| (-31680..=31680).contains(p))
+            .ok_or(INVALID)?
+            .to_le_bytes();
+    }
+    Ok(())
+}
+
+fn shade(
+    body: &mut Vec<u8>,
+    index: usize,
+    rgb: [u8; 3],
+    cells: &[crate::parts::tap::CellProperties],
+) -> Result<()> {
+    let fill = CellShading {
+        background_color: Some((rgb[0], rgb[1], rgb[2])),
+        ..Default::default()
+    };
+    // The ordinary array is used by older readers. The raw one distinguishes
+    // style inheritance from an explicit unshaded cell.
+    for (code, raw) in [
+        (op::SPRM_T_DEF_TABLE_SHD, false),
+        (op::SPRM_T_DEF_TABLE_SHD_RAW, true),
+    ] {
+        let records = records_of(body)?;
+        let mut array = {
+            let mut arrays = records.iter().filter(|s| s.opcode == code);
+            let array = arrays
+                .next()
+                .map_or_else(Vec::new, |s| s.operand_bytes().to_vec());
+            if arrays.next().is_some() {
+                return Err(COMPLEX);
+            }
+            array
+        };
+        for cell in cells.iter().take(index).skip(array.len() / 10) {
+            append_shading(
+                &mut array,
+                cell.shading,
+                !raw || cell.direct_style.shading && !cell.shading_inherits_from_style,
+            );
+        }
+        let mut bytes = Vec::new();
+        append_shading(&mut bytes, Some(fill), raw);
+        let offset = index * 10;
+        array.splice(offset..array.len().min(offset + 10), bytes);
+        put(body, code, &[], &array)?;
+    }
+    Ok(())
+}
+
+fn format_row(
+    mut body: Vec<u8>,
+    column: Option<u8>,
+    values: &[TableValue],
+    expected: usize,
+) -> Result<Vec<u8>> {
+    use TableValue as V;
+    let arena = bumpalo::Bump::new();
+    let parser = TapParser::new(&arena);
+    let records = records_of(&body)?;
+    let count = {
+        let mut defs = records.iter().filter(|s| s.opcode == op::SPRM_T_DEF_TABLE);
+        let def = defs.next().ok_or(COMPLEX)?;
+        if defs.next().is_some()
+            || records.iter().any(|s| {
+                matches!(
+                    s.opcode,
+                    op::SPRM_P_HUGE_PAPX
+                        | op::SPRM_P_TABLE_PROPS
+                        | op::SPRM_P_F_INNER_TTP
+                        | op::SPRM_P_F_INNER_TABLE_CELL
+                        | op::SPRM_P_WALL
+                        | op::SPRM_T_WALL
+                        | op::SPRM_T_PROP_RMARK
+                        | op::SPRM_T_INSERT
+                        | op::SPRM_T_DELETE
+                ) || PARAGRAPH_REVISIONS.contains(&s.opcode)
+                    || (s.opcode == op::SPRM_P_ITAP && s.operand_dword() != Some(1))
+            })
+        {
+            return Err(COMPLEX);
+        }
+
+        def.operand_byte().ok_or(COMPLEX)?
+    };
+    let tap = parser.parse_tap(&body).map_err(Error::Invalid)?;
+    if tap.cell_count != expected
+        || count == 0
+        || tap.cell_count != usize::from(count)
+        || column.is_some_and(|c| c >= count)
+        || tap
+            .cell_properties
+            .iter()
+            .any(|c| c.vertical_merge_status != VerticalMergeStatus::None)
+    {
+        return Err(COMPLEX);
+    }
+    let cell = column.unwrap_or(0);
+
+    let mut borders = [
+        tap.border_top,
+        tap.border_left,
+        tap.border_bottom,
+        tap.border_right,
+        tap.border_horizontal,
+        tap.border_vertical,
+    ];
+    for value in values {
+        if body.len() + 2 > super::paragraph::MAX_PAPX_BYTES {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        let [lo, hi] = match *value {
+            V::Width(n) | V::Indent(n) | V::Padding(_, n) | V::CellSpacing(n) => n.to_le_bytes(),
+            _ => [0; 2],
+        };
+        match (column, value) {
+            (Some(i), &V::Fill(rgb)) => {
+                if i >= 22
+                    || records_of(&body)?.iter().any(|s| {
+                        matches!(
+                            s.opcode,
+                            op::SPRM_T_SET_SHD | op::SPRM_T_SET_SHD_ODD | op::SPRM_T_SET_SHD_TABLE
+                        )
+                    })
+                {
+                    return Err(COMPLEX);
+                }
+                shade(&mut body, usize::from(i), rgb, &tap.cell_properties)?;
+            },
+            (Some(_), &V::Vertical(v)) => {
+                cell_flag(&mut body, cell, op::SPRM_T_VERT_ALIGN, v as u8)?
+            },
+            (Some(_), &V::NoWrap(b)) => {
+                cell_flag(&mut body, cell, op::SPRM_T_F_CELL_NO_WRAP, b.into())?
+            },
+            (Some(_), &V::FitText(b)) => cell_flag(&mut body, cell, op::SPRM_T_FIT_TEXT, b.into())?,
+            (Some(_), &V::Direction(d)) => {
+                let flow = match d {
+                    TextDirection::LrTb => 0,
+                    TextDirection::TbRl => 1,
+                    TextDirection::BtLr => 3,
+                    TextDirection::LrBt => 4,
+                    TextDirection::TbLr => 5,
+                };
+                cell_flag(&mut body, cell, op::SPRM_T_TEXT_FLOW, flow)?;
+            },
+            (Some(i), &V::Width(w)) => widths(&mut body, usize::from(i), &[w])?,
+            (None, V::Columns(ws)) if ws.len() == expected => widths(&mut body, 0, ws)?,
+            (_, &V::Padding(mask, _)) if (1..=15).contains(&mask) => {
+                let code = if column.is_some() {
+                    op::SPRM_T_CELL_PADDING
+                } else {
+                    op::SPRM_T_CELL_PADDING_DEFAULT
+                };
+                put(&mut body, code, &[cell, cell + 1, mask], &[3, lo, hi])?;
+            },
+            (_, &V::Border(mask, border)) if (1..=63).contains(&mask) => {
+                let mut bytes = Vec::new();
+                if column.is_some() {
+                    append_full_border(&mut bytes, Some(border), true).map_err(|_| INVALID)?;
+                    put(
+                        &mut body,
+                        op::SPRM_T_SET_BRC,
+                        &[cell, cell + 1, mask],
+                        &bytes,
+                    )?;
+                } else {
+                    for (i, b) in borders.iter_mut().enumerate() {
+                        if mask & (1 << i) != 0 {
+                            *b = Some(border);
+                        }
+                        append_full_border(&mut bytes, *b, false).map_err(|_| INVALID)?;
+                    }
+                    put(&mut body, op::SPRM_T_TABLE_BORDERS, &[], &bytes)?;
+                }
+            },
+            (None, &V::Height(h)) => {
+                put(&mut body, op::SPRM_T_DYA_ROW_HEIGHT, &[], &h.to_le_bytes())?
+            },
+            (None, &V::Header(b)) => put(&mut body, op::SPRM_T_TABLE_HEADER, &[], &[b.into()])?,
+            (None, &V::CantSplit(b)) => {
+                put(&mut body, op::SPRM_T_F_CANT_SPLIT90, &[], &[b.into()])?;
+                put(&mut body, op::SPRM_T_F_CANT_SPLIT, &[], &[b.into()])?;
+            },
+            (None, &V::Width(1..=31680)) => {
+                put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[3, lo, hi])?
+            },
+            (None, &V::Indent(_)) => put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?,
+            (None, &V::CellSpacing(_)) => put(
+                &mut body,
+                op::SPRM_T_CELL_SPACING_DEFAULT,
+                &[],
+                &[0, 1, 15, 3, lo, hi],
+            )?,
+            (None, &V::Style(id)) => put(&mut body, op::SPRM_T_ISTD, &[], &id.to_le_bytes())?,
+            (None, &V::Align(v)) => {
+                let physical = if tap.right_to_left {
+                    2 - v as u8
+                } else {
+                    v as u8
+                };
+                put(&mut body, op::SPRM_T_JC90, &[], &[physical, 0])?;
+                put(&mut body, op::SPRM_T_JC, &[], &[v as u8, 0])?;
+            },
+            _ => return Err(INVALID),
+        }
+    }
+    parser.parse_tap(&body).map_err(|_| INVALID)?;
+    Ok(body)
+}
+
+impl Edit {
+    pub(crate) fn set_row_values(
+        &mut self,
+        row: &crate::Row,
+        column: Option<u8>,
+        values: &[TableValue],
+    ) -> Result<()> {
+        if values.is_empty() {
+            return Err(INVALID);
+        }
+        let end = row.cp_range().ok_or(COMPLEX)?.end();
+        let mark = end.checked_sub(1).ok_or(COMPLEX)?;
+        if end > self.editor.main_story_cp_len()
+            || self
+                .editor
+                .table_terminator_state_at_cp(mark)
+                .map_err(Error::Invalid)?
+                != (true, true)
+            || self
+                .editor
+                .decode_text_range(mark, end)
+                .map_err(Error::Invalid)?
+                != "\u{7}"
+            || row.cells().map_err(Error::Invalid)?.iter().any(|c| {
+                c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
+            })
+        {
+            return Err(COMPLEX);
+        }
+        if text_revision_intersects(&self.editor, mark, end)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        for v in values {
+            if let TableValue::Style(id) = v
+                && self
+                    .editor
+                    .stylesheet()
+                    .map_err(Error::Invalid)?
+                    .get(*id)
+                    .is_none_or(|s| s.kind != crate::parts::styles::StyleKind::Table)
+            {
+                return Err(INVALID);
+            }
+        }
+        let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
+        let body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+        let mut after = before[..2].to_vec();
+        after.extend(format_row(
+            body,
+            column,
+            values,
+            row.cell_count().map_err(Error::Invalid)?,
+        )?);
+        if before == after {
+            return Ok(());
+        }
+        self.ensure_operation_capacity()?;
+        if after.len() > super::paragraph::MAX_PAPX_BYTES
+            || !self
+                .editor
+                .replace_paragraph_layout(mark, end, &before, &after)
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
+        }
+        // These changes use the exact package snapshots. There is no
+        // corresponding durable text operation or three-way merge.
+        self.auxiliary_changed = true;
+        self.auxiliary_operations += 1;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_override_keeps_unknown_records_and_the_neighbour() {
+        let mut body = vec![
+            0xff, 0x25, 0x37, // unknown paragraph property
+            0x08, 0xd6, 8, 0, 2, 0, 0, 100, 0, 200, 0, // two cells without TC80s
+            0x39, 0xd6, 3, 0, 2, 1, // nowrap on both
+            0xfe, 0x25, 0x43,
+        ];
+        let values = [TableValue::NoWrap(false)];
+        let edited = format_row(body.clone(), Some(1), &values, 2).unwrap();
+        body.extend([0x39, 0xd6, 3, 1, 2, 0]);
+        assert_eq!(edited, body);
+        let tap = TapParser::new(&bumpalo::Bump::new())
+            .parse_tap(&edited)
+            .unwrap();
+        assert!(tap.cell_properties[0].no_wrap);
+        assert!(!tap.cell_properties[1].no_wrap);
+        assert_eq!(format_row(edited, Some(1), &values, 2).unwrap(), body);
+    }
+}

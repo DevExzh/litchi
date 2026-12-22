@@ -29,7 +29,7 @@ mod properties;
 mod segments;
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue};
+pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
