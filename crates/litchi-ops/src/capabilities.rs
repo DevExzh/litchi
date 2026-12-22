@@ -3353,7 +3353,8 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell"
+                    "workbook"
+                        | "cell"
                         | "range"
                         | "sheet"
                         | "namedrange"

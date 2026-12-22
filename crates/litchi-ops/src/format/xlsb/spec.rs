@@ -8,15 +8,18 @@
 //! changing the XLSX report.
 
 use crate::error::Code;
-use crate::format::workbook::spec as workbook;
+use crate::format::workbook::{settings, spec as workbook};
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
-pub(crate) use crate::format::workbook::settings::WORKBOOK_PROPS;
 pub(crate) use workbook::{
     COLUMN_PROPS, ColumnKey, Kind, ROW_PROPS, RowKey, SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
+
+pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &crate::format::metadata::root_capability::<
+    { settings::WORKBOOK_PROPS.len() },
+>(settings::WORKBOOK_PROPS);
 
 /// The XLSB sheet setter vocabulary, shared by coercion and capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
