@@ -144,3 +144,36 @@ fn invalid_and_conflicting_run_assignments_are_atomic() {
     }
     assert_eq!(bytes, file.to_bytes().must());
 }
+
+#[test]
+fn formatting_keeps_other_package_members_verbatim() {
+    let original = super::open_bytes("odf/corpus/calc-two-sheets.ods");
+    let bytes = original.to_bytes().must();
+    let aligned = original
+        .set(
+            "/sheet1/A1",
+            props! {Key::wire("alignment.horizontal")=>"center"},
+        )
+        .must();
+    let added = original
+        .add(
+            "/sheet1/A1",
+            NewNode::wire("run")
+                .prop(Key::wire("text"), "new")
+                .prop(Key::wire("italic"), true),
+        )
+        .must();
+    for edited in [aligned, added.file] {
+        let after = edited.to_bytes().must();
+        let unchanged = litchi_odf_common::package::raw_identical_members(&bytes, &after)
+            .expect("ordinary ZIP package");
+        for part in [
+            "META-INF/manifest.xml",
+            "styles.xml",
+            "settings.xml",
+            "meta.xml",
+        ] {
+            assert!(unchanged.contains(part), "{part}");
+        }
+    }
+}

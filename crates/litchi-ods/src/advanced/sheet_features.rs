@@ -14,7 +14,9 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+mod content;
 pub mod layout;
+pub(super) use content::splice_sheet;
 pub mod runs;
 pub(crate) mod view;
 pub use view::ViewChange;
@@ -1248,6 +1250,11 @@ fn splice_part(
     }
     let package = Archive::from_bytes(source.to_vec())?;
     let part = XmlSourcePart::load(package.package(), path)?;
+    let publication = publication(&part, edits)?;
+    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+}
+
+fn publication(part: &XmlSourcePart, edits: Vec<Splice>) -> Result<XmlSplicePublication> {
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, replacement) in edits {
         let expected = part
@@ -1268,7 +1275,7 @@ fn splice_part(
         };
         publication.replace(proof, fragment)?;
     }
-    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+    Ok(publication)
 }
 
 fn content(source: &[u8]) -> Result<(String, Vec<Span>)> {
@@ -1886,7 +1893,7 @@ pub(crate) fn style_cells(
         "table:style-name",
         Some(style),
     )?;
-    splice_part(source, "content.xml", edits, max).map(Some)
+    splice_sheet(source, edits, max).map(Some)
 }
 
 /// Set (or clear) attribute `name` on every cell of `rects`, splitting the
@@ -2522,7 +2529,7 @@ pub(crate) fn set_auto_filter(
             }
         },
     };
-    splice_part(source, "content.xml", vec![edit], max_output)
+    splice_sheet(source, vec![edit], max_output)
 }
 
 // ---------------------------------------------------------------------------

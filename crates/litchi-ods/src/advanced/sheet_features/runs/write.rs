@@ -2,7 +2,7 @@
 
 use super::super::{
     Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, escape_xml, row_markup,
-    row_runs, run_markup, select_sheet, set_attr, splice_part, tag_parts,
+    row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
 };
 use super::{Change, Result, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{invalid, start_qname};
@@ -204,5 +204,5 @@ pub(crate) fn edit(
             edits.push((at..at, markup.into_bytes()));
         }
     }
-    Ok((splice_part(source, "content.xml", edits, limit)?, index))
+    Ok((splice_sheet(source, edits, limit)?, index))
 }

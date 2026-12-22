@@ -5133,6 +5133,8 @@ pub(crate) fn insert_automatic_styles(
     names: &[String],
     max_output: usize,
 ) -> Result<Vec<u8>> {
+    let splice =
+        |range, bytes| sheet_features::splice_sheet(source, vec![(range, bytes)], max_output);
     let (xml, spans) = content_spans(source)?;
     let automatic = spans
         .iter()
@@ -5144,12 +5146,7 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        return splice_content(
-            source,
-            spans[body].start..spans[body].start,
-            container.into_bytes(),
-            max_output,
-        );
+        return splice(spans[body].start..spans[body].start, container.into_bytes());
     };
     for name in names {
         for span in &spans {
@@ -5164,18 +5161,14 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        splice_content(
-            source,
+        splice(
             spans[automatic].start..spans[automatic].end,
             container.into_bytes(),
-            max_output,
         )
     } else {
-        splice_content(
-            source,
+        splice(
             spans[automatic].close_start..spans[automatic].close_start,
             markup.as_bytes().to_vec(),
-            max_output,
         )
     }
 }
