@@ -151,7 +151,7 @@ pub struct Patch {
 struct History {
     source: File,
     target: File,
-    steps: Vec<Step>,
+    steps: usize,
     changed: bool,
 }
 struct Step {
@@ -162,6 +162,9 @@ struct Step {
     snapshot_bytes: usize,
 }
 enum Leaf {
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
+    Images { before: Box<[u8]>, after: Box<[u8]> },
+
     #[cfg(feature = "doc")]
     Doc(Box<crate::format::doc::StepPatch>),
     #[cfg(feature = "xlsb")]
@@ -170,50 +173,58 @@ enum Leaf {
     Xls(Box<crate::format::xls::write::StepPatch>),
     #[cfg(feature = "ppt")]
     Ppt(Box<crate::format::ppt::write::StepPatch>),
-    // The two-endpoint variants are boxed whole, so `Leaf` stays one
-    // pointer wide in every feature combination.
     #[cfg(feature = "pptx")]
     Pptx(Box<PptxLeaf>),
     #[cfg(feature = "docx")]
-    Docx(Box<crate::format::docx::write::StepPatch>),
-    #[cfg(feature = "rtf")]
-    Rtf(Box<litchi_rtf::edit::Patch>),
-    #[cfg(feature = "odt")]
-    Odt(Box<crate::format::odt::write::Patch>),
-    #[cfg(feature = "ods")]
-    Ods(Box<crate::format::ods::write::Patch>),
-    #[cfg(feature = "odp")]
-    Odp(Box<crate::format::odp::write::Patch>),
-    #[cfg(odf_objects)]
-    Object(Box<crate::format::odf_tree::write::Patch>),
-    #[cfg(iwork_adapter)]
-    Iwork(Box<crate::format::iwork::write::Patch>),
+    Docx(Box<litchi_docx::document::Changes>),
+    #[cfg(any(
+        feature = "rtf",
+        feature = "odt",
+        feature = "ods",
+        feature = "odp",
+        odf_objects,
+        iwork_adapter
+    ))]
+    Direct { changed: bool },
     #[cfg(feature = "xlsx")]
     Xlsx(Box<XlsxLeaf>),
 }
 
-// Every variant is one box: a discriminant and a pointer.
-const _: () = assert!(size_of::<Leaf>() <= 16);
+#[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
+impl Leaf {
+    fn images(&self) -> (&[u8], &[u8]) {
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(patch) => (patch.before(), patch.after()),
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(patch) => (patch.before(), patch.after()),
+            #[cfg(feature = "xls")]
+            Self::Xls(patch) => (patch.before(), patch.after()),
+            #[cfg(feature = "ppt")]
+            Self::Ppt(patch) => (patch.before(), patch.after()),
+            Self::Images { before, after } => (before, after),
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("a byte-image edit has a native patch"),
+        }
+    }
+}
+
 #[cfg(feature = "pptx")]
 struct PptxLeaf {
     source: crate::format::pptx::Editable,
     target: crate::format::pptx::Editable,
-    _proof: crate::format::pptx::write::Proof,
 }
 #[cfg(feature = "xlsx")]
 struct XlsxLeaf {
     check_settings_ownership: bool,
     source: litchi_xlsx::Package,
     target: litchi_xlsx::Package,
-    // Retain the complete native proof even though process-local replay
-    // reuses a validated endpoint after a content proof for reopened copies.
-    _patch: litchi_xlsx::workbook::Patch,
 }
 impl fmt::Debug for Patch {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Patch")
-            .field("steps", &self.inner.steps.len())
+            .field("steps", &self.inner.steps)
             .field("inverse", &self.inverse)
             .finish_non_exhaustive()
     }
@@ -294,20 +305,9 @@ impl Patch {
             check_source
         };
         check(&self.inner.source)?;
-        // Replay returns a validated transaction endpoint. Check every
-        // intermediate source guard, including a source promoted to
-        // an eager unsigned owner; the last endpoint alone is insufficient.
-        if self.inverse {
-            for step in self.inner.steps.iter().rev() {
-                check(&step.after)?;
-                check(&step.before)?;
-            }
-        } else {
-            for step in &self.inner.steps {
-                check(&step.before)?;
-                check(&step.after)?;
-            }
-        }
+        // A transaction only edits its own source. A promotion to an eager
+        // owner may drop the physical source guard, so always check the
+        // original handle even when returning the promoted endpoint.
         check(&self.inner.target)
     }
 }
@@ -588,7 +588,7 @@ fn published(
 /// `Idle` when the point is taken and is reset with it.
 struct Savepoint {
     current: File,
-    steps: usize,
+    steps: Steps,
     snapshot_bytes: usize,
     operations: usize,
 }
@@ -611,7 +611,7 @@ pub struct Edit {
     #[cfg(feature = "docx")]
     pub(crate) wire_item: Option<usize>,
     current: File,
-    steps: Vec<Step>,
+    steps: Steps,
     limits: SemanticLimits,
     failure: Option<crate::Error>,
     snapshot_bytes: usize,
@@ -737,7 +737,7 @@ impl File {
                 wire_item: None,
                 #[cfg(feature = "doc")]
                 doc_replay: false,
-                steps: Vec::new(),
+                steps: Steps::default(),
                 limits,
                 failure: None,
                 snapshot_bytes: 0,
@@ -763,16 +763,13 @@ impl File {
             if let Some(Step {
                 leaf: Leaf::Xlsx(last),
                 ..
-            }) = edit.steps.last()
-                && edit
-                    .steps
-                    .iter()
-                    .any(|step| matches!(&step.leaf, Leaf::Xlsx(x) if x.check_settings_ownership))
+            }) = &edit.steps.last
+                && last.check_settings_ownership
             {
                 // Later commands can create metadata parts or alter links.
                 last.target.validate_settings_ownership()?;
             }
-            let changed = changed(&edit.steps)?;
+            let changed = edit.steps.changed()?;
             if changed && self.is_signed() {
                 return Err(crate::Error::signed(self.format().ok_or_else(pending)?));
             }
@@ -789,23 +786,20 @@ impl File {
                     })?;
             }
             // Canonical no-op collapse: public replay uses these endpoints,
-            // never the last step owner. Keep steps only as guarded history.
+            // including when a sequence of edits cancels out.
             let file = if changed { edit.current } else { self.clone() };
             let diagnostics = Diagnostics {
                 changed,
                 operations: edit.operations,
-                commits: edit.steps.len(),
-                leaf_operations: edit
-                    .steps
-                    .iter()
-                    .fold(0usize, |sum, step| sum.saturating_add(step.leaf_operations)),
+                commits: edit.steps.count,
+                leaf_operations: edit.steps.leaf_operations,
                 snapshot_bytes: edit.snapshot_bytes,
             };
             let patch = Patch {
                 inner: Arc::new(History {
                     source: self.clone(),
                     target: file.clone(),
-                    steps: edit.steps,
+                    steps: edit.steps.count,
                     changed,
                 }),
                 inverse: false,
@@ -3343,9 +3337,6 @@ impl Edit {
             }
             .into());
         }
-        self.steps
-            .try_reserve(1)
-            .map_err(|source| Error::Allocation { source })?;
         self.reported
             .try_reserve(reported.len())
             .map_err(|source| Error::Allocation { source })?;
@@ -3358,10 +3349,10 @@ impl Edit {
 
     /// The rollback point of an isolated command. The pending run is `Idle`:
     /// the caller has just published it.
-    fn savepoint(&self) -> Savepoint {
+    fn savepoint(&mut self) -> Savepoint {
         Savepoint {
             current: self.current.clone(),
-            steps: self.steps.len(),
+            steps: std::mem::take(&mut self.steps),
             snapshot_bytes: self.snapshot_bytes,
             operations: self.operations,
         }
@@ -3378,7 +3369,7 @@ impl Edit {
         } = savepoint;
         self.pending = RunState::Idle;
         self.current = current;
-        self.steps.truncate(steps);
+        self.steps = steps;
         self.snapshot_bytes = snapshot_bytes;
         self.operations = operations;
     }
@@ -3391,14 +3382,14 @@ impl Edit {
     ) -> Result<(T, bool)> {
         self.check()?;
         self.flush_pending()?;
-        let savepoint = self.savepoint();
+        let mut savepoint = self.savepoint();
         #[cfg(feature = "docx")]
         let story_first = self.story_first;
         let reported = self.reported.len();
         let result = operation(self).and_then(|value| {
             self.check()?;
             self.flush_pending()?;
-            Ok((value, changed(&self.steps[savepoint.steps..])?))
+            Ok((value, self.steps.changed()?))
         });
         // The isolated command's change is its steps'.
         self.reported.truncate(reported);
@@ -3412,6 +3403,9 @@ impl Edit {
             {
                 self.story_first = story_first;
             }
+        } else {
+            savepoint.steps.append(std::mem::take(&mut self.steps));
+            self.steps = savepoint.steps;
         }
         result
     }
@@ -3811,9 +3805,6 @@ impl Edit {
                 }
                 .into());
             }
-            self.steps
-                .try_reserve(steps.len())
-                .map_err(|source| Error::Allocation { source })?;
             for step in steps {
                 self.retain_step(step);
             }
@@ -3850,7 +3841,7 @@ fn wrap<T>(
         Step {
             before: File::Docx(before.clone()),
             after: File::Docx(after),
-            leaf: Leaf::Docx(Box::new(main)),
+            leaf: Leaf::Docx(Box::new(main.into_changes())),
             leaf_operations,
             snapshot_bytes,
         },
@@ -3966,7 +3957,7 @@ fn wrap_xlsx<T>(
     let check_settings_ownership = commit.check_settings_ownership;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
-    let (after, source, target, patch) = commit.into_parts();
+    let (after, source, target, _) = commit.into_parts();
     Ok((
         Step {
             before: File::Xlsx(before.clone()),
@@ -3975,7 +3966,6 @@ fn wrap_xlsx<T>(
                 check_settings_ownership,
                 source,
                 target,
-                _patch: patch,
             })),
             leaf_operations,
             snapshot_bytes,
@@ -3998,7 +3988,6 @@ fn wrap_pptx<T>(
             leaf: Leaf::Pptx(Box::new(PptxLeaf {
                 source: commit.source,
                 target: commit.target,
-                _proof: commit.proof,
             })),
             leaf_operations: commit.operations,
             snapshot_bytes,
@@ -4024,7 +4013,9 @@ fn wrap_rtf<T>(
         Step {
             before: File::Rtf(before),
             after: File::Rtf(after),
-            leaf: Leaf::Rtf(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4049,7 +4040,9 @@ fn wrap_ods<T>(
         Step {
             before: File::Ods(before),
             after: File::Ods(after),
-            leaf: Leaf::Ods(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4074,7 +4067,9 @@ fn wrap_object<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Object(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4099,7 +4094,9 @@ fn wrap_iwork<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Iwork(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4124,7 +4121,9 @@ fn wrap_odt<T>(
         Step {
             before: before.into_file(),
             after: after.into_file(),
-            leaf: Leaf::Odt(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4149,7 +4148,9 @@ fn wrap_odp<T>(
         Step {
             before: File::Odp(before),
             after: File::Odp(after),
-            leaf: Leaf::Odp(Box::new(patch)),
+            leaf: Leaf::Direct {
+                changed: !patch.is_noop(),
+            },
             leaf_operations: operations,
             snapshot_bytes,
         },
@@ -4157,120 +4158,125 @@ fn wrap_odp<T>(
     ))
 }
 
-fn changed(steps: &[Step]) -> Result<bool> {
-    let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
-        return Ok(false);
-    };
-    #[cfg(feature = "ods")]
-    if let (File::Ods(before), File::Ods(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Ods(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
+/// An edit needs one native comparison from the original to the current
+/// candidate. Isolated commands build their own comparison and join it only
+/// on success, so rollback never needs an intermediate document history.
+#[derive(Default)]
+struct Steps {
+    count: usize,
+    leaf_operations: usize,
+    last: Option<Step>,
+}
+
+impl Steps {
+    fn push(&mut self, step: Step) {
+        self.append(Self {
+            count: 1,
+            leaf_operations: step.leaf_operations,
+            last: Some(step),
+        });
     }
-    #[cfg(feature = "odp")]
-    if let (File::Odp(before), File::Odp(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Odp(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
+
+    fn append(&mut self, next: Self) {
+        let Some(mut last) = next.last else { return };
+        self.count += next.count;
+        self.leaf_operations = self.leaf_operations.saturating_add(next.leaf_operations);
+        if let Some(previous) = self.last.take() {
+            last.before = previous.before;
+            match (previous.leaf, &mut last.leaf) {
+                #[cfg(feature = "xlsx")]
+                (Leaf::Xlsx(first), Leaf::Xlsx(end)) => {
+                    end.source = first.source;
+                    end.check_settings_ownership |= first.check_settings_ownership;
+                },
+                #[cfg(feature = "pptx")]
+                (Leaf::Pptx(first), Leaf::Pptx(end)) => end.source = first.source,
+                #[cfg(any(
+                    feature = "rtf",
+                    feature = "odt",
+                    feature = "ods",
+                    feature = "odp",
+                    odf_objects,
+                    iwork_adapter
+                ))]
+                (Leaf::Direct { .. }, _) => {},
+                #[cfg(feature = "docx")]
+                (Leaf::Docx(mut first), Leaf::Docx(end)) => {
+                    std::mem::swap(&mut first, end);
+                    end.append(*first);
+                },
+                #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
+                (first, end) => {
+                    let before = match first {
+                        Leaf::Images { before, .. } => before,
+                        _ => first.images().0.into(),
+                    };
+                    *end = Leaf::Images {
+                        before,
+                        after: end.images().1.into(),
+                    };
+                },
+                #[allow(unreachable_patterns)]
+                _ => unreachable!("a transaction keeps its format"),
+            }
         }
-        return Ok(!before.same_content(after)?);
+        self.last = Some(last);
     }
-    #[cfg(feature = "rtf")]
-    if let (File::Rtf(before), File::Rtf(after)) = (&first.before, &last.after) {
-        if let [
-            Step {
-                leaf: Leaf::Rtf(patch),
-                ..
+
+    fn changed(&self) -> Result<bool> {
+        let Some(last) = &self.last else {
+            return Ok(false);
+        };
+        match &last.leaf {
+            #[cfg(any(
+                feature = "rtf",
+                feature = "odt",
+                feature = "ods",
+                feature = "odp",
+                odf_objects,
+                iwork_adapter
+            ))]
+            Leaf::Direct { changed } => {
+                if self.count == 1 {
+                    return Ok(*changed);
+                }
+                let (before, after) = (&last.before, &last.after);
+                #[cfg(odf_objects)]
+                if let (Some(before), Some(after)) = (before.odf_tree(), after.odf_tree()) {
+                    return Ok(!before.same_content(after));
+                }
+                #[cfg(iwork_adapter)]
+                if let (Some(before), Some(after)) = (before.iwork(), after.iwork()) {
+                    return Ok(!before.same_content(after)?);
+                }
+                #[cfg(feature = "odt")]
+                if let (Some(before), Some(after)) = (before.odt_family(), after.odt_family()) {
+                    return Ok(!before.same_content(after)?);
+                }
+                match (before, after) {
+                    #[cfg(feature = "ods")]
+                    (File::Ods(before), File::Ods(after)) => Ok(!before.same_content(after)?),
+                    #[cfg(feature = "odp")]
+                    (File::Odp(before), File::Odp(after)) => Ok(!before.same_content(after)?),
+                    #[cfg(feature = "rtf")]
+                    (File::Rtf(before), File::Rtf(after)) => Ok(!before.same_content(after)?),
+                    _ => Err(Error::PatchConflict.into()),
+                }
             },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    #[cfg(odf_objects)]
-    if let (Some(before), Some(after)) = (first.before.odf_tree(), last.after.odf_tree()) {
-        if let [
-            Step {
-                leaf: Leaf::Object(patch),
-                ..
+            #[cfg(feature = "pptx")]
+            Leaf::Pptx(pair) => Ok(!pair.source.same_content(&pair.target)?),
+            #[cfg(feature = "docx")]
+            Leaf::Docx(parts) => {
+                Ok(parts.changed() || docx_metadata_changed(&last.before, &last.after)?)
             },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after));
-    }
-    #[cfg(iwork_adapter)]
-    if let (Some(before), Some(after)) = (first.before.iwork(), last.after.iwork()) {
-        if let [
-            Step {
-                leaf: Leaf::Iwork(patch),
-                ..
+            #[cfg(feature = "xlsx")]
+            Leaf::Xlsx(pair) => Ok(!pair.source.same_content(&pair.target)?),
+            #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
+            leaf => {
+                let (before, after) = leaf.images();
+                Ok(before != after)
             },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
         }
-        return before.same_content(after).map(|same| !same);
-    }
-    #[cfg(feature = "odt")]
-    if let (Some(before), Some(after)) = (first.before.odt_family(), last.after.odt_family()) {
-        if let [
-            Step {
-                leaf: Leaf::Odt(patch),
-                ..
-            },
-        ] = steps
-        {
-            return Ok(!patch.is_noop());
-        }
-        return Ok(!before.same_content(after)?);
-    }
-    match (&first.leaf, &last.leaf) {
-        #[cfg(feature = "doc")]
-        (Leaf::Doc(first), Leaf::Doc(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "xlsb")]
-        (Leaf::Xlsb(first), Leaf::Xlsb(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "xls")]
-        (Leaf::Xls(first), Leaf::Xls(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "ppt")]
-        (Leaf::Ppt(first), Leaf::Ppt(last)) => Ok(first.before() != last.after()),
-        #[cfg(feature = "pptx")]
-        (Leaf::Pptx(first), Leaf::Pptx(last)) => Ok(!first.source.same_content(&last.target)?),
-        #[cfg(feature = "docx")]
-        (Leaf::Docx(first_patch), Leaf::Docx(last_patch)) => {
-            // Story and metadata edits often share the exact main part.
-            // Its identity proves equality only for that part. The graph
-            // and metadata still participate in the transaction verdict.
-            let before = first_patch.before();
-            let after = last_patch.after();
-            Ok((!std::ptr::eq(before, after) && before != after)
-                || litchi_docx::document::Patch::graph_changed(steps.iter().filter_map(|step| {
-                    match &step.leaf {
-                        Leaf::Docx(patch) => patch.native(),
-                        #[allow(unreachable_patterns)]
-                        _ => None,
-                    }
-                }))
-                || docx_metadata_changed(&first.before, &last.after)?)
-        },
-        #[cfg(feature = "xlsx")]
-        (Leaf::Xlsx(first), Leaf::Xlsx(last)) => Ok(!first.source.same_content(&last.target)?),
-        #[allow(unreachable_patterns)]
-        _ => Err(Error::PatchConflict.into()),
     }
 }
 

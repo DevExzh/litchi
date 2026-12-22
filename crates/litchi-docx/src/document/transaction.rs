@@ -7249,6 +7249,89 @@ pub struct Patch {
     restore: Option<Arc<(crate::source_backed::Package, crate::source_backed::Package)>>,
 }
 
+type Parts = std::collections::BTreeMap<String, (Arc<Vec<u8>>, Arc<Vec<u8>>)>;
+
+/// Record only the two payloads needed to recognize a cancellation. A
+/// structural change cannot cancel under the package graph comparison.
+fn record_parts(parts: &mut Parts, patch: &Patch) -> bool {
+    for op in patch.operations() {
+        let Operation::ChangeGraph { change, forward } = op else {
+            continue;
+        };
+        if !change.relationships.is_empty()
+            || !change.parts.is_empty()
+            || !change.part_relationships.is_empty()
+        {
+            return true;
+        }
+        for part in change.replaced.iter() {
+            let (before, after) = if *forward {
+                (&part.before, &part.after)
+            } else {
+                (&part.after, &part.before)
+            };
+            parts
+                .entry(part.name.clone())
+                .or_insert_with(|| (Arc::clone(before), Arc::clone(after)))
+                .1 = Arc::clone(after);
+        }
+    }
+    false
+}
+
+/// The main part and graph comparison of a chain of native edits.
+#[doc(hidden)]
+pub struct Changes {
+    before: XmlStorage,
+    after: XmlStorage,
+    structural: bool,
+    parts: Parts,
+}
+
+impl Changes {
+    pub fn main(before: Arc<Vec<u8>>, after: Arc<Vec<u8>>) -> Self {
+        Self {
+            before: XmlStorage::Owned(before),
+            after: XmlStorage::Owned(after),
+            structural: false,
+            parts: Parts::new(),
+        }
+    }
+
+    pub fn native(patch: &Patch) -> Self {
+        let mut parts = Parts::new();
+        let structural = record_parts(&mut parts, patch);
+        Self {
+            before: patch.before.xml.clone(),
+            after: patch.after.xml.clone(),
+            structural,
+            parts,
+        }
+    }
+
+    pub fn append(&mut self, next: Self) {
+        self.after = next.after;
+        self.structural |= next.structural;
+        if self.structural {
+            self.parts.clear();
+            return;
+        }
+        for (name, (before, after)) in next.parts {
+            self.parts
+                .entry(name)
+                .and_modify(|pair| pair.1 = Arc::clone(&after))
+                .or_insert((before, after));
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        let (before, after) = (self.before.bytes(), self.after.bytes());
+        self.structural
+            || (!std::ptr::eq(before, after) && before != after)
+            || self.parts.values().any(|(a, b)| a != b)
+    }
+}
+
 impl Patch {
     /// This patch carrying the exact source-backed `before` and `after`
     /// packages of a commit.
@@ -7308,27 +7391,11 @@ impl Patch {
     /// match its original bytes. Treat structural changes as changes even
     /// when the main document XML is unchanged.
     pub fn graph_changed<'a>(patches: impl IntoIterator<Item = &'a Self>) -> bool {
-        let mut parts = std::collections::BTreeMap::new();
-        for op in patches.into_iter().flat_map(Self::operations) {
-            let Operation::ChangeGraph { change, forward } = op else {
-                continue;
-            };
-            if !change.relationships.is_empty()
-                || !change.parts.is_empty()
-                || !change.part_relationships.is_empty()
-            {
-                return true;
-            }
-            for part in change.replaced.iter() {
-                let (before, after) = if *forward {
-                    (&part.before, &part.after)
-                } else {
-                    (&part.after, &part.before)
-                };
-                parts.entry(part.name.as_str()).or_insert((before, after)).1 = after;
-            }
-        }
-        parts.values().any(|(before, after)| before != after)
+        let mut parts = Parts::new();
+        patches
+            .into_iter()
+            .any(|patch| record_parts(&mut parts, patch))
+            || parts.values().any(|(before, after)| before != after)
     }
 
     /// Whether this patch preserves the exact main-document source.
