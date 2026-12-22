@@ -447,6 +447,9 @@ impl ImageBudget {
     /// package content type into a Markdown data URI.
     #[inline(never)]
     pub(super) fn picture_uri(&self, hint: &str, data: &[u8]) -> Option<Rc<String>> {
+        if data.is_empty() {
+            return None;
+        }
         let ext = hint.rsplit('.').next().unwrap_or_default();
         let mime = match data {
             [0x89, b'P', b'N', b'G', ..] => "image/png",
@@ -463,7 +466,7 @@ impl ImageBudget {
                 .find(|(name, _)| name.eq_ignore_ascii_case(ext))
                 .map_or("", |(_, mime)| *mime),
         };
-        if mime.is_empty() || data.is_empty() {
+        if mime.is_empty() {
             return None;
         }
         self.source(mime, data, |_, data| {
