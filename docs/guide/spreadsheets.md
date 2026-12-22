@@ -216,6 +216,26 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
+## XLSX sparklines
+
+Add a `sparkline` under a worksheet with a destination `location` such as
+`F2` and a `dataRange` such as `B2:E2` or `'Sales Data'!B2:E2`. The source
+must be one row or one column on an existing worksheet. Each destination
+holds one sparkline. Each addition creates a separate group.
+
+`/Sheet1/sparkline[2]` selects the second sparkline across all groups in
+worksheet order. Setting `location` or `dataRange` changes only that member.
+All other settings, including `type` (`line`, `column` or `winloss`), markers,
+axis options and colours, apply to its whole group. Colours accept RGB or
+a theme with an optional tint, for example `#4472C4` or `accent2+tint-25`.
+Use null to clear an individual group setting. Removing a member leaves
+the rest of its group in place.
+
+`dateAxis` toggles use of an existing date range. Setting it to true has
+no visible effect until the group has a date range. Litchi preserves that
+range but cannot create or change it. A batch dump omits sparklines and
+warns once for each affected worksheet.
+
 ## XLSX cell selection
 
 The XLSX handle has a selector API that reads one sheet, cell or range

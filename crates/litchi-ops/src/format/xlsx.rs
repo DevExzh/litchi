@@ -84,6 +84,7 @@ mod structure;
 mod views;
 pub(crate) mod write;
 
+pub(crate) use crate::format::workbook::objects::sparkline::TABLE as SPARKLINE_TABLE;
 pub(crate) use chart::{AXIS_CAPABILITY_PROPS, CHART_CAPABILITY_PROPS, SERIES_CAPABILITY_PROPS};
 pub(crate) use children::Children;
 pub(crate) use features::FEATURE_ELEMENTS;

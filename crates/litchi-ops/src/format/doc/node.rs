@@ -7,6 +7,8 @@
 //! read. Every other value is the one native element the path selected,
 //! shared behind an `Arc` so cloning a node never copies document content.
 
+mod table;
+
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
@@ -830,60 +832,9 @@ impl<'a> NodeProps<'a> {
                     .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                 _ => None,
             },
-            Self::Table(table) => match index {
-                2 => {
-                    let p = table.properties()?;
-                    p.preferred_width
-                        .map(super::parts::width_value)
-                        .or_else(|| {
-                            let width = i32::from(*p.cell_boundaries.last()?)
-                                - i32::from(*p.cell_boundaries.first()?);
-                            (width >= 0).then(|| Value::Text(Cow::Owned(format!("{width}dxa"))))
-                        })
-                },
-                0 => table
-                    .row_count()
-                    .ok()
-                    .and_then(|count| i64::try_from(count).ok())
-                    .map(Value::Int),
-                1 => table
-                    .column_count()
-                    .ok()
-                    .and_then(|count| i64::try_from(count).ok())
-                    .map(Value::Int),
-                _ => None,
-            },
-            Self::Row(row) => match index {
-                0 => Some(Value::Bool(row.is_header())),
-                _ => None,
-            },
-            Self::Cell(cell, grid_width) => match index {
-                2 => cell
-                    .properties()
-                    .and_then(|p| p.preferred_width)
-                    .map(super::parts::width_value)
-                    .or_else(|| grid_width.map(|w| Value::Text(Cow::Owned(format!("{w}dxa"))))),
-                3 => {
-                    use litchi_doc::parts::tap::VerticalMergeStatus as M;
-                    match cell.vertical_merge_status()? {
-                        M::None => None,
-                        M::First => Some(Value::Token("restart")),
-                        M::Merged => Some(Value::Token("continue")),
-                    }
-                },
-                4 => {
-                    use litchi_doc::parts::tap::CellMergeStatus as M;
-                    match cell.properties()?.merge_status {
-                        M::None => None,
-                        M::First => Some(Value::Token("restart")),
-                        M::Merged => Some(Value::Token("continue")),
-                    }
-                },
-                1 => cell
-                    .background_color()
-                    .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
-                _ => None,
-            },
+            Self::Table(table) => table::table_value(table, index),
+            Self::Row(row) => table::row_value(row, index),
+            Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),
             Self::HeaderFooter(story) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
                 _ => None,
