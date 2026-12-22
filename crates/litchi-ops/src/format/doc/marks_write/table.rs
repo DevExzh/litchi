@@ -105,7 +105,6 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             .ok_or_else(|| {
                 unsupported("unsupported DOC table property")
                     .with_property_wire(name.as_str().to_owned())
-                    .with_suggestion("for text edits, select a body paragraph at /body/p[N] or a run at /body/p[N]/r[M]")
             })?;
         let key = p.name;
         let number = || distance(v, key);
@@ -218,6 +217,13 @@ pub(super) fn stage(
             _ => None,
         });
         match (error, dimension) {
+            (
+                Body(BodyError::Refused(
+                    reason @ (Refusal::VerticallyMergedRow | Refusal::NestedTable),
+                )),
+                _,
+            ) => Error::new(Code::UnsupportedCapability, reason.to_string())
+                .with_format(FileFormat::Doc),
             (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => {
                 Error::new(Code::UnsupportedCapability, reason.to_string())
                     .with_format(FileFormat::Doc)

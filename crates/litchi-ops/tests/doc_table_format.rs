@@ -146,21 +146,30 @@ fn invalid_and_complex_edits_leave_the_original_bytes() {
     let mut nested = Builder::new();
     let table = nested.add_table(1, 2).unwrap();
     nested.add_nested_table_in_cell(table, 0, 0, 1, 1).unwrap();
-    for (source, key, value) in [
+    for (source, reason) in [
+        (nested.build().unwrap().to_bytes().unwrap(), "nested table"),
         (
-            nested.build().unwrap().to_bytes().unwrap(),
-            "fill",
-            "222222",
+            include_bytes!("../../../test-data/ole/doc/table-merged-cells.doc").to_vec(),
+            "vertically merged",
         ),
+    ] {
+        let file = open_bytes(source.clone()).unwrap();
+        for (path, key, value) in [
+            (CELL, "fill", "222222"),
+            ("/body/tbl[1]", "align", "center"),
+        ] {
+            let err = file
+                .set(path, Props::from_wire([(key, value)]))
+                .unwrap_err();
+            assert!(err.message().contains(reason), "{err}");
+            assert_eq!(file.to_bytes().unwrap(), source);
+        }
+    }
+    for (source, key, value) in [
         (document(20), "fill", "112233"),
         (document(2), "width", "41000"),
         (document(2), "padding.top", "-10"),
         (document(2), "border.bottom", "unknown"),
-        (
-            include_bytes!("../../../test-data/ole/doc/table-merged-cells.doc").to_vec(),
-            "fill",
-            "222222",
-        ),
         (
             include_bytes!("../../../test-data/ole/doc/commented-table.doc").to_vec(),
             "fill",
@@ -363,7 +372,7 @@ fn table_refusals_explain_the_storage_and_limits() {
     let err = file
         .set(CELL, Props::from_wire([("text", "word")]))
         .unwrap_err();
-    assert!(err.suggestion().is_some_and(|s| s.contains("/body/p[N]")));
+    assert!(err.suggestion().is_none());
 }
 
 #[test]

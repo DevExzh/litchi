@@ -402,12 +402,15 @@ fn format_row(
         || count == 0
         || tap.cell_count != usize::from(count)
         || column.is_some_and(|c| c >= count)
-        || tap
-            .cell_properties
-            .iter()
-            .any(|c| c.vertical_merge_status != VerticalMergeStatus::None)
     {
         return Err(COMPLEX);
+    }
+    if tap
+        .cell_properties
+        .iter()
+        .any(|c| c.vertical_merge_status != VerticalMergeStatus::None)
+    {
+        return Err(Error::Refused(Refusal::VerticallyMergedRow));
     }
     let cell = column.unwrap_or(0);
 
@@ -675,7 +678,7 @@ impl Edit {
             if cells.iter().any(|c| {
                 c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
             }) {
-                return Err(COMPLEX);
+                return Err(Error::Refused(Refusal::NestedTable));
             }
             while revisions.next_if(|r| r.end_cp <= mark).is_some() {}
             if revisions.peek().is_some_and(|r| r.start_cp < end) {
