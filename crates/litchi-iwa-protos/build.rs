@@ -1,22 +1,24 @@
 use std::{
-    cell::RefCell,
     env,
     error::Error,
     fs,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 use sha2::{Digest, Sha256};
 
 #[path = "build/generated_cache.rs"]
 mod generated_cache;
+#[path = "build/lexed_source.rs"]
+mod lexed_source;
 #[path = "build/native.rs"]
 mod native;
 
 #[path = "src/production_codec_guard.rs"]
 mod production_codec_guard;
 
+use generated_cache::Unless as _;
+use lexed_source::LexedSource;
 use production_codec_guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
     production_codec_source,
@@ -342,26 +344,6 @@ pub(crate) fn enforce_source_rules() -> Result<(), Box<dyn Error>> {
     enforce_pages_section_projection_provenance(proto_directory, buffa_projection_directory)?;
     enforce_table_info_projection_provenance(proto_directory, buffa_projection_directory)?;
     Ok(())
-}
-
-/// A generator run that is skipped when its output was restored.
-struct Generation(Option<buffa_build::Config>);
-
-impl Generation {
-    fn compile(self) -> Result<(), Box<dyn Error>> {
-        self.0.map_or(Ok(()), buffa_build::Config::compile)
-    }
-}
-
-trait Unless {
-    /// Skip the generation when `restored` says its output is already there.
-    fn unless(self, restored: bool) -> Generation;
-}
-
-impl Unless for buffa_build::Config {
-    fn unless(self, restored: bool) -> Generation {
-        Generation((!restored).then_some(self))
-    }
 }
 
 /// Write every generated source, unless `restored` says that `OUT_DIR` holds
@@ -2960,49 +2942,6 @@ fn rust_code_marker_offsets(source: &str, marker: &str) -> Vec<usize> {
             .then_some(start)
         })
         .collect()
-}
-
-/// A source without its test items, and which of its bytes are code.
-struct LexedSource {
-    source: String,
-    production: String,
-    /// Bytes outside comments.
-    code: Vec<bool>,
-    /// Bytes outside comments and literals.
-    marker_start: Vec<bool>,
-}
-
-thread_local! {
-    /// The sources lexed last, newest first. A rule looks for many markers in
-    /// one source, and lexing it again for each took most of this script's
-    /// time.
-    static LEXED: RefCell<Vec<Rc<LexedSource>>> = const { RefCell::new(Vec::new()) };
-}
-
-impl LexedSource {
-    fn of(source: &str) -> Rc<Self> {
-        const KEPT: usize = 4;
-        LEXED.with_borrow_mut(|kept| {
-            let lexed = match kept.iter().position(|lexed| lexed.source == source) {
-                Some(index) => kept.remove(index),
-                None => Rc::new(Self::new(source)),
-            };
-            kept.insert(0, Rc::clone(&lexed));
-            kept.truncate(KEPT);
-            lexed
-        })
-    }
-
-    fn new(source: &str) -> Self {
-        let production = production_codec_source(source).into_owned();
-        let (code, marker_start) = rust_code_maps(production.as_bytes());
-        Self {
-            source: source.to_owned(),
-            production,
-            code,
-            marker_start,
-        }
-    }
 }
 
 fn rust_code_maps(bytes: &[u8]) -> (Vec<bool>, Vec<bool>) {

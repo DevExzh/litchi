@@ -8,7 +8,9 @@
 //! never a failed build.
 
 use std::{
-    env, fs,
+    env,
+    error::Error,
+    fs,
     path::{Component, Path, PathBuf},
     process::{self, Command},
     time::{Duration, SystemTime},
@@ -238,5 +240,25 @@ fn prune(directory: &Path) {
     let surplus = entries.len().saturating_sub(MAX_ENTRIES);
     for (_, path) in &entries[..surplus] {
         let _ = fs::remove_file(path);
+    }
+}
+
+/// A generator run that is skipped when its output was restored.
+pub(super) struct Generation(Option<buffa_build::Config>);
+
+impl Generation {
+    pub(super) fn compile(self) -> Result<(), Box<dyn Error>> {
+        self.0.map_or(Ok(()), buffa_build::Config::compile)
+    }
+}
+
+pub(super) trait Unless {
+    /// Skip the generation when `restored` says its output is already there.
+    fn unless(self, restored: bool) -> Generation;
+}
+
+impl Unless for buffa_build::Config {
+    fn unless(self, restored: bool) -> Generation {
+        Generation((!restored).then_some(self))
     }
 }
