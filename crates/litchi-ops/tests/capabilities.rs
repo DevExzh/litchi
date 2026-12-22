@@ -1142,8 +1142,11 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             true
         },
         "run" if character || property == "baseline" => true,
-        "tc" if (property.starts_with("border.")
-            && !matches!(property, "border.tr2bl" | "border.tl2br"))
+        "tc" if property.starts_with("border.")
+            || matches!(
+                property,
+                "wrap" | "rowspan" | "colspan" | "merge.right" | "merge.down"
+            )
             || matches!(
                 property,
                 "baseline"
@@ -1158,7 +1161,15 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         },
         "ole" if frame => true,
         "group" if frame || transform => true,
-        "connector" if frame || transform || outline || matches!(property, "color" | "shape") => {
+        "connector"
+            if frame
+                || transform
+                || outline
+                || matches!(
+                    property,
+                    "color" | "shape" | "from" | "to" | "fromIdx" | "toIdx"
+                ) =>
+        {
             true
         },
         // PowerPoint derives a table's size from its grid, so only its
@@ -1294,7 +1305,27 @@ fn pptx_text_add(element: &str, property: &str) -> bool {
         || (element == "table"
             && matches!(
                 property,
-                "name" | "rows" | "cols" | "x" | "y" | "width" | "height" | "data" | "style"
+                "name"
+                    | "rows"
+                    | "cols"
+                    | "x"
+                    | "y"
+                    | "width"
+                    | "height"
+                    | "data"
+                    | "style"
+                    | "colWidths"
+                    | "rowHeight"
+                    | "firstRow"
+                    | "lastRow"
+                    | "firstCol"
+                    | "lastCol"
+                    | "bandedRows"
+                    | "bandedCols"
+                    | "border.horizontal"
+                    | "border.vertical"
+                    | "headerFill"
+                    | "bodyFill"
             ))
 }
 
@@ -1351,7 +1382,8 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         "slide" => matches!(property, "notes" | "title" | "text"),
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
-        "table" => property == "data",
+        "table" => matches!(property, "data" | "headerFill" | "bodyFill"),
+        "connector" => matches!(property, "from" | "to" | "fromIdx" | "toIdx"),
         // A comment's reading direction, on add.
         "comment" => property == "direction",
         _ => false,

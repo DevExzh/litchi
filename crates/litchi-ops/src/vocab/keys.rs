@@ -171,6 +171,9 @@ pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 /// `blankRows` (bool): pivottable in xlsx.
 pub const BLANK_ROWS: PropKey<bool> = PropKey::new("blankRows");
 
+/// `bodyFill` (color): table in pptx.
+pub const BODY_FILL: PropKey<Color> = PropKey::new("bodyFill");
+
 /// `bodyFont` (string): theme in ppt, pptx.
 pub const BODY_FONT: PropKey<Text> = PropKey::new("bodyFont");
 
@@ -741,8 +744,11 @@ pub const FRAME_KIND: PropKey<Text> = PropKey::new("frameKind");
 /// `freeze` (string): sheet in ods, xls, xlsb, xlsx.
 pub const FREEZE: PropKey<Text> = PropKey::new("freeze");
 
-/// `from` (string): slide in keynote.
+/// `from` (string): connector, slide in keynote, pptx.
 pub const FROM: PropKey<Text> = PropKey::new("from");
+
+/// `fromIdx` (int): connector in pptx.
+pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
 
 /// `gapWidth` (int): chart in docx, pptx, xlsx.
 pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
@@ -797,6 +803,9 @@ pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
 /// `header` (bool | string): row, sheet in doc, docx, rtf, xlsb, xlsx.
 pub const HEADER: PropKey<bool> = PropKey::new("header");
+
+/// `headerFill` (color): table in pptx.
+pub const HEADER_FILL: PropKey<Color> = PropKey::new("headerFill");
 
 /// `headerRef` (string, read only): section in docx.
 pub const HEADER_REF: PropKey<Text> = PropKey::new("headerRef");
@@ -1803,6 +1812,12 @@ pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
 /// `titleSizePt` (int, read only): slideMaster in ppt.
 pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 
+/// `to` (string): connector in pptx.
+pub const TO: PropKey<Text> = PropKey::new("to");
+
+/// `toIdx` (int): connector in pptx.
+pub const TO_IDX: PropKey<i64> = PropKey::new("toIdx");
+
 /// `tooltip` (string): cell, group, hyperlink, picture, placeholder, run, shape in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
@@ -2360,10 +2375,10 @@ pub mod border {
     /// `border.horizontal` (string): table in docx, pptx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.tl2br` (string, read only): tc in pptx.
+    /// `border.tl2br` (string): tc in pptx.
     pub const TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
-    /// `border.tr2bl` (string, read only): tc in pptx.
+    /// `border.tr2bl` (string): tc in pptx.
     pub const TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `border.vertical` (string): table in docx, pptx.
@@ -3714,6 +3729,14 @@ pub mod connector {
     /// Declared by ppt, pptx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
+    /// `from` (string), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FROM: PropKey<Text> = PropKey::new("from");
+
+    /// `fromIdx` (int), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
+
     /// `headEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const HEAD_END: PropKey<tokens::connector::HeadEnd> = PropKey::new("headEnd");
@@ -3769,6 +3792,14 @@ pub mod connector {
     /// `tailEnd` (enum), scoped to the `connector` element.
     /// Declared by ppt, pptx.
     pub const TAIL_END: PropKey<tokens::connector::HeadEnd> = PropKey::new("tailEnd");
+
+    /// `to` (string), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const TO: PropKey<Text> = PropKey::new("to");
+
+    /// `toIdx` (int), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const TO_IDX: PropKey<i64> = PropKey::new("toIdx");
 
     /// `width` (length), scoped to the `connector` element.
     /// Declared by keynote, ppt, pptx.
@@ -6000,6 +6031,17 @@ pub mod media {
     /// `zorder` (int), scoped to the `media` element.
     /// Declared by odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `merge.*` properties.
+pub mod merge {
+    use super::*;
+
+    /// `merge.down` (int): tc in pptx.
+    pub const DOWN: PropKey<i64> = PropKey::new("merge.down");
+
+    /// `merge.right` (int): tc in pptx.
+    pub const RIGHT: PropKey<i64> = PropKey::new("merge.right");
 }
 
 /// The `mergeCell.*` properties.
@@ -10571,6 +10613,10 @@ pub mod table {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
 
+    /// `bodyFill` (color), scoped to the `table` element.
+    /// Declared by pptx.
+    pub const BODY_FILL: PropKey<Color> = PropKey::new("bodyFill");
+
     /// `caption` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const CAPTION: PropKey<Text> = PropKey::new("caption");
@@ -10622,6 +10668,10 @@ pub mod table {
     /// `firstRow` (bool), scoped to the `table` element.
     /// Declared by docx, pptx.
     pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
+
+    /// `headerFill` (color), scoped to the `table` element.
+    /// Declared by pptx.
+    pub const HEADER_FILL: PropKey<Color> = PropKey::new("headerFill");
 
     /// `headerRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
@@ -10876,7 +10926,7 @@ pub mod tc {
     /// Declared by pptx.
     pub const BORDER_RIGHT: PropKey<Text> = PropKey::new("border.right");
 
-    /// `border.tl2br` (string, read only), scoped to the `tc` element.
+    /// `border.tl2br` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const BORDER_TL2BR: PropKey<Text> = PropKey::new("border.tl2br");
 
@@ -10884,9 +10934,17 @@ pub mod tc {
     /// Declared by pptx.
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
-    /// `border.tr2bl` (string, read only), scoped to the `tc` element.
+    /// `border.tr2bl` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const BORDER_TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
+
+    /// `merge.down` (int), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const MERGE_DOWN: PropKey<i64> = PropKey::new("merge.down");
+
+    /// `merge.right` (int), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const MERGE_RIGHT: PropKey<i64> = PropKey::new("merge.right");
 
     /// `padding.bottom` (length), scoped to the `tc` element.
     /// Declared by ppt, pptx.
