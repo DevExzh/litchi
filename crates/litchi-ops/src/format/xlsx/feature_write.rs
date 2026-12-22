@@ -85,6 +85,7 @@ native_feature_commit!(xlsx::auto_filter::edit::Commit);
 native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
 mod chart_anchor;
+pub(crate) mod data_bars;
 pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod equations;
 pub(super) mod pivot;
@@ -2202,6 +2203,7 @@ fn cf_color(rgb: xlsx::Rgb) -> CfColor {
 /// The parts of a CF request, applied to a fresh or an existing rule.
 #[derive(Default)]
 struct CfRequest {
+    bar: xlsx::conditional_formatting::edit::DataBarStyle,
     kind: Option<CfType>,
     ranges: Option<Vec<CfRange>>,
     stop_if_true: Option<bool>,
@@ -2325,12 +2327,10 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
                 }
             },
             CfKey::FontName => request.style.name = arg.text(),
-            CfKey::Priority
-            | CfKey::DxfId
-            | CfKey::NegativeColor
-            | CfKey::AxisColor
-            | CfKey::AxisPosition
-            | CfKey::Direction => {},
+            CfKey::Priority | CfKey::DxfId => {},
+            CfKey::NegativeColor | CfKey::AxisColor | CfKey::AxisPosition | CfKey::Direction => {
+                data_bars::assign(&mut request.bar, key, name, &arg)?
+            },
         }
     }
     Ok(request)
@@ -2627,6 +2627,14 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
+        if data_bars::requested(props) {
+            if !matches!(implied, None | Some("" | "dataBar")) {
+                return Err(invalid("type", "these settings require a data bar"));
+            }
+            let mut run = data_bars::Run::new(self, parent.sheet, *limits, 0)?;
+            let path = run.add(parent.reference.as_deref(), props)?;
+            return Ok((run.commit()?.1, path));
+        }
         let mut request = cf_request(Operation::Add, props)?;
         let kind = match (
             request.kind.take(),
@@ -2695,81 +2703,10 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        if props.iter().any(|(k, _)| {
-            features::CF_TABLE.lookup(k.as_str()).is_some_and(|(_, e)| {
-                matches!(e.spec.name, "axisColor" | "axisPosition" | "negativeColor")
-            })
-        }) {
-            let Data::Cf(cf) = &feature.data else {
-                return Err(error(Code::InternalError, "missing conditional format"));
-            };
-            let id = cf
-                .formatting
-                .rules
-                .first()
-                .and_then(|rule| rule.extension_id.as_deref())
-                .ok_or_else(|| {
-                    error(
-                        Code::UnsupportedCapability,
-                        "the rule has no linked x14 data bar",
-                    )
-                })?;
-            let (mut axis, mut negative, mut position) = (None, None, None);
-            for (key, name, arg) in admit(&features::CF_TABLE, Operation::Set, props)? {
-                match key {
-                    CfKey::NegativeColor | CfKey::AxisColor => {
-                        let Arg::Color(color) = arg else {
-                            return Err(invalid(name, "expected an RGB color"));
-                        };
-                        let crate::value::Base::Rgb(rgb) = color.base() else {
-                            return Err(invalid(name, "expected an RGB color"));
-                        };
-                        if !color.transforms().is_empty() || rgb.alpha() != 255 {
-                            return Err(invalid(name, "expected an opaque RGB color"));
-                        }
-                        let value = Some(xlsx::Rgb::new(rgb.red(), rgb.green(), rgb.blue()));
-                        if key == CfKey::NegativeColor {
-                            negative = value;
-                        } else {
-                            axis = value;
-                        }
-                    },
-                    CfKey::AxisPosition => {
-                        position = Some(match arg.text().as_deref() {
-                            Some("automatic") => xlsx::conditional_formatting::Axis::Automatic,
-                            Some("middle") => xlsx::conditional_formatting::Axis::Middle,
-                            _ => return Err(invalid(name, "expected automatic or middle")),
-                        })
-                    },
-                    _ => {
-                        return Err(error(
-                            Code::InvalidArgument,
-                            "set x14 data-bar styling separately from classic rule properties",
-                        ));
-                    },
-                }
-            }
-            appearance::check_staged(
-                props,
-                size_of_val(&(negative, axis, position)),
-                limits,
-                FileFormat::Xlsx,
-            )?;
-            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-            let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
-                &source,
-                limits.max_snapshot_bytes(),
-            ))?;
-            edit.set_data_bar_style(sheet, id, negative, axis, position)
-                .map_err(authored)?;
-            let (after, changed, charge) = split(edit.commit()?);
-            return self.publish_with_limit(
-                source,
-                after,
-                changed,
-                charge,
-                limits.max_snapshot_bytes(),
-            );
+        if data_bars::requested(props) {
+            let mut run = data_bars::Run::new(self, sheet, *limits, 0)?;
+            run.set(feature.index as usize, props)?;
+            return Ok(run.commit()?.1);
         }
         if props.iter().any(|(key, _)| {
             features::CF_TABLE

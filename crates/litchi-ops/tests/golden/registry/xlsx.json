@@ -5605,33 +5605,28 @@
         "negativeColor": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisColor": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisPosition": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "direction": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": true,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "Office 2010 conditional-format extensions",
-            "reason": "changing the display direction of a data-bar extension is not supported"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

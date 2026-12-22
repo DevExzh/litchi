@@ -24,6 +24,8 @@
 //! keys by cell: they are numbered in row-major order of their cells. The
 //! write verbs live in `feature_write`.
 
+mod data_bars;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -897,19 +899,6 @@ const SHEET_COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
 const DRAWING_COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
 const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 
-// Pending setters refuse with `unsupported_property`, so `--unsupported
-// warn` skips them as OfficeCLI skips what it cannot apply.
-const fn x14_gap(element: &'static str, key: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedProperty,
-        follow_up: "Office 2010 conditional-format extensions",
-        reason: "changing the display direction of a data-bar extension is not supported",
-    }
-}
-
-static DIRECTION_GAP: GapSpec = x14_gap("conditionalFormatting", "direction");
-
 const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
         subject: Subject::PropertyWire { element, key },
@@ -1496,10 +1485,10 @@ keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("font.underline", TEXT), Access::SetAndAdd(CfKey::FontUnderline)) => FontUnderline,
     entry(read("font.size", FONT_SIZE), Access::SetAndAdd(CfKey::FontSize)) => FontSize,
     entry(read("font.name", TEXT), Access::SetAndAdd(CfKey::FontName)) => FontName,
-    entry(read("negativeColor", SHEET_COLOR), Access::Set(CfKey::NegativeColor)) => NegativeColor,
-    entry(read("axisColor", SHEET_COLOR), Access::Set(CfKey::AxisColor)) => AxisColor,
-    entry(read("axisPosition", TEXT), Access::Set(CfKey::AxisPosition)) => AxisPosition,
-    entry(read("direction", TEXT), Access::Gap(&DIRECTION_GAP)) => Direction,
+    entry(read("negativeColor", SHEET_COLOR), Access::SetAndAdd(CfKey::NegativeColor)) => NegativeColor,
+    entry(read("axisColor", SHEET_COLOR), Access::SetAndAdd(CfKey::AxisColor)) => AxisColor,
+    entry(read("axisPosition", TEXT), Access::SetAndAdd(CfKey::AxisPosition)) => AxisPosition,
+    entry(read("direction", TEXT), Access::SetAndAdd(CfKey::Direction)) => Direction,
 ], [
     alias("above", 13),
     alias("formula1", 8),
@@ -1606,11 +1595,14 @@ fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
             _ => None,
         },
         CfKey::MinLength | CfKey::MaxLength => match payload? {
-            Payload::DataBar(bar) => Some(int(if key == CfKey::MinLength {
-                bar.min_length
-            } else {
-                bar.max_length
-            })),
+            Payload::DataBar(bar) => {
+                let effective = cf.bar.as_ref().unwrap_or(bar);
+                Some(int(if key == CfKey::MinLength {
+                    effective.min_length
+                } else {
+                    effective.max_length
+                }))
+            },
             _ => None,
         },
         CfKey::ShowValue => match payload? {
