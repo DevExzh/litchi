@@ -9,6 +9,7 @@
 //! the annotation family and `meta.xml` through `Edit::set_metadata`. The
 //! leaf commit publishes a new package; this handle never changes.
 
+mod cells;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
@@ -23,22 +24,20 @@ use litchi_ods::annotations::Annotation;
 use litchi_ods::document::{Edit, LogicalRowOperation, SheetPosition};
 use litchi_ods::model::names::{Definition, Range as NamedRange, Scope};
 use litchi_ods::worksheet::{CellChange, Selector};
-use litchi_ods::{Cell, CellValue, Merge, Package, Row, Sheet};
+use litchi_ods::{Cell, Package, Row, Sheet};
 
+use self::cells::{
+    CellAssignments, MergeEdit, cell_coordinates, clear_content, merge_range, set_cells,
+};
 use super::layout::Changes;
 use super::node::{Item, Node};
-use super::spec::FormatKey;
-use super::spec::{
-    CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CellSetter, CommentSetter, Kind, MERGE_WRITE_TABLE,
-    MergeSetter, NAME_WRITE_TABLE, NameSetter,
-};
+use super::spec::{COMMENT_WRITE_TABLE, CommentSetter, Kind, NAME_WRITE_TABLE, NameSetter};
 use super::{Nav, Ods, OdsOwner, core_error, odf_error};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
-use crate::node::Value;
 use crate::path::PathArg;
 use crate::placement::Placement;
-use crate::props::{IntoProps, PropValue, Props};
+use crate::props::{IntoProps, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -70,9 +69,6 @@ pub(crate) struct Commit {
     pub(crate) operations: usize,
     pub(crate) snapshot_bytes: usize,
 }
-
-/// The bytes one staged cell change charges beyond its text.
-const CELL_CHARGE: usize = 64;
 
 /// One resolved target, owned so the write does not borrow a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,7 +472,7 @@ fn set_targets(
     };
     match first.element() {
         Kind::Workbook => super::settings::set(file, props, limits),
-        Kind::Cell | Kind::Range => set_cells(file, targets, props, limits),
+        Kind::Cell | Kind::Range => set_cells(file, targets, props, limits, Operation::Set),
         Kind::Sheet | Kind::Row | Kind::Column => set_sheet(file, targets, props, limits),
         Kind::NamedRange => set_name(file, targets, props, limits),
         Kind::Comment => set_comment(file, targets, props, limits),
@@ -486,338 +482,6 @@ fn set_targets(
         )
         .with_suggestion("see `capabilities()` for the settable ODS elements")),
     }
-}
-
-/// The cell assignments of one `set` call, in key order.
-#[derive(Debug, Clone, Default)]
-pub(super) struct CellAssignments {
-    value: Option<Option<(CellValue, String)>>,
-    clear: bool,
-    formula: Option<Option<String>>,
-    style: Option<Option<String>>,
-    format: Vec<(FormatKey, &'static str, Value<'static>)>,
-    merge: Option<bool>,
-    bytes: usize,
-}
-
-impl CellAssignments {
-    /// Admit `props` through the cell registry (and the merge registry for
-    /// ranges).
-    pub(super) fn admit(props: &Props<'_>, ranges: bool) -> Result<Self> {
-        let mut out = Self::default();
-        if props.is_empty() {
-            return Err(refusal(
-                Code::InvalidArgument,
-                "a cell set needs at least one property",
-            ));
-        }
-        for (key, value) in props.iter() {
-            let name = key.as_str();
-            if ranges && name.eq_ignore_ascii_case("merge") {
-                let (_, entry) = MERGE_WRITE_TABLE.resolve(name)?;
-                let entry = *entry;
-                entry
-                    .prepare(Operation::Set, value, |MergeSetter::Merge, value| {
-                        out.merge = Some(matches!(value, Some(Scalar::Bool(true))));
-                        Ok(())
-                    })
-                    .map_err(|error| error.with_format(FileFormat::Ods))?;
-                continue;
-            }
-            let (_, entry) = CELL_WRITE_TABLE.resolve(name).map_err(|error| {
-                error
-                    .with_format(FileFormat::Ods)
-                    .with_property_wire(name.to_owned())
-            })?;
-            let entry = *entry;
-            entry
-                .prepare(Operation::Set, value, |setter, scalar| {
-                    out.bytes = out.bytes.saturating_add(value_bytes(value));
-                    match setter {
-                        CellSetter::Value => {
-                            out.value = Some(scalar.map(cell_value).transpose()?);
-                        },
-                        CellSetter::Clear => {
-                            if !matches!(scalar, Some(Scalar::Bool(true))) {
-                                return Err(refusal(
-                                    Code::InvalidValue,
-                                    "`clear` accepts only true",
-                                )
-                                .with_property_wire("clear"));
-                            }
-                            out.clear = true;
-                        },
-                        CellSetter::Formula => {
-                            out.formula = Some(match scalar {
-                                Some(Scalar::Text(text)) => Some(formula_token(text)),
-                                None => None,
-                                Some(_) => {
-                                    return Err(refusal(
-                                        Code::InvalidValue,
-                                        "an ODS formula requires text",
-                                    )
-                                    .with_property_wire("formula"));
-                                },
-                            });
-                        },
-                        CellSetter::Format(key) => {
-                            let scalar = scalar.ok_or_else(|| {
-                                refusal(Code::InvalidValue, "missing ODS format value")
-                            })?;
-                            let value = Value::from(scalar).into_owned();
-                            if let Some(previous) = out.format.iter_mut().find(|p| p.0 == key) {
-                                previous.2 = value;
-                            } else {
-                                out.format.push((key, entry.spec.name, value));
-                            }
-                        },
-                        CellSetter::Style => {
-                            out.style = Some(match scalar {
-                                Some(Scalar::Text(text)) => Some(text.to_owned()),
-                                None => None,
-                                Some(_) => {
-                                    return Err(refusal(
-                                        Code::InvalidValue,
-                                        "an ODS cell style requires a style name",
-                                    )
-                                    .with_property_wire("style"));
-                                },
-                            });
-                        },
-                    }
-                    Ok(())
-                })
-                .map_err(|error| error.with_format(FileFormat::Ods))?;
-        }
-        if out.clear && (out.value.is_some() || out.formula.is_some()) {
-            return Err(refusal(
-                Code::InvalidArgument,
-                "`clear` cannot be combined with `value` or `formula`",
-            ));
-        }
-        Ok(out)
-    }
-
-    /// Whether only content keys (no merge, no style) are assigned.
-    pub(super) fn is_content_only(&self) -> bool {
-        self.merge.is_none() && self.style.is_none() && self.format.is_empty()
-    }
-
-    /// The staged bytes of one target.
-    pub(super) fn charge(&self) -> usize {
-        CELL_CHARGE.saturating_add(self.bytes)
-    }
-
-    /// The cell `existing` becomes; `None` when nothing changes.
-    pub(super) fn apply(&self, existing: Option<&Cell>) -> Result<Option<Cell>> {
-        let mut cell = existing.cloned().unwrap_or_else(Cell::empty);
-        cell.repeat = NonZeroUsize::MIN;
-        if self.clear {
-            clear_content(&mut cell);
-        }
-        if let Some(value) = &self.value {
-            let (new_value, new_text) = match value {
-                Some((value, text)) => (value.clone(), text.clone()),
-                None => (CellValue::Empty, String::new()),
-            };
-            // The cell's hyperlinks live in its text (`text:a`), and the
-            // registry has no writable link: a value set that changes the
-            // text would drop them, so it is refused until `clear` removes
-            // them explicitly; the same value keeps them.
-            let same = cell.value == new_value && cell.text == new_text;
-            if !cell.hyperlinks.is_empty() && !same {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "the ODS cell holds a hyperlink, which a value set would drop",
-                )
-                .with_suggestion("clear the cell first (`clear=true`), then set its value"));
-            }
-            cell.value = new_value;
-            cell.text = new_text;
-            cell.formula = None;
-        }
-        if let Some(formula) = &self.formula {
-            match formula {
-                Some(formula) => cell.set_formula(formula.clone()).map_err(|error| {
-                    leaf(error, Code::InvalidValue).with_property_wire("formula")
-                })?,
-                None => cell.clear_formula(),
-            }
-        }
-        if let Some(style) = &self.style {
-            match style {
-                Some(style) => cell
-                    .set_style_name(style.clone())
-                    .map_err(|error| leaf(error, Code::InvalidValue).with_property_wire("style"))?,
-                None => cell.clear_style_name(),
-            }
-        }
-        let unchanged = existing.is_some_and(|existing| {
-            let mut same = existing.clone();
-            same.repeat = NonZeroUsize::MIN;
-            same == cell
-        }) || (existing.is_none() && cell == Cell::empty());
-        Ok((!unchanged).then_some(cell))
-    }
-}
-
-/// Remove a cell's value, text, formula, links and external range source,
-/// keeping its style and merge role.
-fn clear_content(cell: &mut Cell) {
-    cell.value = CellValue::Empty;
-    cell.text.clear();
-    cell.formula = None;
-    cell.hyperlinks.clear();
-    cell.range_source = None;
-}
-
-fn value_bytes(value: &PropValue<'_>) -> usize {
-    value.as_text().map_or(16, str::len)
-}
-
-/// The ODF value and displayed text of a scalar.
-fn cell_value(scalar: Scalar<'_>) -> Result<(CellValue, String)> {
-    Ok(match scalar {
-        Scalar::Bool(value) => (
-            CellValue::Boolean(value),
-            if value { "TRUE" } else { "FALSE" }.to_owned(),
-        ),
-        Scalar::Int(value) => {
-            let number = value as f64;
-            (CellValue::Number(number), value.to_string())
-        },
-        Scalar::Number(value) => (CellValue::Number(value), value.to_string()),
-        Scalar::Text(text) | Scalar::Token(text) => {
-            (CellValue::Text(text.to_owned()), text.to_owned())
-        },
-        Scalar::Length(_) | Scalar::Color(_) | Scalar::List(_) => {
-            return Err(refusal(
-                Code::InvalidValue,
-                "an ODS cell value is text, a number or a boolean",
-            )
-            .with_property_wire("value"));
-        },
-    })
-}
-
-/// The stored OpenFormula token of an authored formula: `of:=` is added to
-/// a bare expression or one with a leading `=`; a namespaced token
-/// (`of:=…`, `oooc:=…`) is kept as written.
-fn formula_token(text: &str) -> String {
-    let namespaced = text.split_once(":=").is_some_and(|(prefix, _)| {
-        !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
-    });
-    if namespaced {
-        text.to_owned()
-    } else {
-        format!("of:={}", text.strip_prefix('=').unwrap_or(text))
-    }
-}
-
-/// Every logical coordinate of the cell and range targets, per sheet.
-fn cell_coordinates(
-    targets: &[Target],
-    limits: &SemanticLimits,
-) -> Result<BTreeMap<u32, Vec<(u32, u32)>>> {
-    let mut sheets: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
-    let mut total = 0_usize;
-    for target in targets {
-        match *target {
-            Target::Cell { sheet, row, column } => {
-                total = total.saturating_add(1);
-                sheets.entry(sheet).or_default().push((row, column));
-            },
-            Target::Range {
-                sheet,
-                rect: (first_row, first_column, last_row, last_column),
-            } => {
-                let rows = (last_row - first_row) as usize + 1;
-                let columns = (last_column - first_column) as usize + 1;
-                let area = rows.saturating_mul(columns);
-                total = total.saturating_add(area);
-                if total > limits.max_expanded_targets() {
-                    return Err(limit(
-                        LimitKind::ExpandedTargets,
-                        total,
-                        limits.max_expanded_targets(),
-                    ));
-                }
-                let coordinates = sheets.entry(sheet).or_default();
-                coordinates.try_reserve(area).map_err(|_| {
-                    refusal(
-                        Code::InternalError,
-                        "could not reserve the ODS range targets",
-                    )
-                })?;
-                for row in first_row..=last_row {
-                    for column in first_column..=last_column {
-                        coordinates.push((row, column));
-                    }
-                }
-            },
-            _ => {
-                return Err(refusal(
-                    Code::UnsupportedElement,
-                    "an ODS cell write target must be cells and ranges",
-                ));
-            },
-        }
-        if total > limits.max_expanded_targets() {
-            return Err(limit(
-                LimitKind::ExpandedTargets,
-                total,
-                limits.max_expanded_targets(),
-            ));
-        }
-    }
-    for coordinates in sheets.values_mut() {
-        coordinates.sort_unstable();
-        coordinates.dedup();
-    }
-    Ok(sheets)
-}
-
-/// The per-sheet cell replacements `assignments` make on `targets`.
-fn cell_changes(
-    file: &Ods,
-    targets: &[Target],
-    assignments: &CellAssignments,
-    limits: &SemanticLimits,
-) -> Result<BTreeMap<u32, BTreeMap<(u32, u32), Cell>>> {
-    let sheets = file.worksheets()?;
-    let mut changes: BTreeMap<u32, BTreeMap<(u32, u32), Cell>> = BTreeMap::new();
-    let mut staged = 0_usize;
-    for (sheet, coordinates) in cell_coordinates(targets, limits)? {
-        let data = sheets
-            .get(sheet as usize)
-            .ok_or_else(super::node::missing_sheet)?;
-        let entry = changes.entry(sheet).or_default();
-        for (row, column) in coordinates {
-            staged = staged.saturating_add(assignments.charge());
-            if staged > limits.max_staged_bytes() {
-                return Err(limit(
-                    LimitKind::StagedBytes,
-                    staged,
-                    limits.max_staged_bytes(),
-                ));
-            }
-            let existing = data.cell(row as usize, column as usize);
-            if let Some(cell) = assignments.apply(existing)? {
-                entry.insert((row, column), cell);
-            }
-        }
-    }
-    if let Some(merge) = assignments.merge {
-        for target in targets {
-            if let Target::Range { sheet, rect } = *target {
-                let data = sheets
-                    .get(sheet as usize)
-                    .ok_or_else(super::node::missing_sheet)?;
-                merge_range(data, rect, merge, changes.entry(sheet).or_default())?;
-            }
-        }
-    }
-    Ok(changes)
 }
 
 impl Ods {
@@ -891,103 +555,6 @@ impl Ods {
     }
 }
 
-fn set_cells(
-    file: &Ods,
-    targets: &[Target],
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<Commit> {
-    let ranges = targets
-        .iter()
-        .any(|target| matches!(target, Target::Range { .. }));
-    let mut assignments = CellAssignments::admit(props, ranges)?;
-    if let Some(style) = assignments.style.as_ref().and_then(Option::as_deref) {
-        validate_style(file, style)?;
-    }
-    let mut staged = None;
-    let mut splice = false;
-    if !assignments.format.is_empty() {
-        let mut base = None;
-        let sheets = file.worksheets()?;
-        for (sheet, coords) in cell_coordinates(targets, limits)? {
-            let data = sheets
-                .get(sheet as usize)
-                .ok_or_else(super::node::missing_sheet)?;
-            let rows = file.cache().rows(sheets, sheet as usize)?;
-            for (r, c) in coords {
-                let direct = match &assignments.style {
-                    Some(style) => style.as_deref(),
-                    None => rows
-                        .cell(data, r as usize, c as usize)
-                        .and_then(|cell| cell.style_name.as_deref()),
-                };
-                let name = if direct.is_some() {
-                    direct
-                } else {
-                    file.default_cell_style(sheet, r, c)?
-                };
-                if base.replace(name).is_some_and(|prior| prior != name) {
-                    return Err(refusal(
-                        Code::UnsupportedCapability,
-                        "format cells with different base styles separately",
-                    ));
-                }
-            }
-        }
-        let base = base.flatten();
-        let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
-        // With the direct style assignment and the common base known, omit
-        // unchanged properties before attempting to reproduce producer XML.
-        if let Some(format) = formatting::Format::prepare(&assignments.format, current)? {
-            splice = format.extended;
-            let mut edit = file.leaf_edit()?;
-            let name = edit
-                .ensure_cell_format_with(
-                    base,
-                    &format.cell,
-                    &format.text,
-                    &format.attrs,
-                    format.number.as_deref(),
-                )
-                .map_err(|e| odf_leaf(e, Code::InvalidValue))?;
-            assignments.style = Some(Some(name));
-            staged = Some(edit);
-        }
-    }
-    let changes = cell_changes(file, targets, &assignments, limits)?;
-    if changes.values().all(BTreeMap::is_empty) {
-        return no_op(file, limits);
-    }
-    let mut edit = match staged {
-        Some(edit) => edit,
-        None => file.leaf_edit()?,
-    };
-    if splice
-        && assignments.value.is_none()
-        && assignments.formula.is_none()
-        && !assignments.clear
-        && assignments.merge.is_none()
-        && let Some(Some(name)) = &assignments.style
-        && let [target] = targets
-    {
-        let (sheet, rect) = match *target {
-            Target::Cell { sheet, row, column } => (sheet, (row, column, row, column)),
-            Target::Range { sheet, rect } => (sheet, rect),
-            _ => return Err(super::node::missing_sheet()),
-        };
-        let data = &file.worksheets()?[sheet as usize];
-        if data.cell(rect.2 as usize, rect.3 as usize).is_some()
-            && edit
-                .try_style_cells(&data.name, rect, name)
-                .map_err(|e| odf_leaf(e, Code::InvalidValue))?
-        {
-            return finish(file, edit, 1, limits);
-        }
-    }
-    stage_cells(&mut edit, changes)?;
-    finish(file, edit, 1, limits)
-}
-
 /// Stage per-sheet cell replacements through the worksheet family, in
 /// batches the leaf admits.
 pub(super) fn stage_cells(
@@ -1013,74 +580,6 @@ pub(super) fn stage_cells(
         Ok(())
     })
     .map_err(|error| odf_leaf(error, Code::InvalidValue))
-}
-
-/// Stage a merge (`true`) or unmerge (`false`) of `rect` into `cells`,
-/// starting from the cells already staged there.
-fn merge_range(
-    sheet: &Sheet,
-    rect: (u32, u32, u32, u32),
-    merge: bool,
-    cells: &mut BTreeMap<(u32, u32), Cell>,
-) -> Result<()> {
-    let (first_row, first_column, last_row, last_column) = rect;
-    let current = |cells: &BTreeMap<(u32, u32), Cell>, at: (u32, u32)| {
-        cells.get(&at).cloned().unwrap_or_else(|| {
-            let mut cell = sheet
-                .cell(at.0 as usize, at.1 as usize)
-                .cloned()
-                .unwrap_or_else(Cell::empty);
-            cell.repeat = NonZeroUsize::MIN;
-            cell
-        })
-    };
-    let anchor = current(cells, (first_row, first_column));
-    if !merge {
-        let spans = matches!(anchor.merge, Merge::Span { rows, columns }
-            if rows.get() as u64 == u64::from(last_row - first_row) + 1
-                && columns.get() as u64 == u64::from(last_column - first_column) + 1);
-        if !spans {
-            return Ok(());
-        }
-    } else if (first_row, first_column) == (last_row, last_column) {
-        return Err(refusal(
-            Code::InvalidArgument,
-            "a merged ODS range spans at least two cells",
-        )
-        .with_property_wire("merge"));
-    }
-    for row in first_row..=last_row {
-        for column in first_column..=last_column {
-            let mut cell = current(cells, (row, column));
-            if (row, column) == (first_row, first_column) {
-                if merge {
-                    cell.set_span(
-                        (last_row - first_row) as usize + 1,
-                        (last_column - first_column) as usize + 1,
-                    )
-                    .map_err(|error| leaf(error, Code::InvalidValue).with_property_wire("merge"))?;
-                } else {
-                    cell.merge = Merge::None;
-                }
-            } else {
-                // A covered cell carries no content (ODF 1.3 §9.1.5); merging
-                // keeps the anchor's value, as spreadsheet applications do.
-                if merge {
-                    clear_content(&mut cell);
-                }
-                cell.set_covered(merge);
-            }
-            cells.insert((row, column), cell);
-        }
-    }
-    Ok(())
-}
-
-/// Refuse a style name the package does not define.
-fn validate_style(file: &Ods, name: &str) -> Result<()> {
-    file.materialized()?
-        .validate_cell_style(name)
-        .map_err(|error| odf_leaf(error, Code::InvalidValue).with_property_wire("style"))
 }
 
 fn single<T: Copy>(
@@ -1470,7 +969,12 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 let data = sheets
                     .get(sheet as usize)
                     .ok_or_else(super::node::missing_sheet)?;
-                merge_range(data, rect, false, changes.entry(sheet).or_default())?;
+                merge_range(
+                    data,
+                    rect,
+                    MergeEdit::Range(false),
+                    changes.entry(sheet).or_default(),
+                )?;
             }
             let mut edit = file.leaf_edit()?;
             stage_cells(&mut edit, changes)?;
@@ -1646,7 +1150,13 @@ fn add(
             )
             .with_suggestion("set the cell's properties instead"));
         }
-        let commit = set_cells(file, &[Target::Cell { sheet, row, column }], &props, limits)?;
+        let commit = set_cells(
+            file,
+            &[Target::Cell { sheet, row, column }],
+            &props,
+            limits,
+            Operation::Add,
+        )?;
         let path = Path::from_steps([
             Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
             Step::new(
@@ -2082,7 +1592,7 @@ fn swap_targets(
 
 #[cfg(test)]
 mod tests {
-    use super::{formula_token, leaf, odf_leaf, range_address};
+    use super::{cells::formula_token, leaf, odf_leaf, range_address};
     use crate::error::{Code, Source};
 
     #[test]

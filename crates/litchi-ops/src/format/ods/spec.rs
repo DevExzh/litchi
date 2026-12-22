@@ -72,6 +72,7 @@ pub(crate) enum CellKey {
     Merge,
     MergeAnchor,
     Link,
+    Tooltip,
     Display,
     Value,
 }
@@ -90,6 +91,9 @@ impl CellKey {
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
+        if index == CELL_PROPS.len() - 1 {
+            return Some(Self::Tooltip);
+        }
         Self::ALL.get(index).copied()
     }
 }
@@ -108,10 +112,10 @@ static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     CELL_WRITE_PROPS[2],
     PropSpec::new("cachedValue", ValueType::Text),
     PropSpec::new("empty", ValueType::Bool),
-    PropSpec::new("merge", ValueType::Text),
+    CELL_ONLY[3],
     PropSpec::new("mergeAnchor", ValueType::Bool),
-    PropSpec::new("link", ValueType::Text),
-    PropSpec::new("display", ValueType::Text),
+    CELL_ONLY[0],
+    CELL_ONLY[2],
     CELL_WRITE_PROPS[0],
     CELL_WRITE_PROPS[4],
     CELL_WRITE_PROPS[5],
@@ -140,6 +144,7 @@ static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
     CELL_WRITE_PROPS[28],
     CELL_WRITE_PROPS[29],
     CELL_WRITE_PROPS[30],
+    CELL_ONLY[1],
     CELL_WRITE_PROPS[31],
     CELL_WRITE_PROPS[32],
     Entry {
@@ -243,6 +248,10 @@ pub(crate) enum CellSetter {
     /// A direct cell style reference by name; `null` removes it.
     Style,
     Format(FormatKey),
+    Link,
+    Tooltip,
+    Display,
+    Merge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,7 +310,7 @@ static UNDERLINE: Tokens = Tokens::new("underline", &["none", "single", "double"
 
 /// Cell assignments. `text` names `value`, as in the other workbook
 /// registries.
-static CELL_ENTRIES: [Entry<CellSetter>; 33] = {
+static CELL_ENTRIES: [Entry<CellSetter>; 37] = {
     use FormatKey::*;
     use ValueType::{Bool, Int, Token};
     let line = Token(&LINE);
@@ -368,12 +377,16 @@ static CELL_ENTRIES: [Entry<CellSetter>; 33] = {
         format_entry("protection.locked", Bool, Locked),
         format_entry("border.all", line, Border(5)),
         format_entry("border.color", color, BorderColor),
+        cell_only("link", CellSetter::Link),
+        cell_only("tooltip", CellSetter::Tooltip),
+        cell_only("display", CellSetter::Display),
+        cell_only("merge", CellSetter::Merge),
     ]
 };
 
 // Project just the setter keys for indexed reads, so no second entry table is needed.
-pub(super) static FORMAT_KEYS: [FormatKey; CELL_ENTRIES.len() - 4] = {
-    let mut keys = [FormatKey::Bold; CELL_ENTRIES.len() - 4];
+pub(super) static FORMAT_KEYS: [FormatKey; CELL_WRITE_PROPS.len() - 4] = {
+    let mut keys = [FormatKey::Bold; CELL_WRITE_PROPS.len() - 4];
     let mut i = 0;
     while i < keys.len() {
         if let Access::SetAndAdd(CellSetter::Format(key)) = CELL_ENTRIES[i + 4].access {
@@ -384,7 +397,7 @@ pub(super) static FORMAT_KEYS: [FormatKey; CELL_ENTRIES.len() - 4] = {
     keys
 };
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 33, 3> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 37, 5> = Table::new(
     CELL_ENTRIES,
     [
         Alias {
@@ -399,10 +412,30 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 33, 3> = Table::new(
             name: "border",
             entry: 31,
         },
+        Alias {
+            name: "url",
+            entry: 33,
+        },
+        Alias {
+            name: "screentip",
+            entry: 34,
+        },
     ],
 );
 
-pub(crate) static CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+const fn cell_only(name: &'static str, setter: CellSetter) -> Entry<CellSetter> {
+    Entry {
+        spec: PropSpec::new(name, ValueType::Text),
+        access: Access::SetAndAdd(setter),
+        constraint: Constraint::None,
+        clear: true,
+    }
+}
+
+// Only the prefix broadcasts to ranges. Range merges have their own boolean setter.
+static WRITES: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(super) static CELL_WRITE_PROPS: &[PropSpec] = WRITES.split_at(33).0;
+static CELL_ONLY: &[PropSpec] = WRITES.split_at(33).1;
 
 const fn format_entry(name: &'static str, ty: ValueType, key: FormatKey) -> Entry<CellSetter> {
     Entry {

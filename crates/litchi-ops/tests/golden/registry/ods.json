@@ -420,8 +420,9 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -432,14 +433,19 @@
         },
         "link": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "url"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "value": {
@@ -730,6 +736,16 @@
           "aliases": [
             "locked"
           ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
+          "aliases": [
+            "screentip"
+          ],
+          "clearable": true,
           "add": true,
           "set": true,
           "get": true

@@ -65,7 +65,7 @@ impl Ods {
         Ok(Some(Plan {
             sheet,
             at: (row, column),
-            cell: assignments.apply(existing)?,
+            cell: assignments.apply(existing, &node.sheet()?.name)?,
             bytes: assignments.charge(),
         }))
     }
