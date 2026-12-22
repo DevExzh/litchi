@@ -61,6 +61,15 @@ fn picture_after_a_nested_cell_terminator_stays_with_that_cell() {
 }
 
 #[test]
+fn hyperlink_results_exclude_picture_payloads() {
+    let source = Package::parse(&format!(
+        r#"{{\rtf1 {{\field{{\*\fldinst HYPERLINK "https://example.org"}}{{\fldrslt a{{\pict\pngblip {PNG}}}b}}}}\par}}"#
+    )).unwrap();
+    assert_eq!(source.fields()[0].result, "ab");
+    assert!(source.has_discarded_field_result_controls());
+}
+
+#[test]
 fn body_pictures_report_their_body_offset() {
     let source = Package::parse(&format!(
         r"{{\rtf1\ansi\pard Lead{{\pict\pngblip\picw10\pich10 {PNG}}}tail\par\trowd\cellx1000\pard\intbl {{\pict\pngblip {PNG}}}\cell\row\pard End{{\pict\pngblip {PNG}}}\par}}"

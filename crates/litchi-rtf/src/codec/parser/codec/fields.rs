@@ -272,6 +272,17 @@ impl Parser<'_> {
                                         result.len();
                                     self.parse_group()?;
                                 },
+                                Token::OpenBrace
+                                    if in_result
+                                        && matches!(
+                                            self.tokens.get(self.pos + 1),
+                                            Some(Token::Control(ControlWord::Picture))
+                                        ) =>
+                                {
+                                    // A picture's hex data is not cached field text.
+                                    self.text_provenance.discarded_field_result_controls = true;
+                                    self.skip_group()?;
+                                },
                                 Token::OpenBrace if in_instruction => {
                                     let destination = match (
                                         self.tokens.get(self.pos + 1),
