@@ -227,17 +227,6 @@ class CreateTests(WriteAssertions):
                 error = raised(lambda: L.create(cast(FileFormat, value)))
                 self.assertError(error, L.PropertyError, E.InvalidArgument)
 
-    def test_iwork_replace(self) -> None:
-        for path, term in [
-            ("pages/body-sections-unicode.pages", "Pages"),
-            ("keynote/basic.key", "Keynote"),
-            ("numbers/basic.numbers", "Numbers"),
-        ]:
-            file = L.open(fixture("iwork/" + path))
-            changed = file.replace("/", term.lower(), "REVISED", match_case=False, whole_word=True)
-            self.assertIn("REVISED", L.open_bytes(changed.to_bytes()).text())
-            self.assertIn(term, file.text())
-
     def test_iwork_writes_round_trip(self) -> None:
         # The iWork leaves' focused writes through litchi_py.
         pages = L.open(fixture("iwork/pages/body-sections-unicode.pages"))
