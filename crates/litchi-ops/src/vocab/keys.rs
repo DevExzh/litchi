@@ -8408,7 +8408,7 @@ pub mod row {
     pub const EXACT: PropKey<Text> = PropKey::new("height.exact");
 
     /// `height.rule` (enum, read only), scoped to the `row` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const RULE: PropKey<tokens::row::LineRule> = PropKey::new("height.rule");
 }
 
