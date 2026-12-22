@@ -347,3 +347,40 @@ fn column_defaults_are_indexed_without_revisiting_rows_for_formatting() {
         .collect();
     assert_eq!(cells, ["/sheet[2]/A1"]);
 }
+
+/// The styles are read inside the source check, so properties listed after
+/// the file changed do not silently lose their formatting.
+#[cfg(any(unix, windows))]
+#[test]
+fn listed_properties_keep_formatting_when_the_source_changes_later() {
+    let content = concat!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+        r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:automatic-styles>"#,
+        r#"<style:style style:name="Bold" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="S"><table:table-row>"#,
+        r#"<table:table-cell table:style-name="Bold" office:value-type="float" office:value="5"/>"#,
+        r#"</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#,
+    );
+    let mut bytes = litchi_ods::Builder::new()
+        .content_xml(content.to_owned())
+        .build()
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let temporary = tempfile::Builder::new().suffix(".ods").tempfile().unwrap();
+    std::fs::write(temporary.path(), &bytes).unwrap();
+    let file = crate::File::Ods(open_source(temporary.path()));
+    let cell = file.query("cell").unwrap().next().unwrap().unwrap();
+    let format = crate::node::Project::format(&cell).unwrap();
+    bytes.push(0);
+    std::fs::write(temporary.path(), &bytes).unwrap();
+    let shown: Vec<_> = format
+        .map(|entry| format!("{}={:?}", entry.key(), entry.value()))
+        .collect();
+    assert!(
+        shown.iter().any(|entry| entry == "font.bold=Bool(true)"),
+        "{shown:?}"
+    );
+    assert!(crate::node::Project::format(&cell).is_err());
+}

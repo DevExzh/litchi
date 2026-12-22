@@ -5,7 +5,6 @@
 //! [`litchi_ods::Sheet`], so a walk copies no cell payload.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -356,15 +355,15 @@ impl<'f> Node<'f> {
     }
 
     pub(super) fn props(&self) -> Result<Format<'f>> {
-        self.file.finish(|| self.props_unfenced())
+        self.file.finish(|| self.project_props(None, true))
     }
 
     pub(super) fn props_unfenced(&self) -> Result<Format<'f>> {
-        self.project_props(None)
+        self.project_props(None, false)
     }
 
     pub(crate) fn dump_props(&self, omitted: &mut bool) -> Result<Format<'f>> {
-        self.file.finish(|| self.project_props(Some(omitted)))
+        self.file.finish(|| self.project_props(Some(omitted), true))
     }
 
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>) {
@@ -379,7 +378,9 @@ impl<'f> Node<'f> {
         (None, None)
     }
 
-    fn project_props(&self, dump: Option<&mut bool>) -> Result<Format<'f>> {
+    /// With `resolve_style`, a cell's style is read here, inside the caller's
+    /// source check. Without it, the first formatting property reads it.
+    fn project_props(&self, dump: Option<&mut bool>, resolve_style: bool) -> Result<Format<'f>> {
         let (table, props) = match &self.item {
             Item::Workbook => (
                 WORKBOOK_PROPS,
@@ -394,8 +395,11 @@ impl<'f> Node<'f> {
                     file: self.file,
                     address: (self.sheet, cell.at.0, cell.at.1),
                     name: cell.cell.and_then(|cell| cell.style_name.as_deref()),
-                    resolved: OnceCell::new(),
+                    resolved: OnceLock::new(),
                 };
+                if resolve_style {
+                    style.get();
+                }
                 let table = if let Some(omitted) = dump {
                     if !*omitted {
                         *omitted = style.get().is_some_and(|s| s.has_extended_properties());
@@ -562,7 +566,7 @@ pub(crate) struct CellStyle<'a> {
     file: &'a Ods,
     address: (u32, u32, u32),
     name: Option<&'a str>,
-    resolved: OnceCell<Option<litchi_ods::advanced::CellFormatRef<'a>>>,
+    resolved: OnceLock<Option<litchi_ods::advanced::CellFormatRef<'a>>>,
 }
 
 impl<'a> CellStyle<'a> {
@@ -581,6 +585,11 @@ impl<'a> CellStyle<'a> {
         })
     }
 }
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<CellStyle<'static>>();
+};
 
 /// The property source of one node.
 pub(crate) enum Props<'a> {
