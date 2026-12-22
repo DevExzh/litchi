@@ -6504,7 +6504,7 @@ pub mod paragraph {
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `contextualSpacing` (bool), scoped to the `paragraph` element.
@@ -6536,7 +6536,7 @@ pub mod paragraph {
     pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
 
     /// `font` (string), scoped to the `paragraph` element.
-    /// Declared by doc, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hangingChars` (int), scoped to the `paragraph` element.
@@ -6548,7 +6548,7 @@ pub mod paragraph {
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
     /// `highlight` (color | enum), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
@@ -10507,7 +10507,7 @@ pub mod style {
     /// Declared by doc, docx, rtf.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
-    /// `vertAlign` (enum, read only), scoped to the `style` element.
+    /// `vertAlign` (enum), scoped to the `style` element.
     /// Declared by rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
 
@@ -12186,6 +12186,9 @@ pub mod pptx {
 pub mod rtf {
     pub mod paragraph {
         use super::super::*;
+        /// `highlight` in `rtf`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
         /// `strike` in `rtf`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
