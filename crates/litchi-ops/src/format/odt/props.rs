@@ -281,8 +281,7 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
     }
 }
 
-// The first eight character properties have the same order in all
-// three tables. Runs also expose script position and capitalization.
+// The character properties have the same order in all three tables.
 fn styled_value<'a>(
     kind: Kind,
     leaf: &mut LeafNodeRef<'a>,
@@ -292,10 +291,10 @@ fn styled_value<'a>(
     let slot = match (kind, index) {
         (_, 0) => return leaf.node.text().ok().map(Value::Text),
         (_, 1) => return text(leaf.common_name()),
-        (Kind::Heading, 20) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
+        (Kind::Heading, 26) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
         (Kind::Run, 2..=13) => index - 2,
-        (Kind::Paragraph | Kind::Heading, 12..=19) => index - 12,
-        (Kind::Paragraph | Kind::Heading, 2..=11) => {
+        (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
             let style = leaf.automatic()?;
             let paragraph = groups
                 .paragraph
@@ -442,6 +441,8 @@ fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Opt
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
         11 => rgb(paragraph.shading()),
+        24 => paragraph.keep_lines().map(Value::Bool),
+        25 => paragraph.widow_control().map(Value::Bool),
         _ => None,
     }
 }

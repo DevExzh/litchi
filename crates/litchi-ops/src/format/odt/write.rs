@@ -291,11 +291,20 @@ fn text_of(coerced: Option<Coerced>, key: &'static str) -> Result<Option<String>
     }
 }
 
-fn check_style(body: litchi_odt::body::Body<'_>, style: &str, key: &'static str) -> Result<()> {
-    if body.common_style(style).is_none() && body.automatic_style(style).is_none() {
+fn check_style(body: litchi_odt::body::Body<'_>, name: &str, kind: Kind) -> Result<()> {
+    let Some(style) = body
+        .automatic_style(name)
+        .or_else(|| body.common_style(name))
+    else {
         return Err(refusal(Code::InvalidValue, "the ODT style does not exist")
-            .with_property_wire(key)
+            .with_property_wire("style")
             .with_suggestion("name a style listed under /styles"));
+    };
+    if kind == Kind::Run && style.family().as_deref() != Some("text") {
+        return Err(
+            refusal(Code::InvalidValue, "an ODT run needs a character style")
+                .with_property_wire("style"),
+        );
     }
     Ok(())
 }
@@ -349,7 +358,7 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                     {
                         return Err(wrong(key));
                     }
-                    check_style(body, style, key)?;
+                    check_style(body, style, kind)?;
                 }
                 staged.attributes.push((Attribute::StyleName, value));
             },
@@ -365,6 +374,8 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 paragraph.line_height = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
             },
             "keepNext" => paragraph.keep_next = Some(bool_of(coerced, key)?),
+            "keepLines" => paragraph.keep_lines = Some(bool_of(coerced, key)?),
+            "widowControl" => paragraph.widow_control = Some(bool_of(coerced, key)?),
             "pageBreakBefore" => paragraph.page_break_before = Some(bool_of(coerced, key)?),
             "shading" => paragraph.shading = Some(color_of(coerced, key)?.into()),
             "bold" => character.bold = Some(bool_of(coerced, key)?),
@@ -1139,7 +1150,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                 let known = spec::SPEC.elements[kind as usize]
                     .props
                     .iter()
-                    .any(|spec| spec.access.set && spec.name.eq_ignore_ascii_case(name));
+                    .any(|spec| spec.access.add && spec.name.eq_ignore_ascii_case(name));
                 if !known {
                     return Err(refusal(
                         Code::UnsupportedProperty,
@@ -1150,7 +1161,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
             }
             let style = add_text(props, "style")?;
             if let Some(style) = &style {
-                check_style(body, style, "style")?;
+                check_style(body, style, kind)?;
             }
             if kind == Kind::Heading {
                 let level = add_int(props, "level")?.unwrap_or(1);
@@ -1180,16 +1191,18 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     formatting.push(key.clone(), value.clone());
                 }
             }
-            let staged = translate(Kind::Run, &formatting, body)?;
-            if !staged.attributes.is_empty() || !staged.paragraph_properties.is_empty() {
-                return Err(refusal(
-                    Code::UnsupportedProperty,
-                    "only character formatting is accepted when adding an ODT run",
-                ));
-            }
-            LeafNew::Span {
-                text: text()?,
-                properties: staged.text_properties,
+            let mut staged = translate(Kind::Run, &formatting, body)?;
+            let properties = staged.text_properties;
+            match staged.attributes.pop() {
+                Some((Attribute::StyleName, Some(style))) => LeafNew::StyledSpan {
+                    text: text()?,
+                    style,
+                    properties,
+                },
+                _ => LeafNew::Span {
+                    text: text()?,
+                    properties,
+                },
             }
         },
         Kind::Hyperlink => {

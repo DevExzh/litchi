@@ -410,7 +410,7 @@ impl Attribute {
             (Self::StyleName, K::Frame) => (Ns::Draw, "style-name"),
             (
                 Self::StyleName,
-                K::Paragraph | K::Heading | K::Span | K::Hyperlink | K::List | K::Section,
+                K::Paragraph | K::Heading | K::Span | K::Text | K::Hyperlink | K::List | K::Section,
             ) => (Ns::Text, "style-name"),
             (Self::Name, K::Table) => (Ns::Table, "name"),
             (Self::Name, K::Frame) => (Ns::Draw, "name"),
