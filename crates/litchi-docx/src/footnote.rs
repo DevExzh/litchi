@@ -450,7 +450,7 @@ fn parse_note_metadata(xml_bytes: &[u8]) -> Result<(Option<u32>, NoteType)> {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         match attribute.key.local_name().as_ref() {
             b"id" => {
-                id = atoi_simd::parse::<u32, false, false>(attribute.value.as_ref()).ok();
+                id = litchi_opc::xml_attributes::parse_decimal_u32(attribute.value.as_ref());
             },
             b"type" => {
                 let value = std::str::from_utf8(attribute.value.as_ref())

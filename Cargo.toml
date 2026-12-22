@@ -69,7 +69,6 @@ disallowed_methods = "allow"
 aes           = "0.9.4"
 aes-gcm       = { version = "0.11.1", features = ["alloc"] }
 argon2        = "0.6.0"
-atoi_simd     = "0.18.1"
 base64        = "0.23.1"
 bergshamra-c14n = "0.12.0"
 bitflags      = { version = "2.13.2", features = ["std", "serde"] }
