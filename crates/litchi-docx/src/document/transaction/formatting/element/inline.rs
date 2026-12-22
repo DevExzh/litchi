@@ -1,0 +1,111 @@
+//! Inline insertion for runs, hyperlinks and drawings.
+
+use super::{
+    Arc, Edit, ElementPath, Error, Position, Refusal, Result, bindings_at, buffer,
+    element_children, inside_complex_field, locate, not_found, opened, refusal, staging_add,
+};
+
+impl Edit {
+    /// Insert one inline run's exact markup into the paragraph at
+    /// `paragraph` before its direct run `at` (after its last child for
+    /// `None`), and return its position among the paragraph's direct runs.
+    pub(crate) fn insert_run_markup_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Position> {
+        self.insert_inline(paragraph, at, b"r", markup)
+    }
+
+    /// Insert inline markup (a run or a hyperlink) into a paragraph or
+    /// hyperlink before its direct run `at` (after its last child for
+    /// `None`), and return its position among the owner's direct `counted`
+    /// children.
+    pub(super) fn insert_inline(
+        &mut self,
+        owner: &ElementPath,
+        at: Option<Position>,
+        counted: &[u8],
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Position> {
+        self.insert_inline_counted(owner, at, counted, false, markup)
+            .map(|(position, _)| position)
+    }
+
+    /// As [`Self::insert_inline`]; with `images`, also return how many
+    /// inline pictures of the owner precede the insertion point.
+    pub(super) fn insert_inline_counted(
+        &mut self,
+        owner: &ElementPath,
+        at: Option<Position>,
+        counted: &[u8],
+        images: bool,
+        markup: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<(Position, usize)> {
+        self.splice_inline(owner, at, counted, images, &markup)
+    }
+
+    // Keep the paragraph splice shared across drawing and run writers.
+    #[inline(never)]
+    fn splice_inline(
+        &mut self,
+        owner: &ElementPath,
+        at: Option<Position>,
+        counted: &[u8],
+        images: bool,
+        markup: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<(Position, usize)> {
+        let local = owner
+            .steps()
+            .last()
+            .map(|step| step.local())
+            .filter(|local| matches!(*local, b"p" | b"hyperlink"))
+            .ok_or_else(not_found)?;
+        let located = locate(&self.projected, owner.steps())?;
+        let inherited = bindings_at(self.projected.xml_bytes(), located.start)?;
+        let before = self.element_bytes(located)?;
+        // An empty owner (`<w:p/>`) is opened first.
+        let base = match super::super::root_tag(&before)? {
+            (_, true) => {
+                let mut open = opened(&before)?;
+                open.extend_from_slice(b"</");
+                open.extend_from_slice(super::super::tag_name(&before)?);
+                open.push(b'>');
+                open
+            },
+            (_, false) => before.to_vec(),
+        };
+        let layout = element_children(&base, local, &inherited)?;
+        let runs = layout.count(b"r");
+        let child = match at {
+            None => layout.children.len(),
+            Some(position) if position.get() == runs => layout.children.len(),
+            Some(position) => layout
+                .index_of(b"r", position)
+                .ok_or_else(|| refusal(Refusal::RunNotFound))?,
+        };
+        let offset = layout
+            .insertion_offset(child)
+            .ok_or_else(|| refusal(Refusal::RunNotFound))?;
+        if local == b"p" && inside_complex_field(&base, offset, &inherited).map_err(refusal)? {
+            return Err(refusal(Refusal::FieldInterior));
+        }
+        let prefix = layout.prefix.clone().unwrap_or_default();
+        let xml = markup(&prefix)?;
+        let mut after = buffer(staging_add(base.len(), xml.len())?)?;
+        after.extend_from_slice(&base[..offset]);
+        after.extend_from_slice(&xml);
+        after.extend_from_slice(&base[offset..]);
+        let position = layout.count_before(counted, child);
+        let preceding = if images {
+            crate::image::parse_inline_images(&base[..offset])
+                .map_err(Error::Document)?
+                .len()
+        } else {
+            0
+        };
+        self.replace_element(owner, &before, &Arc::new(after))?;
+        Ok((Position::new(position), preceding))
+    }
+}
