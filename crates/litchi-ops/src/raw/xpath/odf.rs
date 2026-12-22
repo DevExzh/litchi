@@ -9,6 +9,12 @@ impl<'x> Document<'x> {
         })
     }
 
+    // Share the same document walk across title and property lookups.
+    #[inline(never)]
+    pub(crate) fn child(&self, parent: usize, name: &str) -> Option<usize> {
+        self.children(parent, name).next()
+    }
+
     pub(crate) fn fragment(&self, index: usize) -> &'x [u8] {
         let e = &self.elements[index];
         &self.xml[e.start..e.end]
@@ -19,19 +25,18 @@ impl<'x> Document<'x> {
     pub(crate) fn title_text(&self, axis: Option<usize>, text: &str) -> Option<Vec<u8>> {
         let mut parent = 0;
         for name in ["office:body", "office:chart", "chart:chart"] {
-            parent = self.children(parent, name).next()?;
+            parent = self.child(parent, name)?;
         }
         if let Some(index) = axis {
-            let plot = self.children(parent, "chart:plot-area").next()?;
+            let plot = self.child(parent, "chart:plot-area")?;
             parent = self.children(plot, "chart:axis").nth(index)?;
         }
-        let title = self.children(parent, "chart:title").next()?;
-        let paragraph = self.children(title, "text:p").next()?;
+        let title = self.child(parent, "chart:title")?;
+        let paragraph = self.child(title, "text:p")?;
         let p = &self.elements[paragraph];
         let mut out = Vec::with_capacity(self.xml.len() + text.len());
         let run = self
-            .children(paragraph, "text:span")
-            .next()
+            .child(paragraph, "text:span")
             .map(|i| &self.elements[i])
             .filter(|r| {
                 self.xml[p.content_start..r.start]
@@ -51,13 +56,12 @@ impl<'x> Document<'x> {
             out.extend_from_slice(text.as_bytes());
             out.extend_from_slice(&self.xml[run.content_end..run.end]);
         }
-        out.extend_from_slice(
-            &self.xml[if run.start == p.start {
-                p.end
-            } else {
-                p.content_end
-            }..],
-        );
+        let tail = if run.start == p.start {
+            p.end
+        } else {
+            p.content_end
+        };
+        out.extend_from_slice(&self.xml[tail..]);
         Some(out)
     }
 

@@ -82,10 +82,12 @@ static LEGENDS: [(&str, &str); 6] = [
     ("topRight", "top-end"),
 ];
 
+#[cold]
 fn unsupported(reason: &'static str) -> Error {
     Error::new(Code::UnsupportedCapability, reason)
 }
 
+#[cold]
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid chart property value")
 }
@@ -120,7 +122,11 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
         return Err(invalid());
     }
     let t = v.trim();
-    let lower = || t.to_ascii_lowercase();
+    let lower = if matches!(key, Legend | Orientation | Log | Grid | MinorGrid) {
+        t.to_ascii_lowercase()
+    } else {
+        String::new()
+    };
     Ok(match key {
         Title | CatTitle | AxisTitle if !v.chars().any(char::is_control) => v,
         Font if !t.is_empty() && t.len() <= 255 && !t.chars().any(char::is_control) => t.to_owned(),
@@ -143,7 +149,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
             },
             _ => return Err(unsupported("ODF chart text requires an opaque RGB color")),
         },
-        Legend => LEGENDS[match lower().as_str() {
+        Legend => LEGENDS[match lower.as_str() {
             "false" | "none" | "hidden" | "hide" | "off" => 0,
             "true" | "bottom" | "b" | "show" => 1,
             "top" | "t" => 2,
@@ -154,13 +160,13 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
         }]
         .1
         .into(),
-        Orientation => match lower().as_str() {
+        Orientation => match lower.as_str() {
             "minmax" | "false" => "false",
             "maxmin" | "true" => "true",
             _ => return Err(invalid()),
         }
         .into(),
-        Log => match lower().as_str() {
+        Log => match lower.as_str() {
             "false" | "no" | "none" | "linear" => "false",
             "true" | "yes" | "log" => "true",
             _ => match t.parse::<f64>() {
@@ -170,7 +176,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
             },
         }
         .into(),
-        Grid | MinorGrid => match lower().as_str() {
+        Grid | MinorGrid => match lower.as_str() {
             "true" | "show" => "true",
             "false" | "hide" | "none" => "false",
             _ => return Err(unsupported("use true or false for ODF gridlines")),
@@ -224,6 +230,7 @@ impl Model {
         &self.axes
     }
 
+    #[inline(never)]
     fn target(&self, axis: Option<usize>, k: Key) -> Option<usize> {
         axis.or_else(|| {
             self.axes
@@ -232,6 +239,7 @@ impl Model {
         })
     }
 
+    #[inline(never)]
     fn element(&self, axis: Option<usize>, k: Key) -> Option<&Element> {
         match k {
             Title | Font | Size | Bold | Color => self.root.children_of_kind(Kind::Title).next(),
@@ -329,7 +337,7 @@ fn style(doc: &Document<'_>, el: &Element) -> Option<(usize, usize)> {
     } else {
         "chart"
     };
-    let auto = doc.children(0, "office:automatic-styles").next()?;
+    let auto = doc.child(0, "office:automatic-styles")?;
     doc.children(auto, "style:style")
         .enumerate()
         .find(|&(_, id)| {
@@ -346,18 +354,25 @@ fn group(key: Key) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn style_value(doc: &Document<'_>, el: &Element, key: Key) -> Option<String> {
-    let read = |owner| {
-        let props = doc.children(style(doc, owner)?.1, group(key)).next()?;
-        doc.attribute(props, key.attribute()).or_else(|| {
-            if key == Font {
-                doc.attribute(props, "style:font-name")
-            } else {
-                None
-            }
-        })
-    };
-    span(el).and_then(read).or_else(|| read(el))
+    for owner in span(el).into_iter().chain(std::iter::once(el)) {
+        let Some((_, id)) = style(doc, owner) else {
+            continue;
+        };
+        let Some(props) = doc.child(id, group(key)) else {
+            continue;
+        };
+        if let Some(value) = doc.attribute(props, key.attribute()) {
+            return Some(value);
+        }
+        if key == Font
+            && let Some(name) = doc.attribute(props, "style:font-name")
+        {
+            return Some(name);
+        }
+    }
+    None
 }
 
 fn change(xml: &mut Vec<u8>, path: &str, action: Action, fragment: &str) -> Result<()> {
@@ -469,7 +484,7 @@ fn writable_style(
     targets: usize,
 ) -> Result<String> {
     let doc = Document::parse(xml)?;
-    let auto = doc.children(0, "office:automatic-styles").next();
+    let auto = doc.child(0, "office:automatic-styles");
     let old = source.and_then(|e| style(&doc, e));
     let name = source.and_then(style_ref);
     let attr = if source.is_some_and(|e| e.namespace_uri() == Some(ns::TEXTNS)) {
@@ -477,7 +492,7 @@ fn writable_style(
     } else {
         "chart:style-name"
     };
-    let has_group = old.is_some_and(|(_, i)| doc.children(i, group(key)).next().is_some());
+    let has_group = old.is_some_and(|(_, i)| doc.child(i, group(key)).is_some());
     let ordinal = if let (Some((pos, _)), Some(n)) = (old, name)
         && !doc.shared_style(attr, n, targets)
     {
@@ -641,12 +656,12 @@ fn admit(
             *slot = None;
         }
     }
-    let index = |key| {
+    let [min, max, major, minor, log] = [Min, Max, Major, Minor, Log].map(|key| {
         fields
             .iter()
             .position(|&k| k == key)
             .expect("both tables include axis scale properties")
-    };
+    });
     let number = |i: usize| {
         changes[i]
             .as_ref()
@@ -656,9 +671,6 @@ fn admit(
                 _ => None,
             })
     };
-    let min = index(Min);
-    let max = index(Max);
-    let log = index(Log);
     if [min, max, log].iter().any(|&i| changes[i].is_some()) {
         let logarithmic = changes[log]
             .as_deref()
@@ -686,8 +698,6 @@ fn admit(
     }
     // ODF stores a count of subdivisions. Preserve the reported interval
     // when just the major step changes, even if minorUnit was supplied too.
-    let major = index(Major);
-    let minor = index(Minor);
     if (changes[major].is_some() || changes[minor].is_some())
         && let Some(step) = number(minor)
     {

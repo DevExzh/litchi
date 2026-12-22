@@ -18,16 +18,21 @@ use crate::{
 use litchi_odf_common::{constants, embedded::Source};
 use std::sync::Arc;
 
-#[derive(Clone)]
+// A chart and its axis nodes share the same part and model. Each node
+// only owns the projection of its own property table.
+struct Object {
+    path: String,
+    xml: String,
+    model: Model,
+}
+
 pub(crate) struct Chart {
-    path: Arc<str>,
-    xml: Arc<str>,
-    model: Arc<Model>,
+    object: Arc<Object>,
     pub(super) values: Vec<Option<Value<'static>>>,
 }
 impl Chart {
     pub(super) fn axis_count(&self) -> usize {
-        self.model.axes().len()
+        self.object.model.axes().len()
     }
 
     pub(super) fn title(&self, axis: bool) -> Option<&str> {
@@ -96,7 +101,7 @@ pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<&str>>> {
         .collect())
 }
 
-pub(super) fn load(file: &Ods, path: Option<&str>) -> Result<Data> {
+fn chart_feature(file: &Ods, index: usize, path: Option<&str>) -> Result<Feature> {
     let path = path.ok_or_else(inline)?;
     let resource = file
         .materialized()?
@@ -107,15 +112,21 @@ pub(super) fn load(file: &Ods, path: Option<&str>) -> Result<Data> {
         .map_err(|_| Error::new(Code::CorruptFile, "invalid chart encoding"))?;
     let model = Model::read(xml, file.odf_options().xml_limits_value())?;
     let values = model.values(xml, None)?;
-    Ok(Data::Chart(
-        Arc::new(Chart {
-            path: path.into(),
-            xml: xml.into(),
-            model: Arc::new(model),
-            values,
-        }),
-        None,
-    ))
+    Ok(Feature {
+        kind: Kind::Chart,
+        index: index as u32,
+        data: Data::Chart(
+            Arc::new(Chart {
+                object: Arc::new(Object {
+                    path: path.to_owned(),
+                    xml: xml.to_owned(),
+                    model,
+                }),
+                values,
+            }),
+            None,
+        ),
+    })
 }
 
 pub(super) fn lookup<'f>(
@@ -126,7 +137,7 @@ pub(super) fn lookup<'f>(
     let Data::Chart(chart, _) = &feature.data else {
         return Ok(Lookup::NotApplicable);
     };
-    let roles = chart.model.axes();
+    let roles = chart.object.model.axes();
     let index = match select {
         Select::None => Some(0),
         Select::Ordinal(pos) => Some(pos.get()),
@@ -169,8 +180,8 @@ pub(super) fn axis<'f>(
         return Ok(None);
     }
     let axis = Chart {
-        values: chart.model.values(&chart.xml, Some(index))?,
-        ..(**chart).clone()
+        values: chart.object.model.values(&chart.object.xml, Some(index))?,
+        object: Arc::clone(&chart.object),
     };
     Ok(Some(Node::new_feature(
         file,
@@ -192,8 +203,8 @@ pub(super) fn set(
     let Data::Chart(chart, parent) = &f.data else {
         return Err(inline());
     };
-    let xml = chart.model.edit(
-        &chart.xml,
+    let xml = chart.object.model.edit(
+        &chart.object.xml,
         parent.map(|_| f.index as usize),
         props,
         &chart.values,
@@ -202,7 +213,7 @@ pub(super) fn set(
     let Some(xml) = xml else {
         return write::finish(file, edit, 0, limits);
     };
-    edit.replace_chart_content(&chart.path, &xml)
+    edit.replace_chart_content(&chart.object.path, &xml)
         .map_err(|e| match e {
             litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(reason)) => {
                 let mut error = Error::new(Code::UnsupportedCapability, reason);
@@ -217,16 +228,11 @@ pub(super) fn set(
 }
 
 pub(super) fn list(file: &Ods, sheet: u32) -> Result<Vec<Feature>> {
-    let kind = Kind::Chart;
-    let mut items = Vec::new();
-    for (index, path) in paths(file, sheet)?.into_iter().enumerate() {
-        items.push(Feature {
-            kind,
-            index: index as u32,
-            data: load(file, path)?,
-        });
-    }
-    Ok(items)
+    paths(file, sheet)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| chart_feature(file, index, path))
+        .collect()
 }
 
 pub(super) fn lookup_chart(
@@ -234,7 +240,6 @@ pub(super) fn lookup_chart(
     sheet: u32,
     index: Option<usize>,
 ) -> Result<Lookup<Node<'_>, GapSpec>> {
-    let kind = Kind::Chart;
     if file.flat_bytes().is_some() {
         return Err(inline());
     }
@@ -245,14 +250,9 @@ pub(super) fn lookup_chart(
     else {
         return Ok(Lookup::Missing);
     };
-    let data = load(file, paths[index])?;
     Ok(Lookup::Found(Node::new_feature(
         file,
         sheet,
-        Feature {
-            kind,
-            index: index as u32,
-            data,
-        },
+        chart_feature(file, index, paths[index])?,
     )))
 }
