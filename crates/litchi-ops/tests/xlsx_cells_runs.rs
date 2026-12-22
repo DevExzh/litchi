@@ -125,6 +125,14 @@ fn the_cell_type_converts_the_value() {
 #[test]
 fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let file = workbook();
+    let indexed = NewNode::wire("cell")
+        .prop(litchi_ops::Key::wire("value"), "x")
+        .at(litchi_ops::Placement::Position(litchi_core::Position::new(
+            1,
+        )));
+    let error = file.add("/Sheet1", indexed).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(error.suggestion().unwrap().contains("ref"));
     let added = file
         .add(
             "/Sheet1",

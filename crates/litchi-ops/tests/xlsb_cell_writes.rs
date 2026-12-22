@@ -191,6 +191,12 @@ fn add_resolves_sheet_row_and_cell_parents_without_overwriting() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let first = original.add("/Data", value()).unwrap();
+        let indexed = value().at(litchi_ops::Placement::Position(litchi_core::Position::new(
+            1,
+        )));
+        let error = original.add("/Data", indexed).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument);
+        assert!(error.suggestion().unwrap().contains("ref"));
         assert_eq!(first.path.to_string(), "/sheet[1]/D1");
         let second = first.file.add("/Data/row[2]", value()).unwrap();
         assert_eq!(second.path.to_string(), "/sheet[1]/C2");
