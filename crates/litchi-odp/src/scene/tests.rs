@@ -488,10 +488,10 @@ fn automatic_styles_are_indexed() {
     assert_eq!(properties.color(), Some(RGBColor::new(0x11, 0x22, 0x33)));
     assert_eq!(properties.italic(), None);
     let paragraph = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0];
-    assert_eq!(
-        styles.paragraph_text_properties(paragraph),
-        Some(&TextProperties::default())
-    );
+    let local = styles.paragraph_text_properties(paragraph).unwrap();
+    assert_eq!(local.attribute(TextAttribute::Align), Some("center"));
+    assert_eq!(local.bold(), None);
+    assert_eq!(local.size(), None);
     assert!(styles.get("text", "P1").is_none());
 }
 
@@ -800,10 +800,10 @@ fn formatting_resolves_through_common_styles() {
     assert_eq!(resolved.font(), Some("Liberation Sans"));
     assert_eq!(resolved.size(), Some(LengthOrPercent::Length(points(18.0))));
     // The local properties alone are unchanged.
-    assert_eq!(
-        styles.paragraph_text_properties(paragraph),
-        Some(&TextProperties::default())
-    );
+    let local = styles.paragraph_text_properties(paragraph).unwrap();
+    assert_eq!(local.attribute(TextAttribute::Align), Some("center"));
+    assert_eq!(local.bold(), None);
+    assert_eq!(local.size(), None);
     // A cycle ends; a missing style resolves to the defaults.
     assert_eq!(
         styles.resolve(&common, "paragraph", Some("Loop")).size(),

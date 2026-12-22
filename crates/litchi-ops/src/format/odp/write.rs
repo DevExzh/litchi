@@ -376,9 +376,8 @@ fn admit(
     };
     let mut values = Values::default();
     let mut current = None;
-    let mut same_style = true;
+    let mut same_style = super::text::reads_style(props);
     let mut position = false;
-    let mut font = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -415,40 +414,60 @@ fn admit(
         seen |= bit;
         entry
             .prepare(operation, value, |setter, value| {
-                if matches!(
-                    setter,
-                    Setter::Bold
-                        | Setter::Italic
-                        | Setter::Underline
-                        | Setter::Size
-                        | Setter::Color
-                        | Setter::Font
-                ) {
-                    same_style = false;
+                use litchi_odp::scene::TextAttribute;
+                if same_style
+                    && let Some(node) = target
+                    && matches!(
+                        setter,
+                        Setter::Style(_)
+                            | Setter::Bold
+                            | Setter::Italic
+                            | Setter::Underline
+                            | Setter::Size
+                            | Setter::Color
+                            | Setter::Font
+                    )
+                {
+                    if current.is_none() {
+                        current = Some(super::node::Props::new(node)?);
+                    }
+                    same_style &= current
+                        .as_ref()
+                        .and_then(|p| p.get(index))
+                        .is_some_and(|v| Some(v.as_scalar()) == value);
                 }
                 match setter {
-                    Setter::Style(attr) => {
-                        use litchi_odp::scene::TextAttribute;
-                        if (attr == TextAttribute::Position
-                            && std::mem::replace(&mut position, true))
-                            || (attr == TextAttribute::Latin && std::mem::replace(&mut font, true))
+                    Setter::Font | Setter::Style(TextAttribute::Latin) => {
+                        let Some(Scalar::Text(font)) = value else {
+                            unreachable!("ODP font coercion requires text")
+                        };
+                        if values
+                            .format
+                            .font
+                            .as_deref()
+                            .is_some_and(|name| name != font)
                         {
                             return Err(Error::new(
                                 Code::InvalidArgument,
-                                "conflicting text properties",
+                                "font and font.latin disagree",
                             ));
                         }
-                        let value = value.expect("text style properties cannot be cleared");
-                        if let Some(node) = target {
-                            if current.is_none() {
-                                current = Some(super::node::Props::new(node)?);
-                            }
-                            same_style &= current
-                                .as_ref()
-                                .and_then(|p| p.get(index))
-                                .is_some_and(|v| v.as_scalar() == value);
+                        values.format.font = Some(font.to_owned());
+                    },
+                    Setter::Style(attr) => {
+                        if attr == TextAttribute::Position && std::mem::replace(&mut position, true)
+                        {
+                            return Err(Error::new(
+                                Code::InvalidArgument,
+                                "conflicting baseline properties",
+                            ));
                         }
-                        super::text::stage(&mut values.format, attr, entry.spec.name, value)?;
+                        super::text::stage(
+                            &mut values.format,
+                            attr,
+                            entry.spec.name,
+                            value.expect("style properties cannot be cleared"),
+                        )?;
                     },
                     Setter::Graphic(key) => {
                         super::graphic::stage(
@@ -526,18 +545,6 @@ fn admit(
                             unreachable!("ODP colour coercion returned a non-colour scalar");
                         };
                         values.format.color = Some(rgb(color)?);
-                    },
-                    Setter::Font => {
-                        if std::mem::replace(&mut font, true) {
-                            return Err(Error::new(
-                                Code::InvalidArgument,
-                                "conflicting font properties",
-                            ));
-                        }
-                        let Some(Scalar::Text(font)) = value else {
-                            unreachable!("ODP font coercion returned a non-text scalar");
-                        };
-                        values.format.font = Some(font.to_owned());
                     },
                 }
                 Ok(())

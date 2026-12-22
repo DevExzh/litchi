@@ -166,11 +166,7 @@ impl Odp {
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
         // Style shortcuts read the effective value before deciding whether to write.
-        if props.iter().any(|(key, _)| {
-            super::super::text::PROPERTIES
-                .iter()
-                .any(|(_, spec)| key.as_str().eq_ignore_ascii_case(spec.name))
-        }) || crate::format::odf_metadata::is_target(target)
+        if super::super::text::reads_style(props) || crate::format::odf_metadata::is_target(target)
         {
             return Ok(None);
         }

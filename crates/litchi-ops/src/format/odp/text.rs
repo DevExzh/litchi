@@ -20,70 +20,54 @@ static ALIGN: Tokens = Tokens::new(
     &[],
 );
 
-// The overlapping slices share a single property table. Language is
-// available on all three targets.
-pub(super) static PROPERTIES: &[(Attr, PropSpec)] = &[
-    (
-        Attr::Left,
-        PropSpec::new("marginLeft", ValueType::Length(LengthSpec::POSITION)),
-    ),
-    (
-        Attr::Right,
-        PropSpec::new("marginRight", ValueType::Length(LengthSpec::POSITION)),
-    ),
-    (
-        Attr::Indent,
-        PropSpec::new("indent", ValueType::Length(LengthSpec::POSITION)),
-    ),
-    (
-        Attr::Align,
-        PropSpec::new("align", ValueType::Token(&ALIGN)),
-    ),
-    (
-        Attr::WritingMode,
-        PropSpec::new("direction", ValueType::Token(&DIRECTION)),
-    ),
-    (
-        Attr::LineHeight,
-        PropSpec::new("lineSpacing", ValueType::Text),
-    ),
-    (
-        Attr::Before,
-        PropSpec::new("spaceBefore", ValueType::Length(LengthSpec::POSITION)),
-    ),
-    (
-        Attr::After,
-        PropSpec::new("spaceAfter", ValueType::Length(LengthSpec::POSITION)),
-    ),
-    (Attr::Language, PropSpec::new("lang", ValueType::Text)),
-    (
-        Attr::Strike,
-        PropSpec::new("strike", ValueType::Token(&STRIKE)),
-    ),
-    (
+type Property = (Attr, PropSpec);
+
+const fn prop(attr: Attr, name: &'static str, ty: ValueType) -> Property {
+    (attr, PropSpec::new(name, ty))
+}
+
+// Each target uses a contiguous slice. Language belongs to all three.
+const LENGTH: ValueType = ValueType::Length(LengthSpec::POSITION);
+pub(super) static PROPERTIES: &[Property] = &[
+    prop(Attr::Left, "marginLeft", LENGTH),
+    prop(Attr::Right, "marginRight", LENGTH),
+    prop(Attr::Indent, "indent", LENGTH),
+    prop(Attr::Align, "align", ValueType::Token(&ALIGN)),
+    prop(Attr::WritingMode, "direction", ValueType::Token(&DIRECTION)),
+    prop(Attr::LineHeight, "lineSpacing", ValueType::Text),
+    prop(Attr::Before, "spaceBefore", LENGTH),
+    prop(Attr::After, "spaceAfter", LENGTH),
+    prop(Attr::Language, "lang", ValueType::Text),
+    prop(Attr::Strike, "strike", ValueType::Token(&STRIKE)),
+    prop(
         Attr::Highlight,
-        PropSpec::new("highlight", ValueType::Color(ColorContext::Word)),
+        "highlight",
+        ValueType::Color(ColorContext::Word),
     ),
-    (
-        Attr::Transform,
-        PropSpec::new("cap", ValueType::Token(&CAPS)),
-    ),
-    (Attr::Spacing, PropSpec::new("spacing", ValueType::Number)),
-    (Attr::Kerning, PropSpec::new("kerning", ValueType::Bool)),
-    (Attr::Asian, PropSpec::new("font.ea", ValueType::Text)),
-    (Attr::Complex, PropSpec::new("font.cs", ValueType::Text)),
-    (Attr::Latin, PropSpec::new("font.latin", ValueType::Text)),
-    (Attr::Position, PropSpec::new("baseline", ValueType::Text)),
-    (
-        Attr::Position,
-        PropSpec::new("superscript", ValueType::Bool),
-    ),
-    (Attr::Position, PropSpec::new("subscript", ValueType::Bool)),
+    prop(Attr::Transform, "cap", ValueType::Token(&CAPS)),
+    prop(Attr::Spacing, "spacing", ValueType::Number),
+    prop(Attr::Kerning, "kerning", ValueType::Bool),
+    prop(Attr::Asian, "font.ea", ValueType::Text),
+    prop(Attr::Complex, "font.cs", ValueType::Text),
+    prop(Attr::Latin, "font.latin", ValueType::Text),
+    prop(Attr::Position, "baseline", ValueType::Text),
+    prop(Attr::Position, "superscript", ValueType::Bool),
+    prop(Attr::Position, "subscript", ValueType::Bool),
 ];
 
-pub(super) static PARAGRAPH: &[(Attr, PropSpec)] = PROPERTIES.split_at(9).0;
-pub(super) static SHAPE: &[(Attr, PropSpec)] = PROPERTIES.split_at(17).0.split_at(3).1;
-pub(super) static RUN: &[(Attr, PropSpec)] = PROPERTIES.split_at(8).1;
+const LANGUAGE: usize = 8;
+pub(super) static PARAGRAPH: &[Property] = PROPERTIES.split_at(LANGUAGE + 1).0;
+pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 3).0.split_at(3).1;
+pub(super) static RUN: &[Property] = PROPERTIES.split_at(LANGUAGE).1;
+
+pub(super) fn reads_style(props: &crate::props::Props<'_>) -> bool {
+    props.iter().any(|(key, _)| {
+        key.as_str().eq_ignore_ascii_case("textDirection")
+            || PROPERTIES
+                .iter()
+                .any(|(_, spec)| key.as_str().eq_ignore_ascii_case(spec.name))
+    })
+}
 
 pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
     let &(attr, _) = PROPERTIES.iter().find(|(_, spec)| spec.name == key)?;
@@ -206,12 +190,6 @@ pub(super) fn stage(
         },
         (Attr::Spacing, Scalar::Number(n)) if n.is_finite() => put(attr, &format!("{n}pt")),
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
-        (Attr::Latin, Scalar::Text(font)) => {
-            if update.font.is_some() {
-                return Err(invalid());
-            }
-            update.font = Some(font.to_owned());
-        },
         (Attr::Asian | Attr::Complex, Scalar::Text(font)) => put(attr, font),
         (Attr::Highlight, Scalar::Color(c)) => put(attr, &super::write::rgb(c)?.to_hex_string()),
         (Attr::Align, Scalar::Token(s)) => put(attr, s),
