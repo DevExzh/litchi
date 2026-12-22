@@ -157,16 +157,18 @@ fn update(
                     .with_property_wire(name.as_str().to_owned())
             })?;
         let key = property.name;
-        if !(if held.is_some() {
+        let writable = if held.is_some() {
             property.access.set
         } else {
             property.access.add
-        }) {
+        };
+        if !writable {
             return Err(
                 refusal(Code::UnsupportedCapability, "read-only ODT style property")
                     .with_property_wire(key),
             );
         }
+        // font and font.latin address the same slot.
         let bit = 1u64 << if index == 26 { 22 } else { index };
         if seen & bit != 0 {
             return Err(
@@ -202,6 +204,16 @@ fn update(
                     change.parent = Some(target);
                 } else {
                     change.next = Some(target);
+                }
+            },
+            12 => {
+                // Word accepts both "1.5x" and "1.5" for a proportional line height.
+                let value = label()?;
+                let raw = value.trim();
+                if let Ok(factor) = raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>() {
+                    formatting.push(crate::Key::wire(key), format!("{}%", factor * 100.0));
+                } else {
+                    formatting.push(crate::Key::wire(key), value);
                 }
             },
             18 => formatting.push(crate::Key::wire("underline"), label()? == "single"),

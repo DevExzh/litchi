@@ -81,7 +81,7 @@ impl<'a> Style<'a> {
         }
     }
 }
-const FONT_KEYS: [(&str, &str); 2] = [
+static FONT_KEYS: [(&str, &str); 2] = [
     ("font-name-asian", "font-family-asian"),
     ("font-name-complex", "font-family-complex"),
 ];
@@ -207,13 +207,19 @@ impl BodyEdits {
                 text.push((Ns::Style, key, font.clone()));
             }
         }
-        if !p.is_bound(Ns::Style)
-            || (!p.is_bound(Ns::Fo) && text.iter().chain(&paragraph).any(|a| a.0 == Ns::Fo))
-        {
-            return Err(invalid(
-                "the styles part lacks a required namespace declaration",
-            ));
-        }
+        // A minimal styles part may omit these namespace declarations.
+        // Declare missing prefixes on this style so the flat root stays intact.
+        let declare = |tag: &mut String| {
+            for ns in [Ns::Style, Ns::Fo] {
+                if !p.is_bound(ns)
+                    && !xml::attributes(tag)
+                        .any(|(k, _)| k.strip_prefix("xmlns:") == Some(p.prefix(ns)))
+                {
+                    let pos = tag.len() - if tag.ends_with("/>") { 2 } else { 1 };
+                    tag.insert_str(pos, &format!(" xmlns:{}=\"{}\"", p.prefix(ns), ns.uri()));
+                }
+            }
+        };
         let mut insert = String::new();
         let mut edits = Vec::new();
         for (local, range, attrs) in [
@@ -235,14 +241,20 @@ impl BodyEdits {
                 let range = range.start as usize..range.end as usize;
                 let mut changes = Vec::new();
                 for (ns, key, value) in attrs {
-                    // A font-face reference would override the new family.
-                    let font_name = match key {
+                    // Drop attributes that take precedence over the new value.
+                    let override_key = match key {
                         "font-family" => Some("font-name"),
                         "font-family-asian" => Some("font-name-asian"),
                         "font-family-complex" => Some("font-name-complex"),
+                        "line-height" => {
+                            changes.push((Ns::Style, "line-spacing", None));
+                            Some("line-height-at-least")
+                        },
+                        "color" => Some("use-window-font-color"),
+                        "writing-mode" => Some("writing-mode-automatic"),
                         _ => None,
                     };
-                    if let Some(key) = font_name {
+                    if let Some(key) = override_key {
                         changes.push((Ns::Style, key, None));
                     }
                     changes.push((ns, key, Some(value)));
@@ -261,7 +273,11 @@ impl BodyEdits {
             let data = style.data();
             let range = data.start as usize..data.open_end as usize;
             let tag = style.start_tag();
+            if root.is_empty() && insert.is_empty() && edits.is_empty() {
+                return Ok(());
+            }
             let mut bytes = rewrite_tag(tag, p, &root);
+            declare(&mut bytes);
             let empty = tag.ends_with("/>");
             if empty && !insert.is_empty() {
                 bytes = format!("{}{insert}{}", open_form(&bytes), end_tag(tag));
@@ -282,7 +298,9 @@ impl BodyEdits {
                     start_tag: false,
                 });
             }
-            if (!root.is_empty() || empty && !bytes.ends_with("/>")) && bytes != tag {
+            if (!root.is_empty() || !p.is_bound(Ns::Fo) || !p.is_bound(Ns::Style) || empty)
+                && bytes != tag
+            {
                 edits.push(Splice {
                     range,
                     bytes,
@@ -293,6 +311,7 @@ impl BodyEdits {
             let mut tag = String::from("<");
             p.push_name(&mut tag, Ns::Style, "style");
             tag.push('>');
+            declare(&mut tag);
             let mut bytes = format!("{}{insert}{}", rewrite_tag(&tag, p, &root), end_tag(&tag));
             let range = match body
                 .tree

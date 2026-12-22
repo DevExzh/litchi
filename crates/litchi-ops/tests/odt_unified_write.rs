@@ -1139,7 +1139,11 @@ fn common_style_edits_keep_automatic_overrides_and_family_identity() {
     <s:style s:name="Child" s:family="text"/></office:styles>{automatic}
     <office:body><office:text><text:p text:style-name="A"><text:span text:style-name="Child">sample</text:span></text:p></office:text></office:body></office:document>"#).into_bytes();
     let file = open_bytes(source.clone()).unwrap();
-    let heading = "/styles/Heading 1";
+    assert_eq!(
+        prop(&file, "/styles/Heading 1", "id").as_deref(),
+        Some("Heading_20_1")
+    );
+    let heading = "/styles/Heading_20_1";
     let same = file
         .set(heading, props! {Key::wire("bold") => true})
         .unwrap();
@@ -1213,6 +1217,7 @@ fn packaged_style_creation_references_and_removal() {
                 .prop(Key::wire("id"), "Child")
                 .prop(Key::wire("basedOn"), "My Base")
                 .prop(Key::wire("next"), "My Base")
+                .prop(Key::wire("lineSpacing"), "1.5x")
                 .prop(Key::wire("keepNext"), true)
                 .prop(Key::wire("color"), "#123456")
                 .prop(Key::wire("font.latin"), "Liberation Serif"),
@@ -1222,6 +1227,7 @@ fn packaged_style_creation_references_and_removal() {
     let file = reopen(&new.file);
     assert_eq!(prop(&file, &path, "basedOn").as_deref(), Some("My_20_Base"));
     assert_eq!(prop(&file, &path, "keepNext").as_deref(), Some("true"));
+    assert_eq!(prop(&file, &path, "lineSpacing").as_deref(), Some("150%"));
     assert!(file.remove("/styles/My_20_Base").is_err());
     assert!(
         file.set(
@@ -1238,4 +1244,39 @@ fn packaged_style_creation_references_and_removal() {
         Some("Child")
     );
     assert!(file.remove("/styles/Updated").unwrap().get(&path).is_err());
+}
+
+#[test]
+fn character_style_sharing_a_paragraph_id_replays_as_run_formatting() {
+    use litchi_ops::{BatchMode, Key};
+    let file = ruby_doc(
+        r#"<style:style style:name="Base" style:family="paragraph"/>"#,
+        "",
+        "text",
+    );
+    let added = file
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .prop(Key::wire("id"), "Base")
+                .prop(Key::wire("name"), "My character")
+                .prop(Key::wire("type"), "character")
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), "/styles/character:Base");
+    let file = reopen(&added.file);
+    assert!(
+        file.set(&added.path, props! {Key::wire("align")=>"center"})
+            .is_err()
+    );
+    let path = "/body/p[1]/r[1]";
+    let file = file
+        .set(path, props! {Key::wire("style")=>"My character"})
+        .unwrap();
+    assert_eq!(prop(&file, path, "bold").as_deref(), Some("true"));
+    let dump = file.dump().unwrap();
+    let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(prop(replay.file(), path, "bold").as_deref(), Some("true"));
 }
