@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
+- ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
+- DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint users can add, position and style shapes and text boxes on slides with a unique drawing ID and room in a single unshared cluster of shape IDs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
@@ -37,6 +41,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS cells retain formatting after insertion and support subscript and superscript. Worksheets expose hidden gridlines and headings and support zoom and direction changes.
 - XLS users can add a formatted value or formula at a specified address or in the first free cell of a row.
 - XLS cells support reading, adding, editing and removing rich-text runs with bold, italic, font, size, palette color, subscript and superscript formatting.
@@ -431,6 +436,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_convert::Options::image_limits` now needs the `images` feature (included in `word`, `sheet` and `slide`), and `equation_limits` needs `equations` (included in `word` and `slide`; add it to sheet-only builds). `litchi-imgconv` codecs can be selected one by one, and `extra-formats` no longer enables parallel processing; add `rayon` for it.
 - **Breaking:** With only OpenDocument format features enabled, `litchi` and `litchi-ops` now refuse encrypted reads and writes, signing and verification at runtime. Enable `odf-encryption` for encrypted packages and `odf-sign` for signatures (or use `encryption` and `sign`). OpenDocument crates still enable both by default. DOC-only builds no longer pull in OOXML encryption.
 - **Breaking:** raw iWork messages in `litchi-iwa-protos` now implement `buffa::Message` instead of `prost::Message`. Import `litchi_iwa_protos::Message` and use `decode_from_slice` to read a byte slice.
 - `litchi markdown` now renders embedded DOC and DOCX equations as LaTeX and skips their preview images by default when conversion succeeds. Use `--keep-equation-previews` to include both.
@@ -767,6 +773,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
+- DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
+- WMF text rendering accounts for internal leading in positive font heights.
+- Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
+- Edits preserve automatic chart titles, ODS row visibility and merged PPTX table spans. PPTX connectors reject missing target IDs, RTF styles reject symbol fonts, spreadsheet cell errors explain how to proceed, and new XLSB workbooks use bottom alignment.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.

@@ -1,4 +1,4 @@
-//! Inline semantics the word-processing formats share in Markdown: embedded
+//! Inline semantics shared across Markdown projections: embedded
 //! images, note references and note definitions.
 //!
 //! By default an image is written `![alt](<data URI> "title")` with its bytes as a
@@ -8,21 +8,29 @@
 //! definition `[^label]: text` after the document body, as `CommonMark`
 //! extensions with footnotes (GitHub Flavored Markdown, Pandoc) read them.
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-#[cfg(any(feature = "doc", feature = "docx"))]
 use litchi_markdown::escape;
-#[cfg(any(feature = "doc", feature = "docx"))]
-use std::{cell::Cell, rc::Rc};
-#[cfg(any(feature = "doc", feature = "docx"))]
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     hash::{BuildHasher as _, RandomState},
+    rc::Rc,
 };
 
-/// An image of a paragraph or table cell.
-#[cfg(any(feature = "doc", feature = "docx"))]
+fn write_alt(output: &mut String, alt: &str) {
+    let mut separator = false;
+    for line in alt.split(['\r', '\n', '\u{000b}', '\u{2028}', '\u{2029}']) {
+        if !line.is_empty() {
+            if separator {
+                output.push(' ');
+            }
+            output.push_str(&escape::text(line));
+            separator = true;
+        }
+    }
+}
+
+/// An image in the exported document.
 #[derive(Clone, Debug)]
 pub(super) struct EmbeddedImage<T = Rc<String>> {
     /// The alternative text.
@@ -33,10 +41,10 @@ pub(super) struct EmbeddedImage<T = Rc<String>> {
     source: Option<T>,
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl<T> EmbeddedImage<T> {
     /// The alternative-text placeholder of an image whose bytes are not
     /// available.
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(super) fn placeholder(alt: String) -> Self {
         Self {
             alt,
@@ -46,45 +54,76 @@ impl<T> EmbeddedImage<T> {
     }
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(
+    test,
+    feature = "doc",
+    feature = "docx",
+    feature = "rtf",
+    feature = "odt",
+    feature = "pages",
+    presentation_view,
+    workbook_view
+))]
 impl EmbeddedImage {
     /// Append the image's Markdown to `output`.
     pub(super) fn write(&self, output: &mut String) {
-        self.write_to(output, |output, uri| output.push_str(uri));
+        write_image(
+            output,
+            &self.alt,
+            self.title.as_deref(),
+            self.source.as_ref().map(|s| ImageTarget::Uri(s)),
+        );
     }
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl<T> EmbeddedImage<T> {
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     /// Whether the image is its alternative-text placeholder.
     pub(super) fn is_placeholder(&self) -> bool {
         self.source.is_none()
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(super) fn is_empty(&self) -> bool {
         self.is_placeholder() && self.alt.trim().is_empty()
     }
-
-    fn write_to(&self, output: &mut String, write: impl FnOnce(&mut String, &T)) {
-        output.push_str("![");
-        output.push_str(&escape::text(&self.alt));
-        output.push(']');
-        let Some(data_uri) = &self.source else {
-            return;
-        };
-        output.push_str("(<");
-        write(output, data_uri);
-        output.push('>');
-        if let Some(title) = &self.title {
-            output.push_str(" \"");
-            output.push_str(&escape::link_title(title));
-            output.push('"');
-        }
-        output.push(')');
-    }
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
+enum ImageTarget<'a> {
+    Uri(&'a str),
+    #[cfg(feature = "docx")]
+    Inline(&'a str, &'a [u8]),
+}
+
+#[inline(never)]
+fn write_image(
+    output: &mut String,
+    alt: &str,
+    title: Option<&str>,
+    source: Option<ImageTarget<'_>>,
+) {
+    output.push_str("![");
+    write_alt(output, alt);
+    output.push(']');
+    let Some(source) = source else {
+        return;
+    };
+    output.push_str("(<");
+    match source {
+        ImageTarget::Uri(uri) => output.push_str(uri),
+        #[cfg(feature = "docx")]
+        ImageTarget::Inline(mime, bytes) => write_data_uri(output, mime, bytes),
+    }
+    output.push('>');
+    if let Some(title) = title {
+        output.push_str(" \"");
+        output.push_str(&escape::link_title(title));
+        output.push('"');
+    }
+    output.push(')');
+}
+
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 impl EmbeddedImage {
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
@@ -109,17 +148,34 @@ impl EmbeddedImage {
     }
 }
 
+static IMAGE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("tiff", "image/tiff"),
+    ("gif", "image/gif"),
+    ("bmp", "image/bmp"),
+    ("svg", "image/svg+xml"),
+    ("webp", "image/webp"),
+    ("wmf", "image/x-wmf"),
+    ("emf", "image/x-emf"),
+    ("pict", "image/x-pict"),
+    ("jpeg", "image/jpeg"),
+    ("tif", "image/tiff"),
+    ("pct", "image/x-pict"),
+    ("dib", "image/bmp"),
+];
+
 /// The bytes one export may spend on images and embedded equations: the bytes it inflates
 /// and saves, and each URI or path it writes. Once they are
 /// spent, an image is written as its alternative-text placeholder, so a
 /// picture referenced many times, or many large pictures, cannot make the
 /// export unbounded.
-#[cfg(any(feature = "doc", feature = "docx"))]
 pub(super) struct ImageBudget {
     remaining: Cell<u64>,
     /// Resolved part names span all stories. A failed decode is cached too.
     #[cfg(all(feature = "docx", feature = "markdown-equations"))]
     pub(super) equations: RefCell<HashMap<litchi_opc::PackURI, Option<Rc<str>>>>,
+    warned: Cell<bool>,
     pub(super) export: Option<super::MarkdownExport>,
     assets: RefCell<Vec<(String, Vec<u8>)>>,
     /// Distinct sources can produce identical files after conversion.
@@ -130,7 +186,6 @@ pub(super) struct ImageBudget {
     hashers: (RandomState, RandomState),
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 impl ImageBudget {
     /// The budget of one export: the default ceiling of a text conversion's
     /// output.
@@ -151,6 +206,7 @@ impl ImageBudget {
             remaining: Cell::new(limit),
             #[cfg(all(feature = "docx", feature = "markdown-equations"))]
             equations: RefCell::default(),
+            warned: Cell::new(false),
             export: None,
             assets: RefCell::default(),
             asset_indices: RefCell::default(),
@@ -164,6 +220,15 @@ impl ImageBudget {
         usize::try_from(data_uri_len(mime, len)).is_ok_and(|size| self.spend(size))
     }
 
+    #[cold]
+    pub(super) fn exhausted(&self) {
+        if !self.warned.replace(true)
+            && let Some(warn) = self.export.and_then(|e| e.on_image_limit)
+        {
+            warn();
+        }
+    }
+
     /// Spend `bytes` bytes, if that many remain.
     pub(super) fn spend(&self, bytes: usize) -> bool {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
@@ -172,11 +237,14 @@ impl ImageBudget {
                 self.remaining.set(rest);
                 true
             },
-            None => false,
+            None => {
+                self.exhausted();
+                false
+            },
         }
     }
 
-    #[cfg(any(feature = "doc", test))]
+    #[cfg(any(feature = "doc", all(test, feature = "docx")))]
     /// The image of the stored bytes `source`, of MIME type `mime`, with
     /// `load` making the bytes to embed from them (inflating them, or
     /// adding a file header; it spends what it inflates). Bytes stored once
@@ -188,7 +256,7 @@ impl ImageBudget {
         title: Option<String>,
         mime: &str,
         source: &'s [u8],
-        load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
+        load: impl FnMut(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
     ) -> EmbeddedImage {
         match self.source(mime, source, load) {
             Some(uri) => EmbeddedImage {
@@ -200,30 +268,66 @@ impl ImageBudget {
         }
     }
 
+    /// A part name or BLIP id identifies an immutable resource in one export.
+    /// Use the same keyed cache as byte sources, with an impossible slice length.
+    /// An empty entry remembers an unavailable or over-budget resource.
+    #[cfg(any(
+        feature = "pptx",
+        feature = "ppt",
+        feature = "xls",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "docx"
+    ))]
+    #[inline(never)]
+    pub(super) fn cached(
+        &self,
+        id: &[u8],
+        load: &mut dyn FnMut() -> Option<Rc<String>>,
+    ) -> Option<Rc<String>> {
+        let key = (
+            usize::MAX,
+            self.hashers.0.hash_one(id),
+            self.hashers.1.hash_one(id),
+        );
+        self.lookup(key, load)
+    }
+
+    #[inline(never)]
+    fn lookup(
+        &self,
+        key: (usize, u64, u64),
+        load: &mut dyn FnMut() -> Option<Rc<String>>,
+    ) -> Option<Rc<String>> {
+        if self.remaining.get() == 0 {
+            self.exhausted();
+            return None;
+        }
+        if let Some(uri) = self.uris.borrow().get(&key) {
+            return (!uri.is_empty() && self.spend(uri.len())).then(|| Rc::clone(uri));
+        }
+        let uri = load();
+        self.uris
+            .borrow_mut()
+            .insert(key, uri.clone().unwrap_or_default());
+        uri
+    }
+
     fn source<'s>(
         &self,
         mime: &str,
         source: &'s [u8],
-        load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
+        mut load: impl FnMut(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
     ) -> Option<Rc<String>> {
-        if self.remaining.get() == 0 {
-            return None;
-        }
         let key = (
             source.len(),
             self.hashers.0.hash_one(source),
             self.hashers.1.hash_one(source),
         );
-        let cached = self.uris.borrow().get(&key).cloned();
-        let uri = match cached {
-            Some(uri) => uri,
-            None => {
-                let uri = Rc::new(self.reference(mime, load(self, source)?)?);
-                self.uris.borrow_mut().insert(key, Rc::clone(&uri));
-                uri
-            },
-        };
-        self.spend(uri.len()).then_some(uri)
+        self.lookup(key, &mut || {
+            let uri = Rc::new(self.reference(mime, load(self, source)?)?);
+            self.spend(uri.len()).then_some(uri)
+        })
     }
 
     fn reference(&self, mime: &str, bytes: std::borrow::Cow<'_, [u8]>) -> Option<String> {
@@ -240,7 +344,10 @@ impl ImageBudget {
         {
             return Some(uri);
         }
-        self.store(mime, bytes, export.external_images)
+        self.store(mime, bytes, export.external_images).or_else(|| {
+            self.exhausted();
+            None
+        })
     }
 
     fn store(
@@ -261,18 +368,10 @@ impl ImageBudget {
         {
             return Some(assets[index].0.clone());
         }
-        let ext = match mime {
-            "image/svg+xml" => "svg",
-            "image/x-wmf" => "wmf",
-            "image/x-emf" => "emf",
-            "image/x-pict" => "pict",
-            "image/jpeg" => "jpg",
-            "image/tiff" => "tiff",
-            "image/png" => "png",
-            "image/bmp" => "bmp",
-            "image/gif" => "gif",
-            _ => "bin",
-        };
+        let ext = IMAGE_TYPES
+            .iter()
+            .find(|(_, kind)| *kind == mime)
+            .map_or("bin", |(ext, _)| *ext);
         let path = format!("assets/image{}.{ext}", assets.len() + 1);
         if bytes.len().saturating_add(path.len()) as u64 > self.remaining.get() {
             return None;
@@ -285,7 +384,6 @@ impl ImageBudget {
 }
 
 /// The length of the `data:` URI of `len` bytes of MIME type `mime`.
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn data_uri_len(mime: &str, len: usize) -> u64 {
     let encoded = u64::try_from(len.div_ceil(3))
         .unwrap_or(u64::MAX)
@@ -297,7 +395,6 @@ fn data_uri_len(mime: &str, len: usize) -> u64 {
 }
 
 /// A base64 `data:` URI of `bytes`, of MIME type `mime`.
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn data_uri(mime: &str, bytes: &[u8]) -> String {
     let mut uri = String::with_capacity(
         mime.len()
@@ -308,12 +405,148 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
     uri
 }
 
-#[cfg(any(feature = "doc", feature = "docx"))]
 fn write_data_uri(uri: &mut String, mime: &str, bytes: &[u8]) {
     uri.push_str("data:");
     uri.push_str(mime);
     uri.push_str(";base64,");
     BASE64.encode_string(bytes, uri);
+}
+
+#[cfg(any(
+    feature = "rtf",
+    feature = "odt",
+    feature = "pages",
+    presentation_view,
+    workbook_view
+))]
+impl ImageBudget {
+    #[cfg(any(
+        feature = "rtf",
+        feature = "odt",
+        feature = "pages",
+        feature = "keynote",
+        feature = "odp",
+        feature = "pptx",
+        workbook_view
+    ))]
+    pub(super) fn picture(&self, hint: &str, data: &[u8], alt: &str) -> Option<EmbeddedImage> {
+        self.labeled(self.picture_uri(hint, data), alt)
+    }
+
+    pub(super) fn labeled(&self, source: Option<Rc<String>>, alt: &str) -> Option<EmbeddedImage> {
+        let alt = if source.is_none() && alt.trim().is_empty() {
+            if self.export.is_some_and(|e| e.omit_empty) {
+                return None;
+            }
+            "Image"
+        } else {
+            alt
+        };
+        Some(EmbeddedImage {
+            source,
+            alt: alt.to_owned(),
+            title: None,
+        })
+    }
+
+    /// Resolve only known image types. Never interpolate an arbitrary
+    /// package content type into a Markdown data URI.
+    #[inline(never)]
+    pub(super) fn picture_uri(&self, hint: &str, data: &[u8]) -> Option<Rc<String>> {
+        if data.is_empty() {
+            return None;
+        }
+        let ext = hint.rsplit('.').next().unwrap_or_default();
+        let mime = match data {
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            [0xff, 0xd8, ..] => "image/jpeg",
+            [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            [b'B', b'M', ..] => "image/bmp",
+            [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => "image/tiff",
+            _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => "image/webp",
+            _ if data.starts_with(b"\xd7\xcd\xc6\x9a") => "image/x-wmf",
+            _ if data.get(40..44) == Some(b" EMF") => "image/x-emf",
+            _ if data.starts_with(b"<svg") => "image/svg+xml",
+            _ => IMAGE_TYPES
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(ext))
+                .map_or("", |(_, mime)| *mime),
+        };
+        if mime.is_empty() {
+            return None;
+        }
+        self.source(mime, data, |_, data| {
+            #[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+            if ext == "dib" && !data.starts_with(b"BM") {
+                return bmp(data).map(std::borrow::Cow::Owned);
+            }
+            Some(std::borrow::Cow::Borrowed(data))
+        })
+    }
+
+    #[cfg(any(feature = "xls", feature = "ppt"))]
+    pub(super) fn remaining(&self) -> u64 {
+        self.remaining.get()
+    }
+}
+
+#[cfg(any(feature = "doc", feature = "rtf", feature = "xls", feature = "ppt"))]
+/// A BMP file of the packed device-independent bitmap `dib`: the 14-byte
+/// `BITMAPFILEHEADER` in front of it.
+pub(super) fn bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    let read_u32 = |at: usize| {
+        dib.get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let header = read_u32(0)?;
+    if header < 12 {
+        return None;
+    }
+    let (bit_count, compression, used) = if header == 12 {
+        // BITMAPCOREHEADER: 3-byte palette entries.
+        (
+            u32::from(u16::from_le_bytes(dib.get(10..12)?.try_into().ok()?)),
+            0,
+            0,
+        )
+    } else {
+        (
+            u32::from(u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?)),
+            read_u32(16)?,
+            read_u32(32)?,
+        )
+    };
+    let entries = if used != 0 {
+        used
+    } else if bit_count <= 8 {
+        1u32.checked_shl(bit_count)?
+    } else {
+        0
+    };
+    let entry_size = if header == 12 { 3 } else { 4 };
+    // BI_BITFIELDS with a BITMAPINFOHEADER: three colour masks follow it.
+    let masks = if header == 40 && compression == 3 {
+        12
+    } else {
+        0
+    };
+    let offset = 14u32
+        .checked_add(header)?
+        .checked_add(masks)?
+        .checked_add(entries.checked_mul(entry_size)?)?;
+    let total = u32::try_from(dib.len()).ok()?.checked_add(14)?;
+    if offset > total {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(dib.len().checked_add(14)?).ok()?;
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&total.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&offset.to_le_bytes());
+    bytes.extend_from_slice(dib);
+    Some(bytes)
 }
 
 /// A DOCX image already lives in the package. Charge its complete URI
@@ -324,7 +557,7 @@ pub(super) type PackageImage<'p> = EmbeddedImage<PackageSource<'p>>;
 #[cfg(feature = "docx")]
 #[derive(Clone, Debug)]
 pub(super) enum PackageSource<'p> {
-    Inline(&'static str, std::borrow::Cow<'p, [u8]>),
+    Inline(&'static str, std::borrow::Cow<'p, [u8]>, &'p str),
     Reference(Rc<String>),
 }
 
@@ -336,6 +569,7 @@ impl<'p> PackageImage<'p> {
         title: Option<String>,
         mime: &'static str,
         bytes: std::borrow::Cow<'p, [u8]>,
+        part: &'p str,
     ) -> Self {
         if budget.export.is_some() && bytes.is_empty() {
             return Self::placeholder(alt);
@@ -346,24 +580,26 @@ impl<'p> PackageImage<'p> {
         Self {
             alt,
             title,
-            source: Some(PackageSource::Inline(mime, bytes)),
+            source: Some(PackageSource::Inline(mime, bytes, part)),
         }
     }
 
     /// Resolve resources only after fields have hidden their instruction runs.
     pub(super) fn prepare(&mut self, budget: &ImageBudget) {
-        let Some(PackageSource::Inline(mime, bytes)) = &self.source else {
+        let Some(PackageSource::Inline(mime, bytes, part)) = &self.source else {
             return;
         };
         if let Some(export) = budget.export {
             if export.external_images
                 || (export.convert_image.is_some() && mime.starts_with("image/x-"))
             {
-                self.source = budget
-                    .source(mime, bytes, |_, bytes| {
+                let mut load = || {
+                    budget.source(mime, bytes, |_, bytes| {
                         Some(std::borrow::Cow::Borrowed(bytes))
                     })
-                    .map(PackageSource::Reference);
+                };
+                let uri = budget.cached(part.as_bytes(), &mut load);
+                self.source = uri.map(PackageSource::Reference);
             } else if !budget.spend_inline(mime, bytes.len()) {
                 self.source = None;
             }
@@ -376,17 +612,18 @@ impl<'p> PackageImage<'p> {
             alt: self.alt,
             title: self.title,
             source: self.source.map(|source| match source {
-                PackageSource::Inline(mime, bytes) => Rc::new(data_uri(mime, &bytes)),
+                PackageSource::Inline(mime, bytes, _) => Rc::new(data_uri(mime, &bytes)),
                 PackageSource::Reference(uri) => uri,
             }),
         }
     }
 
     pub(super) fn write(&self, output: &mut String) {
-        self.write_to(output, |output, source| match source {
-            PackageSource::Inline(mime, bytes) => write_data_uri(output, mime, bytes),
-            PackageSource::Reference(uri) => output.push_str(uri),
+        let target = self.source.as_ref().map(|source| match source {
+            PackageSource::Inline(mime, bytes, _) => ImageTarget::Inline(mime, bytes),
+            PackageSource::Reference(uri) => ImageTarget::Uri(uri),
         });
+        write_image(output, &self.alt, self.title.as_deref(), target);
     }
 }
 
@@ -512,6 +749,7 @@ fn windows_1252(code: u32) -> Option<char> {
     char::from_u32(code)
 }
 
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
 /// A footnote or endnote a paragraph refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum NoteKey {
@@ -521,6 +759,7 @@ pub(super) enum NoteKey {
     Endnote(u32),
 }
 
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "pages"))]
 impl NoteKey {
     /// The Markdown footnote label: `fn-N` or `en-N`.
     pub(super) fn label(self) -> String {
@@ -598,7 +837,6 @@ pub(super) enum Piece {
     /// A note reference.
     Note(NoteKey),
     /// A picture.
-    #[cfg(feature = "doc")]
     Image(EmbeddedImage),
 }
 
@@ -635,6 +873,7 @@ mod tests {
                 Some("title".to_owned()),
                 "image/png",
                 Cow::Borrowed(b"abc"),
+                "/word/media/logo.png",
             )
         };
         let first = image();
@@ -646,6 +885,35 @@ mod tests {
             output,
             r#"prefix ![alt]![alt](<data:image/png;base64,YWJj> "title")"#
         );
+    }
+
+    #[cfg(feature = "docx")]
+    #[test]
+    fn repeated_part_reuses_the_uri_but_spends_every_reference() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static WARNINGS: AtomicUsize = AtomicUsize::new(0);
+        let mut budget = ImageBudget::with_limit(6);
+        budget.export = Some(crate::markdown::MarkdownExport {
+            on_image_limit: Some(|| {
+                WARNINGS.fetch_add(1, Ordering::Relaxed);
+            }),
+            ..Default::default()
+        });
+        let loads = Cell::new(0);
+        let mut load = || {
+            loads.set(loads.get() + 1);
+            budget
+                .spend(3)
+                .then(|| std::rc::Rc::new(String::from("uri")))
+        };
+        for present in [true, true, false, false] {
+            assert_eq!(
+                budget.cached(b"/ppt/media/photo.png", &mut load).is_some(),
+                present
+            );
+        }
+        assert_eq!(loads.get(), 1);
+        assert_eq!(WARNINGS.load(Ordering::Relaxed), 1);
     }
 
     #[test]

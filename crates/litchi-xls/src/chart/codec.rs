@@ -81,6 +81,7 @@ pub(super) fn parse_with_details(
     let mut pending_line = None;
     let mut pending_drop: Option<PendingDrop> = None;
     let mut pending_text: Option<(usize, Option<String>, Option<crate::ObjectLinkTarget>)> = None;
+    let mut text_deleted = false;
     let mut mapped_opaque_records = 0usize;
     let mut pending_begin = false;
     for value in records.iter().skip(1).take(records.len() - 2) {
@@ -171,6 +172,7 @@ pub(super) fn parse_with_details(
                                     _ => 2,
                                 };
                                 details.axis_titles[index] = Some(text);
+                                details.axis_title_deleted[index] = text_deleted;
                             }
                         },
                         _ => {},
@@ -564,6 +566,7 @@ pub(super) fn parse_with_details(
             },
             TEXT => {
                 pending_text = Some((depth + 1, None, None));
+                text_deleted = data.get(24).is_some_and(|flags| flags & 0x40 != 0);
                 chart.data_labels.push(Label {
                     record_type: TEXT,
                     data: data.to_vec(),

@@ -11,7 +11,7 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
 use super::docx::{Item, PackageContext, ParagraphProjection, RunPiece, RunProjection};
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
@@ -397,7 +397,7 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 
 /// One piece of a table cell's content: text, an equation's LaTeX, a link
 /// boundary, a note reference or an image.
-enum CellPart {
+pub(super) enum CellPart {
     Text(String),
     #[cfg(any(feature = "doc", feature = "rtf"))]
     ParagraphBreak,
@@ -412,7 +412,7 @@ enum CellPart {
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
     Image(EmbeddedImage),
 }
 
@@ -451,6 +451,57 @@ fn extract_table_cell_data(
         .collect()
 }
 
+/// Keep zero-width links only when the typed runs account for the
+/// entire displayed cell. An unsupported wrapper still gets its usual text.
+#[cfg(feature = "docx")]
+#[cold]
+fn runless_links(
+    paragraphs: &[litchi_docx::Paragraph],
+    rels: &litchi_opc::rel::Relationships,
+    displayed: &str,
+) -> Option<Vec<CellPart>> {
+    use litchi_docx::Inline;
+    let mut parts = Vec::new();
+    let mut rest = displayed;
+    let mut start = 0;
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        if index != 0 {
+            rest = rest.strip_prefix('\n')?;
+        }
+        for inline in paragraph.inlines_with_relationships(rels).ok()? {
+            match inline {
+                Inline::Run(run) => rest = rest.strip_prefix(&run.text().ok()?)?,
+                Inline::Hyperlink(link)
+                    if link.runs().is_empty()
+                        && link.nested_hyperlinks().is_empty()
+                        && !link.has_unmodeled_content_besides_equations() =>
+                {
+                    let at = displayed.len() - rest.len();
+                    parts.push(CellPart::Text(displayed[start..at].into()));
+                    parts.push(CellPart::LinkStart {
+                        destination: super::docx::hyperlink_destination(
+                            link.link(),
+                            link.document_location(),
+                            true,
+                        )
+                        .ok()?,
+                        title: link.link().tooltip().map(str::to_owned),
+                    });
+                    parts.push(CellPart::LinkEnd);
+                    start = at;
+                },
+                Inline::Hyperlink(link) => rest = rest.strip_prefix(link.link().text())?,
+                _ => {},
+            }
+        }
+    }
+    if !rest.is_empty() || parts.is_empty() {
+        return None;
+    }
+    parts.push(CellPart::Text(displayed[start..].into()));
+    Some(parts)
+}
+
 /// A cell's content: its text, with the equations of a DOCX cell (inline
 /// ones and math paragraphs) as inline math in their places.
 #[allow(
@@ -465,26 +516,7 @@ fn cell_parts(
 ) -> Result<Vec<CellPart>> {
     #[cfg(feature = "rtf")]
     if let crate::view::document::Cell::Rtf(cell) = cell {
-        let mut parts = Vec::new();
-        for segment in RtfContext::cell_parts(rtf, cell) {
-            match segment {
-                super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
-                super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
-                super::rtf::CellSegment::Link {
-                    text,
-                    destination,
-                    title,
-                } => {
-                    parts.push(CellPart::LinkStart { destination, title });
-                    parts.push(CellPart::Text(text));
-                    parts.push(CellPart::LinkEnd);
-                },
-            }
-        }
-        if parts.is_empty() {
-            parts.push(CellPart::Text(String::new()));
-        }
-        return Ok(parts);
+        return Ok(RtfContext::cell_parts(rtf, cell));
     }
     #[cfg(feature = "docx")]
     if let crate::view::document::Cell::Docx(cell) = cell {
@@ -505,6 +537,13 @@ fn cell_parts(
                 litchi_docx::TextPiece::Equation(_) | litchi_docx::TextPiece::MathParagraph(_)
             )
         });
+        if !math
+            && objects.is_empty()
+            && let Some(links) = docx.and_then(PackageContext::runless_link_relationships)
+            && let Some(parts) = runless_links(&paragraphs, links, &cell.text()?)
+        {
+            return Ok(parts);
+        }
         if math || !objects.is_empty() {
             let mut objects = objects.into_iter().peekable();
             let mut parts = Vec::new();
@@ -515,7 +554,12 @@ fn cell_parts(
                     parts.push(CellPart::Text("\n".into()));
                 }
                 if let Some((_, projection)) = objects.next_if(|(at, _)| *at == index) {
-                    docx_cell_parts(&paragraphs[index], projection, &mut parts)?;
+                    docx_cell_parts(
+                        &paragraphs[index],
+                        projection,
+                        docx.is_some_and(PackageContext::omit_empty),
+                        &mut parts,
+                    )?;
                     continue;
                 }
                 for piece in paragraph {
@@ -593,6 +637,7 @@ fn cell_parts(
 fn docx_cell_parts(
     paragraph: &litchi_docx::Paragraph,
     projection: ParagraphProjection<'_>,
+    omit_empty: bool,
     parts: &mut Vec<CellPart>,
 ) -> Result<()> {
     let runs = paragraph.runs()?;
@@ -609,6 +654,7 @@ fn docx_cell_parts(
             Item::Omml(omml) => CellPart::Math(equation_latex(omml)?.into()),
             #[cfg(feature = "markdown-equations")]
             Item::Math(latex) => CellPart::Math(latex.clone()),
+            Item::Image(image) if omit_empty && image.is_empty() => return Ok(()),
             Item::Image(image) => CellPart::Image(image.clone().into_embedded()),
             // Cell notes use the original text projection.
             Item::Note(_) => return Ok(()),
@@ -1849,7 +1895,6 @@ impl MarkdownWriter {
                     self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
                     self.begin_inline_object();
@@ -2439,6 +2484,13 @@ impl MarkdownWriter {
         }
     }
 
+    #[cfg(feature = "odt")]
+    pub(super) fn write_odt_picture(&mut self, image: &EmbeddedImage) {
+        self.finish_code_block();
+        image.write(&mut self.buffer);
+        self.end_block();
+    }
+
     /// Write a table to the buffer.
     ///
     /// **Note**: This method requires the `doc` or `ooxml` feature to be enabled.
@@ -2504,6 +2556,10 @@ impl MarkdownWriter {
 
         // Add spacing after table
         self.end_block();
+        #[cfg(feature = "rtf")]
+        if let Some(context) = rtf {
+            context.finish_table(&mut self.buffer);
+        }
         Ok(())
     }
 
@@ -2620,7 +2676,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut self.buffer);
                 },
-                #[cfg(any(feature = "doc", feature = "docx"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::Image(image) => {
                     let mut markdown = String::new();
                     image.write(&mut markdown);
@@ -2662,7 +2718,7 @@ impl MarkdownWriter {
                     self.note_referenced(*key);
                     key.write_reference(&mut html);
                 },
-                #[cfg(any(feature = "doc", feature = "docx"))]
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
                 CellPart::Image(image) => image.write_html(&mut html),
             }
         }

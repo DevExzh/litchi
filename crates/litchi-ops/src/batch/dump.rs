@@ -298,6 +298,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "ods")]
+    omitted_cell_styles: bool,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -335,6 +337,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "ods")]
+            omitted_cell_styles: false,
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -422,7 +426,17 @@ impl Out {
         };
         let mut dropped: Vec<&'static str> = Vec::new();
         let mut table_entries: Vec<&'static str> = Vec::new();
-        for prop in node.view().format()? {
+        #[cfg(feature = "ods")]
+        let format = if let Some(ods) = node.as_ods()
+            && element == ElementKind::Cell
+        {
+            ods.dump_props(&mut self.omitted_cell_styles)?
+        } else {
+            node.view().format()?
+        };
+        #[cfg(not(feature = "ods"))]
+        let format = node.view().format()?;
+        for prop in format {
             let key = prop.key();
             // XLS reads both fields from the source font during dump,
             // including the default font hidden from ordinary projection.
@@ -1438,7 +1452,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
-    let mut hidden: Vec<usize> = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut blank_sheet = None;
+    #[cfg(feature = "xls")]
+    let mut sheet_settings = Vec::new();
+    let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Sheet {
@@ -1446,24 +1464,49 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             continue;
         }
         sheets += 1;
-        let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
+        // XLS replays tab color with the other sheet settings. Renames use
+        // the tab editor and must remain separate, including on the first tab.
+        let exclude: &[&str] = if separate {
+            &["hidden", "tabColor"]
+        } else {
+            &["hidden"]
+        };
+        let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
         }
-        if sheet_hidden(&child)? {
-            hidden.push(sheets);
+        if !separate && sheet_hidden(&child)? {
+            hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         sheet(out, &child, sheets, separate)?;
-        if format == FileFormat::Xls
-            && let Some(anchor) = child.view().format()?.find(|prop| prop.key() == "freeze")
-        {
-            out.set(
-                &format!("/sheet[{sheets}]"),
-                Props::new().with(crate::Key::wire("freeze"), anchor.to_string()),
-            );
+        #[cfg(feature = "xls")]
+        if separate {
+            let path = format!("/sheet[{sheets}]");
+            let mut props = Props::new();
+            for (key, value) in out.props(
+                &child,
+                ElementKind::Sheet,
+                Command::Set,
+                &["name", "hidden"],
+            )? {
+                if key.as_str() == "visibility" {
+                    hidden.push((sheets, Props::new().with(key, value)));
+                } else {
+                    props.push(key, value);
+                }
+            }
+            let settings = crate::format::xls::write::dump_sheet_settings(
+                &mut blank_sheet,
+                props,
+                &path,
+                &mut out.warnings,
+            )?;
+            if !settings.is_empty() {
+                sheet_settings.push((path, settings));
+            }
         }
     }
     if format == FileFormat::Xlsx {
@@ -1486,11 +1529,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             .with_property_wire("hidden"),
         );
     }
-    for index in hidden {
-        out.set(
-            &format!("/sheet[{index}]"),
-            Props::new().with(crate::Key::wire("hidden"), true),
-        );
+    for (index, props) in hidden {
+        out.set(&format!("/sheet[{index}]"), props);
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
@@ -1522,6 +1562,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
         out.set("/", metadata);
+        // Visibility edits require every worksheet to be unprotected.
+        // Apply sheet protection only after all tabs have their final state.
+        for (path, settings) in sheet_settings {
+            out.set(&path, settings);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -1637,6 +1682,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             _ => out.skip(&child),
         }
     }
+    // Keep value-only writes consecutive. Each additional style assignment
+    // would force a separate package edit when this dump is replayed.
+    #[cfg(feature = "ods")]
+    if std::mem::take(&mut out.omitted_cell_styles) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped extended ODS cell formatting on /sheet[{index}]"),
+        ));
+    }
     Ok(())
 }
 
@@ -1651,6 +1705,11 @@ fn last_step(node: &Node<'_>) -> String {
 type CellContent = (Option<String>, Option<String>, Option<&'static str>);
 
 fn cell_content(cell: &Node<'_>, separate: bool) -> Result<CellContent> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = cell.as_ods() {
+        let (kind, formula) = node.dump_content();
+        return Ok((kind, formula, None));
+    }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
         let (kind, formula) = node.dump_content()?;

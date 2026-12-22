@@ -175,8 +175,8 @@ impl ParagraphProjection<'_> {
     }
 }
 
-pub(super) struct Bundle<'p> {
-    pub(super) package: PackageContext<'p, 'p>,
+pub(super) struct Bundle<'p, 'b> {
+    pub(super) package: PackageContext<'p, 'b>,
     pub(super) paragraphs: Vec<Option<ParagraphProjection<'p>>>,
     /// The paragraphs of each referenced note, in reference order, with
     /// their projections.
@@ -195,7 +195,20 @@ pub(super) struct PackageContext<'p, 'b> {
     in_cell: bool,
 }
 
-impl<'p> Bundle<'p> {
+impl<'p> PackageContext<'p, '_> {
+    pub(super) fn omit_empty(self) -> bool {
+        self.images.export.is_some_and(|export| export.omit_empty)
+    }
+
+    pub(super) fn runless_link_relationships(self) -> Option<&'p litchi_opc::rel::Relationships> {
+        self.images
+            .export
+            .filter(|e| !e.omit_empty)
+            .map(|_| self.relationships)
+    }
+}
+
+impl<'p, 'b> Bundle<'p, 'b> {
     #[allow(
         unreachable_patterns,
         reason = "DOCX is the only paragraph variant in a docx-only feature build"
@@ -203,7 +216,7 @@ impl<'p> Bundle<'p> {
     pub(super) fn build(
         elements: &[DocumentElement],
         document: &'p litchi_docx::Document,
-        images: &'p ImageBudget,
+        images: &'b ImageBudget,
     ) -> Result<Self> {
         let opc = document.opc_package();
         let main_part = opc.main_document_part()?;
@@ -306,9 +319,9 @@ impl<'p> Bundle<'p> {
         }
 
         Ok(Self {
+            package,
             paragraphs,
             notes,
-            package,
         })
     }
 
@@ -1347,7 +1360,21 @@ fn package_image<'p>(
     image: &litchi_docx::image::InlineImage,
     package: &PackageContext<'p, '_>,
 ) -> Result<PackageImage<'p>> {
-    let bytes = image.data(package.opc, package.relationships)?;
+    // The OPC owner keeps the decoded part alive through all body and note
+    // projections. Its canonical name also keys the conversion cache.
+    let part = if package.images.export.is_some() {
+        package
+            .relationships
+            .get(image.r_embed())
+            .and_then(|r| r.target_partname().ok())
+            .and_then(|uri| package.opc.get_part(&uri).ok())
+    } else {
+        None
+    };
+    let bytes = match part {
+        Some(part) => Cow::Borrowed(part.blob()),
+        None => image.data(package.opc, package.relationships)?,
+    };
     // PICT has no fixed magic. A damaged metafile can also lose its signature.
     let fallback = package.images.export.and_then(|_| {
         let target = package.relationships.get(image.r_embed())?.target_path();
@@ -1373,6 +1400,7 @@ fn package_image<'p>(
         (!image.name().is_empty()).then(|| image.name().to_owned()),
         mime,
         bytes,
+        part.map_or("", |p| p.partname().as_str()),
     ))
 }
 
@@ -1445,7 +1473,7 @@ fn set_note(slot: &mut Option<NoteKey>, key: NoteKey) -> Result<()> {
     Ok(())
 }
 
-fn hyperlink_destination(
+pub(super) fn hyperlink_destination(
     link: &litchi_docx::Hyperlink,
     document_location: Option<&str>,
     allow_empty: bool,

@@ -572,6 +572,35 @@ fn markdown_equation_in_link_and_cell_keeps_its_position() {
 }
 
 #[cfg(all(feature = "markdown", feature = "markdown-equations"))]
+#[test]
+fn markdown_cell_omits_an_unlabeled_missing_picture_beside_an_equation() {
+    use litchi_ops::markdown::{MarkdownExport, MarkdownOptions};
+    let input = edit_object_document(|xml| {
+        let object = &xml[xml.find("<w:object").unwrap()
+            ..xml.find("</w:object>").unwrap() + "</w:object>".len()];
+        let missing = r#"<w:pict><v:shape><v:imagedata r:id="rId9999"/></v:shape></w:pict>"#;
+        format!(
+            "{}<w:body><w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r>{object}</w:r><w:r>{missing}</w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>",
+            xml.split_once("<w:body>").unwrap().0
+        )
+    });
+    let file = open(&input, false);
+    let options =
+        MarkdownOptions::new().with_equation_style(litchi_ops::markdown::EquationStyle::Dollar);
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_equation_previews = true;
+    let kept = file.export_markdown(&options, &export).unwrap().text;
+    assert!(kept.contains("$![] |"), "{kept}");
+    export.omit_empty = true;
+    let omitted = file.export_markdown(&options, &export).unwrap().text;
+    assert_eq!(
+        omitted.lines().next(),
+        kept.replace("![]", "").lines().next()
+    );
+}
+
+#[cfg(all(feature = "markdown", feature = "markdown-equations"))]
 mod markdown_cells {
     use super::{edit_object_document, open};
     use litchi_ops::markdown::{EquationStyle, MarkdownExport, MarkdownOptions, ToMarkdown};
@@ -583,6 +612,11 @@ mod markdown_cells {
     // Both cells have the same text. Only the first also contains the OLE
     // object. The ordinary projection provides a reference for the text.
     fn check(fragment: &str, original: &str, rendered: &str) {
+        check_exported(fragment, original, rendered, original);
+    }
+
+    // The export also keeps empty links in the cell without the object.
+    fn check_exported(fragment: &str, original: &str, rendered: &str, exported: &str) {
         let input = edit_object_document(|xml| {
             let object = &xml[xml.find("<w:object").unwrap()
                 ..xml.find("</w:object>").unwrap() + "</w:object>".len()];
@@ -612,7 +646,7 @@ mod markdown_cells {
         let expected = rendered.replace("OBJECT", &format!("${latex}$").replace('|', "\\vert "));
         assert!(
             out.text
-                .starts_with(&format!("| {expected} | {original} |")),
+                .starts_with(&format!("| {expected} | {exported} |")),
             "{}",
             out.text
         );
@@ -659,21 +693,23 @@ mod markdown_cells {
 
     #[test]
     fn empty_link_ends_before_more_text() {
-        check(
+        check_exported(
             &format!(
                 r#"<w:r><w:t>a</w:t></w:r>{EMPTY}<w:r><w:t>b</w:t></w:r><w:hyperlink w:anchor="u"><w:r><w:t>U</w:t></w:r></w:hyperlink><w:r>OBJECT</w:r>"#
             ),
             "abU",
             "a[](<#t>)b[U](<#u>)OBJECT",
+            "a[](<#t>)bU",
         );
     }
 
     #[test]
     fn links_sharing_a_boundary_do_not_hide_later_links() {
-        check(
+        check_exported(
             &format!("{EMPTY}{LINK}{LINK}<w:r>OBJECT</w:r>{EMPTY}"),
             "LL",
             "[](<#t>)[L](<#t>)[L](<#t>)OBJECT[](<#t>)",
+            "[](<#t>)LL[](<#t>)",
         );
     }
 

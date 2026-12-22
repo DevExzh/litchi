@@ -32,7 +32,7 @@ pub(crate) fn scan_formula_extra_kinds(
     tokens: &[u8],
     record_type: u16,
 ) -> Result<Vec<FormulaExtraKind>> {
-    scan_extra_kinds(tokens, record_type, true, true, true)
+    scan_extra_kinds(tokens, record_type, true, true, true, None)
 }
 
 /// Scan list-object formula tokens while retaining the historical permissive
@@ -41,7 +41,18 @@ pub(crate) fn scan_list_extra_kinds(
     tokens: &[u8],
     record_type: u16,
 ) -> Result<Vec<FormulaExtraKind>> {
-    scan_extra_kinds(tokens, record_type, false, false, false)
+    scan_extra_kinds(tokens, record_type, false, false, false, None)
+}
+
+/// Visit PtgName and PtgNameX only at verified token boundaries. The latter
+/// supplies an XTI so the caller can distinguish internal and external names.
+pub(crate) fn visit_formula_names(
+    tokens: &[u8],
+    record_type: u16,
+    visit: &mut dyn FnMut(Option<u16>, u32),
+) -> Result<()> {
+    scan_extra_kinds(tokens, record_type, true, true, true, Some(visit))?;
+    Ok(())
 }
 
 fn scan_extra_kinds(
@@ -50,6 +61,7 @@ fn scan_extra_kinds(
     reject_high_bit: bool,
     check_memory_cce: bool,
     reject_elf: bool,
+    mut names: Option<&mut dyn FnMut(Option<u16>, u32)>,
 ) -> Result<Vec<FormulaExtraKind>> {
     let mut extras = Vec::new();
     let mut boundaries: Option<Vec<usize>> = None;
@@ -213,6 +225,14 @@ fn scan_extra_kinds(
             .ok_or_else(|| invalid_for(record_type, "formula token length overflows"))?;
         if position > tokens.len() {
             return Err(invalid_for(record_type, "truncated formula token"));
+        }
+        if matches!(base, 0x23 | 0x39)
+            && let Some(visit) = names.as_mut()
+        {
+            let xti = (base == 0x39)
+                .then(|| u16::from_le_bytes([tokens[position - 6], tokens[position - 5]]));
+            let ordinal = litchi_core::binary::read_u32_le_at(tokens, position - 4)?;
+            visit(xti, ordinal);
         }
         if let Some(boundaries) = boundaries.as_mut() {
             boundaries
