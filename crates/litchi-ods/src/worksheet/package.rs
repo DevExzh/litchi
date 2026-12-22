@@ -6,6 +6,7 @@
 //! discarding producer data.
 
 use super::{Cell, CellValue, Sheet, codec, validation};
+use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::{
     constants,
@@ -916,9 +917,21 @@ fn changed_row_edits(
             ));
         }
 
-        let mut calcext = false;
-        for row in &rows[prefix..old_end] {
-            validate_rewritable_row(xml, spans, *row, mode, Some(&mut calcext))?;
+        // Cell edits can split a repeated row. Map visibility by logical
+        // position within the splice, leaving unrelated rows untouched.
+        let mut attrs = RowAttributes::default();
+        let mut visibility = Vec::new();
+        let mut start = 0;
+        for (&span, row) in rows[prefix..old_end]
+            .iter()
+            .zip(&before.rows[prefix..old_end])
+        {
+            validate_rewritable_row(xml, spans, span, mode, Some(&mut attrs))?;
+            let end = start + row.repeat();
+            if let Some(value) = attrs.visibility.take() {
+                visibility.push((start..end, value));
+            }
+            start = end;
         }
         edits.push(RowEdit {
             start: spans[rows[prefix]].start,
@@ -926,7 +939,8 @@ fn changed_row_edits(
             replacement: codec::write_rows_with_calcext_bounded(
                 &after.rows[prefix..new_end],
                 max_output_bytes,
-                calcext,
+                attrs.calcext,
+                &visibility,
             )?,
         });
     }
@@ -1104,16 +1118,20 @@ fn restates_office_value_type(
     Ok(false)
 }
 
-/// Check that rewriting the row at `span_index` loses nothing the model
-/// does not carry. With `calcext`, a cell's `calcext:value-type` that
-/// restates its `office:value-type` is admitted (the row writer re-emits it)
-/// and the flag records that the source row carried one.
+#[derive(Default)]
+struct RowAttributes {
+    calcext: bool,
+    visibility: Option<Visibility>,
+}
+
+/// Only the row splice writer can preserve the source visibility and
+/// matching calcext value type. Whole-table replacements pass no attributes.
 fn validate_rewritable_row(
     xml: &str,
     spans: &[Span],
     span_index: usize,
     mode: RowRewriteMode,
-    mut calcext: Option<&mut bool>,
+    mut attrs: Option<&mut RowAttributes>,
 ) -> Result<()> {
     let span = spans
         .get(span_index)
@@ -1239,7 +1257,7 @@ fn validate_rewritable_row(
                             namespace.as_deref(),
                             &local,
                             mode,
-                            calcext.as_deref_mut(),
+                            attrs.as_deref_mut(),
                         )?;
                         row_depth = 1;
                     }
@@ -1258,7 +1276,7 @@ fn validate_rewritable_row(
                     namespace.as_deref(),
                     &local,
                     mode,
-                    calcext.as_deref_mut(),
+                    attrs.as_deref_mut(),
                 )?;
                 if is_element_name(namespace.as_deref(), &local, codec::TEXT_NAMESPACE, "p") {
                     in_paragraph = true;
@@ -1282,7 +1300,7 @@ fn validate_rewritable_row(
                             namespace.as_deref(),
                             &local,
                             mode,
-                            calcext.as_deref_mut(),
+                            attrs.as_deref_mut(),
                         )?;
                     }
                     buffer.clear();
@@ -1299,7 +1317,7 @@ fn validate_rewritable_row(
                     namespace.as_deref(),
                     &local,
                     mode,
-                    calcext.as_deref_mut(),
+                    attrs.as_deref_mut(),
                 )?;
                 if is_element_name(namespace.as_deref(), &local, codec::TEXT_NAMESPACE, "a")
                     && !in_paragraph
@@ -1455,7 +1473,7 @@ fn validate_modeled_attributes(
     element_namespace: Option<&str>,
     local: &str,
     mode: RowRewriteMode,
-    mut calcext: Option<&mut bool>,
+    mut attrs: Option<&mut RowAttributes>,
 ) -> Result<()> {
     if element_namespace == Some(TABLE_NAMESPACE) && local == "cell-range-source" {
         codec::parse_cell_range_source(element, reader.resolver(), reader.decoder())?;
@@ -1477,12 +1495,25 @@ fn validate_modeled_attributes(
                 Some(TABLE_NAMESPACE),
                 "table-cell" | "covered-table-cell",
                 Some(CALCEXT_NAMESPACE),
-            ) if attribute_local == "value-type" && calcext.is_some() => {
+            ) if attribute_local == "value-type" && attrs.is_some() => {
                 let restated = restates_office_value_type(reader, element, &attribute)?;
-                if restated && let Some(seen) = calcext.as_deref_mut() {
-                    *seen = true;
+                if restated && let Some(seen) = attrs.as_deref_mut() {
+                    seen.calcext = true;
                 }
                 restated
+            },
+            (Some(TABLE_NAMESPACE), "table-row", Some(TABLE_NAMESPACE))
+                if attribute_local == "visibility"
+                    && let Some(owner) = attrs.as_deref_mut() =>
+            {
+                let value = attribute
+                    .decoded_and_normalized_value(
+                        quick_xml::XmlVersion::Explicit1_0,
+                        reader.decoder(),
+                    )
+                    .map_err(|_| invalid("invalid ODS row visibility"))?;
+                owner.visibility = Some(Visibility::parse(&value)?);
+                true
             },
             (Some(TABLE_NAMESPACE), "table-row", Some(TABLE_NAMESPACE)) => matches!(
                 attribute_local.as_str(),

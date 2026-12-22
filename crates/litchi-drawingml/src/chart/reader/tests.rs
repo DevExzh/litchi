@@ -2684,3 +2684,32 @@ fn reads_negative_producer_axis_ids_as_the_same_bits() {
         assert!(read(xml.as_bytes()).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn scatter_string_x_values_round_trip_without_relaxing_numeric_caches() {
+    let xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+        <c:chart><c:plotArea><c:scatterChart><c:scatterStyle val="marker"/>
+        <c:ser><c:idx val="0"/><c:order val="0"/>
+        <c:xVal><c:strRef><c:f>Sheet1!A1</c:f><c:strCache>
+        <c:pt idx="0"><c:v>1st Qtr</c:v></c:pt></c:strCache></c:strRef></c:xVal>
+        </c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let chart = read(xml.as_bytes()).unwrap();
+    let mut output = Vec::new();
+    crate::chart::writer::write(&mut output, &chart, &crate::chart::Limits::DEFAULT).unwrap();
+    let reparsed = read(output.as_slice()).unwrap();
+    let series = &reparsed.plot_area.type_groups[0].common().series[0];
+    let labels = series.categories.as_ref().unwrap();
+    assert_eq!(labels.values, ["1st Qtr"]);
+    assert_eq!(labels.source_ref.as_ref().unwrap().formula, "Sheet1!A1");
+    let numbers = read(xml.replace("1st Qtr", "1.5").as_bytes()).unwrap();
+    let series = &numbers.plot_area.type_groups[0].common().series[0];
+    assert_eq!(series.x_values.as_ref().unwrap().values, [1.5]);
+    assert!(
+        read(
+            xml.replace("strRef", "numRef")
+                .replace("strCache", "numCache")
+                .as_bytes()
+        )
+        .is_err()
+    );
+}

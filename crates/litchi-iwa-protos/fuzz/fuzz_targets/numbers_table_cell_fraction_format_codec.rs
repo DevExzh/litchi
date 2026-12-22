@@ -346,7 +346,9 @@ fn exercise_rewrites(
         let readback = codec::decode_fraction_format(output.bytes(), options(output.bytes()))
             .unwrap_or_else(|error| panic!("Fraction-format candidate readback failed: {error}"));
         assert_eq!(codec::FractionFormatWrite::from_snapshot(readback), write);
-        if source.windows(3).any(|window| window == [0xa0, 0x01, 0x00]) {
+        // Decide from the decoded source, not from a byte search: the same
+        // three bytes can occur inside an unknown key or value span.
+        if snapshot.requires_fraction_replacement() == Some(false) {
             assert_eq!(
                 readback.requires_fraction_replacement(),
                 Some(false),
@@ -363,13 +365,6 @@ fn exercise_rewrites(
             assert_eq!(
                 readback.requires_fraction_replacement(),
                 None,
-                "canonical Fraction writer synthesized field-20=false"
-            );
-            assert!(
-                !output
-                    .bytes()
-                    .windows(3)
-                    .any(|window| window == [0xa0, 0x01, 0x00]),
                 "Fraction rewrite synthesized field-20=false"
             );
         }

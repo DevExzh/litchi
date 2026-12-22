@@ -291,6 +291,11 @@ impl Workbook {
         Ok(self.inner.columns.get(sheet, column)?)
     }
 
+    /// Sheet, row and column attributes indexed with the worksheet runs.
+    pub fn layout_index(&self) -> &crate::worksheet::LayoutIndex {
+        &self.inner.columns.layout
+    }
+
     #[must_use]
     pub fn styles_xml(&self) -> Option<&str> {
         self.inner.package.styles_xml()

@@ -2396,6 +2396,55 @@ impl Edit {
         self.stage_spliced_family("database-range.auto-filter", sheet, bytes)
     }
 
+    /// Apply layout changes to a worksheet, row or column.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid style, missing sheet or failed splice.
+    pub fn set_layout(
+        &mut self,
+        sheet: &str,
+        target: crate::advanced::sheet_features::layout::Target,
+        layout: &crate::advanced::sheet_features::layout::Layout,
+    ) -> FamilyResult<()> {
+        if let Some(name) = layout.default_style.as_deref().filter(|s| !s.is_empty()) {
+            crate::advanced::CellFormats::read(
+                self.package.content_xml(),
+                self.package.styles_xml(),
+                self.before.xml_limits,
+            )?
+            .checked_lineage(name)?;
+        }
+        let bytes = crate::advanced::sheet_features::layout::set(
+            &self.candidate,
+            sheet,
+            target,
+            layout,
+            self.before.limits.package_bytes,
+        )?;
+        self.stage_spliced_family("sheet.layout", sheet, bytes)
+    }
+
+    /// Update a sheet in the first Calc view.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid view or failed publication.
+    pub fn set_sheet_view(
+        &mut self,
+        sheet: &str,
+        view: &crate::advanced::sheet_features::ViewChange,
+    ) -> FamilyResult<()> {
+        let bytes = crate::advanced::sheet_features::view::set(
+            &self.candidate,
+            sheet,
+            view,
+            self.before.limits.package_bytes,
+        )?;
+        if self.stage("sheet.view", sheet, bytes)? {
+            self.spliced_parts.insert("settings.xml".to_owned());
+        }
+        Ok(())
+    }
+
     /// Replace the manual page breaks of a sheet's rows (`rows`) or columns:
     /// the zero-based indexes a break precedes.
     ///
@@ -3044,7 +3093,8 @@ impl Edit {
     /// Validate security policy, reopen the complete candidate, and publish one durable patch.
     ///
     /// Exact no-ops retain the source allocation and remain permitted for signed, encrypted, or
-    /// protected input. Any changed transaction refuses those inputs before publication.
+    /// protected input. Sheet protection without a key can be cleared
+    /// separately if the workbook structure is unprotected.
     ///
     /// # Errors
     ///
@@ -3080,7 +3130,7 @@ impl Edit {
         }
         let operation_count = self.steps.len();
         let content_provenance_spliced = self.spliced_parts.contains("content.xml");
-        enforce_security_policy(&self.before, policy)?;
+        enforce_security_policy(&self.before, policy, &self.steps, &self.candidate)?;
         validate_package_size(self.candidate.len(), self.before.limits)?;
         validate_authored_parts(&self.before.source, &self.candidate, &self.spliced_parts)?;
         // `self.package` was validated when the latest candidate was staged.
@@ -3391,7 +3441,7 @@ impl Patch {
         // snapshot.
         validate_resource_count(&snapshot.package, self.limits)?;
         if self.changed() {
-            enforce_security_policy(snapshot, policy)?;
+            enforce_security_policy(snapshot, policy, &self.steps, &self.target)?;
         }
         let target = Package::from_vec_with(
             self.target.as_ref().to_vec(),
@@ -4147,6 +4197,8 @@ fn known_operation(operation: &str) -> bool {
             | "row.logical-batch"
             | "column.insert"
             | "column.remove"
+            | "sheet.layout"
+            | "sheet.view"
             | "sheet.insert"
             | "sheet.remove"
             | "sheet.move"
@@ -4267,7 +4319,12 @@ fn refuse_referenced_removal(package: &Archive, path: &str) -> CoreResult<()> {
     Ok(())
 }
 
-fn enforce_security_policy(snapshot: &Package, policy: SecurityWritePolicy) -> CoreResult<()> {
+fn enforce_security_policy(
+    snapshot: &Package,
+    policy: SecurityWritePolicy,
+    steps: &[Step],
+    target: &[u8],
+) -> CoreResult<()> {
     let package = Arc::clone(&snapshot.package);
     let reader = package.package().package()?;
     if reader.manifest().has_encrypted_entries() {
@@ -4296,7 +4353,34 @@ fn enforce_security_policy(snapshot: &Package, policy: SecurityWritePolicy) -> C
             .iter()
             .any(|sheet| sheet.is_protected() == Some(true))
     {
-        return invalid("changed unified ODS transactions require an explicit unlock capability");
+        // A durable patch can supply its own operation names. Accept only
+        // the exact bytes of the isolated keyless unprotect operation.
+        use crate::advanced::sheet_features::layout::{self, Layout, Target};
+        if protection.document().structure_protected != Some(true)
+            && let [step] = steps
+            && step.op == "sheet.layout"
+            && let Some(sheet) = protection.sheet(&step.target)
+            && sheet.is_protected() == Some(true)
+            && sheet.key.value.is_none()
+            && layout::set(
+                snapshot.as_bytes(),
+                &sheet.name,
+                Target::Sheet,
+                &Layout {
+                    protected: Some(false),
+                    ..Layout::default()
+                },
+                snapshot.limits.package_bytes,
+            )
+            .is_ok_and(|bytes| bytes == target)
+        {
+            return Ok(());
+        }
+        return Err(CoreError::Refused(litchi_core::edit::Refusal::new(
+            litchi_core::edit::RefusalKind::Protected,
+            "ODS worksheet",
+            "protected ODS documents only allow clearing a keyless sheet's protection separately",
+        )));
     }
     Ok(())
 }
