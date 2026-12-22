@@ -65,6 +65,7 @@ pub struct SourceBackedSpreadsheet {
     pub(super) styles_xml: Option<Arc<str>>,
     definitions: Vec<Definition>,
     pub(super) sheets: Arc<[Sheet]>,
+    columns: crate::worksheet::codec::ColumnDefaults,
     metadata: crate::metadata::Snapshot,
     settings: Option<Settings>,
     cell_queries: AtomicUsize,
@@ -297,6 +298,7 @@ impl SourceBackedSpreadsheet {
                 location: _location,
                 definitions,
                 sheets,
+                columns,
                 tolerance: content_tolerance,
             } = outputs;
             Ok((
@@ -304,6 +306,7 @@ impl SourceBackedSpreadsheet {
                 styles_xml,
                 definitions,
                 sheets,
+                columns,
                 metadata,
                 settings,
                 (doctype, content_tolerance),
@@ -314,6 +317,7 @@ impl SourceBackedSpreadsheet {
             styles_xml,
             definitions,
             sheets,
+            columns,
             metadata,
             settings,
             (doctype, content_tolerance),
@@ -335,6 +339,7 @@ impl SourceBackedSpreadsheet {
             styles_xml: styles_xml.map(Arc::from),
             definitions,
             sheets: Arc::from(sheets),
+            columns,
             metadata,
             settings,
             cell_queries: AtomicUsize::new(0),
@@ -359,6 +364,7 @@ impl SourceBackedSpreadsheet {
             styles_xml: self.styles_xml.clone(),
             definitions: self.definitions.clone(),
             sheets: Arc::clone(&self.sheets),
+            columns: self.columns.clone(),
             metadata: self.metadata.clone(),
             settings: self.settings.clone(),
             cell_queries: AtomicUsize::new(0),
@@ -424,11 +430,12 @@ impl SourceBackedSpreadsheet {
                 location: _location,
                 definitions,
                 sheets,
+                columns,
                 tolerance: content_tolerance,
             } = outputs;
-            Ok((definitions, sheets, settings, content_tolerance))
+            Ok((definitions, sheets, columns, settings, content_tolerance))
         })();
-        let (definitions, sheets, settings, content_tolerance) =
+        let (definitions, sheets, columns, settings, content_tolerance) =
             prefer_current(self.source.as_ref(), self.source_version, parsed)?;
         let mut tolerance = self.package.tolerance_report().clone();
         tolerance.append(&content_tolerance);
@@ -436,6 +443,7 @@ impl SourceBackedSpreadsheet {
             content_xml,
             definitions,
             sheets: Arc::from(sheets),
+            columns,
             settings,
             tolerance,
             replaced: true,
@@ -632,6 +640,16 @@ impl SourceBackedSpreadsheet {
             .any(|path| litchi_odf_common::core::package::is_signature_owner_path(&path));
         self.check_source_core()?;
         Ok(signed)
+    }
+
+    /// Default style of a logical column, using zero-based sheet and column positions.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid column run or a changed source.
+    pub fn column_default(&self, sheet: usize, column: usize) -> FamilyResult<Option<&str>> {
+        let owner = self.effective()?;
+        owner.check_source_core()?;
+        Ok(owner.columns.get(sheet, column)?)
     }
 
     /// Borrow the optional validated `styles.xml` snapshot.

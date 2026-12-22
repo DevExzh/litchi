@@ -1100,12 +1100,19 @@ fn binary_chart_title_and_legend_persist_with_the_series() {
             path,
             Props::new()
                 .with(Key::wire("title"), "Sales")
+                .with(Key::wire("title.bold"), true)
+                .with(Key::wire("chartFill"), "abcdef")
                 .with(Key::wire("legend"), "bottom"),
         )
         .unwrap();
     for i in [false, true] {
         let reopened = reopen(&changed, i);
         assert_eq!(prop(&reopened, path, "title").as_deref(), Some("Sales"));
+        assert_eq!(prop(&reopened, path, "title.bold").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&reopened, path, "chartFill").as_deref(),
+            Some("#ABCDEF")
+        );
         assert_eq!(prop(&reopened, path, "legend").as_deref(), Some("bottom"));
         assert_eq!(
             prop(&reopened, "/sheet[1]/chart[1]/series[1]", "values"),

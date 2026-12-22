@@ -189,6 +189,8 @@ fn direct_hyperlink(
         .ok_or_else(|| crate::Error::InvalidFormat("hyperlink XML has no root".into()))?;
     let mut reader = Reader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
+    // A runless hyperlink still carries the root's target and tooltip.
+    reader.config_mut().expand_empty_elements = xml.ends_with(b"/>");
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
     let mut capture = None::<(usize, usize)>;

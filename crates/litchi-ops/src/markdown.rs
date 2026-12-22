@@ -38,13 +38,46 @@ mod writer;
 mod tests;
 
 use litchi_core::FileFormat;
-pub use litchi_markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
+pub use litchi_markdown::{EquationStyle, LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 #[cfg(document_view)]
 use crate::DocumentView;
 #[cfg(presentation_view)]
 use crate::PresentationView;
 use crate::{Code, Error, File, Result};
+
+/// Convert a WMF, EMF or PICT image given its MIME type and bytes.
+/// Return `None` to keep the original image.
+pub type ImageConverter = fn(&str, &[u8]) -> Option<(&'static str, Vec<u8>)>;
+
+/// How a whole-file Markdown export handles embedded resources.
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
+pub struct MarkdownExport {
+    /// Collect images as relative files under `assets/` instead of data URIs.
+    pub external_images: bool,
+    /// Omit unlabeled missing images and links without visible text. Keep the label of a targetless link.
+    pub omit_empty: bool,
+    /// Optional image conversion before encoding or collecting the image.
+    pub convert_image: Option<ImageConverter>,
+}
+
+impl MarkdownExport {
+    /// Start with inline images, no conversion and empty elements preserved.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// The document and the files its generated image links reference.
+#[derive(Debug, Default)]
+pub struct MarkdownOutput {
+    /// Rendered Markdown.
+    pub text: String,
+    /// Relative paths and file contents in first-use order, deduplicated by content.
+    pub assets: Vec<(String, Vec<u8>)>,
+}
 
 impl ToMarkdown for File {
     type Error = Error;
@@ -58,6 +91,27 @@ impl ToMarkdown for File {
     /// Returns [`Code::UnsupportedCapability`] for formats without Markdown support,
     /// [`Code::DocumentProtected`] for a [`File::Locked`], and otherwise the
     /// errors the [crate documentation](crate#markdown) lists.
+    fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
+        Ok(self.render_markdown(options, None)?.text)
+    }
+}
+
+impl File {
+    /// Render Markdown with optional image conversion and external resources.
+    /// DOC and DOCX support embedded image data. Missing images fall back
+    /// to their labels unless omitted. No filesystem writes are performed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same projection and read errors as [`ToMarkdown::to_markdown`].
+    pub fn export_markdown(
+        &self,
+        options: &MarkdownOptions,
+        export: &MarkdownExport,
+    ) -> Result<MarkdownOutput> {
+        self.render_markdown(options, Some(export))
+    }
+
     #[cfg_attr(
         not(any(document_view, presentation_view, workbook_view)),
         allow(
@@ -65,17 +119,23 @@ impl ToMarkdown for File {
             reason = "only a signed file forwards options in a build without a Markdown projection"
         )
     )]
-    fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        match self {
+    fn render_markdown(
+        &self,
+        options: &MarkdownOptions,
+        export: Option<&MarkdownExport>,
+    ) -> Result<MarkdownOutput> {
+        #[cfg(any(workbook_view, feature = "pages", feature = "keynote"))]
+        let omit_empty = export.is_some_and(|e| e.omit_empty);
+        let text = match self {
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => DocumentView::docx(handle).to_markdown_with_options(options),
+            Self::Docx(_) => return document::convert(&self.document()?, options, export),
             #[cfg(feature = "doc")]
-            Self::Doc(handle) => DocumentView::doc(handle).to_markdown_with_options(options),
+            Self::Doc(_) => return document::convert(&self.document()?, options, export),
             #[cfg(feature = "rtf")]
-            Self::Rtf(handle) => DocumentView::rtf(handle).to_markdown_with_options(options),
+            Self::Rtf(_) => return document::convert(&self.document()?, options, export),
             #[cfg(feature = "odt")]
-            Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
-                DocumentView::odt(handle).to_markdown_with_options(options)
+            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => {
+                return document::convert(&self.document()?, options, export);
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => PresentationView::pptx(handle).to_markdown_with_options(options),
@@ -84,30 +144,33 @@ impl ToMarkdown for File {
             #[cfg(feature = "odp")]
             Self::Odp(handle) => PresentationView::odp(handle).to_markdown_with_options(options),
             #[cfg(feature = "pages")]
-            Self::Pages(handle) => {
-                iwork::convert(handle, options).map_err(|error| in_format(error, FileFormat::Pages))
-            },
+            Self::Pages(handle) => iwork::convert(handle, options, omit_empty)
+                .map_err(|error| in_format(error, FileFormat::Pages)),
             #[cfg(feature = "keynote")]
-            Self::Keynote(handle) => iwork::convert(handle, options)
+            Self::Keynote(handle) => iwork::convert(handle, options, omit_empty)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
             #[cfg(feature = "numbers")]
-            Self::Numbers(_) => self.workbook()?.to_markdown_with_options(options),
+            Self::Numbers(_) => self.workbook()?.render_markdown(options, omit_empty),
             #[cfg(feature = "xls")]
-            Self::Xls(file) => crate::WorkbookView::xls(file).to_markdown_with_options(options),
+            Self::Xls(_) => self.workbook()?.render_markdown(options, omit_empty),
             #[cfg(feature = "xlsx")]
-            Self::Xlsx(file) => crate::WorkbookView::xlsx(file).to_markdown_with_options(options),
+            Self::Xlsx(_) => self.workbook()?.render_markdown(options, omit_empty),
             #[cfg(feature = "xlsb")]
-            Self::Xlsb(file) => crate::WorkbookView::xlsb(file).to_markdown_with_options(options),
+            Self::Xlsb(_) => self.workbook()?.render_markdown(options, omit_empty),
             #[cfg(feature = "ods")]
-            Self::Ods(file) => crate::WorkbookView::ods(file).to_markdown_with_options(options),
+            Self::Ods(_) => self.workbook()?.render_markdown(options, omit_empty),
             Self::Locked(locked) => Err(locked.read_error()),
-            Self::Signed(signed) => signed.file().to_markdown_with_options(options),
+            Self::Signed(signed) => return signed.file().render_markdown(options, export),
             #[allow(
                 unreachable_patterns,
                 reason = "only formats without a Markdown projection remain"
             )]
             other => Err(unsupported_format(other.format())),
-        }
+        }?;
+        Ok(MarkdownOutput {
+            text,
+            assets: Vec::new(),
+        })
     }
 }
 
@@ -139,14 +202,15 @@ impl ToMarkdown for DocumentView<'_> {
         match self.inner() {
             #[cfg(feature = "pages")]
             crate::view::document::Inner::Pages { handle, .. } => {
-                iwork::convert(handle, options).map_err(|error| in_format(error, FileFormat::Pages))
+                iwork::convert(handle, options, false)
+                    .map_err(|error| in_format(error, FileFormat::Pages))
             },
             #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
             #[allow(
                 unreachable_patterns,
                 reason = "Pages is the only document format in a pages-only build"
             )]
-            _ => document::convert(self, options),
+            _ => document::convert(self, options, None).map(|output| output.text),
         }
     }
 }
@@ -166,7 +230,7 @@ impl ToMarkdown for PresentationView<'_> {
         match self.inner() {
             #[cfg(feature = "keynote")]
             crate::view::presentation::Inner::Keynote { handle, .. } => {
-                iwork::convert(handle, options)
+                iwork::convert(handle, options, false)
                     .map_err(|error| in_format(error, FileFormat::Keynote))
             },
             #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
@@ -259,7 +323,7 @@ fn allocation(resource: &'static str, source: std::collections::TryReserveError)
 
 /// Output that needs a cargo feature this build lacks.
 #[cfg(any(
-    all(feature = "docx", not(feature = "equation")),
+    all(feature = "docx", not(feature = "markdown-equations")),
     all(
         not(feature = "yaml"),
         any(document_view, presentation_view, workbook_view)

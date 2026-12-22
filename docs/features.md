@@ -60,7 +60,7 @@ to the unified API and shared OpenDocument support; open it through
 | `font-subset` | Font subsetting; enables `fonts`. |
 | `font-discovery` | System font lookup; enables `fonts`. Needs fontconfig (see below). |
 | `automatic-fonts` | Discovery and subsetting together; enables `font-subset` and `font-discovery`. |
-| `images` | EMF, WMF and PICT conversion to PNG, JPEG, WebP and SVG (`litchi::images`). |
+| `images` | EMF, WMF and PICT conversion to PNG, JPEG, WebP and SVG (`litchi::images`). With `doc` and `markdown`, file exports restore the picture frame on WMF assets. |
 | `eval` | Spreadsheet formula evaluation (`litchi::eval`, `File::evaluate`, `File::recalculate`). |
 | `web-functions` | The `ENCODEURL`, `WEBSERVICE` and `FILTERXML` formula functions; enables `eval`. `WEBSERVICE` fetches only through a transport the caller supplies. |
 | `markdown` | Markdown output for documents, presentations, and Excel, ODS and Numbers workbooks (`litchi::markdown::ToMarkdown`). |

@@ -324,6 +324,26 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+To collect embedded images as files, call `File::export_markdown`. Write each
+asset under its returned relative path beside the Markdown document. The
+library keeps LaTeX delimiters and inline image data by default.
+
+```rust
+use litchi::markdown::{MarkdownExport, MarkdownOptions};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ole/doc/PngPicture.doc")?;
+    let mut export = MarkdownExport::new();
+    export.external_images = true;
+    export.omit_empty = true;
+    let result = file.export_markdown(&MarkdownOptions::new(), &export)?;
+    let (path, bytes) = &result.assets[0];
+    assert!(result.text.contains(path));
+    assert!(bytes.starts_with(b"\x89PNG"));
+    Ok(())
+}
+```
+
 The default, `LineBreakStyle::Soft`, emits a single line feed for a manual
 line break in a word-processing paragraph. A Markdown reader may display it
 as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by

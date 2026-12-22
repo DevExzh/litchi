@@ -126,6 +126,7 @@ struct State {
     limits: Limits,
     source: Arc<str>,
     sheets: Arc<[Sheet]>,
+    columns: crate::worksheet::codec::ColumnDefaults,
     metadata: Metadata,
     odf_metadata: OdfMetadata,
     tolerance: litchi_odf_common::leniency::ToleranceReport,
@@ -271,7 +272,7 @@ impl Workbook {
         }
         // Refuse a malformed envelope before allocating physical cell runs.
         let bindings_unchanged = validate_flat_xml(&source)?;
-        let (sheets, tolerance, has_meta) =
+        let (sheets, tolerance, has_meta, columns) =
             WorksheetHandler::parse_flat(&source, bindings_unchanged)?;
         crate::dde::Snapshot::parse_shared_with_context(
             Arc::clone(&source),
@@ -302,6 +303,7 @@ impl Workbook {
                 limits,
                 source,
                 sheets: Arc::from(sheets),
+                columns,
                 metadata,
                 odf_metadata,
                 tolerance,
@@ -328,6 +330,14 @@ impl Workbook {
     #[must_use]
     pub fn to_bytes(&self) -> Arc<str> {
         self.state.source.clone()
+    }
+
+    /// Default style of a logical column, using zero-based sheet and column positions.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid column repetition.
+    pub fn column_default(&self, sheet: usize, column: usize) -> FamilyResult<Option<&str>> {
+        Ok(self.state.columns.get(sheet, column)?)
     }
 
     #[must_use]
@@ -1017,7 +1027,7 @@ mod envelope_matrix_tests {
             );
             let shared = validate_flat_xml(&xml).unwrap();
             assert_eq!(shared, unchanged);
-            let (sheets, _, _) = WorksheetHandler::parse_flat(&xml, shared).unwrap();
+            let (sheets, _, _, _) = WorksheetHandler::parse_flat(&xml, shared).unwrap();
             assert_eq!(sheets[0].rows.len(), rows);
             assert_eq!(sheets[0].title.as_deref(), Some("Budget"));
         }

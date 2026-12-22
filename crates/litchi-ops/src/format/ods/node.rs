@@ -358,11 +358,16 @@ impl<'f> Node<'f> {
 
     pub(super) fn props_unfenced(&self) -> Result<Format<'f>> {
         let (table, props) = match &self.item {
-            Item::Workbook => (WORKBOOK_PROPS, Props::Workbook(self.file.metadata_ref()?)),
-            Item::Sheet(sheet) => (SHEET_PROPS, Props::Sheet(&sheet.name)),
+            Item::Workbook => (
+                WORKBOOK_PROPS,
+                Props::Workbook(self.file.metadata_ref()?, self.file),
+            ),
+            Item::Sheet(sheet) => (SHEET_PROPS, Props::Sheet(&sheet.name, self.file)),
             Item::Cell(cell) => (
                 CELL_PROPS,
                 Props::Cell {
+                    file: self.file,
+                    address: (self.sheet, cell.at.0, cell.at.1),
                     cell: cell.cell,
                     merge: self.cell_merge(cell)?,
                 },
@@ -505,9 +510,11 @@ impl fmt::Debug for Node<'_> {
 
 /// The property source of one node.
 pub(crate) enum Props<'a> {
-    Workbook(&'a litchi_core::Metadata),
-    Sheet(&'a str),
+    Workbook(&'a litchi_core::Metadata, &'a Ods),
+    Sheet(&'a str, &'a Ods),
     Cell {
+        file: &'a Ods,
+        address: (u32, u32, u32),
         cell: Option<&'a Cell>,
         merge: Option<(Rect, bool)>,
     },
@@ -526,8 +533,8 @@ pub(crate) enum Props<'a> {
 impl fmt::Debug for Props<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
-            Self::Workbook(_) => "Workbook",
-            Self::Sheet(_) => "Sheet",
+            Self::Workbook(..) => "Workbook",
+            Self::Sheet(..) => "Sheet",
             Self::Cell { .. } => "Cell",
             Self::Range(_) => "Range",
             Self::Name(_) => "Name",
@@ -542,9 +549,52 @@ impl fmt::Debug for Props<'_> {
 impl<'a> Props<'a> {
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match self {
-            Self::Workbook(metadata) => workbook_value(metadata, WorkbookKey::at(index)?),
-            Self::Sheet(name) => (index == 0).then_some(Value::Text(Cow::Borrowed(*name))),
-            Self::Cell { cell, merge } => cell_value(*cell, *merge, CellKey::at(index)?),
+            Self::Workbook(metadata, file) => match index.checked_sub(10) {
+                None => workbook_value(metadata, WorkbookKey::at(index)?),
+                Some(i) if i == super::settings::PROPS.len() => {
+                    let active = file.calc_view()?.active.as_deref()?;
+                    let position = file
+                        .worksheets()
+                        .ok()?
+                        .iter()
+                        .position(|s| s.name == active)?;
+                    Some(Value::Int(position.try_into().ok()?))
+                },
+                Some(i) => super::settings::value(file.calculation().ok()??, i),
+            },
+            Self::Sheet(name, file) => match index {
+                0 => Some(Value::Text(Cow::Borrowed(*name))),
+                _ => super::settings::sheet_value(file.calc_view()?, name, index),
+            },
+            Self::Cell {
+                file,
+                cell,
+                merge,
+                address: (sheet, r, c),
+            } => match CellKey::at(index) {
+                Some(key) => cell_value(*cell, *merge, key),
+                None => {
+                    let name = match cell.and_then(|cell| cell.style_name.as_deref()) {
+                        Some(name) => name,
+                        None => file.default_cell_style(*sheet, *r, *c).ok()??,
+                    };
+                    file.cell_formats(name)?.lineage(name).find_map(|style| {
+                        let text = &style.text;
+                        Some(match index {
+                            9 => Value::Bool(text.bold?),
+                            10 => Value::Bool(text.italic?),
+                            11 => Value::Text(Cow::Borrowed(text.font_family.as_deref()?)),
+                            12 => Value::Length(crate::value::Length::from_emu(
+                                (text.font_size_pt? * 12700.0).round() as i64,
+                            )),
+                            13 => super::features::color(text.color.as_deref()?)?,
+                            14 => super::features::color(style.cell.background.as_deref()?)?,
+                            15 => Value::Bool(style.cell.wrap?),
+                            _ => return None,
+                        })
+                    })
+                },
+            },
             Self::Range(merged) => (index == 0 && *merged).then_some(Value::Bool(true)),
             Self::Name(definition) => match NamedRangeKey::at(index)? {
                 NamedRangeKey::Name => Some(Value::Text(Cow::Borrowed(definition.name()))),
@@ -640,6 +690,14 @@ fn cell_value<'a>(
         return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
     };
     match key {
+        CellKey::Value => match &cell.value {
+            CellValue::Empty => None,
+            CellValue::Boolean(v) => Some(Value::Bool(*v)),
+            CellValue::Text(v) | CellValue::Date(v) | CellValue::Time(v) => {
+                Some(Value::Text(Cow::Borrowed(v)))
+            },
+            _ => Some(raw_value(cell)),
+        },
         CellKey::Display => Some(Value::Text(Cow::Borrowed(&cell.text))),
         CellKey::Type => cell_type(&cell.value).map(Value::Token),
         CellKey::Formula => cell
