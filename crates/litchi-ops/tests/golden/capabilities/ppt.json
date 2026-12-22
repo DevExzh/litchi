@@ -657,7 +657,7 @@
         "title"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -680,7 +680,7 @@
       ],
       "properties": {
         "align": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -695,13 +695,13 @@
           ]
         },
         "alt": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "autoFit": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -712,12 +712,12 @@
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "cmpd": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -731,12 +731,12 @@
         },
         "color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "direction": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -794,49 +794,49 @@
           "type": "string"
         },
         "fill": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "font.ea": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "font.latin": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "geometry": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "headEnd": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -851,12 +851,12 @@
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
@@ -869,18 +869,18 @@
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "line": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "lineCap": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -891,7 +891,7 @@
           ]
         },
         "lineDash": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -910,7 +910,7 @@
           ]
         },
         "lineJoin": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -921,19 +921,19 @@
           ]
         },
         "lineOpacity": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "number"
         },
         "lineSpacing": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "lineWidth": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
@@ -945,13 +945,13 @@
           "type": "string"
         },
         "list": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "margin": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
@@ -963,55 +963,55 @@
           "type": "length"
         },
         "miterLimit": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "number"
         },
         "name": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "opacity": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "padding.bottom": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
         },
         "padding.left": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
         },
         "padding.right": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
         },
         "padding.top": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "length"
         },
         "rotation": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "number"
         },
         "shadow": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
@@ -1024,24 +1024,24 @@
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceAfter": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "spaceBefore": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "tailEnd": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -1056,12 +1056,12 @@
         },
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "textDirection": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "enum",
@@ -1083,43 +1083,43 @@
             "single",
             "none"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "valign": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "wrap": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "zorder": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }

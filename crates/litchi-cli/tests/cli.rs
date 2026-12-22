@@ -3175,6 +3175,44 @@ fn presentation_text_and_frame_properties_are_writable_by_set_and_batch() {
 }
 
 #[test]
+fn ppt_shape_add_honors_zorder_without_a_position() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = scratch(
+        directory.path(),
+        "order.ppt",
+        Some("ole/ppt/SampleShow.ppt"),
+    );
+    let add = [
+        "add",
+        arg(&path),
+        "/slide[1]",
+        "--type",
+        "shape",
+        "--prop",
+        "width=2in",
+        "--prop",
+        "height=1in",
+        "--prop",
+        "text=First",
+        "--prop",
+        "zorder=1",
+    ];
+    expect(0, add);
+    let file = litchi_ops::open(&path).unwrap();
+    let first = file.get("/slide[1]/shape[1]").unwrap();
+    assert_eq!(first.view().text().unwrap().as_deref(), Some("First"));
+    let before = std::fs::read(&path).unwrap();
+    for placement in [
+        ["--index", "0"],
+        ["--before", "/slide[1]/shape[1]"],
+        ["--after", "/slide[1]/shape[1]"],
+    ] {
+        expect(5, add.into_iter().chain(placement));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
 fn blank_ppt_slide_refusal_explains_the_drawing_conflict() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("conflict.ppt");
