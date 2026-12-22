@@ -788,6 +788,7 @@ fn external_cell_edits_keep_both_views_and_support_later_edits() {
             bytes
         );
     }
+    let run = "/body/p[2]/r[1]";
     let edited = file
         .edit(|tx| {
             tx.set(CELL, Props::from_wire([("fill", "112233")]))?;
@@ -795,6 +796,8 @@ fn external_cell_edits_keep_both_views_and_support_later_edits() {
                 "/body/tbl[1]",
                 Props::from_wire([("align", "right"), ("colWidths", "3000,4000")]),
             )?;
+            tx.set(run, Props::from_wire([("text", "Edited.")]))?;
+            tx.set(run, Props::from_wire([("bold", "true")]))?;
             tx.set(
                 "/body/tbl[1]/tr[1]",
                 Props::from_wire([("cantSplit", "true")]),
@@ -803,6 +806,11 @@ fn external_cell_edits_keep_both_views_and_support_later_edits() {
         })
         .unwrap();
     let reopened = open_bytes(edited.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        reopened.get(run).unwrap().view().text().unwrap().as_deref(),
+        Some("Edited.")
+    );
+    assert_eq!(read(&reopened, run, "bold").as_deref(), Some("true"));
     assert_eq!(read(&reopened, CELL, "fill").as_deref(), Some("#112233"));
     assert_eq!(read(&reopened, CELL, "width").as_deref(), Some("4000dxa"));
     assert_eq!(
