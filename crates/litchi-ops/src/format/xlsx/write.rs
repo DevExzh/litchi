@@ -16,7 +16,7 @@ use super::node::{Node, SheetHandle};
 use super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
-use crate::props::{IntoProps, PropValue, Props};
+use crate::props::{IntoProps, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};

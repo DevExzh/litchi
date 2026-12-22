@@ -8054,11 +8054,11 @@ pub mod range {
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `fillBg` (color), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 
     /// `fillPattern` (enum), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const FILL_PATTERN: PropKey<tokens::range::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `range` element.
@@ -8094,11 +8094,11 @@ pub mod range {
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subscript` (bool), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `type` (enum), scoped to the `range` element.
@@ -8162,15 +8162,15 @@ pub mod range {
     pub const BOTTOM: PropKey<tokens::range::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DIAGONAL: PropKey<tokens::range::BorderStyle> = PropKey::new("border.diagonal");
 
     /// `border.diagonalDown` (bool), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
 
     /// `border.diagonalUp` (bool), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
     /// `border.left` (enum), scoped to the `range` element.
@@ -8234,7 +8234,7 @@ pub mod range {
     pub const HIDDEN: PropKey<bool> = PropKey::new("protection.hidden");
 
     /// `protection.locked` (bool), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
 }
 

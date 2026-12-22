@@ -206,10 +206,12 @@ fn partial_styles_are_private_replayable_and_reversible() {
         }
         assert_eq!(property(&book, "/Data/B1", "fillPattern"), None);
         for invalid in [
-            props! {Key::wire("border.diagonalUp") => true},
-            props! {Key::wire("border.diagonal.color") => "AA0000"},
-            props! {Key::wire("fillBg") => "0000AA"},
-            props! {Key::wire("superscript") => true, Key::wire("subscript") => true},
+            Props::new().with(Key::wire("border.diagonalDown"), true),
+            Props::new().with(Key::wire("border.diagonal.color"), "AA0000"),
+            Props::new().with(Key::wire("fillBg"), "0000AA"),
+            Props::new()
+                .with(Key::wire("superscript"), true)
+                .with(Key::wire("subscript"), true),
         ] {
             assert!(book.set("/Data/A1:B1", invalid).is_err());
             assert_eq!(book.to_bytes().unwrap(), edited.to_bytes().unwrap());
