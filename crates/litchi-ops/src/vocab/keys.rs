@@ -69,6 +69,9 @@ pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 /// `application` (string, read only): metadata in odm, odt, oth.
 pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 
+/// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
+pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
+
 /// `arrayformula` (bool, read only): cell in xlsb, xlsx.
 pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
 
@@ -324,8 +327,17 @@ pub const CELLS: PropKey<i64> = PropKey::new("cells");
 /// `charSpacing` (length): paragraph, run, style in doc, docx, rtf.
 pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
+/// `chartFill` (string): chart in docx, pptx, xlsb, xlsx.
+pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
+
 /// `chartType` (string): chart, series in docx, odc, odp, ppt, pptx, xls, xlsb, xlsx.
 pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
+
+/// `chartareafill` (string): chart in docx, pptx, xlsb, xlsx.
+pub const CHARTAREAFILL: PropKey<Text> = PropKey::new("chartareafill");
+
+/// `chartborder` (string): chart in docx, pptx, xlsb, xlsx.
+pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
 /// `checked` (bool): formfield in doc, docx.
 pub const CHECKED: PropKey<bool> = PropKey::new("checked");
@@ -738,8 +750,14 @@ pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 /// `glow` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
 pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
+/// `gradient` (string): chart in docx, pptx, xlsb, xlsx.
+pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
+
 /// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
 pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
+
+/// `gradients` (string): chart in docx, pptx, xlsb, xlsx.
+pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
 
 /// `grandTotalCaption` (string): pivottable in xlsx.
 pub const GRAND_TOTAL_CAPTION: PropKey<Text> = PropKey::new("grandTotalCaption");
@@ -876,6 +894,9 @@ pub const LABEL_POS: PropKey<Text> = PropKey::new("labelPos");
 /// `labelRotation` (number): axis, chart in docx, pptx, xlsb, xlsx.
 pub const LABEL_ROTATION: PropKey<f64> = PropKey::new("labelRotation");
 
+/// `labelfont` (string): chart in docx, pptx, xlsb, xlsx.
+pub const LABELFONT: PropKey<Text> = PropKey::new("labelfont");
+
 /// `lang` (string): placeholder, run, shape in pptx.
 pub const LANG: PropKey<Text> = PropKey::new("lang");
 
@@ -911,6 +932,9 @@ pub const LEFT_INDENT: PropKey<Length> = PropKey::new("leftIndent");
 
 /// `legend` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LEGEND: PropKey<Text> = PropKey::new("legend");
+
+/// `legendFont` (string): chart in docx, pptx, xlsb, xlsx.
+pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
 
 /// `length` (number, read only): connector in ppt.
 pub const LENGTH: PropKey<f64> = PropKey::new("length");
@@ -1257,6 +1281,12 @@ pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 /// `placeholderType` (string, read only): placeholder, shape in odp, ppt.
 pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 
+/// `plotFill` (string): chart in docx, pptx, xlsb, xlsx.
+pub const PLOT_FILL: PropKey<Text> = PropKey::new("plotFill");
+
+/// `plotborder` (string): chart in docx, pptx, xlsb, xlsx.
+pub const PLOTBORDER: PropKey<Text> = PropKey::new("plotborder");
+
 /// `pointCount` (int, read only): series in odc, odp.
 pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 
@@ -1397,6 +1427,9 @@ pub const ROLE: PropKey<Text> = PropKey::new("role");
 
 /// `rotation` (int | number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, video, watermark in docx, keynote, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+/// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
+pub const ROUNDED_CORNERS: PropKey<bool> = PropKey::new("roundedCorners");
 
 /// `row` (int): rowbreak in ods, xls, xlsb, xlsx.
 pub const ROW: PropKey<i64> = PropKey::new("row");
@@ -1689,7 +1722,7 @@ pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
 /// `stopIfTrue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
 
-/// `style` (string): axis, cell, frame, heading, list, page, paragraph, pivottable, placeholder, range, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+/// `style` (string): axis, cell, chart, frame, heading, list, page, paragraph, pivottable, placeholder, range, ruby, run, shape, table in doc, docx, odc, odg, odi, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const STYLE: PropKey<Text> = PropKey::new("style");
 
 /// `styleId` (string): paragraph in doc, docx.
@@ -2731,6 +2764,10 @@ pub mod chart {
     /// Declared by docx, odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `areafill` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
+
     /// `autoTitleDeleted` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
@@ -2799,9 +2836,21 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
 
+    /// `chartFill` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
+
     /// `chartType` (string), scoped to the `chart` element.
     /// Declared by docx, odc, ppt, pptx, xls, xlsb, xlsx.
     pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
+
+    /// `chartareafill` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CHARTAREAFILL: PropKey<Text> = PropKey::new("chartareafill");
+
+    /// `chartborder` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
     /// `colors` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2871,6 +2920,14 @@ pub mod chart {
     /// Declared by docx, pptx, xlsx.
     pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
 
+    /// `gradient` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
+
+    /// `gradients` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
+
     /// `gridlines` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
@@ -2907,9 +2964,17 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LABEL_ROTATION: PropKey<f64> = PropKey::new("labelRotation");
 
+    /// `labelfont` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LABELFONT: PropKey<Text> = PropKey::new("labelfont");
+
     /// `legend` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LEGEND: PropKey<Text> = PropKey::new("legend");
+
+    /// `legendFont` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LEGEND_FONT: PropKey<Text> = PropKey::new("legendFont");
 
     /// `lineDash` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
@@ -2979,6 +3044,14 @@ pub mod chart {
     /// Declared by ppt.
     pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 
+    /// `plotFill` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PLOT_FILL: PropKey<Text> = PropKey::new("plotFill");
+
+    /// `plotborder` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PLOTBORDER: PropKey<Text> = PropKey::new("plotborder");
+
     /// `progId` (string, read only), scoped to the `chart` element.
     /// Declared by ppt.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
@@ -2994,6 +3067,10 @@ pub mod chart {
     /// `rotation` (number, read only), scoped to the `chart` element.
     /// Declared by keynote, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `roundedCorners` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const ROUNDED_CORNERS: PropKey<bool> = PropKey::new("roundedCorners");
 
     /// `scatterStyle` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -3111,6 +3188,10 @@ pub mod chart {
     /// Declared by odp.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
+    /// `style` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
     /// `subtitle` (string), scoped to the `chart` element.
     /// Declared by odc.
     pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
@@ -3179,6 +3260,22 @@ pub mod chart {
     /// Declared by keynote, numbers, pages.
     pub const SIZE: PropKey<Length> = PropKey::new("font.size");
 
+    /// `labelFont.bold` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LABEL_FONT_BOLD: PropKey<bool> = PropKey::new("labelFont.bold");
+
+    /// `labelFont.color` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LABEL_FONT_COLOR: PropKey<Text> = PropKey::new("labelFont.color");
+
+    /// `labelFont.name` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LABEL_FONT_NAME: PropKey<Text> = PropKey::new("labelFont.name");
+
+    /// `labelFont.size` (font-size), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LABEL_FONT_SIZE: PropKey<Length> = PropKey::new("labelFont.size");
+
     /// `legend.overlay` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
@@ -3190,6 +3287,38 @@ pub mod chart {
     /// `series1.values` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series1.values");
+
+    /// `title.bold` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_BOLD: PropKey<bool> = PropKey::new("title.bold");
+
+    /// `title.color` (color), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_COLOR: PropKey<Color> = PropKey::new("title.color");
+
+    /// `title.font` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_FONT: PropKey<Text> = PropKey::new("title.font");
+
+    /// `title.overlay` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_OVERLAY: PropKey<bool> = PropKey::new("title.overlay");
+
+    /// `title.size` (font-size), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_SIZE: PropKey<Length> = PropKey::new("title.size");
+
+    /// `view3d.perspective` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const VIEW3D_PERSPECTIVE: PropKey<i64> = PropKey::new("view3d.perspective");
+
+    /// `view3d.rotateX` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const VIEW3D_ROTATE_X: PropKey<i64> = PropKey::new("view3d.rotateX");
+
+    /// `view3d.rotateY` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const VIEW3D_ROTATE_Y: PropKey<i64> = PropKey::new("view3d.rotateY");
 }
 
 /// The `col.*` properties.
@@ -5100,6 +5229,23 @@ pub mod italic {
 
     /// `italic.cs` (bool): paragraph, run, style in doc, docx.
     pub const CS: PropKey<bool> = PropKey::new("italic.cs");
+}
+
+/// The `labelFont.*` properties.
+pub mod label_font {
+    use super::*;
+
+    /// `labelFont.bold` (bool): chart in docx, pptx, xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("labelFont.bold");
+
+    /// `labelFont.color` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("labelFont.color");
+
+    /// `labelFont.name` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("labelFont.name");
+
+    /// `labelFont.size` (font-size): chart in docx, pptx, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("labelFont.size");
 }
 
 /// The `lang.*` properties.
@@ -10820,6 +10966,26 @@ pub mod theme {
     }
 }
 
+/// The `title.*` properties.
+pub mod title {
+    use super::*;
+
+    /// `title.bold` (bool): chart in docx, pptx, xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("title.bold");
+
+    /// `title.color` (color): chart in docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("title.color");
+
+    /// `title.font` (string): chart in docx, pptx, xlsb, xlsx.
+    pub const FONT: PropKey<Text> = PropKey::new("title.font");
+
+    /// `title.overlay` (bool): chart in docx, pptx, xlsb, xlsx.
+    pub const OVERLAY: PropKey<bool> = PropKey::new("title.overlay");
+
+    /// `title.size` (font-size): chart in docx, pptx, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("title.size");
+}
+
 /// The `toc.*` properties.
 pub mod toc {
     use super::*;
@@ -11040,6 +11206,20 @@ pub mod video {
     /// `zorder` (int), scoped to the `video` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `view3d.*` properties.
+pub mod view3d {
+    use super::*;
+
+    /// `view3d.perspective` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const PERSPECTIVE: PropKey<i64> = PropKey::new("view3d.perspective");
+
+    /// `view3d.rotateX` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const ROTATE_X: PropKey<i64> = PropKey::new("view3d.rotateX");
+
+    /// `view3d.rotateY` (int): chart in docx, pptx, xlsb, xlsx.
+    pub const ROTATE_Y: PropKey<i64> = PropKey::new("view3d.rotateY");
 }
 
 /// The `watermark.*` properties.
