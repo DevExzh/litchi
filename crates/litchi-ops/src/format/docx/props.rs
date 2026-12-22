@@ -230,7 +230,16 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             None => Props::None,
         },
         Value::Row(row) => Props::Row(Box::new(row.properties()?)),
-        Value::Cell(cell) => Props::Cell(Box::new(cell.properties()?)),
+        Value::Cell(cell) => Props::Cell(Box::new(CellProps {
+            direct: cell.properties()?,
+            // A selected compatibility branch can hide other runs from the
+            // visible cell. Only claim uniformity for proven raw positions.
+            text: if super::nav::load_body(node.docx)?.raw_positions_proven() {
+                cell_text(cell)?
+            } else {
+                CellText::default()
+            },
+        })),
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Props::Sdt(Box::new(SdtProps {
                 kind: control.kind()?,
@@ -310,7 +319,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             .is_some_and(|run| run.invalid_properties().next().is_some()),
         Props::Table(table) => table.props.invalid_properties().next().is_some(),
         Props::Row(props) => props.invalid_properties().next().is_some(),
-        Props::Cell(props) => props.invalid_properties().next().is_some(),
+        Props::Cell(props) => props.direct.invalid_properties().next().is_some(),
         _ => false,
     };
     require_valid(invalid)?;
@@ -414,7 +423,7 @@ pub(crate) enum Props<'a> {
     },
     Table(Box<TableProps>),
     Row(Box<direct::Row>),
-    Cell(Box<direct::Cell>),
+    Cell(Box<CellProps>),
     Sdt(Box<SdtProps>),
     /// A comment, with the handle its anchor is found through.
     Comment(Box<CommentProps>, &'a super::Docx),
@@ -454,7 +463,8 @@ impl<'a> Props<'a> {
             Self::Hyperlink { link, first } => hyperlink(link, first.as_deref(), index),
             Self::Table(table) => table_value(table, index),
             Self::Row(props) => row(props, index),
-            Self::Cell(props) => cell(props, index),
+            Self::Cell(props) if index >= C_ALIGN => props.text.get(index - C_ALIGN)?.clone(),
+            Self::Cell(props) => cell(&props.direct, index),
             Self::Sdt(sdt) => sdt_value(sdt, index),
             Self::Comment(comment, docx) => comment_value(docx, comment, index),
             Self::Picture(picture) => picture_value(picture, index),
@@ -934,17 +944,7 @@ pub(super) fn paragraph_value<'a>(
             "border.right" | "pbdr.right" => props.borders?.right.map(border_value),
             "border.between" | "pbdr.between" => props.borders?.between.map(border_value),
             "border.bar" | "pbdr.bar" => props.borders?.bar.map(border_value),
-            "shading" | "fill" | "shading.fill" => {
-                let s = props.shading?;
-                (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
-                    word_color(&direct::Color {
-                        value: s.fill.unwrap_or(HexColor::Auto),
-                        theme: s.theme_fill,
-                        theme_tint: s.theme_fill_tint,
-                        theme_shade: s.theme_fill_shade,
-                    })
-                })
-            },
+            "shading" | "fill" | "shading.fill" => shading_fill(props.shading?),
             "shading.foreground" | "shading.color" => {
                 let s = props.shading?;
                 (s.color.is_some() || s.theme_color.is_some()).then(|| {
@@ -1579,6 +1579,74 @@ fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
+    (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
+        word_color(&direct::Color {
+            value: s.fill.unwrap_or(HexColor::Auto),
+            theme: s.theme_fill,
+            theme_tint: s.theme_fill_tint,
+            theme_shade: s.theme_fill_shade,
+        })
+    })
+}
+
+const C_FILL: usize = index_of(CELL_PROPS, "fill");
+const C_TOP: usize = index_of(CELL_PROPS, "border.top");
+const C_LEFT: usize = index_of(CELL_PROPS, "border.left");
+const C_BOTTOM: usize = index_of(CELL_PROPS, "border.bottom");
+const C_RIGHT: usize = index_of(CELL_PROPS, "border.right");
+const C_TL2BR: usize = index_of(CELL_PROPS, "border.tl2br");
+const C_TR2BL: usize = index_of(CELL_PROPS, "border.tr2bl");
+const C_ALL: usize = index_of(CELL_PROPS, "border.all");
+const C_ALIGN: usize = index_of(CELL_PROPS, "align");
+type CellText = [Option<NodeValue<'static>>; 10];
+pub(crate) struct CellProps {
+    direct: direct::Cell,
+    text: CellText,
+}
+
+// A missing direct value counts as a difference too.
+fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
+    let mut values = CellText::default();
+    let (paragraphs, runs) = values.split_at_mut(2);
+    let mut first_paragraph = true;
+    let mut first_run = true;
+    cell.visit_text_properties(
+        &mut |p| {
+            for (slot, index) in paragraphs.iter_mut().zip([P_ALIGN, P_DIRECTION]) {
+                let next = paragraph_value(p, None, index);
+                if first_paragraph {
+                    *slot = next;
+                } else if *slot != next {
+                    *slot = None;
+                }
+            }
+            first_paragraph = false;
+        },
+        &mut |r| {
+            for (slot, index) in runs.iter_mut().zip([
+                R_FONT_LATIN,
+                R_SIZE,
+                R_BOLD,
+                R_ITALIC,
+                R_UNDERLINE,
+                R_STRIKE,
+                R_COLOR,
+                R_HIGHLIGHT,
+            ]) {
+                let next = run(r, index);
+                if first_run {
+                    *slot = next;
+                } else if *slot != next {
+                    *slot = None;
+                }
+            }
+            first_run = false;
+        },
+    )?;
+    Ok(values)
+}
+
 const C_WIDTH: usize = index_of(CELL_PROPS, "width");
 const C_VALIGN: usize = index_of(CELL_PROPS, "valign");
 const C_VMERGE: usize = index_of(CELL_PROPS, "vmerge");
@@ -1594,7 +1662,7 @@ const C_HIDE_MARK: usize = index_of(CELL_PROPS, "hideMark");
 const C_FIT_TEXT: usize = index_of(CELL_PROPS, "tcFitText");
 
 fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
-    let on = |value: Option<bool>| (value == Some(true)).then_some(NodeValue::Bool(true));
+    let on = |value: Option<bool>| value.map(NodeValue::Bool);
     let merge = |value: Option<Merge>| {
         value.map(|merge| {
             NodeValue::Token(match merge {
@@ -1625,6 +1693,29 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
         C_NO_WRAP => on(props.no_wrap),
         C_HIDE_MARK => on(props.hide_mark),
         C_FIT_TEXT => on(props.fit_text),
+        C_FILL => shading_fill(props.shading?),
+        C_TOP => props.borders?.top.map(border_value),
+        C_BOTTOM => props.borders?.bottom.map(border_value),
+        C_LEFT => props
+            .borders?
+            .start
+            .or(props.borders?.left)
+            .map(border_value),
+        C_RIGHT => props
+            .borders?
+            .end
+            .or(props.borders?.right)
+            .map(border_value),
+        C_TL2BR => props.borders?.top_left_to_bottom_right.map(border_value),
+        C_TR2BL => props.borders?.top_right_to_bottom_left.map(border_value),
+        C_ALL => {
+            let b = props.borders?;
+            let top = b.top?;
+            [b.bottom, b.start.or(b.left), b.end.or(b.right)]
+                .iter()
+                .all(|e| *e == Some(top))
+                .then(|| border_value(top))
+        },
         _ => None,
     }
 }
