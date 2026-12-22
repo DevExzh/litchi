@@ -5027,8 +5027,8 @@ mod tests {
 
     use super::*;
     use litchi_iwa_archive::Limits;
+    use litchi_iwa_protos::Message as _;
     use litchi_iwa_protos::kn;
-    use prost::Message as _;
     use tempfile::NamedTempFile;
 
     struct FailingWriter {
@@ -5857,7 +5857,7 @@ mod tests {
     fn slide_drawable_projection_matches_generated_and_owns_only_identifiers()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut source = slide_drawables_payload_for_test(&[5, 6], &[6, 5]);
-        let generated = kn::SlideArchive::decode(source.as_slice())?;
+        let generated = kn::SlideArchive::decode_from_slice(source.as_slice())?;
         let projected = decode_slide_drawable_projection(
             &source,
             WireLimits::default(),

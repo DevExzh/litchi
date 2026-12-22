@@ -930,7 +930,7 @@ fn take_exact<'source>(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::{
         DecodeLimitKind, DecodeOptions, PlaceholderKind, decode_placeholder_storage_reference,
@@ -970,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_prost_owner_matches_lazy_projection() -> Result<(), Box<dyn std::error::Error>> {
+    fn canonical_native_owner_matches_lazy_projection() -> Result<(), Box<dyn std::error::Error>> {
         let source = placeholder(Some(42), Some(2)).encode_to_vec();
         let owner = decode_placeholder_text_owner(&source, options(&source, 4))?;
         assert_eq!(
@@ -1165,7 +1165,7 @@ mod tests {
     }
 
     fn strict_work_for_placeholder(source: &[u8]) -> Result<usize, Box<dyn std::error::Error>> {
-        let native = kn::PlaceholderArchive::decode(source)?;
+        let native = kn::PlaceholderArchive::decode_from_slice(source)?;
         let shape_info = native.super_.encode_to_vec();
         let shape = native.super_.super_.encode_to_vec();
         let drawable = native.super_.super_.super_.encode_to_vec();

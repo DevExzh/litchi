@@ -10,13 +10,13 @@ use std::io;
 
 use litchi_iwa_archive::Limits;
 use litchi_iwa_common::wire::WireView;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_keynote::{
     Axis, ChartSelector, OpenOptions, Package, Position, SlideSelector, SourceLimits,
     chart::axis_title::Error as ChartAxisTitleError,
     chart::axis_title::LimitKind as ChartAxisTitleLimitKind,
 };
-use prost::Message as _;
 
 #[path = "support/chart_axis_fixture.rs"]
 mod chart_fixture;
@@ -491,7 +491,7 @@ fn locked_or_unsupported_chart_graphs_are_rejected_for_mutation() -> TestResult<
         .fields()
         .find(|field| field.number() == 1)
         .ok_or_else(|| io::Error::other("missing chart drawable"))?;
-    let mut drawable_value = tsd::DrawableArchive::decode(drawable.payload())?;
+    let mut drawable_value = tsd::DrawableArchive::decode_from_slice(drawable.payload())?;
     drawable_value.locked = Some(true);
     let drawable_replacement = length_delimited_field_with_key_width(
         1,

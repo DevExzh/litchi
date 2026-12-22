@@ -1947,7 +1947,7 @@ pub fn decode_table_model_with_report(
 /// required fields as their generated default values.
 ///
 /// Numbers compatibility fixtures and older archives may omit metadata-only
-/// required fields that Prost materializes as defaults. The selected storage
+/// required fields that Buffa materializes as defaults. The selected storage
 /// routes remain strict; this mode only relaxes the model/datastore envelope
 /// so the archive-free projection can preserve that historical behavior.
 pub fn decode_table_model_compatibility_with_report(
@@ -6677,7 +6677,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use crate::tst;
 
@@ -7616,7 +7616,7 @@ mod tests {
         }
     }
 
-    fn prost_row_fact(row: &tst::TileRowInfo) -> RowFact {
+    fn native_row_fact(row: &tst::TileRowInfo) -> RowFact {
         RowFact {
             tile_row_index: row.tile_row_index,
             cell_count: row.cell_count,
@@ -8056,7 +8056,7 @@ mod tests {
     }
 
     #[test]
-    fn tile_visitor_matches_prost_for_unsorted_duplicate_indices_and_presence() {
+    fn tile_visitor_matches_native_for_unsorted_duplicate_indices_and_presence() {
         let expected = tst::Tile {
             max_column: 12,
             max_row: 34,
@@ -8100,26 +8100,26 @@ mod tests {
         };
         let source = expected.encode_to_vec();
         let before = source.clone();
-        let prost = tst::Tile::decode(source.as_slice()).unwrap();
+        let native = tst::Tile::decode_from_slice(source.as_slice()).unwrap();
         let mut visitor = RowCollector::for_source(&source);
         let (snapshot, report) =
             decode_tile_with_visitor(&source, options(&source), &mut visitor).unwrap();
 
         assert_eq!(source, before);
-        assert_eq!(snapshot.max_column(), prost.max_column);
-        assert_eq!(snapshot.max_row(), prost.max_row);
-        assert_eq!(snapshot.num_cells(), prost.num_cells);
-        assert_eq!(snapshot.num_rows(), prost.numrows);
-        assert_eq!(snapshot.storage_version(), prost.storage_version);
-        assert_eq!(snapshot.last_saved_in_bnc(), prost.last_saved_in_bnc);
-        assert_eq!(snapshot.should_use_wide_rows(), prost.should_use_wide_rows);
-        assert_eq!(visitor.rows.len(), prost.row_infos.len());
+        assert_eq!(snapshot.max_column(), native.max_column);
+        assert_eq!(snapshot.max_row(), native.max_row);
+        assert_eq!(snapshot.num_cells(), native.num_cells);
+        assert_eq!(snapshot.num_rows(), native.numrows);
+        assert_eq!(snapshot.storage_version(), native.storage_version);
+        assert_eq!(snapshot.last_saved_in_bnc(), native.last_saved_in_bnc);
+        assert_eq!(snapshot.should_use_wide_rows(), native.should_use_wide_rows);
+        assert_eq!(visitor.rows.len(), native.row_infos.len());
         assert_eq!(
             visitor.rows,
-            prost
+            native
                 .row_infos
                 .iter()
-                .map(prost_row_fact)
+                .map(native_row_fact)
                 .collect::<Vec<_>>()
         );
         assert_ne!(
@@ -8722,7 +8722,7 @@ mod tests {
         key(output, number, 4);
     }
 
-    fn prost_reference(
+    fn native_reference(
         identifier: u64,
         deprecated_type: Option<i32>,
         deprecated_is_external: Option<bool>,
@@ -8787,12 +8787,12 @@ mod tests {
                 key,
                 refcount: 12,
                 string: Some("雪 value".to_owned()),
-                reference: Some(prost_reference(101, Some(-7), Some(false))),
+                reference: Some(native_reference(101, Some(-7), Some(false))),
                 formula: Some(formula_oracle()),
                 format: Some(format_oracle()),
                 custom_format: Some(custom_format_oracle()),
-                rich_text_payload: Some(prost_reference(102, None, None)),
-                comment_storage: Some(prost_reference(103, Some(4), None)),
+                rich_text_payload: Some(native_reference(102, None, None)),
+                comment_storage: Some(native_reference(103, Some(4), None)),
                 import_warning_set: Some(import_warning_oracle()),
                 cell_spec: Some(cell_spec_oracle()),
             }
@@ -8811,8 +8811,8 @@ mod tests {
             next_list_id: 77,
             entries: vec![list_entry_oracle(19, true), list_entry_oracle(3, false)],
             segments: vec![
-                prost_reference(201, Some(9), Some(false)),
-                prost_reference(202, None, None),
+                native_reference(201, Some(9), Some(false)),
+                native_reference(202, None, None),
             ],
             is_new_for_bnc: Some(false),
         }
@@ -8844,7 +8844,7 @@ mod tests {
         }
     }
 
-    fn prost_reference_fact(reference: &crate::tsp::Reference) -> ReferenceFact {
+    fn native_reference_fact(reference: &crate::tsp::Reference) -> ReferenceFact {
         ReferenceFact {
             identifier: reference.identifier,
             deprecated_type: reference.deprecated_type,
@@ -8883,20 +8883,20 @@ mod tests {
         }
     }
 
-    fn prost_entry_fact(entry: &tst::table_data_list::ListEntry) -> ListEntryFact {
+    fn native_entry_fact(entry: &tst::table_data_list::ListEntry) -> ListEntryFact {
         ListEntryFact {
             key: entry.key,
             ref_count: entry.refcount,
             string_value: entry.string.clone(),
-            reference: entry.reference.as_ref().map(prost_reference_fact),
+            reference: entry.reference.as_ref().map(native_reference_fact),
             formula: entry.formula.as_ref().map(|value| value.encode_to_vec()),
             format: entry.format.as_ref().map(|value| value.encode_to_vec()),
             custom_format: entry
                 .custom_format
                 .as_ref()
                 .map(|value| value.encode_to_vec()),
-            rich_text_payload: entry.rich_text_payload.as_ref().map(prost_reference_fact),
-            comment_storage: entry.comment_storage.as_ref().map(prost_reference_fact),
+            rich_text_payload: entry.rich_text_payload.as_ref().map(native_reference_fact),
+            comment_storage: entry.comment_storage.as_ref().map(native_reference_fact),
             import_warning_set: entry
                 .import_warning_set
                 .as_ref()
@@ -9065,22 +9065,22 @@ mod tests {
     }
 
     #[test]
-    fn list_root_entry_and_segment_match_prost_presence_order_borrowing_and_reports() {
+    fn list_root_entry_and_segment_match_native_presence_order_borrowing_and_reports() {
         let expected = list_oracle();
         let source = expected.encode_to_vec();
         let before = source.clone();
-        let prost = tst::TableDataList::decode(source.as_slice()).unwrap();
-        let expected_entries = prost
+        let native = tst::TableDataList::decode_from_slice(source.as_slice()).unwrap();
+        let expected_entries = native
             .entries
             .iter()
-            .map(prost_entry_fact)
+            .map(native_entry_fact)
             .collect::<Vec<_>>();
-        let expected_segments = prost
+        let expected_segments = native
             .segments
             .iter()
             .map(|reference| SegmentFact {
                 raw: reference.encode_to_vec(),
-                reference: prost_reference_fact(reference),
+                reference: native_reference_fact(reference),
             })
             .collect::<Vec<_>>();
 
@@ -9093,9 +9093,9 @@ mod tests {
         assert_eq!(source, before);
         assert_eq!(visited, scalar);
         assert_eq!(visitor_report, scalar_report);
-        assert_eq!(visited.list_type(), prost.list_type);
-        assert_eq!(visited.next_list_id(), prost.next_list_id);
-        assert_eq!(visited.is_new_for_bnc(), prost.is_new_for_bnc);
+        assert_eq!(visited.list_type(), native.list_type);
+        assert_eq!(visited.next_list_id(), native.next_list_id);
+        assert_eq!(visited.is_new_for_bnc(), native.is_new_for_bnc);
         assert_eq!(visitor.entries, expected_entries);
         assert_eq!(visitor.segments, expected_segments);
         assert_eq!(visitor.entries[0].key, 19);
@@ -9105,10 +9105,11 @@ mod tests {
         assert!(visitor.borrowed_payloads.len() >= 8);
 
         let absent_source = list_minimal();
-        let absent_prost = tst::TableDataList::decode(absent_source.as_slice()).unwrap();
+        let absent_native =
+            tst::TableDataList::decode_from_slice(absent_source.as_slice()).unwrap();
         let absent = decode_table_data_list(&absent_source, options(&absent_source)).unwrap();
         assert_eq!(absent.is_new_for_bnc(), None);
-        assert_eq!(absent_prost.is_new_for_bnc, None);
+        assert_eq!(absent_native.is_new_for_bnc, None);
     }
 
     #[test]
@@ -9234,7 +9235,7 @@ mod tests {
     }
 
     #[test]
-    fn list_type_routes_match_prost_and_skip_repeated_payloads() {
+    fn list_type_routes_match_native_and_skip_repeated_payloads() {
         let mut root = list_oracle().encode_to_vec();
         // The dispatch projection must not descend into repeated entry
         // payloads; the full list decoder remains responsible for this
@@ -9349,42 +9350,43 @@ mod tests {
     }
 
     #[test]
-    fn list_entry_all_fields_match_prost_wire_payloads_and_presence() {
+    fn list_entry_all_fields_match_native_wire_payloads_and_presence() {
         let expected = list_entry_oracle(29, true);
         let source = expected.encode_to_vec();
         let before = source.clone();
-        let prost = tst::table_data_list::ListEntry::decode(source.as_slice()).unwrap();
+        let native = tst::table_data_list::ListEntry::decode_from_slice(source.as_slice()).unwrap();
         let strict = decode_table_data_list_entry(&source, options(&source)).unwrap();
 
         assert_eq!(source, before);
-        assert_eq!(strict_entry_fact(strict), prost_entry_fact(&prost));
-        assert_eq!(strict.key(), prost.key);
-        assert_eq!(strict.ref_count(), prost.refcount);
-        assert_eq!(strict.string_value(), prost.string.as_deref());
+        assert_eq!(strict_entry_fact(strict), native_entry_fact(&native));
+        assert_eq!(strict.key(), native.key);
+        assert_eq!(strict.ref_count(), native.refcount);
+        assert_eq!(strict.string_value(), native.string.as_deref());
         assert_eq!(
             strict.reference().map(strict_reference_fact),
-            prost.reference.as_ref().map(prost_reference_fact)
+            native.reference.as_ref().map(native_reference_fact)
         );
         assert_eq!(
             strict.rich_text_payload().map(strict_reference_fact),
-            prost.rich_text_payload.as_ref().map(prost_reference_fact)
+            native.rich_text_payload.as_ref().map(native_reference_fact)
         );
         assert_eq!(
             strict.comment_storage().map(strict_reference_fact),
-            prost.comment_storage.as_ref().map(prost_reference_fact)
+            native.comment_storage.as_ref().map(native_reference_fact)
         );
-        assert!(strict.formula().is_some() && prost.formula.is_some());
-        assert!(strict.format().is_some() && prost.format.is_some());
-        assert!(strict.custom_format().is_some() && prost.custom_format.is_some());
-        assert!(strict.import_warning_set().is_some() && prost.import_warning_set.is_some());
-        assert!(strict.cell_spec().is_some() && prost.cell_spec.is_some());
+        assert!(strict.formula().is_some() && native.formula.is_some());
+        assert!(strict.format().is_some() && native.format.is_some());
+        assert!(strict.custom_format().is_some() && native.custom_format.is_some());
+        assert!(strict.import_warning_set().is_some() && native.import_warning_set.is_some());
+        assert!(strict.cell_spec().is_some() && native.cell_spec.is_some());
 
         let sparse = list_entry_oracle(30, false).encode_to_vec();
-        let sparse_prost = tst::table_data_list::ListEntry::decode(sparse.as_slice()).unwrap();
+        let sparse_native =
+            tst::table_data_list::ListEntry::decode_from_slice(sparse.as_slice()).unwrap();
         let sparse_strict = decode_table_data_list_entry(&sparse, options(&sparse)).unwrap();
         assert_eq!(
             strict_entry_fact(sparse_strict),
-            prost_entry_fact(&sparse_prost)
+            native_entry_fact(&sparse_native)
         );
         assert_eq!(sparse_strict.string_value(), None);
         assert_eq!(sparse_strict.reference(), None);
@@ -9398,11 +9400,11 @@ mod tests {
     }
 
     #[test]
-    fn list_segment_matches_prost_range_entry_order_borrowing_and_reports() {
+    fn list_segment_matches_native_range_entry_order_borrowing_and_reports() {
         let expected = segment_oracle();
         let source = expected.encode_to_vec();
         let before = source.clone();
-        let prost = tst::TableDataListSegment::decode(source.as_slice()).unwrap();
+        let native = tst::TableDataListSegment::decode_from_slice(source.as_slice()).unwrap();
         let mut visitor = ListCollector::for_source(&source);
         let (visited, visitor_report) =
             decode_table_data_list_segment_with_visitor(&source, options(&source), &mut visitor)
@@ -9413,20 +9415,20 @@ mod tests {
         assert_eq!(source, before);
         assert_eq!(visited, scalar);
         assert_eq!(visitor_report, scalar_report);
-        assert_eq!(visited.list_type(), prost.list_type);
-        assert_eq!(visited.key_range_location(), prost.key_range.location);
-        assert_eq!(visited.key_range_length(), prost.key_range.length);
+        assert_eq!(visited.list_type(), native.list_type);
+        assert_eq!(visited.key_range_location(), native.key_range.location);
+        assert_eq!(visited.key_range_length(), native.key_range.length);
         assert_eq!(
             visitor.entries,
-            prost
+            native
                 .entries
                 .iter()
-                .map(prost_entry_fact)
+                .map(native_entry_fact)
                 .collect::<Vec<_>>()
         );
         assert_eq!(visitor.entries[0].key, 41);
         assert_eq!(visitor.entries[1].key, 2);
-        let range_bytes = prost.key_range.encode_to_vec();
+        let range_bytes = native.key_range.encode_to_vec();
         assert_eq!(visited.key_range(), range_bytes.as_slice());
         assert!(visitor.borrowed_payloads.len() >= 6);
     }
@@ -9452,42 +9454,44 @@ mod tests {
         unknown_fields(&mut root, 90);
         let root_before = root.clone();
         let mut root_visitor = ListCollector::for_source(&root);
-        let root_prost = tst::TableDataList::decode(root.as_slice()).unwrap();
+        let root_native = tst::TableDataList::decode_from_slice(root.as_slice()).unwrap();
         let (root_snapshot, root_report) =
             decode_table_data_list_with_visitor(&root, options(&root), &mut root_visitor).unwrap();
         assert_eq!(root, root_before);
-        assert_eq!(root_snapshot.list_type(), root_prost.list_type);
-        assert_eq!(root_snapshot.next_list_id(), root_prost.next_list_id);
-        assert_eq!(root_snapshot.is_new_for_bnc(), root_prost.is_new_for_bnc);
-        assert_eq!(root_visitor.entries.len(), root_prost.entries.len());
-        assert_eq!(root_visitor.segments.len(), root_prost.segments.len());
+        assert_eq!(root_snapshot.list_type(), root_native.list_type);
+        assert_eq!(root_snapshot.next_list_id(), root_native.next_list_id);
+        assert_eq!(root_snapshot.is_new_for_bnc(), root_native.is_new_for_bnc);
+        assert_eq!(root_visitor.entries.len(), root_native.entries.len());
+        assert_eq!(root_visitor.segments.len(), root_native.segments.len());
         assert!(root_report.fields() > 0);
 
         let mut entry = list_entry_oracle(31, true).encode_to_vec();
         unknown_fields(&mut entry, 120);
         let entry_before = entry.clone();
-        let entry_prost = tst::table_data_list::ListEntry::decode(entry.as_slice()).unwrap();
+        let entry_native =
+            tst::table_data_list::ListEntry::decode_from_slice(entry.as_slice()).unwrap();
         let entry_strict = decode_table_data_list_entry(&entry, options(&entry)).unwrap();
         assert_eq!(entry, entry_before);
         assert_eq!(
             strict_entry_fact(entry_strict),
-            prost_entry_fact(&entry_prost)
+            native_entry_fact(&entry_native)
         );
 
         let mut segment = segment_oracle().encode_to_vec();
         unknown_fields(&mut segment, 150);
         let segment_before = segment.clone();
-        let segment_prost = tst::TableDataListSegment::decode(segment.as_slice()).unwrap();
+        let segment_native =
+            tst::TableDataListSegment::decode_from_slice(segment.as_slice()).unwrap();
         let segment_strict = decode_table_data_list_segment(&segment, options(&segment)).unwrap();
         assert_eq!(segment, segment_before);
-        assert_eq!(segment_strict.list_type(), segment_prost.list_type);
+        assert_eq!(segment_strict.list_type(), segment_native.list_type);
         assert_eq!(
             segment_strict.key_range_location(),
-            segment_prost.key_range.location
+            segment_native.key_range.location
         );
         assert_eq!(
             segment_strict.key_range_length(),
-            segment_prost.key_range.length
+            segment_native.key_range.length
         );
     }
 

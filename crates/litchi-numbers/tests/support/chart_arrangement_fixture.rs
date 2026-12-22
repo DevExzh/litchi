@@ -20,8 +20,8 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsa, tsce, tsch, tsd, tsk, tsp, tss};
-use prost::Message as _;
 
 pub(crate) const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 pub(crate) const CALCULATION_MEMBER: &str = "Index/CalculationEngine.iwa";
@@ -902,7 +902,7 @@ pub(crate) fn with_duplicate_sheet_owner(source: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("second sheet payload is missing"))?;
-        let mut sheet = tn::SheetArchive::decode(message.data.as_slice())?;
+        let mut sheet = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
         sheet.drawable_infos.push(reference(CHARTS[0]));
         message.data = sheet.encode_to_vec();
         object.archive_info.message_infos[0].length = u32::try_from(message.data.len())
@@ -925,7 +925,7 @@ pub(crate) fn with_duplicate_sheet_name(source: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("second sheet payload is missing"))?;
-        let mut sheet = tn::SheetArchive::decode(message.data.as_slice())?;
+        let mut sheet = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
         sheet.name = "Sheet 1".to_owned();
         message.data = sheet.encode_to_vec();
         object.archive_info.message_infos[0].length = u32::try_from(message.data.len())
@@ -942,7 +942,7 @@ pub(crate) fn with_foreign_chart_non_style(source: &[u8]) -> TestResult<Vec<u8>>
     let mut chart = None;
     for field in WireView::parse(&original, litchi_iwa_common::WireLimits::DEFAULT)?.fields() {
         if field.number() == CHART_EXTENSION_FIELD {
-            chart = Some(tsch::ChartArchive::decode(field.payload())?);
+            chart = Some(tsch::ChartArchive::decode_from_slice(field.payload())?);
             break;
         }
     }
@@ -997,7 +997,7 @@ pub(crate) fn with_foreign_chart_series_style(source: &[u8]) -> TestResult<Vec<u
     let mut chart = None;
     for field in WireView::parse(&original, litchi_iwa_common::WireLimits::DEFAULT)?.fields() {
         if field.number() == CHART_EXTENSION_FIELD {
-            chart = Some(tsch::ChartArchive::decode(field.payload())?);
+            chart = Some(tsch::ChartArchive::decode_from_slice(field.payload())?);
             break;
         }
     }
@@ -1060,7 +1060,7 @@ pub(crate) fn with_duplicate_chart_reference(source: &[u8]) -> TestResult<Vec<u8
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("first sheet payload is missing"))?;
-        let mut sheet = tn::SheetArchive::decode(message.data.as_slice())?;
+        let mut sheet = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
         sheet.drawable_infos.push(reference(CHARTS[0]));
         message.data = sheet.encode_to_vec();
         object.archive_info.message_infos[0].length = u32::try_from(message.data.len())
@@ -1085,7 +1085,7 @@ pub(crate) fn with_single_rooted_sheet(source: &[u8]) -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("Numbers document payload is missing"))?;
-        let mut document = tn::DocumentArchive::decode(message.data.as_slice())?;
+        let mut document = tn::DocumentArchive::decode_from_slice(message.data.as_slice())?;
         document.sheets.truncate(1);
         message.data = document.encode_to_vec();
         object.archive_info.message_infos[0].length = u32::try_from(message.data.len())

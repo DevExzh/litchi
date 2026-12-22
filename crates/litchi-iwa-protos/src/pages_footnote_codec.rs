@@ -939,7 +939,7 @@ fn take_exact<'source>(
 
 #[cfg(test)]
 mod tests {
-    use prost::Message as _;
+    use buffa::Message as _;
 
     use super::*;
     use crate::{tsp, tswp};

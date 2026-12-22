@@ -22,12 +22,12 @@ use libfuzzer_sys::fuzz_target;
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsd, tsp};
 use litchi_keynote::{
     DrawableSelector, OpenOptions, Package, ReplySelector, SemanticLimits, SlideSelector,
     SourceLimits, slide::comment::transaction::DrawableSummary,
 };
-use prost::Message as _;
 
 use self::support::{
     MAX_ENTRY_BYTES, MAX_EXPANDED_BYTES, MAX_INPUT_BYTES, MAX_IWA_STREAM_BYTES, MAX_OBJECTS,
@@ -1120,7 +1120,9 @@ fn mutate_native_comment(source: &[u8], mutation: HostileMutation) -> Option<Vec
             else {
                 continue;
             };
-            let Ok(decoded) = tsd::CommentStorageArchive::decode(message.data.as_slice()) else {
+            let Ok(decoded) =
+                tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())
+            else {
                 continue;
             };
             for reply in &decoded.replies {
@@ -1201,9 +1203,7 @@ fn mutate_native_comment(source: &[u8], mutation: HostileMutation) -> Option<Vec
         message.data = payload;
         replacement = Some(
             SnappyStream::compress(
-                &archive
-                    .to_bytes(litchi_iwa_core::Limits::default())
-                    .ok()?,
+                &archive.to_bytes(litchi_iwa_core::Limits::default()).ok()?,
                 Default::default(),
             )
             .ok()?,
@@ -1251,7 +1251,9 @@ fn mutate_native_comment_header(source: &[u8]) -> Option<Vec<u8>> {
             else {
                 continue;
             };
-            let Ok(decoded) = tsd::CommentStorageArchive::decode(message.data.as_slice()) else {
+            let Ok(decoded) =
+                tsd::CommentStorageArchive::decode_from_slice(message.data.as_slice())
+            else {
                 continue;
             };
             for reply in &decoded.replies {
@@ -1271,7 +1273,9 @@ fn mutate_native_comment_header(source: &[u8]) -> Option<Vec<u8>> {
         if entry.name() != component {
             continue;
         }
-        let stream = SnappyStream::decompress(entry.data(), Default::default()).ok()?.into_bytes();
+        let stream = SnappyStream::decompress(entry.data(), Default::default())
+            .ok()?
+            .into_bytes();
         let archive = Archive::parse(&stream, Default::default()).ok()?;
         let object = archive.object(identifier)?;
         let header_offset = usize::try_from(object.header_offset).ok()?;

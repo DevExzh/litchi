@@ -8,12 +8,12 @@ use std::io;
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp};
 use litchi_keynote::{
     MovieSelector, Package, SlideSelector,
     slide::media::properties::Error as SlideMediaPropertiesError,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -351,7 +351,7 @@ fn caption_info_location(source: &[u8], movie_identifier: u64) -> TestResult<u64
                 .messages
                 .iter()
                 .find(|message| message.type_ == CAPTION_INFO_MESSAGE_TYPE)?;
-            let info = tsa::CaptionInfoArchive::decode(message.data.as_slice()).ok()?;
+            let info = tsa::CaptionInfoArchive::decode_from_slice(message.data.as_slice()).ok()?;
             (info.child_info_kind == Some(1)
                 && info.super_.super_.super_.parent.as_ref()?.identifier == movie_identifier)
                 .then_some(object.archive_info.identifier?)
@@ -382,7 +382,8 @@ fn with_extra_caption_style_reference(source: &[u8]) -> TestResult<Vec<u8>> {
         let object = archive
             .object_mut(identifier)
             .ok_or_else(|| io::Error::other("caption info object is missing"))?;
-        let info = tsa::CaptionInfoArchive::decode(object.messages[index].data.as_slice())?;
+        let info =
+            tsa::CaptionInfoArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         let style = info
             .super_
             .super_
@@ -402,7 +403,8 @@ fn with_wrong_caption_parent(source: &[u8]) -> TestResult<Vec<u8>> {
         let object = archive
             .object_mut(identifier)
             .ok_or_else(|| io::Error::other("caption info object is missing"))?;
-        let mut info = tsa::CaptionInfoArchive::decode(object.messages[index].data.as_slice())?;
+        let mut info =
+            tsa::CaptionInfoArchive::decode_from_slice(object.messages[index].data.as_slice())?;
         info.super_.super_.super_.parent = Some(reference(MOVIES[1]));
         object.messages[index].data = info.encode_to_vec();
         object.archive_info.message_infos[index].length =
@@ -422,7 +424,7 @@ fn with_wrong_caption_style_type(source: &[u8]) -> TestResult<Vec<u8>> {
         .iter()
         .find(|message| message.type_ == CAPTION_INFO_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("caption info message is missing"))?;
-    let info = tsa::CaptionInfoArchive::decode(message.data.as_slice())?;
+    let info = tsa::CaptionInfoArchive::decode_from_slice(message.data.as_slice())?;
     let style_identifier = info
         .super_
         .super_
@@ -474,7 +476,7 @@ fn add_private_style_witnesses(source: &[u8]) -> TestResult<Vec<u8>> {
         .ok_or_else(|| io::Error::other("movie message is missing"))?
         .data
         .clone();
-    let movie = tsd::MovieArchive::decode(movie_payload.as_slice())?;
+    let movie = tsd::MovieArchive::decode_from_slice(movie_payload.as_slice())?;
     let mut styles = Vec::new();
     for reference in [movie.super_.title, movie.super_.caption]
         .into_iter()
@@ -488,7 +490,7 @@ fn add_private_style_witnesses(source: &[u8]) -> TestResult<Vec<u8>> {
             .iter()
             .find(|message| message.type_ == CAPTION_INFO_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("movie text info message is missing"))?;
-        let info = tsa::CaptionInfoArchive::decode(info_message.data.as_slice())?;
+        let info = tsa::CaptionInfoArchive::decode_from_slice(info_message.data.as_slice())?;
         let style = info
             .super_
             .super_
@@ -526,7 +528,7 @@ fn movie_style_witnesses(source: &[u8]) -> TestResult<(Vec<u64>, Vec<u64>)> {
         .iter()
         .find(|message| message.type_ == MOVIE_MESSAGE_TYPE)
         .ok_or_else(|| io::Error::other("movie message is missing"))?;
-    let movie_archive = tsd::MovieArchive::decode(message.data.as_slice())?;
+    let movie_archive = tsd::MovieArchive::decode_from_slice(message.data.as_slice())?;
     let mut private_styles = Vec::new();
     for reference in [movie_archive.super_.title, movie_archive.super_.caption]
         .into_iter()
@@ -540,7 +542,7 @@ fn movie_style_witnesses(source: &[u8]) -> TestResult<(Vec<u64>, Vec<u64>)> {
             .iter()
             .find(|message| message.type_ == CAPTION_INFO_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("movie text info message is missing"))?;
-        let info = tsa::CaptionInfoArchive::decode(info_message.data.as_slice())?;
+        let info = tsa::CaptionInfoArchive::decode_from_slice(info_message.data.as_slice())?;
         let style = info
             .super_
             .super_

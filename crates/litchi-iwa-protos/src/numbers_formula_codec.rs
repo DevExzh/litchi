@@ -8,7 +8,7 @@ use crate::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
 
 const MAX_DEPTH: u32 = 32;
 /// The compatibility renderer historically accepted deeply nested thunk
-/// arrays through Prost's recursive message decoder.  Keep its ceiling
+/// arrays through Buffa's recursive message decoder.  Keep its ceiling
 /// independent from the compact evaluator's deliberately smaller depth.
 const MAX_RENDER_DEPTH: u32 = 256;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
@@ -358,7 +358,7 @@ fn category_archive_len(reference: FormulaWriteCategoryReference) -> Result<usiz
 }
 
 /// The `AST_category_ref` payload: `ASTCategoryReferenceArchive { 1:
-/// CategoryReferenceArchive }`, fields in the order Prost writes them.
+/// CategoryReferenceArchive }`, fields in the order Buffa writes them.
 fn category_payload(
     reference: FormulaWriteCategoryReference,
 ) -> Result<CategoryPayload, DecodeError> {
@@ -1832,8 +1832,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
 
 /// Execute a validated canonical formula plan with one fallible exact reserve.
 ///
-/// Production encoding is handwritten. Generated types are never materialized
-/// and Prost is not used; private Buffa lazy views independently cross-check
+/// Production encoding is handwritten. Private Buffa lazy views cross-check
 /// the completed borrowed bytes before they are returned.
 pub fn execute_formula_archive_plan(
     plan: FormulaWritePlan<'_, '_>,
@@ -4057,8 +4056,7 @@ fn decode_render_archive<V: FormulaRenderVisitor + ?Sized>(
     visitor: &mut V,
     emit: bool,
 ) -> Result<(), DecodeError> {
-    // Prost's compatibility path historically admitted the serialized
-    // default FormulaArchive.  Keep that exact empty-message behavior.
+    // The compatibility renderer accepts an empty FormulaArchive.
     if source.is_empty() {
         if emit {
             visitor.visit(FormulaRenderEvent::BeginArray { depth: 1 })?;
@@ -4291,7 +4289,7 @@ fn parse_render_node_fields<'source>(
             fields.present |= field_bit(field.number);
         }
         match field.number {
-            // `node_type` is a proto `int32`, not a `uint32`.  Prost casts
+            // `node_type` is a proto `int32`, not a `uint32`.  Buffa casts
             // sign-extended negative enum values back to `i32` and its enum
             // accessor then maps the unknown value to AdditionNode.  Retain
             // the low 32 bits here so that compatibility behavior is exact.
@@ -4622,7 +4620,7 @@ fn emit_render_node<V: FormulaRenderVisitor + ?Sized>(
         66 => FormulaRenderEvent::CategoryReference(payloads.category),
         67 => FormulaRenderEvent::ColonTract(payloads.colon.ok_or_else(malformed)?),
         _ => {
-            // `prost`'s generated enum accessor maps every unknown integer,
+            // The native enum accessor maps every unknown integer,
             // including zero, to the enum's default AdditionNode.
             FormulaRenderEvent::Binary(BinaryOperator::Add)
         },
@@ -6016,7 +6014,7 @@ fn decode_resolved_colon(
         }
     }
     // `preserve_rectangular` is an optional proto2 bool whose native default
-    // is true.  Prost therefore presents an omitted field and an explicit
+    // is true.  Buffa therefore presents an omitted field and an explicit
     // `true` identically; reject only an explicit false rather than requiring
     // a noncanonical physical field that native archives commonly omit.
     if preserve == Some(false) {
@@ -7640,7 +7638,7 @@ mod tests {
             let mut output = Vec::new();
             // 0x8000_0000 is neither a positive int32 nor a sign-extended
             // negative int32; the package envelope rejects this mid-range
-            // representation before Prost projection.
+            // representation before Buffa projection.
             varint(&mut output, 1, 0x8000_0000);
             output
         };
@@ -7891,12 +7889,12 @@ mod tests {
     }
 
     #[test]
-    fn raw_colon_tract_accepts_proto2_default_and_matches_prost_oracle() {
-        use prost::Message as _;
+    fn raw_colon_tract_accepts_proto2_default_and_matches_native_oracle() {
+        use buffa::Message as _;
 
         let source = local_colon_tract(false, false, false, false);
-        let oracle = crate::tsce::FormulaArchive::decode(source.as_slice())
-            .expect("native colon tract should decode through Prost oracle");
+        let oracle = crate::tsce::FormulaArchive::decode_from_slice(source.as_slice())
+            .expect("native colon tract should decode through Buffa oracle");
         assert_eq!(oracle.ast_node_array.ast_node.len(), 1);
         assert_eq!(
             oracle.ast_node_array.ast_node[0].ast_node_type(),
@@ -8688,13 +8686,13 @@ mod tests {
         assert!(ast.is_empty());
     }
 
-    /// A category reference is written exactly as the host's Prost compiler
+    /// A category reference is written exactly as the native encoder
     /// writes it, streams its two group-by-owner precedents, and reads back as
     /// an opaque, non-evaluable dependency operand.
     #[test]
-    fn writer_category_reference_matches_prost_host_shape() {
+    fn writer_category_reference_matches_native_host_shape() {
         use crate::{tsce, tsp};
-        use prost::Message as _;
+        use buffa::Message as _;
 
         let uuid = |lower: u64, upper: u64| tsp::Uuid { lower, upper };
         let category = FormulaWriteCategoryReference::new(
@@ -8739,7 +8737,7 @@ mod tests {
             execute_formula_archive_plan_with_visitor(plan, options, &mut precedents).unwrap();
         assert_eq!(precedents.0, [(13, 9, 1), (13, 1, 4)]);
 
-        let oracle = tsce::FormulaArchive::decode(output.as_slice()).unwrap();
+        let oracle = tsce::FormulaArchive::decode_from_slice(output.as_slice()).unwrap();
         let mut host = oracle.clone();
         host.ast_node_array.ast_node[0] = tsce::ast_node_array_archive::AstNodeArchive {
             ast_node_type: tsce::ast_node_array_archive::AstNodeType::CategoryRefNode as i32,

@@ -13,6 +13,7 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsch, tsd, tsk, tsp};
 use litchi_keynote::{
     ChartSelector, Package, Position, SlideSelector,
@@ -21,7 +22,6 @@ use litchi_keynote::{
     chart::legend::LimitKind as ChartLegendVisibilityLimitKind,
     chart::legend::Patch as ChartLegendVisibilityPatch,
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const UNRELATED_MEMBER: &str = "Index/Unrelated.iwa";

@@ -12,6 +12,7 @@ use std::{fmt::Debug, io, path::PathBuf, sync::Arc, thread};
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::{WireView, append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsk, tst};
 use litchi_numbers::cell::data_format::{
     Text,
@@ -24,7 +25,6 @@ use litchi_numbers::cell::data_format::{
 };
 use litchi_numbers::{At, Package, SheetSelector, TableSelector};
 use litchi_numbers_wire::{BncCell, CellDataFormatKind, StoredValue};
-use prost::Message as _;
 
 #[path = "support/table_cell_data_format_fixture.rs"]
 mod fixture;
@@ -236,7 +236,7 @@ fn native_fixture_cell(source: &[u8], row_index: u32, column: usize) -> TestResu
         .flat_map(|object| object.messages.iter())
         .find(|message| message.type_ == 6_002)
         .ok_or_else(|| io::Error::other("native Tile message is missing"))?;
-    let tile = tst::Tile::decode(message.data.as_slice())?;
+    let tile = tst::Tile::decode_from_slice(message.data.as_slice())?;
     let row = tile
         .row_infos
         .iter()
@@ -302,7 +302,7 @@ fn native_fixture_format_type(source: &[u8], key: u32) -> TestResult<u32> {
             .flat_map(|object| object.messages.iter())
             .filter(|message| message.type_ == 6_005)
         {
-            let Ok(list) = tst::TableDataList::decode(message.data.as_slice()) else {
+            let Ok(list) = tst::TableDataList::decode_from_slice(message.data.as_slice()) else {
                 continue;
             };
             if list.list_type != tst::table_data_list::ListType::Format as i32 {
@@ -456,7 +456,9 @@ fn text_converted_0x81_requires_and_preserves_generic_number_reference() -> Test
     assert_eq!(
         fixture::format_payload_by_key(&source, fixture::SECOND_FORMAT_KEY)
             .ok()
-            .and_then(|payload| tsk::FormatStructArchive::decode(payload.as_slice()).ok())
+            .and_then(
+                |payload| tsk::FormatStructArchive::decode_from_slice(payload.as_slice()).ok()
+            )
             .and_then(|format| format.format_type),
         Some(fixture::NATIVE_NUMBER_FORMAT_TYPE)
     );
@@ -836,7 +838,7 @@ fn text_rewrite_preserves_unknown_format_wire_and_member_locality() -> TestResul
             "unknown field {field_number} was not retained"
         );
     }
-    let decoded = tsk::FormatStructArchive::decode(target_nested.as_slice())?;
+    let decoded = tsk::FormatStructArchive::decode_from_slice(target_nested.as_slice())?;
     assert_eq!(decoded.format_type, Some(fixture::NATIVE_TEXT_FORMAT_TYPE));
     assert_exact_locality(&hostile, &target)?;
     assert_non_format_bnc_bytes(&hostile, &target)?;

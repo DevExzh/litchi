@@ -17,6 +17,7 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tsp, tst};
 use litchi_numbers::{
     Package,
@@ -26,7 +27,6 @@ use litchi_numbers::{
         sort::{ColumnIndex, Direction, Order, Rule, Scope},
     },
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -64,7 +64,7 @@ fn reference(identifier: u64) -> tsp::Reference {
 }
 
 fn table_one_model(data: &[u8]) -> bool {
-    tst::TableModelArchive::decode(data).is_ok_and(|model| model.table_name == "Table 1")
+    tst::TableModelArchive::decode_from_slice(data).is_ok_and(|model| model.table_name == "Table 1")
 }
 
 fn rewrite_native_table_model(
@@ -486,7 +486,7 @@ fn empty_marker_reads_none_and_clear_preserves_scope_unknowns_tracker_and_locali
         .first()
         .ok_or_else(|| std::io::Error::other("clear removed native empty marker"))?;
     let sort = (*sort).to_vec();
-    let native = tst::TableSortOrderArchive::decode(sort.as_slice())?;
+    let native = tst::TableSortOrderArchive::decode_from_slice(sort.as_slice())?;
     assert_eq!(native.r#type, Scope::SelectedRows.native_value());
     assert!(native.rules.is_empty());
     assert!(sort.windows(2).any(|window| window == [0x80, 0x00]));

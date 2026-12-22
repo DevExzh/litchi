@@ -1,7 +1,7 @@
 use litchi_core::Position;
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsk, tsp};
-use prost::Message as _;
 
 use super::{Error, LimitKind, Package, production_test_attempt};
 
