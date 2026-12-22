@@ -320,7 +320,7 @@ fn header_footer_text(
     parse_header_footer(data, record_type)
 }
 
-fn parse_header_footer(data: &[u8], record_type: u16) -> Result<String> {
+pub(crate) fn parse_header_footer(data: &[u8], record_type: u16) -> Result<String> {
     if data.is_empty() {
         return Ok(String::new());
     }
