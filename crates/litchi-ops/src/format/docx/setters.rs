@@ -230,6 +230,8 @@ pub(crate) fn replayable_property(
 /// variants are applied inside `Edit::format_paragraph` or `Edit::format_run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Setter {
+    /// A writable root theme property, staged by the theme group.
+    Theme,
     ParagraphText,
     ParagraphBorder(ParagraphEdge),
     ParagraphShadingFill,

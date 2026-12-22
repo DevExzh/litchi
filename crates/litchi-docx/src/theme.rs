@@ -3,6 +3,7 @@
     reason = "items remain grouped by OOXML schema family and package lifecycle"
 )]
 use crate::error::{Error, Result};
+use litchi_drawingml::theme::Palette;
 /// Theme support for Word documents.
 ///
 /// Themes define the color scheme, fonts, and effects used in a document.
@@ -182,6 +183,80 @@ fn parse_theme_element(
 impl Default for Theme {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ECMA-376 Part 1 §20.1.6. Follow the main document's Theme relationship,
+// including Strict packages and producers using a different part name.
+// Relationship iteration is unordered. For duplicate links, read and
+// update the valid internal target with the lexicographically first ID.
+pub(crate) fn target(
+    rels: &litchi_opc::Relationships,
+    is_theme: impl Fn(&litchi_opc::PackURI) -> Result<bool>,
+) -> Result<Option<litchi_opc::PackURI>> {
+    use litchi_opc::constants::relationship_type::THEME;
+    const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/theme";
+    let mut selected = None;
+    for rel in rels
+        .iter()
+        .filter(|r| !r.is_external() && matches!(r.reltype(), THEME | STRICT))
+    {
+        let uri = rel.target_partname()?;
+        match is_theme(&uri) {
+            Ok(true) => {
+                if selected.as_ref().is_none_or(|(id, _)| rel.r_id() < *id) {
+                    selected = Some((rel.r_id(), uri));
+                }
+            },
+            Ok(false) | Err(Error::Opc(litchi_opc::OpcError::PartNotFound(_))) => {},
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(selected.map(|(_, uri)| uri))
+}
+
+pub(crate) fn theme_target(opc: &litchi_opc::OpcPackage) -> Result<Option<litchi_opc::PackURI>> {
+    target(opc.main_document_part()?.rels(), |uri| {
+        Ok(opc
+            .get_part(uri)?
+            .content_type()
+            .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_THEME))
+    })
+}
+
+pub(crate) fn updated_schemes(
+    source: &[u8],
+    colors: &Palette,
+    fonts: &litchi_drawingml::theme::FontSet,
+) -> Result<Option<Vec<u8>>> {
+    use litchi_drawingml::theme::codec::{self, Limits};
+    let limits = Limits::DEFAULT;
+    let current = codec::read_with_format_scheme(source, limits)?.0;
+    let mut updated = None;
+    if current.colors != *colors {
+        updated = Some(codec::replace_rgb_slots(source, colors, limits)?);
+    }
+    if current.fonts != *fonts {
+        updated = Some(codec::replace_typefaces(
+            updated.as_deref().unwrap_or(source),
+            fonts,
+            limits,
+        )?);
+    }
+    Ok(updated)
+}
+
+impl crate::Package {
+    /// The existing main-document theme part, if present.
+    ///
+    /// # Errors
+    /// Returns an error for an unreadable theme relationship.
+    pub fn theme_xml(&self) -> Result<Option<std::sync::Arc<Vec<u8>>>> {
+        let opc = self.opc_package();
+        let Some(uri) = theme_target(opc)? else {
+            return Ok(None);
+        };
+        Ok(Some(opc.get_part(&uri)?.blob_arc()))
     }
 }
 
