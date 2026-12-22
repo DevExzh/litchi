@@ -1754,9 +1754,9 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     // row would also split the consecutive cell writes into separate edits.
     #[cfg(feature = "ods")]
     if let Some(node) = sheet.as_ods()
-        && node.dump_omits_layout()?
+        && let Some(skipped) = node.omitted_sheet_properties()?
     {
-        out.skip_sheet_format(index, "ODS row and column layout");
+        out.skip_sheet_format(index, skipped);
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet

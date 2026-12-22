@@ -14,10 +14,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
 - `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
+- ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
 - ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
 - XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
+- Binary PowerPoint users can name slides, edit solid master backgrounds, add unattached connectors and read connector endpoints, picture IDs and embedded theme fonts. The `/theme` read now reports values shared across slide masters and overriding slides. Corrected colors and scheme names come from the active palette, ignoring alternate palettes. Legacy scheme colors are editable in decks without embedded themes or color maps.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
