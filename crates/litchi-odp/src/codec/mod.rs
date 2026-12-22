@@ -17,3 +17,10 @@ pub fn slide_texts_with_line_breaks(
 ) -> litchi_core::Result<Vec<String>> {
     Parser::slide_texts_with_line_breaks(content_xml, styles_xml)
 }
+
+/// Text collected during a slide scan, before the parsed shapes are released.
+#[derive(Default)]
+pub(crate) struct SlideTexts {
+    pub(crate) values: Vec<String>,
+    pub(crate) has_pictures: bool,
+}

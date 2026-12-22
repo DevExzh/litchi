@@ -1620,6 +1620,72 @@ impl<'a> EmbeddedObject<'a> {
     }
 }
 
+/// Cell positions with an explicit column default. The index is built only
+/// when a cell without a cell or row style needs the fallback.
+pub(super) fn column_defaults(body: Body<'_>) -> Vec<(u32, Range<usize>)> {
+    let mut defaults = Vec::new();
+    if !body.content().contains("default-cell-style-name") {
+        return defaults;
+    }
+    let Ok(parts) = Parts::build(body) else {
+        return defaults;
+    };
+    for table in body.nodes().filter(|n| n.kind() == Kind::Table) {
+        let start = body.data(table.id()).start;
+        let mut columns = Vec::new();
+        let mut end = 0usize;
+        for col in parts.columns[parts.columns.partition_point(|c| c.table < start)..]
+            .iter()
+            .take_while(|c| c.table == start)
+        {
+            end = end.saturating_add(col.repeat as usize);
+            let tag = col.span.tag();
+            let default = attribute(
+                &body.content()[tag.clone()],
+                body.prefixes(),
+                Ns::Table,
+                "default-cell-style-name",
+            )
+            .map(|_| tag);
+            columns.push((end, default));
+        }
+        if columns.iter().all(|(_, v)| v.is_none()) {
+            continue;
+        }
+        for row in table.children().filter(|n| n.kind() == Kind::Row) {
+            let mut pos = 0usize;
+            let mut covered = 0usize;
+            for cell in row.children() {
+                let repeat = |a| {
+                    cell.attribute(a)
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .max(1)
+                };
+                let count = repeat(super::Attribute::ColumnsRepeated);
+                if cell.kind() == Kind::CoveredCell {
+                    pos = pos.saturating_add(count.saturating_sub(covered));
+                    covered = covered.saturating_sub(count);
+                } else if cell.kind() == Kind::Cell {
+                    let Some((_, tag)) =
+                        columns.get(columns.partition_point(|(end, _)| *end <= pos))
+                    else {
+                        break;
+                    };
+                    if let Some(tag) = tag {
+                        defaults.push((cell.id().0, tag.clone()));
+                    }
+                    let span = repeat(super::Attribute::ColumnsSpanned);
+                    pos = pos.saturating_add(count.saturating_mul(span));
+                    covered = count.saturating_mul(span - 1);
+                }
+            }
+        }
+    }
+    defaults.sort_unstable_by_key(|(id, _)| *id);
+    defaults
+}
+
 /// One column of a body table (`table:table-column`).
 #[derive(Clone, Copy)]
 pub struct Column<'a> {
@@ -1663,28 +1729,12 @@ impl<'a> Column<'a> {
     /// (`style:table-column-properties`).
     #[must_use]
     pub fn width(self) -> Option<Cow<'a, str>> {
-        let name = self.style_name()?;
-        let body = self.view.body;
-        let style = body
-            .automatic_style(&name)
-            .or_else(|| body.common_style(&name))?;
-        let (source, prefixes) = style.source();
-        let declaration = &source[style.data().start as usize..style.data().end as usize];
-        let mut cursor = 0;
-        while let Some(found) = declaration[cursor..].find('<') {
-            let start = cursor + found;
-            let end = xml::tag_end(declaration.as_bytes(), start)?;
-            let tag = &declaration[start..end];
-            if prefixes.is(
-                xml::tag_name(tag).as_bytes(),
-                Ns::Style,
-                "table-column-properties",
-            ) {
-                return attribute(tag, prefixes, Ns::Style, "column-width");
-            }
-            cursor = end;
-        }
-        None
+        self.view.body.table_attribute(
+            &self.style_name()?,
+            "table-column",
+            Ns::Style,
+            "column-width",
+        )
     }
 
     /// The byte range of the declaration in `content.xml`.
