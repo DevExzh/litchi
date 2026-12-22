@@ -224,6 +224,10 @@ impl<'a> Offsets<'a> {
     }
 }
 
+fn reserved(value: Result<char, std::char::DecodeUtf16Error>) -> bool {
+    matches!(value, Err(_) | Ok('\u{fffc}' | '\u{e}' | '\u{4}'))
+}
+
 pub(super) fn decode_text_plan<'m>(
     source: &[u8],
     range: &Range<usize>,
@@ -323,8 +327,8 @@ pub(super) fn decode_text_plan<'m>(
             if !inserted
                 .clone()
                 .eq(first.get_or_insert_with(|| inserted.clone()).clone())
-                || char::decode_utf16(before.by_ref().take(span.len())).any(|c| c.is_err())
-                || char::decode_utf16(after.by_ref().take(width)).any(|c| c.is_err())
+                || char::decode_utf16(before.by_ref().take(span.len())).any(reserved)
+                || char::decode_utf16(after.by_ref().take(width)).any(reserved)
             {
                 return Err(invalid("invalid match or replacement boundaries"));
             }

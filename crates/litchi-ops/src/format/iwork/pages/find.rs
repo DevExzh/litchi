@@ -130,13 +130,13 @@ pub(in crate::format::iwork) fn find(
                     .map_err(error)?;
                 // Aliased templates expose one physical header. Count it
                 // only when the original storage is still present.
-                if edit.before().map_err(error)? != before {
+                if edit.original_text().map_err(error)? != before {
                     continue;
                 }
                 let Some(change) = search.rewrite(before)? else {
                     continue;
                 };
-                commit_text!(chain, change, error, Ok(edit), set);
+                commit_text!(chain, change, error, Ok(edit), set_replacements);
             },
             "table" | "row" | "footnotes" | "endnotes" => nodes.extend(node.child_nodes()),
             "cell" => {

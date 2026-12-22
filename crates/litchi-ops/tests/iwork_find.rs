@@ -280,6 +280,22 @@ mod page_numbers {
         let after = replace(&file, "/body", 1);
         assert_eq!(text(&after, "/body/p[1]"), "aa 🦀 bb tail");
     }
+    #[test]
+    fn page_number_moves_with_footer_text() {
+        let target = Target::HeaderFooter(litchi_pages::HeaderFooterSelector::index(
+            0,
+            litchi_pages::Template::First,
+            litchi_pages::Kind::Footer,
+            1,
+        ));
+        let file = numbered(target);
+        let after = replace(&file, "/section[1]/footer[2]", 2);
+        let package = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            package.number_attachments(target).unwrap()[0].position(),
+            TextPosition::from_utf16_index(3).unwrap()
+        );
+    }
 }
 
 #[cfg(feature = "pages")]
