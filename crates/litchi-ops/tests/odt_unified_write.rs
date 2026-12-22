@@ -1749,3 +1749,31 @@ fn table_add_survives_an_empty_interior_border_edit() {
         Some("1")
     );
 }
+
+#[test]
+fn flat_header_and_content_edits_keep_style_references_through_undo() {
+    use litchi_ops::Key;
+    let source = one_cell("", "<text:p>cell</text:p>");
+    let before = source.to_bytes().unwrap();
+    let commit = source
+        .edit(|tx| {
+            tx.set(TABLE, props! {Key::wire("width") => "5cm"})?;
+            tx.set(CELL, props! {Key::wire("text") => "changed"})?;
+            tx.set(
+                ROW,
+                props! {Key::wire("header") => true, Key::wire("height") => "12pt"},
+            )?;
+            tx.set(TABLE, props! {Key::wire("align") => "left"})?;
+            tx.set(CELL, props! {Key::wire("fill") => "#FFCC00"})?;
+            Ok(())
+        })
+        .unwrap();
+    flat_xml(commit.file());
+    let saved = reopen(commit.file());
+    assert_eq!(prop(&saved, ROW, "header").as_deref(), Some("true"));
+    assert_eq!(prop(&saved, ROW, "height").as_deref(), Some("12pt"));
+    assert_eq!(prop(&saved, CELL, "fill").as_deref(), Some("#FFCC00"));
+    assert_eq!(text(&saved, CELL), "changed");
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), before);
+}

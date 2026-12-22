@@ -545,7 +545,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return set_parts(file, &nodes, &props, limits);
     }
     let body = file.body()?;
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     let mut operations = 0usize;
     let mut staged_bytes = 0usize;
     for node in &nodes {
@@ -743,7 +743,7 @@ fn set_parts(
             "an ODT set cannot combine part targets with body elements",
         ));
     }
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     let mut operations = 0usize;
     let mut lists: Vec<(NodeId, TabList, TabList)> = Vec::new();
     let mut ruby_bytes = 0usize;
@@ -857,7 +857,7 @@ fn add_tab(
         .take_while(|(held, _)| held.unwrap_or(i64::MAX) < position.unwrap_or(0))
         .count();
     list.insert(ordinal, stop);
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     stage_tabs(&mut edit, lists)?;
     let commit = finish(file, edit, operations.max(1), limits)?;
     Ok((commit, child_path(parent, Kind::Tab, ordinal)))
@@ -894,7 +894,7 @@ fn remove_tabs(file: &Odt, nodes: &[Node<'_>], limits: &SemanticLimits) -> Resul
         targets.len(),
         limits.max_operations(),
     )?;
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     stage_tabs(&mut edit, lists)?;
     finish(file, edit, targets.len(), limits)
 }
@@ -1372,7 +1372,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     edit.insert(Location::new(parent_id, placement), &new)
         .map_err(staging_error)?;
     let commit = finish(file, edit, 1, limits)?;
@@ -1444,7 +1444,7 @@ pub(crate) fn remove_with_limits<'p>(
         ));
     }
     bound(LimitKind::Operations, nodes.len(), limits.max_operations())?;
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     for node in &nodes {
         let id = node.id().filter(|id| *id != NodeId::BODY).ok_or_else(|| {
             refusal(
@@ -1510,7 +1510,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         Some(id),
     )?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     edit.relocate(
         id,
         Location::new(parent.id().unwrap_or(NodeId::BODY), placement),
@@ -1530,7 +1530,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     let left = body_node(file, &left)?;
     let right = body_node(file, &right)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
-    let mut edit = file.package()?.edit();
+    let mut edit = file.body_edit()?;
     edit.swap(
         left.id().unwrap_or(NodeId::BODY),
         right.id().unwrap_or(NodeId::BODY),
