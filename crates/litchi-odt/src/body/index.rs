@@ -73,8 +73,11 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         })?),
     };
     let mut automatic_names = Vec::new();
-    for (index, style) in builder.styles.iter().enumerate() {
+    for (index, style) in builder.styles.iter_mut().enumerate() {
         let tag = &content[style.start as usize..style.open_end as usize];
+        style.family = super::names::Family::from_name(
+            attribute(tag, &builder.prefixes, Ns::Style, "family").as_deref(),
+        );
         if let Some(name) = attribute(tag, &builder.prefixes, Ns::Style, "name") {
             automatic_names.push((name.into_owned().into_boxed_str(), index as u32));
         }
@@ -94,8 +97,11 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             &mut styles_out,
             &mut common_insert,
         )?;
-        for (index, style) in styles_out.iter().enumerate().skip(first) {
+        for (index, style) in styles_out.iter_mut().enumerate().skip(first) {
             let tag = &styles_xml[style.start as usize..style.open_end as usize];
+            style.family = super::names::Family::from_name(
+                attribute(tag, &style_prefixes, Ns::Style, "family").as_deref(),
+            );
             if let Some(name) = attribute(tag, &style_prefixes, Ns::Style, "name") {
                 common_names.push((name.into_owned().into_boxed_str(), index as u32));
             }
@@ -110,6 +116,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         automatic_names,
         common_names,
         common_insert,
+        display_names: Default::default(),
         column_defaults: Default::default(),
         automatic_insert,
         shared_automatic,
@@ -313,6 +320,8 @@ impl Builder<'_> {
             (Ns::Style, b"style") if matches!(self.stack.last(), Some(Open::AutomaticStyles)) => {
                 let index = self.styles.len() as u32;
                 self.styles.push(StyleData {
+                    effective: Default::default(),
+                    family: super::names::Family::Other,
                     part: StylePart::Automatic,
                     start,
                     open_end: end,
@@ -518,6 +527,8 @@ fn common_styles(
                     },
                     Some((Ns::Style, b"style")) if in_styles && depth == 2 => {
                         out.push(StyleData {
+                            effective: Default::default(),
+                            family: super::names::Family::Other,
                             part: StylePart::Common,
                             start,
                             open_end: end,

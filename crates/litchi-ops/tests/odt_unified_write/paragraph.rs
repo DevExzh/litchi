@@ -168,3 +168,23 @@ fn first_flat_automatic_style_keeps_undo_and_missing_namespaces() {
     let undo = edit.patch().inverse().apply(edit.file()).unwrap();
     assert_eq!(undo.to_bytes().unwrap(), source);
 }
+
+#[test]
+fn a_style_and_its_paragraph_see_sequential_layout_changes() {
+    let file = flat();
+    let edit = file
+        .edit(|tx| {
+            tx.set(STYLE, props! {Key::wire("shading")=>"#000000"})?;
+            tx.set(P, props! {Key::wire("shading")=>"#DDEEFF"})?;
+            tx.set("/styles/Blank", props! {Key::wire("padding.top")=>"2pt"})?;
+            Ok(())
+        })
+        .unwrap();
+    let result = reopen(edit.file());
+    assert_eq!(prop(&result, STYLE, "shading").as_deref(), Some("#000000"));
+    assert_eq!(prop(&result, P, "shading").as_deref(), Some("#DDEEFF"));
+    assert_eq!(
+        prop(&result, "/styles/Blank", "padding.top").as_deref(),
+        Some("2pt")
+    );
+}

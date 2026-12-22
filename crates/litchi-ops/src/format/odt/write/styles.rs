@@ -11,15 +11,12 @@ use super::{
 use litchi_odt::body::{Body, NamedStyleEdit, NamedStyleUpdate, Style};
 
 #[cold]
-fn resolve(body: Body<'_>, family: &str, key: &str) -> Option<String> {
-    body.common_style_in(family, key)
-        .or_else(|| {
-            body.common_styles().find(|s| {
-                s.family().as_deref() == Some(family) && s.display_name().as_deref() == Some(key)
-            })
-        })
-        .and_then(Style::name)
-        .map(|id| id.into_owned())
+fn resolve(body: Body<'_>, family: &str, key: &str) -> Result<Option<String>> {
+    let (style, count) = body.common_matches(key, Some(family), false);
+    if count > 1 {
+        return Err(refusal(Code::InvalidValue, "ambiguous ODT style reference"));
+    }
+    Ok(style.and_then(Style::name).map(|id| id.into_owned()))
 }
 
 pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<String> {
@@ -31,7 +28,7 @@ pub(super) fn application(body: Body<'_>, name: &str, kind: Kind) -> Result<Stri
     if body.style_in_family(name, family).is_some() {
         return Ok(name.to_owned());
     }
-    if let Some(id) = resolve(body, family, name) {
+    if let Some(id) = resolve(body, family, name)? {
         return Ok(id);
     }
     super::check_style(body, name, kind)?;
@@ -94,31 +91,7 @@ pub(super) fn add(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let family = match add_text(props, "type")?.as_deref() {
-        None => "paragraph",
-        Some(t) if t.eq_ignore_ascii_case("paragraph") => "paragraph",
-        Some(t) if t.eq_ignore_ascii_case("character") => "text",
-        _ => {
-            return Err(
-                refusal(Code::InvalidValue, "expected paragraph or character")
-                    .with_property_wire("type"),
-            );
-        },
-    };
-    let id = match add_text(props, "id")? {
-        Some(id) => id,
-        None => add_text(props, "name")?
-            .ok_or_else(|| super::missing("name", "a style needs an ID or name"))?
-            .replace(' ', "_20_"),
-    };
-    let body = file.body()?;
-    if body.common_style_in(family, &id).is_some() {
-        return Err(refusal(
-            Code::DuplicateName,
-            "an ODT style with this ID and family already exists",
-        ));
-    }
-    let changes = update(body, family, &id, None, props, limits)?;
+    let (family, id, changes) = prepare_add(file, props, limits)?;
     let prepared;
     let source = if let Some(flat) = file.flat()
         && let Some(expanded) = flat.with_style_container().map_err(super::core_error)?
@@ -207,7 +180,7 @@ fn update(
                 let target = if label == id {
                     label
                 } else {
-                    resolve(body, family, &label).ok_or_else(|| {
+                    resolve(body, family, &label)?.ok_or_else(|| {
                         refusal(Code::InvalidValue, "missing style in this family")
                             .with_property_wire(key)
                     })?
@@ -236,14 +209,8 @@ fn update(
                 let height = if let Ok(factor) =
                     raw.strip_suffix(['x', 'X']).unwrap_or(raw).parse::<f64>()
                 {
-                    let percent = factor * 100.0;
-                    let rounded = percent.round();
-                    let percent = if (percent - rounded).abs() <= f64::EPSILON * percent.abs() {
-                        rounded
-                    } else {
-                        percent
-                    };
-                    format!("{percent}%")
+                    // Avoid exposing the rounding error of binary multiplication in XML.
+                    format!("{:.12}%", factor * 100.0)
                 } else {
                     value
                 };
@@ -263,7 +230,8 @@ fn update(
                 formatting.push(crate::Key::wire("subscript"), position == "subscript");
             },
             31 => match coerce(value, property.ty, key)? {
-                Some(Coerced::Int(level @ 0..=9)) => change.outline = Some(level as u8 + 1),
+                Some(Coerced::Int(9)) => change.outline = Some(0),
+                Some(Coerced::Int(level @ 0..=8)) => change.outline = Some(level as u8 + 1),
                 _ => {
                     return Err(
                         refusal(Code::OutOfRange, "outlineLvl must be between 0 and 9")
@@ -278,6 +246,16 @@ fn update(
     let staged = translate(Kind::Paragraph, &formatting, body, None)?;
     change.text = staged.text_properties;
     change.paragraph.merge(&staged.paragraph_properties);
+    if change.display_name.is_some() || held.is_none() {
+        let name = change.display_name.as_deref().unwrap_or(id);
+        let (other, count) = body.common_matches(name, Some(family), true);
+        if count > 1 || other.is_some_and(|s| held.is_none_or(|h| h.ordinal() != s.ordinal())) {
+            return Err(refusal(
+                Code::DuplicateName,
+                "the ODT style display name is already in use",
+            ));
+        }
+    }
     Ok(change)
 }
 
@@ -309,4 +287,85 @@ pub(crate) fn replayable(key: &str, value: &crate::node::Value<'_>) -> bool {
         },
         _ => true,
     }
+}
+
+#[cold]
+pub(super) fn prepare_add(
+    file: &Odt,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(&'static str, String, NamedStyleUpdate)> {
+    let family = match add_text(props, "type")?.as_deref() {
+        None => "paragraph",
+        Some(t) if t.eq_ignore_ascii_case("paragraph") => "paragraph",
+        Some(t) if t.eq_ignore_ascii_case("character") => "text",
+        _ => {
+            return Err(
+                refusal(Code::InvalidValue, "expected paragraph or character")
+                    .with_property_wire("type"),
+            );
+        },
+    };
+    let id = match add_text(props, "id")? {
+        Some(id) => id,
+        None => add_text(props, "name")?
+            .ok_or_else(|| super::missing("name", "a style needs an ID or name"))?
+            .replace(' ', "_20_"),
+    };
+    let body = file.body()?;
+    if body.common_style_in(family, &id).is_some() {
+        return Err(refusal(
+            Code::DuplicateName,
+            "an ODT style with this ID and family already exists",
+        ));
+    }
+    let changes = update(body, family, &id, None, props, limits)?;
+    Ok((family, id, changes))
+}
+
+pub(crate) struct Set {
+    pub(super) ordinal: usize,
+    pub(super) family: &'static str,
+    pub(super) id: String,
+    pub(super) changes: NamedStyleUpdate,
+    pub(super) bytes: usize,
+}
+
+#[cold]
+pub(super) fn plan(
+    file: &Odt,
+    style: Style<'_>,
+    props: &Props<'_>,
+) -> Result<Option<super::Planned>> {
+    let family = match style.family().as_deref() {
+        Some("text") => "text",
+        Some("paragraph") => "paragraph",
+        _ => return Ok(None),
+    };
+    let Some(id) = style.name() else {
+        return Ok(None);
+    };
+    let changes = update(
+        file.body()?,
+        family,
+        &id,
+        Some(style),
+        props,
+        &SemanticLimits::default(),
+    )?;
+    if changes.parent.is_some() || changes.display_name.is_some() {
+        return Ok(None);
+    }
+    let bytes = props
+        .iter()
+        .fold(size_of::<NamedStyleUpdate>(), |bytes, (_, value)| {
+            bytes.saturating_add(value.as_text().map_or(0, str::len))
+        });
+    Ok(Some(super::Planned::Style(Box::new(Set {
+        ordinal: style.ordinal(),
+        family,
+        id: id.into_owned(),
+        changes,
+        bytes,
+    }))))
 }

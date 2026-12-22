@@ -66,6 +66,10 @@ pub(super) fn equal(
     let current = held.as_scalar();
     v.with_coerced(ty, |value| {
         Ok(match (value, current) {
+            (Some(Scalar::Length(new)), Scalar::Length(old)) if new.emu() % 127 == 0 => {
+                use crate::value::LengthStyle;
+                new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
+            },
             (Some(Scalar::Text(text)), Scalar::List(items)) => text
                 .split(',')
                 .map(str::trim)

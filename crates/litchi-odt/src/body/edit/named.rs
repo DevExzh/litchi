@@ -9,7 +9,7 @@ use quick_xml::{Reader, events::Event};
 use std::borrow::Cow;
 
 /// Changes to one common style. Absent properties keep their source values.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct NamedStyleUpdate {
     /// Human-readable name, independent of the identifier used by references.
@@ -18,7 +18,7 @@ pub struct NamedStyleUpdate {
     pub parent: Option<String>,
     /// Following paragraph style identifier.
     pub next: Option<String>,
-    /// Default outline level, numbered from one.
+    /// Default outline level from one to ten, or zero for body text.
     pub outline: Option<u8>,
     /// Horizontal writing direction.
     pub right_to_left: Option<bool>,
@@ -111,10 +111,10 @@ impl BodyEdits {
             },
             (NamedStyleEdit::Set(u), Some(_)) => u,
             (NamedStyleEdit::Remove, Some(style)) => {
-                for source in [body.content, body.styles] {
-                    if referenced(source, family, name)? {
-                        return Err(invalid("the ODT style is still referenced"));
-                    }
+                if referenced(body.content, family, name, None)?
+                    || referenced(body.styles, family, name, Some(style.data().start as usize))?
+                {
+                    return Err(invalid("the ODT style is still referenced"));
                 }
                 self.named_splices.push(Splice {
                     range: style.data().start as usize..style.data().end as usize,
@@ -137,8 +137,8 @@ impl BodyEdits {
         {
             return Err(invalid("a character style cannot set paragraph properties"));
         }
-        if update.outline.is_some_and(|v| !(1..=10).contains(&v)) {
-            return Err(invalid("expected an outline level from 1 to 10"));
+        if update.outline.is_some_and(|v| v > 10) {
+            return Err(invalid("expected an outline level from 0 to 10"));
         }
         update.text.validate()?;
         update.paragraph.validate()?;
@@ -176,7 +176,12 @@ impl BodyEdits {
             root.push((Ns::Style, "next-style-name", Some(next.clone())));
         }
         if let Some(level) = update.outline {
-            root.push((Ns::Style, "default-outline-level", Some(level.to_string())));
+            let value = if level == 0 {
+                String::new()
+            } else {
+                level.to_string()
+            };
+            root.push((Ns::Style, "default-outline-level", Some(value)));
         }
         let mut text = update.text.attributes();
         let mut paragraph = update.paragraph.attributes();
@@ -304,40 +309,49 @@ impl BodyEdits {
             p.push_name(&mut tag, Ns::Style, "style");
             tag.push('>');
             super::layout::declare(&mut tag, p);
-            let mut bytes = format!("{}{insert}{}", rewrite_tag(&tag, p, &root), end_tag(&tag));
-            let range = match body
-                .tree
-                .common_insert
-                .ok_or_else(|| invalid("missing ODT styles part"))?
-            {
-                AutomaticInsert::Before(at) => at as usize..at as usize,
-                AutomaticInsert::Expand(a, b) => {
-                    let range = a as usize..b as usize;
-                    let tag = &body.styles[range.clone()];
-                    bytes = format!("{}{bytes}{}", open_form(tag), end_tag(tag));
-                    range
-                },
-                AutomaticInsert::Create(at) => {
-                    let o = p.prefix(Ns::Office);
-                    bytes = format!("<{o}:styles>{bytes}</{o}:styles>");
-                    at as usize..at as usize
-                },
-            };
-            edits.push(Splice {
-                range,
-                bytes,
-                start_tag: false,
-            });
+            if body.tree.common_insert.is_none() {
+                return Err(invalid("missing ODT styles part"));
+            }
+            self.named_inserts.push_str(&rewrite_tag(&tag, p, &root));
+            self.named_inserts.push_str(&insert);
+            self.named_inserts.push_str(&end_tag(&tag));
         }
         self.named_splices.extend(edits);
         Ok(())
     }
 }
 
+pub(super) fn insert(body: Body<'_>, mut bytes: String) -> Result<Splice> {
+    let p = &body.tree.style_prefixes;
+    let range = match body
+        .tree
+        .common_insert
+        .ok_or_else(|| invalid("missing ODT styles part"))?
+    {
+        AutomaticInsert::Before(at) => at as usize..at as usize,
+        AutomaticInsert::Expand(a, b) => {
+            let range = a as usize..b as usize;
+            let tag = &body.styles[range.clone()];
+            bytes = format!("{}{bytes}{}", open_form(tag), end_tag(tag));
+            range
+        },
+        AutomaticInsert::Create(at) => {
+            let o = p.prefix(Ns::Office);
+            bytes = format!("<{o}:styles>{bytes}</{o}:styles>");
+            at as usize..at as usize
+        },
+    };
+    Ok(Splice {
+        range,
+        bytes,
+        start_tag: false,
+    })
+}
+
 // References also occur outside the visible body, including master pages,
 // list levels, conditional styles and tracked changes.
 #[cold]
-fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
+fn referenced(source: &str, family: &str, name: &str, declaration: Option<usize>) -> Result<bool> {
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
     loop {
@@ -353,18 +367,53 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
                 let end = offsets.position(reader.buffer_position())?;
                 for (key, raw) in xml::attributes(&source[start..end]) {
                     let key = xml::tag_name_local(key.as_bytes());
-                    if key == b"family" {
-                        owner = Some(xml::unescape(raw));
-                    } else if key.ends_with(b"style-name") || key == b"class-names" {
-                        if xml::unescape(raw).split_whitespace().any(|v| v == name) {
-                            match (key, kind.as_ref()) {
-                                (b"style-name" | b"class-names", b"p" | b"h")
-                                    if family != "paragraph" => {},
-                                (b"style-name" | b"class-names", b"span" | b"a")
-                                    if family != "text" => {},
-                                _ => found = true,
-                            }
-                        }
+                    // ODF 1.3 styleNameRef and styleNameRefs for paragraph and text styles.
+                    let matches_family = match key {
+                        b"family" => {
+                            owner = Some(xml::unescape(raw));
+                            continue;
+                        },
+                        b"parent-style-name" | b"apply-style-name" => true,
+                        b"next-style-name" => {
+                            declaration != Some(start) && kind.as_ref() == b"style"
+                        },
+                        b"leader-text-style"
+                        | b"text-line-through-text-style"
+                        | b"citation-style-name"
+                        | b"citation-body-style-name"
+                        | b"visited-style-name"
+                        | b"main-entry-style-name" => family == "text",
+                        b"register-truth-ref-style-name"
+                        | b"paragraph-style-name"
+                        | b"cond-style-name"
+                        | b"default-style-name" => family == "paragraph",
+                        b"text-style-name" => true,
+                        b"style-name" | b"class-names" => match kind.as_ref() {
+                            b"p" | b"h" | b"index-source-style" | b"index-title-template" => {
+                                family == "paragraph"
+                            },
+                            b"span"
+                            | b"a"
+                            | b"drop-cap"
+                            | b"linenumbering-configuration"
+                            | b"list-level-style-bullet"
+                            | b"list-level-style-number" => family == "text",
+                            b"table"
+                            | b"table-row"
+                            | b"table-column"
+                            | b"table-cell"
+                            | b"list"
+                            | b"numbered-paragraph"
+                            | b"section" => false,
+                            _ => true,
+                        },
+                        _ => false,
+                    };
+                    if matches_family {
+                        let v = xml::unescape(raw);
+                        found |= v == name
+                            || (key == b"class-names"
+                                && v.split_whitespace().any(|part| part == name));
                     }
                 }
                 if found && owner.as_deref().is_none_or(|v| v == family) {
@@ -377,14 +426,12 @@ fn referenced(source: &str, family: &str, name: &str) -> Result<bool> {
     }
 }
 
-pub(super) fn publish(
+pub(super) fn publication(
     document: &super::Document,
     body: Body<'_>,
-    splices: Vec<Splice>,
-) -> Result<Option<Vec<u8>>> {
-    if splices.is_empty() {
-        return Ok(None);
-    }
+    mut splices: Vec<Splice>,
+) -> Result<super::XmlSplicePublication> {
+    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
     let package = document.transaction_package();
     let part = super::XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
     let mut publication = super::XmlSplicePublication::new(part.clone());
@@ -397,9 +444,5 @@ pub(super) fn publish(
         let proof = part.checked_range(range.clone(), &body.styles.as_bytes()[range])?;
         publication.replace(proof, super::classify(bytes, start_tag)?)?;
     }
-    let bytes = litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
-    if bytes.len() > super::MAX_PACKAGE_BYTES {
-        return Err(invalid("ODT style edit exceeds the package limit"));
-    }
-    Ok(Some(bytes))
+    Ok(publication)
 }

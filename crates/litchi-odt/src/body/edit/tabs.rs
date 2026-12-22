@@ -4,7 +4,7 @@ use crate::body::parts::{TabStop, read_tabs};
 use std::ops::Range;
 
 impl<'a> Style<'a> {
-    fn tab_range(self) -> Result<Option<Range<usize>>> {
+    pub(in crate::body) fn tab_range(self) -> Result<Option<Range<usize>>> {
         let Some(open) = &self.data().paragraph else {
             return Ok(None);
         };
@@ -31,13 +31,6 @@ impl<'a> Style<'a> {
         let range = self.tab_range().ok()??;
         let (source, p) = self.source();
         Some(read_tabs(&source[range], p))
-    }
-
-    /// Tab stops from the closest style that declares them.
-    #[must_use]
-    pub fn inherited_tab_stops(self) -> Option<Vec<TabStop<'a>>> {
-        self.tab_stops()
-            .or_else(|| self.parents().find_map(Self::tab_stops))
     }
 }
 

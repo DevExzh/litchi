@@ -11,64 +11,70 @@ use litchi_odf_common::value::{
 
 use super::xml::{self, Ns, Prefixes};
 
+mod effective;
+pub(super) use effective::Resolved;
+
+type Slots<const N: usize = 12> = [Option<std::sync::Arc<str>>; N];
+
 /// Character properties a style sets (`style:text-properties`), as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
-    font_weight: Option<Cow<'a, str>>,
-    font_style: Option<Cow<'a, str>>,
-    underline: Option<Cow<'a, str>>,
-    line_through: Option<Cow<'a, str>>,
-    font_size: Option<Cow<'a, str>>,
-    color: Option<Cow<'a, str>>,
-    font_name: Option<Cow<'a, str>>,
-    font_family: Option<Cow<'a, str>>,
-    background: Option<Cow<'a, str>>,
-    position: Option<Cow<'a, str>>,
-    transform: Option<Cow<'a, str>>,
-    variant: Option<Cow<'a, str>>,
+    fields: Cow<'a, Slots>,
 }
 
 impl<'a> TextProperties<'a> {
-    pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
-        let mut properties = Self::default();
-        properties.inherit(tag, prefixes);
-        properties
+    pub(crate) fn read(tag: &str, prefixes: &Prefixes) -> Self {
+        let mut values = Self::default();
+        values.overlay(tag, prefixes);
+        values
     }
 
-    // Read local declarations first, then only missing slots from each parent.
-    #[inline(never)]
-    pub(super) fn inherit(&mut self, tag: &'a str, prefixes: &Prefixes) {
-        let properties = self;
-        let has_font = properties.font().is_some();
-        for (name, value) in xml::attributes(tag) {
+    fn overlay(&mut self, tag: &str, prefixes: &Prefixes) {
+        let fields = self.fields.to_mut();
+        let mut local_font = false;
+        for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
             };
             let slot = match (ns, local) {
-                (Ns::Fo, b"font-weight") => &mut properties.font_weight,
-                (Ns::Fo, b"font-style") => &mut properties.font_style,
-                (Ns::Style, b"text-underline-style") => &mut properties.underline,
-                (Ns::Style, b"text-line-through-style") => &mut properties.line_through,
-                (Ns::Fo, b"font-size") => &mut properties.font_size,
-                (Ns::Fo, b"color") => &mut properties.color,
-                (Ns::Style, b"font-name") if !has_font => &mut properties.font_name,
-                (Ns::Fo, b"font-family") if !has_font => &mut properties.font_family,
-                (Ns::Fo, b"background-color") => &mut properties.background,
-                (Ns::Style, b"text-position") => &mut properties.position,
-                (Ns::Fo, b"text-transform") => &mut properties.transform,
-                (Ns::Fo, b"font-variant") => &mut properties.variant,
+                (Ns::Fo, b"font-weight") => 0,
+                (Ns::Fo, b"font-style") => 1,
+                (Ns::Style, b"text-underline-style") => 2,
+                (Ns::Style, b"text-line-through-style") => 3,
+                (Ns::Fo, b"font-size") => 4,
+                (Ns::Fo, b"color") => 5,
+                (Ns::Style, b"font-name") => 6,
+                (Ns::Fo, b"font-family") => 7,
+                (Ns::Fo, b"background-color") => 8,
+                (Ns::Style, b"text-position") => 9,
+                (Ns::Fo, b"text-transform") => 10,
+                (Ns::Fo, b"font-variant") => 11,
+                // A relative size and an automatic color displace absolute values.
+                (Ns::Style, b"font-size-rel") => {
+                    fields[4] = None;
+                    continue;
+                },
+                (Ns::Style, b"use-window-font-color")
+                    if matches!(&*xml::unescape(raw), "true" | "1") =>
+                {
+                    fields[5] = None;
+                    continue;
+                },
                 _ => continue,
             };
-            if slot.is_none() {
-                *slot = Some(xml::unescape(value));
+            if !local_font && matches!(slot, 6 | 7) {
+                fields[6] = None;
+                fields[7] = None;
+                local_font = true;
             }
+            fields[slot] = Some(xml::unescape(raw).as_ref().into());
         }
     }
 
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
     #[must_use]
     pub fn bold(&self) -> Option<bool> {
-        self.font_weight.as_deref().map(|weight| match weight {
+        self.fields[0].as_deref().map(|weight| match weight {
             "bold" => true,
             "normal" => false,
             numeric => numeric.parse::<u16>().is_ok_and(|weight| weight >= 600),
@@ -78,7 +84,7 @@ impl<'a> TextProperties<'a> {
     /// Whether the posture is italic or oblique.
     #[must_use]
     pub fn italic(&self) -> Option<bool> {
-        self.font_style
+        self.fields[1]
             .as_deref()
             .map(|style| matches!(style, "italic" | "oblique"))
     }
@@ -87,32 +93,32 @@ impl<'a> TextProperties<'a> {
     /// `none`).
     #[must_use]
     pub fn underline(&self) -> Option<bool> {
-        self.underline.as_deref().map(|style| style != "none")
+        self.fields[2].as_deref().map(|style| style != "none")
     }
 
     /// `style:text-underline-style`; `None` when absent or not an ODF line
     /// style.
     #[must_use]
     pub fn underline_style(&self) -> Option<LineStyle> {
-        self.underline.as_deref().and_then(LineStyle::parse)
+        self.fields[2].as_deref().and_then(LineStyle::parse)
     }
 
     /// Whether text is struck through.
     #[must_use]
     pub fn strike(&self) -> Option<bool> {
-        self.line_through.as_deref().map(|style| style != "none")
+        self.fields[3].as_deref().map(|style| style != "none")
     }
 
     /// `fo:font-size` (`12pt`, `120%`); `None` when absent or malformed.
     #[must_use]
     pub fn size(&self) -> Option<LengthOrPercent> {
-        self.font_size.as_deref().and_then(|size| size.parse().ok())
+        self.fields[4].as_deref().and_then(|size| size.parse().ok())
     }
 
     /// `fo:color`; `None` when absent or not `#rrggbb`.
     #[must_use]
     pub fn color(&self) -> Option<RGBColor> {
-        self.color
+        self.fields[5]
             .as_deref()
             .and_then(|color| parse_color(color).ok())
     }
@@ -120,8 +126,8 @@ impl<'a> TextProperties<'a> {
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {
-        self.font_name.as_deref().or_else(|| {
-            self.font_family
+        self.fields[6].as_deref().or_else(|| {
+            self.fields[7]
                 .as_deref()
                 .map(|family| family.trim_matches(|c| c == '\'' || c == '"'))
         })
@@ -131,7 +137,7 @@ impl<'a> TextProperties<'a> {
     /// absent or malformed.
     #[must_use]
     pub fn highlight(&self) -> Option<ColorOrTransparent> {
-        self.background
+        self.fields[8]
             .as_deref()
             .and_then(|color| color.parse().ok())
     }
@@ -140,7 +146,7 @@ impl<'a> TextProperties<'a> {
     /// positive offset).
     #[must_use]
     pub fn superscript(&self) -> Option<bool> {
-        self.position.as_deref().map(|position| {
+        self.fields[9].as_deref().map(|position| {
             let offset = position.split_whitespace().next().unwrap_or("0%");
             offset == "super"
                 || offset
@@ -154,7 +160,7 @@ impl<'a> TextProperties<'a> {
     /// offset).
     #[must_use]
     pub fn subscript(&self) -> Option<bool> {
-        self.position.as_deref().map(|position| {
+        self.fields[9].as_deref().map(|position| {
             let offset = position.split_whitespace().next().unwrap_or("0%");
             offset == "sub"
                 || offset
@@ -167,63 +173,69 @@ impl<'a> TextProperties<'a> {
     /// Whether letters are capitalized (`fo:text-transform` `uppercase`).
     #[must_use]
     pub fn caps(&self) -> Option<bool> {
-        self.transform.as_deref().map(|value| value == "uppercase")
+        self.fields[10].as_deref().map(|value| value == "uppercase")
     }
 
     /// Whether letters are small capitals (`fo:font-variant`).
     #[must_use]
     pub fn small_caps(&self) -> Option<bool> {
-        self.variant.as_deref().map(|value| value == "small-caps")
+        self.fields[11]
+            .as_deref()
+            .map(|value| value == "small-caps")
     }
 }
 
 /// Paragraph properties a style sets (`style:paragraph-properties`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
-    align: Option<Cow<'a, str>>,
-    margin_top: Option<Cow<'a, str>>,
-    margin_bottom: Option<Cow<'a, str>>,
-    margin_left: Option<Cow<'a, str>>,
-    margin_right: Option<Cow<'a, str>>,
-    text_indent: Option<Cow<'a, str>>,
-    line_height: Option<Cow<'a, str>>,
-    keep_with_next: Option<Cow<'a, str>>,
+    fields: Cow<'a, Slots<19>>,
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
-    break_before: Option<Cow<'a, str>>,
-    pub(super) contextual: Option<bool>,
-    pub(super) edges: Vec<(super::TableProperty, Cow<'a, str>)>,
-    background: Option<Cow<'a, str>>,
 }
 
 impl<'a> ParagraphProperties<'a> {
-    pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
-        let mut properties = Self::default();
-        properties.inherit(tag, prefixes);
-        properties
+    pub(crate) fn read(tag: &str, prefixes: &Prefixes) -> Self {
+        let mut values = Self::default();
+        values.overlay(tag, prefixes);
+        values
     }
 
-    // Read local declarations first, then only missing slots from each parent.
-    #[inline(never)]
-    pub(super) fn inherit(&mut self, tag: &'a str, prefixes: &Prefixes) {
-        let properties = self;
-        let prior = properties.edges.len();
-        for (name, value) in xml::attributes(tag) {
+    fn overlay(&mut self, tag: &str, prefixes: &Prefixes) {
+        let fields = self.fields.to_mut();
+        let mut sides = 0u8;
+        let mut explicit = 0u8;
+        let mut margin = None;
+        for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
             };
             let slot = match (ns, local) {
-                (Ns::Fo, b"text-align") => &mut properties.align,
-                (Ns::Fo, b"margin-top") => &mut properties.margin_top,
-                (Ns::Fo, b"margin-bottom") => &mut properties.margin_bottom,
-                (Ns::Fo, b"margin-left") => &mut properties.margin_left,
-                (Ns::Fo, b"margin-right") => &mut properties.margin_right,
-                (Ns::Fo, b"text-indent") => &mut properties.text_indent,
-                (Ns::Fo, b"line-height") => &mut properties.line_height,
-                (Ns::Fo, b"keep-with-next") => &mut properties.keep_with_next,
-                (Ns::Fo, b"keep-together") if properties.keep_lines.is_none() => {
-                    properties.keep_lines = match xml::unescape(value).as_ref() {
+                (Ns::Fo, b"text-align") => 0,
+                (Ns::Fo, b"margin-top") => 1,
+                (Ns::Fo, b"margin-bottom") => 2,
+                (Ns::Fo, b"margin-left") => 3,
+                (Ns::Fo, b"margin-right") => 4,
+                (Ns::Fo, b"text-indent") => 5,
+                (Ns::Fo, b"line-height") => 6,
+                (Ns::Fo, b"keep-with-next") => 7,
+                (Ns::Fo, b"break-before") => 8,
+                (Ns::Fo, b"background-color") => 9,
+                (Ns::Style, b"contextual-spacing") => 18,
+                (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
+                    super::edit::edges::overlay(&mut fields[10..18], &mut explicit, key, raw);
+                    continue;
+                },
+                (Ns::Fo, b"margin") => {
+                    margin = Some(std::sync::Arc::<str>::from(xml::unescape(raw).as_ref()));
+                    continue;
+                },
+                (Ns::Style, b"line-height-at-least" | b"line-spacing") => {
+                    fields[6] = None;
+                    continue;
+                },
+                (Ns::Fo, b"keep-together") => {
+                    self.keep_lines = match xml::unescape(raw).as_ref() {
                         "always" => Some(true),
                         "auto" => Some(false),
                         _ => None,
@@ -231,32 +243,42 @@ impl<'a> ParagraphProperties<'a> {
                     continue;
                 },
                 (Ns::Fo, b"widows" | b"orphans") => {
-                    let control = xml::unescape(value).parse::<u32>().ok().map(|n| n >= 2);
+                    let control = xml::unescape(raw).parse::<u32>().ok().map(|n| n >= 2);
                     if local == b"widows" {
-                        properties.widows = properties.widows.or(control);
+                        self.widows = control;
                     } else {
-                        properties.orphans = properties.orphans.or(control);
+                        self.orphans = control;
                     }
                     continue;
                 },
-                (Ns::Style, b"contextual-spacing") => {
-                    properties.contextual = properties
-                        .contextual
-                        .or_else(|| xml::unescape(value).parse().ok());
-                    continue;
-                },
-                (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
-                    properties.read_edge(prior, key, value);
-                    continue;
-                },
-                (Ns::Fo, b"break-before") => &mut properties.break_before,
-                (Ns::Fo, b"background-color") => &mut properties.background,
                 _ => continue,
             };
-            if slot.is_none() {
-                *slot = Some(xml::unescape(value));
+            if (1..=4).contains(&slot) {
+                sides |= 1 << slot;
+            }
+            fields[slot] = Some(xml::unescape(raw).as_ref().into());
+        }
+        if let Some(value) = margin {
+            for (side, slot) in fields[1..=4].iter_mut().enumerate() {
+                if sides & (2 << side) == 0 {
+                    *slot = Some(value.clone());
+                }
             }
         }
+    }
+
+    /// The border or padding on one paragraph side, including shorthand.
+    #[must_use]
+    pub fn edge(&self, side: super::TableProperty) -> Option<&str> {
+        use super::edit::table::{PADDING, SIDES};
+        let i = SIDES.iter().chain(&PADDING).position(|k| *k == side)?;
+        self.fields[10 + i].as_deref()
+    }
+
+    /// Whether to suppress spacing between paragraphs using this style.
+    #[must_use]
+    pub fn contextual_spacing(&self) -> Option<bool> {
+        self.fields[18].as_deref()?.parse().ok()
     }
 
     /// The alignment, normalized to [`TextAlign::Left`], [`TextAlign::Right`],
@@ -264,7 +286,7 @@ impl<'a> ParagraphProperties<'a> {
     /// and `end` as right); `None` when absent or out of vocabulary.
     #[must_use]
     pub fn align(&self) -> Option<TextAlign> {
-        self.align
+        self.fields[0]
             .as_deref()
             .and_then(TextAlign::parse)
             .map(|align| match align {
@@ -277,47 +299,45 @@ impl<'a> ParagraphProperties<'a> {
     /// `fo:margin-top`; `None` when absent or malformed.
     #[must_use]
     pub fn space_before(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_top.as_deref())
+        parse_value(self.fields[1].as_deref())
     }
 
     /// `fo:margin-bottom`; `None` when absent or malformed.
     #[must_use]
     pub fn space_after(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_bottom.as_deref())
+        parse_value(self.fields[2].as_deref())
     }
 
     /// `fo:margin-left`; `None` when absent or malformed.
     #[must_use]
     pub fn indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_left.as_deref())
+        parse_value(self.fields[3].as_deref())
     }
 
     /// `fo:margin-right`; `None` when absent or malformed.
     #[must_use]
     pub fn right_indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_right.as_deref())
+        parse_value(self.fields[4].as_deref())
     }
 
     /// `fo:text-indent`; `None` when absent or malformed.
     #[must_use]
     pub fn first_line_indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.text_indent.as_deref())
+        parse_value(self.fields[5].as_deref())
     }
 
     /// `fo:line-height` (`normal`, `115%`, `0.5cm`); `None` when absent or
     /// malformed.
     #[must_use]
     pub fn line_height(&self) -> Option<LineHeight> {
-        parse_value(self.line_height.as_deref())
+        parse_value(self.fields[6].as_deref())
     }
 
     /// Whether the paragraph keeps with the next (`fo:keep-with-next`
     /// `always`).
     #[must_use]
     pub fn keep_next(&self) -> Option<bool> {
-        self.keep_with_next
-            .as_deref()
-            .map(|value| value == "always")
+        self.fields[7].as_deref().map(|value| value == "always")
     }
 
     /// Whether the lines stay together across page breaks (`fo:keep-together`).
@@ -337,13 +357,13 @@ impl<'a> ParagraphProperties<'a> {
     /// `page`).
     #[must_use]
     pub fn page_break_before(&self) -> Option<bool> {
-        self.break_before.as_deref().map(|value| value == "page")
+        self.fields[8].as_deref().map(|value| value == "page")
     }
 
     /// `fo:background-color`; `None` when absent or malformed.
     #[must_use]
     pub fn shading(&self) -> Option<ColorOrTransparent> {
-        parse_value(self.background.as_deref())
+        parse_value(self.fields[9].as_deref())
     }
 }
 

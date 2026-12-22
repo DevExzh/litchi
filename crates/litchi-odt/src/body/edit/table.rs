@@ -445,13 +445,13 @@ pub(super) static LINE_WIDTHS: [&str; 4] = [
     "border-line-width-left",
     "border-line-width-right",
 ];
-pub(super) static SIDES: [TableProperty; 4] = [
+pub(in crate::body) static SIDES: [TableProperty; 4] = [
     TableProperty::BorderTop,
     TableProperty::BorderBottom,
     TableProperty::BorderLeft,
     TableProperty::BorderRight,
 ];
-pub(super) static PADDING: [TableProperty; 4] = [
+pub(in crate::body) static PADDING: [TableProperty; 4] = [
     TableProperty::PaddingTop,
     TableProperty::PaddingBottom,
     TableProperty::PaddingLeft,

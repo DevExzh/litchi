@@ -2,39 +2,31 @@
 
 use super::table::{LINE_WIDTHS, PADDING, SIDES, TableProperty, invalid};
 use super::{Ns, ParagraphPropertyUpdate, Prefixes, Result, rewrite_tag, xml};
-use crate::body::ParagraphProperties;
+use std::sync::Arc;
 
-impl<'a> ParagraphProperties<'a> {
-    pub(in crate::body) fn read_edge(&mut self, prior: usize, key: &[u8], value: &'a str) {
-        for (short, sides) in [(b"border".as_slice(), &SIDES), (b"padding", &PADDING)] {
-            for &side in sides {
-                if key != short && key != side.attribute().2.as_bytes() {
-                    continue;
-                }
-                if let Some(i) = self.edges.iter().position(|(k, _)| *k == side) {
-                    if i >= prior && key != short {
-                        self.edges[i].1 = xml::unescape(value);
-                    }
-                } else {
-                    self.edges.push((side, xml::unescape(value)));
-                }
-            }
+// A local shorthand replaces inherited values, but individual sides in
+// this same declaration win independently of XML attribute order.
+pub(in crate::body) fn overlay(
+    fields: &mut [Option<Arc<str>>],
+    explicit: &mut u8,
+    key: &[u8],
+    raw: &str,
+) {
+    let value: Arc<str> = xml::unescape(raw).as_ref().into();
+    for (i, side) in SIDES.iter().chain(&PADDING).enumerate() {
+        let name = side.attribute().2;
+        let direct = key == name.as_bytes();
+        let short = if i < 4 {
+            b"border".as_slice()
+        } else {
+            b"padding"
+        };
+        if direct {
+            *explicit |= 1 << i;
         }
-    }
-
-    /// The border or padding on one paragraph side, including shorthand.
-    #[must_use]
-    pub fn edge(&self, side: TableProperty) -> Option<&str> {
-        self.edges
-            .iter()
-            .find(|(k, _)| *k == side)
-            .map(|(_, v)| v.as_ref())
-    }
-
-    /// Whether to suppress spacing between paragraphs using this style.
-    #[must_use]
-    pub fn contextual_spacing(&self) -> Option<bool> {
-        self.contextual
+        if direct || (key == short && *explicit & (1 << i) == 0) {
+            fields[i] = Some(Arc::clone(&value));
+        }
     }
 }
 

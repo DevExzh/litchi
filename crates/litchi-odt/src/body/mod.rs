@@ -35,7 +35,10 @@
 mod edit;
 mod fields;
 mod index;
+#[cfg(test)]
+mod inheritance_tests;
 mod kept;
+mod names;
 pub mod parts;
 mod properties;
 mod size;
@@ -176,6 +179,8 @@ pub enum StylePart {
 
 #[derive(Clone, Debug)]
 struct StyleData {
+    effective: std::sync::OnceLock<Box<properties::Resolved>>,
+    family: names::Family,
     part: StylePart,
     start: u32,
     open_end: u32,
@@ -198,6 +203,7 @@ pub struct Tree {
     automatic_names: Vec<(Box<str>, u32)>,
     /// Common style indexes sorted by name.
     common_names: Vec<(Box<str>, u32)>,
+    display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
@@ -238,9 +244,7 @@ impl Tree {
     /// The number of automatic styles; common styles follow them.
     fn automatic_count(&self) -> u32 {
         self.styles
-            .iter()
-            .take_while(|style| style.part == StylePart::Automatic)
-            .count() as u32
+            .partition_point(|s| s.part == StylePart::Automatic) as u32
     }
 
     /// Index `content` (`content.xml`) and the common styles of `styles`
@@ -836,7 +840,11 @@ impl<'a> Style<'a> {
     /// `style:family`.
     #[must_use]
     pub fn family(self) -> Option<Cow<'a, str>> {
-        self.attribute(Ns::Style, "family")
+        match self.data().family {
+            names::Family::Text => Some(Cow::Borrowed("text")),
+            names::Family::Paragraph => Some(Cow::Borrowed("paragraph")),
+            names::Family::Other => self.attribute(Ns::Style, "family"),
+        }
     }
 
     /// `style:parent-style-name`.
@@ -861,51 +869,26 @@ impl<'a> Style<'a> {
         self.attribute(Ns::Style, "next-style-name")
     }
 
-    /// The default outline level, numbered from one.
+    /// The default outline level, numbered from one. Zero means an
+    /// explicitly empty level (body text).
     #[must_use]
     pub fn default_outline_level(self) -> Option<u8> {
-        self.attribute(Ns::Style, "default-outline-level")?
-            .parse()
-            .ok()
+        let raw = self.attribute(Ns::Style, "default-outline-level")?;
+        if raw.is_empty() {
+            Some(0)
+        } else {
+            raw.parse().ok()
+        }
     }
 
     /// The declared parent in the same family.
     #[must_use]
     #[inline(never)]
     pub fn parent_style(self) -> Option<Self> {
+        #[cfg(test)]
+        inheritance_tests::VISITS.set(inheritance_tests::VISITS.get() + 1);
         self.body
             .common_style_in(&self.family()?, &self.parent_name()?)
-    }
-
-    fn parents(self) -> impl Iterator<Item = Self> {
-        std::iter::successors(self.parent_style(), |s| s.parent_style())
-            .take(self.body.tree.common_names.len())
-    }
-
-    /// Local character properties with missing values inherited from parents.
-    #[must_use]
-    #[inline(never)]
-    pub fn inherited_text_properties(self) -> TextProperties<'a> {
-        let mut result = self.text_properties();
-        for parent in self.parents() {
-            if let Some((tag, prefixes)) = parent.property_tag(parent.data().text.as_ref()) {
-                result.inherit(tag, prefixes);
-            }
-        }
-        result
-    }
-
-    /// Local paragraph properties with missing values inherited from parents.
-    #[must_use]
-    #[inline(never)]
-    pub fn inherited_paragraph_properties(self) -> ParagraphProperties<'a> {
-        let mut result = self.paragraph_properties();
-        for parent in self.parents() {
-            if let Some((tag, prefixes)) = parent.property_tag(parent.data().paragraph.as_ref()) {
-                result.inherit(tag, prefixes);
-            }
-        }
-        result
     }
 
     /// The source markup of the declaration.

@@ -1368,9 +1368,7 @@ impl Edit {
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
         #[cfg(feature = "odt")]
-        if let File::Odt(handle) = &self.current
-            && !handle.is_flat()
-        {
+        if let File::Odt(_) = &self.current {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
             return self.append_odt(&parent, &node, _item);
@@ -1475,10 +1473,7 @@ impl Edit {
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
         #[cfg(feature = "odt")]
-        if let File::Odt(handle) = &self.current
-            && !handle.is_flat()
-            && self.limits == SemanticLimits::default()
-        {
+        if matches!(self.current, File::Odt(_)) && self.limits == SemanticLimits::default() {
             return true;
         }
         #[cfg(feature = "doc")]

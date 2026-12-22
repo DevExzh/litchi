@@ -26,4 +26,20 @@ impl Edit {
             Ok(())
         })
     }
+
+    /// Stage independent style formatting or an insertion on the source tree.
+    /// The caller groups distinct targets and flushes before dependent edits.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the same invalid properties and references as a single edit.
+    #[doc(hidden)]
+    pub fn stage_named_style(
+        &mut self,
+        family: &str,
+        name: &str,
+        change: crate::body::NamedStyleEdit<'_>,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.edit_named_style(body, family, name, change))
+    }
 }

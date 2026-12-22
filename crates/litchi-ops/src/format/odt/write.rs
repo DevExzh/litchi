@@ -527,7 +527,7 @@ fn resolve_targets<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     if let Some(path) = target.path() {
-        nodes.push(crate::path::resolve::get(&Nav::new(file), path)?);
+        nodes.push(crate::path::resolve::get(&Nav::writing(file), path)?);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::new(file), query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -1043,7 +1043,7 @@ fn metadata_error(error: litchi_odf_common::Error) -> Error {
 
 /// The unified node at a body-backed path.
 fn body_node<'f>(file: &'f Odt, path: &PathArg<'_>) -> Result<Node<'f>> {
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
     if node.id().is_none() {
         return Err(refusal(
             Code::UnsupportedType,
@@ -1697,14 +1697,19 @@ pub(crate) fn table_columns(table: LeafNode<'_>) -> usize {
 
 /// One direct-path set of one body node, planned against a run's base
 /// handle.
-pub(crate) struct Planned {
+pub(crate) enum Planned {
+    Body(BodyPlan),
+    Style(Box<styles::Set>),
+}
+
+pub(crate) struct BodyPlan {
     pub(crate) id: NodeId,
     /// The node's source byte range.
     pub(crate) range: std::ops::Range<usize>,
     pub(crate) staged: Staged,
 }
 
-impl Planned {
+impl BodyPlan {
     pub(crate) fn operations(&self) -> usize {
         self.staged.operations()
     }
@@ -1734,7 +1739,10 @@ pub(crate) fn plan(
     if props.is_empty() {
         return Ok(None);
     }
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
+    if let super::node::Target::Style(style) = node.target {
+        return styles::plan(file, style, props);
+    }
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
@@ -1758,9 +1766,9 @@ pub(crate) fn plan(
     if staged.text.is_some() && leaf.kind() == LeafKind::Span && leaf.encloses_indexed() {
         return Ok(None);
     }
-    Ok(Some(Planned {
+    Ok(Some(Planned::Body(BodyPlan {
         id,
         range: leaf.range(),
         staged,
-    }))
+    })))
 }

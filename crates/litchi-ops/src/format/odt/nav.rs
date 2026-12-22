@@ -20,11 +20,19 @@ use crate::query::inspect::{Inspect, Properties};
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Odt,
+    writing: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(doc: &'f Odt) -> Self {
-        Self { doc }
+        Self {
+            doc,
+            writing: false,
+        }
+    }
+
+    pub(super) const fn writing(doc: &'f Odt) -> Self {
+        Self { doc, writing: true }
     }
 }
 
@@ -82,34 +90,17 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Kind::Styles, Kind::Style) => {
                 let body = self.doc.body()?;
                 let found = match step.select {
-                    Select::Name { name, case } => {
-                        let (family, name) = match name.split_once(':') {
-                            Some(("character", id)) => (Some("text"), id),
-                            Some((family, id)) => (Some(family), id),
+                    Select::Name { name, .. } => {
+                        let (family, key) = match name.split_once(':') {
+                            Some(("character", key)) => (Some("text"), key),
+                            Some((family, key)) => (Some(family), key),
                             None => (None, name),
                         };
-                        let candidates = || {
-                            body.common_styles().enumerate().filter(|(_, s)| {
-                                family.is_none_or(|f| s.family().as_deref() == Some(f))
-                            })
-                        };
-                        let mut exact = candidates()
-                            .filter(|(_, s)| s.name().is_some_and(|id| case.matches(&id, name)));
-                        let mut display = candidates().filter(|(_, s)| {
-                            s.display_name().is_some_and(|id| case.matches(&id, name))
-                        });
-                        if let Some(found) = exact.next() {
-                            if exact.next().is_some() {
-                                return Ok(Lookup::Ambiguous(2 + exact.count()));
-                            }
-                            Some(found)
-                        } else {
-                            let first = display.next();
-                            if display.next().is_some() {
-                                return Ok(Lookup::Ambiguous(2 + display.count()));
-                            }
-                            first
+                        let (candidate, count) = body.common_matches(key, family, false);
+                        if self.writing && count > 1 {
+                            return Ok(Lookup::Ambiguous(count));
                         }
+                        candidate.map(|s| (s.ordinal(), s))
                     },
                     Select::Ordinal(position) => {
                         body.common_styles().enumerate().nth(position.get())

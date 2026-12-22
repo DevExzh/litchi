@@ -547,9 +547,11 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
         },
         27..=28 => text(style.script_fonts()[index - 27].take()),
         29 => typed_length(style.letter_spacing(), length),
-        31 => Some(Value::Int(i64::from(
-            style.default_outline_level()?.checked_sub(1)?,
-        ))),
+        31 => match style.default_outline_level()? {
+            0 => Some(Value::Int(9)),
+            n @ 1..=9 => Some(Value::Int(i64::from(n - 1))),
+            _ => None,
+        },
         32 => style
             .right_to_left()
             .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
