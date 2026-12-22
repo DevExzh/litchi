@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
 - DOCX users can edit document settings and East Asian paragraph defaults, inspect protection and recalculate SEQ fields from the document root.
+- DOCX users can read theme and scheme names and change theme colours and Latin and East Asian fonts. Cached text colours remain unchanged.
 - DOCX documents support reading and setting default fonts, text formatting, paragraph alignment and spacing.
 - DOCX users can add legacy text, checkbox and dropdown form fields and read, edit or remove them by name or position.
 - DOCX edits can close an open bookmark by name or ID, manage editing permissions for a range, and add, change or remove absolute position tabs.

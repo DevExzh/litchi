@@ -183,6 +183,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             metadata: node.docx.metadata()?.unwrap_or_default(),
             app: node.docx.app_props()?,
             defaults: OnceLock::new(),
+            theme: super::theme::Read::default(),
             settings: super::settings::preferences(node.docx)?,
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
@@ -609,6 +610,7 @@ pub(crate) struct DocumentProps<'a> {
     metadata: Metadata,
     app: Option<litchi_ooxml_common::properties::app::Props>,
     defaults: OnceLock<Option<Box<Defaults>>>,
+    theme: super::theme::Read,
     settings: Option<Box<litchi_docx::document::Preferences>>,
 }
 
@@ -617,6 +619,7 @@ impl<'a> DocumentProps<'a> {
         document(&self.metadata, index)
             .or_else(|| extended(self.app.as_ref()?, index))
             .or_else(|| default_value(self, index))
+            .or_else(|| self.theme.value(self.docx, index))
             .or_else(|| super::settings::value(self.settings.as_deref()?, index))
     }
 }

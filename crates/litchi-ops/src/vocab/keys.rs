@@ -4230,6 +4230,74 @@ pub mod document {
     /// `extended.words` (int, read only), scoped to the `document` element.
     /// Declared by docx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `theme.color.accent1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
+
+    /// `theme.color.accent2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
+
+    /// `theme.color.accent3` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
+
+    /// `theme.color.accent4` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
+
+    /// `theme.color.accent5` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
+
+    /// `theme.color.accent6` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
+
+    /// `theme.color.dk1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
+
+    /// `theme.color.dk2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
+
+    /// `theme.color.folHlink` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
+
+    /// `theme.color.hlink` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
+
+    /// `theme.color.lt1` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
+
+    /// `theme.color.lt2` (color), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
+
+    /// `theme.colorScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
+    /// `theme.font.major.latin` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
+
+    /// `theme.fontScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 }
 
 /// The `drawing.*` properties.
@@ -10859,6 +10927,18 @@ pub mod textbox {
 pub mod theme {
     use super::*;
 
+    /// `theme.colorScheme` (string, read only): document in docx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
+    /// `theme.fontScheme` (string, read only): document in docx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only): document in docx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only): document in docx.
+    pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
+
     /// `accent1` (color), scoped to the `theme` element.
     /// Declared by ppt, pptx.
     pub const ACCENT1: PropKey<Color> = PropKey::new("accent1");
@@ -10931,40 +11011,40 @@ pub mod theme {
     pub mod color {
         use super::*;
 
-        /// `theme.color.accent1` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent1` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT1: PropKey<Color> = PropKey::new("theme.color.accent1");
 
-        /// `theme.color.accent2` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent2` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT2: PropKey<Color> = PropKey::new("theme.color.accent2");
 
-        /// `theme.color.accent3` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent3` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT3: PropKey<Color> = PropKey::new("theme.color.accent3");
 
-        /// `theme.color.accent4` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent4` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT4: PropKey<Color> = PropKey::new("theme.color.accent4");
 
-        /// `theme.color.accent5` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent5` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT5: PropKey<Color> = PropKey::new("theme.color.accent5");
 
-        /// `theme.color.accent6` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.accent6` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const ACCENT6: PropKey<Color> = PropKey::new("theme.color.accent6");
 
-        /// `theme.color.dk1` (color): presentation in pptx.
+        /// `theme.color.dk1` (color): document, presentation in docx, pptx.
         pub const DK1: PropKey<Color> = PropKey::new("theme.color.dk1");
 
-        /// `theme.color.dk2` (color): presentation in pptx.
+        /// `theme.color.dk2` (color): document, presentation in docx, pptx.
         pub const DK2: PropKey<Color> = PropKey::new("theme.color.dk2");
 
-        /// `theme.color.folHlink` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.folHlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const FOL_HLINK: PropKey<Color> = PropKey::new("theme.color.folHlink");
 
-        /// `theme.color.hlink` (color): presentation, workbook in pptx, xlsx.
+        /// `theme.color.hlink` (color): document, presentation, workbook in docx, pptx, xlsx.
         pub const HLINK: PropKey<Color> = PropKey::new("theme.color.hlink");
 
-        /// `theme.color.lt1` (color): presentation in pptx.
+        /// `theme.color.lt1` (color): document, presentation in docx, pptx.
         pub const LT1: PropKey<Color> = PropKey::new("theme.color.lt1");
 
-        /// `theme.color.lt2` (color): presentation in pptx.
+        /// `theme.color.lt2` (color): document, presentation in docx, pptx.
         pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
     }
 
@@ -10976,10 +11056,10 @@ pub mod theme {
         pub mod major {
             use super::*;
 
-            /// `theme.font.major.eastAsia` (string): presentation in pptx.
+            /// `theme.font.major.eastAsia` (string): document, presentation in docx, pptx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
 
-            /// `theme.font.major.latin` (string): presentation in pptx.
+            /// `theme.font.major.latin` (string): document, presentation in docx, pptx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
         }
 
@@ -10987,10 +11067,10 @@ pub mod theme {
         pub mod minor {
             use super::*;
 
-            /// `theme.font.minor.eastAsia` (string): presentation in pptx.
+            /// `theme.font.minor.eastAsia` (string): document, presentation in docx, pptx.
             pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.minor.eastAsia");
 
-            /// `theme.font.minor.latin` (string): presentation in pptx.
+            /// `theme.font.minor.latin` (string): document, presentation in docx, pptx.
             pub const LATIN: PropKey<Text> = PropKey::new("theme.font.minor.latin");
         }
     }
