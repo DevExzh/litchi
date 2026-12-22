@@ -2354,7 +2354,7 @@ fn alternate_box() -> String {
             r#"<a:solidFill><a:srgbClr val="ef2929"/></a:solidFill></wps:spPr>"#,
         );
     format!(
-        r#"<w:p><w:r><w:t>Keep</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" Requires="s">{drawing}</m:Choice><m:Fallback><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="Box" style="width:72pt;height:36pt;z-index:5" o:gfxdata="cached" stroked="f"><v:stroke color="blue" weight="2pt" joinstyle="round"/><v:textbox>{story}</v:textbox></v:shape></w:pict></m:Fallback></m:AlternateContent></w:r></w:p>"#
+        r#"<w:p><w:r><w:t>Keep</w:t><m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" Requires="s">{drawing}</m:Choice><m:Fallback><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="Box" style="mso-width-percent:500;width:72pt;height:36pt;z-index:5" o:gfxdata="cached" stroked="f"><v:stroke color="blue" weight="2pt" joinstyle="round"/><v:textbox>{story}</v:textbox></v:shape></w:pict></m:Fallback></m:AlternateContent></w:r></w:p>"#
     )
 }
 
@@ -2392,7 +2392,7 @@ fn alternate_drawing_edits_both_copies_once() {
         assert_eq!(xml.matches("New &amp; improved").count(), 2);
         assert_eq!(xml.matches("<w:b/>").count(), 2);
         assert_eq!(xml.matches("A &amp; B").count(), 2);
-        assert!(!xml.contains("gfxdata"));
+        assert!(!xml.contains("gfxdata") && !xml.contains("mso-width-percent"));
         for token in [
             "<w:t>Keep</w:t>",
             "width:144pt;height:36pt;z-index:5",
@@ -2496,4 +2496,32 @@ fn alternate_drawing_word_story_has_one_address() {
     assert_eq!(xml.matches(">Updated<").count(), 2);
     assert!(!xml.contains("SHAPE_TEXTBOX_007"));
     assert!(!xml.contains("Native rounded rectangle"));
+}
+
+#[test]
+fn alternate_drawing_rewrites_each_story_or_neither() {
+    let path = "/body/textbox[1]";
+    let body = alternate_box().replace("<w:t>Old</w:t>", "<w:t>A</w:t><w:br/><w:t>B</w:t>");
+    let file = open(&body, false);
+    assert_eq!(
+        put(&file, path, "text", "A\nB").to_bytes().unwrap(),
+        file.to_bytes().unwrap()
+    );
+    let next = put(&file, path, "text", "First\nSecond");
+    assert_eq!(doc_xml(&next).matches(">Second<").count(), 2);
+    let mixed = body.replace(
+        "<v:textbox><w:txbxContent>",
+        "<v:textbox><w:txbxContent><w:tbl/>",
+    );
+    let blocked = open(&mixed, false);
+    let old = blocked.to_bytes().unwrap();
+    assert!(
+        blocked
+            .set(
+                path,
+                props! {Key::wire("text")=>"New",Key::wire("alt")=>"New"}
+            )
+            .is_err()
+    );
+    assert_eq!(blocked.to_bytes().unwrap(), old);
 }

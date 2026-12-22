@@ -19,9 +19,7 @@ pub(super) fn fallback(tree: &Tree, drawing: usize, data: usize, w: &str) -> Res
         .attribute(b"Requires")
         .ok_or_else(unsupported)?
         .trim();
-    if !el[run].is(b"r")
-        || el[run].parent != Some(0)
-        || !el[wrapper].is(b"AlternateContent")
+    if !el[wrapper].is(b"AlternateContent")
         || branches.next() != Some(choice)
         || !tree.children(choice).eq([drawing])
         || tree.children(drawing).count() != 1
@@ -98,12 +96,22 @@ fn points(emu: i64) -> Result<String> {
 }
 
 fn set_style(style: &mut String, key: &str, value: &str) {
+    // Word's percentage settings take precedence over absolute measurements.
+    let relative = match key {
+        "width" => "mso-width-percent",
+        "height" => "mso-height-percent",
+        "margin-left" => "mso-left-percent",
+        "margin-top" => "mso-top-percent",
+        _ => "",
+    };
     let mut new = String::new();
     let mut found = false;
     for item in style.split_inclusive(';') {
-        if let Some((name, _)) = item.split_once(':')
-            && name.trim().eq_ignore_ascii_case(key)
-        {
+        let Some((name, _)) = item.split_once(':') else {
+            new.push_str(item);
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case(key) {
             new.push_str(name);
             new.push(':');
             new.push_str(value);
@@ -111,7 +119,7 @@ fn set_style(style: &mut String, key: &str, value: &str) {
                 new.push(';');
             }
             found = true;
-        } else {
+        } else if !name.trim().eq_ignore_ascii_case(relative) {
             new.push_str(item);
         }
     }

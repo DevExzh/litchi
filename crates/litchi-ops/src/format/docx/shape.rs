@@ -372,6 +372,14 @@ impl Docx {
             // The public point spelling rounds offsets to two decimals. Preserve
             // the stored EMUs when the caller passes that exact spelling back.
             let mut adjusted = std::borrow::Cow::Borrowed(&change);
+            // The text projection joins paragraphs and soft breaks with LF.
+            // Writing it back must preserve the original boundaries.
+            if let MarkValue::TextBox(t) = mark.as_ref()
+                && let Some(text) = &change.text
+                && t.text() == *text
+            {
+                adjusted.to_mut().text = None;
+            }
             if let MarkValue::Shape(shape) = mark.as_ref()
                 && let Some(current) = shape.floating_position()
                 && change.placement.is_some()
@@ -411,7 +419,19 @@ impl Docx {
                 }
             })?;
         }
-        edit.commit(self)
+        let commit = edit.commit(self)?;
+        if let Some(text) = &change.text {
+            let boxes = super::marks::text_boxes(commit.file())?;
+            for node in nodes {
+                let index = node.address.steps().last().ok_or_else(invalid)?.ordinal as usize;
+                if boxes.get(index).is_none_or(|item| item.text() != *text) {
+                    return Err(refusal(
+                        "cannot represent the requested text in this text box",
+                    ));
+                }
+            }
+        }
+        Ok(commit)
     }
 
     pub(super) fn add_shape(

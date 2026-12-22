@@ -131,6 +131,9 @@ fn story(
         cursor = p.end;
         let old = &xml[p.start..p.end];
         let Some(line) = lines.next() else {
+            super::paragraph_dependencies(old, &tree.bindings(i))
+                .refuse(super::Removal::Delete)
+                .map_err(refusal)?;
             if !super::is_plain_text_block(old) {
                 return Err(unsupported());
             }
@@ -145,7 +148,7 @@ fn story(
                     && !crate::part_scan::holds_any(old, &[b"t", b"tab", b"br", b"cr"])
                         .map_err(Error::Document)? =>
             {
-                if line.is_empty() {
+                if line.is_empty() && !p.empty {
                     after.extend_from_slice(old);
                 } else {
                     let run = format!(
