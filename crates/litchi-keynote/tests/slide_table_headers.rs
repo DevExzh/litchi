@@ -22,6 +22,7 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsce, tsd, tsk, tsp, tss, tst, tswp};
 use litchi_keynote::slide::table::headers::{Count, Settings};
 use litchi_keynote::{
@@ -34,7 +35,6 @@ use litchi_keynote::{
     slide::table::headers::transaction::Patch as SlideTableHeaderPatch,
     slide::table::headers::transaction::Path as SlideTableHeaderPath,
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -597,7 +597,7 @@ fn with_header_name_manager(package: &[u8]) -> TestResult<Vec<u8>> {
             .position(|message| message.type_ == DOCUMENT_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing root document message"))?;
         let mut document =
-            kn::DocumentArchive::decode(root.messages[message_index].data.as_slice())?;
+            kn::DocumentArchive::decode_from_slice(root.messages[message_index].data.as_slice())?;
         document.super_.calculation_engine = Some(reference(CALCULATION_ENGINE));
         root.replace_message_preserving_header(
             message_index,
@@ -865,8 +865,9 @@ fn with_table_info_cache(package: &[u8]) -> TestResult<Vec<u8>> {
             .iter()
             .position(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing table-info message"))?;
-        let mut info =
-            tst::TableInfoArchive::decode(info_object.messages[message_index].data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(
+            info_object.messages[message_index].data.as_slice(),
+        )?;
         info.summary_model = Some(reference(TABLE_INFO_CACHE));
         info_object.replace_message_preserving_header(
             message_index,
@@ -899,8 +900,9 @@ fn replace_table_info(
             .iter()
             .position(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing table-info message"))?;
-        let mut info =
-            tst::TableInfoArchive::decode(object.messages[message_index].data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(
+            object.messages[message_index].data.as_slice(),
+        )?;
         mutate(&mut info)?;
         object.replace_message_preserving_header(
             message_index,
@@ -927,7 +929,8 @@ fn replace_slide(
             .iter()
             .position(|message| message.type_ == SLIDE_MESSAGE_TYPE)
             .ok_or_else(|| io::Error::other("missing slide message"))?;
-        let mut slide = kn::SlideArchive::decode(object.messages[message_index].data.as_slice())?;
+        let mut slide =
+            kn::SlideArchive::decode_from_slice(object.messages[message_index].data.as_slice())?;
         mutate(&mut slide)?;
         object.replace_message_preserving_header(
             message_index,

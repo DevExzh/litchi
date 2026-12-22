@@ -3,13 +3,13 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::pages_section_codec::{
     DecodeError, DecodeOptions, SectionReferenceSnapshot, decode_pagination, decode_section_name,
     decode_section_settings, decode_section_settings_with_report,
 };
 use litchi_iwa_protos::tp::SectionArchive;
 use litchi_iwa_protos::tsp::Reference;
-use prost::Message as _;
 
 // Keep libFuzzer's source and both strict/Buffa passes finite. Inputs are
 // skipped rather than truncated so every entry point always sees one
@@ -117,10 +117,10 @@ fn exercise(source: &[u8]) {
         Ok(snapshot) => {
             black_box(snapshot);
             // Pagination intentionally leaves every non-pagination field
-            // opaque. A malformed field that Prost knows about (for example
+            // opaque. A malformed field that Buffa knows about (for example
             // field 17 with a length-delimited wire type) can therefore be
             // accepted here. Only compare selected scalars when the complete
-            // Prost message is itself decodable; malformed oracle inputs are
+            // Buffa message is itself decodable; malformed oracle inputs are
             // observed and skipped rather than treated as a differential
             // failure.
             if let Some(archive) = decode_section_archive(source) {
@@ -175,7 +175,7 @@ fn exercise(source: &[u8]) {
             let has_nonempty_name = snapshot.name().is_some_and(|name| !name.is_empty());
             // The aggregate projection validates only its selected fields and
             // intentionally leaves the rest of SectionArchive opaque. A
-            // complete Prost decode can reject malformed opaque fields, so a
+            // complete Buffa decode can reject malformed opaque fields, so a
             // failed oracle decode is not a parity failure for this view.
             if let Some(archive) = decode_section_archive(source) {
                 assert_snapshot_matches(snapshot, &archive);
@@ -336,7 +336,7 @@ fn assert_snapshot_matches(
 }
 
 fn decode_section_archive(source: &[u8]) -> Option<SectionArchive> {
-    match SectionArchive::decode(source) {
+    match SectionArchive::decode_from_slice(source) {
         Ok(archive) => Some(archive),
         Err(error) => {
             // Keep malformed complete-message inputs observable without
@@ -362,7 +362,7 @@ fn assert_reference_matches(
                 reference.deprecated_is_external
             );
         },
-        _ => panic!("strict and Prost reference presence differed"),
+        _ => panic!("strict and Buffa reference presence differed"),
     }
 }
 

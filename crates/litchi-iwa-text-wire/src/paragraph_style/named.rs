@@ -1189,8 +1189,8 @@ pub fn redefine(
 mod tests {
     use std::collections::BTreeMap;
 
+    use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{tsp, tss, tswp};
-    use prost::Message;
 
     use super::*;
 
@@ -1310,7 +1310,7 @@ mod tests {
     fn stylesheet_named_round_trip() {
         let source = sheet(&[10]);
         let added = stylesheet_with_named(&source, 12, "s12", LIMITS).unwrap();
-        let decoded = tss::StylesheetArchive::decode(added.as_slice()).unwrap();
+        let decoded = tss::StylesheetArchive::decode_from_slice(added.as_slice()).unwrap();
         assert_eq!(decoded.styles.len(), 2);
         assert_eq!(decoded.identifier_to_style_map[1].identifier, "s12");
         assert!(stylesheet_with_named(&added, 12, "other", LIMITS).is_err());
@@ -1322,7 +1322,8 @@ mod tests {
 
     #[test]
     fn named_copy_clears_variation_and_renames() {
-        let mut payload = tswp::ParagraphStyleArchive::decode(style("Body", 1).as_slice()).unwrap();
+        let mut payload =
+            tswp::ParagraphStyleArchive::decode_from_slice(style("Body", 1).as_slice()).unwrap();
         payload.super_.is_variation = Some(false);
         let copied = named_copy(
             &payload.encode_to_vec(),
@@ -1331,7 +1332,7 @@ mod tests {
             LIMITS,
         )
         .unwrap();
-        let decoded = tswp::ParagraphStyleArchive::decode(copied.as_slice()).unwrap();
+        let decoded = tswp::ParagraphStyleArchive::decode_from_slice(copied.as_slice()).unwrap();
         assert_eq!(decoded.super_.name.as_deref(), Some("Copy"));
         assert_eq!(decoded.super_.style_identifier.as_deref(), Some("id"));
         assert_eq!(decoded.super_.is_variation, None);

@@ -7,6 +7,7 @@ use litchi_iwa_common::{
     wire::{WireView, append_length_delimited_field, append_varint_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsk, tsp, tswp};
 use litchi_pages::{
     Package, Position, SectionSelector,
@@ -15,7 +16,6 @@ use litchi_pages::{
         settings::{Commit, DependencyKind, Diagnostics, Edit, Error, LimitKind, Patch, Path},
     },
 };
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const VIEW_STATE_MEMBER: &str = "Index/ViewState.iwa";

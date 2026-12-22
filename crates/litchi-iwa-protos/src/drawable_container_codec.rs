@@ -950,7 +950,7 @@ fn canonical_varint_len(mut value: u64) -> usize {
 mod tests {
     use super::*;
     use crate::{tsd, tsp};
-    use prost::Message as _;
+    use buffa::Message as _;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::for_source(source)
@@ -1033,7 +1033,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [7, 21, 21, 22]
         );
-        let decoded = tsd::ContainerArchive::decode(source.as_slice()).expect("native decode");
+        let decoded =
+            tsd::ContainerArchive::decode_from_slice(source.as_slice()).expect("native decode");
         assert_eq!(decoded.parent, native.parent);
         assert_eq!(decoded.children, native.children);
     }

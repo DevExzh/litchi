@@ -1,15 +1,15 @@
-//! Differential tests against the generated Prost schema.
+//! Differential tests against the generated native schema.
 
 use std::collections::BTreeMap;
 
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::color::{RgbColorSpace, Rgba};
+use litchi_iwa_protos::Message;
 use litchi_iwa_protos::tswp;
 use litchi_iwa_text::appearance::{Background, Outline, Shadow};
 use litchi_iwa_text::character::{TextCapitalization, TextPointSize, TextStyle};
 use litchi_iwa_text::font::Font;
 use litchi_iwa_text::paragraph::format::Alignment;
-use prost::Message;
 
 use super::*;
 
@@ -58,7 +58,7 @@ fn properties() -> Vec<Property> {
 }
 
 #[test]
-fn derived_variations_are_canonical_prost_encodings() {
+fn derived_variations_are_canonical_native_encodings() {
     let styles = styles();
     for property in properties() {
         let plan = plan(
@@ -71,7 +71,7 @@ fn derived_variations_are_canonical_prost_encodings() {
         let Plan::Derive(variation) = plan else {
             panic!("{property:?} must derive a variation, got {plan:?}");
         };
-        let decoded = tswp::ParagraphStyleArchive::decode(variation.payload()).unwrap();
+        let decoded = tswp::ParagraphStyleArchive::decode_from_slice(variation.payload()).unwrap();
         assert_eq!(decoded.encode_to_vec(), variation.payload(), "{property:?}");
         assert_eq!(decoded.super_.parent.unwrap().identifier, 10);
         assert_eq!(variation.references()[0], 10);

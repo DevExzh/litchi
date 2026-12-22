@@ -14,12 +14,12 @@ use litchi_iwa_archive::{
 };
 use litchi_iwa_common::wire::{WireView, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsd, tsp, tst};
 use litchi_numbers::{
     Package, SheetSelector, TableSelector,
     table::relocation::{Commit, Diagnostics, Edit, Error, LimitKind, Patch, Path},
 };
-use prost::Message as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -321,7 +321,7 @@ fn with_duplicate_owner(source: &[u8]) -> TestResult<Vec<u8>> {
             .first()
             .cloned()
             .ok_or_else(|| io::Error::other("destination sheet payload is missing"))?;
-        let mut decoded = tn::SheetArchive::decode(message.data.as_slice())?;
+        let mut decoded = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
         decoded.drawable_infos.push(reference(BETA_INFO_ID));
         target.replace_message(
             0,
@@ -348,7 +348,7 @@ fn with_parent_mismatch(source: &[u8]) -> TestResult<Vec<u8>> {
             .first()
             .cloned()
             .ok_or_else(|| io::Error::other("selected table-info payload is missing"))?;
-        let mut decoded = tst::TableInfoArchive::decode(message.data.as_slice())?;
+        let mut decoded = tst::TableInfoArchive::decode_from_slice(message.data.as_slice())?;
         decoded.super_.parent = Some(reference(DESTINATION_SHEET_ID));
         table_info.replace_message(
             0,
@@ -450,7 +450,7 @@ fn raw_fields(payload: &[u8], number: u32) -> TestResult<Vec<Vec<u8>>> {
 }
 
 fn sheet_drawable_ids(source: &[u8], sheet_identifier: u64) -> TestResult<Vec<u64>> {
-    Ok(tn::SheetArchive::decode(
+    Ok(tn::SheetArchive::decode_from_slice(
         object_message(
             source,
             DOCUMENT_MEMBER,
@@ -466,7 +466,7 @@ fn sheet_drawable_ids(source: &[u8], sheet_identifier: u64) -> TestResult<Vec<u6
 }
 
 fn table_parent(source: &[u8], table_identifier: u64) -> TestResult<u64> {
-    tst::TableInfoArchive::decode(
+    tst::TableInfoArchive::decode_from_slice(
         object_message(
             source,
             TABLES_MEMBER,

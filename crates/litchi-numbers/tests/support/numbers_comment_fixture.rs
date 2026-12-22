@@ -13,9 +13,9 @@ use litchi_iwa_archive::{
     package::{Catalog, EntryEdit},
 };
 use litchi_iwa_common::wire::append_varint_field;
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tn, tsce, tsd, tsk, tsp, tst};
 use litchi_numbers_wire::BncCell;
-use prost::Message as _;
 
 pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -447,7 +447,7 @@ pub(crate) fn sidecar(
         .messages
         .iter()
         .position(|message| {
-            tst::TableDataList::decode(message.data.as_slice())
+            tst::TableDataList::decode_from_slice(message.data.as_slice())
                 .map(|list| list.list_type == tst::table_data_list::ListType::CommentStorage as i32)
                 .unwrap_or(false)
         })
@@ -1137,7 +1137,7 @@ pub(crate) fn source_built_comment_fixture(shared: bool) -> TestResult<Vec<u8>> 
         if message.type_ != TABLE_MODEL_TYPE {
             continue;
         }
-        let mut model = tst::TableModelArchive::decode(message.data.as_slice())?;
+        let mut model = tst::TableModelArchive::decode_from_slice(message.data.as_slice())?;
         // Legacy source-built models carry only the string/formula/tile and
         // comment stores.  Zero/default references are meaningful here: the
         // physical compatibility resolver must not invent style objects.
@@ -1172,7 +1172,7 @@ pub(crate) fn source_built_comment_fixture(shared: bool) -> TestResult<Vec<u8>> 
         if message.type_ != TABLE_DATA_LIST_TYPE {
             continue;
         }
-        let mut list = tst::TableDataList::decode(message.data.as_slice())?;
+        let mut list = tst::TableDataList::decode_from_slice(message.data.as_slice())?;
         if list.list_type == tst::table_data_list::ListType::CommentStorage as i32 {
             for entry in &mut list.entries {
                 entry.key = 4;
@@ -1188,7 +1188,7 @@ pub(crate) fn source_built_comment_fixture(shared: bool) -> TestResult<Vec<u8>> 
         if message.type_ != TILE_TYPE {
             continue;
         }
-        let mut decoded = tst::Tile::decode(message.data.as_slice())?;
+        let mut decoded = tst::Tile::decode_from_slice(message.data.as_slice())?;
         for row in &mut decoded.row_infos {
             let Some(buffer) = row.cell_storage_buffer.as_mut() else {
                 continue;
@@ -1247,8 +1247,9 @@ pub(crate) fn source_built_comment_fixture_with_table_style(shared: bool) -> Tes
         .iter()
         .position(|message| message.type_ == TABLE_INFO_TYPE)
         .ok_or_else(|| io::Error::other("legacy table model payload is missing"))?;
-    let mut model =
-        tst::TableModelArchive::decode(table_model.messages[message_index].data.as_slice())?;
+    let mut model = tst::TableModelArchive::decode_from_slice(
+        table_model.messages[message_index].data.as_slice(),
+    )?;
     model.table_style = reference(SIDECAR_ID);
     table_model.replace_message_preserving_header(
         message_index,
@@ -1294,7 +1295,7 @@ pub(crate) fn multitable_same_key_fixture() -> TestResult<Vec<u8>> {
             .messages
             .first_mut()
             .ok_or_else(|| io::Error::other("comment fixture sheet payload is missing"))?;
-        let mut archive = tn::SheetArchive::decode(message.data.as_slice())?;
+        let mut archive = tn::SheetArchive::decode_from_slice(message.data.as_slice())?;
         archive.drawable_infos.push(reference(SECOND_TABLE_INFO_ID));
         message.data = archive.encode_to_vec();
         let info = sheet
@@ -1367,7 +1368,7 @@ pub(crate) fn multitable_same_key_fixture() -> TestResult<Vec<u8>> {
         .messages
         .iter()
         .position(|message| {
-            tst::TableDataList::decode(message.data.as_slice())
+            tst::TableDataList::decode_from_slice(message.data.as_slice())
                 .map(|list| list.list_type == tst::table_data_list::ListType::CommentStorage as i32)
                 .unwrap_or(false)
         })
@@ -1376,7 +1377,7 @@ pub(crate) fn multitable_same_key_fixture() -> TestResult<Vec<u8>> {
         .messages
         .get_mut(comment_index)
         .ok_or_else(|| io::Error::other("second comment list payload is missing"))?;
-    let mut list = tst::TableDataList::decode(list_message.data.as_slice())?;
+    let mut list = tst::TableDataList::decode_from_slice(list_message.data.as_slice())?;
     let entry = list
         .entries
         .first_mut()
@@ -1430,7 +1431,8 @@ pub(crate) fn multitable_same_key_fixture() -> TestResult<Vec<u8>> {
         .messages
         .first_mut()
         .ok_or_else(|| io::Error::other("comment fixture metadata payload is missing"))?;
-    let mut package_metadata = tsp::PackageMetadata::decode(metadata_message.data.as_slice())?;
+    let mut package_metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_message.data.as_slice())?;
     let document_component = package_metadata
         .components
         .iter_mut()
@@ -1494,7 +1496,7 @@ pub(crate) fn multitable_duplicate_name_fixture() -> TestResult<Vec<u8>> {
         .position(|message| message.type_ == TABLE_MODEL_TYPE)
         .ok_or_else(|| io::Error::other("second table model payload is missing"))?;
     let mut archive =
-        tst::TableModelArchive::decode(model.messages[message_index].data.as_slice())?;
+        tst::TableModelArchive::decode_from_slice(model.messages[message_index].data.as_slice())?;
     archive.table_name = TABLE_NAME.to_owned();
     model.replace_message_preserving_header(
         message_index,
@@ -1547,7 +1549,8 @@ pub(crate) fn segmented_with_unrelated_segment_fixture() -> TestResult<Vec<u8>> 
         .messages
         .first_mut()
         .ok_or_else(|| io::Error::other("comment fixture metadata payload is missing"))?;
-    let mut package_metadata = tsp::PackageMetadata::decode(metadata_message.data.as_slice())?;
+    let mut package_metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_message.data.as_slice())?;
     let document_component = package_metadata
         .components
         .iter_mut()

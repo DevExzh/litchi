@@ -17,12 +17,12 @@ pub mod author;
 pub mod refresh;
 use litchi_iwa_common::formula::{FiniteF64, FormulaCachedValue};
 use litchi_iwa_common::{varint, wire::WireView};
+#[cfg(test)]
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{
     numbers_formula_codec as formula_codec, numbers_table_cell_dependency_codec as dependency,
     numbers_table_cell_storage_codec as storage,
 };
-#[cfg(test)]
-use prost::Message as _;
 
 const AVERAGE_FUNCTION_ID: u32 = 15;
 const COUNT_FUNCTION_ID: u32 = 30;
@@ -7136,7 +7136,7 @@ mod tests {
         let (engine, dormant_owner) =
             encoded_native_dormant_graph(vec![record(1, &[0], false)], false);
         let mut active_owner =
-            tsce::FormulaOwnerDependenciesArchive::decode(dormant_owner.as_slice())
+            tsce::FormulaOwnerDependenciesArchive::decode_from_slice(dormant_owner.as_slice())
                 .expect("test owner");
         active_owner.range_dependencies = Some(tsce::RangeDependenciesArchive {
             back_dependency: vec![tsce::RangeBackDependencyArchive {

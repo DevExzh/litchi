@@ -11,10 +11,10 @@ use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
 use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{tp, tsa, tsd, tsp, tst, tswp};
 use litchi_pages::table::headers::{Count, Settings};
 use litchi_pages::{BodyTableSelector, Package, table::headers::transaction::Error};
-use prost::Message as _;
 
 const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const BODY_IDENTIFIER: u64 = 42;
@@ -377,8 +377,9 @@ fn make_table_model_reference_external(package: &[u8]) -> TestResult<Vec<u8>> {
             .iter()
             .position(|message| message.type_ == TABLE_INFO_MESSAGE_TYPE)
             .ok_or("missing table-info message")?;
-        let mut info =
-            tst::TableInfoArchive::decode(drawable.messages[message_index].data.as_slice())?;
+        let mut info = tst::TableInfoArchive::decode_from_slice(
+            drawable.messages[message_index].data.as_slice(),
+        )?;
         info.table_model.deprecated_is_external = Some(true);
         drawable.replace_message_preserving_header(
             message_index,

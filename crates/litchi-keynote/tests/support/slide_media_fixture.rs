@@ -12,9 +12,9 @@ use std::io;
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::append_length_delimited_field;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp};
 use litchi_keynote::Package;
-use prost::Message as _;
 use sha1::{Digest, Sha1};
 
 pub(super) const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
@@ -331,14 +331,14 @@ fn metadata_payload() -> TestResult<Vec<u8>> {
     .encode_to_vec();
     let metadata = tsp::PackageMetadata {
         last_object_identifier: METADATA_LAST_IDENTIFIER,
-        components: vec![tsp::ComponentInfo::decode(document.as_slice())?],
+        components: vec![tsp::ComponentInfo::decode_from_slice(document.as_slice())?],
         datas: vec![
             data(POSTER_DATA, "poster.png", POSTER_BYTES),
             data(CONTENT_DATA, "movie.mov", MOVIE_BYTES),
             data(AUDIO_DATA, "audio.m4a", AUDIO_BYTES),
         ],
         save_token: Some(10),
-        versioned_components: vec![tsp::ComponentInfo::decode(versioned.as_slice())?],
+        versioned_components: vec![tsp::ComponentInfo::decode_from_slice(versioned.as_slice())?],
         ..Default::default()
     };
     // Encode the typed metadata first, then append an opaque root extension.
@@ -480,7 +480,7 @@ pub(super) fn synthetic_package_with_shared_image_poster_owner() -> TestResult<V
         .iter_mut()
         .find(|message| message.type_ == 5)
         .ok_or_else(|| io::Error::other("missing synthetic slide message"))?;
-    let mut slide_archive = kn::SlideArchive::decode(message.data.as_slice())?;
+    let mut slide_archive = kn::SlideArchive::decode_from_slice(message.data.as_slice())?;
     slide_archive.owned_drawables.push(reference(SHARED_IMAGE));
     slide_archive
         .drawables_z_order
@@ -501,7 +501,8 @@ pub(super) fn synthetic_package_with_shared_image_poster_owner() -> TestResult<V
     )?);
     let source = replace_document_archive(&source, archive)?;
 
-    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(&source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_stream(&source)?.as_slice())?;
     let component = metadata
         .components
         .iter_mut()
@@ -663,7 +664,8 @@ const STYLESHEET: u64 = 81;
 /// never removes records; lifecycle tests keep the two admission profiles
 /// separate instead of weakening the shared fixture.
 pub(super) fn with_data_metadata_map(source: &[u8]) -> TestResult<Vec<u8>> {
-    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(source)?.as_slice())?;
+    let mut metadata =
+        tsp::PackageMetadata::decode_from_slice(metadata_stream(source)?.as_slice())?;
     metadata.data_metadata_map = Some(tsp::Reference {
         identifier: 500,
         ..Default::default()
